@@ -64,6 +64,12 @@ The branch holds acceptance tests that fail **on purpose** until the fix lands. 
   harnesses `xbGoldenFilter` / `xbGoldenDivision` skip until the CSVs exist. Note for WP-M3: ADIA's DTF uses a
   controllable-form state (about 8.6e6 here); against a synthetic single golden it differs by thousands of ULP, partly
   from the realisation. Decide with the real Simulink output, not before.
+- **XBV-434 WP-A3 (interpreter) done** in its worktree (`6493ab49`, not merged: merges together with WP-A2). The DTF
+  acceptance was corrected to ADIA's controllable-canonical realisation (`d68844e4`). Open for A4: KALMAN_FILTER / EKF
+  (matrix helpers in xbStaticMatrix.ts) not converted; compare the A2 / A3 grouping tables (derived constants: rate*dt,
+  (1 + N dt), sqrt(3)); STATE_SPACE / DTF hidden state declared float64 in xbSemanticBuilder.ts:936.
+- **XBV-440 fixed and merged** (verifier PASS; errors <= 5.3e-8; test tolerances tightened to 1e-6). The verifier found
+  **XBV-441 (S2, older):** blocks behind a loop run in model order; acceptance `xbDownstreamOrder.test.ts` (4 red).
 
 ---
 

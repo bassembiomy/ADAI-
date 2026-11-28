@@ -3019,8 +3019,17 @@
    "plan_ref": "5.2 engine",
    "severity": "S2",
    "gate": "V4",
+   "status": "fixed",
+   "summary": "Found by the WP-439b verifier (2026-11-26), present in the engine before XBV-439: two algebraic loops in one cycle set joined by a feed-forward path that lies outside cycleBlocks (Lx -> sat -> gj -> s). The second loop s is solved with the stale gj = 0 and gives 5/3 instead of 168.33, with no diagnostic. Probe: the verifier's probe files (scratchpad, 2026-11-26); to be turned into an acceptance test before any fix.",
+   "fix": "2026-11-28 (b3c5f9ae acceptance, 43f72d20 fix, Opus verifier PASS): compile() moves bridge blocks (reachable from a loop and able to reach a loop through feedthrough) out of downstreamBlocks into loopEvalBlocks = the strongly connected components plus the bridges in topological order of the condensation; it replaces cycleBlocks in the Gauss-Seidel sweep, evaluateF, the final mode pass and executionOrder, while the Newton unknowns and the ALGEBRAIC_LOOP diagnostic stay on the real cycle blocks. Q = 168.333 (was 5/3); errors <= 5.3e-8 relative on rk4, ode45, ode23tb, euler and single step; three chained loops, bridges with UnitDelay / Integrator / sampled Gain correct; loop tests 342 passed, timing unchanged. Test tolerances tightened by the controller to algTol (1e-6)."
+  },
+  {
+   "id": "XBV-441",
+   "plan_ref": "5.2 engine",
+   "severity": "S2",
+   "gate": "V4",
    "status": "open",
-   "summary": "Found by the WP-439b verifier (2026-11-26), present in the engine before XBV-439: two algebraic loops in one cycle set joined by a feed-forward path that lies outside cycleBlocks (Lx -> sat -> gj -> s). The second loop s is solved with the stale gj = 0 and gives 5/3 instead of 168.33, with no diagnostic. Probe: the verifier's probe files (scratchpad, 2026-11-26); to be turned into an acceptance test before any fix."
+   "summary": "Blocks downstream of an algebraic loop run in model order, not dependency order: loop P = 10 + 0.5 P, then d1 = 2 P and d2 = 3 d1 with d2 declared before d1 gives d2 = 0 on a single evaluation (expected 120) and a one-evaluation lag in a run; with P = 2 (10 + t) the integral of d2 is 34.45 instead of 36.54 at t = 0.3 (5.7 %), no diagnostic. Simulink sorts every block by its direct-feedthrough dependencies. Found by the XBV-440 verifier; identical before and after XBV-440. Acceptance: src/engine/xbridges/verification/xbDownstreamOrder.test.ts (4 red: the d2-first cases)."
   }
  ],
  "blocks": {

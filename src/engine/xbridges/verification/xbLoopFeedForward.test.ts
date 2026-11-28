@@ -58,7 +58,9 @@ const independent = (): ModelSpec => ({
   wires: ['uP.out -> Lx.in1', 'Lx.out -> bP.u', 'bP.y -> Lx.in2', 'c.out -> s.in1', 's.out -> bQ.u', 'bQ.y -> s.in2'],
 });
 
-const TOL = 1e-4;
+// algTol (1e-6) on the solution: the canvas engine computes in double (D26 is the embedded path only); measured errors
+// are <= 5e-8 relative.
+const TOL = 1e-6;
 const cases: { name: string; cfg: Cfg; q: number }[] = [
   { name: 'saturation inactive', cfg: { lo: -50, hi: 50 }, q: 101 / 0.6 },
   { name: 'saturation active (upper)', cfg: { lo: -50, hi: 8 }, q: 41 / 0.6 },
@@ -80,7 +82,7 @@ describe('XBV-440: loops joined by a feed-forward path outside the cycle blocks'
         const compile = e.compile(0);
         e.computeOutputs(0);
         expect([...compile, ...e.diagnostics].filter((d) => d.severity === 'error')).toEqual([]);
-        expect(Number(e.getSignalValue(p, 'out'))).toBeCloseTo(20, 3);
+        expect(Math.abs(Number(e.getSignalValue(p, 'out')) - 20)).toBeLessThanOrEqual(TOL * 21);
         expect(Math.abs(Number(e.getSignalValue(q, 'out')) - c.q)).toBeLessThanOrEqual(TOL * (1 + c.q));
       });
       for (const solver of ['rk4', 'ode45']) {
@@ -89,7 +91,7 @@ describe('XBV-440: loops joined by a feed-forward path outside the cycle blocks'
           expect(run.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
           expect(run.t.length).toBeGreaterThan(1);
           for (const v of run.signals[`${q}.out`]) expect(Math.abs(Number(v) - c.q), `Q = ${v}`).toBeLessThanOrEqual(TOL * (1 + c.q));
-          for (const v of run.signals[`${p}.out`]) expect(Number(v)).toBeCloseTo(20, 3);
+          for (const v of run.signals[`${p}.out`]) expect(Math.abs(Number(v) - 20)).toBeLessThanOrEqual(TOL * 21);
           for (const v of run.signals['gj.y']) expect(Math.abs(Number(v) - (c.q * 0.6 - 1)), `gj = ${v}`).toBeLessThanOrEqual(TOL * 200);
         });
       }
@@ -102,13 +104,13 @@ describe('XBV-440: loops joined by a feed-forward path outside the cycle blocks'
       e.options = { solver: 'rk4', fixedStep: 0.1, startTime: 0, stopTime: 0.2 } as never;
       e.compile(0);
       e.computeOutputs(0);
-      expect(Number(e.getSignalValue('Lx', 'out'))).toBeCloseTo(20, 3);
-      expect(Number(e.getSignalValue('s', 'out'))).toBeCloseTo(5 / 3, 4);
+      expect(Math.abs(Number(e.getSignalValue('Lx', 'out')) - 20)).toBeLessThanOrEqual(TOL * 21);
+      expect(Math.abs(Number(e.getSignalValue('s', 'out')) - 5 / 3)).toBeLessThanOrEqual(TOL * (1 + 5 / 3));
       for (const solver of ['rk4', 'ode45']) {
         const run = runModel(buildModel(independent()), { solver, dt: 0.1, stopTime: 0.4, probes: ['Lx.out', 's.out'] });
         expect(run.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
-        for (const v of run.signals['Lx.out']) expect(Number(v)).toBeCloseTo(20, 3);
-        for (const v of run.signals['s.out']) expect(Number(v)).toBeCloseTo(5 / 3, 4);
+        for (const v of run.signals['Lx.out']) expect(Math.abs(Number(v) - 20)).toBeLessThanOrEqual(TOL * 21);
+        for (const v of run.signals['s.out']) expect(Math.abs(Number(v) - 5 / 3)).toBeLessThanOrEqual(TOL * (1 + 5 / 3));
       }
     });
   });
