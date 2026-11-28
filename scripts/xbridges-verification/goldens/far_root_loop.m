@@ -50,6 +50,16 @@ function far_root_loop()
 %         error_msg  ME.message when status = fail, else empty (double-quoted CSV field, quotes doubled, newlines -> space)
 %         y          the loop signal (Sum output) at t = 0 when status = ok, else empty
 %
+%   DIVISION CASE (REMAINING-WORK item 5.1, XBV-436)
+%   y = a/y + b from a zero start, a = 2, b = 1 (roots 2 and -1: y^2 - y - 2 = 0). At y = 0 the term a/y is infinite, so
+%   this asks whether Simulink also fails where F is infinite at the start point, which is the case ADIA's zero start meets.
+%   Built as Constant a -> Divide in1, Divide out -> Sum in1, Constant b -> Sum in2, Sum out -> Divide in2 and To Workspace.
+%   Run with the same two AlgebraicLoopSolver values, from zero only (no IC block). Written to its own file:
+%       docs/xbridges-verification/goldens/far_root_division.csv  (+ .meta.json)
+%   Columns: solver,a,b,start,status,error_id,error_msg,y. status is ok | fail | nonfinite (ok with y finite; nonfinite
+%   means the loop returned Inf or NaN without an error; fail means the sim threw an MSLException).
+%   NOT VERIFIED: 'simulink/Math Operations/Divide' port order (in1 numerator, in2 denominator) and its behaviour at zero.
+%
 %   SAFETY  Models are built in memory (new_system, never saved) and closed afterwards; no .slx is written.
 
   here = fileparts(mfilename('fullpath'));
@@ -103,7 +113,83 @@ function far_root_loop()
     fclose(fid);
     writeMeta(fullfile(outDir, [base '.meta.json']), meta);
   end
+  writeDivisionGolden(outDir, matlabVersion, simulinkVersion);
   fprintf('\nWritten to %s\n', outDir);
+end
+
+% ---------------------------------------------------------------------------------------------------------------------
+function writeDivisionGolden(outDir, matlabVersion, simulinkVersion)
+  % XBV-436 division case: y = a/y + b from a zero start, a = 2, b = 1 (roots 2 and -1). See the header.
+  a = 2;
+  b = 1;
+  solvers = {'TrustRegion', 'LineSearch'};
+  rows = {};
+  meta = struct();
+  for si = 1:numel(solvers)
+    solver = solvers{si};
+    [status, errId, errMsg, y, meta] = runDivision(solver, a, b, matlabVersion, simulinkVersion);
+    rows{end+1} = sprintf('%s,%.17g,%.17g,zero,%s,%s,%s,%s', solver, a, b, status, ...
+                          csvField(errId), csvField(errMsg), yText(status, y)); %#ok<AGROW>
+    fprintf('%-28s %-11s %-9s %s\n', 'division y = a/y + b', solver, status, errId);
+  end
+  meta.algebraicLoopSolver = strjoin(solvers, ', ');
+
+  base = 'far_root_division';
+  fid = fopen(fullfile(outDir, [base '.csv']), 'w');
+  if fid < 0; error('far_root_loop: cannot write %s', base); end
+  fprintf(fid, '# far_root_loop division case (REMAINING-WORK 5.1) -- MATLAB %s, Simulink %s\n', matlabVersion, simulinkVersion);
+  fprintf(fid, '# y = a/y + b, zero start, roots 2 and -1; AlgebraicLoopSolver=%s Solver=%s StartTime=%s StopTime=%s computer=%s\n', ...
+          meta.algebraicLoopSolver, meta.solver, meta.startTime, meta.stopTime, meta.computer);
+  fprintf(fid, 'solver,a,b,start,status,error_id,error_msg,y\n');
+  fprintf(fid, '%s\n', rows{:});
+  fclose(fid);
+  writeMeta(fullfile(outDir, [base '.meta.json']), meta);
+end
+
+function [status, errId, errMsg, y, meta] = runDivision(solver, a, b, matlabVersion, simulinkVersion)
+  modelName = 'xb_far_root_division';
+  if bdIsLoaded(modelName); close_system(modelName, 0); end
+  new_system(modelName);
+  load_system(modelName);
+  guard = onCleanup(@() closeAndDelete(modelName)); %#ok<NASGU>
+
+  add_block('simulink/Sources/Constant', [modelName '/a'], 'Value', sprintf('%.17g', a));
+  add_block('simulink/Sources/Constant', [modelName '/b'], 'Value', sprintf('%.17g', b));
+  add_block('simulink/Math Operations/Divide', [modelName '/d']);
+  add_block('simulink/Math Operations/Sum', [modelName '/s'], 'Inputs', '++');
+  add_block('simulink/Sinks/To Workspace', [modelName '/y'], 'VariableName', 'golden_y', 'SaveFormat', 'Array', ...
+            'MaxDataPoints', 'inf', 'SampleTime', '-1');
+  add_line(modelName, 'a/1', 'd/1');
+  add_line(modelName, 's/1', 'd/2');
+  add_line(modelName, 'd/1', 's/1');
+  add_line(modelName, 'b/1', 's/2');
+  add_line(modelName, 's/1', 'y/1');
+
+  set_param(modelName, 'SolverType', 'Variable-step', 'Solver', 'ode45', 'StartTime', '0', 'StopTime', '0');
+  set_param(modelName, 'AlgebraicLoopSolver', solver, 'AlgebraicLoopMsg', 'none');
+  set_param(modelName, 'ReturnWorkspaceOutputs', 'on');
+
+  status = 'ok'; errId = ''; errMsg = ''; y = NaN;
+  try
+    simOut = sim(modelName);
+    v = simOut.get('golden_y');
+    y = v(end);
+    if ~isfinite(y); status = 'nonfinite'; end
+  catch ME
+    status = 'fail';
+    errId = ME.identifier;
+    errMsg = ME.message;
+  end
+
+  meta = struct();
+  meta.matlabVersion = matlabVersion;
+  meta.simulinkVersion = simulinkVersion;
+  meta.algebraicLoopSolver = get_param(modelName, 'AlgebraicLoopSolver');
+  meta.algebraicLoopMsg = get_param(modelName, 'AlgebraicLoopMsg');
+  meta.solver = get_param(modelName, 'Solver');
+  meta.startTime = get_param(modelName, 'StartTime');
+  meta.stopTime = get_param(modelName, 'StopTime');
+  meta.computer = computer();
 end
 
 % ---------------------------------------------------------------------------------------------------------------------
