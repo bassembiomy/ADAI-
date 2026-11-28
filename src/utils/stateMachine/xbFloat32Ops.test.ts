@@ -54,12 +54,19 @@ type Precision = 'float32' | 'float64';
 function buildTyped(
   spec: ModelSpec,
   precision: Precision,
-  o: { dt?: number; dims?: Record<string, number[]> } = {},
+  o: { dt?: number; dims?: Record<string, number[]>; /** `node.port` -> data type, applied after the precision */ portTypes?: Record<string, string> } = {},
 ): { ir: SemanticModel; errors: string[] } {
   const dt = o.dt ?? 0.05;
   const xb = toEmbeddedModel(spec, { solver: 'discrete', dt, portDimensions: o.dims });
   for (const node of xb.nodes as unknown as { parameters: { inputs: { dataType: string }[]; outputs: { dataType: string }[] } }[]) {
     for (const p of [...node.parameters.inputs, ...node.parameters.outputs]) p.dataType = precision;
+  }
+  for (const [key, dataType] of Object.entries(o.portTypes ?? {})) {
+    const [nodeId, portId] = key.split('.');
+    const node = (xb.nodes as unknown as { id: string; parameters: { inputs: { id: string; dataType: string }[]; outputs: { id: string; dataType: string }[] } }[]).find((n) => n.id === nodeId);
+    const port = [...(node?.parameters.inputs ?? []), ...(node?.parameters.outputs ?? [])].find((q) => q.id === portId);
+    if (!port) throw new Error(`buildTyped: no port ${key}`);
+    port.dataType = dataType;
   }
   (xb as { policy: unknown }).policy = { memory: 'reset', numericFault: 'signal-only' };
   const sm = hybridXBridgesFixture();
@@ -100,6 +107,25 @@ async function runC(ir: SemanticModel, ticks: number, probes: string[]): Promise
   const perTick = parseParityOutput(ir, sources, probes, out.stdout);
   return Object.fromEntries(probes.map((p) => [p, perTick[p][perTick[p].length - 1] ?? []]));
 }
+
+/** Every tick of the probes, interpreter side (scalar probes). */
+function interpretAll(ir: SemanticModel, ticks: number, probes: string[]): Record<string, number[]> {
+  const r = interpretIr(ir, ticks, probes);
+  if (r.error) throw new Error(`interpreter error: ${r.error}`);
+  return Object.fromEntries(probes.map((p) => [p, r.signals[p].map((v) => v[0])]));
+}
+
+/** Every tick of the probes, generated-C side (scalar probes). */
+async function runCAll(ir: SemanticModel, ticks: number, probes: string[]): Promise<Record<string, number[]>> {
+  const sources = generateParitySources(ir);
+  const out = await compileAndRunParity(sources, renderParityHarness(ir, sources, ticks, probes), { flags: DEFAULT_PARITY_FLAGS });
+  if (!out.ok) throw new Error(`C harness failed: ${out.log.split('\n').slice(0, 6).join(' | ')}`);
+  const perTick = parseParityOutput(ir, sources, probes, out.stdout);
+  return Object.fromEntries(probes.map((p) => [p, perTick[p].map((v) => v[0])]));
+}
+
+/** The generated C source text of a model (all .c and .h files). */
+const generatedText = (ir: SemanticModel): string => generateParitySources(ir).files.map((file) => file.content).join('\n');
 
 /** Float32 ULP distance (0 == the same float32 bits). */
 const ulps = (a: number, b: number): number => {
@@ -402,21 +428,32 @@ describe('XBV-434 acceptance: float libm, interpreter = C (D23)', () => {
   const argsFor = (lo: number, step: number): number[] =>
     Array.from({ length: SWEEP }, (_, k) => f32(lo + k * step));
 
-  const FUNCTIONS: { type: string; js: (x: number) => number; c: string; lo: number; step: number; hi: number }[] = [
-    { type: 'SIN', js: Math.sin, c: 'sinf', lo: -3, step: 0.375, hi: 3 },
-    { type: 'COS', js: Math.cos, c: 'cosf', lo: -3, step: 0.375, hi: 3 },
-    { type: 'TAN', js: Math.tan, c: 'tanf', lo: -1, step: 0.125, hi: 1 },
-    { type: 'TANH', js: Math.tanh, c: 'tanhf', lo: -3, step: 0.375, hi: 3 },
-    { type: 'ATAN', js: Math.atan, c: 'atanf', lo: -3, step: 0.375, hi: 3 },
-    { type: 'ASIN', js: Math.asin, c: 'asinf', lo: -0.5, step: 0.0625, hi: 0.5 },
+  /** `bound` is the D23 interpreter-vs-C bound in float32 ULP: 1 for sin/cos/atan/asin/tan, 2 for tanh (sqrt would be 0). */
+  const FUNCTIONS: { type: string; js: (x: number) => number; c: string; lo: number; step: number; hi: number; bound: number }[] = [
+    { type: 'SIN', js: Math.sin, c: 'sinf', lo: -3, step: 0.375, hi: 3, bound: 1 },
+    { type: 'COS', js: Math.cos, c: 'cosf', lo: -3, step: 0.375, hi: 3, bound: 1 },
+    { type: 'TAN', js: Math.tan, c: 'tanf', lo: -1, step: 0.125, hi: 1, bound: 1 },
+    { type: 'TANH', js: Math.tanh, c: 'tanhf', lo: -3, step: 0.375, hi: 3, bound: 2 },
+    { type: 'ATAN', js: Math.atan, c: 'atanf', lo: -3, step: 0.375, hi: 3, bound: 1 },
+    { type: 'ASIN', js: Math.asin, c: 'asinf', lo: -0.5, step: 0.0625, hi: 0.5, bound: 1 },
   ];
 
   for (const f of FUNCTIONS) {
-    it(`${f.type} float32: interpreter = generated C at 0 ULP, and the value is the float function (${f.c})`, async () => {
+    it(`${f.type} float32: interpreter = generated C within the D23 bound (${f.bound} ULP), the C calls ${f.c}, and the value is the float function`, async () => {
       // one model, one compile: 32 independent rows (the argument is a Constant on a MUX is not available, so the sweep
       // runs as repeated models but reuses the compiled harness of the first block shape); keep it small on purpose.
       let worstInterpVsC = 0;
       let worstInterpVsFloat = 0;
+      // XBV-434 / D26 rule 5: the generated C must call the FLOAT function. Today it calls the double one (`sin(`), so the
+      // `sinf(` call is absent. This is checked first, on the first sweep point, so the failure names the real reason.
+      {
+        const probe = buildTyped(
+          { blocks: [{ id: 'b', type: f.type, params: {} }, { id: 'k', type: 'Constant', params: { value: argsFor(f.lo, f.step)[0] } }], wires: ['k.out -> b.u'] },
+          'float32',
+        );
+        const cText = generateParitySources(probe.ir).files.filter((file) => file.name.endsWith('.c')).map((file) => file.content).join('\n');
+        expect(new RegExp(`\\b${f.c}\\s*\\(`).test(cText), `generated C for ${f.type} (float32) must call ${f.c}(`).toBe(true);
+      }
       for (const x of argsFor(f.lo, f.step)) {
         const spec: ModelSpec = {
           blocks: [{ id: 'b', type: f.type, params: {} }, { id: 'k', type: 'Constant', params: { value: x } }],
@@ -432,7 +469,7 @@ describe('XBV-434 acceptance: float libm, interpreter = C (D23)', () => {
       }
       REPORT[`${f.type}_worstInterpVsC`] = worstInterpVsC;
       REPORT[`${f.type}_worstInterpVsFloat`] = worstInterpVsFloat;
-      expect(worstInterpVsC).toBe(0);
+      expect(worstInterpVsC, `${f.type}: interpreter vs C, D23 bound`).toBeLessThanOrEqual(f.bound);
       expect(worstInterpVsFloat).toBeLessThanOrEqual(1);
     }, 180_000);
   }
@@ -606,4 +643,148 @@ describe('XBV-434 acceptance: interpreter = C at 0 ULP for the non-libm multi-op
       }
     });
   }
+});
+
+// ------------------------------------------------------------------ 7. WP-A1b targets (D26): reductions, filter, trapezoid, mixed types, C guards
+describe('XBV-434 acceptance (WP-A1b): D26 rules on both sides, interpreter and generated C', () => {
+  const TICKS = 100;
+  const vectorBlock = (type: 'Mean' | 'SumElements', value: number[]): { spec: ModelSpec; dims: Record<string, number[]> } => ({
+    spec: {
+      blocks: [{ id: 'm', type, params: {} }, { id: 'v', type: 'Constant', params: { value } }],
+      wires: ['v.out -> m.in'],
+    },
+    dims: { 'v.out': [value.length], 'm.in': [value.length] },
+  });
+
+  it('SumElements [16777216, 1, 1, 1]: index-order float32 accumulation gives 16777216 (D26 rule 3)', async () => {
+    // hand arithmetic (float32 ulp at 2^24 is 2): 16777216 + 1 = 16777217 -> ties to even -> 16777216; again -> 16777216;
+    // again -> 16777216. The double sum is 16777219, which rounds once to 16777220 (the value produced today).
+    const values = [16777216, 1, 1, 1];
+    const perOp = values.reduce((acc, v) => f32(acc + f32(v)), f32(0));
+    expect(perOp).toBe(16777216);
+    expect(f32(values.reduce((a, v) => a + v, 0))).toBe(16777220);
+    const { spec, dims } = vectorBlock('SumElements', values);
+    const { ir, errors } = buildTyped(spec, 'float32', { dims });
+    expect(errors).toEqual([]);
+    expect(interpretAt(ir, 1, ['m.out'])['m.out']).toEqual([perOp]);
+    expect((await runC(ir, 1, ['m.out']))['m.out']).toEqual([perOp]);
+  });
+
+  it('Mean [16777216, 1, 1, 1]: float32 sum, then one float32 division by 4 gives 4194304', async () => {
+    // sum as above = 16777216 (float32); 16777216 / 4 = 4194304 exactly. The double path gives 16777219 / 4 = 4194304.75,
+    // which float32 (ulp 0.5 at 2^22) rounds to 4194305 (the value produced today).
+    const values = [16777216, 1, 1, 1];
+    const sum = values.reduce((acc, v) => f32(acc + f32(v)), f32(0));
+    const perOp = f32(sum / f32(4));
+    expect(perOp).toBe(4194304);
+    expect(f32(values.reduce((a, v) => a + v, 0) / 4)).toBe(4194305);
+    const { spec, dims } = vectorBlock('Mean', values);
+    const { ir, errors } = buildTyped(spec, 'float32', { dims });
+    expect(errors).toEqual([]);
+    expect(interpretAt(ir, 1, ['m.out'])['m.out']).toEqual([perOp]);
+    expect((await runC(ir, 1, ['m.out']))['m.out']).toEqual([perOp]);
+  });
+
+  it('LOW_PASS_FILTER, 100 ticks: y(k) = (1-a)*y(k-1) + a*u(k), each product and the sum rounded to float32 (D26 rule 2)', async () => {
+    // Documented discrete equation (tau dy/dt + y = u, backward form): y(k) = (1 - alpha) y(k-1) + alpha u(k),
+    // alpha = dt / (tau + dt), tau = 1 / (2 pi fc). fc is chosen so that tau = 0.2 = 4 dt, i.e. alpha = 0.2.
+    // The coefficient is a derived parameter: computed once (in double) and rounded to float32 like any parameter:
+    //   a  = f32(0.2) = 0.20000000298023224     om = f32(1 - a) = 0.800000011920929
+    // then per tick, left to right:   y = f32( f32(om * y) + f32(a * u) ),  u = f32(3.3), y(0) = 0.
+    // The output after N ticks is the state after N updates (checked against the float64 run: 0.2, 0.36, 0.488, ...).
+    const fc = 0.7957747154594768;
+    const dt = 0.05;
+    const tau = 1 / (2 * Math.PI * fc);
+    const alpha = dt / (tau + dt);
+    const a = f32(alpha);
+    const om = f32(1 - a);
+    const u0 = 3.3;
+    const u = f32(u0);
+    const expected: number[] = [];
+    let y = f32(0);
+    let d = 0;
+    for (let k = 0; k < TICKS; k++) {
+      y = f32(f32(om * y) + f32(a * u));
+      expected.push(y);
+      d = f32((1 - alpha) * d + alpha * u0); // double arithmetic rounded once per tick: the engine today
+    }
+    expect(a).toBe(0.20000000298023224);
+    expect(om).toBe(0.800000011920929);
+    expect(expected[TICKS - 1]).toBe(3.3000001907348633);
+    expect(d).toBe(3.299999475479126);
+    const spec: ModelSpec = {
+      blocks: [{ id: 'l', type: 'LOW_PASS_FILTER', params: { fc, sampleTime: dt } }, { id: 'k', type: 'Constant', params: { value: u0 } }],
+      wires: ['k.out -> l.u'],
+    };
+    const { ir, errors } = buildTyped(spec, 'float32', { dt });
+    expect(errors).toEqual([]);
+    expect(interpretAll(ir, TICKS, ['l.y'])['l.y'], 'interpreter, every tick').toEqual(expected);
+    expect((await runCAll(ir, TICKS, ['l.y']))['l.y'], 'generated C, every tick').toEqual(expected);
+  });
+
+  it('INTEGRATOR_DISCRETE trapezoidal, 100 ticks, varying input: y += (0.5*dt) * (u + u_prev), one rounding per operation', async () => {
+    // Per tick (u(0) = 0, y(0) = 0; the output after tick k is y(k), checked against the float64 run):
+    //   h = f32(0.5 * f32(dt))   (exact: halving)      s = f32(u(k) + u(k-1))      p = f32(h * s)      y = f32(y + p)
+    // The input is a sine source; each side's own input probe is the oracle input, so the check isolates the integrator.
+    const dt = 0.05;
+    const h = f32(f32(0.5) * f32(dt));
+    const oracle = (u: number[]): number[] => {
+      let y = f32(0);
+      let uPrev = f32(0);
+      return u.map((uk) => {
+        y = f32(y + f32(h * f32(f32(uk) + uPrev)));
+        uPrev = f32(uk);
+        return y;
+      });
+    };
+    const spec: ModelSpec = {
+      blocks: [
+        { id: 'w', type: 'WaveformGen', params: { type: 'Sine', amp: 1.3, freq: 0.37, phase: 0.2 } },
+        { id: 'i', type: 'INTEGRATOR_DISCRETE', params: { sample_time: dt, method: 'trapezoidal' } },
+      ],
+      wires: ['w.out -> i.u'],
+    };
+    const { ir, errors } = buildTyped(spec, 'float32', { dt });
+    expect(errors).toEqual([]);
+    const side = (name: string, all: Record<string, number[]>): void => {
+      const expected = oracle(all['w.out']);
+      // the test has power: double arithmetic rounded once per tick lands elsewhere on this input
+      let dbl = 0;
+      let uPrev = 0;
+      const once: number[] = [];
+      for (const uk of all['w.out']) { dbl = f32(dbl + 0.5 * dt * (uk + uPrev)); once.push(dbl); uPrev = uk; }
+      expect(once, `${name}: oracle must differ from double-then-round`).not.toEqual(expected);
+      expect(all['i.y'], `${name}, every tick`).toEqual(expected);
+    };
+    side('interpreter', interpretAll(ir, TICKS, ['w.out', 'i.y']));
+    side('generated C', await runCAll(ir, TICKS, ['w.out', 'i.y']));
+  });
+
+  it('mixed-type Sum: an int16 input into a float32 Sum converts to float32 first and accumulates in float32 (D26 rule 1)', async () => {
+    // in1 = float32 16777216, in2 = int16 1, in3 = int16 1, output float32. The int16 values convert exactly to float32;
+    // 16777216 + 1 -> 16777216 (tie to even), + 1 -> 16777216. The double accumulation gives 16777218 (today).
+    const spec: ModelSpec = {
+      blocks: [
+        { id: 'sum', type: 'Sum', params: { signs: '+++' } },
+        { id: 'a', type: 'Constant', params: { value: 16777216 } },
+        { id: 'b', type: 'Constant', params: { value: 1 } },
+        { id: 'c', type: 'Constant', params: { value: 1 } },
+      ],
+      wires: ['a.out -> sum.in1', 'b.out -> sum.in2', 'c.out -> sum.in3'],
+    };
+    const { ir, errors } = buildTyped(spec, 'float32', { portTypes: { 'b.out': 'int16', 'c.out': 'int16', 'sum.in2': 'int16', 'sum.in3': 'int16' } });
+    expect(errors).toEqual([]);
+    expect(interpretAt(ir, 1, ['sum.out'])['sum.out']).toEqual([16777216]);
+    expect((await runC(ir, 1, ['sum.out']))['sum.out']).toEqual([16777216]);
+  });
+
+  it('generated C of a float32 model guards FLT_EVAL_METHOD == 0 and forbids FP contraction (D26 rule 4)', () => {
+    const { ir } = buildTyped(
+      { blocks: [{ id: 's', type: 'Sum', params: { signs: '++' } }, { id: 'a', type: 'Constant', params: { value: 1 } }, { id: 'b', type: 'Constant', params: { value: 2 } }], wires: ['a.out -> s.in1', 'b.out -> s.in2'] },
+      'float32',
+    );
+    const text = generatedText(ir);
+    expect(text, 'FLT_EVAL_METHOD guard').toMatch(/#\s*if\s+FLT_EVAL_METHOD\s*!=\s*0[\s\S]*?#\s*error[\s\S]*?#\s*endif/);
+    expect(text, 'contraction off').toMatch(/#\s*pragma\s+STDC\s+FP_CONTRACT\s+OFF/);
+  });
 });

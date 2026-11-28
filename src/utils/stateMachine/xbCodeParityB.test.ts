@@ -13,7 +13,7 @@
  *   this file were once the interesting question. The target profile (plan 2026-11-24 section A, acceptance in
  *   xbFloat32Ops.test.ts) rounds after EVERY operation: `float` temporaries and float libm in the C, `Math.fround` between
  *   operations in the interpreter. The numbers below are historical in their reasoning but the BOUNDS still hold and are
- *   what stays asserted: non-libm blocks at 0 ULP, libm blocks at <= 1 ULP. Tightening a bound is WP-A2/A3 work and must not
+ *   what stays asserted: non-libm blocks at 0 ULP, libm blocks at the D23 per-function bound (1 ULP; tanh 2; sqrt 0). Tightening a bound is WP-A2/A3 work and must not
  *   be done here.
  *   ---------------------------------------------------------------------------------------------------------------------
  *   A signal has numericType float32 when its port carries dataType 'float32' (xbSemanticBuilder numericTypeFrom, 'single' /
@@ -214,7 +214,7 @@ const combine = (scs: Scenario[]): Combined => {
 };
 
 // ------------------------------------------------------------------ comparison in float32 ULP
-const LIBM_CALL_G = /\b(sin|cos|tan|asin|acos|atan|atan2|sinh|cosh|tanh|asinh|acosh|atanh|exp|expm1|log|log10|log2|log1p|pow|powf|sqrt|sqrtf|cbrt|hypot|sinf|cosf|tanf|expf|logf)\s*\(/g;
+const LIBM_CALL_G = /\b(sin|cos|tan|asin|acos|atan|atan2|sinh|cosh|tanh|asinh|acosh|atanh|exp|expm1|log|log10|log2|log1p|pow|powf|sqrt|sqrtf|cbrt|hypot|sinf|cosf|tanf|asinf|acosf|atanf|sinhf|coshf|tanhf|asinhf|acoshf|atanhf|expf|logf|sqrtf)\s*\(/g;
 const libmCallsOf = (sources: ParitySources): Set<string> =>
   new Set(sources.files.filter((f) => f.name.endsWith('.c')).flatMap((f) => [...f.content.matchAll(LIBM_CALL_G)].map((m) => m[1])));
 interface Cmp { detail?: string; values: number; worst: number }
@@ -300,6 +300,23 @@ const getBaselineCalls = (): Set<string> => {
   return (baselineCalls = calls);
 };
 
+/**
+ * D23 (ledger, measured 32768 arguments per function): interpreter = generated C within this many float32 ULP, per libm
+ * function. The float name (`tanhf`) and the double name (`tanh`) share the entry. Functions D23 did not measure
+ * (tan, sinh, ..., pow variants beyond powf) keep the previous 1-ULP bound; sqrt is exact. Changing an entry is a decision.
+ */
+const LIBM_ULP_BOUND: Record<string, number> = {
+  sin: 1, cos: 1, exp: 1, log: 1, pow: 1, atan: 1, asin: 1, tanh: 2, sqrt: 0,
+};
+const libmBoundOf = (calls: Iterable<string>): number => {
+  let bound = 0;
+  for (const call of calls) {
+    const name = call.endsWith('f') ? call.slice(0, -1) : call; // no double libm name in LIBM_CALL_G ends in 'f'
+    bound = Math.max(bound, LIBM_ULP_BOUND[name] ?? 1);
+  }
+  return bound;
+};
+
 const runF32 = async (type: string, solver: EmbeddedSolver): Promise<F32Outcome> => {
   const base: F32Outcome = { kind: 'equal', detail: '', values: 0, worst: 0, scenarios: 0, refusedOnlyInFloat32: [], strictIssue: '', libm: false, plainDetail: '' };
   const usable: Scenario[] = [];
@@ -333,13 +350,15 @@ const runF32 = async (type: string, solver: EmbeddedSolver): Promise<F32Outcome>
   }
   if (!outcome.ok) return { ...base, kind: 'differ', detail: `${type}/${solver}: C ${outcome.stage} failed: ${outcome.log.slice(0, 500)}` };
   const base0 = getBaselineCalls();
-  const libm = LIBM_BLOCKS.has(type) || [...libmCallsOf(sources)].some((c) => !base0.has(c));
+  const newCalls = [...libmCallsOf(sources)].filter((c) => !base0.has(c));
+  const libm = LIBM_BLOCKS.has(type) || newCalls.length > 0;
   const c = parseParityOutput(built.ir, sources, comb.probes, outcome.stdout);
   let worst = 0;
   let values = 0;
   let plainDetail = '';
   let innovationWorst = 0;
-  const maxUlp = libm ? 1 : 0;
+  // a libm source without a call of its own beyond the baseline (WaveformGen's sin) keeps the 1-ULP bound
+  const maxUlp = libm ? Math.max(newCalls.length > 0 ? libmBoundOf(newCalls) : 1, 0) : 0;
   for (const m of comb.map) {
     const label = `${type}/${solver}/${m.scenario.name}`;
     if (STATE_ROUNDING_TYPES.has(type)) {
