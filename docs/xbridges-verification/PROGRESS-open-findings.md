@@ -70,6 +70,7 @@ The branch holds acceptance tests that fail **on purpose** until the fix lands. 
   (1 + N dt), sqrt(3)); STATE_SPACE / DTF hidden state declared float64 in xbSemanticBuilder.ts:936.
 - **XBV-440 fixed and merged** (verifier PASS; errors <= 5.3e-8; test tolerances tightened to 1e-6). The verifier found
   **XBV-441 (S2, older):** blocks behind a loop run in model order; acceptance `xbDownstreamOrder.test.ts` (4 red).
+- **XBV-441 fixed and merged** (`32ddb759`, Kahn order on feedthrough edges for the downstream blocks; 8/8).
 
 ---
 

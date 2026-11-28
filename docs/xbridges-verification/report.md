@@ -5,9 +5,9 @@ Generated from `docs/xbridges-verification/ledger.json` by `scripts/xbridges-ver
 ## Summary
 
 - Work packages: 28 done of 29; 0 in progress; 0 to do.
-- Findings: 4 open, 249 closed, merged or superseded (WP-21 fixed them, one commit per finding).
+- Findings: 3 open, 250 closed, merged or superseded (WP-21 fixed them, one commit per finding).
   - S1 (wrong number in simulation or generated C): 0 open
-  - S2 (crash, stop, freeze or silent no-op): 2 open
+  - S2 (crash, stop, freeze or silent no-op): 1 open
   - S3 (diagnostic, UI or convention deviation): 2 open
   - S4 (documentation): 0 open
 - Decisions recorded: 26; open: 1 (D20).
@@ -68,12 +68,11 @@ Generated from `docs/xbridges-verification/ledger.json` by `scripts/xbridges-ver
 
 ## Open findings by severity
 
-### S2 - crash, stop, freeze or silent no-op (2)
+### S2 - crash, stop, freeze or silent no-op (1)
 
 | Id | Gate | Plan ref | Summary |
 | --- | --- | --- | --- |
 | XBV-434 | V7 | 7.1 code parity | Float32 signals are computed in double and rounded once per signal / state write, in both the interpreter and the generated C (e.g. const double v = (double)a + (double)b + (double)c; out = (float)v). Simulink 'single' and Embedded Coder compute in float and round every operation: Sum +++ of 16777216, 1, 1 gives 16777218 here and 16777216 in Simulink; also multi-operation blocks (Product, matrix products, filters, PID, integrator x + dt u) and libm (sinf vs (float)sin). On a single-precision FPU (Cortex-M4F) the double arithmetic is emulated in software. Needs a decision: follow Simulink (engine + generator change) or document as a deliberate profile. Found by the WP-17b verifier. Note: VectorPow float32 C already computes in float (powf) while the interpreter computes pow in double and rounds (<= 1 ULP apart); whichever way this is decided, VectorPow must be aligned. |
-| XBV-441 | V4 | 5.2 engine | Blocks downstream of an algebraic loop run in model order, not dependency order: loop P = 10 + 0.5 P, then d1 = 2 P and d2 = 3 d1 with d2 declared before d1 gives d2 = 0 on a single evaluation (expected 120) and a one-evaluation lag in a run; with P = 2 (10 + t) the integral of d2 is 34.45 instead of 36.54 at t = 0.3 (5.7 %), no diagnostic. Simulink sorts every block by its direct-feedthrough dependencies. Found by the XBV-440 verifier; identical before and after XBV-440. Acceptance: src/engine/xbridges/verification/xbDownstreamOrder.test.ts (4 red: the d2-first cases). |
 
 ### S3 - diagnostic, UI or convention deviation (2)
 
@@ -333,6 +332,7 @@ Generated from `docs/xbridges-verification/ledger.json` by `scripts/xbridges-ver
 - XBV-438 (fixed): XBV-417 follow-up (review 2026-11-24). (1) Loop Tol / Loop Iter. (algTol / maxIter) were not saved: toSimulationSettings / fromSimulationSettings dropped them, so a reload reset them to 1e-6 / 100. (2
 - XBV-439 (fixed): Found by the WP-B3 verifier (2026-11-24), present before WP-B3: y = y + 1e-12 (y^2 + 1) has no real root, yet the engine accepts y = 3e-12 with no error. Measured 2026-11-25: algMaxPasses 0 or 1 -> AL
 - XBV-440 (fixed): Found by the WP-439b verifier (2026-11-26), present in the engine before XBV-439: two algebraic loops in one cycle set joined by a feed-forward path that lies outside cycleBlocks (Lx -> sat -> gj -> s
+- XBV-441 (fixed): Blocks downstream of an algebraic loop run in model order, not dependency order: loop P = 10 + 0.5 P, then d1 = 2 P and d2 = 3 d1 with d2 declared before d1 gives d2 = 0 on a single evaluation (expect
 
 ## Decisions
 
