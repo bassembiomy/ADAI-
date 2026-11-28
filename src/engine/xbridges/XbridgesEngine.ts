@@ -675,6 +675,29 @@ export class XbridgesEngine {
       }
     }
 
+    // XBV-441: the blocks behind a loop run in dependency order (feedthrough edges), model order only breaks ties.
+    if (downstreamBlocks.length > 1) {
+      const dsIds = new Set(downstreamBlocks.map(b => b.id));
+      const modelIdx = new Map(downstreamBlocks.map((b, i) => [b.id, i] as const));
+      const dsIn = new Map<string, number>(downstreamBlocks.map(b => [b.id, 0] as [string, number]));
+      downstreamBlocks.forEach(b => (adjList.get(b.id) ?? []).forEach(e => {
+        if (e.ft && dsIds.has(e.to) && e.to !== b.id) dsIn.set(e.to, dsIn.get(e.to)! + 1);
+      }));
+      const ready = downstreamBlocks.filter(b => dsIn.get(b.id) === 0).map(b => b.id);
+      const ordered: XBlock[] = [];
+      while (ready.length > 0) {
+        ready.sort((x, y) => modelIdx.get(x)! - modelIdx.get(y)!);
+        const u = ready.shift()!;
+        ordered.push(this.blockMap.get(u)!);
+        (adjList.get(u) ?? []).forEach(e => {
+          if (!e.ft || !dsIds.has(e.to) || e.to === u) return;
+          dsIn.set(e.to, dsIn.get(e.to)! - 1);
+          if (dsIn.get(e.to) === 0) ready.push(e.to);
+        });
+      }
+      if (ordered.length === downstreamBlocks.length) downstreamBlocks.splice(0, downstreamBlocks.length, ...ordered);
+    }
+
     // Simulink-equivalent compile-time checks (connectivity, sample times / solver, parameter constraints).
     this.diagnostics.push(...runModelChecks(this.flatBlocks, this.flatConnections, this.options));
 
