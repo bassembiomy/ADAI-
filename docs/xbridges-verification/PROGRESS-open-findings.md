@@ -59,6 +59,11 @@ The branch holds acceptance tests that fail **on purpose** until the fix lands. 
   SumElements, Mean, LOW_PASS_FILTER, trapezoid INTEGRATOR_DISCRETE, mixed int16 + float32 Sum, the FLT_EVAL_METHOD /
   FP_CONTRACT guard); xbCodeParityB uses the D23 per-function libm bound table. D26 rule 6 added (derived constants in
   double, rounded once). Next: WP-A2 (generator) and WP-A3 (interpreter) in parallel.
+- **WP-M0 merged:** `filter_single.m` (Discrete Transfer Fcn, num 1e-4 / den [1 -0.9999], 200 s; all-single vs
+  all-double differ by >= 1339 ULP, asserted without MATLAB) and the division loop `y = 2/y + 1` in `far_root_loop.m`;
+  harnesses `xbGoldenFilter` / `xbGoldenDivision` skip until the CSVs exist. Note for WP-M3: ADIA's DTF uses a
+  controllable-form state (about 8.6e6 here); against a synthetic single golden it differs by thousands of ULP, partly
+  from the realisation. Decide with the real Simulink output, not before.
 
 ---
 
