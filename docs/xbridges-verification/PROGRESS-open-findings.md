@@ -8,9 +8,10 @@ updates are committed and pushed together with the work they describe. Detailed 
 `docs/xbridges-verification/ledger.json`. The human-readable report is `report.md`; regenerate it with
 `npm run -s xbv:report`.
 
-- **Branch:** `arena/87db4611-adai`. Push only there. `automative` was merged at `55ed35a5` and must stay green, so
-  merge into it only when every test passes (see "Merge rule").
-- **Last updated:** 2026-11-25. The implementation plan for XBV-434 and XBV-439 is written; no code started.
+- **Branch:** work now continues on `automative` (the user's session branch); `arena/87db4611-adai` and PR #25 are
+  merged into it. Acceptance commits may be pushed red; everything else only when green.
+- **Last updated:** 2026-11-28. PR #25 (XBV-439) reviewed and merged; D26 recorded; XBV-434 WP-A1b, XBV-440 and WP-M0
+  dispatched in parallel.
 
 ## How to run the work (roles — the user's standing instruction)
 
@@ -41,6 +42,19 @@ The full `test:xbridges` takes about 8–20 minutes. The two host-compile suites
 The branch holds acceptance tests that fail **on purpose** until the fix lands. Today: only the 8 in
 `src/utils/stateMachine/xbFloat32Ops.test.ts` (XBV-434). Everything else is green (full `test:xbridges` after `95fbb387`:
 5543 passed, 8 failed, 56 skipped). Do not merge the branch into `automative` until these pass.
+
+
+## Log 2026-11-28
+
+- **PR #25 merged** (`20f4a62a`), author mohamedalgohary380-creator, fixes XBV-439 (D25). Review: acceptance
+  `xbLoopWarmup` 20/20, 16/20 fail on the old engine; full `test:xbridges` merged with `automative`: 5563 passed, the only
+  8 failures the deliberate XBV-434 targets (the C-compiling suites the author could not run pass); probes of linear,
+  alternating, Newton-only, vector, coupled and warm-started loops give bit-identical results to the old engine.
+  Follow-up `f12e3878`: XBV-439 resolution moved to its `fix` field; REMAINING-WORK index rows restored.
+- **D26 recorded** (float32 compute rules, plan Part 2).
+- **Dispatched in parallel** (disjoint files): XBV-434 WP-A1b acceptance correction (Sonnet; xbFloat32Ops /
+  xbCodeParityB tests only), XBV-440 acceptance then fix (Sonnet; new test file + XbridgesEngine.ts), WP-M0 MATLAB script
+  extension (Haiku; scripts/xbridges-verification/goldens and a skipped harness).
 
 ---
 
