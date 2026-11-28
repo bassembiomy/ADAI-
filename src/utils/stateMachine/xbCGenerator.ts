@@ -499,7 +499,151 @@ const formatC2DArray = (
   return `{ ${rowStrs.join(', ')} }`;
 };
 
+// ---------------------------------------------------------------------------------------------------------------------
+// float32 compute profile (XBV-434 / ledger D20, D23, D26)
+//
+// When the output of a block is float32 every operation of that block runs in C `float`, so each operation rounds to
+// float32 exactly like Simulink `single` / Embedded Coder. The emitters build their text in double style; while one
+// block is rendered in this mode (`f32Mode`) the reads, literals, writes and libm names switch to float, and the lines
+// the block returns are rewritten once by `f32Lines` (double -> float, `1.0` -> `1.0f`, `sin(` -> `sinf(`).
+// Inputs of another type are converted with (float) when read. Float64 output is not touched (byte-identical C).
+// The generated C requires FLT_EVAL_METHOD == 0 and no FP contraction (guard emitted by `float32Guard`).
+//
+// EXACT OPERATION GROUPING (what the interpreter must match). f(x) is "round to float32"; every C operator below is
+// one float operation; operands are float32 values; constants are rounded once from the parameter (D26 rule 6).
+// All of it is the plain C operator order of the emitted text (left to right, no contraction, FLT_EVAL_METHOD == 0).
+//   Sum / SUM_JUNCTION / VectorAdd   y = f(f(f(a + b) + c) + d)         left to right in port order; a '-' port adds (-x), exact
+//   PRODUCT / VectorMul              y = f(f(f(a * b) * c) * d)         divide: y = f(f(f(a / b) / c) / d); one divide input: f(1 / a)
+//   SumElements                      s = 0; s = f(s + x[i]) for i = 0..n-1 in index order; y = s
+//   Mean                             s = 0; s = f(s + x[i]) in index order; y = f(s / n)     (matrix input: per column, rows in index order)
+//   MatrixMul                        t = 0; t = f(t + f(a[r][k] * b[k][c])) for k = 0..n-1
+//   MatrixSolve                      factor = f(a[r][p] / a[p][p]); a[r][c] = f(a[r][c] - f(factor * a[p][c])) (c ascending, b likewise);
+//                                    back substitution v = b[r]; v = f(v - f(a[r][k] * x[k])) for k ascending; x[r] = f(v / a[r][r]);
+//                                    row swap on |pivot| comparisons, pivot test fabsf(p) <= 1e-12f, all in float
+//   Max                              comparisons only, no arithmetic
+//   INTEGRATOR_DISCRETE forward      y = f(y + f(dt * u))        (backward Euler: the same with the input of this tick)
+//   INTEGRATOR_DISCRETE trapezoidal  y = f(y + f(h * f(u + u_prev)))   with h = f(0.5 * dt) one constant (rule 6): y + h * (u + u_prev)
+//   LOW_PASS_FILTER                  a = f(dt / (tau + dt)) one constant (tau = 1 / (2 pi fc), double); om = f(1 - a) is one float operation
+//                                    y = f(f(om * y_prev) + f(a * u))    C text: (1.0f - a) * y_prev + a * u
+//   HIGH_PASS_FILTER                 a = f(tau / (tau + dt)) one constant;  y = f(a * f(f(y_prev + u) - u_prev))
+//   MOVING_AVERAGE                   buffer[idx] = u; s = 0; s = f(s + buffer[i]) for i = 0..N-1 (window re-summed in index order); y = f(s / N)
+//   STATE_SPACE / DISCRETE_TRANSFER  x'[r]: s = 0; s = f(s + f(A[r][c] * x[c])) c ascending, then s = f(s + f(B[r][c] * u[c])) c ascending;
+//                                    y[r] = f(...f(f(C[r][0]*x0) + f(C[r][1]*x1)) ... + f(D[r][0]*u0) ...) left to right from the first term
+//                                    (no leading + 0); coefficients are constants rounded once (the TF -> state space conversion is double)
+//   PID_CONTROLLER (forward Euler)   e = f(r - y); ed = f(f(gamma*r) - y); p = f(kp * f(f(beta*r) - y)); d_out = f(f(kd*n) * f(ed - d));
+//                                    i' = f(i_out + f(f(ki*e) * dt)); d' = f(d + f(f(n * f(ed - d)) * dt)); u = f(f(p + i_out) + d_out);
+//                                    out = fmaxf(min, fminf(max, u)); the backward / tustin denominators (1 + n*dt), (2 + n*dt), (2 - n*dt)
+//                                    are one rounded constant each (derived constants); the divisions and products around them run left to right
+//   PID_BASIC                        u = f(f(f(kp*e) + i) + derivative); forward: i = f(i + f(f(ki*e_prev) * dt)), derivative = f(f(kd*n) * f(e - d)),
+//                                    d = f(d + f(f(n * f(e - d)) * dt)); the other methods as written in renderPIDComputation
+//   RATE_LIMITER                     inc = f(rising * dt), dec = f(falling * dt); y = f(prev + inc) / f(prev + dec); the tests use f(u - prev)
+//   KALMAN_FILTER                    every inner product t = 0; t = f(t + f(a[r][k] * b[k][c])) in index order; innovation = f(y - t);
+//                                    S = f(t + R); S^-1 by Gauss-Jordan (xbStaticMatrix): aug[i][c] = f(aug[i][c] / pivot), then
+//                                    aug[r][c] = f(aug[r][c] - f(factor * aug[i][c])); K = t; x_hat = f(x_prev + t); ikc = f(f(1 or 0) - t);
+//                                    P_hat = t; x_next = f(f(ax) + f(bu)); P_next = f(t + Q)
+//   CLARKE / INVERSE_CLARKE / PARK   sqrt(2/3) and sqrt(3) are each one rounded constant (double sqrt, rounded once), then left to right as written:
+//                                    power invariant: alpha = f(c23 * f(f(ia - f(0.5*ib)) - f(0.5*ic))); beta = f(f(f(c23 * c3) * f(ib - ic)) / 2);
+//                                    otherwise alpha = ia, beta = f(f(ia + f(2*ib)) / c3); inverse Clarke: f(f(-0.5*alpha) + f(f(c3*beta) / 2)) and
+//                                    f(f(-0.5*alpha) - f(f(c3*beta) / 2)); Park: f(f(a*cosf(t)) + f(b*sinf(t))), f(f(-a*sinf(t)) + f(b*cosf(t)));
+//                                    inverse Park: f(f(d*cosf(t)) - f(q*sinf(t))), f(f(d*sinf(t)) + f(q*cosf(t)))
+//   libm blocks                      the float function of the same name (sinf cosf tanf asinf acosf atanf sinhf coshf tanhf asinhf acoshf atanhf
+//                                    powf sqrtf), argument and result float32; reciprocal blocks f(1 / f(fn(x))); ACOT-like blocks f(fn(f(1 / x)))
+//   Not changed (single operation or none: one rounding at the write is the per-operation rounding): Gain, Abs, Negate, VectorSub, VectorDiv, Saturation,
+//   Deadzone, Switch, Relay, Constant, ..., and every block whose output is not float32. A block that holds a float64 state slot keeps double arithmetic.
+// WaveformGen, WHITE_NOISE, BAND_LIMITED_NOISE stay double; DATA_TYPE_CONVERSION / NUMERIC_REPRESENTATION keep their conversion helpers.
+// ---------------------------------------------------------------------------------------------------------------------
+let f32Mode = false;
+let f32Depth = 0;
+/** Placeholder for a `double` that must survive the double -> float rewrite of `f32Lines`. */
+const F32_KEEP_DOUBLE = '__XB_KEEP_DOUBLE__';
+/** A `double` that stays double even in float32 mode (fixed-point reads, float64 destinations). */
+const keepDouble = (): string => (f32Mode ? F32_KEEP_DOUBLE : 'double');
+
+const floatPrecisionOf = (type: XBNumericType): 'float16' | 'float32' | 'float64' | null => {
+  if (type.kind === 'float') return type.precision;
+  return type.kind === 'float16' || type.kind === 'float32' || type.kind === 'float64' ? type.kind : null;
+};
+
+/**
+ * The blocks of docs/xbridges-verification/float32-inventory.md whose result changes when float32 rounds after every operation:
+ * the 19 multi-operation blocks and the libm blocks (PID_BASIC shares the PID emitter). Every other block has at most one
+ * operation on the path to the write (one rounding at the write is the per-operation rounding) or none, and keeps its text.
+ * WaveformGen, WHITE_NOISE and BAND_LIMITED_NOISE stay double on purpose (stimulus / noise, inventory notes).
+ */
+const FLOAT32_COMPUTE_TYPES: ReadonlySet<string> = new Set([
+  'DISCRETE_TRANSFER_FUNCTION', 'HIGH_PASS_FILTER', 'INTEGRATOR_DISCRETE', 'KALMAN_FILTER', 'LOW_PASS_FILTER', 'MatrixMul',
+  'MatrixSolve', 'Max', 'Mean', 'MOVING_AVERAGE', 'PID_CONTROLLER', 'PID_BASIC', 'PRODUCT', 'RATE_LIMITER', 'STATE_SPACE',
+  'Sum', 'SUM_JUNCTION', 'SumElements', 'VectorAdd', 'VectorMul',
+  'ACOS', 'ACOSEC', 'ACOSECH', 'ACOSH', 'ACOT', 'ACOTH', 'ASEC', 'ASECH', 'ASIN', 'ASINH', 'ATAN', 'ATANH', 'CLARKE_TRANSFORM',
+  'COS', 'COSEC', 'COSECH', 'COSH', 'COT', 'COTH', 'INVERSE_CLARKE', 'INVERSE_PARK', 'PARK_TRANSFORM', 'SEC', 'SECH', 'SIN',
+  'SINH', 'TAN', 'TANH', 'VectorPow',
+]);
+
+/**
+ * Compute type of a block: float32 when it is an inventory block and its first output signal is float32 (D26 rule 1).
+ * A block that holds a float64 state slot keeps double arithmetic (the float64 state is its accumulator).
+ */
+const computesInFloat32 = (state: SemanticState, operation: XBSemanticOperation | undefined): boolean => {
+  if (operation === undefined || !FLOAT32_COMPUTE_TYPES.has(operation.type)) return false;
+  if ((operation.state?.slots ?? []).some((slot) => floatPrecisionOf(slot.numericType) === 'float64')) return false;
+  const outputId = operation.outputSignalIds[0];
+  const output = outputId === undefined ? undefined : state.xBridges?.signals[outputId];
+  return output !== undefined && floatPrecisionOf(output.numericType) === 'float32';
+};
+
+const F32_LIBM = [
+  'sinh', 'cosh', 'tanh', 'asinh', 'acosh', 'atanh', 'asin', 'acos', 'atan', 'sin', 'cos', 'tan',
+  'exp', 'log', 'sqrt', 'pow', 'fabs', 'fmax', 'fmin', 'floor', 'ceil', 'trunc', 'fmod',
+];
+const F32_LIBM_PATTERN = new RegExp(`(?<![\\w.>])(${F32_LIBM.join('|')})\\s*\\(`, 'g');
+const F32_LITERAL_PATTERN = /(?<![\w.])(\d+\.\d*(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?|\d+[eE][+-]?\d+)(?![\w.])/g;
+
+/** Rewrites the lines of one float32 block: double -> float, literals get `f`, libm names get `f`. */
+const f32Lines = (lines: readonly string[]): string[] => lines.map((line) => line
+  .replace(/\bdouble\b/g, 'float')
+  .replace(new RegExp(F32_KEEP_DOUBLE, 'g'), 'double')
+  .replace(F32_LIBM_PATTERN, (_match, name: string) => `${name}f(`)
+  .replace(F32_LITERAL_PATTERN, '$1f'));
+
+/**
+ * Renders one block in its compute type. `render` returns the C lines of the block; in float32 mode they are rewritten.
+ * Re-entrant: only the outermost call rewrites.
+ */
+const withCompute = (
+  state: SemanticState,
+  operation: XBSemanticOperation | undefined,
+  render: () => string[],
+): string[] => {
+  if (f32Depth > 0) return render();
+  const wanted = computesInFloat32(state, operation);
+  if (!wanted) return render();
+  f32Mode = true;
+  f32Depth += 1;
+  try {
+    return f32Lines(render());
+  } finally {
+    f32Depth -= 1;
+    f32Mode = false;
+  }
+};
+
+/** A constant derived from block parameters (alpha, sqrt(3), dt/2 ...): computed in double, rounded once in float32 mode (D26 rule 6). */
+const derivedConstant = (value: number, legacyText: string): string =>
+  (f32Mode && Number.isFinite(value) && Number.isFinite(Math.fround(value)) ? `(${cNumber(value)})` : legacyText);
+
 const cNumber = (value: number | boolean): string => {
+  if (f32Mode) {
+    if (typeof value === 'boolean') return value ? '1.0f' : '0.0f';
+    if (!Number.isFinite(value)) {
+      throw new Error(`X-Bridges C generation requires a finite scalar value; received ${value}`);
+    }
+    const single = Math.fround(value);
+    if (!Number.isFinite(single)) return single > 0 ? 'INFINITY' : '-INFINITY';
+    if (Object.is(single, -0)) return '-0.0f';
+    const text = `${single}`;
+    if (/[eE]/.test(text)) return `${text}f`;
+    return Number.isInteger(single) ? `${text}.0f` : `${text}f`;
+  }
   if (typeof value === 'boolean') return value ? '1.0' : '0.0';
   if (!Number.isFinite(value)) {
     throw new Error(`X-Bridges C generation requires a finite scalar value; received ${value}`);
@@ -535,6 +679,13 @@ const requireSignal = (
     throw new Error(`X-Bridges signal '${signalId}' is absent from semantic IR`);
   }
   return signal;
+};
+
+/** Reads a stored non-fixed, non-boolean value as the compute type: (double)(x), or in float32 mode x / (float)(x). */
+const nativeRead = (expression: string, type: XBNumericType): string => {
+  if (!f32Mode) return `(double)(${expression})`;
+  const precision = floatPrecisionOf(type);
+  return precision === 'float32' || precision === 'float16' ? `(${expression})` : `((float)(${expression}))`;
 };
 
 const signalElementStorageExpression = (
@@ -588,10 +739,11 @@ const signalElementRealExpression = (
     const realExpr = shape.kind === 'matrix'
       ? `instance->${member}.${real}[(${index}) / ${shape.columns}U][(${index}) % ${shape.columns}U]`
       : shape.kind === 'vector' ? `instance->${member}.${real}[${index}]` : `instance->${member}.${real}`;
-    return `(${valExpr} ? ldexp((double)(${storage.expression}), ${-storage.signal.numericType.fractionLength}) : ${realExpr})`;
+    const fixedRead = `(${valExpr} ? ldexp((${keepDouble()})(${storage.expression}), ${-storage.signal.numericType.fractionLength}) : ${realExpr})`;
+    return f32Mode ? `((float)${fixedRead})` : fixedRead;
   }
   if (storage.signal.numericType.kind === 'boolean') return `((${storage.expression}) ? 1.0 : 0.0)`;
-  return `(double)(${storage.expression})`;
+  return nativeRead(storage.expression, storage.signal.numericType);
 };
 
 const renderSignalElementWrite = (
@@ -626,6 +778,12 @@ const renderSignalElementWrite = (
     `        ${destination} = ${valueName};`,
   ];
   const precision = signal.numericType.kind === 'float' ? signal.numericType.precision : signal.numericType.kind;
+  if (precision === 'float32' && f32Mode) return [
+    // float32 compute: the value is already a float, no double round trip; the non-finite fault check is kept.
+    `        const float ${valueName} = (float)(${expression});`,
+    `        if (!isfinite(${valueName})) {`, `            ${destination} = ${boundaryInput ? '0.0F' : valueName};`,
+    ...faultLines, '        } else {', `            ${destination} = ${valueName};`, '        }',
+  ];
   if (precision === 'float32') return [
     `        const double ${valueName} = (double)(${expression});`,
     `        if (!isfinite(${valueName})) {`, `            ${destination} = ${boundaryInput ? '0.0F' : `(float)${valueName}`};`,
@@ -634,7 +792,7 @@ const renderSignalElementWrite = (
     '        } else {', `            ${destination} = (float)${valueName};`, '        }',
   ];
   if (precision === 'float64') return [
-    `        const double ${valueName} = (double)(${expression});`,
+    `        const ${keepDouble()} ${valueName} = (${keepDouble()})(${expression});`,
     `        if (!isfinite(${valueName})) {`, `            ${destination} = ${boundaryInput ? '0.0' : valueName};`, ...faultLines,
     `        } else {`, `            ${destination} = ${valueName};`, '        }',
   ];
@@ -714,19 +872,22 @@ const signalRealExpression = (
       layout,
       member,
     );
-    return `((${sidecars.validity}) ? ldexp((double)(${storage.expression}), ${-storage.signal.numericType.fractionLength}) : (${sidecars.real}))`;
+    const fixedRead = `((${sidecars.validity}) ? ldexp((${keepDouble()})(${storage.expression}), ${-storage.signal.numericType.fractionLength}) : (${sidecars.real}))`;
+    return f32Mode ? `((float)${fixedRead})` : fixedRead;
   }
   if (storage.signal.numericType.kind === 'boolean') {
     return `((${storage.expression}) ? 1.0 : 0.0)`;
   }
-  return `(double)(${storage.expression})`;
+  return nativeRead(storage.expression, storage.signal.numericType);
 };
 
 const defaultConversionCall = (
-  expression: string,
+  rawExpression: string,
   type: XBNumericType,
   operation: XBSemanticOperation | null = null,
 ): string => {
+  // the conversion helpers take a double: in float32 mode the float value is widened explicitly
+  const expression = f32Mode ? `((${F32_KEEP_DOUBLE})(${rawExpression}))` : rawExpression;
   if (type.kind === 'fixed') {
     return [
       'SM_XB_ConvertFixed(',
@@ -789,6 +950,18 @@ const renderSignalWrite = (
   const precision = signal.numericType.kind === 'float'
     ? signal.numericType.precision
     : signal.numericType.kind;
+  if (precision === 'float32' && f32Mode) {
+    return [
+      // float32 compute: the value is already a float, no double round trip; the non-finite fault check is kept.
+      `    const float ${valueName} = (float)(${expression});`,
+      `    if (!isfinite(${valueName})) {`,
+      `        instance->${member}.${field} = ${boundaryInput ? '0.0F' : valueName};`,
+      ...faultLines,
+      '    } else {',
+      `        instance->${member}.${field} = ${valueName};`,
+      '    }',
+    ];
+  }
   if (precision === 'float32') {
     return [
       `    const double ${valueName} = (double)(${expression});`,
@@ -805,7 +978,7 @@ const renderSignalWrite = (
   }
   if (precision === 'float64') {
     return [
-      `    const double ${valueName} = (double)(${expression});`,
+      `    const ${keepDouble()} ${valueName} = (${keepDouble()})(${expression});`,
       `    if (!isfinite(${valueName})) {`,
       `        instance->${member}.${field} = ${boundaryInput ? '0.0' : valueName};`,
       ...faultLines,
@@ -1193,7 +1366,7 @@ const emitVectorElementwisePower: OperationEmitter = (state, operation, operatio
   const output = requireSignal(state, outputId);
   const isFloat = output.numericType.kind === 'float32' || output.numericType.kind === 'float16';
   const powCall = (base: string, exponent: string): string =>
-    isFloat ? `powf((float)(${base}), (float)(${exponent}))` : `pow(${base}, ${exponent})`;
+    f32Mode ? `powf(${base}, ${exponent})` : isFloat ? `powf((float)(${base}), (float)(${exponent}))` : `pow(${base}, ${exponent})`;
   const hasExponentInput = operation.inputSignalIds.length > 1;
 
   if (output.shape.kind === 'scalar') {
@@ -1556,8 +1729,11 @@ const emitClarke: OperationEmitter = (state, operation, operationIndex, layout, 
   const ib = resolveInputExpression(state, operation, ['ib', 'b', 'u2', 'i_b'], 1, layout, member);
   const ic = resolveInputExpression(state, operation, ['ic', 'c', 'u3', 'i_c'], 2, layout, member);
   const powerInvariant = operation.parameters.mode === 'power_invariant';
-  const alpha = powerInvariant ? `(sqrt(2.0 / 3.0) * ((${ia}) - 0.5 * (${ib}) - 0.5 * (${ic})))` : ia;
-  const beta = powerInvariant ? `(sqrt(2.0 / 3.0) * sqrt(3.0) * ((${ib}) - (${ic})) / 2.0)` : `(((${ia}) + 2.0 * (${ib})) / sqrt(3.0))`;
+  // sqrt(2/3) and sqrt(3) are constants of the block: double sqrt, rounded once in float32 mode (D26 rule 6)
+  const root23 = derivedConstant(Math.sqrt(2 / 3), 'sqrt(2.0 / 3.0)');
+  const root3 = derivedConstant(Math.sqrt(3), 'sqrt(3.0)');
+  const alpha = powerInvariant ? `(${root23} * ((${ia}) - 0.5 * (${ib}) - 0.5 * (${ic})))` : ia;
+  const beta = powerInvariant ? `(${root23} * ${root3} * ((${ib}) - (${ic})) / 2.0)` : `(((${ia}) + 2.0 * (${ib})) / ${root3})`;
   return operation.outputSignalIds.flatMap((id, index) => renderSignalWrite(state, operation, operationIndex, index, id, index === 0 ? alpha : beta, layout, member));
 };
 const emitPark: OperationEmitter = (state, operation, operationIndex, layout, member) => {
@@ -1577,7 +1753,8 @@ const emitInversePark: OperationEmitter = (state, operation, operationIndex, lay
 const emitInverseClarke: OperationEmitter = (state, operation, operationIndex, layout, member) => {
   const alpha = resolveInputExpression(state, operation, ['alpha', 'valpha', 'a', 'u1', 'v_alpha'], 0, layout, member);
   const beta = resolveInputExpression(state, operation, ['beta', 'vbeta', 'b', 'u2', 'v_beta'], 1, layout, member);
-  const values = [alpha, `(-0.5 * (${alpha}) + sqrt(3.0) * (${beta}) / 2.0)`, `(-0.5 * (${alpha}) - sqrt(3.0) * (${beta}) / 2.0)`];
+  const root3 = derivedConstant(Math.sqrt(3), 'sqrt(3.0)');
+  const values = [alpha, `(-0.5 * (${alpha}) + ${root3} * (${beta}) / 2.0)`, `(-0.5 * (${alpha}) - ${root3} * (${beta}) / 2.0)`];
   return operation.outputSignalIds.flatMap((id, index) => renderSignalWrite(state, operation, operationIndex, index, id, values[index] ?? '0.0', layout, member));
 };
 
@@ -2143,7 +2320,8 @@ const operationEmitter = (operation: XBSemanticOperation): OperationEmitter => {
       `X-Bridges operation '${operation.id}' has unsupported type '${operation.type}'`,
     );
   }
-  return emitter;
+  return (state, op, operationIndex, layout, member) =>
+    withCompute(state, op, () => [...emitter(state, op, operationIndex, layout, member)]);
 };
 
 const renderVariableCast = (
@@ -2294,10 +2472,12 @@ const stateSlotRealExpression = (
 ): string => {
   const field = `instance->${member}.${stateSlotField(slot, layout)}`;
   return slot.numericType.kind === 'fixed'
-    ? `ldexp((double)(${field}), ${-slot.numericType.fractionLength})`
+    ? (f32Mode
+      ? `((float)ldexp((${keepDouble()})(${field}), ${-slot.numericType.fractionLength}))`
+      : `ldexp((double)(${field}), ${-slot.numericType.fractionLength})`)
     : slot.numericType.kind === 'boolean'
       ? `((${field}) ? 1.0 : 0.0)`
-      : `(double)(${field})`;
+      : nativeRead(field, slot.numericType);
 };
 
 const stateSlotElementRealExpression = (
@@ -2312,11 +2492,17 @@ const stateSlotElementRealExpression = (
       ? `instance->${member}.${stateSlotField(slot, layout)}[${index}]`
       : `instance->${member}.${stateSlotField(slot, layout)}`;
   return slot.numericType.kind === 'fixed'
-    ? `ldexp((double)(${field}), ${-slot.numericType.fractionLength})`
+    ? (f32Mode
+      ? `((float)ldexp((${keepDouble()})(${field}), ${-slot.numericType.fractionLength}))`
+      : `ldexp((double)(${field}), ${-slot.numericType.fractionLength})`)
     : slot.numericType.kind === 'boolean'
       ? `((${field}) ? 1.0 : 0.0)`
-      : `(double)(${field})`;
+      : nativeRead(field, slot.numericType);
 };
+
+/** Temporary type of a state write: double (legacy); float in float32 mode unless the slot itself is float64. */
+const stateTempType = (slot: XBSemanticStateSlot): string =>
+  (f32Mode && floatPrecisionOf(slot.numericType) === 'float64' ? F32_KEEP_DOUBLE : 'double');
 
 const renderStateSlotElementAssignment = (
   state: SemanticState,
@@ -2343,7 +2529,7 @@ const renderStateSlotElementAssignment = (
   if (slot.numericType.kind !== 'fixed') {
     const value = `xb_state_${toCIdentifier(name)}_value`;
     return [
-      `    const double ${value} = (double)(${expression});`,
+      `    const ${stateTempType(slot)} ${value} = (${stateTempType(slot)})(${expression});`,
       `    if (!isfinite(${value})) {`, ...faultLines, '    } else {',
       `        ${field} = (${numericCType(slot.numericType)})${value};`, '    }',
     ];
@@ -2383,7 +2569,7 @@ const renderStateSlotAssignment = (
   if (slot.numericType.kind !== 'fixed') {
     const value = `xb_state_${toCIdentifier(name)}_value`;
     return [
-      `    const double ${value} = (double)(${expression});`,
+      `    const ${stateTempType(slot)} ${value} = (${stateTempType(slot)})(${expression});`,
       `    if (!isfinite(${value})) {`, ...faultLines, '    } else {',
       `        ${field} = (${numericCType(slot.numericType)})${value};`, '    }',
     ];
@@ -2445,6 +2631,12 @@ const renderPIDComputation = (
   const n = cNumber(scalarParameter(operation, ['N', 'n'], 100));
   const dt = cNumber(operation.pidParameters?.sampleTime
     ?? scalarParameter(operation, ['sampleTime', 'dt'], 1));
+  // (1 + N dt), (2 + N dt), (2 - N dt) are constants of the block: double arithmetic, rounded once in float32 mode (D26 rule 6)
+  const pidN = Number(scalarParameter(operation, ['N', 'n'], 100));
+  const pidDt = Number(operation.pidParameters?.sampleTime ?? scalarParameter(operation, ['sampleTime', 'dt'], 1));
+  const denPlus1 = derivedConstant(1 + pidN * pidDt, `(1.0 + (${n}) * (${dt}))`);
+  const denPlus2 = derivedConstant(2 + pidN * pidDt, `(2.0 + (${n}) * (${dt}))`);
+  const denMinus2 = derivedConstant(2 - pidN * pidDt, `(2.0 - (${n}) * (${dt}))`);
   const minimum = cNumber(scalarParameter(operation, ['min', 'minimum'], -100));
   const maximum = cNumber(scalarParameter(operation, ['max', 'maximum'], 100));
   const mode = operation.parameters.mode;
@@ -2475,8 +2667,8 @@ const renderPIDComputation = (
     const resetDerivative = (input: string, resetKind: 'forward' | 'backward' | 'tustin'): string => resetKind === 'forward'
       ? `(${kd}) * (${n}) * ${input}`
       : resetKind === 'backward'
-        ? `((${kd}) * (${n}) * ${input}) / (1.0 + (${n}) * (${dt}))`
-        : `(2.0 * (${kd}) * (${n}) * ${input}) / (2.0 + (${n}) * (${dt}))`;
+        ? `((${kd}) * (${n}) * ${input}) / ${denPlus1}`
+        : `(2.0 * (${kd}) * (${n}) * ${input}) / ${denPlus2}`;
     const integralStep = !hasI ? []
       : kind === 'forward' ? [`            ${i} = ${iOut} + (${ki}) * ${e} * (${dt});`]
         : kind === 'backward' ? [`            ${i} = ${i} + (${ki}) * ${e} * (${dt});`, `            ${iOut} = ${i};`]
@@ -2486,11 +2678,11 @@ const renderPIDComputation = (
         `            ${derivative} = (${kd}) * (${n}) * (${ed} - ${d});`,
         `            ${d} = ${d} + (${n}) * (${ed} - ${d}) * (${dt});`,
       ] : kind === 'backward' ? [
-        `            ${derivative} = ((${kd}) * (${n}) * (${ed} - ${d})) / (1.0 + (${n}) * (${dt}));`,
-        `            ${d} = (${d} + (${n}) * ${ed} * (${dt})) / (1.0 + (${n}) * (${dt}));`,
+        `            ${derivative} = ((${kd}) * (${n}) * (${ed} - ${d})) / ${denPlus1};`,
+        `            ${d} = (${d} + (${n}) * ${ed} * (${dt})) / ${denPlus1};`,
       ] : [
-        `            ${derivative} = (2.0 * (${kd}) * (${n}) * (${ed} - ${d})) / (2.0 + (${n}) * (${dt}));`,
-        `            ${d} = (${d} * (2.0 - (${n}) * (${dt})) + 2.0 * (${n}) * ${ed} * (${dt})) / (2.0 + (${n}) * (${dt}));`,
+        `            ${derivative} = (2.0 * (${kd}) * (${n}) * (${ed} - ${d})) / ${denPlus2};`,
+        `            ${d} = (${d} * ${denMinus2} + 2.0 * (${n}) * ${ed} * (${dt})) / ${denPlus2};`,
       ];
     return [
       `        const double ${e} = (${r}) - (${yFeedback});`,
@@ -2543,8 +2735,8 @@ const renderPIDComputation = (
   const basicHasD = !(mode === 'PI' || mode === 'P');
   const basicResetDerivative = !basicHasD ? '0.0'
     : method === 'forward_euler' ? `(${kd}) * (${n}) * ${e}`
-      : method === 'backward_euler' ? `((${kd}) * (${n}) * ${e}) / (1.0 + (${n}) * (${dt}))`
-        : `(2.0 * (${kd}) * (${n}) * ${e}) / (2.0 + (${n}) * (${dt}))`;
+      : method === 'backward_euler' ? `((${kd}) * (${n}) * ${e}) / ${denPlus1}`
+        : `(2.0 * (${kd}) * (${n}) * ${e}) / ${denPlus2}`;
   const integralLines = mode === 'PD' || mode === 'P' ? [] : method === 'forward_euler'
     ? [`            ${i} += (${ki}) * ${lastE} * (${dt});`]
     : method === 'backward_euler'
@@ -2553,7 +2745,7 @@ const renderPIDComputation = (
   const derivativeLines = mode === 'PI' || mode === 'P' ? [] : isController
     ? [
       // PID_CONTROLLER: the d state holds the filtered derivative of the error (as the interpreter).
-      `            const double ${d}_filtered = (${d} + (${n}) * (${e} - ${lastE})) / (1.0 + (${n}) * (${dt}));`,
+      `            const double ${d}_filtered = (${d} + (${n}) * (${e} - ${lastE})) / ${denPlus1};`,
       `            ${derivative} = (${kd}) * ${d}_filtered;`,
       `            ${d} = ${d}_filtered;`,
     ] : method === 'forward_euler'
@@ -2562,10 +2754,10 @@ const renderPIDComputation = (
       `            ${d} += (${n}) * (${e} - ${d}) * (${dt});`,
     ] : method === 'backward_euler'
       ? [
-        `            ${derivative} = (${kd}) * (${n}) * (${e} - ${d}) / (1.0 + (${n}) * (${dt}));`,
-        `            ${d} = (${d} + (${n}) * ${e} * (${dt})) / (1.0 + (${n}) * (${dt}));`,
+        `            ${derivative} = (${kd}) * (${n}) * (${e} - ${d}) / ${denPlus1};`,
+        `            ${d} = (${d} + (${n}) * ${e} * (${dt})) / ${denPlus1};`,
       ] : [
-      `            ${derivative} = 2.0 * (${kd}) * (${n}) * (${e} - ${d}) / (2.0 + (${n}) * (${dt}));`,
+      `            ${derivative} = 2.0 * (${kd}) * (${n}) * (${e} - ${d}) / ${denPlus2};`,
       `            ${d} = ${e};`,
       ];
   return [
@@ -2608,7 +2800,36 @@ const renderPIDComputation = (
   ];
 };
 
-const renderStateOutputs = (
+/**
+ * First-order filter coefficient. Legacy: double temporaries evaluated at run time. float32 mode: alpha = dt / (tau + dt)
+ * (low pass) or tau / (tau + dt) (high pass), tau = 1 / (2 pi fc), evaluated in double from the parameters and rounded once
+ * to a float constant (D26 rule 6); the run-time arithmetic is then float.
+ */
+const filterCoefficientLines = (
+  operation: XBSemanticOperation,
+  prefix: string,
+  kind: 'lpf' | 'hpf',
+  fc: string,
+  dt: string,
+): string[] => {
+  const fcValue = Number(scalarParameter(operation, ['cutoff_frequency', 'cutoffFrequency', 'fc'], 1));
+  const dtValue = Number(scalarParameter(operation, ['sample_time', 'sampleTime', 'dt'], 0.1));
+  const tau = 1 / (2 * Math.PI * fcValue);
+  const alpha = kind === 'lpf' ? dtValue / (tau + dtValue) : tau / (tau + dtValue);
+  if (f32Mode && Number.isFinite(alpha) && Number.isFinite(Math.fround(alpha))) {
+    return [`    const float ${prefix}_alpha = ${cNumber(alpha)};`];
+  }
+  return [
+    `    const double ${prefix}_fc = (${fc});`,
+    `    const double ${prefix}_dt = (${dt});`,
+    `    const double ${prefix}_tau = 1.0 / (2.0 * 3.14159265358979323846 * ${prefix}_fc);`,
+    kind === 'lpf'
+      ? `    const double ${prefix}_alpha = ${prefix}_dt / (${prefix}_tau + ${prefix}_dt);`
+      : `    const double ${prefix}_alpha = ${prefix}_tau / (${prefix}_tau + ${prefix}_dt);`,
+  ];
+};
+
+const renderStateOutputsInner = (
   state: SemanticState,
   operation: XBSemanticOperation,
   operationIndex: number,
@@ -2655,11 +2876,12 @@ const renderStateOutputs = (
     const inputSignalId = operation.inputSignalIds[0];
     if (yPrevSlot !== undefined && outputSignalId !== undefined && inputSignalId !== undefined) {
       const dt = cNumber(scalarParameter(operation, ['sample_time', 'sampleTime', 'dt'], 1));
+      const halfDt = derivedConstant(0.5 * Number(scalarParameter(operation, ['sample_time', 'sampleTime', 'dt'], 1)), `(0.5 * (${dt}))`);
       const u = signalElementRealExpression(state, inputSignalId, layout, member, '0U');
       const yPrev = stateSlotRealExpression(yPrevSlot, layout, member);
       const method = String(operation.parameters.method ?? 'forward_euler');
       const expr = (method === 'tustin' || method === 'trapezoidal') && uPrevSlot !== undefined
-        ? `${yPrev} + (0.5 * (${dt})) * ((${u}) + (${stateSlotRealExpression(uPrevSlot, layout, member)}))`
+        ? `${yPrev} + ${halfDt} * ((${u}) + (${stateSlotRealExpression(uPrevSlot, layout, member)}))`
         : `${yPrev} + (${dt}) * (${u})`;
       return [...renderSignalWrite(state, operation, operationIndex, 0, outputSignalId, expr, layout, member)];
     }
@@ -2889,10 +3111,7 @@ const renderStateOutputs = (
       if (count > 1) {
         const idx = `${prefix}_i`;
         return [
-          `    const double ${prefix}_fc = (${fc});`,
-          `    const double ${prefix}_dt = (${dt});`,
-          `    const double ${prefix}_tau = 1.0 / (2.0 * 3.14159265358979323846 * ${prefix}_fc);`,
-          `    const double ${prefix}_alpha = ${prefix}_dt / (${prefix}_tau + ${prefix}_dt);`,
+          ...filterCoefficientLines(operation, prefix, 'lpf', fc, dt),
           `    for (uint32_t ${idx} = 0U; ${idx} < ${count}U; ++${idx}) {`,
           `        const double ${prefix}_y = (1.0 - ${prefix}_alpha) * (${stateSlotElementRealExpression(prevYSlot, layout, member, idx)}) + ${prefix}_alpha * (${broadcastElementExpression(state, inputSignalId, count, layout, member, idx)});`,
           ...renderSignalElementWrite(state, operation, operationIndex, 0, outputSignalId, idx, `${prefix}_y`, layout, member),
@@ -2901,10 +3120,7 @@ const renderStateOutputs = (
         ];
       }
       const lines: string[] = [
-        `    const double ${prefix}_fc = (${fc});`,
-        `    const double ${prefix}_dt = (${dt});`,
-        `    const double ${prefix}_tau = 1.0 / (2.0 * 3.14159265358979323846 * ${prefix}_fc);`,
-        `    const double ${prefix}_alpha = ${prefix}_dt / (${prefix}_tau + ${prefix}_dt);`,
+        ...filterCoefficientLines(operation, prefix, 'lpf', fc, dt),
         `    const double ${prefix}_y = (1.0 - ${prefix}_alpha) * (${prev_y}) + ${prefix}_alpha * (${u});`,
         ...renderSignalWrite(state, operation, operationIndex, 0, outputSignalId, `${prefix}_y`, layout, member),
         ...renderStateSlotElementAssignment(state, prevYSlot, '0U', `${prefix}_y`, layout, member, `${operation.id}_prev_y_update`, layout.errorFields.get(operation.id), operation),
@@ -2934,10 +3150,7 @@ const renderStateOutputs = (
       if (count > 1) {
         const idx = `${prefix}_i`;
         return [
-          `    const double ${prefix}_fc = (${fc});`,
-          `    const double ${prefix}_dt = (${dt});`,
-          `    const double ${prefix}_tau = 1.0 / (2.0 * 3.14159265358979323846 * ${prefix}_fc);`,
-          `    const double ${prefix}_alpha = ${prefix}_tau / (${prefix}_tau + ${prefix}_dt);`,
+          ...filterCoefficientLines(operation, prefix, 'hpf', fc, dt),
           `    for (uint32_t ${idx} = 0U; ${idx} < ${count}U; ++${idx}) {`,
           `        const double ${prefix}_u = (${broadcastElementExpression(state, inputSignalId, count, layout, member, idx)});`,
           `        const double ${prefix}_y = ${prefix}_alpha * ((${stateSlotElementRealExpression(prevYSlot, layout, member, idx)}) + ${prefix}_u - (${stateSlotElementRealExpression(prevUSlot, layout, member, idx)}));`,
@@ -2948,10 +3161,7 @@ const renderStateOutputs = (
         ];
       }
       const lines: string[] = [
-        `    const double ${prefix}_fc = (${fc});`,
-        `    const double ${prefix}_dt = (${dt});`,
-        `    const double ${prefix}_tau = 1.0 / (2.0 * 3.14159265358979323846 * ${prefix}_fc);`,
-        `    const double ${prefix}_alpha = ${prefix}_tau / (${prefix}_tau + ${prefix}_dt);`,
+        ...filterCoefficientLines(operation, prefix, 'hpf', fc, dt),
         `    const double ${prefix}_y = ${prefix}_alpha * ((${prev_y}) + (${u}) - (${prev_u}));`,
         ...renderSignalWrite(state, operation, operationIndex, 0, outputSignalId, `${prefix}_y`, layout, member),
         ...renderStateSlotElementAssignment(state, prevYSlot, '0U', `${prefix}_y`, layout, member, `${operation.id}_prev_y_update`, layout.errorFields.get(operation.id), operation),
@@ -3497,6 +3707,17 @@ const renderStateOutputs = (
   });
 };
 
+/** Lifecycle output / state computation of one block, in its compute type (float32 blocks run in float). */
+const renderStateOutputs = (
+  state: SemanticState,
+  operation: XBSemanticOperation,
+  operationIndex: number,
+  layout: XBStateLayout,
+  member: string,
+  expressions: readonly string[] | null = null,
+): string[] => withCompute(state, operation, () =>
+  renderStateOutputsInner(state, operation, operationIndex, layout, member, expressions));
+
 const renderOperationFaultSignalSyncForOperation = (
   state: SemanticState,
   operation: XBSemanticOperation,
@@ -3735,7 +3956,7 @@ const renderDiscreteStateUpdates = (
   xb: XBSemanticModel,
   layout: XBStateLayout,
   member: string,
-): string[] => xb.executionOrder.flatMap((operationId) => {
+): string[] => xb.executionOrder.flatMap((operationId) => withCompute(state, xb.operations[operationId], () => {
   const operation = xb.operations[operationId];
   if (
     operation === undefined
@@ -4156,6 +4377,7 @@ const renderDiscreteStateUpdates = (
         );
       case 'INTEGRATOR_DISCRETE': {
         const dt = cNumber(scalarParameter(operation, ['sample_time', 'sampleTime', 'dt'], 1));
+        const halfDt = derivedConstant(0.5 * Number(scalarParameter(operation, ['sample_time', 'sampleTime', 'dt'], 1)), `(0.5 * (${dt}))`);
         const method = String(operation.parameters.method ?? 'forward_euler');
         const stateExpr = stateSlotRealExpression(slot, layout, member);
         const uPrevSlot = operation.state?.slots.find(s => s.role === 'u_prev');
@@ -4167,7 +4389,7 @@ const renderDiscreteStateUpdates = (
           updateExpr = `${input}`;
         } else if (method === 'trapezoidal' || method === 'tustin') {
           const uPrev = uPrevSlot ? stateSlotRealExpression(uPrevSlot, layout, member) : input;
-          updateExpr = `${stateExpr} + (0.5 * (${dt})) * ((${input}) + (${uPrev}))`;
+          updateExpr = `${stateExpr} + ${halfDt} * ((${input}) + (${uPrev}))`;
         } else {
           updateExpr = `${stateExpr} + (${dt}) * (${uInputExpr})`;
         }
@@ -4304,7 +4526,7 @@ const renderDiscreteStateUpdates = (
     ...transactional.map((line) => `    ${line}`),
     '    }',
   ]);
-});
+}));
 
 interface ContinuousOperationSlot {
   readonly operation: XBSemanticOperation;
@@ -4864,8 +5086,29 @@ const renderedStatesUse = (ir: SemanticModel, type: string): boolean =>
   orderedXBStates(ir).some((state) => state.xBridges!.executionOrder.some((operationId) =>
     state.xBridges!.operations[operationId]?.type === type));
 
+/** True when some block of the model computes in float32 (D26 rule 1). */
+const modelComputesInFloat32 = (ir: SemanticModel): boolean =>
+  orderedXBStates(ir).some((state) => state.xBridges!.executionOrder.some((operationId) =>
+    computesInFloat32(state, state.xBridges!.operations[operationId])));
+
+/**
+ * D26 rule 4: float32 arithmetic needs FLT_EVAL_METHOD == 0 (no extended-precision evaluation, so x87 fails to compile)
+ * and no floating-point contraction (an FMA would round a*b+c once). Emitted only for models with a float32 block.
+ */
+const FLOAT32_GUARD = `#include <float.h>
+#if FLT_EVAL_METHOD != 0
+#error "X-Bridges float32 arithmetic requires FLT_EVAL_METHOD == 0 (float expressions evaluated in float, not in extended precision)"
+#endif
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#elif defined(__GNUC__)
+#pragma GCC optimize ("fp-contract=off")
+#endif
+`;
+
 const renderXBLifecycleSourceRaw = (ir: SemanticModel): string =>
   lines(
+    modelComputesInFloat32(ir) ? FLOAT32_GUARD : null,
     orderedXBStates(ir).some((state) => state.xBridges!.executionOrder.some((operationId) =>
       state.xBridges!.operations[operationId]?.type === 'MatrixSolve'))
       ? '#define SM_XB_MAX_SOLVE_DIMENSION 8U\n'
