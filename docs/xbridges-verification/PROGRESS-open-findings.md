@@ -39,8 +39,8 @@ The full `test:xbridges` takes about 8–20 minutes. The two host-compile suites
 
 ## Merge rule
 
-The branch holds acceptance tests that fail **on purpose** until the fix lands. Today: only the 8 in
-`src/utils/stateMachine/xbFloat32Ops.test.ts` (XBV-434). Everything else is green (full `test:xbridges` after `95fbb387`:
+The branch holds acceptance tests that fail **on purpose** until the fix lands. Today: the 20 in
+`src/utils/stateMachine/xbFloat32Ops.test.ts` (XBV-434, after WP-A1b). Everything else is green (full `test:xbridges` after `95fbb387`:
 5543 passed, 8 failed, 56 skipped). Do not merge the branch into `automative` until these pass.
 
 
@@ -55,6 +55,10 @@ The branch holds acceptance tests that fail **on purpose** until the fix lands. 
 - **Dispatched in parallel** (disjoint files): XBV-434 WP-A1b acceptance correction (Sonnet; xbFloat32Ops /
   xbCodeParityB tests only), XBV-440 acceptance then fix (Sonnet; new test file + XbridgesEngine.ts), WP-M0 MATLAB script
   extension (Haiku; scripts/xbridges-verification/goldens and a skipped harness).
+- **WP-A1b merged** (`72c870f1`): 20 xbFloat32Ops targets fail on purpose (the 8 old ones plus 6 libm `*f(` call checks,
+  SumElements, Mean, LOW_PASS_FILTER, trapezoid INTEGRATOR_DISCRETE, mixed int16 + float32 Sum, the FLT_EVAL_METHOD /
+  FP_CONTRACT guard); xbCodeParityB uses the D23 per-function libm bound table. D26 rule 6 added (derived constants in
+  double, rounded once). Next: WP-A2 (generator) and WP-A3 (interpreter) in parallel.
 
 ---
 
