@@ -305,27 +305,28 @@ describe('XBV-434 acceptance: discrete state updates round per operation (100 ti
   });
 
   it('Discrete Transfer Fcn, 100 ticks, against the recurrence written here', () => {
-    // y(k) = 0.2 u(k) + 0.7 y(k-1) for u = 1, in the direct form the engine uses: one rounding per product and per
-    // addition. (For this pair of coefficients the recurrence has a closed form with period 3, so the steady value does
-    // not depend on the number of ticks -- 100 or 99 ticks give the same float32 result.)
+    // ADIA realises H(z) = 0.2 / (z - 0.7) as the controllable-canonical state space the builder emits (the same in the
+    // canvas engine, the interpreter and the C):  x(k+1) = 0.7 x(k) + u(k),  y(k) = 0.2 x(k).  With float32 signals every
+    // product and sum rounds (D20 / D26). u = 3.3 (float32) and 100 ticks: 0.7^100 ~ 3e-16, so the state has converged and
+    // the value does not depend on whether y is read before or after the last update. Whether Simulink's Discrete Transfer
+    // Fcn uses the same realisation is decided by the filter_single golden (WP-M0 / WP-M3), not here.
     const num = [0.2];
     const den = [1, -0.7];
-    let y = f32(0);
-    for (let k = 0; k < TICKS; k++) {
-      const a = f32(f32(num[0]) * f32(1));
-      const b = f32(f32(-den[1]) * y);
-      y = f32(a + b);
-    }
-    // the same recurrence in double, rounded once per tick: one float32 ULP above the per-operation value
-    let dbl = 0;
-    for (let k = 0; k < TICKS; k++) { let t = num[0]; for (let j = 1; j < den.length; j++) t += -den[j] * dbl; dbl = f32(t); }
-    expect(y).toBe(0.666666567325592);
-    expect(dbl).toBe(0.6666666269302368);
+    const u = f32(3.3);
+    let x = f32(0);
+    for (let k = 0; k < TICKS; k++) x = f32(f32(f32(-den[1]) * x) + u);
+    const y = f32(f32(num[0]) * x);
+    // the same realisation computed in double and rounded once per write (state and output): differs in the last bits
+    let xd = 0;
+    for (let k = 0; k < TICKS; k++) xd = f32(-den[1] * xd + u);
+    const dbl = f32(num[0] * xd);
+    expect(y).toBe(2.1999995708465576);
+    expect(dbl).toBe(2.1999998092651367);
     expect(y).not.toBe(dbl);
     const spec: ModelSpec = {
       blocks: [
         { id: 'tf', type: 'DISCRETE_TRANSFER_FUNCTION', params: { numerator: num, denominator: den, sampleTime: 0.1 } },
-        { id: 'u', type: 'Constant', params: { value: 1 } },
+        { id: 'u', type: 'Constant', params: { value: 3.3 } },
       ],
       wires: ['u.out -> tf.u'],
     };
