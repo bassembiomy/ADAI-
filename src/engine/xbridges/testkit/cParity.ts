@@ -175,7 +175,7 @@ export interface CCompileOptions {
   timeoutMs?: number;
 }
 
-export const DEFAULT_PARITY_FLAGS = ['-std=c99', '-pedantic', '-Wall', '-Wextra', '-Werror', '-O0'];
+export const DEFAULT_PARITY_FLAGS = ['-std=c99', '-pedantic', '-Wall', '-Wextra', '-Werror', '-O0', '-ffp-contract=off'];
 export const STRICT_PARITY_FLAGS = ['-std=c99', '-Wall', '-Wextra', '-Werror', '-pedantic', '-Wconversion', '-Wdouble-promotion', '-Wshadow'];
 
 export interface CRunOutcome {
