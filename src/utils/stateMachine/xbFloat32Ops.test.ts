@@ -789,3 +789,183 @@ describe('XBV-434 acceptance (WP-A1b): D26 rules on both sides, interpreter and 
     expect(text, 'contraction off').toMatch(/#\s*pragma\s+STDC\s+FP_CONTRACT\s+OFF/);
   });
 });
+
+// ------------------------------------------------------------------ 8. XBV-434 integration round (D26 rules 2 and 6): C = interpreter = hand oracle
+describe('XBV-434 integration: interpreter, generated C and a hand Math.fround oracle agree (D26)', () => {
+  /** every tick of a scalar probe on both sides must equal the oracle exactly */
+  const bothSides = async (ir: SemanticModel, ticks: number, probe: string, expected: number[]): Promise<void> => {
+    expect(interpretAll(ir, ticks, [probe])[probe], `interpreter ${probe}, every tick`).toEqual(expected);
+    expect((await runCAll(ir, ticks, [probe]))[probe], `generated C ${probe}, every tick`).toEqual(expected);
+  };
+
+  it('(a) RATE_LIMITER: rising*dt is one derived constant f32(0.3 * 0.1), not f32(f32(0.3) * f32(0.1)) (D26 rule 6)', async () => {
+    const rising = 0.3;
+    const dt = 0.1;
+    const inc = f32(rising * dt);
+    const incOperands = f32(f32(rising) * f32(dt));
+    expect(inc).toBe(0.029999999329447746);
+    expect(incOperands).toBe(0.030000001192092896);
+    const TICKS = 30;
+    const run = (step: number): number[] => {
+      let y = f32(0);
+      return Array.from({ length: TICKS }, () => { y = f32(y + step); return y; });
+    };
+    const expected = run(inc);
+    expect(run(incOperands), 'the alternative grouping must give another series').not.toEqual(expected);
+    const spec: ModelSpec = {
+      blocks: [
+        { id: 'r', type: 'RATE_LIMITER', params: { risingSlewRate: rising, fallingSlewRate: -rising, initialCondition: 0, sampleTime: dt } },
+        { id: 'k', type: 'Constant', params: { value: 50 } },
+      ],
+      wires: ['k.out -> r.u'],
+    };
+    const { ir, errors } = buildTyped(spec, 'float32', { dt });
+    expect(errors).toEqual([]);
+    await bothSides(ir, TICKS, 'r.y', expected);
+  });
+
+  it('(b) STATE_SPACE 2 states, 2 inputs: x+ and y are each one left-to-right chain, not (sum A*x) + (sum B*u)', async () => {
+    const A = [[0.7, 0.2], [0.1, 0.9]];
+    const B = [[1, 0.3], [0.4, 1]];
+    const C = [[1, 0.5], [0.3, 1]];
+    const D = [[0.2, 0.1], [0.1, 0.3]];
+    const u = [f32(3.3), f32(0.7)];
+    const TICKS = 40;
+    const term = (m: number[], v: number[], c: number): number => f32(f32(m[c]) * v[c]);
+    // y[r] = chain(C[r]*x, D[r]*u) from 0; x+[r] = chain(A[r]*x, B[r]*u) from 0 (0 + first term is exact); y is read before the update
+    const oracle = (split: boolean): number[][] => {
+      let x = [f32(0), f32(0)];
+      const ys: number[][] = [];
+      const comb = (M: number[][], N: number[][], r: number): number => {
+        if (split) {
+          let sm = 0;
+          let sn = 0;
+          for (let c = 0; c < 2; c++) sm = f32(sm + term(M[r], x, c));
+          for (let c = 0; c < 2; c++) sn = f32(sn + term(N[r], u, c));
+          return f32(sm + sn);
+        }
+        let s = 0;
+        for (let c = 0; c < 2; c++) s = f32(s + term(M[r], x, c));
+        for (let c = 0; c < 2; c++) s = f32(s + term(N[r], u, c));
+        return s;
+      };
+      for (let k = 0; k < TICKS; k++) {
+        ys.push([comb(C, D, 0), comb(C, D, 1)]);
+        x = [comb(A, B, 0), comb(A, B, 1)];
+      }
+      return ys;
+    };
+    const expected = oracle(false);
+    expect(oracle(true), 'the split-sum grouping must give another series').not.toEqual(expected);
+    const spec: ModelSpec = {
+      blocks: [
+        { id: 'ss', type: 'STATE_SPACE', params: { A, B, C, D, x0: [0, 0], representation: 'discrete', sampleTime: 0.1 } },
+        { id: 'k', type: 'Constant', params: { value: [3.3, 0.7] } },
+      ],
+      wires: ['k.out -> ss.u'],
+    };
+    const { ir, errors } = buildTyped(spec, 'float32', { dt: 0.1, dims: { 'k.out': [2], 'ss.u': [2], 'ss.y': [2], 'ss.x': [2] } });
+    expect(errors).toEqual([]);
+    const i = interpretIr(ir, TICKS, ['ss.y']);
+    expect(i.error).toBeUndefined();
+    expect(i.signals['ss.y'], 'interpreter ss.y, every tick').toEqual(expected);
+    const sources = generateParitySources(ir);
+    const out = await compileAndRunParity(sources, renderParityHarness(ir, sources, TICKS, ['ss.y']), { flags: DEFAULT_PARITY_FLAGS });
+    expect(out.ok, out.ok ? '' : out.log).toBe(true);
+    expect(parseParityOutput(ir, sources, ['ss.y'], out.stdout)['ss.y'], 'generated C ss.y, every tick').toEqual(expected);
+  });
+
+  it('(c) DISCRETE_TRANSFER_FUNCTION order 2, 60 ticks: float32 state and output in the interpreter AND the generated C', async () => {
+    // H(z) = (0.2 z + 0.1) / (z^2 - 1.3 z + 0.4); the builder realises it (controllable canonical) as
+    //   A = [[0, 1], [-0.4, 1.3]], B = [[0], [1]], C = [[0.1, 0.2]], D = [[0]]   (printed from synthesizeTransferFunctionStateSpace)
+    // Every product and sum rounds to float32, including the hidden state: x+ = chain(A x, B u), y = chain(C x, D u), y read before the update.
+    const A = [[0, 1], [-0.4, 1.3]];
+    const B = [0, 1];
+    const C = [0.1, 0.2];
+    const u = f32(3.3);
+    const TICKS = 60;
+    const run = (hiddenDouble: boolean): number[] => {
+      const r = hiddenDouble ? (v: number) => v : f32;
+      let x = [0, 0];
+      const ys: number[] = [];
+      for (let k = 0; k < TICKS; k++) {
+        let y = 0;
+        for (let c = 0; c < 2; c++) y = f32(y + f32(f32(C[c]) * f32(x[c])));
+        y = f32(y + f32(f32(0) * u));
+        ys.push(y);
+        x = [0, 1].map((row) => {
+          let s = 0;
+          for (let c = 0; c < 2; c++) s = r(s + r(f32(A[row][c]) * x[c]));
+          return r(s + r(f32(B[row]) * u));
+        });
+      }
+      return ys;
+    };
+    const expected = run(false);
+    expect(run(true), 'a float64 hidden state must give another series').not.toEqual(expected);
+    const spec: ModelSpec = {
+      blocks: [
+        { id: 'tf', type: 'DISCRETE_TRANSFER_FUNCTION', params: { numerator: [0.2, 0.1], denominator: [1, -1.3, 0.4], sampleTime: 0.1 } },
+        { id: 'k', type: 'Constant', params: { value: 3.3 } },
+      ],
+      wires: ['k.out -> tf.u'],
+    };
+    const { ir, errors } = buildTyped(spec, 'float32', { dt: 0.1 });
+    expect(errors).toEqual([]);
+    await bothSides(ir, TICKS, 'tf.y', expected);
+  });
+
+  it('(d) MOVING_AVERAGE window 4: the window is re-summed in buffer index order from 0, not oldest first', async () => {
+    const W = 4;
+    const dt = 0.05;
+    const spec: ModelSpec = {
+      blocks: [
+        { id: 'w', type: 'WaveformGen', params: { type: 'Sine', amp: 1.3, freq: 0.37, phase: 0.2 } },
+        { id: 'm', type: 'MOVING_AVERAGE', params: { window_size: W } },
+      ],
+      wires: ['w.out -> m.u'],
+    };
+    const { ir, errors } = buildTyped(spec, 'float32', { dt });
+    expect(errors).toEqual([]);
+    const oracle = (u: number[], chronological: boolean): number[] => {
+      const buf = Array.from({ length: W }, () => f32(0));
+      return u.map((uk, k) => {
+        const idx = k % W;
+        buf[idx] = f32(uk);
+        let s = f32(0);
+        const order = chronological ? Array.from({ length: W }, (_, j) => (idx + 1 + j) % W) : Array.from({ length: W }, (_, j) => j);
+        for (const i of order) s = f32(s + buf[i]);
+        return f32(s / W);
+      });
+    };
+    const side = (name: string, all: Record<string, number[]>): void => {
+      expect(oracle(all['w.out'], true), `${name}: oldest-first order must differ`).not.toEqual(oracle(all['w.out'], false));
+      expect(all['m.y'], `${name}, every tick`).toEqual(oracle(all['w.out'], false));
+    };
+    side('interpreter', interpretAll(ir, 60, ['w.out', 'm.y']));
+    side('generated C', await runCAll(ir, 60, ['w.out', 'm.y']));
+  });
+
+  it('(e) COSECH float32: interpreter = C within the D23 bound, both within the sinh bound of f32(1 / f32(sinh(x)))', async () => {
+    for (const x of [0.5, -1.25, 2.375, 0.0625, -3]) {
+      const spec: ModelSpec = {
+        blocks: [{ id: 'b', type: 'COSECH', params: {} }, { id: 'k', type: 'Constant', params: { value: x } }],
+        wires: ['k.out -> b.u'],
+      };
+      const { ir, errors } = buildTyped(spec, 'float32');
+      expect(errors).toEqual([]);
+      const interp = interpretAt(ir, 1, ['b.y'])['b.y'][0];
+      const c = (await runC(ir, 1, ['b.y']))['b.y'][0];
+      const oracle = f32(1 / f32(Math.sinh(f32(x))));
+      expect(ulps(interp, c), `COSECH(${x}): interpreter ${interp} vs C ${c}`).toBeLessThanOrEqual(2);
+      expect(ulps(interp, oracle), `COSECH(${x}): interpreter vs f(1/f(sinh))`).toBeLessThanOrEqual(1);
+      expect(ulps(c, oracle), `COSECH(${x}): C vs f(1/f(sinhf))`).toBeLessThanOrEqual(2);
+    }
+    const probe = buildTyped(
+      { blocks: [{ id: 'b', type: 'COSECH', params: {} }, { id: 'k', type: 'Constant', params: { value: 0.5 } }], wires: ['k.out -> b.u'] },
+      'float32',
+    );
+    const cText = generateParitySources(probe.ir).files.filter((file) => file.name.endsWith('.c')).map((file) => file.content).join('\n');
+    expect(cText, 'the generated C is f(1 / f(sinhf(x)))').toMatch(/1\.0f\s*\/\s*sinhf\s*\(/);
+  }, 120_000);
+});
