@@ -305,14 +305,21 @@ const getBaselineCalls = (): Set<string> => {
  * function. The float name (`tanhf`) and the double name (`tanh`) share the entry. Functions D23 did not measure
  * (tan, sinh, ..., pow variants beyond powf) keep the previous 1-ULP bound; sqrt is exact. Changing an entry is a decision.
  */
+// D23 (measured, glibc float functions against Math.fround(Math.fn)), with the 2026-11-28 addendum measured in the XBV-434
+// integration round: sinh 2 (28 % of [0.1, 3] differ, up to 2 ULP), acosh 2; tan, asinh, atanh, acos, cosh 1 (cosh matched on [0.01, 8] but not on the parity inputs).
+// A reciprocal block (C emits 1.0f / fn(x), the interpreter f(1 / f(fn(x)))) may double the function's bound: the division
+// amplifies a 1-ULP difference in fn to up to 2 ULP in the result.
 const LIBM_ULP_BOUND: Record<string, number> = {
   sin: 1, cos: 1, exp: 1, log: 1, pow: 1, atan: 1, asin: 1, tanh: 2, sqrt: 0,
+  sinh: 2, acosh: 2, tan: 1, asinh: 1, atanh: 1, acos: 1, cosh: 1,
 };
-const libmBoundOf = (calls: Iterable<string>): number => {
+const RECIPROCAL_CALL_G = /1\.0f?\s*\/\s*\(?\s*([a-z0-9]+)\s*\(/g;
+const libmBoundOf = (calls: Iterable<string>, reciprocal: ReadonlySet<string> = new Set()): number => {
   let bound = 0;
   for (const call of calls) {
     const name = call.endsWith('f') ? call.slice(0, -1) : call; // no double libm name in LIBM_CALL_G ends in 'f'
-    bound = Math.max(bound, LIBM_ULP_BOUND[name] ?? 1);
+    const b = LIBM_ULP_BOUND[name] ?? 1;
+    bound = Math.max(bound, reciprocal.has(call) ? Math.max(2 * b, 1) : b);
   }
   return bound;
 };
@@ -358,7 +365,8 @@ const runF32 = async (type: string, solver: EmbeddedSolver): Promise<F32Outcome>
   let plainDetail = '';
   let innovationWorst = 0;
   // a libm source without a call of its own beyond the baseline (WaveformGen's sin) keeps the 1-ULP bound
-  const maxUlp = libm ? Math.max(newCalls.length > 0 ? libmBoundOf(newCalls) : 1, 0) : 0;
+  const reciprocalCalls = new Set(sources.files.filter((f) => f.name.endsWith('.c')).flatMap((f) => [...f.content.matchAll(RECIPROCAL_CALL_G)].map((m) => m[1])));
+  const maxUlp = libm ? Math.max(newCalls.length > 0 ? libmBoundOf(newCalls, reciprocalCalls) : 1, 0) : 0;
   for (const m of comb.map) {
     const label = `${type}/${solver}/${m.scenario.name}`;
     if (STATE_ROUNDING_TYPES.has(type)) {
