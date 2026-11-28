@@ -549,7 +549,7 @@ const formatC2DArray = (
 //   libm blocks                      the float function of the same name (sinf cosf tanf asinf acosf atanf sinhf coshf tanhf asinhf acoshf atanhf
 //                                    powf sqrtf), argument and result float32; reciprocal blocks f(1 / f(fn(x))); ACOT-like blocks f(fn(f(1 / x)))
 //   Not changed (single operation or none: one rounding at the write is the per-operation rounding): Gain, Abs, Negate, VectorSub, VectorDiv, Saturation,
-//   Deadzone, Switch, Relay, Constant, ..., and every block whose output is not float32. A block that holds a float64 state slot keeps double arithmetic.
+//   Deadzone, Switch, Relay, Constant, ..., and every block whose output is not float32. A block (other than STATE_SPACE / DTF) that holds a float64 state slot keeps double arithmetic.
 // WaveformGen, WHITE_NOISE, BAND_LIMITED_NOISE stay double; DATA_TYPE_CONVERSION / NUMERIC_REPRESENTATION keep their conversion helpers.
 // ---------------------------------------------------------------------------------------------------------------------
 let f32Mode = false;
@@ -581,11 +581,13 @@ const FLOAT32_COMPUTE_TYPES: ReadonlySet<string> = new Set([
 
 /**
  * Compute type of a block: float32 when it is an inventory block and its first output signal is float32 (D26 rule 1).
- * A block that holds a float64 state slot keeps double arithmetic (the float64 state is its accumulator).
+ * A block that holds a float64 state slot keeps double arithmetic (the float64 state is its accumulator), except STATE_SPACE / DTF.
  */
 const computesInFloat32 = (state: SemanticState, operation: XBSemanticOperation | undefined): boolean => {
   if (operation === undefined || !FLOAT32_COMPUTE_TYPES.has(operation.type)) return false;
-  if ((operation.state?.slots ?? []).some((slot) => floatPrecisionOf(slot.numericType) === 'float64')) return false;
+  // STATE_SPACE / DISCRETE_TRANSFER_FUNCTION declare their (hidden) state in the output's float type (D26 rules 1 and 2), so they have no exception.
+  if (operation.type !== 'STATE_SPACE' && operation.type !== 'DISCRETE_TRANSFER_FUNCTION'
+    && (operation.state?.slots ?? []).some((slot) => floatPrecisionOf(slot.numericType) === 'float64')) return false;
   const outputId = operation.outputSignalIds[0];
   const output = outputId === undefined ? undefined : state.xBridges?.signals[outputId];
   return output !== undefined && floatPrecisionOf(output.numericType) === 'float32';
@@ -630,6 +632,27 @@ const withCompute = (
 /** A constant derived from block parameters (alpha, sqrt(3), dt/2 ...): computed in double, rounded once in float32 mode (D26 rule 6). */
 const derivedConstant = (value: number, legacyText: string): string =>
   (f32Mode && Number.isFinite(value) && Number.isFinite(Math.fround(value)) ? `(${cNumber(value)})` : legacyText);
+
+/**
+ * RATE_LIMITER `rate * dt` (D26 rule 6): in float32 one derived constant, computed in double from the parameters and rounded once
+ * (the interpreter does the same); a float64 block keeps the product of the two literals. With an inherited sample time the
+ * first tick has no elapsed time, so the step is 0.0 until the simulation time advances (D12).
+ */
+const rateStepExpression = (
+  operation: XBSemanticOperation,
+  member: string,
+  rate: number,
+  rateText: string,
+  dtText: string,
+  dtNumber: number,
+): string => {
+  const legacy = `(${rateText}) * (${dtText})`;
+  const constant = derivedConstant(rate * dtNumber, legacy);
+  if (constant === legacy) return legacy;
+  return operation.parameters.sampleTimeInherited === true
+    ? `((instance->${member}.sim_time == 0.0) ? 0.0 : ${constant})`
+    : constant;
+};
 
 const cNumber = (value: number | boolean): string => {
   if (f32Mode) {
@@ -2963,10 +2986,17 @@ const renderStateOutputsInner = (
 
       const count = outputSignal.elementCount;
       const sanitizedId = toCIdentifier(operation.id);
+      const rateStep = (rate: number, rateText: string): string =>
+        rateStepExpression(operation, member, rate, rateText, dt, dtNumber);
+      const risingNumber = Number(scalarParameter(operation, ['risingSlewRate', 'risingLimit'], 1));
+      const fallingNumber = fallingParam !== undefined
+        ? Number(fallingParam)
+        : -Math.abs(Number(scalarParameter(operation, ['fallingLimit'], 1)));
+      const dtNumber = Number.isFinite(parsedDt) && parsedDt > 0 ? parsedDt : (state.xBridges?.solver?.stepSeconds ?? 0.01);
       const lines: string[] = [
         '    {',
-        `        const double ${sanitizedId}_max_inc = (${rising}) * (${dt});`,
-        `        const double ${sanitizedId}_max_dec = (${falling}) * (${dt});`,
+        `        const double ${sanitizedId}_max_inc = ${rateStep(risingNumber, rising)};`,
+        `        const double ${sanitizedId}_max_dec = ${rateStep(fallingNumber, falling)};`,
       ];
       if (count === 1) {
         const u = signalElementRealExpression(state, inputSignalId, layout, member, '0U');
@@ -4440,6 +4470,11 @@ const renderDiscreteStateUpdates = (
         const dt = operation.parameters.sampleTimeInherited === true
           ? `((instance->${member}.sim_time == 0.0) ? 0.0 : ${dtValue})`
           : dtValue;
+        const risingStep = rateStepExpression(operation, member, Number(scalarParameter(operation, ['risingSlewRate', 'risingLimit'], 1)), rising, dt,
+          Number.isFinite(parsedDt) && parsedDt > 0 ? parsedDt : (state.xBridges?.solver?.stepSeconds ?? 0.01));
+        const fallingStep = rateStepExpression(operation, member,
+          fallingParam !== undefined ? Number(fallingParam) : -Math.abs(Number(scalarParameter(operation, ['fallingLimit'], 1))), falling, dt,
+          Number.isFinite(parsedDt) && parsedDt > 0 ? parsedDt : (state.xBridges?.solver?.stepSeconds ?? 0.01));
         const inputId = operation.inputSignalIds[0];
         const inputSignal = inputId === undefined ? undefined : requireSignal(state, inputId);
         if (inputSignal?.shape.kind !== 'scalar' || slot.shape.kind !== 'scalar') {
@@ -4449,7 +4484,7 @@ const renderDiscreteStateUpdates = (
             const indexText = `${index}U`;
             const current = signalElementRealExpression(state, inputId, layout, member, indexText);
             const previous = stateSlotElementRealExpression(slot, layout, member, indexText);
-            const expr = `(${isnanFn}(${current}) || ${isnanFn}(${previous})) ? ${nanVal} : (((${current}) - (${previous}) > (${rising}) * (${dt})) ? (${previous}) + (${rising}) * (${dt}) : (((${current}) - (${previous}) < (${falling}) * (${dt})) ? (${previous}) + (${falling}) * (${dt}) : (${current})))`;
+            const expr = `(${isnanFn}(${current}) || ${isnanFn}(${previous})) ? ${nanVal} : (((${current}) - (${previous}) > ${risingStep}) ? (${previous}) + ${risingStep} : (((${current}) - (${previous}) < ${fallingStep}) ? (${previous}) + ${fallingStep} : (${current})))`;
             return renderStateSlotElementAssignment(
               state, slot, indexText, expr, layout,
               member,
@@ -4460,7 +4495,7 @@ const renderDiscreteStateUpdates = (
         }
         const prev_y = stateSlotRealExpression(slot, layout, member);
 
-        const expr = `(${isnanFn}(${input}) || ${isnanFn}(${prev_y})) ? ${nanVal} : (((${input}) - (${prev_y}) > (${rising}) * (${dt})) ? (${prev_y}) + (${rising}) * (${dt}) : (((${input}) - (${prev_y}) < (${falling}) * (${dt})) ? (${prev_y}) + (${falling}) * (${dt}) : (${input})))`;
+        const expr = `(${isnanFn}(${input}) || ${isnanFn}(${prev_y})) ? ${nanVal} : (((${input}) - (${prev_y}) > ${risingStep}) ? (${prev_y}) + ${risingStep} : (((${input}) - (${prev_y}) < ${fallingStep}) ? (${prev_y}) + ${fallingStep} : (${input})))`;
 
         return renderStateSlotAssignment(
           state, slot,

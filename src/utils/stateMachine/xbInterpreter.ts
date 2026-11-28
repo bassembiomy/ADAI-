@@ -13,10 +13,15 @@ import { nextGaussianPair } from './xbDeterministicNoise';
 import { evaluateEkfVector, computeEkfJacobian } from './xbEkfExpressions';
 import {
   matrixAdd,
+  matrixAddArith,
   matrixSubtract,
+  matrixSubtractArith,
   matrixInverseGaussJordan,
+  matrixInverseGaussJordanArith,
   matrixMultiply,
+  matrixMultiplyArith,
   matrixTranspose,
+  type MatrixInverseResult,
 } from './xbStaticMatrix';
 import type {
   XBSemanticModel,
@@ -96,9 +101,13 @@ const defaultValue = (type: XBNumericType): XBScalar =>
  *                                   b = h + t, c = h - t
  *   libm blocks (SIN ... ACOSECH, VectorPow)  f(Math.fn(x)) on a float32 argument (D23; an input of another type is converted to
  *                                   float32 first, a float32 signal already is one); reciprocals: COT = 1 / tanf(x), ACOT = atanf(1 / x), ...
- * Not converted here (reported): KALMAN_FILTER / EXTENDED_KALMAN_FILTER (matrix helpers live in xbStaticMatrix.ts),
+ * KALMAN_FILTER / EXTENDED_KALMAN_FILTER: the matrix algebra uses the xbStaticMatrix `*Arith` helpers for a float32 output (the C's grouping).
+ * Not converted here (reported):
  * WHITE_NOISE / BAND_LIMITED_NOISE, WaveformGen (stimulus, stays double), continuous (solver-staged) derivatives.
  */
+/** One left-to-right accumulation from 0 in the compute type (D26 rule 2): s = 0; s = s + t0; s = s + t1; ... (0 + t0 is exact). */
+const chainSum = (A: XBArith, terms: readonly number[]): number => terms.reduce((sum, term) => A.add(sum, term), 0);
+
 /**
  * XBV-434 / D26 rule 1: the arithmetic of an operation. When the operation's float output is float32 every operation
  * (add, sub, mul, div, neg) rounds both operands and the result with Math.fround; a float64 output uses the plain
@@ -1167,9 +1176,9 @@ const evaluateDirectOperation = (
       const rawX = xSlot ? runtime.stateSlots[xSlot.id] : undefined;
       const x = (rawX && rawX.length === nStates ? rawX : (xSlot?.initialValues ?? Array(nStates).fill(0))).map(Number);
       const u = (inputs[0] ?? [0]).map(Number);
-      const y = c.map((cRow, row) => A.add(
-        cRow.reduce((sum, val, col) => A.add(sum, A.mul(val, x[col] ?? 0)), 0),
-        (d[row] ?? []).reduce((sum, val, col) => A.add(sum, A.mul(val, u[col] ?? 0)), 0),
+      // D26 rule 2: ONE left-to-right chain, C*x terms then D*u terms (the generator's grouping), not (sum C*x) + (sum D*u)
+      const y = c.map((cRow, row) => chainSum(A,
+        [...cRow.map((val, col) => A.mul(val, x[col] ?? 0)), ...(d[row] ?? []).map((val, col) => A.mul(val, u[col] ?? 0))],
       ));
       return operation.outputSignalIds.map((signalId) => {
         const portId = runtime.ir.signals[signalId]?.portId;
@@ -1764,15 +1773,22 @@ function writeStateOutputs(
       const d = matrixParameter(operation, 'D', [[]]);
       const yLength = runtime.ir.signals[ySignalId].elementCount;
       const A = arithOf(runtime, operation);
-      const y = Array.from({ length: yLength }, (_, row) => A.add(
-        x.reduce<number>((total, value, column) => A.add(total, A.mul(c[row]?.[column] ?? 0, Number(value))), 0),
-        input.reduce<number>((total, value, column) => A.add(total, A.mul(d[row]?.[column] ?? 0, Number(value))), 0)));
+      const y = Array.from({ length: yLength }, (_, row) => chainSum(A,
+        [...x.map((value, column) => A.mul(c[row]?.[column] ?? 0, Number(value))), ...input.map((value, column) => A.mul(d[row]?.[column] ?? 0, Number(value)))],
+      ));
       writeSignal(runtime, ySignalId, y, faults, operation);
       if (xSlot.signalId !== null) writeSignal(runtime, xSlot.signalId, x, faults, operation);
       return;
     }
   }
   if (operation.type === 'KALMAN_FILTER') {
+    // D26 / XBV-434: a float32 output rounds every operation of the matrix algebra (the C's grouping); float64 keeps the plain helpers.
+    const ar = arithOf(runtime, operation);
+    const f32Ops = ar.computeType === 'float32';
+    const kMul = (a: readonly (readonly number[])[], b: readonly (readonly number[])[]): number[][] => (f32Ops ? matrixMultiplyArith(ar, a, b) : matrixMultiply(a, b));
+    const kAdd = (a: readonly (readonly number[])[], b: readonly (readonly number[])[]): number[][] => (f32Ops ? matrixAddArith(ar, a, b) : matrixAdd(a, b));
+    const kSub = (a: readonly (readonly number[])[], b: readonly (readonly number[])[]): number[][] => (f32Ops ? matrixSubtractArith(ar, a, b) : matrixSubtract(a, b));
+    const kInv = (a: readonly (readonly number[])[], type: XBNumericType): MatrixInverseResult => (f32Ops ? matrixInverseGaussJordanArith(ar, a, type) : matrixInverseGaussJordan(a, type));
     const xSlot = stateSlotForRole(operation, 'x');
     const pSlot = stateSlotForRole(operation, 'P');
     const xHatId = operation.outputSignalIds.find((id) => runtime.ir.signals[id]?.portId === 'x_hat');
@@ -1817,12 +1833,12 @@ function writeStateOutputs(
       // Simulink Kalman Filter order (XBV-167): the state slots hold the prior x[n|n-1], P[n|n-1] (x[0|-1] = x0,
       // P[0|-1] = P0); each tick first updates with y(n) (the outputs are x[n|n]), then predicts for the next tick.
       // Update: innovation = y_meas - C x[n|n-1] (canvas block equation, no feed-through term)
-      const innovation = matrixSubtract(yMeasVec, matrixMultiply(C, xPrev, type, faults), type, faults);
+      const innovation = kSub(yMeasVec, kMul(C, xPrev));
 
       // K = P C' (C P C' + R)^-1
       const cTrans = matrixTranspose(C);
-      const sPre = matrixAdd(matrixMultiply(matrixMultiply(C, pPrev, type, faults), cTrans, type, faults), R, type, faults);
-      const invRes = matrixInverseGaussJordan(sPre, type, faults);
+      const sPre = kAdd(kMul(kMul(C, pPrev), cTrans), R);
+      const invRes = kInv(sPre, type);
 
       let xHat = xPrev;
       let pHat = pPrev;
@@ -1838,18 +1854,18 @@ function writeStateOutputs(
         xHat = xPrev;
         pHat = pPrev;
       } else {
-        K = matrixMultiply(matrixMultiply(pPrev, cTrans, type, faults), invRes.matrix, type, faults);
-        xHat = matrixAdd(xPrev, matrixMultiply(K, innovation, type, faults), type, faults);
-        const kc = matrixMultiply(K, C, type, faults);
-        const ikc = matrixSubtract(I, kc, type, faults);
-        pHat = matrixMultiply(ikc, pPrev, type, faults);
+        K = kMul(kMul(pPrev, cTrans), invRes.matrix);
+        xHat = kAdd(xPrev, kMul(K, innovation));
+        const kc = kMul(K, C);
+        const ikc = kSub(I, kc);
+        pHat = kMul(ikc, pPrev);
       }
       // y_hat = C x_hat (the canvas block equation)
-      const yHat = matrixMultiply(C, xHat, type, faults);
+      const yHat = kMul(C, xHat);
 
       // Predict for the next tick: x[n+1|n] = A x[n|n] + B u(n), P[n+1|n] = A P[n|n] A' + Q
-      const xNext = matrixAdd(matrixMultiply(A, xHat, type, faults), matrixMultiply(B, uVec, type, faults), type, faults);
-      const pNext = matrixAdd(matrixMultiply(matrixMultiply(A, pHat, type, faults), matrixTranspose(A), type, faults), Q, type, faults);
+      const xNext = kAdd(kMul(A, xHat), kMul(B, uVec));
+      const pNext = kAdd(kMul(kMul(A, pHat), matrixTranspose(A)), Q);
 
       // Write state outputs
       const xHatFlat = xHat.map(r => r[0]!);
@@ -1865,6 +1881,13 @@ function writeStateOutputs(
     return;
   }
   if (operation.type === 'EXTENDED_KALMAN_FILTER') {
+    // D26 / XBV-434: a float32 output rounds every operation of the matrix algebra (the C's grouping); float64 keeps the plain helpers.
+    const ar = arithOf(runtime, operation);
+    const f32Ops = ar.computeType === 'float32';
+    const kMul = (a: readonly (readonly number[])[], b: readonly (readonly number[])[]): number[][] => (f32Ops ? matrixMultiplyArith(ar, a, b) : matrixMultiply(a, b));
+    const kAdd = (a: readonly (readonly number[])[], b: readonly (readonly number[])[]): number[][] => (f32Ops ? matrixAddArith(ar, a, b) : matrixAdd(a, b));
+    const kSub = (a: readonly (readonly number[])[], b: readonly (readonly number[])[]): number[][] => (f32Ops ? matrixSubtractArith(ar, a, b) : matrixSubtract(a, b));
+    const kInv = (a: readonly (readonly number[])[], type: XBNumericType): MatrixInverseResult => (f32Ops ? matrixInverseGaussJordanArith(ar, a, type) : matrixInverseGaussJordan(a, type));
     const xSlot = stateSlotForRole(operation, 'x');
     const pSlot = stateSlotForRole(operation, 'P');
     const xHatId = operation.outputSignalIds.find((id) => runtime.ir.signals[id]?.portId === 'x_hat');
@@ -1935,9 +1958,9 @@ function writeStateOutputs(
       const xPredVec = evalVec(fExprs, xPrev, u);
       const xPred = xPredVec.map((v) => [v]);
       const F = computeJacobian(fExprs, xPrev, u);
-      const pPred = matrixAdd(
-        matrixMultiply(matrixMultiply(F, pPrev, type, faults), matrixTranspose(F), type, faults),
-        Q, type, faults,
+      const pPred = kAdd(
+        kMul(kMul(F, pPrev), matrixTranspose(F)),
+        Q,
       );
 
       // Update
@@ -1945,14 +1968,14 @@ function writeStateOutputs(
       const yHatVec = evalVec(hExprs, xPredVec, u);
       const yHat = yHatVec.map((v) => [v]);
       const yMeasVec = yMeas.map((v) => [v]);
-      const innovation = matrixSubtract(yMeasVec, yHat, type, faults);
+      const innovation = kSub(yMeasVec, yHat);
 
       const hTrans = matrixTranspose(H);
-      const sPre = matrixAdd(
-        matrixMultiply(matrixMultiply(H, pPred, type, faults), hTrans, type, faults),
-        R, type, faults,
+      const sPre = kAdd(
+        kMul(kMul(H, pPred), hTrans),
+        R,
       );
-      const invRes = matrixInverseGaussJordan(sPre, type, faults);
+      const invRes = kInv(sPre, type);
 
       let xHat = xPred;
       let pHat = pPred;
@@ -1970,14 +1993,13 @@ function writeStateOutputs(
         const I: number[][] = Array.from({ length: xLength }, (_, r) =>
           Array.from({ length: xLength }, (_, c) => (r === c ? 1 : 0)),
         );
-        K = matrixMultiply(matrixMultiply(pPred, hTrans, type, faults), invRes.matrix, type, faults);
-        xHat = matrixAdd(xPred, matrixMultiply(K, innovation, type, faults), type, faults);
-        const kh = matrixMultiply(K, H, type, faults);
-        const ikh = matrixSubtract(I, kh, type, faults);
-        pHat = matrixAdd(
-          matrixMultiply(matrixMultiply(ikh, pPred, type, faults), matrixTranspose(ikh), type, faults),
-          matrixMultiply(matrixMultiply(K, R, type, faults), matrixTranspose(K), type, faults),
-          type, faults,
+        K = kMul(kMul(pPred, hTrans), invRes.matrix);
+        xHat = kAdd(xPred, kMul(K, innovation));
+        const kh = kMul(K, H);
+        const ikh = kSub(I, kh);
+        pHat = kAdd(
+          kMul(kMul(ikh, pPred), matrixTranspose(ikh)),
+          kMul(kMul(K, R), matrixTranspose(K)),
         );
       }
 
@@ -2126,9 +2148,8 @@ const statefulUpdate = (
     const A = arithOf(runtime, effectiveOp);
     return {
       [xSlot.id]: state.map((_, row) => convertValue(
-        A.add(
-          state.reduce((sum, value, column) => A.add(sum, A.mul(a[row]?.[column] ?? 0, value)), 0),
-          inputValues.reduce((sum, value, column) => A.add(sum, A.mul(b[row]?.[column] ?? 0, value)), 0),
+        chainSum(A,
+          [...state.map((value, column) => A.mul(a[row]?.[column] ?? 0, value)), ...inputValues.map((value, column) => A.mul(b[row]?.[column] ?? 0, value))],
         ),
         xSlot.numericType, faults, effectiveOp,
       )),
