@@ -77,6 +77,10 @@ export class XbridgesEngine {
   private sortedBlocks: XBlock[] = [];
   private cycleBlocks: XBlock[] = [];
   private downstreamBlocks: XBlock[] = [];
+  /** Blocks evaluated in every algebraic-loop iteration: the cycle blocks plus the feed-forward blocks lying on a path
+   *  from one loop to another (XBV-440), in the order cycle/path blocks must be computed. Equals cycleBlocks when no
+   *  such path exists. */
+  private loopEvalBlocks: XBlock[] = [];
   private nextSampleTime = new Map<string, number>();
 
   /** Restores a discrete block's sample-hit grid from an engine snapshot (hit index and next scheduled tick). */
@@ -617,6 +621,60 @@ export class XbridgesEngine {
       }
     }
 
+    // XBV-440: a block that is not on a cycle itself but lies on a feedthrough path from a loop to a loop (Lx -> sat -> gj -> s)
+    // belongs to the loop iteration: the second loop is solved with the current value of the path, not the one left by the
+    // previous evaluation. Such blocks leave `downstreamBlocks`; the loop evaluation runs the strongly connected components
+    // and these path blocks in topological order of the condensation (model order inside a component and between ties).
+    let loopEvalBlocks: XBlock[] = cycleBlocks;
+    if (cycleBlocks.length > 0 && downstreamBlocks.length > 0) {
+      const cycleIds = new Set(cycleBlocks.map(b => b.id));
+      const reach = (seeds: string[], next: (id: string) => string[]): Set<string> => {
+        const seen = new Set<string>();
+        const stack = [...seeds];
+        while (stack.length > 0) {
+          const cur = stack.pop()!;
+          next(cur).forEach(to => { if (!seen.has(to)) { seen.add(to); stack.push(to); } });
+        }
+        return seen;
+      };
+      const succ = (id: string) => (adjList.get(id) ?? []).filter(e => e.ft).map(e => e.to);
+      const preds = new Map<string, string[]>();
+      adjList.forEach((edges, from) => edges.forEach(e => { if (e.ft) { if (!preds.has(e.to)) preds.set(e.to, []); preds.get(e.to)!.push(from); } }));
+      const fromLoops = reach([...cycleIds], succ);
+      const toLoops = reach([...cycleIds], id => preds.get(id) ?? []);
+      const bridge = downstreamBlocks.filter(b => fromLoops.has(b.id) && toLoops.has(b.id));
+      if (bridge.length > 0) {
+        const bridgeIds = new Set(bridge.map(b => b.id));
+        const nodes = missing.filter(b => cycleIds.has(b.id) || bridgeIds.has(b.id));
+        const inSet = new Set(nodes.map(b => b.id));
+        const reachFrom = new Map(nodes.map(b => [b.id, reach([b.id], id => succ(id).filter(t => inSet.has(t)))] as const));
+        // component representative: the first node (model order) that is on a common cycle with this one
+        const comp = new Map<string, string>();
+        nodes.forEach(b => {
+          const mate = nodes.find(o => o.id === b.id || (reachFrom.get(b.id)!.has(o.id) && reachFrom.get(o.id)!.has(b.id)));
+          comp.set(b.id, mate ? mate.id : b.id);
+        });
+        const compOrder = [...new Set(nodes.map(b => comp.get(b.id)!))];
+        const indeg = new Map<string, number>(compOrder.map(c => [c, 0] as [string, number]));
+        const compSucc = new Map<string, Set<string>>(compOrder.map(c => [c, new Set<string>()]));
+        nodes.forEach(b => succ(b.id).forEach(t => {
+          if (!inSet.has(t)) return;
+          const a = comp.get(b.id)!, c = comp.get(t)!;
+          if (a !== c && !compSucc.get(a)!.has(c)) { compSucc.get(a)!.add(c); indeg.set(c, indeg.get(c)! + 1); }
+        }));
+        const orderedComps: string[] = [];
+        const ready = compOrder.filter(c => indeg.get(c) === 0);
+        while (ready.length > 0) {
+          ready.sort((x, y) => compOrder.indexOf(x) - compOrder.indexOf(y));
+          const c = ready.shift()!;
+          orderedComps.push(c);
+          compSucc.get(c)!.forEach(t => { indeg.set(t, indeg.get(t)! - 1); if (indeg.get(t) === 0) ready.push(t); });
+        }
+        loopEvalBlocks = orderedComps.flatMap(c => nodes.filter(b => comp.get(b.id) === c));
+        for (let i = downstreamBlocks.length - 1; i >= 0; i--) if (bridgeIds.has(downstreamBlocks[i].id)) downstreamBlocks.splice(i, 1);
+      }
+    }
+
     // Simulink-equivalent compile-time checks (connectivity, sample times / solver, parameter constraints).
     this.diagnostics.push(...runModelChecks(this.flatBlocks, this.flatConnections, this.options));
 
@@ -628,7 +686,8 @@ export class XbridgesEngine {
     this.sortedBlocks = sortedBlocks;
     this.cycleBlocks = cycleBlocks;
     this.downstreamBlocks = downstreamBlocks;
-    this.executionOrder = [...sortedBlocks, ...cycleBlocks, ...downstreamBlocks];
+    this.loopEvalBlocks = loopEvalBlocks;
+    this.executionOrder = [...sortedBlocks, ...loopEvalBlocks, ...downstreamBlocks];
     this.propagateDimensions();
 
     // 3. Initialize signal map, sample times, and ZOH caches
@@ -766,7 +825,7 @@ export class XbridgesEngine {
     // Modes of discontinuous blocks inside the loop must reflect the solution, not an intermediate iterate: one more
     // pass at the solution fixes them (major steps) before minor steps hold them.
     if (!this.fatal && !(tempStates !== undefined)) {
-      this.cycleBlocks.forEach(b => this.executeBlockOrCache(b, time, tempStates));
+      this.loopEvalBlocks.forEach(b => this.executeBlockOrCache(b, time, tempStates));
     }
   }
 
@@ -857,7 +916,7 @@ export class XbridgesEngine {
       setZ(z);
       const fVal: number[] = new Array(n).fill(0);
       
-      this.cycleBlocks.forEach(block => {
+      this.loopEvalBlocks.forEach(block => {
         const inputValues = this.gatherInputs(block);
         const currentState = tempStates?.has(block.id) ? tempStates.get(block.id) : block.state;
         try {
@@ -1103,7 +1162,7 @@ export class XbridgesEngine {
     const verifiedCandidate = (exactSweep: boolean): boolean => {
       // An unchanged sweep over blocks that all really execute (no held sampled-output cache) already evaluated F at z and
       // returned z exactly: nothing more to evaluate.
-      if (exactSweep && !this.cycleBlocks.some(b => this.sampleTimeOf(b) > 0)) return true;
+      if (exactSweep && !this.loopEvalBlocks.some(b => this.sampleTimeOf(b) > 0)) return true;
       const zb = getZ();
       const fb = evaluateF(zb);
       if (!finite(fb)) return false;
@@ -1150,7 +1209,7 @@ export class XbridgesEngine {
     const MAX_DEFERRALS = 3;
     let deferrals = 0;
     for (let pass = 0; pass < maxPasses; pass++) {
-      this.cycleBlocks.forEach(b => this.executeBlockOrCache(b, time, tempStates));
+      this.loopEvalBlocks.forEach(b => this.executeBlockOrCache(b, time, tempStates));
       const cur = snapshot();
       // A diverged sweep (Infinity / NaN) is never a settled loop: Newton restarts from the pre-sweep values.
       if (!cur.every(isFiniteValue)) break;
