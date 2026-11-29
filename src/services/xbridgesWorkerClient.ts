@@ -2,7 +2,7 @@ import type {
   XbridgesWorkerRequest,
   XbridgesWorkerResponse,
 } from '../engine/xbridges/xbridgesWorkerProtocol';
-import type { XModel } from '../engine/xbridges/types';
+import type { SolverOptions, XModel } from '../engine/xbridges/types';
 
 function serializeModelForWorker(model: XModel): XModel {
   return {
@@ -11,6 +11,7 @@ function serializeModelForWorker(model: XModel): XModel {
       const {
         execute: _execute,
         evaluateDerivatives: _evaluateDerivatives,
+        updateDiscrete: _updateDiscrete,
         ZeroCrossingFn: _zeroCrossingFn,
         ...serializableBlock
       } = block;
@@ -68,6 +69,7 @@ export class XbridgesWorkerClient {
 
       if (!response.ok) {
         const err = new Error(response.error?.message || 'X-Bridges worker error');
+        if (response.diagnostics) (err as Error & { diagnostics?: unknown }).diagnostics = response.diagnostics;
         if (response.error?.stack) err.stack = response.error.stack;
         current.reject(err);
       } else {
@@ -115,13 +117,14 @@ export class XbridgesWorkerClient {
     }
   }
 
-  public compile(model: XModel, time = 0): Promise<XbridgesWorkerResponse> {
+  public compile(model: XModel, time = 0, solverOptions?: Partial<SolverOptions>): Promise<XbridgesWorkerResponse> {
     if (!this.worker) return Promise.reject(new Error('X-Bridges worker is unavailable'));
     const requestId = this.nextId++;
     const request: XbridgesWorkerRequest = {
       requestId,
       type: 'compile',
       model: serializeModelForWorker(model),
+      solverOptions,
       time,
       dt: 0,
     };
@@ -130,7 +133,14 @@ export class XbridgesWorkerClient {
       const item: PendingStep = { request, resolve, reject };
       if (this.activePending === null) {
         this.activePending = item;
-        this.worker!.postMessage(request);
+        try {
+          this.worker!.postMessage(request);
+        } catch (err: any) {
+          // A request that cannot be posted (e.g. DataCloneError) must not leave the client in flight forever.
+          this.activePending = null;
+          reject(new Error(err?.message || 'Failed to dispatch to X-Bridges worker'));
+          this.processQueue();
+        }
       } else {
         this.queue.push(item);
       }
@@ -152,7 +162,14 @@ export class XbridgesWorkerClient {
       const item: PendingStep = { request, resolve, reject };
       if (this.activePending === null) {
         this.activePending = item;
-        this.worker!.postMessage(request);
+        try {
+          this.worker!.postMessage(request);
+        } catch (err: any) {
+          // A request that cannot be posted (e.g. DataCloneError) must not leave the client in flight forever.
+          this.activePending = null;
+          reject(new Error(err?.message || 'Failed to dispatch to X-Bridges worker'));
+          this.processQueue();
+        }
       } else {
         this.queue.push(item);
       }

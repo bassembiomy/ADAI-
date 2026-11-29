@@ -1,7 +1,11 @@
+import { restoreBlockStates, snapshotBlockStates } from './stateSnapshot';
 import { XbridgesEngine } from './XbridgesEngine';
 import { SolverOptions } from './types';
 import { VectorUtils } from './VectorUtils';
 import { AdaptiveSolver } from './AdaptiveSolver';
+import { StiffSolver } from './StiffSolver';
+import { resolveSimulationConfig } from './simulationConfig';
+import { runBatchSolver, reportUnsupportedSolver, canonicalSolver } from './liveStep';
 
 // Dormand-Prince coefficients for ODE5 fixed step
 const C_DP = [0, 1/5, 3/10, 4/5, 8/9, 1, 1];
@@ -17,6 +21,13 @@ const A_DP = [
 const B5_DP = [35/384, 0, 500/1113, 125/192, -2187/6784, 11/84, 0];
 
 export class Solvers {
+  /** One batch step; a faulted step commits nothing, the step-start block states are restored (XBV-403 / 404). */
+  private static guardedStep(engine: XbridgesEngine, step: () => void) {
+    const start = snapshotBlockStates(engine);
+    step();
+    if (engine.hasFatalError()) restoreBlockStates(start);
+  }
+
   // ODE1: Euler Method
   static stepEuler(engine: XbridgesEngine, t: number, dt: number) {
       engine.computeOutputs(t);
@@ -30,6 +41,7 @@ export class Solvers {
            nextStates.set(blockId, nextState);
         }
       });
+      if (engine.hasFatalError()) return; // a faulted step commits nothing (XBV-403 / XBV-404)
       engine.commitStateUpdates(nextStates);
   }
 
@@ -37,53 +49,45 @@ export class Solvers {
     const startTime = options.startTime;
     const stopTime = options.stopTime;
     const dt = options.fixedStep || 0.01;
-    const zeroTol = options.zeroTol || 1e-6;
     
     let t = startTime;
     let c = 0.0;
     
     engine.options = options;
     
-    while (t < stopTime) {
+    while (t < stopTime && !engine.hasFatalError()) {
       let currentStep = dt;
       if (t + currentStep > stopTime) {
         currentStep = stopTime - t;
       }
       
-      const statesPrev = new Map<string, any>();
-      engine.executionOrder.forEach(b => {
-        if (b.state !== undefined) statesPrev.set(b.id, JSON.parse(JSON.stringify(b.state)));
-      });
-      
-      this.stepEuler(engine, t, currentStep);
-      
-      const statesCurr = new Map<string, any>();
-      engine.executionOrder.forEach(b => {
-        if (b.state !== undefined) statesCurr.set(b.id, JSON.parse(JSON.stringify(b.state)));
-      });
-      
-      const zcPrev = engine.getZeroCrossings(t, statesPrev);
-      const zcCurr = engine.getZeroCrossings(t + currentStep, statesCurr);
-      
-      if (engine.hasZeroCrossingSignChange(zcPrev, zcCurr)) {
-        const tEvent = engine.bracketZeroCrossing(t, t + currentStep, statesPrev, statesCurr, zeroTol);
-        engine.commitStateUpdates(statesPrev);
-        
-        const hEvent = tEvent - t;
-        this.stepEuler(engine, t, hEvent);
-        
-        const y = hEvent - c;
-        const temp = t + y;
-        c = (temp - t) - y;
-        t = temp;
-      } else {
-        const y = currentStep - c;
-        const temp = t + y;
-        c = (temp - t) - y;
-        t = temp;
-      }
+      Solvers.guardedStep(engine, () => this.stepEuler(engine, t, currentStep));
+      const y = currentStep - c;
+      const temp = t + y;
+      c = (temp - t) - y;
+      t = temp;
     }
-    engine.computeOutputs(stopTime);
+    engine.finishAtStopTime(stopTime);
+  }
+
+  // Discrete (fixed-step, no continuous states): outputs and discrete updates only, no integration.
+  static stepDiscrete(engine: XbridgesEngine, t: number, _dt: number) {
+      engine.computeOutputs(t);
+      engine.updateDiscreteStates(t);
+  }
+
+  static runDiscrete(engine: XbridgesEngine, options: SolverOptions) {
+    const startTime = options.startTime;
+    const stopTime = options.stopTime;
+    const dt = options.fixedStep || 0.01;
+    engine.options = options;
+    const n = Math.max(0, Math.round((stopTime - startTime) / dt - 1e-9));
+    const steps = startTime + n * dt < stopTime - 1e-12 ? n + 1 : n;
+    for (let i = 0; i < steps && !engine.hasFatalError(); i++) {
+      const t = startTime + i * dt;
+      this.stepDiscrete(engine, t, Math.min(dt, stopTime - t));
+    }
+    engine.finishAtStopTime(stopTime);
   }
 
   // ODE2: Heun's Method
@@ -113,6 +117,7 @@ export class Solvers {
           nextStates.set(blockId, VectorUtils.integrateState(block.state, delta, 1));
         }
       });
+      if (engine.hasFatalError()) return; // a faulted step commits nothing (XBV-403 / XBV-404)
       engine.commitStateUpdates(nextStates);
   }
 
@@ -120,53 +125,25 @@ export class Solvers {
     const startTime = options.startTime;
     const stopTime = options.stopTime;
     const dt = options.fixedStep || 0.01;
-    const zeroTol = options.zeroTol || 1e-6;
     
     let t = startTime;
     let c = 0.0;
     
     engine.options = options;
     
-    while (t < stopTime) {
+    while (t < stopTime && !engine.hasFatalError()) {
       let currentStep = dt;
       if (t + currentStep > stopTime) {
         currentStep = stopTime - t;
       }
       
-      const statesPrev = new Map<string, any>();
-      engine.executionOrder.forEach(b => {
-        if (b.state !== undefined) statesPrev.set(b.id, JSON.parse(JSON.stringify(b.state)));
-      });
-      
-      this.stepODE2(engine, t, currentStep);
-      
-      const statesCurr = new Map<string, any>();
-      engine.executionOrder.forEach(b => {
-        if (b.state !== undefined) statesCurr.set(b.id, JSON.parse(JSON.stringify(b.state)));
-      });
-      
-      const zcPrev = engine.getZeroCrossings(t, statesPrev);
-      const zcCurr = engine.getZeroCrossings(t + currentStep, statesCurr);
-      
-      if (engine.hasZeroCrossingSignChange(zcPrev, zcCurr)) {
-        const tEvent = engine.bracketZeroCrossing(t, t + currentStep, statesPrev, statesCurr, zeroTol);
-        engine.commitStateUpdates(statesPrev);
-        
-        const hEvent = tEvent - t;
-        this.stepODE2(engine, t, hEvent);
-        
-        const y = hEvent - c;
-        const temp = t + y;
-        c = (temp - t) - y;
-        t = temp;
-      } else {
-        const y = currentStep - c;
-        const temp = t + y;
-        c = (temp - t) - y;
-        t = temp;
-      }
+      Solvers.guardedStep(engine, () => this.stepODE2(engine, t, currentStep));
+      const y = currentStep - c;
+      const temp = t + y;
+      c = (temp - t) - y;
+      t = temp;
     }
-    engine.computeOutputs(stopTime);
+    engine.finishAtStopTime(stopTime);
   }
 
   // ODE3: Bogacki-Shampine 3rd Order Fixed-Step
@@ -217,6 +194,7 @@ export class Solvers {
           nextStates.set(blockId, VectorUtils.integrateState(block.state, delta, 1));
         }
       });
+      if (engine.hasFatalError()) return; // a faulted step commits nothing (XBV-403 / XBV-404)
       engine.commitStateUpdates(nextStates);
   }
 
@@ -224,53 +202,25 @@ export class Solvers {
     const startTime = options.startTime;
     const stopTime = options.stopTime;
     const dt = options.fixedStep || 0.01;
-    const zeroTol = options.zeroTol || 1e-6;
     
     let t = startTime;
     let c = 0.0;
     
     engine.options = options;
     
-    while (t < stopTime) {
+    while (t < stopTime && !engine.hasFatalError()) {
       let currentStep = dt;
       if (t + currentStep > stopTime) {
         currentStep = stopTime - t;
       }
       
-      const statesPrev = new Map<string, any>();
-      engine.executionOrder.forEach(b => {
-        if (b.state !== undefined) statesPrev.set(b.id, JSON.parse(JSON.stringify(b.state)));
-      });
-      
-      this.stepODE3(engine, t, currentStep);
-      
-      const statesCurr = new Map<string, any>();
-      engine.executionOrder.forEach(b => {
-        if (b.state !== undefined) statesCurr.set(b.id, JSON.parse(JSON.stringify(b.state)));
-      });
-      
-      const zcPrev = engine.getZeroCrossings(t, statesPrev);
-      const zcCurr = engine.getZeroCrossings(t + currentStep, statesCurr);
-      
-      if (engine.hasZeroCrossingSignChange(zcPrev, zcCurr)) {
-        const tEvent = engine.bracketZeroCrossing(t, t + currentStep, statesPrev, statesCurr, zeroTol);
-        engine.commitStateUpdates(statesPrev);
-        
-        const hEvent = tEvent - t;
-        this.stepODE3(engine, t, hEvent);
-        
-        const y = hEvent - c;
-        const temp = t + y;
-        c = (temp - t) - y;
-        t = temp;
-      } else {
-        const y = currentStep - c;
-        const temp = t + y;
-        c = (temp - t) - y;
-        t = temp;
-      }
+      Solvers.guardedStep(engine, () => this.stepODE3(engine, t, currentStep));
+      const y = currentStep - c;
+      const temp = t + y;
+      c = (temp - t) - y;
+      t = temp;
     }
-    engine.computeOutputs(stopTime);
+    engine.finishAtStopTime(stopTime);
   }
 
   // ODE4: Runge-Kutta 4th Order
@@ -333,6 +283,7 @@ export class Solvers {
         }
       });
 
+      if (engine.hasFatalError()) return; // a faulted step commits nothing (XBV-403 / XBV-404)
       engine.commitStateUpdates(nextStates);
   }
 
@@ -340,53 +291,25 @@ export class Solvers {
     const startTime = options.startTime;
     const stopTime = options.stopTime;
     const dt = options.fixedStep || 0.01;
-    const zeroTol = options.zeroTol || 1e-6;
     
     let t = startTime;
     let c = 0.0;
     
     engine.options = options;
     
-    while (t < stopTime) {
+    while (t < stopTime && !engine.hasFatalError()) {
       let currentStep = dt;
       if (t + currentStep > stopTime) {
         currentStep = stopTime - t;
       }
       
-      const statesPrev = new Map<string, any>();
-      engine.executionOrder.forEach(b => {
-        if (b.state !== undefined) statesPrev.set(b.id, JSON.parse(JSON.stringify(b.state)));
-      });
-      
-      this.stepRK4(engine, t, currentStep);
-      
-      const statesCurr = new Map<string, any>();
-      engine.executionOrder.forEach(b => {
-        if (b.state !== undefined) statesCurr.set(b.id, JSON.parse(JSON.stringify(b.state)));
-      });
-      
-      const zcPrev = engine.getZeroCrossings(t, statesPrev);
-      const zcCurr = engine.getZeroCrossings(t + currentStep, statesCurr);
-      
-      if (engine.hasZeroCrossingSignChange(zcPrev, zcCurr)) {
-        const tEvent = engine.bracketZeroCrossing(t, t + currentStep, statesPrev, statesCurr, zeroTol);
-        engine.commitStateUpdates(statesPrev);
-        
-        const hEvent = tEvent - t;
-        this.stepRK4(engine, t, hEvent);
-        
-        const y = hEvent - c;
-        const temp = t + y;
-        c = (temp - t) - y;
-        t = temp;
-      } else {
-        const y = currentStep - c;
-        const temp = t + y;
-        c = (temp - t) - y;
-        t = temp;
-      }
+      Solvers.guardedStep(engine, () => this.stepRK4(engine, t, currentStep));
+      const y = currentStep - c;
+      const temp = t + y;
+      c = (temp - t) - y;
+      t = temp;
     }
-    engine.computeOutputs(stopTime);
+    engine.finishAtStopTime(stopTime);
   }
 
   // ODE5: Dormand-Prince Fixed-Step
@@ -430,6 +353,7 @@ export class Solvers {
           nextStates.set(blockId, VectorUtils.integrateState(block.state, delta, 1));
         }
       });
+      if (engine.hasFatalError()) return; // a faulted step commits nothing (XBV-403 / XBV-404)
       engine.commitStateUpdates(nextStates);
   }
 
@@ -437,74 +361,66 @@ export class Solvers {
     const startTime = options.startTime;
     const stopTime = options.stopTime;
     const h = options.fixedStep || 0.01;
-    const zeroTol = options.zeroTol || 1e-6;
     
     let t = startTime;
     let c = 0.0;
     
     engine.options = options;
     
-    while (t < stopTime) {
+    while (t < stopTime && !engine.hasFatalError()) {
       let currentStep = h;
       if (t + currentStep > stopTime) {
         currentStep = stopTime - t;
       }
       
-      const statesPrev = new Map<string, any>();
-      engine.executionOrder.forEach(b => {
-        if (b.state !== undefined) statesPrev.set(b.id, JSON.parse(JSON.stringify(b.state)));
-      });
-      
-      this.stepODE5(engine, t, currentStep);
-      
-      const statesCurr = new Map<string, any>();
-      engine.executionOrder.forEach(b => {
-        if (b.state !== undefined) statesCurr.set(b.id, JSON.parse(JSON.stringify(b.state)));
-      });
-      
-      const zcPrev = engine.getZeroCrossings(t, statesPrev);
-      const zcCurr = engine.getZeroCrossings(t + currentStep, statesCurr);
-      
-      if (engine.hasZeroCrossingSignChange(zcPrev, zcCurr)) {
-        const tEvent = engine.bracketZeroCrossing(t, t + currentStep, statesPrev, statesCurr, zeroTol);
-        engine.commitStateUpdates(statesPrev);
-        
-        const hEvent = tEvent - t;
-        this.stepODE5(engine, t, hEvent);
-        
-        const y = hEvent - c;
-        const temp = t + y;
-        c = (temp - t) - y;
-        t = temp;
-      } else {
-        const y = currentStep - c;
-        const temp = t + y;
-        c = (temp - t) - y;
-        t = temp;
-      }
+      Solvers.guardedStep(engine, () => this.stepODE5(engine, t, currentStep));
+      const y = currentStep - c;
+      const temp = t + y;
+      c = (temp - t) - y;
+      t = temp;
     }
-    engine.computeOutputs(stopTime);
+    engine.finishAtStopTime(stopTime);
   }
 
   static runFixedStep(engine: XbridgesEngine, options: SolverOptions) {
       engine.options = options;
+      // A fixed step the user gave is kept for ode23 / ode45 as their first step; 'auto' / unset leaves the first step to the
+      // MATLAB initial-step heuristic (XBV-429). Batch ode23 / ode45 log every internal step (no output grid); a user fixedStep only sets the first step, capped by maxStep. engine.options keeps the resolved value.
+      const userFixedStep = typeof options.fixedStep === 'number' && Number.isFinite(options.fixedStep) && options.fixedStep > 0;
+      // Resolve start/stop/fixed step ('auto') the way Simulink's Solver pane does.
       engine.compile(options.startTime);
-
-      const solver = options.solver as string;
-      if (solver === 'ode45') {
-          AdaptiveSolver.runODE45(engine, options);
-      } else if (solver === 'ode23') {
-          AdaptiveSolver.runODE23(engine, options);
-      } else if (solver === 'ode4' || solver === 'rk4') {
-          this.runRK4(engine, options);
-      } else if (solver === 'ode3') {
-          this.runODE3(engine, options);
-      } else if (solver === 'ode2') {
-          this.runODE2(engine, options);
-      } else if (solver === 'ode5') {
-          this.runODE5(engine, options);
-      } else {
-          this.runEuler(engine, options);
+      const resolved = resolveSimulationConfig(
+        { solver: options.solver as string, startTime: options.startTime, stopTime: options.stopTime, fixedStep: (options.fixedStep as number | 'auto' | undefined) ?? 'auto' },
+        engine.getFlatBlocks(),
+      );
+      const configDiagnostics = [...resolved.diagnostics];
+      if (options.stopTime === Number.POSITIVE_INFINITY) {
+        configDiagnostics.push({
+          severity: 'error', code: 'STOP_TIME_INFINITE_BATCH',
+          message: 'A batch run needs a finite stop time; infinite stop time is only for the live canvas.',
+        });
       }
+      if (configDiagnostics.some(d => d.severity === 'error')) {
+        engine.diagnostics.push(...configDiagnostics);
+        return;
+      }
+      if (options.fixedStep !== resolved.fixedStep) {
+        options = { ...options, fixedStep: resolved.fixedStep };
+        engine.options = options;
+      }
+      // Recompile so the compile-time checks and sample-hit schedule use the resolved options.
+      const compileDiagnostics = engine.compile(options.startTime);
+      engine.diagnostics.push(...configDiagnostics);
+      // A model that fails its compile-time checks is not simulated (Simulink: update diagram fails).
+      if (compileDiagnostics.some(d => d.severity === 'error')) return;
+
+      // One dispatch for canvas, worker and batch (liveStep.ts); an unknown name is refused, never run as Euler.
+      const canon = canonicalSolver(options.solver);
+      const solverOptions = !userFixedStep && (canon === 'ode45' || canon === 'ode23') ? { ...options, fixedStep: undefined } : options;
+      if (!runBatchSolver(engine, options.solver as string, solverOptions)) reportUnsupportedSolver(engine, options.solver);
   }
+
+  // ODE14x: implicit extrapolation (stiff), single step for the live canvas worker
+  static stepODE14x = (engine: XbridgesEngine, t: number, h: number, opts?: { extrapolationOrder?: number; newtonIterations?: number }) =>
+    StiffSolver.stepODE14x(engine, t, h, opts);
 }

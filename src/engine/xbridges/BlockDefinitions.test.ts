@@ -250,9 +250,10 @@ describe('X-Bridges Learning Models Block Tests', () => {
     // With refs = [0.8, 0.4, -0.2], Saddle offset is (0.8 + (-0.2))/2 = 0.3.
     // Shifted refs = [0.8 - 0.3, 0.4 - 0.3, -0.2 - 0.3] = [0.5, 0.1, -0.5].
     // Normalized refs (mapped from -1..1 to 0..1) = [(0.5+1)/2, (0.1+1)/2, (-0.5+1)/2] = [0.75, 0.55, 0.25].
-    // At tRel = 0.5 (mid-carrier), Ga and Gb should be 1 (ref > tRel), Gc should be 0.
+    // Symmetric triangle carrier (XBV-070, WP-21 batch G): 0 -> 1 -> 0 over one period, so at tRel = 0.25 the carrier is 0.5;
+    // Ga and Gb are 1 (ref > 0.5), Gc is 0.
     const refs = [0.8, 0.4, -0.2];
-    const time = 0.0001; // tRel = (0.0001 % 0.0002) / 0.0002 = 0.5
+    const time = 0.00005; // tRel = (0.00005 % 0.0002) / 0.0002 = 0.25
     const res = pwmBlock.execute(refs, pwmBlock.params, null, time);
     
     expect(res.outputs).toEqual([1, 1, 0]);
@@ -981,7 +982,8 @@ describe('X-Bridges Learning Models Block Tests', () => {
     };
 
     const engine = new XbridgesEngine(model as any);
-    const diagnostics = engine.compile();
+    // Unconnected-port warnings (Simulink defaults) may accompany it; exactly one error is expected.
+    const diagnostics = engine.compile().filter(d => d.severity === 'error');
 
     expect(diagnostics.length).toBe(1);
     expect(diagnostics[0].code).toBe('MISSING_FIS_CONFIG');
@@ -1192,7 +1194,9 @@ describe('X-Bridges Learning Models Block Tests', () => {
     expect(val).toBeCloseTo(2.71828, 3);
   });
 
-  it('TC-SIM-08: Zero-Crossing Detection and Step Correction', () => {
+  // D15 (WP-21 E5): fixed-step solvers do not locate zero crossings; event location is a variable-step feature, so this
+  // check runs the batch with ode45 (output step 0.1).
+  it('TC-SIM-08: Zero-Crossing Detection and Step Correction (variable step, ode45)', () => {
     const evalTimes: number[] = [];
     const blocks = [
       BLOCK_LIBRARY['Step']('step_src', { stepTime: 0.573, initialValue: 0.0, finalValue: 2.0 }),
@@ -1216,7 +1220,7 @@ describe('X-Bridges Learning Models Block Tests', () => {
     const engine = new XbridgesEngine(model as any);
 
     Solvers.runFixedStep(engine, {
-      solver: 'rk4',
+      solver: 'ode45',
       startTime: 0,
       stopTime: 1.0,
       fixedStep: 0.1,
@@ -1254,8 +1258,8 @@ describe('X-Bridges Learning Models Block Tests', () => {
       expect(res.outputs[0]).toEqual([[1, 0], [0, 1]]);
     });
 
-    it('should extract submatrices correctly', () => {
-      const subBlock = BLOCK_LIBRARY['SubMatrix']('sub', { rowStart: 0, rowEnd: 0, colStart: 1, colEnd: 2 });
+    it('should extract submatrices correctly (one-based indices, Simulink Submatrix; XBV-052)', () => {
+      const subBlock = BLOCK_LIBRARY['SubMatrix']('sub', { rowStart: 1, rowEnd: 1, colStart: 2, colEnd: 3 });
       const res = subBlock.execute([[[1, 2, 3], [4, 5, 6]]], subBlock.params, {}, 0);
       expect(res.outputs[0]).toEqual([[2, 3]]);
     });
@@ -1328,9 +1332,12 @@ describe('X-Bridges Learning Models Block Tests', () => {
   describe('DEM Particle Simulation and Washing Machine Blocks', () => {
     it('should execute DEM_DRUM and update angle based on RPM', () => {
       const drumBlock = BLOCK_LIBRARY['DEM_DRUM']('drum_test', { drum_radius: 0.8 });
-      const state = { angle: 0, initialized: true };
-      const res = drumBlock.execute([45], drumBlock.params, state, 0);
-      expect(res.outputs[0]).toBeGreaterThan(0); // angle
+      // XBV-130 (WP-21 batch I): the angle integrates rpm over the elapsed time, so the first sample (no time elapsed) is 0
+      // and after 0.1 s at 45 rpm it is 45 * 2 pi / 60 * 0.1.
+      const first = drumBlock.execute([45], drumBlock.params, drumBlock.state, 0);
+      expect(first.outputs[0]).toBe(0);
+      const res = drumBlock.execute([45], drumBlock.params, first.nextState ?? drumBlock.state, 0.1);
+      expect(res.outputs[0]).toBeCloseTo((45 * 2 * Math.PI) / 60 * 0.1, 10); // angle
       expect(res.outputs[1]).toBeCloseTo((45 * 2 * Math.PI) / 60, 4); // omega
       expect(res.outputs[2]).toEqual([0.8, res.outputs[0], res.outputs[1]]); // drum_state
     });

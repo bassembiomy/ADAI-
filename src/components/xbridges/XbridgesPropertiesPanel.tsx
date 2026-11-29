@@ -4,6 +4,30 @@ import { XBlock, XPort } from '../../engine/xbridges/types';
 import { X, Plus, Trash2, Settings2, Hash, Layers, Activity } from 'lucide-react';
 import { polyToString, zpgToString } from '../../engine/xbridges/BlockDefinitions';
 import { VectorUtils } from '../../engine/xbridges/VectorUtils';
+import { evaluateParameter } from '../../engine/xbridges/parameterEvaluation';
+import { parameterKind } from '../../engine/xbridges/parameterSchema';
+import { getPowertrainSpec } from '../../engine/xbridges/powertrain';
+import type { ParameterKind } from '../../engine/xbridges/parameterEvaluation';
+
+/**
+ * Kind of a powertrain (PT_*) scalar parameter from its spec (ptSpec.ts): the full range (min / max, each inclusive or
+ * exclusive) is enforced; no bounds -> any finite number. Plain 0-exclusive and 0-inclusive bounds keep their short kinds.
+ */
+function powertrainParameterKind(type: string, key: string): ParameterKind | undefined {
+  const ps = getPowertrainSpec(type)?.params.find(p => p.name === key);
+  if (!ps || ps.kind !== 'scalar') return undefined;
+  if (ps.max === undefined) {
+    if (ps.min === 0 && ps.minExclusive) return { kind: 'positive' };
+    if (ps.min === 0) return { kind: 'nonnegative' };
+  }
+  if (ps.min === undefined && ps.max === undefined) return { kind: 'number' };
+  return {
+    kind: 'range',
+    ...(ps.min !== undefined ? { min: ps.min, minExclusive: !!ps.minExclusive } : {}),
+    ...(ps.max !== undefined ? { max: ps.max, maxExclusive: !!ps.maxExclusive } : {}),
+  };
+}
+import { DoeSweeperPanel } from './powertrain/DoeSweeperPanel';
 
 interface Props {
   block: XBlock | null;
@@ -15,6 +39,12 @@ interface Props {
   isCollapsed?: boolean;
   onCollapseToggle?: (collapsed: boolean) => void;
   requirementAssignments?: React.ReactNode;
+  availableBlocks?: { id: string; type: string; label?: string; params: Record<string, any> }[];
+  onExportDoeData?: (headers: string[], data: number[][]) => void;
+  /** Reports invalid text left in a parameter editor (text) or its correction (null); the stored value is unchanged. */
+  onInvalidParameter?: (blockId: string, key: string, text: string | null) => void;
+  /** Invalid texts recorded earlier for this block (parameter key -> text); shown again, with the error, on reselection. */
+  invalidParameterTexts?: Record<string, string>;
 }
 
 const normalizeNumerals = (val: string) => {
@@ -38,7 +68,11 @@ export const XbridgesPropertiesPanel: React.FC<Props> = ({
   onClose,
   isCollapsed: isCollapsedExternal,
   onCollapseToggle,
-  requirementAssignments
+  requirementAssignments,
+  availableBlocks,
+  onExportDoeData,
+  onInvalidParameter,
+  invalidParameterTexts
 }) => {
   if (!block) return null;
 
@@ -61,14 +95,18 @@ export const XbridgesPropertiesPanel: React.FC<Props> = ({
   const [localLabel, setLocalLabel] = useState(block.label || block.type);
   const [localParams, setLocalParams] = useState(JSON.stringify(block.params, null, 2));
   // Local string state for numeric param inputs to allow decimal mid-typing (e.g. "0." → "0.1")
-  const [localInputValues, setLocalInputValues] = useState<Record<string, string>>({});
+  const [localInputValues, setLocalInputValues] = useState<Record<string, string>>(() => ({ ...(invalidParameterTexts ?? {}) }));
+
+  // Last in-range value of a bounded (range) parameter while its text is being edited.
+  const lastInRangeRef = React.useRef<Record<string, any>>({});
 
   // Sync when block changes
   useEffect(() => {
     setLocalLabel(block.label || block.type);
     setLocalParams(JSON.stringify(block.params, null, 2));
+    lastInRangeRef.current = {};
     // Reset local string inputs when switching blocks
-    setLocalInputValues({});
+    setLocalInputValues({ ...(invalidParameterTexts ?? {}) });
     setIsCollapsed(false); // Auto-expand when a new block is selected
     if (onCollapseToggle) {
       onCollapseToggle(false);
@@ -367,7 +405,7 @@ export const XbridgesPropertiesPanel: React.FC<Props> = ({
 
   return (
     <div className={
-      (isCollapsed ? 'w-12' : 'w-80') + 
+      'w-full' + 
       ' xbridges-panel ui-card bg-[#1a1a1a] border-l border-[#333] flex flex-col h-full shadow-2xl z-50 text-[#e0e0e0] transition-all duration-300 overflow-hidden select-text'
     }>
       {/* Header */}
@@ -784,7 +822,9 @@ export const XbridgesPropertiesPanel: React.FC<Props> = ({
             </div>
           )}
 
-          {Object.entries(block.params)
+          {Object.entries(block.type === 'Constant' && block.params?.output_type === undefined
+            ? { ...block.params, output_type: 'auto' } /* models saved before output_type existed */
+            : block.params)
             .filter(([key]) => {
               if (['TRANSFER_FUNCTION', 'DISCRETE_TRANSFER_FUNCTION', 'ZERO_POLE_GAIN', 'ROOT_LOCUS', 'LAPLACE_TRANSFORM'].includes(block.type)) {
                 return !['A', 'B', 'C', 'D', 'numerator', 'denominator', 'zeros', 'poles', 'gain', 'maxGain', 'representation', 'equation', 'lastFactor', 'lastMaxDegree', 'lastMappingType'].includes(key);
@@ -842,15 +882,38 @@ export const XbridgesPropertiesPanel: React.FC<Props> = ({
                 );
               }
 
+              // Simulink-style check of the entered text: the value is still stored, the model refuses to run until it is fixed.
+              const ptKind = powertrainParameterKind(block.type, key);
+              const paramKind = parameterKind(block.type, key) ?? ptKind;
+              const shownText = localInputValues[key] !== undefined ? localInputValues[key] : String(displayValue);
+              const paramCheck = paramKind ? evaluateParameter(shownText, paramKind) : null;
+              const paramError = paramCheck && !paramCheck.ok ? paramCheck.reason : null;
+              const paramErrorId = `xb-param-error-${block.id}-${key}`;
+              const paramEditorId = `xb-param-${block.id}-${key}`;
+
               return (
                 <div key={key}>
-                  <label className="block text-xs font-medium text-slate-400 mb-1 capitalize">
-                    {key.replace(/([A-Z])/g, ' $1').trim()}
+                  <label htmlFor={paramEditorId} className="block text-xs font-medium text-slate-400 mb-1 capitalize">
+                    {key === 'output_type' ? 'Output data type' : key.replace(/([A-Z])/g, ' $1').trim()}
                   </label>
-                  
-                   {['representation', 'mode', 'method', 'criteria', 'operation', 'angle_unit', 'output_type', 'rounding', 'overflow', 'type', 'numCases', 'numSignals', 'bufferSize', 'andMethod', 'orMethod', 'defuzzMethod', 'operator', 'implication', 'limitDataPoints', 'showGrid', 'showLegend', 'timeRange', 'diagMode', 'axis', 'carrierType', 'simulationType'].includes(key) && 
+
+                  {(() => {
+                    const ptParam = getPowertrainSpec(block.type)?.params.find(p => p.name === key && p.kind === 'enum' && p.options);
+                    return ptParam;
+                  })() ? (
+                    <select data-help-feature="ui:xbridges/XbridgesPropertiesPanel:efa3cb1669d5" data-help-source="src/components/xbridges/XbridgesPropertiesPanel.tsx"
+                      id={paramEditorId}
+                      aria-label={getPowertrainSpec(block.type)!.params.find(p => p.name === key)!.label}
+                      value={String(displayValue)}
+                      onChange={(e) => onUpdate(block.id, { params: { ...block.params, [key]: e.target.value } })}
+                      className="w-full text-sm px-2.5 py-1.5 border border-[#333] bg-[#0a0a0a] text-emerald-400 font-bold rounded focus:border-[#c9a86c] focus:ring-1 focus:ring-[#c9a86c]/50 outline-none transition-all cursor-pointer"
+                    >
+                      {(getPowertrainSpec(block.type)!.params.find(p => p.name === key)!.options ?? []).map(o => <option key={o} value={o}>{o}</option>)}
+                    </select>
+                  ) : ['representation', 'mode', 'method', 'criteria', 'operation', 'angle_unit', 'output_type', 'rounding', 'overflow', 'type', 'andMethod', 'orMethod', 'defuzzMethod', 'operator', 'implication', 'limitDataPoints', 'showGrid', 'showLegend', 'timeRange', 'axis', 'carrierType', 'simulationType'].includes(key) && !(key === 'axis' && typeof displayValue === 'number') &&
                   (key !== 'type' || block.type === 'WaveformGen' || block.type === 'FUZZY_INFERENCE_SYSTEM') ? (
                     <select data-help-feature="ui:xbridges/XbridgesPropertiesPanel:efa3cb1669d5" data-help-source="src/components/xbridges/XbridgesPropertiesPanel.tsx"
+                      id={paramEditorId}
                       value={String(displayValue)}
                       onChange={(e) => {
                         let val: any = e.target.value;
@@ -892,7 +955,21 @@ export const XbridgesPropertiesPanel: React.FC<Props> = ({
                           <option value="boolean">Boolean</option>
                         </>
                       )}
-                      {key === 'output_type' && block.type !== 'NUMERIC_REPRESENTATION' && (
+                      {key === 'output_type' && block.type === 'Constant' && (
+                        <>
+                          <option value="auto">Inherit (auto)</option>
+                          <option value="float64">Double (float64)</option>
+                          <option value="float32">Single (float32)</option>
+                          <option value="int8">Int8</option>
+                          <option value="uint8">UInt8</option>
+                          <option value="int16">Int16</option>
+                          <option value="uint16">UInt16</option>
+                          <option value="int32">Int32</option>
+                          <option value="uint32">UInt32</option>
+                          <option value="boolean">Boolean</option>
+                        </>
+                      )}
+                      {key === 'output_type' && block.type !== 'NUMERIC_REPRESENTATION' && block.type !== 'Constant' && (
                         <>
                           <option value="float64">Double (float64)</option>
                           <option value="float32">Single (float32)</option>
@@ -984,6 +1061,12 @@ export const XbridgesPropertiesPanel: React.FC<Props> = ({
                           <option value="PID">PID - Full Control</option>
                         </>
                       )}
+                      {key === 'mode' && block.type === 'MatrixConcat' && (
+                        <>
+                          <option value="vector">Vector</option>
+                          <option value="multidimensional">Multidimensional array</option>
+                        </>
+                      )}
                       {key === 'mode' && block.type === 'CFD_DEM_SURROGATE_LEARNER' && (
                         <>
                           <option value="training">Training</option>
@@ -1031,24 +1114,20 @@ export const XbridgesPropertiesPanel: React.FC<Props> = ({
                           <option value="tustin">Tustin / Trapezoidal</option>
                         </>
                       )}
-                      {key === 'criteria' && (
-                        <>
-                          <option value=">">&gt; (Greater Than)</option>
-                          <option value="<">&lt; (Less Than)</option>
-                          <option value=">=">&gt;= (Greater or Equal)</option>
-                          <option value="<=">&lt;= (Less or Equal)</option>
-                        </>
-                      )}
+                      {key === 'criteria' && (() => {
+                        // The options are the schema's, so a criterion the engine accepts is always offered (XBV-156).
+                        const kind = parameterKind(block.type, 'criteria');
+                        const labels: Record<string, string> = {
+                          '>': '> (Greater Than)', '<': '< (Less Than)', '>=': '>= (Greater or Equal)', '<=': '<= (Less or Equal)',
+                          '~=0': '~= 0 (u2 is not zero)',
+                        };
+                        const opts = kind?.kind === 'option' ? kind.options : ['>', '<', '>=', '<=', '~=0'];
+                        return <>{opts.map((o) => <option key={o} value={o}>{labels[o] ?? o}</option>)}</>;
+                      })()}
                       {key === 'operation' && (
                         <>
                           <option value="multiply">Multiply</option>
                           <option value="divide">Divide</option>
-                        </>
-                      )}
-                      {key === 'diagMode' && (
-                        <>
-                          <option value="create">Create Diagonal Matrix from Vector</option>
-                          <option value="extract">Extract Diagonal Vector from Matrix</option>
                         </>
                       )}
                       {key === 'axis' && (
@@ -1134,8 +1213,20 @@ export const XbridgesPropertiesPanel: React.FC<Props> = ({
                         </>
                       )}
                     </select>
+                  ) : paramKind?.kind === 'option' ? (
+                    // Option parameter of the schema (for example LAPLACE_TRANSFORM.mappingType): one select over the schema options.
+                    <select data-help-feature="ui:xbridges/XbridgesPropertiesPanel:efa3cb1669d5" data-help-source="src/components/xbridges/XbridgesPropertiesPanel.tsx"
+                      id={paramEditorId}
+                      value={String(displayValue)}
+                      onChange={(e) => onUpdate(block.id, { params: { ...block.params, [key]: e.target.value } })}
+                      className="w-full text-sm px-2.5 py-1.5 border border-[#333] bg-[#0a0a0a] text-emerald-400 font-bold rounded focus:border-[#c9a86c] focus:ring-1 focus:ring-[#c9a86c]/50 outline-none transition-all cursor-pointer"
+                    >
+                      {!paramKind.options.includes(String(displayValue)) && <option value={String(displayValue)}>{String(displayValue)}</option>}
+                      {paramKind.options.map(o => <option key={o} value={o}>{o}</option>)}
+                    </select>
                   ) : key === 'text' ? (
                     <textarea data-help-feature="ui:xbridges/XbridgesPropertiesPanel:fb4ff8adc517" data-help-source="src/components/xbridges/XbridgesPropertiesPanel.tsx"
+                      id={paramEditorId}
                       value={localInputValues[key] !== undefined ? localInputValues[key] : String(displayValue)}
                       onChange={(e) => {
                         setLocalInputValues(prev => ({ ...prev, [key]: e.target.value }));
@@ -1146,6 +1237,7 @@ export const XbridgesPropertiesPanel: React.FC<Props> = ({
                     />
                   ) : (
                     <input data-help-feature="ui:xbridges/XbridgesPropertiesPanel:0f948317825a" data-help-source="src/components/xbridges/XbridgesPropertiesPanel.tsx"
+                      id={paramEditorId}
                       type="text"
                       value={localInputValues[key] !== undefined ? localInputValues[key] : String(displayValue)}
                       onChange={(e) => {
@@ -1168,11 +1260,21 @@ export const XbridgesPropertiesPanel: React.FC<Props> = ({
                         // 3. Commit valid scalar numbers to allow real-time tuning
                         if (!isNaN(Number(trimmedRaw))) {
                           const val = Number(trimmedRaw);
+                          // A bounded (range) parameter keeps the value stored before the edit; a value outside the range is never committed.
+                          if (ptKind) {
+                            if (!(key in lastInRangeRef.current)) lastInRangeRef.current[key] = { before: block.params[key], committed: false };
+                            if (!evaluateParameter(trimmedRaw, ptKind).ok) {
+                              onInvalidParameter?.(block.id, key, raw);
+                              return;
+                            }
+                            lastInRangeRef.current[key].committed = true;
+                          }
                           let finalVal = val;
                           if (isObjectParam) {
                             finalVal = { ...block.params[key], value: val };
                           }
                           onUpdate(block.id, { params: { ...block.params, [key]: finalVal } });
+                          onInvalidParameter?.(block.id, key, null);
                         }
                       }}
                       onBlur={(e) => {
@@ -1189,6 +1291,24 @@ export const XbridgesPropertiesPanel: React.FC<Props> = ({
                              val = raw;
                            }
                         }
+                        // Invalid text in a numeric parameter must not overwrite the stored number: the error stays shown
+                        // and the stored value is kept until the text is valid (Simulink refuses a bad dialog value).
+                        const notNumeric = typeof val === 'string' && !(trimmedRaw.startsWith('[') || trimmedRaw.startsWith('{'));
+                        const outOfRange = !!ptKind && !notNumeric && !evaluateParameter(raw, ptKind).ok;
+                        const rejected = notNumeric && (paramKind ? !evaluateParameter(raw, paramKind).ok : typeof displayValue === 'number');
+                        if (rejected || outOfRange) {
+                          // Restore the pre-edit value when an in-range prefix replaced it while typing.
+                          const edit = lastInRangeRef.current[key];
+                          if (ptKind && edit?.committed) {
+                            onUpdate(block.id, { params: { ...block.params, [key]: edit.before } });
+                            edit.committed = false;
+                          }
+                          setLocalInputValues(prev => ({ ...prev, [key]: raw }));
+                          onInvalidParameter?.(block.id, key, raw);
+                          return;
+                        }
+                        delete lastInRangeRef.current[key];
+                        onInvalidParameter?.(block.id, key, null);
                         let finalVal = val;
                         if (isObjectParam) {
                           finalVal = { ...block.params[key], value: val };
@@ -1202,8 +1322,13 @@ export const XbridgesPropertiesPanel: React.FC<Props> = ({
                           (e.target as HTMLInputElement).blur();
                         }
                       }}
-                      className="w-full text-sm font-mono px-2.5 py-1.5 border border-[#333] bg-[#0a0a0a] text-[#e0e0e0] rounded focus:border-[#c9a86c] outline-none transition-all"
+                      aria-invalid={paramError ? true : undefined}
+                      aria-describedby={paramError ? paramErrorId : undefined}
+                      className={`w-full text-sm font-mono px-2.5 py-1.5 border bg-[#0a0a0a] text-[#e0e0e0] rounded outline-none transition-all ${paramError ? 'border-red-500 focus:border-red-400' : 'border-[#333] focus:border-[#c9a86c]'}`}
                     />
+                  )}
+                  {paramError && (
+                    <p id={paramErrorId} role="alert" className="text-[10px] text-red-400 mt-1">{paramError}</p>
                   )}
                   {key === 'value' && block.type === 'Constant' && (
                     <p className="text-[10px] text-slate-400 mt-1">Hint: Type `[1, 2, 3]` or MATLAB style `[1 2 3]` for vectors.</p>
@@ -1338,6 +1463,9 @@ export const XbridgesPropertiesPanel: React.FC<Props> = ({
                  </div>
               </div>
             </section>
+        )}
+        {block.type === 'PT_DOE_SWEEPER' && (
+          <DoeSweeperPanel block={block} availableBlocks={availableBlocks} onUpdate={onUpdate} onExportDoeData={onExportDoeData} />
         )}
         {requirementAssignments}
       </div>

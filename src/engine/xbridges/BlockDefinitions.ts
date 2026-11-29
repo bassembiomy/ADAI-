@@ -1,13 +1,20 @@
 // src/engine/xbridges/BlockDefinitions.ts
-import { XBlock, XPort } from './types';
+import { XBlock, XPort, BlockEvalContext } from './types';
 import { VectorUtils } from './VectorUtils';
+import { LOOKUP_FACTORIES, LOOKUP_CATEGORY } from './lookup/lookupBlocks';
+import { BUS_FACTORIES, BUS_CATEGORY } from './bus/busBlocks';
+import { isBus, flattenBus } from './bus/busCore';
+import { POWERTRAIN_FACTORIES, POWERTRAIN_CATEGORIES } from './powertrain/index';
 import * as math from 'mathjs';
+import { evaluateParameter } from './parameterEvaluation';
+import { XB_PARAMETER_SCHEMA } from './parameterSchema';
 import {
   evaluateDOEModel,
   evaluateLegacyDOEEquation,
   evaluateDOEModelDetailed,
   evaluateLegacyDOEEquationDetailed
 } from '../doe/modelEvaluator';
+import { resolveDeploymentParam } from '../doe/integration';
 import { MpcSolver } from './MpcSolver';
 import {
   xbConvertScalar,
@@ -15,6 +22,7 @@ import {
   type XBNumericType,
 } from '../../utils/stateMachine/xbNumeric';
 import { parseMatrixEditorValue } from '../../utils/stateMachine/stateSpaceValidation';
+import { nextGaussianPair } from '../../utils/stateMachine/xbDeterministicNoise';
 
 export function polyToString(coeffs: number[], variable = 's'): string {
   if (!coeffs || coeffs.length === 0) return '0';
@@ -225,6 +233,16 @@ export function getPolynomialCoefficients(
   }
 }
 
+/**
+ * A numeric parameter keeps exactly the value the user entered (0 and -0 included). The default applies only when the
+ * parameter is absent or not a finite number; a parameter whose schema excludes 0 is rejected at compile.
+ */
+const numParam = (value: unknown, fallback: number): number => {
+  if (value === undefined || value === null || value === '') return fallback;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+};
+
 const createPort = (
   id: string,
   name: string,
@@ -248,6 +266,363 @@ const createPort = (
   sampleRate,
   frame
 });
+
+type BlockDiagnostic = { code: string; severity: 'error' | 'warning' | 'info'; message: string };
+const anyValue = (v: any, pred: (x: any) => boolean): boolean =>
+  Array.isArray(v) ? v.some((x) => anyValue(x, pred)) : pred(v);
+/** Runtime LOGIC_NAN_INPUT: NaN cannot be converted to a logical value. */
+const logicNanDiagnostic = (ins: any[]): { diagnostic?: BlockDiagnostic } =>
+  ins.some((v) => anyValue(v, (x) => typeof x === 'number' && Number.isNaN(x)))
+    ? { diagnostic: { code: 'LOGIC_NAN_INPUT', severity: 'error', message: 'a NaN input cannot be converted to a logical value.' } }
+    : {};
+/** Runtime MATH_DOMAIN_ERROR when `inDomain(u)` is false for a finite-or-infinite (non-NaN) scalar input. */
+const mathDomainDiagnostic = (u: number, inDomain: (u: number) => boolean, domain: string): { diagnostic?: BlockDiagnostic } =>
+  !Number.isNaN(u) && !inDomain(u)
+    ? { diagnostic: { code: 'MATH_DOMAIN_ERROR', severity: 'warning', message: `input ${u} is outside the function domain ${domain}.` } }
+    : {};
+const divideByZeroDiagnostic = (divisors: any[]): { diagnostic?: BlockDiagnostic } =>
+  divisors.some((v) => anyValue(v, (x) => x === 0 || x === false))
+    ? { diagnostic: { code: 'DIVIDE_BY_ZERO', severity: 'warning', message: 'division by zero (IEEE result: Inf or NaN).' } }
+    : {};
+
+/** DOE_MODEL faults that are typed error diagnostics (XBV-034); the evaluator's other codes stay inside the block fault. */
+const DOE_TYPED_FAULT_CODES = new Set(['EXECUTION_EXCEPTION', 'INVALID_GMDH_LAYERS', 'INVALID_TAGUCHI_LEVELS', 'NO_MODEL_CONFIGURED', 'NON_FINITE_INPUT', 'INVALID_DEPLOYMENT_PAYLOAD']);
+const doeFaultDiagnostic = (d: any): { diagnostic?: BlockDiagnostic } =>
+  d && typeof d.code === 'string' && DOE_TYPED_FAULT_CODES.has(d.code)
+    ? { diagnostic: { code: d.code, severity: 'error', message: String(d.message ?? d.code) } }
+    : {};
+
+const isBusObject = (v: any): boolean => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/**
+ * Fuzzy Logic Toolbox helpers. MATLAB min / max ignore NaN, so the shoulders a = b and c = d give 1 at the vertex
+ * ((x - a) / (b - a) = 0 / 0 drops out of the min). Memberships are never clipped (MATLAB does not clip).
+ */
+const fzMin = (...v: number[]): number => { const k = v.filter((x) => !Number.isNaN(x)); return k.length ? Math.min(...k) : NaN; };
+const fzMax = (...v: number[]): number => { const k = v.filter((x) => !Number.isNaN(x)); return k.length ? Math.max(...k) : NaN; };
+const fzTrimf = (x: number, a: number, b: number, c: number): number => {
+  if (a === b && b === c) return x === b ? 1 : 0; // MATLAB trimf.m: a singleton is 1 at its point
+  const m = fzMax(fzMin((x - a) / (b - a), (c - x) / (c - b)), 0);
+  return Number.isNaN(m) ? 0 : m;
+};
+
+/** MatrixDiag / Diag / DiagExtract / ExtractDiag follow MATLAB diag: a vector builds a diagonal matrix, a matrix gives its diagonal (D17). A stray diagMode param is ignored. */
+const diagFactory = (id: string, type: string): XBlock => ({
+  id, type,
+  params: {},
+  inputs: [createPort('in', 'In', 'input')],
+  outputs: [createPort('out', 'Out', 'output')],
+  execute: (ins) => ({ outputs: [VectorUtils.diag(ins[0])] })
+});
+const fzTrapmf = (x: number, a: number, b: number, c: number, d: number): number => {
+  if (a === b && b === c && c === d) return x === a ? 1 : 0; // singleton: 1 at the point
+  const m = fzMax(fzMin((x - a) / (b - a), 1, (d - x) / (d - c)), 0);
+  return Number.isNaN(m) ? 0 : m;
+};
+const fzNanDiagnostic = (what: string): { error: string } => ({
+  error: `${what}: a non-numeric or NaN input is not a membership grade.`
+});
+/** True when every entry is a number that is not NaN (infinite values are valid grades for the unclipped operators). */
+const fzValid = (vals: unknown[]): boolean => vals.every((v) => typeof v === 'number' && !Number.isNaN(v));
+/**
+ * MATLAB defuzz on the grid `universe`. An all-zero aggregate has no area: centroid returns the mid-range (MATLAB:
+ * (min(x) + max(x)) / 2 with a warning) and mom the mean of all points (every point is a maximum).
+ */
+const fzDefuzz = (method: string, universe: number[], agg: number[]): { y: number; zero: boolean } => {
+  const n = universe.length;
+  const total = agg.reduce((a, b) => a + b, 0);
+  const maxVal = Math.max(...agg);
+  const zero = !(maxVal > 0);
+  const at = (pred: (i: number) => boolean) => universe.filter((_, i) => pred(i));
+  if (method === 'bisector') {
+    let cum = 0;
+    for (let i = 0; i < n; i++) { cum += agg[i]; if (cum >= total / 2) return { y: universe[i], zero }; }
+    return { y: universe[0], zero };
+  }
+  if (method === 'mom') {
+    const top = at((i) => Math.abs(agg[i] - maxVal) < 1e-10);
+    return { y: top.length ? top.reduce((a, b) => a + b, 0) / top.length : (universe[0] + universe[n - 1]) / 2, zero };
+  }
+  if (method === 'som') return { y: at((i) => Math.abs(agg[i] - maxVal) < 1e-10)[0] ?? universe[0], zero };
+  if (method === 'lom') { const t = at((i) => Math.abs(agg[i] - maxVal) < 1e-10); return { y: t.length ? t[t.length - 1] : universe[n - 1], zero }; }
+  // centroid (default)
+  if (!(total > 0)) return { y: (universe[0] + universe[n - 1]) / 2, zero: true };
+  return { y: agg.reduce((a, v, i) => a + universe[i] * v, 0) / total, zero };
+};
+const fzZeroAggregateWarning = (what: string): { diagnostic: BlockDiagnostic } => ({
+  diagnostic: { code: 'FUZZY_EMPTY_AGGREGATE', severity: 'warning', message: `${what}: the aggregated membership is zero everywhere (no rule fired); the output is the mid-range of the output range.` }
+});
+
+
+/** Raised by the element-wise helpers for non-conformable sizes; the block reports it as its `error`. */
+class ElementWiseError extends Error {}
+/**
+ * Simulink element-wise evaluation over scalars, vectors and matrices with scalar expansion: `f` receives the
+ * scalars at one element position (one per input). Arrays of different sizes raise ElementWiseError.
+ */
+const ewMap = (ins: any[], f: (vals: any[]) => any): any => {
+  const arrays = ins.filter((v) => Array.isArray(v));
+  if (arrays.length === 0) return f(ins);
+  const n = (arrays[0] as any[]).length;
+  if (arrays.some((a) => (a as any[]).length !== n)) {
+    throw new ElementWiseError(`input sizes are not conformable (${arrays.map((a) => (a as any[]).length).join(' vs ')}).`);
+  }
+  return Array.from({ length: n }, (_, i) => ewMap(ins.map((v) => (Array.isArray(v) ? v[i] : v)), f));
+};
+/** ewMap that returns the block result: `{ outputs }`, or `{ outputs: [NaN], error }` for a size or value error. */
+const ewResult = (ins: any[], f: (vals: any[]) => any, extra?: { diagnostic?: BlockDiagnostic }): any => {
+  try {
+    return { outputs: [ewMap(ins, f)], ...(extra ?? {}) };
+  } catch (e) {
+    if (e instanceof ElementWiseError) return { outputs: [NaN], error: e.message };
+    throw e;
+  }
+};
+/**
+ * Mode of a discontinuous block (Step time reached, saturation region, relay state, switch side, sign ...): decided at
+ * major steps and kept during the minor steps (solver stages) of the following step (Simulink block modes).
+ */
+const heldMode = (ctx: BlockEvalContext | undefined, compute: () => any): any => {
+  if (ctx?.minor && ctx.mode !== undefined) return ctx.mode;
+  const m = compute();
+  ctx?.setMode(m);
+  return m;
+};
+/** Element-wise block whose region (mode) is held in minor steps: `modeOf(vals)` per element, `outOf([...vals, mode])`. */
+const ewHeldResult = (ctx: BlockEvalContext | undefined, ins: any[], modeOf: (vals: any[]) => any, outOf: (vals: any[]) => any): any => {
+  try {
+    const mode = heldMode(ctx, () => ewMap(ins, modeOf));
+    return { outputs: [ewMap([...ins, mode], outOf)] };
+  } catch (e) {
+    if (e instanceof ElementWiseError) return { outputs: [NaN], error: e.message };
+    throw e;
+  }
+};
+/** Zero-crossing values of an element-wise block: `f` returns the signals that change sign at a mode change. */
+const ewCrossings = (ins: any[], f: (vals: any[]) => number[]): number[] => {
+  try {
+    const out: number[] = [];
+    ewMap(ins, (v) => { out.push(...f(v)); return 0; });
+    return out.map((x) => (Number.isFinite(x) ? x : 0));
+  } catch { return []; }
+};
+
+/** SVPWM dwell times of the two active vectors and the zero vector; over-modulation scales T1, T2 to sum Ts (ratio kept), T0 = 0. */
+const svpwmTimes = (Vref: number, thetaS: number, Vdc: number, Ts: number): { T1: number; T2: number; T0: number } => {
+  let T1 = Math.max(0, Ts * (Math.sqrt(3) * Vref / Vdc) * Math.sin(Math.PI / 3 - thetaS));
+  let T2 = Math.max(0, Ts * (Math.sqrt(3) * Vref / Vdc) * Math.sin(thetaS));
+  const sum = T1 + T2;
+  if (sum > Ts) {
+    T1 = T1 * Ts / sum; T2 = T2 * Ts / sum;
+    return { T1, T2, T0: 0 };
+  }
+  return { T1, T2, T0: Math.max(0, Ts - T1 - T2) };
+};
+
+/** SVPWM gate generator: symmetric triangle carrier t in [0, Ts/2] and the per-phase thresholds of the sector. */
+const svpwmGateCompare = (ins: any[], p: any, time: number): { t: number; da: number; db: number; dc: number } => {
+  const Ts = Number(p.Ts);
+  const sector = Number(ins[0]);
+  const T1 = Number(ins[1]);
+  const T2 = Number(ins[2]);
+  const T0 = Number(ins[3]);
+  const tRel = Ts > 0 ? absCarrierPhase(time, 1 / Ts) * Ts : time % Ts;
+  const t = tRel > Ts / 2 ? Ts - tRel : tRel;
+  let da = 0, db = 0, dc = 0;
+  const t0_4 = T0 / 4;
+  const t1_2 = T1 / 2;
+  const t2_2 = T2 / 2;
+  switch (sector) {
+    case 1: da = t0_4; db = t0_4 + t1_2; dc = t0_4 + t1_2 + t2_2; break;
+    case 2: da = t0_4 + t2_2; db = t0_4; dc = t0_4 + t1_2 + t2_2; break;
+    case 3: da = t0_4 + t1_2 + t2_2; db = t0_4; dc = t0_4 + t1_2; break;
+    case 4: da = t0_4 + t1_2 + t2_2; db = t0_4 + t2_2; dc = t0_4; break;
+    case 5: da = t0_4 + t1_2; db = t0_4 + t1_2 + t2_2; dc = t0_4; break;
+    case 6: da = t0_4; db = t0_4 + t1_2 + t2_2; dc = t0_4 + t2_2; break;
+  }
+  return { t, da, db, dc };
+};
+
+/** Error-free product: p + e = a * b exactly (Dekker / Veltkamp split). */
+const twoProduct = (a: number, b: number): [number, number] => {
+  const split = (x: number): [number, number] => { const c = 134217729 * x; const hi = c - (c - x); return [hi, x - hi]; };
+  const p = a * b;
+  const [ah, al] = split(a);
+  const [bh, bl] = split(b);
+  return [p, ((ah * bh - p) + ah * bl + al * bh) + al * bl];
+};
+/** frac(x) of the exact sum hi + lo, in [0, 1). */
+const fracOf = (hi: number, lo: number): number => {
+  let w = (hi - Math.floor(hi)) + lo;
+  w -= Math.floor(w);
+  return w >= 1 ? 0 : w;
+};
+/** Carrier phase frac(f*t + phase0) from absolute time. With the solver's time grid t = start + i*h (context.timeGrid) the
+ *  phase is frac(frac(f*start) + i*(f*h)) from the integer tick i, so it does not depend on the rounding of t (ulp(t)/2 is
+ *  1.5e-8 s at 1e8 s). Without a grid (minor steps, events, variable step) it is frac(f*t) of the exactly computed product.
+ *  The result is rounded at 1e-12 cycles: that bound (about 1e-12 / f seconds, well below a few f*ulp(t) for t < 1e8 s and
+ *  below any step) lets a duty that ties with the carrier decide the same at every start time. */
+const absCarrierPhase = (time: number, freq: number, grid?: { start: number; step: number }): number => {
+  let w: number;
+  const i = grid && grid.step > 0 && Number.isFinite(grid.step) ? Math.round((time - grid.start) / grid.step) : NaN;
+  if (grid && Number.isFinite(i) && i >= 0 && Math.abs(grid.start + i * grid.step - time) <= 4 * Number.EPSILON * Math.abs(time) + 1e-12 * grid.step) {
+    const [ph, pe] = twoProduct(freq, grid.start);
+    const [qh, qe] = twoProduct(freq, grid.step);
+    const [ih, ie] = twoProduct(i, qh);
+    w = fracOf(ph, pe);
+    w = fracOf(w + ih, ie + i * qe);
+  } else {
+    const [ph, pe] = twoProduct(freq, time);
+    w = fracOf(ph, pe);
+  }
+  w = Math.round(w * 1e12) / 1e12;
+  return w >= 1 ? 0 : w;
+};
+
+/** PWM Generator: carrier phase accumulated from the committed state (pure; the caller commits the returned phase). */
+const pwmEvaluate = (ins: any[], p: any, state: any, time: number, ctx?: BlockEvalContext): { duty: number; carrier: number; phase: number } => {
+  const freq = Number(p.frequency);
+  const duty = Math.max(0, Math.min(1, Number(ins[0])));
+  // An invalid frequency is a block error (never a silent default); the evaluation below never runs on it.
+  if (!(Number.isFinite(freq) && freq > 0)) throw new Error(`PWM_GENERATOR: frequency must be a positive finite number, got ${String(p.frequency)}`);
+  const phase = absCarrierPhase(time, freq, ctx?.timeGrid);
+  let carrier: number;
+  switch (p.carrierType) {
+    case 'sawtooth': carrier = phase; break;
+    case 'inv_sawtooth': carrier = 1 - phase; break;
+    case 'sine': carrier = (Math.sin(2 * Math.PI * phase) + 1) / 2; break;
+    case 'square': carrier = phase < 0.5 ? 0.25 : 0.75; break;
+    case 'triangle':
+    default: carrier = phase < 0.5 ? 2 * phase : 2 * (1 - phase); break;
+  }
+  return { duty, carrier, phase };
+};
+/** First multiple of `seg` cycles of a carrier of frequency `freq` strictly after `time` (a time just below a multiple counts as before it: the blocks decide on the exact phase). */
+const nextCarrierBreak = (time: number, freq: number, seg: number, offsetCycles = 0): number | undefined => {
+  if (!(Number.isFinite(freq) && freq > 0) || !Number.isFinite(time) || !Number.isFinite(offsetCycles)) return undefined;
+  const k = Math.floor((time * freq + offsetCycles) / seg) + 1;
+  const tn = (k * seg - offsetCycles) / freq;
+  // The cycle count of `time` is still below the multiple (as the blocks compute it) but the division rounds onto `time`: the event is
+  // an ulp ahead, so the solver steps over it (a jump right at the start of a step).
+  return tn > time ? tn : time + 4 * Number.EPSILON * Math.max(Math.abs(time), 1e-300);
+};
+/** Same for the carriers whose phase the blocks take from absCarrierPhase (rounded to 1e-12 cycles: a time that rounds onto the multiple is on it). */
+const nextPhaseBreak = (time: number, freq: number, seg: number): number | undefined => {
+  if (!(Number.isFinite(freq) && freq > 0) || !Number.isFinite(time)) return undefined;
+  const phase = absCarrierPhase(time, freq);
+  const tn = time + ((Math.floor(phase / seg) + 1) * seg - phase) / freq;
+  return tn > time ? tn : time + 4 * Number.EPSILON * Math.max(Math.abs(time), 1e-300);
+};
+/** PWM carrier turning points and jumps: half a period for the triangle and square carriers, a quarter for the sine, a full period for the sawtooth carriers. */
+const pwmCarrierSegmentFraction = (carrierType: unknown): number =>
+  carrierType === 'sawtooth' || carrierType === 'inv_sawtooth' ? 1 : carrierType === 'sine' ? 0.25 : 0.5;
+
+/**
+ * Time-scheduled events of a block (contract `XBlock.nextEventTime`): the next time after `t` at which the block's output can
+ * jump or its zero-crossing function changes direction. A variable-step solver lands exactly on it, so no pulse or edge is
+ * skipped and no step holds more than one crossing (Simulink: the solver hits time-based events). The member is attached
+ * non-enumerable: the worker model is a structured clone of the enumerable members, and XbridgesEngine rebuilds it from the
+ * factory like the other function members.
+ */
+const NEXT_EVENT_TIME: Record<string, (p: any, state: any, t: number) => number | undefined> = {
+  PWM_GENERATOR: (p, _s, t) => nextPhaseBreak(t, Number(p.frequency), pwmCarrierSegmentFraction(p.carrierType)),
+  THREE_PHASE_PWM: (p, _s, t) => nextPhaseBreak(t, Number(p.frequency), 0.5),
+  SVPWM_GATE_GENERATOR: (p, _s, t) => nextPhaseBreak(t, 1 / Number(p.Ts), 0.5),
+  WaveformGen: (p, _s, t) => {
+    if (p.type !== 'Square') return undefined;
+    const freq = Number(p.freq);
+    const ph = Number(p.phase ?? 0) / (2 * Math.PI);
+    if (!(Number.isFinite(freq) && freq > 0) || !Number.isFinite(ph)) return undefined;
+    // The wave switches where freq * t + phase / (2 pi) is a multiple of 1/2.
+    return nextCarrierBreak(t, freq, 0.5, ph);
+  },
+  Step: (p, _s, t) => { const st = Number(p.stepTime ?? 1); return Number.isFinite(st) && st > t ? st : undefined; },
+};
+/** Three-phase PWM: normalized references and the carrier phase from the committed state (pure). */
+const threePhasePwmEvaluate = (ins: any[], p: any, state: any, time: number, ctx?: BlockEvalContext): { refs: number[]; phase: number; carrier: number } => {
+  const freq = Number(p.frequency);
+  if (!(Number.isFinite(freq) && freq > 0)) throw new Error(`THREE_PHASE_PWM: frequency must be a positive finite number, got ${String(p.frequency)}`);
+  const phase = absCarrierPhase(time, freq, ctx?.timeGrid);
+  let refs = ins.map(Number);
+  if (p.method === 'Saddle' || p.method === 'SVPWM') {
+    const vOffset = (Math.max(...refs) + Math.min(...refs)) / 2;
+    refs = refs.map(v => v - vOffset);
+  }
+  // Symmetric triangle carrier in [0, 1] (the [-1, 1] carrier of sinusoidal PWM mapped like the references).
+  const carrier = phase < 0.5 ? 2 * phase : 2 * (1 - phase);
+  return { refs: refs.map(v => Math.max(0, Math.min(1, (v + 1) / 2))), phase, carrier }; // map -1..1 to 0..1
+};
+
+/** PID output while the reset input is high: integrator and filter states are cleared, so the output is the proportional
+ *  part plus the derivative term of a zero filter state (Simulink PID Controller reset). */
+const pidResetOutput = (p: any, pTerm: number, dInput: number): { u: number; D: number } => {
+  const hasD = String(p.mode).includes('D');
+  let D = 0;
+  if (hasD) {
+    const dt = Number(p.sampleTime);
+    if (!(dt > 0)) D = p.Kd * p.N * dInput;
+    else if (p.method === 'backward_euler') D = (p.Kd * p.N * dInput) / (1 + p.N * dt);
+    else if (p.method === 'forward_euler') D = p.Kd * p.N * dInput;
+    else D = (2 * p.Kd * p.N * dInput) / (2 + p.N * dt);
+  }
+  return { u: Math.max(p.min, Math.min(p.max, pTerm + D)), D };
+};
+
+/** MPC solvers by parameter object: derived data only, never part of the block state. */
+const mpcSolverCache = new WeakMap<object, MpcSolver>();
+
+/** A finite number or a (nested) vector of finite numbers as a flat array; anything else is rejected with a message. */
+const toFiniteVector = (v: unknown, label: string): number[] => {
+  const flat = (x: unknown): unknown[] => (Array.isArray(x) ? x.flatMap(flat) : [x]);
+  const items = flat(v);
+  if (items.length === 0 || items.some((e) => typeof e !== 'number' || !Number.isFinite(e))) {
+    throw new Error(`${label} must be a finite number or a vector of finite numbers.`);
+  }
+  return items as number[];
+};
+
+/** Deep copy of a block state so that execute works on its own copy (never mutates the committed state). */
+const cloneState = (s: any): any => {
+  if (s === null || typeof s !== 'object') return s;
+  try { return structuredClone(s); } catch { return JSON.parse(JSON.stringify(s)); }
+};
+
+/** Expands a scalar initial condition over the structure (vector, matrix or bus) of `like`. */
+const expandLike = (ic: any, like: any): any => {
+  if (Array.isArray(like)) return like.map((x) => expandLike(ic, x));
+  if (isBusObject(like)) {
+    const out: Record<string, any> = {};
+    for (const k of Object.keys(like)) out[k] = expandLike(ic, like[k]);
+    return out;
+  }
+  return ic;
+};
+/** Element-wise filter state: a scalar initial state is expanded over a vector input, an array state is kept. */
+const stateLike = (state: any, like: any): any => (Array.isArray(state) ? state : expandLike(state ?? 0, like));
+/** Runs an element-wise stateful block body: size errors become the block `error` (NaN output, state kept). */
+const ewStateful = (state: any, body: () => { outputs: any[]; nextState?: any }): any => {
+  try { return body(); } catch (e) {
+    if (e instanceof ElementWiseError) return { outputs: [NaN], error: e.message, ...(state !== undefined ? { nextState: state } : {}) };
+    throw e;
+  }
+};
+const SHIFT_WORD_LENGTH = 32;
+const shiftLeft32 = (x: number, n: number): number => {
+  if (!Number.isFinite(x) || !Number.isFinite(n)) throw new ElementWiseError('shift operands must be finite.');
+  const c = Math.trunc(n);
+  if (c < 0) return shiftRight32(x, -c);
+  return c >= SHIFT_WORD_LENGTH ? 0 : x << c;
+};
+const shiftRight32 = (x: number, n: number): number => {
+  if (!Number.isFinite(x) || !Number.isFinite(n)) throw new ElementWiseError('shift operands must be finite.');
+  const c = Math.trunc(n);
+  if (c < 0) return shiftLeft32(x, -c);
+  // Arithmetic shift for signed values: every bit shifted out leaves the sign.
+  return c >= SHIFT_WORD_LENGTH ? (x < 0 ? -1 : 0) : x >> c;
+};
+const flatLength = (v: any): number => (Array.isArray(v) ? v.reduce((n: number, x: any) => n + flatLength(x), 0) : 1);
+const numberOrVector = (v: any, fallback: number): any =>
+  v === undefined ? fallback : (Array.isArray(v) ? v.map(Number) : Number(v));
 
 // // Helper functions and waypoints for ROBOT_VACUUM_DIGITAL_TWIN
 export const ROOM_WALLS = [
@@ -434,6 +809,15 @@ export const seedGridWithWalls = (): number[][] => {
 
 export let g_isMatlabActive = false;
 
+/**
+ * The twin grid mode (house 6 m x 6 m or MATLAB map 12 m x 12 m) latches to MATLAB once a lidar hit or pose leaves the house,
+ * and stays latched for the rest of the run. It is run state kept outside the blocks, so the engine resets it at the start of
+ * every run (XBV-188): nothing carries over between simulations, a second run starts exactly like the first.
+ */
+export const resetTwinRunState = (): void => {
+  g_isMatlabActive = false;
+};
+
 export const getTwinGridCoords = (gx: number, gy: number, isMatlab = false) => {
   if (Math.abs(gx) > 3.05 || Math.abs(gy) > 3.05) {
     g_isMatlabActive = true;
@@ -547,7 +931,8 @@ export const astar_planner = (
   grid: number[][],
   safetyRadius = 0.36,
   Wd = 1.0,
-  isMatlab = false
+  isMatlab = false,
+  legClearance = 0
 ): [number, number][] => {
   const activeMatlab = isMatlab || g_isMatlabActive || Math.abs(start[0]) > 3.05 || Math.abs(start[1]) > 3.05 || Math.abs(goal[0]) > 3.05 || Math.abs(goal[1]) > 3.05;
   const minVal = activeMatlab ? -6.0 : -3.0;
@@ -698,7 +1083,9 @@ export const astar_planner = (
       const p1 = path[currIdx];
       const p2 = path[nextIdx];
       const steps = 15;
-      for (let s = 1; s < steps; s++) {
+      // legClearance > 0: a shortcut leg must keep that distance from every occupied cell and from the walls.
+      if (legClearance > 0 && !xbLegClearOfGrid(p1, p2, grid, legClearance, activeMatlab)) hasCollision = true;
+      for (let s = 1; s < steps && !hasCollision; s++) {
         const t = s / steps;
         const px = p1[0] + (p2[0] - p1[0]) * t;
         const py = p1[1] + (p2[1] - p1[1]) * t;
@@ -851,7 +1238,11 @@ export const checkCollisionTwin = (x: number, y: number, radius = 0.15, isMatlab
   return false;
 };
 
-export const raycastTwin = (rx: number, ry: number, angle: number, maxRange: number, noiseStd: number, isMatlab = false) => {
+/**
+ * Ray cast against the twin room. `noiseUnit` in [-1, 1] is the caller's seeded range-noise draw (noise = noiseUnit * noiseStd, a
+ * uniform error of half-width noiseStd); the default 0 is noise free. The function itself draws no random numbers.
+ */
+export const raycastTwin = (rx: number, ry: number, angle: number, maxRange: number, noiseStd: number, isMatlab = false, noiseUnit = 0) => {
   if (Math.abs(rx) > 3.05 || Math.abs(ry) > 3.05) {
     g_isMatlabActive = true;
   }
@@ -905,14 +1296,176 @@ export const raycastTwin = (rx: number, ry: number, angle: number, maxRange: num
     checkSegment(b.x1, b.y2, b.x1, b.y1);
   }
 
-  const noise = (Math.random() - 0.5) * 2 * noiseStd;
+  const noise = noiseUnit * noiseStd;
   return Math.max(0.02, Math.min(maxRange, min_dist + noise));
+};
+
+// ---------------------------------------------------------------------------------------------------------------
+// Seeded randomness for the stochastic blocks (Simulink noise blocks are seeded; a model must be repeatable).
+// ---------------------------------------------------------------------------------------------------------------
+
+/** Default seed of every noise block: Simulink's default seed constant (equal blocks need different 'seed' values to be independent). */
+const xbDefaultSeed = (_id: string): number => 23341;
+
+/** The 'seed' parameter of a block: its value when given (kept as given, validated at execute), else the hash of the block id. */
+const xbSeedParam = (id: string, params: any): number => {
+  const raw = params?.seed;
+  return raw === undefined || raw === null || raw === '' ? xbDefaultSeed(id) : Number(raw);
+};
+
+const xbIsSeed = (v: unknown): boolean => typeof v === 'number' && Number.isFinite(v);
+
+const xbFmix32 = (h0: number): number => {
+  let h = h0 | 0;
+  h ^= h >>> 16; h = Math.imul(h, 0x85ebca6b);
+  h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35);
+  h ^= h >>> 16;
+  return h >>> 0;
+};
+
+/**
+ * Counter-based uniform generator for sensor noise: draw n of the instant `time` depends only on (seed, time, n). Two fresh
+ * instances give the same stream, a state snapshot needs no generator state, and the repeated evaluations of one instant
+ * (output pass, solver stages, update) see the same measurement noise. Draws are uniform in (0, 1).
+ */
+const xbNoiseAt = (seed: number, time: number): (() => number) => {
+  const q = Number.isFinite(time) ? Math.round(time * 1e6) : 0;
+  const lo = q % 4294967296;
+  const hi = Math.floor(q / 4294967296);
+  let n = 0;
+  return () => {
+    n++;
+    let h = xbFmix32((seed | 0) ^ 0x9e3779b9);
+    h = xbFmix32(h ^ lo);
+    h = xbFmix32(h + Math.imul(hi | 0, 0x7feb352d));
+    h = xbFmix32(h ^ Math.imul(n, 0x85ebca6b));
+    return (h + 0.5) / 4294967296;
+  };
+};
+
+/** Block-level error result: the outputs keep their shape (no NaN), the engine reports the message. */
+const xbParamError = (outputs: unknown[], message: string) => ({ outputs: outputs as any[], error: message });
+
+/** Finite number or the given default; zero, negatives and fractions are kept. */
+const xbFiniteOr = (v: unknown, dflt: number): number => (typeof v === 'number' && Number.isFinite(v) ? v : dflt);
+
+/** A flat array of finite numbers (a missing or scalar input is the empty vector); null when the value is malformed. */
+const xbNumVector = (v: unknown): number[] | null => {
+  if (v === undefined || v === null) return [];
+  if (typeof v === 'number') return Number.isFinite(v) ? [] : null;
+  if (!Array.isArray(v)) return null;
+  for (const x of v) if (typeof x !== 'number' || !Number.isFinite(x)) return null;
+  return v as number[];
+};
+
+/** Step of a stateful block that is not given the step size: time since its last committed sample (0 on the first sample). */
+const demStep = (state: any, time: number): number => {
+  const last = typeof state?.lastTime === 'number' ? state.lastTime : time;
+  const dt = time - last;
+  return Number.isFinite(dt) && dt > 0 ? dt : 0;
+};
+
+/**
+ * Weakly compressible SPH forces (Monaghan 1992; viscosity after Morris et al. 1997), 2D cubic-spline kernel with support 2h.
+ * Density rho_i = sum_j m W(r_ij); pressure p = max(0, k (rho - rho0)) (no tensile pressure at the free surface);
+ * a_i = -sum_j m (p_i/rho_i^2 + p_j/rho_j^2) grad W_ij + sum_j m 2 mu/(rho_i rho_j) (r_ij . grad W_ij)/(r_ij^2 + 0.01 h^2) (v_i - v_j).
+ * Returns the accelerations from pressure and viscosity only (gravity and coupling forces are added by the caller).
+ */
+const sphForces = (
+  px: number[], py: number[], vx: number[], vy: number[],
+  mass: number, rho0: number, stiffness: number, viscosity: number, h: number,
+): { ax: number[]; ay: number[] } => {
+  const n = px.length;
+  const sigma = 10 / (7 * Math.PI * h * h);
+  const W = (r: number): number => {
+    const q = r / h;
+    if (q >= 2) return 0;
+    return q < 1 ? sigma * (1 - 1.5 * q * q + 0.75 * q * q * q) : sigma * 0.25 * Math.pow(2 - q, 3);
+  };
+  const dW = (r: number): number => {
+    const q = r / h;
+    if (q >= 2) return 0;
+    return (sigma / h) * (q < 1 ? -3 * q + 2.25 * q * q : -0.75 * (2 - q) * (2 - q));
+  };
+  const rho: number[] = new Array(n).fill(0);
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < n; j++) rho[i] += mass * W(Math.hypot(px[i] - px[j], py[i] - py[j]));
+  }
+  const pr = rho.map((r) => Math.max(0, stiffness * (r - rho0)));
+  const ax: number[] = new Array(n).fill(0);
+  const ay: number[] = new Array(n).fill(0);
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < n; j++) {
+      if (i === j) continue;
+      const dx = px[i] - px[j];
+      const dy = py[i] - py[j];
+      const r = Math.hypot(dx, dy);
+      if (r >= 2 * h || r === 0 || !(rho[i] > 0) || !(rho[j] > 0)) continue;
+      const g = dW(r) / r; // grad W = g * (dx, dy)
+      const pressure = -mass * (pr[i] / (rho[i] * rho[i]) + pr[j] / (rho[j] * rho[j]));
+      ax[i] += pressure * g * dx;
+      ay[i] += pressure * g * dy;
+      if (viscosity > 0) {
+        const c = (mass * 2 * viscosity) / (rho[i] * rho[j]) * ((dx * g * dx + dy * g * dy) / (r * r + 0.01 * h * h));
+        ax[i] += c * (vx[i] - vx[j]);
+        ay[i] += c * (vy[i] - vy[j]);
+      }
+    }
+  }
+  return { ax, ay };
+};
+
+/** A rows x cols numeric grid, or null. */
+const xbGrid30 = (v: unknown): number[][] | null => {
+  if (!Array.isArray(v) || v.length !== 30) return null;
+  for (const row of v) {
+    if (!Array.isArray(row) || row.length !== 30) return null;
+    for (const x of row) if (typeof x !== 'number' || Number.isNaN(x)) return null;
+  }
+  return v as number[][];
+};
+
+/** [x, y, ...] with at least two finite numbers, or null. */
+const xbPoint = (v: unknown): [number, number] | null =>
+  Array.isArray(v) && v.length >= 2 && Number.isFinite(v[0]) && Number.isFinite(v[1]) && typeof v[0] === 'number' && typeof v[1] === 'number' ? [v[0], v[1]] : null;
+
+/** Shortest distance from (x, y) to the square cell (cx, cy) of side `side`. */
+const xbDistToSquare = (x: number, y: number, cx: number, cy: number, side: number): number =>
+  Math.hypot(Math.max(Math.abs(x - cx) - side / 2, 0), Math.max(Math.abs(y - cy) - side / 2, 0));
+
+/**
+ * A straight leg is clear when every point of it keeps at least `radius` from every occupied cell square (value > 50) of the
+ * 30 x 30 grid and from the room walls (robot footprint = disc of `radius`).
+ */
+const xbLegClearOfGrid = (p1: [number, number], p2: [number, number], grid: number[][], radius: number, isMatlab: boolean): boolean => {
+  const minVal = isMatlab ? -6.0 : -3.0;
+  const sizeVal = isMatlab ? 12.0 : 6.0;
+  const cell = sizeVal / 30;
+  const len = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]);
+  const steps = Math.max(1, Math.ceil(len / (cell / 4)));
+  const reach = Math.ceil(radius / cell) + 1;
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const x = p1[0] + (p2[0] - p1[0]) * t;
+    const y = p1[1] + (p2[1] - p1[1]) * t;
+    if (checkCollisionTwin(x, y, radius, isMatlab)) return false;
+    const col = Math.floor((x - minVal) / cell);
+    const row = Math.floor((y - minVal) / cell);
+    for (let r = row - reach; r <= row + reach; r++) {
+      if (r < 0 || r >= 30) continue;
+      for (let c = col - reach; c <= col + reach; c++) {
+        if (c < 0 || c >= 30) continue;
+        if (grid[r][c] > 50 && xbDistToSquare(x, y, minVal + (c + 0.5) * cell, minVal + (r + 0.5) * cell, cell) < radius) return false;
+      }
+    }
+  }
+  return true;
 };
 
 export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> = {
   // --- Autonomous Vacuum Cleaner Learning Blocks ---
   'ROBOT_VACUUM_LIDAR_SENSOR': (id, params) => ({
-    id, type: 'ROBOT_VACUUM_LIDAR_SENSOR', params: { lidar_max_range: params.lidar_max_range || 5.5, lidar_noise_std: params.lidar_noise_std || 0.015 },
+    id, type: 'ROBOT_VACUUM_LIDAR_SENSOR', params: { lidar_max_range: params.lidar_max_range ?? 5.5, lidar_noise_std: params.lidar_noise_std ?? 0.015, seed: xbSeedParam(id, params) },
     // Accepts either a pose array [x,y,theta,...] as ins[0] OR individual x/y/theta
     inputs: [createPort('x', 'X / Pose Array', 'input'), createPort('y', 'Y', 'input'), createPort('theta', 'θ', 'input')],
     outputs: [createPort('ranges', 'Ranges', 'output', Array(45).fill(0), 'right', 'vector'), createPort('x_odom', 'X_odom', 'output', 0)],
@@ -930,23 +1483,32 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
         ry = Number(ins[1] ?? 0);
         rtheta = Number(ins[2] ?? 0);
       }
+      const numBeams = 45;
+      if (!Number.isFinite(rx) || !Number.isFinite(ry) || !Number.isFinite(rtheta)) {
+        return xbParamError([Array(numBeams).fill(0), [0, 0, 0]], 'LIDAR sensor: the pose (x, y, theta) must be finite numbers.');
+      }
+      if (!(Number(p.lidar_max_range) > 0 && Number.isFinite(Number(p.lidar_max_range)))
+        || !(Number(p.lidar_noise_std) >= 0 && Number.isFinite(Number(p.lidar_noise_std)))
+        || !xbIsSeed(Number(p.seed))) {
+        return xbParamError([Array(numBeams).fill(0), [rx, ry, rtheta]], 'LIDAR sensor: lidar_max_range must be > 0, lidar_noise_std >= 0 and seed a finite number.');
+      }
+      const draw = xbNoiseAt(Number(p.seed), time);
       const isMatlab = Math.abs(rx) > 3.1 || Math.abs(ry) > 3.1;
       const ranges: number[] = [];
-      const numBeams = 45;
       const beamAngles: number[] = [];
       for (let i = -180; i <= 179; i += 8) {
         beamAngles.push(i * Math.PI / 180);
       }
       for (let i = 0; i < numBeams; i++) {
         const absAngle = rtheta + beamAngles[i];
-        ranges.push(raycastTwin(rx, ry, absAngle, p.lidar_max_range, p.lidar_noise_std, isMatlab));
+        ranges.push(raycastTwin(rx, ry, absAngle, Number(p.lidar_max_range), Number(p.lidar_noise_std), isMatlab, 2 * draw() - 1));
       }
       return { outputs: [ranges, Array.isArray(poseInput) ? poseInput.slice(0, 3) : [rx, ry, rtheta]] };
     }
   }),
 
   'ROBOT_VACUUM_ODOMETRY_SENSOR': (id, params) => ({
-    id, type: 'ROBOT_VACUUM_ODOMETRY_SENSOR', params: { wheel_radius: params.wheel_radius || 0.033, wheel_separation: params.wheel_separation || 0.16, encoder_cpr: params.encoder_cpr || 360 },
+    id, type: 'ROBOT_VACUUM_ODOMETRY_SENSOR', directFeedthrough: true, params: { wheel_radius: params.wheel_radius ?? 0.033, wheel_separation: params.wheel_separation ?? 0.16, encoder_cpr: params.encoder_cpr ?? 360 },
     inputs: [createPort('enc_L', 'Enc L', 'input'), createPort('enc_R', 'Enc R', 'input')],
     outputs: [createPort('x_odom', 'X_odom', 'output'), createPort('y_odom', 'Y_odom', 'output'), createPort('theta_odom', 'θ_odom', 'output')],
     icon: 'graduation-cap',
@@ -973,7 +1535,7 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
   }),
 
   'ROBOT_VACUUM_CLIFF_IR': (id, params) => ({
-    id, type: 'ROBOT_VACUUM_CLIFF_IR', params: { cliff_threshold: params.cliff_threshold || 0.2 },
+    id, type: 'ROBOT_VACUUM_CLIFF_IR', params: { cliff_threshold: params.cliff_threshold ?? 0.2 },
     // Accepts pose array [x,y,...] as ins[0] OR separate x/y
     inputs: [createPort('x', 'X / Pose Array', 'input'), createPort('y', 'Y', 'input')],
     outputs: [createPort('cliff_val', 'Cliff', 'output')],
@@ -994,7 +1556,7 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
   }),
 
   'ROBOT_VACUUM_DUSTBIN_SENSOR': (id, params) => ({
-    id, type: 'ROBOT_VACUUM_DUSTBIN_SENSOR', params: {},
+    id, type: 'ROBOT_VACUUM_DUSTBIN_SENSOR',  params: { seed: xbSeedParam(id, params) },
     isStateful: true,
     state: { dustPct: 0 },
     // Accepts either a grid OR runs standalone with time-based sim
@@ -1002,6 +1564,8 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
     outputs: [createPort('dust_level', 'Dust %', 'output')],
     icon: 'graduation-cap',
     execute: (ins, p, state, time) => {
+      state = cloneState(state); // execute never mutates the committed state
+
       const grid = ins[0] as any;
       // If we get an actual 2D grid, compute fill %; otherwise simulate dust accumulation
       if (grid && Array.isArray(grid) && Array.isArray(grid[0])) {
@@ -1017,7 +1581,8 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
         return { outputs: [pct], nextState: state };
       }
       // Standalone: simulate dust level rising from 5% + small noise
-      state.dustPct = Math.min(100, 5 + (time ?? 0) * 0.5 + Math.random() * 2);
+      if (!xbIsSeed(Number(p.seed))) return xbParamError([0], 'Dustbin sensor: seed must be a finite number.');
+      state.dustPct = Math.min(100, 5 + (time ?? 0) * 0.5 + xbNoiseAt(Number(p.seed), time ?? 0)() * 2);
       return { outputs: [state.dustPct], nextState: state };
     }
   }),
@@ -1038,7 +1603,7 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
   }),
 
   'ROBOT_VACUUM_SENSOR_FUSION_EKF': (id, params) => ({
-    id, type: 'ROBOT_VACUUM_SENSOR_FUSION_EKF', params: { filter_gain: params.filter_gain || 0.06 },
+    id, type: 'ROBOT_VACUUM_SENSOR_FUSION_EKF', directFeedthrough: true, params: { filter_gain: params.filter_gain ?? 0.06 },
     inputs: [
       createPort('x_true', 'X_true', 'input'),
       createPort('y_true', 'Y_true', 'input'),
@@ -1064,6 +1629,8 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
       prev_theta_odom: null as number | null
     },
     execute: (ins, p, state) => {
+      state = cloneState(state); // execute never mutates the committed state
+
       let xt: number, yt: number, tt: number;
       const poseInput = ins[0];
       if (Array.isArray(poseInput)) {
@@ -1234,7 +1801,7 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
   }),
 
   'ROBOT_VACUUM_BATTERY_MONITOR': (id, params) => ({
-    id, type: 'ROBOT_VACUUM_BATTERY_MONITOR', params: { drain_rate: params.drain_rate || 0.5, safety_margin: params.safety_margin || 5.0 },
+    id, type: 'ROBOT_VACUUM_BATTERY_MONITOR', params: { drain_rate: params.drain_rate ?? 0.5, safety_margin: params.safety_margin ?? 5.0 },
     inputs: [
       createPort('battery_level', 'Bat %', 'input'),
       createPort('x_est', 'X_est', 'input'),
@@ -1248,8 +1815,8 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
       const y = Number(ins[2] ?? 0);
       // Distance to dock at (0, -2.8)
       const dist = Math.sqrt(Math.pow(x, 2) + Math.pow(y - (-2.8), 2));
-      const drain_rate = Number(p.drain_rate) || 0.5;
-      const safety_margin = Number(p.safety_margin) || 5.0;
+      const drain_rate = numParam(p.drain_rate, 0.5);
+      const safety_margin = numParam(p.safety_margin, 5.0);
 
       const needed_power = (dist * drain_rate) + safety_margin;
       const status = bat <= needed_power ? 1 : 0;
@@ -1286,7 +1853,7 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
   }),
 
   'ROBOT_VACUUM_WAYPOINT_GEN': (id, params) => ({
-    id, type: 'ROBOT_VACUUM_WAYPOINT_GEN', params: {},
+    id, type: 'ROBOT_VACUUM_WAYPOINT_GEN', directFeedthrough: true, params: {},
     isStateful: true,
     state: {
       phase: 'INIT', // INIT, MAPPING, CLEANING, EXITING, DOCKING
@@ -1395,7 +1962,7 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
   }),
 
   'ROBOT_VACUUM_COLLISION_AVOID': (id, params) => ({
-    id, type: 'ROBOT_VACUUM_COLLISION_AVOID', params: { collision_dist: params.collision_dist || 0.4 },
+    id, type: 'ROBOT_VACUUM_COLLISION_AVOID', params: { collision_dist: params.collision_dist ?? 0.4 },
     inputs: [
       createPort('current', 'I_motor', 'input'),
       createPort('waypoints', 'Waypoints', 'input'),
@@ -1543,7 +2110,7 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
   }),
 
   'ROBOT_VACUUM_VELOCITY_PID': (id, params) => ({
-    id, type: 'ROBOT_VACUUM_VELOCITY_PID', params: { Kp: params.Kp || 2.0, Ki: params.Ki || 0.5 },
+    id, type: 'ROBOT_VACUUM_VELOCITY_PID', params: { Kp: params.Kp ?? 2.0, Ki: params.Ki ?? 0.5 },
     inputs: [createPort('vel_cmd', 'Velocity CMD', 'input')],
     outputs: [createPort('speed_pwm', 'Speed PWM', 'output')],
     icon: 'graduation-cap',
@@ -1646,7 +2213,7 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
   }),
 
   'ROBOT_VACUUM_CAPACITY_THRESHOLD': (id, params) => ({
-    id, type: 'ROBOT_VACUUM_CAPACITY_THRESHOLD', params: { limit: params.limit || 85.0 },
+    id, type: 'ROBOT_VACUUM_CAPACITY_THRESHOLD', params: { limit: params.limit ?? 85.0 },
     inputs: [createPort('dust', 'Dust Sensor', 'input')],
     outputs: [createPort('flag', 'Threshold Exceeded', 'output')],
     icon: 'graduation-cap',
@@ -1695,12 +2262,12 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
     id, type: 'ROBOT_VACUUM_3D_SCENE_VIEW', params: {},
     isStateful: true,
     inputs: [
-      createPort('x', 'X', 'input', 0, 'left', 'control'),
-      createPort('y', 'Y', 'input', 0, 'left', 'control'),
-      createPort('theta', 'θ', 'input', 0, 'left', 'control'),
+      createPort('x', 'X', 'input', 0, 'left', 'continuous'),
+      createPort('y', 'Y', 'input', 0, 'left', 'continuous'),
+      createPort('theta', 'θ', 'input', 0, 'left', 'continuous'),
       createPort('room_colors', 'Room Colors', 'input', ['#10b981', '#3b82f6', '#f59e0b', '#ef4444'], 'bottom', 'vector'),
-      createPort('battery', 'Battery Level', 'input', 100, 'bottom', 'control'),
-      createPort('dust', 'Dustbin Level', 'input', 0, 'bottom', 'control'),
+      createPort('battery', 'Battery Level', 'input', 100, 'bottom', 'continuous'),
+      createPort('dust', 'Dustbin Level', 'input', 0, 'bottom', 'continuous'),
       createPort('grid', 'Grid', 'input', Array.from({ length: 30 }, () => Array(30).fill(0)), 'bottom', 'matrix'),
       createPort('lidar_ranges', 'Ranges', 'input', Array(45).fill(0), 'bottom', 'vector'),
       createPort('astar_path', 'A* Path', 'input', [], 'bottom', 'vector')
@@ -1838,7 +2405,7 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
     outputs: [createPort('out', 'Out', 'output')],
     icon: 'activity',
     equation: 'Out = A & B & ...',
-    execute: (ins) => ({ outputs: [ins.every(val => !!val)] })
+    execute: (ins) => ewResult(ins, (v) => v.every(val => !!val), logicNanDiagnostic(ins))
   }),
 
   'OR': (id, params) => ({
@@ -1848,7 +2415,7 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
     outputs: [createPort('out', 'Out', 'output')],
     icon: 'activity',
     equation: 'Out = A | B | ...',
-    execute: (ins) => ({ outputs: [ins.some(val => !!val)] })
+    execute: (ins) => ewResult(ins, (v) => v.some(val => !!val), logicNanDiagnostic(ins))
   }),
 
   'NOT': (id) => ({
@@ -1857,7 +2424,7 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
     outputs: [createPort('out', 'Out', 'output')],
     icon: 'zap',
     equation: 'Out = !In',
-    execute: (ins) => ({ outputs: [!ins[0]] })
+    execute: (ins) => ewResult([ins[0]], (v) => !v[0], logicNanDiagnostic(ins))
   }),
 
   'NAND': (id, params) => ({
@@ -1868,7 +2435,7 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
     icon: 'activity',
     equation: 'Out = !(A & B & ...)',
     description: 'A Not-AND gate. The output is LOW (0) only if all inputs are HIGH (1).',
-    execute: (ins) => ({ outputs: [!ins.every(val => !!val)] })
+    execute: (ins) => ewResult(ins, (v) => !v.every(val => !!val), logicNanDiagnostic(ins))
   }),
 
   'NOR': (id, params) => ({
@@ -1879,7 +2446,7 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
     icon: 'activity',
     equation: 'Out = !(A | B | ...)',
     description: 'A Not-OR gate. The output is HIGH (1) only if all inputs are LOW (0).',
-    execute: (ins) => ({ outputs: [!ins.some(val => !!val)] })
+    execute: (ins) => ewResult(ins, (v) => !v.some(val => !!val), logicNanDiagnostic(ins))
   }),
 
   'XOR': (id, params) => ({
@@ -1889,7 +2456,7 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
     outputs: [createPort('out', 'Out', 'output')],
     icon: 'activity',
     equation: 'Out = Σ(Inputs) % 2',
-    execute: (ins) => ({ outputs: [ins.filter(val => !!val).length % 2 !== 0] })
+    execute: (ins) => ewResult(ins, (v) => v.filter(val => !!val).length % 2 !== 0, logicNanDiagnostic(ins))
   }),
 
   // --- Bitwise Operations ---
@@ -1900,42 +2467,42 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
     icon: 'cpu',
     equation: 'Out = A & B (Bitwise)',
     description: 'Performs a bitwise AND operation on two integer inputs.',
-    execute: (ins) => ({ outputs: [Number(ins[0]) & Number(ins[1])] })
+    execute: (ins) => ewResult(ins, (v) => Number(v[0]) & Number(v[1]))
   }),
 
   'BitwiseOR': (id) => ({
     id, type: 'BitwiseOR', params: {},
     inputs: [createPort('in1', 'A', 'input'), createPort('in2', 'B', 'input')],
     outputs: [createPort('out', 'Out', 'output')],
-    execute: (ins) => ({ outputs: [Number(ins[0]) | Number(ins[1])] })
+    execute: (ins) => ewResult(ins, (v) => Number(v[0]) | Number(v[1]))
   }),
 
   'BitwiseXOR': (id) => ({
     id, type: 'BitwiseXOR', params: {},
     inputs: [createPort('in1', 'A', 'input'), createPort('in2', 'B', 'input')],
     outputs: [createPort('out', 'Out', 'output')],
-    execute: (ins) => ({ outputs: [Number(ins[0]) ^ Number(ins[1])] })
+    execute: (ins) => ewResult(ins, (v) => Number(v[0]) ^ Number(v[1]))
   }),
 
   'BitwiseNOT': (id) => ({
     id, type: 'BitwiseNOT', params: {},
     inputs: [createPort('in', 'In', 'input')],
     outputs: [createPort('out', 'Out', 'output')],
-    execute: (ins) => ({ outputs: [~Number(ins[0])] })
+    execute: (ins) => ewResult([ins[0]], (v) => ~Number(v[0]))
   }),
 
   'ShiftLeft': (id) => ({
     id, type: 'ShiftLeft', params: {},
     inputs: [createPort('in', 'In', 'input'), createPort('sh', 'Shift', 'input')],
     outputs: [createPort('out', 'Out', 'output')],
-    execute: (ins) => ({ outputs: [Number(ins[0]) << Number(ins[1])] })
+    execute: (ins) => ewResult(ins, (v) => shiftLeft32(Number(v[0]), Number(v[1])))
   }),
 
   'ShiftRight': (id) => ({
     id, type: 'ShiftRight', params: {},
     inputs: [createPort('in', 'In', 'input'), createPort('sh', 'Shift', 'input')],
     outputs: [createPort('out', 'Out', 'output')],
-    execute: (ins) => ({ outputs: [Number(ins[0]) >> Number(ins[1])] })
+    execute: (ins) => ewResult(ins, (v) => shiftRight32(Number(v[0]), Number(v[1])))
   }),
   // --- Sequential Logic ---
   'DFlipFlop': (id) => ({
@@ -2030,7 +2597,8 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
       if (rst) {
         nextVal = 0;
       } else if (en && clk && !state.lastClk) {
-        nextVal = data & ((1 << p.bitWidth) - 1);
+        // (1 << 32) is 1 in JavaScript: a 32-bit register keeps the whole int32 word.
+        nextVal = Number(p.bitWidth) >= 32 ? data | 0 : data & ((1 << p.bitWidth) - 1);
       }
 
       return { outputs: [nextVal], nextState: { value: nextVal, lastClk: clk ? 1 : 0 } };
@@ -2067,24 +2635,20 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
   }),
 
   'Clock': (id, params) => ({
-    id, type: 'Clock', params: { freq: params.freq || 1 },
+    id, type: 'Clock', params: {},
     inputs: [],
     outputs: [createPort('clk', 'CLK', 'output')],
     icon: 'zap',
-    equation: 'Clock = (t % T < T/2) ? 1 : 0',
-    description: 'Generates a periodic square wave signal (1/0) at a specified frequency.',
-    execute: (ins, p, state, time) => {
-      const period = 1 / p.freq;
-      const clk = (time % period) < (period / 2) ? 1 : 0;
-      return { outputs: [clk] };
-    }
+    equation: 'Clock = t',
+    description: 'Outputs the current simulation time (Simulink Clock). For a periodic square wave use the Waveform Generator with type Square.',
+    execute: (ins, p, state, time) => ({ outputs: [time] })
   }),
 
   'WaveformGen': (id, params) => ({
     id, type: 'WaveformGen', params: {
       type: params.type || 'Sine',
-      amp: params.amp || 1,
-      freq: params.freq || 1,
+      amp: params.amp ?? 1,
+      freq: params.freq ?? 1,
       offset: params.offset || 0,
       phase: params.phase ?? 0
     },
@@ -2101,22 +2665,51 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
       const offset = Number(p.offset);
 
       if (p.type === 'Sine') val = amp * Math.sin(omega + phase) + offset;
-      else if (p.type === 'Square') val = amp * Math.sign(Math.sin(omega + phase)) + offset;
+      else if (p.type === 'Square') {
+        // 50 % duty: +amp on [0, T/2), -amp on [T/2, T) of each period, decided on the phase fraction (no sign(sin)).
+        const cycles = freq * time + phase / (2 * Math.PI);
+        val = (cycles - Math.floor(cycles) < 0.5 ? amp : -amp) + offset;
+      }
 
       return { outputs: [val] };
     }
   }),
 
-  'Constant': (id, params) => ({
-    id, type: 'Constant', params: { value: params.value ?? 1 },
-    inputs: [],
-    outputs: [createPort('out', 'Out', 'output', params.value ?? 1)],
-    execute: (_, p) => {
-      // Support parsing arrays/vectors if user typed "[1 2 3]" or "[1, 2, 3]"
-      const v = VectorUtils.parseMatlabArray(p.value);
-      return { outputs: [v] };
-    }
-  }),
+  'Constant': (id, params) => {
+    const output_type = params.output_type !== undefined ? String(params.output_type) : 'auto';
+    const castConstant = (x: any, type: string): any => {
+      if (Array.isArray(x)) return x.map((item) => castConstant(item, type));
+      const n = Number(x);
+      if (typeof x === 'string' && x.trim() === '') return x;
+      if (Number.isNaN(n)) return x;
+      switch (type) {
+        case 'float32': return Math.fround(n);
+        case 'boolean': return n !== 0 ? 1 : 0;
+        case 'int8': case 'uint8': case 'int16': case 'uint16': case 'int32': case 'uint32': {
+          const unsigned = type[0] === 'u';
+          const bits = Number(type.replace(/\D/g, ''));
+          const min = unsigned ? 0 : -Math.pow(2, bits - 1);
+          const max = unsigned ? Math.pow(2, bits) - 1 : Math.pow(2, bits - 1) - 1;
+          const r = Math.sign(n) * Math.round(Math.abs(n));
+          return Math.min(max, Math.max(min, r)) + 0;
+        }
+        default: return x;
+      }
+    };
+    return {
+      id, type: 'Constant', params: { value: params.value ?? 1, output_type },
+      inputs: [],
+      outputs: [createPort('out', 'Out', 'output', params.value ?? 1, undefined, undefined,
+        output_type === 'auto' ? undefined : output_type)],
+      description: 'Constant output. output_type selects the output data type (auto = inherit); integers round to nearest and saturate.',
+      execute: (_, p) => {
+        // Support parsing arrays/vectors if user typed "[1 2 3]" or "[1, 2, 3]"
+        const v = VectorUtils.parseMatlabArray(p.value);
+        const type = p.output_type !== undefined ? String(p.output_type) : 'auto';
+        return { outputs: [type === 'auto' || type === 'float64' ? v : castConstant(v, type)] };
+      }
+    };
+  },
 
   'Step': (id, params) => ({
     id, type: 'Step', params: {
@@ -2128,13 +2721,14 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
     outputs: [createPort('out', 'Out', 'output', params.initialValue !== undefined ? params.initialValue : 0)],
     equation: 'y = (t < stepTime) ? initialValue : finalValue',
     description: 'Output transitions from initialValue to finalValue at stepTime.',
-    execute: (ins, p, state, time) => {
+    execute: (ins, p, state, time, ctx) => {
       const stepTime = Number(p.stepTime ?? 1);
       const initVal = VectorUtils.parseMatlabArray(p.initialValue !== undefined ? p.initialValue : 0);
       const finVal = VectorUtils.parseMatlabArray(p.finalValue !== undefined ? p.finalValue : 1);
 
-      const val = (time < stepTime) ? initVal : finVal;
-      return { outputs: [val] };
+      // Simulink: the Step mode is decided at major steps; minor steps keep the major step's output.
+      const after = heldMode(ctx, () => !(time < stepTime));
+      return { outputs: [after ? finVal : initVal] };
     },
     ZeroCrossingFn: (ins, p, state, time) => {
       const stepTime = Number(p.stepTime ?? 1);
@@ -2171,7 +2765,13 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
       equation: 'y = Σ(sᵢ · uᵢ)  where sᵢ ∈ {+1, −1}',
       description: 'Sums multiple inputs with configurable per-port signs (+/−). Equivalent to Simulink Sum block.',
       execute: (ins: any[], p: any) => {
-        const signs: string = (p.signs && typeof p.signs === 'string') ? p.signs : '+'.repeat(ins.length);
+        // '|' is only a spacer: the k-th '+'/'-' belongs to input k (same rule as xbSumSigns in the embedded path).
+        const signs: string = (p.signs && typeof p.signs === 'string') ? p.signs.replace(/[^+\-]/g, '') : '+'.repeat(ins.length);
+        if (ins.length === 1 && Array.isArray(ins[0])) {
+          // Single-input Sum block: sums the elements of the vector (negated for '-').
+          const total = VectorUtils.sum(ins[0]);
+          return { outputs: [signs[0] === '-' ? -total : total] };
+        }
         let result = (signs[0] === '-')
           ? VectorUtils.applyElementWise(ins[0], -1, 'multiply')
           : ins[0];
@@ -2185,6 +2785,9 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
       }
     };
   },
+
+  /** Legacy summing-junction type: the Sum block under its older type name (the embedded path generates code for it, XBV-006). */
+  'SUM_JUNCTION': (id, params) => ({ ...BLOCK_LIBRARY['Sum'](id, params), type: 'SUM_JUNCTION' }),
 
   'VectorAdd': (id, params) => {
     const numInputs = params?.numInputs || 2;
@@ -2237,14 +2840,26 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
     id, type: 'VectorDiv', params: {},
     inputs: [createPort('in1', 'Num', 'input'), createPort('in2', 'Den', 'input')],
     outputs: [createPort('out', 'Out', 'output')],
-    execute: (ins) => ({ outputs: [VectorUtils.applyElementWise(ins[0], ins[1], 'divide')] })
+    execute: (ins) => ({ outputs: [VectorUtils.applyElementWise(ins[0], ins[1], 'divide')], ...divideByZeroDiagnostic([ins[1]]) })
   }),
 
   'VectorPow': (id) => ({
     id, type: 'VectorPow', params: {},
     inputs: [createPort('in1', 'Base', 'input'), createPort('in2', 'Exp', 'input')],
     outputs: [createPort('out', 'Out', 'output')],
-    execute: (ins) => ({ outputs: [VectorUtils.applyElementWise(ins[0], ins[1], 'pow')] })
+    execute: (ins) => {
+      // A real power of a negative base with a non-integer exponent is NaN (a mathjs Complex must not leak out).
+      let complex = false;
+      const real = (v: any): any => {
+        if (Array.isArray(v)) return v.map(real);
+        if (typeof v === 'object' && v !== null && typeof v.re === 'number' && typeof v.im === 'number') { complex = true; return NaN; }
+        return v;
+      };
+      const y = real(VectorUtils.applyElementWise(ins[0], ins[1], 'pow'));
+      return complex
+        ? { outputs: [y], diagnostic: { code: 'MATH_DOMAIN_ERROR', severity: 'warning', message: 'a negative base with a non-integer exponent has no real power (NaN).' } as BlockDiagnostic }
+        : { outputs: [y] };
+    }
   }),
 
   'UnaryNeg': (id) => ({
@@ -2258,7 +2873,8 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
     id, type: 'Abs', params: {},
     inputs: [createPort('in', 'In', 'input')],
     outputs: [createPort('out', 'Out', 'output')],
-    execute: (ins) => ({ outputs: [VectorUtils.applyUnaryElementWise(ins[0], 'abs')] })
+    execute: (ins) => ({ outputs: [VectorUtils.applyUnaryElementWise(ins[0], 'abs')] }),
+    ZeroCrossingFn: (ins) => ewCrossings([ins[0]], (v) => [Number(v[0])])
   }),
 
   // --- Reductions ---
@@ -2273,7 +2889,15 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
     id, type: 'Mean', params: {},
     inputs: [createPort('in', 'In', 'input')],
     outputs: [createPort('out', 'Out', 'output')],
-    execute: (ins) => ({ outputs: [VectorUtils.mean(ins[0])] })
+    execute: (ins) => {
+      const u = ins[0];
+      // MATLAB mean / Simulink Mean (each column): a matrix gives its column means.
+      if (Array.isArray(u) && u.length > 0 && Array.isArray(u[0])) {
+        const rows = u as number[][];
+        return { outputs: [rows[0].map((_, j) => VectorUtils.sum(rows.map((r) => r[j])) / rows.length)] };
+      }
+      return { outputs: [flatLength(u) === 0 ? NaN : VectorUtils.mean(u)] };
+    }
   }),
 
   'Max': (id, params) => {
@@ -2286,7 +2910,10 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
       outputs: [createPort('out', 'Out', 'output')],
       execute: (ins) => {
         // If single input array, return max of array. If multiple inputs, return element-wise max.
-        if (ins.length === 1) return { outputs: [VectorUtils.max(ins[0])] };
+        if (ins.length === 1) {
+          // MATLAB max([]) = []; no throw on an empty vector.
+          return { outputs: [flatLength(ins[0]) === 0 ? [] : VectorUtils.max(ins[0])] };
+        }
 
         const elementWiseMax = (a: any, b: any): any => {
           if (Array.isArray(a) && Array.isArray(b)) {
@@ -2296,7 +2923,7 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
           } else if (Array.isArray(b)) {
             return b.map(val => elementWiseMax(a, val));
           }
-          return Math.max(Number(a) || 0, Number(b) || 0);
+          return Math.max(Number(a), Number(b)); // NaN propagates (Simulink MinMax)
         };
 
         let result = ins[0];
@@ -2313,81 +2940,102 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
     id, type: 'MatrixMul', params: {},
     inputs: [createPort('in1', 'A', 'input'), createPort('in2', 'B', 'input')],
     outputs: [createPort('out', 'Out', 'output')],
-    execute: (ins) => ({ outputs: [VectorUtils.matMul(ins[0], ins[1])] })
+    execute: (ins) => {
+      try { return { outputs: [VectorUtils.matMul(ins[0], ins[1])] }; }
+      catch (e: any) { return { outputs: [NaN], error: String(e?.message ?? e) }; }
+    }
   }),
 
   'Transpose': (id) => ({
     id, type: 'Transpose', params: {},
     inputs: [createPort('in', 'In', 'input')],
     outputs: [createPort('out', 'Out', 'output')],
-    execute: (ins) => ({ outputs: [VectorUtils.transpose(ins[0])] })
+    execute: (ins) => {
+      try { return { outputs: [VectorUtils.transpose(ins[0])] }; }
+      catch (e: any) { return { outputs: [NaN], error: String(e?.message ?? e) }; }
+    }
   }),
 
   'Inverse': (id) => ({
     id, type: 'Inverse', params: {},
     inputs: [createPort('in', 'In', 'input')],
     outputs: [createPort('out', 'Out', 'output')],
-    execute: (ins) => ({ outputs: [VectorUtils.inverse(ins[0])] })
+    execute: (ins) => {
+      try { return { outputs: [VectorUtils.inverse(ins[0])] }; }
+      catch (e: any) { return { outputs: [NaN], error: String(e?.message ?? e) }; }
+    }
   }),
 
   'Determinant': (id) => ({
     id, type: 'Determinant', params: {},
     inputs: [createPort('in', 'In', 'input')],
     outputs: [createPort('out', 'Out', 'output')],
-    execute: (ins) => ({ outputs: [VectorUtils.determinant(ins[0])] })
+    execute: (ins) => {
+      // MATLAB det: a square matrix, or a scalar (det(5) = 5). A vector, a 1xn / nx1 matrix, a non-square or ragged input is a dimension error.
+      try { return { outputs: [VectorUtils.determinant(ins[0])] }; }
+      catch (e: any) { return { outputs: [NaN], error: String(e?.message ?? e) }; }
+    }
   }),
 
   'MatrixConcat': (id, params) => {
     const numInputs = params?.numInputs || 2;
     return {
       id, type: 'MatrixConcat',
-      params: { axis: params.axis ?? 0, numInputs, ...params },
+      params: { axis: params.axis ?? 0, mode: params.mode ?? 'vector', numInputs, ...params },
       allowDynamicInputs: true,
       inputs: Array.from({ length: numInputs }, (_, i) => createPort(`in${i + 1}`, `In${i + 1}`, 'input')),
       outputs: [createPort('out', 'Out', 'output')],
       execute: (ins, p) => {
         const axis = Number(p.axis ?? 0);
+        if (axis !== 0 && axis !== 1) return { outputs: [NaN], error: `MatrixConcat: axis must be 0 (vertical) or 1 (horizontal), got ${String(p.axis)}.` };
         if (ins.length === 0) return { outputs: [[]] };
-        let result = ins[0];
-        for (let i = 1; i < ins.length; i++) {
-          result = VectorUtils.concat(result, ins[i], axis);
+        // Simulink Matrix Concatenate: a scalar is a 1x1 matrix. Next to a matrix a 1-D vector is a row for vertical
+        // (axis 0) and a column for horizontal (axis 1) concatenation. Multidimensional mode promotes scalars and 1-D vectors
+        // that way; vector mode joins them into one 1-D vector. Sizes that do not match are a block error, never a ragged array.
+        const is2D = (v: any) => Array.isArray(v) && v.length > 0 && Array.isArray(v[0]);
+        const mode = p.mode ?? 'vector';
+        if (mode !== 'vector' && mode !== 'multidimensional') return { outputs: [NaN], error: `MatrixConcat: mode must be 'vector' or 'multidimensional', got ${String(p.mode)}.` };
+        // Vector mode (Simulink default): scalars and 1-D vectors join into one 1-D vector on either axis.
+        if (mode === 'vector' && !ins.some(is2D)) {
+          return { outputs: [ins.reduce((acc: any[], v: any) => acc.concat(Array.isArray(v) ? v : [v]), [])] };
         }
-        return { outputs: [result] };
+        try {
+        const mats: any[][][] = ins.map((v: any, k: number) => {
+            let m: any[][];
+            if (!Array.isArray(v)) m = [[v]];
+            else if (is2D(v)) m = v;
+            else m = axis === 0 ? [v] : v.map((x: any) => [x]);
+            if (m.some((row) => !Array.isArray(row) || row.length !== m[0].length)) {
+              throw new Error(`input ${k + 1} is not a rectangular matrix.`);
+            }
+            return m;
+          });
+          const result: any[][] = [];
+          if (axis === 0) {
+            const width = mats[0][0].length;
+            mats.forEach((m, k) => {
+              if (m[0].length !== width) throw new Error(`dimension mismatch: input ${k + 1} has ${m[0].length} columns, expected ${width} for vertical concatenation.`);
+              m.forEach((row) => result.push([...row]));
+            });
+          } else {
+            const height = mats[0].length;
+            mats.forEach((m, k) => {
+              if (m.length !== height) throw new Error(`dimension mismatch: input ${k + 1} has ${m.length} rows, expected ${height} for horizontal concatenation.`);
+            });
+            for (let r = 0; r < height; r++) result.push(mats.flatMap((m) => m[r]));
+          }
+          return { outputs: [result] };
+        } catch (e) {
+          return { outputs: [NaN], error: `MatrixConcat: ${e instanceof Error ? e.message : String(e)}` };
+        }
       }
     };
   },
 
-  'MatrixDiag': (id, params) => ({
-    id, type: 'MatrixDiag',
-    params: { diagMode: params.diagMode ?? 'create' },
-    inputs: [createPort('in', 'In', 'input')],
-    outputs: [createPort('out', 'Out', 'output')],
-    execute: (ins) => ({ outputs: [VectorUtils.diag(ins[0])] })
-  }),
-
-  'DiagExtract': (id, params) => ({
-    id, type: 'DiagExtract',
-    params: { diagMode: params.diagMode ?? 'extract' },
-    inputs: [createPort('in', 'In', 'input')],
-    outputs: [createPort('out', 'Out', 'output')],
-    execute: (ins) => ({ outputs: [VectorUtils.diag(ins[0])] })
-  }),
-
-  'ExtractDiag': (id, params) => ({
-    id, type: 'ExtractDiag',
-    params: { diagMode: params.diagMode ?? 'extract' },
-    inputs: [createPort('in', 'In', 'input')],
-    outputs: [createPort('out', 'Out', 'output')],
-    execute: (ins) => ({ outputs: [VectorUtils.diag(ins[0])] })
-  }),
-
-  'Diag': (id, params) => ({
-    id, type: 'Diag',
-    params: { diagMode: params.diagMode ?? 'extract' },
-    inputs: [createPort('in', 'In', 'input')],
-    outputs: [createPort('out', 'Out', 'output')],
-    execute: (ins) => ({ outputs: [VectorUtils.diag(ins[0])] })
-  }),
+  'MatrixDiag': (id, params) => diagFactory(id, 'MatrixDiag'),
+  'DiagExtract': (id, params) => diagFactory(id, 'DiagExtract'),
+  'ExtractDiag': (id, params) => diagFactory(id, 'ExtractDiag'),
+  'Diag': (id, params) => diagFactory(id, 'Diag'),
 
   'IdentityMatrix': (id, params) => ({
     id, type: 'IdentityMatrix',
@@ -2403,19 +3051,29 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
   'SubMatrix': (id, params) => ({
     id, type: 'SubMatrix',
     params: {
-      rowStart: params.rowStart ?? 0,
-      rowEnd: params.rowEnd ?? 0,
-      colStart: params.colStart ?? 0,
-      colEnd: params.colEnd ?? 0
+      rowStart: params.rowStart ?? 1,
+      rowEnd: params.rowEnd ?? 1,
+      colStart: params.colStart ?? 1,
+      colEnd: params.colEnd ?? 1
     },
     inputs: [createPort('in', 'In', 'input')],
     outputs: [createPort('out', 'Out', 'output')],
     execute: (ins, p) => {
-      const rStart = Number(p.rowStart ?? 0);
-      const rEnd = Number(p.rowEnd ?? 0);
-      const cStart = Number(p.colStart ?? 0);
-      const cEnd = Number(p.colEnd ?? 0);
-      return { outputs: [VectorUtils.submatrix(ins[0], rStart, rEnd, cStart, cEnd)] };
+      // Simulink Submatrix: one-based, inclusive indices; an index outside the input is an error (never clamped).
+      const rStart = Number(p.rowStart ?? 1);
+      const rEnd = Number(p.rowEnd ?? 1);
+      const cStart = Number(p.colStart ?? 1);
+      const cEnd = Number(p.colEnd ?? 1);
+      const u = ins[0];
+      if (!Array.isArray(u)) return { outputs: [NaN], error: 'SubMatrix input must be a vector or matrix.' };
+      const isMatrix = Array.isArray(u[0]);
+      const rows = u.length;
+      const cols = isMatrix ? (u[0] as any[]).length : 1;
+      const bad = (a: number, b: number, n: number) => !Number.isInteger(a) || !Number.isInteger(b) || a < 1 || b < a || b > n;
+      if (bad(rStart, rEnd, rows) || (isMatrix && bad(cStart, cEnd, cols))) {
+        return { outputs: [NaN], error: `SubMatrix indices (rows ${rStart}..${rEnd}${isMatrix ? `, columns ${cStart}..${cEnd}` : ''}) are outside the ${rows}${isMatrix ? `x${cols}` : ''} input (one-based).` };
+      }
+      return { outputs: [VectorUtils.submatrix(u, rStart - 1, rEnd - 1, cStart - 1, cEnd - 1)] };
     }
   }),
 
@@ -2423,7 +3081,14 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
     id, type: 'MatrixSolve', params: {},
     inputs: [createPort('in1', 'A', 'input'), createPort('in2', 'B', 'input')],
     outputs: [createPort('out', 'x', 'output')],
-    execute: (ins) => ({ outputs: [VectorUtils.solve(ins[0], ins[1])] })
+    execute: (ins) => {
+      try {
+        const x = VectorUtils.solve(ins[0], ins[1]) as any;
+        // x has the shape of b: a 1-D b gives a 1-D x (lusolve returns a column matrix).
+        const oneD = Array.isArray(ins[1]) && !Array.isArray((ins[1] as any[])[0]);
+        return { outputs: [oneD && Array.isArray(x) ? x.flat() : x] };
+      } catch (e: any) { return { outputs: [NaN], error: String(e?.message ?? e) }; }
+    }
   }),
 
   // --- Continuous ---
@@ -2436,11 +3101,11 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
     icon: 'layers',
     equation: 'y(t) = ∫ u(τ) dτ + y(0)',
     execute: (ins, p, state, time) => {
-      // Output is simply the current state
-      return { outputs: [state] };
+      // Output is the current state; a scalar initial condition is expanded over a vector input (Simulink)
+      return { outputs: [typeof state === 'number' && Array.isArray(ins[0]) ? expandLike(state, ins[0]) : state] };
     },
     evaluateDerivatives: (ins) => {
-      // The derivative of an integrator is exactly its input
+      // The derivative of an integrator is exactly its input (the engine expands a scalar state to its shape)
       return ins[0];
     }
   }),
@@ -2484,6 +3149,7 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
         let history = [...(state.history || [])];
         let stepCount = state.stepCount || 0;
         let lastSampleTime = state.lastSampleTime || 0;
+        let lastSampleIndex: number | undefined = state.lastSampleIndex;
 
         stepCount++;
 
@@ -2492,8 +3158,16 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
           shouldSample = false;
         }
 
+        // A sample already logged at this very time (the stop-time sample after a step that landed on it) is not logged twice.
+        if (history.length > 0 && Math.abs(history[history.length - 1].t - time) <= 1e-12 * Math.max(1, Math.abs(time))) {
+          shouldSample = false;
+        }
+
         if (pSampleTime > 0) {
-          if (time - lastSampleTime < pSampleTime - 1e-9 && history.length > 0) {
+          // Integer-index grid (sample n at the first time >= n*Ts) with an ulp-scaled tolerance.
+          const tol = 1e-9 + 64 * Number.EPSILON * Math.abs(time);
+          const lastIdx = typeof state.lastSampleIndex === 'number' ? state.lastSampleIndex : Math.floor((lastSampleTime + tol) / pSampleTime);
+          if (history.length > 0 && time < (lastIdx + 1) * pSampleTime - tol) {
             shouldSample = false;
           }
         }
@@ -2502,7 +3176,15 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
           const sample: any = { t: time };
           for (let i = 0; i < pNumSignals; i++) {
             const val = ins[i];
-            if (Array.isArray(val)) {
+            if (isBus(val)) {
+              const leaves = flattenBus(val);
+              let first: any = Object.values(leaves)[0];
+              while (Array.isArray(first)) first = first.length === 0 ? 0 : first[0];
+              const firstNum = Number(first ?? 0);
+              sample[`y${i + 1}`] = Number.isFinite(firstNum) ? firstNum : 0;
+              sample[`y${i + 1}_raw`] = val;
+              for (const [path, leaf] of Object.entries(leaves)) sample[`y${i + 1}.${path}`] = leaf;
+            } else if (Array.isArray(val)) {
               let firstScalar: any = val;
               while (Array.isArray(firstScalar)) {
                 if (firstScalar.length === 0) {
@@ -2524,6 +3206,7 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
 
           if (pSampleTime > 0) {
             lastSampleTime = time;
+            lastSampleIndex = Math.floor((time + 1e-9 + 64 * Number.EPSILON * Math.abs(time)) / pSampleTime);
           }
 
           if (pLimitDataPoints && history.length > pBufferSize) {
@@ -2531,7 +3214,7 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
           }
         }
 
-        return { outputs: [], nextState: { history, stepCount, lastSampleTime } };
+        return { outputs: [], nextState: { history, stepCount, lastSampleTime, lastSampleIndex } };
       }
     };
   },
@@ -2549,7 +3232,14 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
     inputs: [createPort('in', 'In', 'input')], // Bridge from parent
     outputs: [createPort('out', 'Out', 'output', params.value ?? 0)],
     state: { value: 0 },
-    execute: (ins, p, state) => ({ outputs: [ins[0] !== undefined ? ins[0] : (state.value || Number(p.value || 0))] })
+    execute: (ins, p, state) => {
+      // XBV-039: a state-machine variable drives a top-level Inport like a Constant of that value. The canvas run
+      // (main thread and worker) marks a top-level Inport with smOverride and writes the value; every evaluation,
+      // major or minor, outputs it. An Inport inside a subsystem is never marked (applyInportOverrides) and takes its
+      // parent's input.
+      if (p.smOverride === true) return { outputs: [p.value] };
+      return { outputs: [ins[0] !== undefined ? ins[0] : (state.value || Number(p.value || 0))] };
+    }
   }),
 
   'Outport': (id, params) => ({
@@ -2586,73 +3276,18 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
       frequency: params.frequency !== undefined ? params.frequency : 50,
       carrierType: params.carrierType || 'triangle',
     },
-    inputs: [createPort('duty', 'Duty Cycle (0–1)', 'input', 0.5, 'left', 'control')],
+    inputs: [createPort('duty', 'Duty Cycle (0–1)', 'input', 0.5, 'left', 'continuous')],
     outputs: [createPort('pwm', 'PWM', 'output', 0, 'right', 'logical')],
     state: { phase: 0.0, lastTime: -1.0 },
-    execute: (ins, p, state, time) => {
-      const freq = Number(p.frequency) || 50;
-      const duty = Math.max(0, Math.min(1, Number(ins[0])));
-
-      console.log(`[PWM execute] ID: ${id}, carrierType: ${p.carrierType}, freq: ${freq}, time: ${time.toFixed(4)}, duty: ${duty}`);
-
-      let phase = (state && state.phase !== undefined) ? Number(state.phase) : 0;
-
-      // IDEMPOTENCY: only advance phase when this is a new time step.
-      // RK4 calls execute multiple times per step (at t, t+dt/2, t+dt).
-      // We only want to advance phase once per actual solver step (when time > lastTime).
-      const isNewStep = !state || state.lastTime < 0 || time > state.lastTime + 1e-12;
-
-      if (isNewStep) {
-        if (state && state.lastTime >= 0) {
-          const dt = time - state.lastTime;
-          const cycles = dt * freq;
-          const fracCycles = cycles % 1;
-
-          if (fracCycles > 1e-12) {
-            // Normal: advance by fractional part of elapsed cycles
-            phase = (phase + fracCycles) % 1;
-          } else {
-            // dt is an exact integer multiple of the period — use golden ratio step
-            // so consecutive samples land at different phases in [0,1)
-            const PHI = 0.6180339887498949; // (√5−1)/2
-            phase = (phase + PHI) % 1;
-          }
-        } else {
-          // Very first call: seed phase from absolute time
-          phase = (time * freq) % 1;
-        }
-
-        if (state) { state.phase = phase; state.lastTime = time; }
-      }
-      // For repeated calls at same time (RK4 sub-stages): reuse current phase
-
-      // Compute carrier from phase — 5 types matching Simulink PWM Generator
-      let carrier: number;
-      switch (p.carrierType) {
-        case 'sawtooth':
-          // Leading edge: ramps 0→1 over the period
-          carrier = phase;
-          break;
-        case 'inv_sawtooth':
-          // Trailing edge: ramps 1→0 over the period
-          carrier = 1 - phase;
-          break;
-        case 'sine':
-          // Sine wave carrier: sin mapped from [-1,1] to [0,1]
-          carrier = (Math.sin(2 * Math.PI * phase) + 1) / 2;
-          break;
-        case 'square':
-          // Square wave carrier: 50% duty square, creates bang-bang switching
-          carrier = phase < 0.5 ? 0.25 : 0.75;
-          break;
-        case 'triangle':
-        default:
-          // Symmetric triangle: 0→1 (first half), 1→0 (second half)
-          carrier = phase < 0.5 ? 2 * phase : 2 * (1 - phase);
-          break;
-      }
-
-      return { outputs: [duty > carrier ? 1 : 0] };
+    execute: (ins, p, state, time, ctx) => {
+      const { duty, carrier, phase } = pwmEvaluate(ins, p, state, time, ctx);
+      // The phase advances in nextState (applied once per major step); execute never changes its state.
+      // Duty 1 means always on (the triangle carrier reaches 1 at its peak, where a strict comparison would switch off).
+      return { outputs: [duty >= 1 || duty > carrier ? 1 : 0], nextState: { phase, lastTime: time } };
+    },
+    ZeroCrossingFn: (ins, p, state, time) => {
+      const { duty, carrier } = pwmEvaluate(ins, p, state, time);
+      return [duty - carrier];
     },
     icon: 'zap',
     equation: 'PWM = Duty > Carrier(phase)'
@@ -2661,11 +3296,11 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
 
   'THREE_PHASE_PWM': (id, params) => ({
     id, type: 'THREE_PHASE_PWM',
-    params: { frequency: params.frequency || 5000, method: params.method || 'SPWM' },
+    params: { frequency: params.frequency ?? 5000, method: params.method || 'SPWM' },
     inputs: [
-      createPort('va_ref', 'Va*', 'input', 0, 'left', 'control'),
-      createPort('vb_ref', 'Vb*', 'input', 0, 'left', 'control'),
-      createPort('vc_ref', 'Vc*', 'input', 0, 'left', 'control')
+      createPort('va_ref', 'Va*', 'input', 0, 'left', 'continuous'),
+      createPort('vb_ref', 'Vb*', 'input', 0, 'left', 'continuous'),
+      createPort('vc_ref', 'Vc*', 'input', 0, 'left', 'continuous')
     ],
     outputs: [
       createPort('ga', 'Ga', 'output', 0, 'right', 'logical'),
@@ -2673,27 +3308,14 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
       createPort('gc', 'Gc', 'output', 0, 'right', 'logical')
     ],
     state: { phase: 0, lastTime: -1 },
-    execute: (ins, p, state, time) => {
-      const freq = Number(p.frequency);
-
-      // Accumulate phase to avoid step-size aliasing (same fix as PWM_GENERATOR)
-      let phase: number;
-      if (state && state.lastTime >= 0) {
-        const dt = time - state.lastTime;
-        phase = ((state.phase + dt * freq) % 1 + 1) % 1;
-      } else {
-        phase = (time * freq) % 1;
-      }
-      if (state) { state.phase = phase; state.lastTime = time; }
-
-      let refs = ins.map(Number);
-      if (p.method === 'Saddle' || p.method === 'SVPWM') {
-        const vOffset = (Math.max(...refs) + Math.min(...refs)) / 2;
-        refs = refs.map(v => v - vOffset);
-      }
-
-      const normalizedRefs = refs.map(v => Math.max(0, Math.min(1, (v + 1) / 2))); // Map -1..1 to 0..1
-      return { outputs: normalizedRefs.map(ref => (ref > phase ? 1 : 0)) };
+    execute: (ins, p, state, time, ctx) => {
+      const { refs, phase, carrier } = threePhasePwmEvaluate(ins, p, state, time, ctx);
+      // A reference at or above +1 saturates on (the carrier peak equals 1).
+      return { outputs: refs.map(ref => (ref >= 1 || ref > carrier ? 1 : 0)), nextState: { phase, lastTime: time } };
+    },
+    ZeroCrossingFn: (ins, p, state, time) => {
+      const { refs, carrier } = threePhasePwmEvaluate(ins, p, state, time);
+      return refs.map(r => r - carrier);
     }
   }),
 
@@ -2714,9 +3336,9 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
       createPort('cl', 'CL', 'output', 0, 'right', 'logical')
     ],
     execute: (ins) => {
-      const h1 = Number(ins[0]) > 0.5 ? 1 : 0;
-      const h2 = Number(ins[1]) > 0.5 ? 1 : 0;
-      const h3 = Number(ins[2]) > 0.5 ? 1 : 0;
+      const h1 = Boolean(Number(ins[0])) ? 1 : 0; // logical input: any nonzero value is true (NaN is false), as in the embedded path
+      const h2 = Boolean(Number(ins[1])) ? 1 : 0; // logical input: any nonzero value is true (NaN is false), as in the embedded path
+      const h3 = Boolean(Number(ins[2])) ? 1 : 0; // logical input: any nonzero value is true (NaN is false), as in the embedded path
       const h = (h1 << 2) | (h2 << 1) | h3;
       // Outputs: [AH, AL, BH, BL, CH, CL]
       let gates = [0, 0, 0, 0, 0, 0];
@@ -2734,8 +3356,8 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
   }),
 
   'SENSORLESS_SIX_STEP': (id, params) => ({
-    id, type: 'SENSORLESS_SIX_STEP',
-    params: { threshold: params.threshold || 0.1 },
+    id, type: 'SENSORLESS_SIX_STEP', directFeedthrough: true,
+    params: { threshold: params.threshold ?? 0.1 },
     isStateful: true,
     inputs: [
       createPort('va', 'Va', 'input', 0, 'left', 'measurement'),
@@ -2859,7 +3481,7 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
 
   'THREE_PHASE_INVERTER': (id, params) => ({
     id, type: 'THREE_PHASE_INVERTER',
-    params: { Ron: params.Ron || 0.01, Vf: params.Vf || 0.7 },
+    params: { Ron: params.Ron ?? 0.01, Vf: params.Vf ?? 0.7 },
     inputs: [
       createPort('vdc_p', 'Vdc+', 'input', 24, 'left', 'power'),
       createPort('vdc_n', 'Vdc-', 'input', 0, 'left', 'power'),
@@ -2888,7 +3510,7 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
 
   'SINGLE_PHASE_H_BRIDGE': (id, params) => ({
     id, type: 'SINGLE_PHASE_H_BRIDGE',
-    params: { Ron: params.Ron || 0.01 },
+    params: { Ron: params.Ron ?? 0.01 },
     inputs: [
       createPort('vdc_p', 'Vdc+', 'input', 12, 'left', 'power'),
       createPort('vdc_n', 'Vdc-', 'input', 0, 'left', 'power'),
@@ -2910,12 +3532,12 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
   // --- Control & Modulation ---
   'VOLTAGE_REFERENCE_GENERATOR': (id, params) => ({
     id, type: 'VOLTAGE_REFERENCE_GENERATOR',
-    params: { frequency: params.frequency || 50, amplitude: params.amplitude || 1 },
-    inputs: [createPort('f', 'Freq', 'input', params.frequency || 50, 'left', 'control')],
+    params: { frequency: params.frequency ?? 50, amplitude: params.amplitude ?? 1 },
+    inputs: [createPort('f', 'Freq', 'input', params.frequency ?? 50, 'left', 'continuous')],
     outputs: [
-      createPort('va', 'Va*', 'output', 0, 'right', 'control'),
-      createPort('vb', 'Vb*', 'output', 0, 'right', 'control'),
-      createPort('vc', 'Vc*', 'output', 0, 'right', 'control')
+      createPort('va', 'Va*', 'output', 0, 'right', 'continuous'),
+      createPort('vb', 'Vb*', 'output', 0, 'right', 'continuous'),
+      createPort('vc', 'Vc*', 'output', 0, 'right', 'continuous')
     ],
     execute: (ins, p, state, time) => {
       const f = Number(ins[0]);
@@ -2931,25 +3553,25 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
   }),
 
   'FIELD_ORIENTED_CONTROL': (id, params) => ({
-    id, type: 'FIELD_ORIENTED_CONTROL',
+    id, type: 'FIELD_ORIENTED_CONTROL', directFeedthrough: true,
     params: {
       Kp: params?.Kp !== undefined ? Number(params.Kp) : 1,
       Ki: params?.Ki !== undefined ? Number(params.Ki) : 10
     },
     isStateful: true,
     inputs: [
-      createPort('id_ref', 'Id*', 'input', 0, 'left', 'control'),
-      createPort('iq_ref', 'Iq*', 'input', 0, 'left', 'control'),
+      createPort('id_ref', 'Id*', 'input', 0, 'left', 'continuous'),
+      createPort('iq_ref', 'Iq*', 'input', 0, 'left', 'continuous'),
       createPort('ia', 'Ia', 'input', 0, 'top', 'measurement'),
       createPort('ib', 'Ib', 'input', 0, 'top', 'measurement'),
       createPort('theta', 'θ', 'input', 0, 'top', 'measurement')
     ],
     outputs: [
-      createPort('vd', 'Vd*', 'output', 0, 'right', 'control'),
-      createPort('vq', 'Vq*', 'output', 0, 'right', 'control'),
-      createPort('va_ref', 'Va*', 'output', 0, 'right', 'control'),
-      createPort('vb_ref', 'Vb*', 'output', 0, 'right', 'control'),
-      createPort('vc_ref', 'Vc*', 'output', 0, 'right', 'control')
+      createPort('vd', 'Vd*', 'output', 0, 'right', 'continuous'),
+      createPort('vq', 'Vq*', 'output', 0, 'right', 'continuous'),
+      createPort('va_ref', 'Va*', 'output', 0, 'right', 'continuous'),
+      createPort('vb_ref', 'Vb*', 'output', 0, 'right', 'continuous'),
+      createPort('vc_ref', 'Vc*', 'output', 0, 'right', 'continuous')
     ],
     state: { integralD: 0, integralQ: 0, lastTime: 0 },
     icon: 'cpu',
@@ -3112,22 +3734,22 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
     const iMax = params.iMax !== undefined ? Number(params.iMax) : 100;
 
     return {
-      id, type: 'CURRENT_CONTROLLER_DQ',
+      id, type: 'CURRENT_CONTROLLER_DQ', directFeedthrough: true,
       params: { Kp_d, Ki_d, Kp_q, Ki_q, iMax },
       isStateful: true,
       inputs: [
-        createPort('id_ref', 'Id*', 'input', 0, 'left', 'control'),
-        createPort('iq_ref', 'Iq*', 'input', 0, 'left', 'control'),
+        createPort('id_ref', 'Id*', 'input', 0, 'left', 'continuous'),
+        createPort('iq_ref', 'Iq*', 'input', 0, 'left', 'continuous'),
         createPort('id', 'Id', 'input', 0, 'top', 'measurement'),
         createPort('iq', 'Iq', 'input', 0, 'top', 'measurement')
       ],
       outputs: [
-        createPort('vd', 'Vd*', 'output', 0, 'right', 'control'),
-        createPort('vq', 'Vq*', 'output', 0, 'right', 'control')
+        createPort('vd', 'Vd*', 'output', 0, 'right', 'continuous'),
+        createPort('vq', 'Vq*', 'output', 0, 'right', 'continuous')
       ],
       state: { intD: 0, intQ: 0, lastT: 0 },
       execute: (ins, p, state, t) => {
-        const dt = Math.max(1e-6, t - (state.lastT || 0));
+        const dt = Math.max(0, t - (state.lastT ?? 0)); // zero elapsed time integrates nothing
 
         let id_ref = Number(ins[0]);
         let iq_ref = Number(ins[1]);
@@ -3166,15 +3788,8 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
       ? params.modelType.value : (params.modelType || 'RSM');
 
     // Resolve the canonical deployment payload ({label,value} wrapper and/or JSON string both accepted).
-    const resolveDeployment = (raw: any): any => {
-      let d = raw;
-      if (typeof d === 'object' && d !== null && 'value' in d) d = d.value;
-      if (typeof d === 'string') {
-        try { d = JSON.parse(d); } catch { d = null; }
-      }
-      return d;
-    };
-    const factoryDeployment = resolveDeployment(params.deploymentModel);
+    const factoryResolved = resolveDeploymentParam(params.deploymentModel);
+    const factoryDeployment = factoryResolved.status === 'ok' ? factoryResolved.deployment : null;
     // Port order is the canonical factorOrder; never let stale inputNames desync ports from the model.
     const portNames: string[] = (factoryDeployment && factoryDeployment.schemaVersion === 1
       && Array.isArray(factoryDeployment.factorOrder) && factoryDeployment.factorOrder.length > 0
@@ -3190,15 +3805,24 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
         try {
           const rawInputs = ins.map(Number);
 
-          // 1. Prefer canonical DOEDeploymentModel if available
-          const deployment = resolveDeployment(p.deploymentModel || (p.params && p.params.deploymentModel));
+          // 1. Prefer canonical DOEDeploymentModel if available. A stored payload that cannot be used never falls back to
+          // the (rounded) display equation; only a block without any payload takes the legacy path.
+          let dp = resolveDeploymentParam(p.deploymentModel);
+          if (dp.status === 'absent' && p.params) dp = resolveDeploymentParam(p.params.deploymentModel);
 
-          if (deployment && deployment.schemaVersion === 1) {
-            const res = evaluateDOEModelDetailed(deployment, rawInputs);
+          if (dp.status === 'invalid') {
+            return {
+              outputs: [NaN],
+              error: dp.diagnostic.message, ...doeFaultDiagnostic(dp.diagnostic),
+              nextState: { ...(state || {}), lastFault: dp.diagnostic }
+            };
+          }
+          if (dp.status === 'ok') {
+            const res = evaluateDOEModelDetailed(dp.deployment, rawInputs);
             if (!res.success) {
               return {
                 outputs: [NaN],
-                error: res.diagnostic?.message || 'DOE model evaluation failed.',
+                error: res.diagnostic?.message || 'DOE model evaluation failed.', ...doeFaultDiagnostic(res.diagnostic),
                 nextState: { ...(state || {}), lastFault: res.diagnostic }
               };
             }
@@ -3219,7 +3843,7 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
             if (!res.success) {
               return {
                 outputs: [NaN],
-                error: res.diagnostic?.message || 'Legacy DOE equation evaluation failed.',
+                error: res.diagnostic?.message || 'Legacy DOE equation evaluation failed.', ...doeFaultDiagnostic(res.diagnostic),
                 nextState: { ...(state || {}), lastFault: res.diagnostic }
               };
             }
@@ -3233,13 +3857,13 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
 
             if (!layers || !Array.isArray(layers) || layers.length === 0) {
               const diag = { code: 'INVALID_GMDH_LAYERS', message: 'GMDH layers missing or empty.', severity: 'error' as const };
-              return { outputs: [NaN], error: diag.message, nextState: { ...(state || {}), lastFault: diag } };
+              return { outputs: [NaN], error: diag.message, diagnostic: diag, nextState: { ...(state || {}), lastFault: diag } };
             }
 
             for (let i = 0; i < rawInputs.length; i++) {
               if (!Number.isFinite(rawInputs[i])) {
                 const diag = { code: 'NON_FINITE_INPUT', message: `Non-finite input at index ${i}.`, severity: 'error' as const };
-                return { outputs: [NaN], error: diag.message, nextState: { ...(state || {}), lastFault: diag } };
+                return { outputs: [NaN], error: diag.message, diagnostic: diag, nextState: { ...(state || {}), lastFault: diag } };
               }
             }
 
@@ -3256,7 +3880,7 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
             };
             const gres = evaluateDOEModelDetailed(legacyGmdh, rawInputs);
             if (!gres.success) {
-              return { outputs: [NaN], error: gres.diagnostic?.message || 'Legacy GMDH evaluation failed.', nextState: { ...(state || {}), lastFault: gres.diagnostic } };
+              return { outputs: [NaN], error: gres.diagnostic?.message || 'Legacy GMDH evaluation failed.', ...doeFaultDiagnostic(gres.diagnostic), nextState: { ...(state || {}), lastFault: gres.diagnostic } };
             }
             return { outputs: [gres.value], nextState: { ...(state || {}), lastFault: null } };
           } else if (mType === 'Taguchi') {
@@ -3265,7 +3889,7 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
 
             if (!Array.isArray(factorLevels) || factorLevels.length === 0) {
               const diag = { code: 'INVALID_TAGUCHI_LEVELS', message: 'Taguchi factorLevels missing or empty.', severity: 'error' as const };
-              return { outputs: [NaN], error: diag.message, nextState: { ...(state || {}), lastFault: diag } };
+              return { outputs: [NaN], error: diag.message, diagnostic: diag, nextState: { ...(state || {}), lastFault: diag } };
             }
 
             const legacyTaguchi: any = {
@@ -3276,38 +3900,38 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
                 grandMean: Number(grandMean),
                 factorLevels: factorLevels.map((f: any, i: number) => ({
                   factorName: f?.factorName || f?.factor || inputNamesArr[i] || `X${i + 1}`,
-                  levels: (f?.means || f?.levels || []).map((m: any) => ({ level: m.level, meanY: m.meanY, snr: m.meanSN ?? m.snr ?? 0 }))
+                  levels: (f?.means || f?.levels || []).map((m: any) => ({ level: m.level, meanY: m.meanY, snr: m.meanSN ?? m.snr }))
                 }))
               }
             };
             const tres = evaluateDOEModelDetailed(legacyTaguchi, rawInputs);
             if (!tres.success) {
-              return { outputs: [NaN], error: tres.diagnostic?.message || 'Legacy Taguchi evaluation failed.', nextState: { ...(state || {}), lastFault: tres.diagnostic } };
+              return { outputs: [NaN], error: tres.diagnostic?.message || 'Legacy Taguchi evaluation failed.', ...doeFaultDiagnostic(tres.diagnostic), nextState: { ...(state || {}), lastFault: tres.diagnostic } };
             }
             return { outputs: [tres.value], nextState: { ...(state || {}), lastFault: null } };
           }
           const noModelDiag = { code: 'NO_MODEL_CONFIGURED', message: 'No valid DOE model configured on block.', severity: 'error' as const };
-          return { outputs: [NaN], error: noModelDiag.message, nextState: { ...(state || {}), lastFault: noModelDiag } };
+          return { outputs: [NaN], error: noModelDiag.message, diagnostic: noModelDiag, nextState: { ...(state || {}), lastFault: noModelDiag } };
         } catch (err: any) {
           const exDiag = { code: 'EXECUTION_EXCEPTION', message: err?.message || 'Unknown execution exception.', severity: 'error' as const };
-          return { outputs: [NaN], error: exDiag.message, nextState: { ...(state || {}), lastFault: exDiag } };
+          return { outputs: [NaN], error: exDiag.message, diagnostic: exDiag, nextState: { ...(state || {}), lastFault: exDiag } };
         }
       }
     };
   },
 
   'SPEED_CONTROLLER': (id, params) => ({
-    id, type: 'SPEED_CONTROLLER',
-    params: { Kp: params.Kp || 0.5, Ki: params.Ki || 5, maxIq: params.maxIq || 10 },
+    id, type: 'SPEED_CONTROLLER', directFeedthrough: true,
+    params: { Kp: params.Kp ?? 0.5, Ki: params.Ki ?? 5, maxIq: params.maxIq ?? 10 },
     isStateful: true,
     inputs: [
-      createPort('speed_ref', 'ω*', 'input', 0, 'left', 'control'),
+      createPort('speed_ref', 'ω*', 'input', 0, 'left', 'continuous'),
       createPort('speed_actual', 'ω', 'input', 0, 'top', 'measurement')
     ],
-    outputs: [createPort('iq_ref', 'Iq*', 'output', 0, 'right', 'control')],
+    outputs: [createPort('iq_ref', 'Iq*', 'output', 0, 'right', 'continuous')],
     state: { integral: 0, lastTime: 0 },
     execute: (ins, p, state, time) => {
-      const dt = Math.max(1e-6, time - (state.lastTime || 0));
+      const dt = Math.max(0, time - (state.lastTime ?? 0)); // zero elapsed time integrates nothing
       const err = Number(ins[0]) - Number(ins[1]);
       const nextInt = state.integral + err * dt;
 
@@ -3323,24 +3947,33 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
   }),
 
   'FLUX_REFERENCE': (id, params) => ({
-    id, type: 'FLUX_REFERENCE',
-    params: { mode: params.mode || 'constant', value: params.value || 0 },
-    inputs: [],
-    outputs: [createPort('id_ref', 'Id*', 'output', params.value || 0, 'right', 'control')],
-    execute: (_, p) => {
-      // In a real implementation, 'field_weakening' would adjust 'value' based on speed.
-      return { outputs: [Number(p.value)] };
+    id, type: 'FLUX_REFERENCE', directFeedthrough: true,
+    params: { mode: params.mode ?? 'constant', value: params.value ?? 0, base_speed: params.base_speed ?? 100 },
+    inputs: [createPort('speed', 'ω', 'input', 0, 'left', 'measurement')],
+    outputs: [createPort('id_ref', 'Id*', 'output', params.value ?? 0, 'right', 'continuous')],
+    execute: (ins, p) => {
+      const rated = Number(p.value);
+      if (!Number.isFinite(rated)) return { outputs: [NaN], error: 'FLUX_REFERENCE: value must be a finite number.' };
+      if (p.mode === 'constant') return { outputs: [rated] };
+      if (p.mode !== 'field_weakening') return { outputs: [NaN], error: `FLUX_REFERENCE: unsupported mode '${String(p.mode)}' (constant | field_weakening).` };
+      // Field weakening: rated reference up to the base speed, rated * base_speed / |speed| above it (constant power region).
+      const base = Number(p.base_speed);
+      if (!Number.isFinite(base) || base <= 0) return { outputs: [NaN], error: 'FLUX_REFERENCE: base_speed must be a finite number above zero.' };
+      const speed = Number(ins[0] ?? 0);
+      if (!Number.isFinite(speed)) return { outputs: [NaN], error: 'FLUX_REFERENCE: the speed input must be a finite number.' };
+      const w = Math.abs(speed);
+      return { outputs: [w <= base ? rated : rated * base / w] };
     }
   }),
 
   'ROTOR_POSITION_ESTIMATOR': (id, params) => ({
-    id, type: 'ROTOR_POSITION_ESTIMATOR',
+    id, type: 'ROTOR_POSITION_ESTIMATOR', directFeedthrough: true,
     params: {
       method: params.method || 'Sensorless_SMO',
-      Rs: params.Rs || 0.5,
-      Ls: params.Ls || 0.01,
-      psi_m: params.psi_m || 0.12,
-      P: params.P || 2
+      Rs: params.Rs ?? 0.5,
+      Ls: params.Ls ?? 0.01,
+      psi_m: params.psi_m ?? 0.12,
+      P: params.P ?? 2
     },
     isStateful: true,
     inputs: [
@@ -3438,7 +4071,7 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
   // --- SVPWM Core ---
   'SVPWM_CORE': (id, params) => ({
     id, type: 'SVPWM_CORE',
-    params: { Ts: params.Ts || 0.0001, Vdc: params.Vdc || 400 },
+    params: { Ts: params.Ts ?? 0.0001, Vdc: params.Vdc ?? 400 },
     inputs: [
       createPort('v_alpha', 'Vα', 'input', 0, 'left', 'transform'),
       createPort('v_beta', 'Vβ', 'input', 0, 'left', 'transform')
@@ -3465,11 +4098,8 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
       const Vref = Math.sqrt(vAlpha * vAlpha + vBeta * vBeta);
       const thetaS = (thetaDeg % 60) * Math.PI / 180;
 
-      const T1 = Ts * (Math.sqrt(3) * Vref / Vdc) * Math.sin(Math.PI / 3 - thetaS);
-      const T2 = Ts * (Math.sqrt(3) * Vref / Vdc) * Math.sin(thetaS);
-      const T0 = Ts - T1 - T2;
-
-      return { outputs: [sector, Math.max(0, T1), Math.max(0, T2), Math.max(0, T0)] };
+      const t = svpwmTimes(Vref, thetaS, Vdc, Ts);
+      return { outputs: [sector, t.T1, t.T2, t.T0] };
     }
   }),
 
@@ -3478,20 +4108,25 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
     inputs: [createPort('theta', 'θ', 'input', 0, 'left', 'measurement')],
     outputs: [createPort('sector', 'Sec', 'output', 1, 'right', 'discrete')],
     execute: (ins) => {
-      const thetaDeg = (Number(ins[0]) * 180 / Math.PI + 360) % 360;
-      const sector = Math.floor(thetaDeg / 60) + 1;
+      // Space-vector sector of any angle: floor(mod(theta, 2 pi) / (pi / 3)) + 1, with the mathematical modulus in [0, 2 pi).
+      const theta = Number(ins[0]);
+      if (typeof ins[0] === 'boolean' || ins[0] === null || ins[0] === undefined || !Number.isFinite(theta)) {
+        return { outputs: [1], diagnostic: { code: 'NON_FINITE_INPUT', severity: 'warning', message: 'SECTOR_SELECTOR needs a finite angle; sector 1 is output.' } };
+      }
+      const wrapped = ((theta % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+      const sector = Math.floor(wrapped / (Math.PI / 3)) + 1;
       return { outputs: [sector] };
     }
   }),
 
   'SWITCHING_TIME_CALCULATOR': (id, params) => ({
     id, type: 'SWITCHING_TIME_CALCULATOR',
-    params: { Vdc: params.Vdc || 400, Ts: params.Ts || 0.0001 },
+    params: { Vdc: params.Vdc ?? 400, Ts: params.Ts ?? 0.0001 },
     inputs: [
-      createPort('vref', 'Vref', 'input', 0, 'left', 'control'),
+      createPort('vref', 'Vref', 'input', 0, 'left', 'continuous'),
       createPort('theta_s', 'θs', 'input', 0, 'left', 'measurement'),
-      createPort('vdc', 'Vdc', 'input', 400, 'bottom', 'control'),
-      createPort('ts', 'Ts', 'input', 0.0001, 'bottom', 'control')
+      createPort('vdc', 'Vdc', 'input', 400, 'bottom', 'continuous'),
+      createPort('ts', 'Ts', 'input', 0.0001, 'bottom', 'continuous')
     ],
     outputs: [
       createPort('t1', 'T1', 'output', 0, 'right', 'measurement'),
@@ -3504,17 +4139,17 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
       const Vdc = Number(ins[2]);
       const Ts = Number(ins[3]);
 
-      const T1 = Ts * (Math.sqrt(3) * Vref / Vdc) * Math.sin(Math.PI / 3 - thetaS);
-      const T2 = Ts * (Math.sqrt(3) * Vref / Vdc) * Math.sin(thetaS);
-      const T0 = Ts - T1 - T2;
-
-      return { outputs: [Math.max(0, T1), Math.max(0, T2), Math.max(0, T0)] };
+      if (![Vref, thetaS, Vdc, Ts].every(Number.isFinite)) return { outputs: [NaN, NaN, NaN], error: 'Switching time calculator inputs must be finite numbers.' };
+      if (!(Vdc > 0)) return { outputs: [NaN, NaN, NaN], error: 'Switching time calculator needs a positive DC link voltage Vdc.' };
+      if (!(Ts >= 0)) return { outputs: [NaN, NaN, NaN], error: 'Switching time calculator needs a non-negative sampling period Ts.' };
+      const t = svpwmTimes(Vref, thetaS, Vdc, Ts);
+      return { outputs: [t.T1, t.T2, t.T0] };
     }
   }),
 
   'SVPWM_GATE_GENERATOR': (id, params) => ({
-    id, type: 'SVPWM_GATE_GENERATOR',
-    params: { Ts: params.Ts || 0.0001 },
+    id, type: 'SVPWM_GATE_GENERATOR', directFeedthrough: true,
+    params: { Ts: params.Ts ?? 0.0001 },
     isStateful: true,
     inputs: [
       createPort('sector', 'Sec', 'input', 1, 'left', 'discrete'),
@@ -3529,61 +4164,27 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
     ],
     state: { lastTime: 0 },
     execute: (ins, p, state, time) => {
-      const Ts = Number(p.Ts);
-      const sector = Number(ins[0]);
-      const T1 = Number(ins[1]);
-      const T2 = Number(ins[2]);
-      const T0 = Number(ins[3]);
-
-      const tRel = time % Ts;
-      const tHalf = Ts / 2;
-
-      // Symmetrical PWM: 0 -> Ts/2 -> Ts
-      // For first half: 0 -> Ts/2
-      const t = tRel > tHalf ? Ts - tRel : tRel;
-
-      // Pulse widths for each phase (normalized to 0..Ts/2)
-      let da = 0, db = 0, dc = 0;
-
-      // Timing calculation based on sector (Standard Symmetrical pattern)
-      const t0_4 = T0 / 4;
-      const t1_2 = T1 / 2;
-      const t2_2 = T2 / 2;
-
-      switch (sector) {
-        case 1: da = t0_4; db = t0_4 + t1_2; dc = t0_4 + t1_2 + t2_2; break;
-        case 2: da = t0_4 + t2_2; db = t0_4; dc = t0_4 + t1_2 + t2_2; break;
-        case 3: da = t0_4 + t1_2 + t2_2; db = t0_4; dc = t0_4 + t1_2; break;
-        case 4: da = t0_4 + t1_2 + t2_2; db = t0_4 + t2_2; dc = t0_4; break;
-        case 5: da = t0_4 + t1_2; db = t0_4 + t1_2 + t2_2; dc = t0_4; break;
-        case 6: da = t0_4; db = t0_4 + t1_2 + t2_2; dc = t0_4 + t2_2; break;
-      }
-
-      // Gate = 1 if t > threshold (comparing with triangle carrier)
-      // Actually, standard SVPWM centers the pulses.
-      // High pulse is between threshold and tHalf.
-      return {
-        outputs: [
-          t > da ? 1 : 0,
-          t > db ? 1 : 0,
-          t > dc ? 1 : 0
-        ],
-        nextState: { lastTime: time }
-      };
+      const { t, da, db, dc } = svpwmGateCompare(ins, p, time);
+      // Gate = 1 if the triangle carrier t is above the phase threshold (centered pulses).
+      return { outputs: [t > da ? 1 : 0, t > db ? 1 : 0, t > dc ? 1 : 0], nextState: { lastTime: time } };
+    },
+    ZeroCrossingFn: (ins, p, state, time) => {
+      const { t, da, db, dc } = svpwmGateCompare(ins, p, time);
+      return [t - da, t - db, t - dc];
     }
   }),
 
   'ZERO_SEQUENCE_INJECTION': (id) => ({
     id, type: 'ZERO_SEQUENCE_INJECTION', params: {},
     inputs: [
-      createPort('va', 'Va*', 'input', 0, 'left', 'control'),
-      createPort('vb', 'Vb*', 'input', 0, 'left', 'control'),
-      createPort('vc', 'Vc*', 'input', 0, 'left', 'control')
+      createPort('va', 'Va*', 'input', 0, 'left', 'continuous'),
+      createPort('vb', 'Vb*', 'input', 0, 'left', 'continuous'),
+      createPort('vc', 'Vc*', 'input', 0, 'left', 'continuous')
     ],
     outputs: [
-      createPort('va_mod', 'Va_mod', 'output', 0, 'right', 'control'),
-      createPort('vb_mod', 'Vb_mod', 'output', 0, 'right', 'control'),
-      createPort('vc_mod', 'Vc_mod', 'output', 0, 'right', 'control')
+      createPort('va_mod', 'Va_mod', 'output', 0, 'right', 'continuous'),
+      createPort('vb_mod', 'Vb_mod', 'output', 0, 'right', 'continuous'),
+      createPort('vc_mod', 'Vc_mod', 'output', 0, 'right', 'continuous')
     ],
     execute: (ins) => {
       const v = ins.map(Number);
@@ -3593,8 +4194,8 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
   }),
 
   'SVPWM_MODULATOR': (id, params) => ({
-    id, type: 'SVPWM_MODULATOR',
-    params: { Ts: params.Ts || 0.0001, Vdc: params.Vdc || 400 },
+    id, type: 'SVPWM_MODULATOR', directFeedthrough: true,
+    params: { Ts: params.Ts ?? 0.0001, Vdc: params.Vdc ?? 400 },
     isStateful: true,
     inputs: [
       createPort('v_alpha', 'Vα', 'input', 0, 'left', 'transform'),
@@ -3624,17 +4225,20 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
   // --- Memory & Delay ---
   'DELAY': (id, params) => ({
     id, type: 'DELAY',
-    params: { delay_length: params.delay_length || 1, initial_condition: params.initial_condition || 0 },
+    params: { delay_length: params.delay_length ?? 1, initial_condition: params.initial_condition || 0, sampleTime: params.sampleTime ?? -1 },
     isStateful: true,
     inputs: [createPort('u', 'u', 'input')],
     outputs: [createPort('y', 'y', 'output')],
     state: { buffer: [], index: 0 },
+    // Simulink Delay: length 0 is allowed and the block is then direct feedthrough (y = u).
+    ...(Number(params.delay_length ?? 1) === 0 ? { directFeedthrough: true } : {}),
     icon: 'database',
     equation: 'y(k) = u(k - N)',
-    description: 'Delays the input signal by a specified number of simulation steps. Useful for modeling transport delays or discrete-time pipelines.',
+    description: 'Delays the input signal by a specified number of samples (of its sample time; inherited = solver steps). Useful for modeling transport delays or discrete-time pipelines.',
     execute: (ins, p, state) => {
       const N = Number(p.delay_length);
       const u = ins[0];
+      if (N === 0) return { outputs: [u], nextState: { buffer: [], index: 0 } };
       let buffer = state.buffer.length === 0
         ? new Array(N).fill(p.initial_condition)
         : [...state.buffer];
@@ -3650,41 +4254,59 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
   // --- Integrators ---
   'INTEGRATOR_CONTINUOUS': (id, params) => ({
     id, type: 'INTEGRATOR_CONTINUOUS',
-    params: { initial_condition: params.initial_condition || 0 },
+    params: { initial_condition: Array.isArray(params.initial_condition) ? params.initial_condition : (params.initial_condition || 0) },
     isStateful: true,
     inputs: [createPort('u', 'u', 'input')],
     outputs: [createPort('y', 'y', 'output')],
-    state: { y: params.initial_condition || 0 },
-    execute: (ins, p, state) => ({ outputs: [state.y] }),
-    evaluateDerivatives: (ins) => [Number(ins[0])]
-  }),
-
-  'INTEGRATOR_DISCRETE': (id, params) => ({
-    id, type: 'INTEGRATOR_DISCRETE',
-    params: { initial_condition: params.initial_condition || 0, sample_time: params.sample_time || 0.001, method: params.method || 'forward_euler' },
-    isStateful: true,
-    inputs: [createPort('u', 'u', 'input')],
-    outputs: [createPort('y', 'y', 'output')],
-    state: { y: params.initial_condition || 0, u_prev: 0, lastTime: 0 },
-    icon: 'layers',
-    equation: 'y(k) = y(k-1) + Δt * u(k-1) (Forward Euler)',
-    description: 'Performs numerical integration of a discrete-time signal using Euler or Tustin methods.',
-    execute: (ins, p, state, time) => {
-      const dt = Math.max(1e-6, time - (state.lastTime || 0));
-      const u = Number(ins[0]);
-      let nextY = state.y;
-
-      if (p.method === 'forward_euler') {
-        nextY = state.y + dt * state.u_prev;
-      } else if (p.method === 'backward_euler') {
-        nextY = state.y + dt * u;
-      } else if (p.method === 'tustin') {
-        nextY = state.y + (dt / 2) * (u + state.u_prev);
-      }
-
-      return { outputs: [nextY], nextState: { y: nextY, u_prev: u, lastTime: time } };
+    state: { y: Array.isArray(params.initial_condition) ? params.initial_condition : (params.initial_condition || 0) },
+    // A scalar initial condition expands over a vector input (Simulink Integrator).
+    execute: (ins, p, state) => ({ outputs: [typeof state.y === 'number' && Array.isArray(ins[0]) ? expandLike(state.y, ins[0]) : state.y] }),
+    // A vector input integrates element-wise into a vector state: the derivative is keyed by the state field.
+    evaluateDerivatives: (ins, p, state) => {
+      if (!Array.isArray(ins[0])) return [Number(ins[0])];
+      // The state is still the scalar IC: the engine expands it over the derivative's shape (no in-place change here).
+      return { y: ins[0] };
     }
   }),
+
+  'INTEGRATOR_DISCRETE': (id, params) => {
+    const method = params.method || 'forward_euler';
+    return {
+      id, type: 'INTEGRATOR_DISCRETE',
+      // sample_time is the discrete-integrator parameter; the engine scheduler treats it as an alias of sampleTime,
+      // so the block updates only at its sample hits k*Ts and holds its output in between.
+      params: {
+        initial_condition: params.initial_condition || 0,
+        sample_time: params.sample_time !== undefined ? params.sample_time : 0.001,
+        method
+      },
+      isStateful: true,
+      // Backward Euler and Tustin add the current input to the output (direct feedthrough).
+      directFeedthrough: method !== 'forward_euler',
+      inputs: [createPort('u', 'u', 'input')],
+      outputs: [createPort('y', 'y', 'output')],
+      state: { y: params.initial_condition || 0, u_prev: 0 },
+      icon: 'layers',
+      equation: 'x(k+1) = x(k) + Ts * u(k); y(k) = x(k) (Forward Euler)',
+      description: 'Discrete-time integrator Ts/(z-1) (forward Euler), Ts*z/(z-1) (backward Euler) or Ts/2*(z+1)/(z-1) (Tustin). Updates only at its sample hits k*Ts and holds its output between them.',
+      execute: (ins, p, state) => {
+        const Ts = Number(p.sample_time);
+        const u = Number(ins[0]);
+        const x = state.y;
+
+        // Output and next state are both computed at the sample hit (the engine calls execute once for the output and once for the update).
+        if (p.method === 'backward_euler') {
+          const y = x + Ts * u;
+          return { outputs: [y], nextState: { y, u_prev: u } };
+        }
+        if (p.method === 'tustin') {
+          const y = x + (Ts / 2) * (u + state.u_prev);
+          return { outputs: [y], nextState: { y, u_prev: u } };
+        }
+        return { outputs: [x], nextState: { y: x + Ts * u, u_prev: u } };
+      }
+    };
+  },
 
   // --- Signal Routing ---
   'MUX': (id, params) => ({
@@ -3695,7 +4317,8 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
     outputs: [createPort('y', 'y', 'output', 0, 'right', 'vector')],
     icon: 'rows',
     description: 'Bundles multiple scalar signals into a single vector signal for cleaner routing.',
-    execute: (ins) => ({ outputs: [ins as any] })
+    // Simulink Mux concatenates vector inputs into one flat vector.
+    execute: (ins) => ({ outputs: [ins.flatMap((v: any) => (Array.isArray(v) ? (v as any[]).flat(Infinity) : [v])) as any] })
   }),
 
   'DEMUX': (id, params) => ({
@@ -3704,13 +4327,32 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
     allowDynamicOutputs: true,
     inputs: [createPort('u', 'u', 'input', 0, 'left', 'vector')],
     outputs: Array.from({ length: params.numOutputs || 2 }, (_, i) => createPort(`out${i + 1}`, `y${i + 1}`, 'output')),
-    execute: (ins) => ({ outputs: Array.isArray(ins[0]) ? ins[0] : [ins[0]] })
+    execute: (ins, p) => {
+      // Simulink Demux: n elements into q outputs, n mod q = m: m outputs of floor(n/q)+1 elements, then q-m of floor(n/q).
+      const elems: any[] = Array.isArray(ins[0]) ? (ins[0] as any[]).flat(Infinity) : [ins[0]];
+      const q = Math.floor(Number(p.numOutputs ?? 2));
+      const n = elems.length;
+      if (!Number.isFinite(q) || q < 1 || q > n) {
+        return { outputs: Array.from({ length: Math.max(1, q || 1) }, () => NaN), error: `Demux cannot split ${n} element(s) into ${q} outputs (more outputs than elements).` };
+      }
+      const base = Math.floor(n / q);
+      const m = n % q;
+      const outputs: any[] = [];
+      let at = 0;
+      for (let i = 0; i < q; i++) {
+        const len = base + (i < m ? 1 : 0);
+        const chunk = elems.slice(at, at + len);
+        at += len;
+        outputs.push(len === 1 ? chunk[0] : chunk);
+      }
+      return { outputs };
+    }
   }),
 
   // --- Math Operations ---
   'GAIN': (id, params) => ({
     id, type: 'GAIN',
-    params: { gain: params.gain || 1 },
+    params: { gain: params.gain ?? 1 },
     inputs: [createPort('u', 'u', 'input')],
     outputs: [createPort('y', 'y', 'output')],
     icon: 'activity',
@@ -3729,39 +4371,55 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
     inputs: Array.from({ length: params.numInputs || 2 }, (_, i) => createPort(`in${i + 1}`, `u${i + 1}`, 'input')),
     outputs: [createPort('y', 'y', 'output')],
     execute: (ins, p) => {
+      // Element-wise over scalars, vectors and matrices with scalar expansion (Simulink Product, element-wise mode).
       if (p.operation === 'divide') {
-        return { outputs: [ins.reduce((acc: number, val) => acc / (Number(val) || 1), Number(ins[0]) || 1)] };
+        // y = in1 / in2 / ... with IEEE semantics (x/0 = +-Inf, 0/0 = NaN); a single input gives 1/in1.
+        return ewResult(ins, (v) => {
+          const nums = v.map(Number);
+          return nums.length === 1 ? 1 / nums[0] : nums.slice(1).reduce((acc, val) => acc / val, nums[0]);
+        }, divideByZeroDiagnostic(ins.length === 1 ? ins : ins.slice(1)));
       }
-      return { outputs: [ins.reduce((acc: number, val) => acc * Number(val), 1)] };
+      return ewResult(ins, (v) => v.reduce((acc: number, val) => acc * Number(val), 1));
     }
   }),
 
   // --- Logic & Control Flow ---
   'SWITCH': (id, params) => ({
     id, type: 'SWITCH',
-    params: { threshold: params.threshold || 0, criteria: params.criteria || '>' },
+    params: { threshold: params.threshold || 0, criteria: params.criteria || '>=' },
     inputs: [
       createPort('u1', 'u1', 'input'),
       createPort('u2', 'u2', 'input'),
-      createPort('ctrl', 'ctrl', 'input', 0, 'bottom', 'control')
+      createPort('ctrl', 'ctrl', 'input', 0, 'bottom', 'continuous')
     ],
     outputs: [createPort('y', 'y', 'output')],
     icon: 'activity',
-    equation: 'y = (ctrl > th) ? u1 : u2',
+    equation: 'y = (ctrl >= th) ? u1 : u2',
     description: 'Passes either the first or second input based on whether a control signal meets a threshold criteria.',
-    execute: (ins, p) => {
+    execute: (ins, p, _s, _t, ctx) => {
       const u1 = ins[0];
       const u2 = ins[1];
       const ctrl = Number(ins[2]);
       const th = Number(p.threshold);
-      let pass = false;
-      switch (p.criteria) {
-        case '>': pass = ctrl > th; break;
-        case '<': pass = ctrl < th; break;
-        case '>=': pass = ctrl >= th; break;
-        case '<=': pass = ctrl <= th; break;
+      if (!['>', '<', '>=', '<=', '~=0'].includes(p.criteria)) {
+        return { outputs: [NaN], error: `Switch criterion '${String(p.criteria)}' is not supported.` };
       }
+      // The control decision is made at major steps and held in minor steps (Simulink Switch mode); data passes through.
+      const pass = heldMode(ctx, () => {
+        switch (p.criteria) {
+          case '>': return ctrl > th;
+          case '<': return ctrl < th;
+          case '>=': return ctrl >= th;
+          case '<=': return ctrl <= th;
+          default: return ctrl !== 0; // Simulink "u2 ~= 0" (NaN ~= 0 is true as in MATLAB)
+        }
+      });
       return { outputs: [pass ? u1 : u2] };
+    },
+    ZeroCrossingFn: (ins, p) => {
+      const ctrl = Number(ins[2]);
+      if (!Number.isFinite(ctrl)) return [];
+      return [p.criteria === '~=0' ? ctrl : ctrl - Number(p.threshold)];
     }
   }),
 
@@ -3790,8 +4448,11 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
         const sel = Math.floor(Number(ins[0]));
         // selector is 1-indexed for the cases (input 1 is case 1, input 2 is case 2, etc.)
         // ins[0] is selector. ins[1] is case 1, ins[2] is case 2...
-        const val = ins[sel] !== undefined ? ins[sel] : ins[1];
-        return { outputs: [val] };
+        // Simulink Multiport Switch: a control outside 1..n is an error, never routed to another case.
+        if (!(sel >= 1 && sel <= numCases)) {
+          return { outputs: [NaN], error: `Switch Case control ${String(ins[0])} is outside 1..${numCases}.` };
+        }
+        return { outputs: [ins[sel]] };
       }
     };
   },
@@ -3981,15 +4642,26 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
     }
   }),
 
+  'COSEC': (id, params) => ({
+    id, type: 'COSEC', params: { angle_unit: params.angle_unit || 'radians' },
+    inputs: [createPort('u', 'u', 'input')],
+    outputs: [createPort('y', 'y', 'output')],
+    execute: (ins, p) => {
+      const u = p.angle_unit === 'degrees' ? (Number(ins[0]) * Math.PI) / 180 : Number(ins[0]);
+      return { outputs: [1 / Math.sin(u)] };
+    }
+  }),
+
   // --- Inverse Trigonometric Functions ---
   'ASIN': (id, params) => ({
     id, type: 'ASIN', params: { angle_unit: params.angle_unit || 'radians' },
     inputs: [createPort('u', 'u', 'input')],
     outputs: [createPort('y', 'y', 'output')],
     execute: (ins, p) => {
-      const val = Math.asin(Number(ins[0]));
+      const u = Number(ins[0]);
+      const val = Math.asin(u);
       const output = p.angle_unit === 'degrees' ? (val * 180) / Math.PI : val;
-      return { outputs: [output] };
+      return { outputs: [output], ...mathDomainDiagnostic(u, (x) => Math.abs(x) <= 1, '[-1, 1]') };
     }
   }),
 
@@ -3998,9 +4670,10 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
     inputs: [createPort('u', 'u', 'input')],
     outputs: [createPort('y', 'y', 'output')],
     execute: (ins, p) => {
-      const val = Math.acos(Number(ins[0]));
+      const u = Number(ins[0]);
+      const val = Math.acos(u);
       const output = p.angle_unit === 'degrees' ? (val * 180) / Math.PI : val;
-      return { outputs: [output] };
+      return { outputs: [output], ...mathDomainDiagnostic(u, (x) => Math.abs(x) <= 1, '[-1, 1]') };
     }
   }),
 
@@ -4031,9 +4704,10 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
     inputs: [createPort('u', 'u', 'input')],
     outputs: [createPort('y', 'y', 'output')],
     execute: (ins, p) => {
-      const val = Math.acos(1 / Number(ins[0]));
+      const u = Number(ins[0]);
+      const val = Math.acos(1 / u);
       const output = p.angle_unit === 'degrees' ? (val * 180) / Math.PI : val;
-      return { outputs: [output] };
+      return { outputs: [output], ...mathDomainDiagnostic(u, (x) => Math.abs(x) >= 1, '|u| >= 1') };
     }
   }),
 
@@ -4042,9 +4716,10 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
     inputs: [createPort('u', 'u', 'input')],
     outputs: [createPort('y', 'y', 'output')],
     execute: (ins, p) => {
-      const val = Math.asin(1 / Number(ins[0]));
+      const u = Number(ins[0]);
+      const val = Math.asin(1 / u);
       const output = p.angle_unit === 'degrees' ? (val * 180) / Math.PI : val;
-      return { outputs: [output] };
+      return { outputs: [output], ...mathDomainDiagnostic(u, (x) => Math.abs(x) >= 1, '|u| >= 1') };
     }
   }),
 
@@ -4118,7 +4793,8 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
     inputs: [createPort('u', 'u', 'input')],
     outputs: [createPort('y', 'y', 'output')],
     execute: (ins) => {
-      return { outputs: [Math.acosh(Number(ins[0]))] };
+      const u = Number(ins[0]);
+      return { outputs: [Math.acosh(u)], ...mathDomainDiagnostic(u, (x) => x >= 1, 'u >= 1') };
     }
   }),
 
@@ -4127,7 +4803,8 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
     inputs: [createPort('u', 'u', 'input')],
     outputs: [createPort('y', 'y', 'output')],
     execute: (ins) => {
-      return { outputs: [Math.atanh(Number(ins[0]))] };
+      const u = Number(ins[0]);
+      return { outputs: [Math.atanh(u)], ...mathDomainDiagnostic(u, (x) => Math.abs(x) <= 1, '[-1, 1]') };
     }
   }),
 
@@ -4136,7 +4813,8 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
     inputs: [createPort('u', 'u', 'input')],
     outputs: [createPort('y', 'y', 'output')],
     execute: (ins) => {
-      return { outputs: [Math.atanh(1 / Number(ins[0]))] };
+      const u = Number(ins[0]);
+      return { outputs: [Math.atanh(1 / u)], ...mathDomainDiagnostic(u, (x) => Math.abs(x) >= 1, '|u| >= 1') };
     }
   }),
 
@@ -4145,7 +4823,8 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
     inputs: [createPort('u', 'u', 'input')],
     outputs: [createPort('y', 'y', 'output')],
     execute: (ins) => {
-      return { outputs: [Math.acosh(1 / Number(ins[0]))] };
+      const u = Number(ins[0]);
+      return { outputs: [Math.acosh(1 / u)], ...mathDomainDiagnostic(u, (x) => x > 0 && x <= 1, '0 < u <= 1') };
     }
   }),
 
@@ -4153,10 +4832,7 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
     id, type: 'ACOSECH', params: {},
     inputs: [createPort('u', 'u', 'input')],
     outputs: [createPort('y', 'y', 'output')],
-    execute: (ins, p) => {
-      const u = p.angle_unit === 'degrees' ? (Number(ins[0]) * Math.PI) / 180 : Number(ins[0]);
-      return { outputs: [1 / Math.sin(u)] };
-    }
+    execute: (ins) => ({ outputs: [Math.asinh(1 / Number(ins[0]))] })
   }),
 
   'PID_CONTROLLER': (id, params) => {
@@ -4175,17 +4851,17 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
     const inputs = [
       createPort('r', 'Ref', 'input'),
       createPort('y', 'Feedback', 'input'),
-      createPort('enable', 'Enable', 'input', 1, 'bottom', 'control'),
-      createPort('reset', 'Reset', 'input', 0, 'bottom', 'control')
+      createPort('enable', 'Enable', 'input', 1, 'bottom', 'continuous'),
+      createPort('reset', 'Reset', 'input', 0, 'bottom', 'continuous')
     ];
 
     const block: XBlock = {
-      id, type: 'PID_CONTROLLER',
+      id, type: 'PID_CONTROLLER', directFeedthrough: true,
       params: { mode, Kp, Ki, Kd, N, beta, gamma, min: minVal, max: maxVal, method, sampleTime },
       isStateful: true,
       inputs,
       outputs: [
-        createPort('u', 'Control', 'output', 0, 'right', 'control'),
+        createPort('u', 'Control', 'output', 0, 'right', 'continuous'),
         createPort('error', 'Error', 'output', 0, 'top', 'measurement'),
         createPort('p_term', 'P', 'output', 0, 'top', 'measurement'),
         createPort('i_term', 'I', 'output', 0, 'top', 'measurement'),
@@ -4202,8 +4878,12 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
         const reset = Number(ins[3]);
 
         if (reset > 0.5) {
+          const eR = r - y;
+          const edR = p.gamma * r - y;
+          const PR = p.Kp * (p.beta * r - y);
+          const rr = pidResetOutput(p, PR, edR);
           return {
-            outputs: [0, 0, 0, 0, 0],
+            outputs: [rr.u, eR, PR, 0, rr.D],
             nextState: { i_state: 0, d_state: 0, last_e: 0, last_ed: 0 }
           };
         }
@@ -4260,8 +4940,8 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
             nextState: { i_state: nextI, d_state: nextD, last_e: error, last_ed: ed }
           };
         } else {
-          const I = state.i_state || 0;
-          const D = p.Kd * p.N * (ed - (state.d_state || 0));
+          const I = String(p.mode).includes('I') ? (state.i_state || 0) : 0;
+          const D = String(p.mode).includes('D') ? p.Kd * p.N * (ed - (state.d_state || 0)) : 0;
           const u_unlimited = P + I + D;
           const u = Math.max(p.min, Math.min(p.max, u_unlimited));
 
@@ -4273,24 +4953,29 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
     };
 
   if(sampleTime <= 0) {
+    block.projectsState = true; // the reset input clears the states at the major step
     block.evaluateDerivatives = (ins, p, state) => {
+      // Disabled or in reset: the integrator and the derivative filter are held.
+      if (!(Number(ins[2]) >= 0.5) || Number(ins[3]) > 0.5) return { i_state: 0, d_state: 0 };
       const r = Number(ins[0]) || 0;
       const y = Number(ins[1]) || 0;
       const error = r - y;
       const ed = p.gamma * r - y;
 
       const P = p.Kp * (p.beta * r - y);
-      const I = state.i_state || 0;
-      const D = p.Kd * p.N * (ed - (state.d_state || 0));
+      const hasI = String(p.mode).includes('I');
+      const hasD = String(p.mode).includes('D');
+      const I = hasI ? (state.i_state || 0) : 0;
+      const D = hasD ? p.Kd * p.N * (ed - (state.d_state || 0)) : 0;
       const u_unlimited = P + I + D;
 
-      let di = p.Ki * error;
-      if (p.Ki !== 0) {
+      let di = hasI ? p.Ki * error : 0;
+      if (hasI && p.Ki !== 0) {
         if ((u_unlimited > p.max && error > 0) || (u_unlimited < p.min && error < 0)) {
           di = 0;
         }
       }
-      const dd = p.N * (ed - (state.d_state || 0));
+      const dd = hasD ? p.N * (ed - (state.d_state || 0)) : 0;
       return { i_state: di, d_state: dd };
     };
     }
@@ -4299,15 +4984,15 @@ return block;
   },
 
 'INTEGRATOR': (id, params) => {
-  const x0 = Number(params.initialCondition) || 0;
+  const x0 = Array.isArray(params.initialCondition) ? params.initialCondition.map(Number) : (Number(params.initialCondition) || 0);
   const limit = !!params.limitOutput;
-  const maxVal = params.upperLimit !== undefined ? Number(params.upperLimit) : Infinity;
-  const minVal = params.lowerLimit !== undefined ? Number(params.lowerLimit) : -Infinity;
+  const maxVal = numberOrVector(params.upperLimit, Infinity);
+  const minVal = numberOrVector(params.lowerLimit, -Infinity);
   const resetMode = params.externalReset || 'none';
 
   const inputs = [createPort('u', 'u', 'input')];
   if (resetMode !== 'none') {
-    inputs.push(createPort('reset', 'Reset', 'input', 0, 'bottom', 'control'));
+    inputs.push(createPort('reset', 'Reset', 'input', 0, 'bottom', 'continuous'));
   }
 
   return {
@@ -4321,7 +5006,8 @@ return block;
     equation: 'y = ∫ u dt',
     description: 'Continuous-time integration of the input signal. Supports saturation limits and external reset triggers.',
     execute: (ins, p, state) => {
-      let x = Number(state.x) || 0;
+      let x = Array.isArray(state.x) ? state.x : Number(state.x ?? 0);
+      if (typeof x === 'number' && Array.isArray(ins[0])) x = expandLike(x, ins[0]); // scalar IC over a vector input
       let prevReset = Number(state.prevReset) || 0;
 
       if (p.externalReset !== 'none') {
@@ -4339,7 +5025,7 @@ return block;
       }
 
       if (p.limitOutput) {
-        x = Math.max(p.lowerLimit, Math.min(p.upperLimit, x));
+        x = ewMap([x, p.lowerLimit, p.upperLimit], (v) => Math.max(v[1], Math.min(v[2], v[0])));
       }
 
       return {
@@ -4347,22 +5033,30 @@ return block;
         nextState: { x, prevReset }
       };
     },
-    evaluateDerivatives: (ins, p, state) => {
-      const u = Number(ins[0]) || 0;
-      const x = Number(state.x) || 0;
-
-      if (p.limitOutput) {
-        if (x >= p.upperLimit && u > 0) return { x: 0 };
-        if (x <= p.lowerLimit && u < 0) return { x: 0 };
-      }
-      return { x: u };
+    // Limited integrator: the state is projected onto [lower, upper] at every major step (execute's nextState).
+    projectsState: limit,
+    evaluateDerivatives: (ins, p, state, _time, ctx) => {
+      // Scalars, vectors and matrices integrate element-wise (state, input and limits).
+      // An unconnected input is 0; a NaN element propagates into the derivative and the state (never zeroed).
+      // A scalar IC over a vector input is expanded by the engine (the state is never modified here).
+      const asInput = (e: any): any => (Array.isArray(e) ? e.map(asInput) : (e === undefined || e === null ? 0 : Number(e)));
+      const us = asInput(ins[0]);
+      const xs = Array.isArray(state.x) ? state.x : (typeof state.x === 'number' && Array.isArray(us) ? expandLike(state.x, us) : Number(state.x ?? 0));
+      if (!p.limitOutput) return { x: ewMap([us, xs, p.lowerLimit, p.upperLimit], (v) => v[0]) };
+      // Saturation mode (-1 lower, 0 free, +1 upper) is decided at major steps and held in minor steps: while saturated
+      // the derivative is zero (Simulink limited integrator).
+      const mode = heldMode(ctx, () => ewMap([us, xs, p.lowerLimit, p.upperLimit], (v) => {
+        const [u, x, lo, hi] = v;
+        return x >= hi && u > 0 ? 1 : (x <= lo && u < 0 ? -1 : 0);
+      }));
+      return { x: ewMap([us, mode], (v) => (v[1] !== 0 ? 0 : v[0])) };
     }
   };
 },
 
   'UNIT_DELAY': (id, params) => {
     const x0 = params.initialCondition !== undefined ? params.initialCondition : 0;
-    const ts = Number(params.sampleTime) || 0.1;
+    const ts = params.sampleTime !== undefined ? Number(params.sampleTime) : 0.1;
     return {
       id, type: 'UNIT_DELAY',
       params: { initialCondition: x0, sampleTime: ts },
@@ -4374,8 +5068,10 @@ return block;
       equation: 'y(k) = u(k-1)',
       description: 'Discrete-time unit delay. Delays the input signal by one sample period.',
       execute: (ins, p, state) => {
+        // The initial condition applies to every element of a vector, matrix or bus input (first sample).
+        const held = typeof state.x === 'number' || typeof state.x === 'boolean' ? expandLike(state.x, ins[0]) : state.x;
         return {
-          outputs: [state.x],
+          outputs: [held],
           nextState: { x: ins[0] }
         };
       }
@@ -4411,27 +5107,57 @@ return block;
           params: { lowerLimit, upperLimit },
           inputs: [createPort('u', 'u', 'input')],
           outputs: [createPort('y', 'y', 'output')],
-          execute: (ins: any[], p: any) => {
-            const u = Number(ins[0]);
-            if (Number.isNaN(u)) return { outputs: [NaN] };
-            return { outputs: [Math.max(p.lowerLimit, Math.min(p.upperLimit, u))] };
-          }
+          execute: (ins: any[], p: any, _s: any, _t: any, ctx?: BlockEvalContext) => {
+            // Element-wise for vector or matrix inputs, with scalar or vector limits. The region (upper limit, linear,
+            // lower limit) is decided at major steps and held during minor steps (Simulink Saturation block modes).
+            return ewHeldResult(ctx, [ins[0], p.lowerLimit, p.upperLimit],
+              (v) => { const u = Number(v[0]); return u >= Number(v[2]) ? 1 : (u <= Number(v[1]) ? -1 : 0); },
+              (v) => {
+                const u = Number(v[0]);
+                if (Number.isNaN(u)) return NaN;
+                return v[3] > 0 ? Number(v[2]) : (v[3] < 0 ? Number(v[1]) : u);
+              });
+          },
+          ZeroCrossingFn: (ins: any[], p: any) => ewCrossings([ins[0], p.lowerLimit, p.upperLimit], (v) => [Number(v[0]) - Number(v[2]), Number(v[0]) - Number(v[1])])
         };
       },
 
       'DEADZONE': (id, params) => {
         const lowerLimit = params.lowerLimit ?? params.end ?? -0.5;
         const upperLimit = params.upperLimit ?? params.start ?? 0.5;
+        // Simulink Dead Zone is element-wise: scalar or vector input, scalar or vector limits (a vector limit matches the input size).
+        const leaves = (v: any): number[] => (Array.isArray(v) ? v.flatMap(leaves) : [Number(v)]);
+        const shape = (v: any, f: (x: number, k: number) => any, c = { k: 0 }): any =>
+          (Array.isArray(v) ? v.map((x) => shape(x, f, c)) : f(Number(v), c.k++));
+        const limitAt = (lim: any, k: number): number => {
+          const l = leaves(lim);
+          return l.length === 1 ? l[0] : l[k];
+        };
+        const regionOf = (u: number, lo: number, hi: number) => (u > hi ? 1 : (u < lo ? -1 : 0));
         return {
           id, type: 'DEADZONE',
           params: { lowerLimit, upperLimit },
           inputs: [createPort('u', 'u', 'input')],
           outputs: [createPort('y', 'y', 'output')],
-          execute: (ins: any[], p: any) => {
-            const u = Number(ins[0]);
-            if (Number.isNaN(u)) return { outputs: [NaN] };
-            const y = u > p.upperLimit ? (u - p.upperLimit) : (u < p.lowerLimit ? (u - p.lowerLimit) : 0);
+          execute: (ins: any[], p: any, _s: any, _t: any, ctx?: BlockEvalContext) => {
+            const n = leaves(ins[0]).length;
+            for (const lim of [p.lowerLimit, p.upperLimit]) {
+              const len = leaves(lim).length;
+              if (len !== 1 && len !== n) return { outputs: [NaN], error: `DEADZONE: limit has ${len} elements but the input has ${n}.` };
+            }
+            if (leaves(ins[0]).some((x) => Number.isNaN(x))) return { outputs: [shape(ins[0], () => NaN)] };
+            // Region (above, inside, below the dead zone) is decided at major steps and held in minor steps.
+            const regions: number[] = heldMode(ctx, () => leaves(ins[0]).map((u, k) => regionOf(u, limitAt(p.lowerLimit, k), limitAt(p.upperLimit, k))));
+            const y = shape(ins[0], (u, k) => {
+              const r = regions[k];
+              return r > 0 ? u - limitAt(p.upperLimit, k) : (r < 0 ? u - limitAt(p.lowerLimit, k) : 0);
+            });
             return { outputs: [y] };
+          },
+          ZeroCrossingFn: (ins: any[], p: any) => {
+            const u = leaves(ins[0]);
+            if (!u.every(Number.isFinite)) return [];
+            return u.flatMap((x, k) => [x - limitAt(p.upperLimit, k), x - limitAt(p.lowerLimit, k)]);
           }
         };
       },
@@ -4444,48 +5170,85 @@ return block;
         return {
           id, type: 'RATE_LIMITER',
           isStateful: true,
+          directFeedthrough: true, // y depends on the current u
           params: { risingSlewRate, fallingSlewRate, initialCondition, sampleTime },
           inputs: [createPort('u', 'u', 'input')],
           outputs: [createPort('y', 'y', 'output')],
-          state: { previousOutput: initialCondition },
-          execute: (ins: any[], p: any, state: any) => {
-            const dt = Number(p.sampleTime) || 1;
-            const u = Number(ins[0]);
-            const prev = state.previousOutput ?? initialCondition;
-            if (Number.isNaN(u) || Number.isNaN(prev)) return { outputs: [NaN], nextState: { previousOutput: NaN } };
-            const maxIncrease = p.risingSlewRate * dt;
-            const maxDecrease = p.fallingSlewRate * dt;
-            const delta = u - prev;
-            let y = u;
-            if (delta > maxIncrease) y = prev + maxIncrease;
-            else if (delta < maxDecrease) y = prev + maxDecrease;
-            return { outputs: [y], nextState: { previousOutput: y } };
+          state: { previousOutput: initialCondition, lastTime: undefined },
+          execute: (ins: any[], p: any, state: any, time?: number) => {
+            // Slew rates are per second: limit on the time elapsed since the previous output.
+            const t = Number(time);
+            const last = state.lastTime;
+            // First call (D12, y(-1) = IC): an explicit sample time Ts elapsed since y(-1); an inherited one has no time elapsed.
+            const explicitTs = Number(p.sampleTime);
+            const dt = Number.isFinite(t) && typeof last === 'number' && Number.isFinite(last)
+              ? Math.max(0, t - last)
+              : (Number.isFinite(explicitTs) && explicitTs > 0 ? explicitTs : 0);
+            // Slew rates: scalar (every element) or a vector of the input's element count (per element).
+            const leaves = (v: any): number[] => (Array.isArray(v) ? v.flatMap(leaves) : [Number(v)]);
+            const n = leaves(ins[0]).length;
+            for (const [name, rate] of [['rising', p.risingSlewRate], ['falling', p.fallingSlewRate]] as const) {
+              const len = leaves(rate).length;
+              if (len !== 1 && len !== n) return { outputs: [NaN], error: `RATE_LIMITER: ${name} slew rate has ${len} elements but the input has ${n}.` };
+            }
+            const rateAt = (rate: any, k: number): number => {
+              const l = leaves(rate);
+              return l.length === 1 ? l[0] : l[k];
+            };
+            let elementIndex = 0;
+            const lastTime = Number.isFinite(t) ? t : last;
+            const prevState = state.previousOutput ?? initialCondition;
+            // Element-wise on a vector input with per-element state (a scalar IC is expanded over the input).
+            return ewStateful(state, () => {
+              const prevAll = Array.isArray(ins[0]) ? stateLike(prevState, ins[0]) : prevState;
+              const y = ewMap([ins[0], prevAll], ([uu, pp]) => {
+                const u = Number(uu);
+                const prev = Number(pp);
+                if (Number.isNaN(u) || Number.isNaN(prev)) return NaN;
+                const k = elementIndex++ % n;
+                const maxIncrease = rateAt(p.risingSlewRate, k) * dt;
+                const maxDecrease = rateAt(p.fallingSlewRate, k) * dt;
+                const delta = u - prev;
+                if (delta > maxIncrease) return prev + maxIncrease;
+                if (delta < maxDecrease) return prev + maxDecrease;
+                return u;
+              });
+              return { outputs: [y], nextState: { previousOutput: y, lastTime } };
+            });
           }
         };
       },
 
-            'RELAY': (id, params) => ({
+                  'RELAY': (id, params) => ({
               id, type: 'RELAY',
               isStateful: true,
+              directFeedthrough: true, // y depends on the current u (hysteresis state only decides between the thresholds)
               params: {
                 switchOn: params.switchOn ?? 1,
                 switchOff: params.switchOff ?? 0,
                 initialState: params.initialState ?? false,
+                onValue: params.onValue ?? 1,
+                offValue: params.offValue ?? 0,
               },
               inputs: [createPort('u', 'u', 'input')],
               outputs: [createPort('y', 'y', 'output')],
               state: { current_on: Boolean(params.initialState) },
-              execute: (ins: any[], p: any, state: any) => {
+              execute: (ins: any[], p: any, state: any, _t: any, ctx?: BlockEvalContext) => {
                 const u = Number(ins[0]);
-                const current_on = u >= p.switchOn || (state.current_on && u > p.switchOff);
-                return { outputs: [current_on], nextState: { current_on } };
+                // The relay state is decided at major steps and held in minor steps.
+                const current_on = heldMode(ctx, () => u >= p.switchOn || (Boolean(state.current_on) && u > p.switchOff));
+                return { outputs: [current_on ? Number(p.onValue) : Number(p.offValue)], nextState: { current_on } };
+              },
+              ZeroCrossingFn: (ins: any[], p: any, state: any) => {
+                const u = Number(ins[0]);
+                return Number.isFinite(u) ? [u - Number(p.switchOn), u - Number(p.switchOff)] : [];
               }
             }),
 
               'DERIVATIVE': (id, params) => {
-                const tau = Number(params.tau) || 0.01;
+                const tau = numParam(params.tau, 0.01);
                 return {
-                  id, type: 'DERIVATIVE',
+                  id, type: 'DERIVATIVE', directFeedthrough: true,
                   params: { tau },
                   isStateful: true,
                   inputs: [createPort('u', 'u', 'input')],
@@ -4596,7 +5359,7 @@ return block;
                     }
                   };
 
-                  if (representation === 'continuous' && sampleTime <= 0) {
+                  if (representation === 'continuous') {
                     block.evaluateDerivatives = (ins, p, state) => {
                       const uRaw = Array.isArray(ins[0]) ? ins[0] : [Number(ins[0]) || 0];
                       const u = uRaw.flat(Infinity).map((v: any) => Number(v) || 0);
@@ -4652,6 +5415,8 @@ return block;
                     });
                     return {
                       ...ss,
+                      // Keep the coefficients as parameters so compile can check them (leading zero, properness, finiteness).
+                      params: { ...ss.params, numerator: num, denominator: den },
                       type: 'TRANSFER_FUNCTION',
                       icon: 'settings-2',
                       equation: 'G(s) = (b0*sⁿ + ... + bn) / (a0*sⁿ + ... + an)',
@@ -4725,7 +5490,7 @@ return block;
                           icon: 'settings-2',
                           inputs: [
                             createPort('u', 'In', 'input', 0, 'left', 'continuous'),
-                            createPort('doe', 'DOE', 'input', null, 'left', 'object')
+                            createPort('doe', 'DOE', 'input', null, 'left', 'auto')
                           ],
                           outputs: [
                             createPort('y', 'Out', 'output', 0, 'right', 'continuous'),
@@ -4773,6 +5538,7 @@ return block;
 
                           return {
                             ...ss,
+                            params: { ...ss.params, numerator: num, denominator: den },
                             type: 'DISCRETE_TRANSFER_FUNCTION',
                             equation: 'H(z) = (b0*zⁿ + ... + bn) / (a0*zⁿ + ... + an)',
                             description: 'Discrete-time transfer function.'
@@ -4792,12 +5558,12 @@ return block;
 
                             const inputs = [
                               createPort('e', 'Error', 'input'),
-                              createPort('enable', 'Enable', 'input', 1, 'bottom', 'control'),
-                              createPort('reset', 'Reset', 'input', 0, 'bottom', 'control')
+                              createPort('enable', 'Enable', 'input', 1, 'bottom', 'continuous'),
+                              createPort('reset', 'Reset', 'input', 0, 'bottom', 'continuous')
                             ];
 
                             const block: XBlock = {
-                              id, type: 'PID_BASIC',
+                              id, type: 'PID_BASIC', directFeedthrough: true,
                               params: { mode, Kp, Ki, Kd, N, min: minVal, max: maxVal, method, sampleTime },
                               icon: 'settings-2',
                               equation: 'u = PI + D',
@@ -4805,7 +5571,7 @@ return block;
                               isStateful: true,
                               inputs,
                               outputs: [
-                                createPort('u', 'Control', 'output', 0, 'right', 'control')
+                                createPort('u', 'Control', 'output', 0, 'right', 'continuous')
                               ],
                               state: { i_state: 0, d_state: 0, last_e: 0 },
                               execute: (ins, p, state) => {
@@ -4813,7 +5579,7 @@ return block;
                                 const enable = Number(ins[1]);
                                 const reset = Number(ins[2]);
 
-                                if (reset > 0.5) return { outputs: [0], nextState: { i_state: 0, d_state: 0, last_e: 0 } };
+                                if (reset > 0.5) return { outputs: [pidResetOutput(p, p.Kp * error, error).u], nextState: { i_state: 0, d_state: 0, last_e: 0 } };
                                 if (enable < 0.5) return { outputs: [0], nextState: state };
 
                                 const P = p.Kp * error;
@@ -4859,8 +5625,8 @@ return block;
                                     nextState: { i_state: nextI, d_state: nextD, last_e: error }
                                   };
                                 } else {
-                                  const I = state.i_state || 0;
-                                  const D = p.Kd * p.N * (error - (state.d_state || 0));
+                                  const I = String(p.mode).includes('I') ? (state.i_state || 0) : 0;
+                                  const D = String(p.mode).includes('D') ? p.Kd * p.N * (error - (state.d_state || 0)) : 0;
                                   const u_unlimited = P + I + D;
                                   const u = Math.max(p.min, Math.min(p.max, u_unlimited));
 
@@ -4870,20 +5636,25 @@ return block;
                             };
 
                             if (sampleTime <= 0) {
-                              block.evaluateDerivatives = (ins, p, state) => {
-                                const error = Number(ins[0]) || 0;
+    block.projectsState = true; // the reset input clears the states at the major step
+    block.evaluateDerivatives = (ins, p, state) => {
+    const error = Number(ins[0]) || 0;
+    // Disabled or in reset: the integrator and the derivative filter are held (the reset clears them at the major step).
+    if (!(Number(ins[1]) >= 0.5) || Number(ins[2]) > 0.5) return { i_state: 0, d_state: 0 };
                                 const P = p.Kp * error;
-                                const I = state.i_state || 0;
-                                const D = p.Kd * p.N * (error - (state.d_state || 0));
+                                const hasI = String(p.mode).includes('I');
+                                const hasD = String(p.mode).includes('D');
+                                const I = hasI ? (state.i_state || 0) : 0;
+                                const D = hasD ? p.Kd * p.N * (error - (state.d_state || 0)) : 0;
                                 const u_unlimited = P + I + D;
 
-                                let di = p.Ki * error;
-                                if (p.Ki !== 0) {
+                                let di = hasI ? p.Ki * error : 0;
+                                if (hasI && p.Ki !== 0) {
                                   if ((u_unlimited > p.max && error > 0) || (u_unlimited < p.min && error < 0)) {
                                     di = 0;
                                   }
                                 }
-                                const dd = p.N * (error - (state.d_state || 0));
+                                const dd = hasD ? p.N * (error - (state.d_state || 0)) : 0;
                                 return { i_state: di, d_state: dd };
                               };
                             }
@@ -4894,37 +5665,79 @@ return block;
                             // --- Noise Sources ---
                             'WHITE_NOISE': (id, params) => ({
                               id, type: 'WHITE_NOISE',
-                              params: { mean: params.mean || 0, variance: params.variance || 1 },
+                              // Seeded like a Simulink noise block. Same generator, seed handling and draw order as the embedded
+                              // interpreter (xbInterpreter WHITE_NOISE): xorshift32 Box-Muller pairs, the sine value first, the cosine value on the next step.
+                              params: { mean: params.mean ?? 0, variance: params.variance ?? 1, seed: xbSeedParam(id, params) },
+                              isStateful: true,
                               inputs: [],
                               outputs: [createPort('y', 'y', 'output')],
-                              execute: (ins, p) => {
-                                const u1 = Math.random();
-                                const u2 = Math.random();
-                                const standardNormal = Math.sqrt(-2.0 * Math.log(u1)) * Math.cos(2.0 * Math.PI * u2);
-                                const y = Number(p.mean) + Math.sqrt(Number(p.variance)) * standardNormal;
-                                return { outputs: [y] };
+                              state: { rng: null, spare: 0, hasSpare: false },
+                              execute: (ins, p, state) => {
+                                const mean = Number(p.mean);
+                                const variance = Number(p.variance);
+                                const seed = Number(p.seed);
+                                if (!Number.isFinite(mean) || !Number.isFinite(variance) || variance < 0 || !Number.isFinite(seed)) {
+                                  return xbParamError([0], 'White noise: mean and seed must be finite and variance >= 0.');
+                                }
+                                let rng = typeof state?.rng === 'number' ? state.rng : seed;
+                                let spare = typeof state?.spare === 'number' ? state.spare : 0;
+                                let hasSpare = state?.hasSpare === true;
+                                let gaussian: number;
+                                if (hasSpare) {
+                                  gaussian = spare;
+                                  hasSpare = false;
+                                } else {
+                                  const r = nextGaussianPair(rng);
+                                  rng = r.state;
+                                  gaussian = r.gaussian;
+                                  spare = r.spare;
+                                  hasSpare = r.hasSpare;
+                                }
+                                const y = mean + Math.sqrt(variance) * gaussian;
+                                return { outputs: [y], nextState: { rng, spare, hasSpare } };
                               }
                             }),
 
                               'BAND_LIMITED_NOISE': (id, params) => ({
                                 id, type: 'BAND_LIMITED_NOISE',
-                                params: { mean: params.mean || 0, variance: params.variance || 1, fc: params.fc || 100 },
+                                // sampleTime > 0: noise sample time of the block (Simulink Band-Limited White Noise): one draw and one filter update per
+                                // sample period, also the filter interval. sampleTime <= 0 (inherited): the filter interval is the time since the last
+                                // sample, and the first sample is unfiltered because no previous time exists.
+                                params: { mean: params.mean ?? 0, variance: params.variance ?? 1, fc: params.fc ?? 100, sampleTime: params.sampleTime ?? -1, seed: xbSeedParam(id, params) },
                                 isStateful: true,
                                 inputs: [],
                                 outputs: [createPort('y', 'y', 'output')],
-                                state: { y: 0, lastTime: 0 },
+                                state: { rng: null, spare: 0, hasSpare: false, y: 0, lastTime: null },
                                 execute: (ins, p, state, time) => {
-                                  const u1 = Math.random();
-                                  const u2 = Math.random();
-                                  const standardNormal = Math.sqrt(-2.0 * Math.log(u1)) * Math.cos(2.0 * Math.PI * u2);
-                                  const whiteNoise = Number(p.mean) + Math.sqrt(Number(p.variance)) * standardNormal;
-
-                                  const dt = Math.max(1e-6, time - (state.lastTime || 0));
-                                  const tau = 1 / (2 * Math.PI * Number(p.fc));
-                                  const alpha = dt / (tau + dt);
-                                  const y = alpha * whiteNoise + (1 - alpha) * state.y;
-
-                                  return { outputs: [y], nextState: { y, lastTime: time } };
+                                  const mean = Number(p.mean);
+                                  const variance = Number(p.variance);
+                                  const fc = Number(p.fc);
+                                  const sampleTime = Number(p.sampleTime);
+                                  const seed = Number(p.seed);
+                                  if (!Number.isFinite(mean) || !Number.isFinite(variance) || variance < 0 || !(fc > 0 && Number.isFinite(fc)) || !Number.isFinite(sampleTime) || !Number.isFinite(seed)) {
+                                    return xbParamError([0], 'Band-limited noise: mean and seed must be finite, variance >= 0, fc > 0 and sampleTime finite.');
+                                  }
+                                  let rng = typeof state?.rng === 'number' ? state.rng : seed;
+                                  let spare = typeof state?.spare === 'number' ? state.spare : 0;
+                                  let hasSpare = state?.hasSpare === true;
+                                  let gaussian: number;
+                                  if (hasSpare) {
+                                    gaussian = spare;
+                                    hasSpare = false;
+                                  } else {
+                                    const r = nextGaussianPair(rng);
+                                    rng = r.state;
+                                    gaussian = r.gaussian;
+                                    spare = r.spare;
+                                    hasSpare = r.hasSpare;
+                                  }
+                                  const whiteNoise = mean + Math.sqrt(variance) * gaussian;
+                                  const tau = 1 / (2 * Math.PI * fc);
+                                  const dt = sampleTime > 0 ? sampleTime : typeof state?.lastTime === 'number' ? Math.max(0, time - state.lastTime) : Infinity;
+                                  const alpha = Number.isFinite(dt) ? dt / (tau + dt) : 1;
+                                  const prev = typeof state?.y === 'number' ? state.y : 0;
+                                  const y = prev + alpha * (whiteNoise - prev);
+                                  return { outputs: [y], nextState: { rng, spare, hasSpare, y, lastTime: time } };
                                 }
                               }),
 
@@ -4964,24 +5777,25 @@ return block;
                                       inputs: [createPort('u', 'u', 'input')],
                                       outputs: [createPort('y', 'y', 'output')],
                                       state: { y: 0 },
-                                      execute: (ins, p, state) => {
-                                        const u = Number(ins[0]) || 0;
+                                      // Element-wise on a vector input with per-element state (scalar behaviour unchanged).
+                                      execute: (ins, p, state) => ewStateful(state, () => {
+                                        const ys = stateLike(state.y, ins[0]);
                                         if (p.sampleTime > 0) {
                                           const dt = p.sampleTime;
                                           const tau = 1 / (2 * Math.PI * p.fc);
                                           const alpha = dt / (tau + dt);
-                                          const y = alpha * u + (1 - alpha) * (state.y || 0);
+                                          const y = ewMap([ins[0], ys], ([uu, yy]) => alpha * (Number(uu) || 0) + (1 - alpha) * (Number(yy) || 0));
                                           return { outputs: [y], nextState: { y } };
                                         } else {
-                                          return { outputs: [state.y || 0] };
+                                          return { outputs: [ewMap([ys], ([yy]) => Number(yy) || 0)] };
                                         }
-                                      }
+                                      })
                                     };
                                     if (sampleTime <= 0) {
                                       block.evaluateDerivatives = (ins, p, state) => {
-                                        const u = Number(ins[0]) || 0;
                                         const tau = 1 / (2 * Math.PI * p.fc);
-                                        return { y: (u - (state.y || 0)) / tau };
+                                        // A vector input gives a vector derivative; the engine expands a scalar state to its shape.
+                                        return { y: ewMap([ins[0], stateLike(state.y, ins[0])], ([uu, yy]) => ((Number(uu) || 0) - (Number(yy) || 0)) / tau) };
                                       };
                                     }
                                     return block;
@@ -4991,41 +5805,42 @@ return block;
                                       const fc = Number(params.fc) || 10;
                                       const sampleTime = params.sampleTime !== undefined ? Number(params.sampleTime) : -1;
                                       const block: XBlock = {
-                                        id, type: 'HIGH_PASS_FILTER',
+                                        id, type: 'HIGH_PASS_FILTER', directFeedthrough: true,
                                         params: { fc, sampleTime },
                                         isStateful: true,
                                         inputs: [createPort('u', 'u', 'input')],
                                         outputs: [createPort('y', 'y', 'output')],
                                         state: { y: 0, last_u: 0 },
-                                        execute: (ins, p, state) => {
-                                          const u = Number(ins[0]) || 0;
+                                        // Element-wise on a vector input with per-element state (scalar behaviour unchanged).
+                                        execute: (ins, p, state) => ewStateful(state, () => {
+                                          const ys = stateLike(state.y, ins[0]);
                                           if (p.sampleTime > 0) {
                                             const dt = p.sampleTime;
                                             const tau = 1 / (2 * Math.PI * p.fc);
                                             const alpha = tau / (tau + dt);
-                                            const y = alpha * ((state.y || 0) + u - (state.last_u || 0));
-                                            return { outputs: [y], nextState: { y, last_u: u } };
+                                            const us = stateLike(state.last_u, ins[0]);
+                                            const y = ewMap([ins[0], ys, us], ([uu, yy, lu]) => alpha * ((Number(yy) || 0) + (Number(uu) || 0) - (Number(lu) || 0)));
+                                            const lastU = ewMap([ins[0]], ([uu]) => Number(uu) || 0);
+                                            return { outputs: [y], nextState: { y, last_u: lastU } };
                                           } else {
-                                            return { outputs: [state.y || 0] };
+                                            return { outputs: [ewMap([ys], ([yy]) => Number(yy) || 0)] };
                                           }
-                                        }
+                                        })
                                       };
                                       if (sampleTime <= 0) {
                                         block.evaluateDerivatives = (ins, p, state) => {
-                                          const u = Number(ins[0]) || 0;
                                           const invTau = 2 * Math.PI * p.fc;
-                                          return { y: -invTau * (state.y || 0) - invTau * u };
+                                          return { y: ewMap([ins[0], stateLike(state.y, ins[0])], ([uu, yy]) => -invTau * (Number(yy) || 0) - invTau * (Number(uu) || 0)) };
                                         };
-                                        block.execute = (ins, p, state) => {
-                                          const u = Number(ins[0]) || 0;
-                                          return { outputs: [(state.y || 0) + u] };
-                                        };
+                                        block.execute = (ins, p, state) => ewStateful(undefined, () => ({
+                                          outputs: [ewMap([ins[0], stateLike(state.y, ins[0])], ([uu, yy]) => (Number(yy) || 0) + (Number(uu) || 0))],
+                                        }));
                                       }
                                       return block;
                                     },
 
                                       'MOVING_AVERAGE': (id, params) => ({
-                                        id, type: 'MOVING_AVERAGE',
+                                        id, type: 'MOVING_AVERAGE', directFeedthrough: true,
                                         params: { window_size: params.window_size || 10 },
                                         icon: 'database',
                                         equation: 'y(k) = (1/N) * Σ u(k-i)',
@@ -5034,19 +5849,20 @@ return block;
                                         inputs: [createPort('u', 'u', 'input')],
                                         outputs: [createPort('y', 'y', 'output')],
                                         state: { buffer: [], index: 0 },
-                                        execute: (ins, p, state) => {
-                                          const u = Number(ins[0]);
+                                        // Element-wise on a vector input: each buffer slot holds a scalar or one value per element.
+                                        execute: (ins, p, state) => ewStateful(state, () => {
                                           const N = Number(p.window_size);
-                                          let buffer = state.buffer.length === 0 ? new Array(N).fill(u) : [...state.buffer];
+                                          const u = Array.isArray(ins[0]) ? [...ins[0]] : Number(ins[0]);
+                                          const buffer = state.buffer.length === 0 ? new Array(N).fill(0) : [...state.buffer]; // zero initial state
                                           buffer[state.index] = u;
                                           const nextIndex = (state.index + 1) % N;
-                                          const y = buffer.reduce((a: number, b: number) => a + b, 0) / N;
+                                          const y = ewMap(buffer, (vals) => vals.reduce((a: number, b: number) => a + Number(b), 0) / N);
                                           return { outputs: [y], nextState: { buffer, index: nextIndex } };
-                                        }
+                                        })
                                       }),
 
                                         'KALMAN_FILTER': (id, params) => ({
-                                          id, type: 'KALMAN_FILTER',
+                                          id, type: 'KALMAN_FILTER', directFeedthrough: true,
                                           params: {
                                             A: params.A || [[1, 0.01], [0, 1]],
                                             B: params.B || [[0.00005], [0.01]],
@@ -5071,40 +5887,49 @@ return block;
                                           ],
                                           state: { x: null, P: null },
                                           execute: (ins, p, state) => {
-                                            const uArr = Array.isArray(ins[0]) ? ins[0] : [Number(ins[0])];
-                                            const yArr = Array.isArray(ins[1]) ? ins[1] : [Number(ins[1])];
-                                            const u = math.matrix(uArr.map(v => [Number(v)]));
-                                            const y = math.matrix(yArr.map(v => [Number(v)]));
-                                            const A = math.matrix(p.A as number[][]);
-                                            const B = math.matrix(p.B as number[][]);
-                                            const C = math.matrix(p.C as number[][]);
-                                            const Q = math.matrix(p.Q as number[][]);
-                                            const R = math.matrix(p.R as number[][]);
-                                            let x = state.x ? math.matrix(state.x as number[][]) : math.zeros(A.size()[0], 1);
-                                            let P = state.P ? math.matrix(state.P as number[][]) : math.matrix(p.P0 as number[][]);
-                                            const x_minus = math.add(math.multiply(A, x), math.multiply(B, u)) as math.Matrix;
-                                            const P_minus = math.add(math.multiply(math.multiply(A, P), math.transpose(A)), Q) as math.Matrix;
-                                            const S = math.add(math.multiply(math.multiply(C, P_minus), math.transpose(C)), R) as math.Matrix;
-                                            const K = math.multiply(math.multiply(P_minus, math.transpose(C)), math.inv(S)) as math.Matrix;
-                                            const innovation = math.subtract(y, math.multiply(C, x_minus)) as math.Matrix;
-                                            const x_new = math.add(x_minus, math.multiply(K, innovation)) as math.Matrix;
-                                            const I = math.identity(A.size()[0]) as math.Matrix;
-                                            const P_new = math.multiply(math.subtract(I, math.multiply(K, C)), P_minus) as math.Matrix;
-                                            const y_hat = math.multiply(C, x_new) as math.Matrix;
-                                            return {
-                                              outputs: [
-                                                x_new.toArray().map((v: any) => v[0]),
-                                                y_hat.toArray().map((v: any) => v[0]),
-                                                innovation.toArray().map((v: any) => v[0]),
-                                                K.toArray().flat()
-                                              ],
-                                              nextState: { x: x_new.toArray(), P: P_new.toArray() }
-                                            };
-                                          }
-                                        }),
+        // Simulink Kalman Filter order: x[0|-1] = x0 = 0 and P[0|-1] = P0; each sample first updates with y(n) (output x[n|n]),
+        // then predicts the next sample with u(n): x[n+1|n] = A x[n|n] + B u(n), P[n+1|n] = A P[n|n] A' + Q.
+        const nanOut = [[NaN], [NaN], [NaN], [NaN]];
+        try {
+          const u = math.matrix(toFiniteVector(ins[0], 'Kalman filter input u').map((v) => [v]));
+          const y = math.matrix(toFiniteVector(ins[1], 'Kalman filter measurement y_meas').map((v) => [v]));
+          const A = math.matrix(p.A as number[][]);
+          const B = math.matrix(p.B as number[][]);
+          const C = math.matrix(p.C as number[][]);
+          const Q = math.matrix(p.Q as number[][]);
+          const R = math.matrix(p.R as number[][]);
+          const x = state.x ? math.matrix(state.x as number[][]) : math.zeros(A.size()[0], 1);
+          const P = state.P ? math.matrix(state.P as number[][]) : math.matrix(p.P0 as number[][]);
+          const S = math.add(math.multiply(math.multiply(C, P), math.transpose(C)), R) as math.Matrix;
+          const K = math.multiply(math.multiply(P, math.transpose(C)), math.inv(S)) as math.Matrix;
+          const innovation = math.subtract(y, math.multiply(C, x)) as math.Matrix;
+          const x_upd = math.add(x, math.multiply(K, innovation)) as math.Matrix;
+          const I = math.identity(A.size()[0]) as math.Matrix;
+          const P_upd = math.multiply(math.subtract(I, math.multiply(K, C)), P) as math.Matrix;
+          const y_hat = math.multiply(C, x_upd) as math.Matrix;
+          const x_next = math.add(math.multiply(A, x_upd), math.multiply(B, u)) as math.Matrix;
+          const P_next = math.add(math.multiply(math.multiply(A, P_upd), math.transpose(A)), Q) as math.Matrix;
+          const outputs = [
+            x_upd.toArray().map((v: any) => v[0]),
+            y_hat.toArray().map((v: any) => v[0]),
+            innovation.toArray().map((v: any) => v[0]),
+            K.toArray().flat()
+          ];
+          if (!(outputs.flat() as number[]).every(Number.isFinite)) return { outputs: nanOut, error: 'Kalman filter produced a non-finite value (check A, B, C, Q, R, P0 and the inputs).' };
+          return { outputs, nextState: { x: x_next.toArray(), P: P_next.toArray() } };
+        } catch (e: any) {
+          return { outputs: nanOut, error: String(e?.message ?? e) };
+        }
+      }
+    }),
 
-                                          'EXTENDED_KALMAN_FILTER': (id, params) => {
-                                            const evaluateSystemFunction = (expr: any, x: number[], u: number[]): number[] => {
+    'EXTENDED_KALMAN_FILTER': (id, params) => {
+                                            const finiteOrThrow = (v: unknown): number => {
+      const n = Number(v);
+      if (!Number.isFinite(n)) throw new Error('The system function returned a non-finite value.');
+      return n;
+    };
+    const evaluateSystemFunction = (expr: any, x: number[], u: number[]): number[] => {
                                               const scope: Record<string, any> = {};
                                               for (let i = 0; i < x.length; i++) {
                                                 scope[`x${i + 1}`] = x[i];
@@ -5118,7 +5943,7 @@ return block;
                                               if (Array.isArray(expr)) {
                                                 return expr.map(e => {
                                                   const val = math.evaluate(String(e), scope);
-                                                  return Number(val) || 0;
+                                                  return finiteOrThrow(val);
                                                 });
                                               }
 
@@ -5130,13 +5955,13 @@ return block;
                                                 if (Array.isArray(parsed)) {
                                                   return math.flatten(parsed) as number[];
                                                 }
-                                                return [Number(parsed) || 0];
+                                                return [finiteOrThrow(parsed)];
                                               } catch (e) {
                                                 if (strExpr.includes(';') || strExpr.includes('\n')) {
                                                   const lines = strExpr.split(/[;\n]+/).map(s => s.trim()).filter(Boolean);
                                                   return lines.map(line => {
                                                     const val = math.evaluate(line, scope);
-                                                    return Number(val) || 0;
+                                                    return finiteOrThrow(val);
                                                   });
                                                 }
                                                 throw e;
@@ -5171,7 +5996,7 @@ return block;
                                             };
 
                                             return {
-                                              id, type: 'EXTENDED_KALMAN_FILTER',
+                                              id, type: 'EXTENDED_KALMAN_FILTER', directFeedthrough: true,
                                               params: {
                                                 f: params.f || ["x1 + 0.01 * x2 + 0.00005 * u1", "x2 + 0.01 * u1"],
                                                 h: params.h || ["x1"],
@@ -5196,81 +6021,65 @@ return block;
                                               ],
                                               state: { x: null, P: null },
                                               execute: (ins, p, state) => {
-                                                const uArr = (Array.isArray(ins[0]) ? math.flatten(ins[0] as any) : [Number(ins[0])]) as number[];
-                                                const yArr = (Array.isArray(ins[1]) ? math.flatten(ins[1] as any) : [Number(ins[1])]) as number[];
+        // Same order as KALMAN_FILTER: update with y(n) from the prior x[n|n-1], then predict with u(n).
+        const nanOut = [[NaN], [NaN], [NaN], [NaN]];
+        try {
+          const uArr = toFiniteVector(ins[0], 'Extended Kalman filter input u');
+          const yArr = toFiniteVector(ins[1], 'Extended Kalman filter measurement y_meas');
 
-                                                const rawX0 = p.x0 !== undefined ? p.x0 : [0, 0];
-                                                const x0Arr = Array.isArray(rawX0) ? (math.flatten(rawX0) as number[]) : [Number(rawX0)];
+          const rawX0 = p.x0 !== undefined ? p.x0 : [0, 0];
+          const x0Arr = Array.isArray(rawX0) ? (math.flatten(rawX0) as number[]) : [Number(rawX0)];
 
-                                                let x = state.x ? math.matrix(state.x as number[][]) : math.matrix(x0Arr.map(v => [Number(v)]));
-                                                let P = state.P ? math.matrix(state.P as number[][]) : math.matrix(p.P0 as number[][]);
+          const x = state.x ? math.matrix(state.x as number[][]) : math.matrix(x0Arr.map(v => [Number(v)]));
+          const P = state.P ? math.matrix(state.P as number[][]) : math.matrix(p.P0 as number[][]);
+          const nx = x.size()[0];
+          const xArr = x.toArray().map((v: any) => Number(Array.isArray(v) ? v[0] : v));
 
-                                                const nx = x.size()[0];
-                                                const xArr = x.toArray().map((v: any) => Number(Array.isArray(v) ? v[0] : v));
+          // Update: y_minus = h(x_prior, u), C = dh/dx at x_prior
+          const h_wrap = (xVal: number[]) => evaluateSystemFunction(p.h, xVal, uArr);
+          const y_minus = math.matrix(h_wrap(xArr).map(v => [v]));
+          const C = computeJacobian(h_wrap, xArr);
+          const R = math.matrix(p.R as number[][]);
+          const S = math.add(math.multiply(math.multiply(C, P), math.transpose(C)), R) as math.Matrix;
+          const K = math.multiply(math.multiply(P, math.transpose(C)), math.inv(S)) as math.Matrix;
+          const y = math.matrix(yArr.map(v => [v]));
+          const innovation = math.subtract(y, y_minus) as math.Matrix;
+          const x_upd = math.add(x, math.multiply(K, innovation)) as math.Matrix;
+          const I = math.identity(nx) as math.Matrix;
+          const P_upd = math.multiply(math.subtract(I, math.multiply(K, C)), P) as math.Matrix;
+          const x_upd_arr = x_upd.toArray().map((v: any) => Number(Array.isArray(v) ? v[0] : v));
+          const y_hat = math.matrix(h_wrap(x_upd_arr).map(v => [v]));
 
-                                                // Step 2: Predict state estimate: x_minus = f(x, u)
-                                                const x_minus_arr = evaluateSystemFunction(p.f, xArr, uArr);
-                                                const x_minus = math.matrix(x_minus_arr.map(v => [v]));
+          // Predict: x[n+1|n] = f(x[n|n], u), A = df/dx at x[n|n], P[n+1|n] = A P A' + Q
+          const f_wrap = (xVal: number[]) => evaluateSystemFunction(p.f, xVal, uArr);
+          const x_next = math.matrix(f_wrap(x_upd_arr).map(v => [v]));
+          const A = computeJacobian(f_wrap, x_upd_arr);
+          const Q = math.matrix(p.Q as number[][]);
+          const P_next = math.add(math.multiply(math.multiply(A, P_upd), math.transpose(A)), Q) as math.Matrix;
 
-                                                // Step 3: Compute Jacobian A = df/dx at x, u
-                                                const f_wrap = (xVal: number[]) => evaluateSystemFunction(p.f, xVal, uArr);
-                                                const A = computeJacobian(f_wrap, xArr);
+          const outputs = [
+            x_upd.toArray().map((v: any) => Array.isArray(v) ? v[0] : v),
+            y_hat.toArray().map((v: any) => Array.isArray(v) ? v[0] : v),
+            innovation.toArray().map((v: any) => Array.isArray(v) ? v[0] : v),
+            K.toArray().flat()
+          ];
+          if (!(outputs.flat() as number[]).every(Number.isFinite)) return { outputs: nanOut, error: 'Extended Kalman filter produced a non-finite value (check f, h, Q, R, P0, x0 and the inputs).' };
+          return { outputs, nextState: { x: x_next.toArray(), P: P_next.toArray() } };
+        } catch (e: any) {
+          return { outputs: nanOut, error: String(e?.message ?? e) };
+        }
+      }
+    };
+  },
 
-                                                // Step 4: Predict covariance: P_minus = A * P * A_T + Q
-                                                const Q = math.matrix(p.Q as number[][]);
-                                                const P_minus = math.add(math.multiply(math.multiply(A, P), math.transpose(A)), Q) as math.Matrix;
-
-                                                // Prior measurement estimate for innovation: y_minus = h(x_minus, u)
-                                                const x_minus_flat = x_minus_arr;
-                                                const y_minus_arr = evaluateSystemFunction(p.h, x_minus_flat, uArr);
-                                                const y_minus = math.matrix(y_minus_arr.map(v => [v]));
-
-                                                // Step 6: Compute Jacobian C = dh/dx at x_minus, u
-                                                const h_wrap = (xVal: number[]) => evaluateSystemFunction(p.h, xVal, uArr);
-                                                const C = computeJacobian(h_wrap, x_minus_flat);
-
-                                                // Step 7: Compute innovation covariance: S = C * P_minus * C_T + R
-                                                const R = math.matrix(p.R as number[][]);
-                                                const S = math.add(math.multiply(math.multiply(C, P_minus), math.transpose(C)), R) as math.Matrix;
-
-                                                // Step 8: Compute Kalman Gain: K = P_minus * C_T * S^-1
-                                                const K = math.multiply(math.multiply(P_minus, math.transpose(C)), math.inv(S)) as math.Matrix;
-
-                                                // Step 9: Update state estimate: x_new = x_minus + K * (y_meas - y_minus)
-                                                const y = math.matrix(yArr.map(v => [Number(v)]));
-                                                const innovation = math.subtract(y, y_minus) as math.Matrix;
-                                                const x_new = math.add(x_minus, math.multiply(K, innovation)) as math.Matrix;
-
-                                                // Step 10: Update error covariance: P_new = (I - K * C) * P_minus
-                                                const I = math.identity(nx) as math.Matrix;
-                                                const P_new = math.multiply(math.subtract(I, math.multiply(K, C)), P_minus) as math.Matrix;
-
-                                                // Post/Updated measurement estimate: y_hat = h(x_new, u)
-                                                const x_new_arr = x_new.toArray().map((v: any) => Number(Array.isArray(v) ? v[0] : v));
-                                                const y_hat_arr = evaluateSystemFunction(p.h, x_new_arr, uArr);
-                                                const y_hat = math.matrix(y_hat_arr.map(v => [v]));
-
-                                                return {
-                                                  outputs: [
-                                                    x_new.toArray().map((v: any) => Array.isArray(v) ? v[0] : v),
-                                                    y_hat.toArray().map((v: any) => Array.isArray(v) ? v[0] : v),
-                                                    innovation.toArray().map((v: any) => Array.isArray(v) ? v[0] : v),
-                                                    K.toArray().flat()
-                                                  ],
-                                                  nextState: { x: x_new.toArray(), P: P_new.toArray() }
-                                                };
-                                              }
-                                            };
-                                          },
-
-                                            'MPC_CONTROLLER': (id, params) => {
-                                              const Np = Number(params.Np) || 10;
-                                              const Nc = Number(params.Nc) || 3;
+  'MPC_CONTROLLER': (id, params) => {
+                                              const Np = numParam(params.Np, 10);
+                                              const Nc = numParam(params.Nc, 3);
                                               const A = params.A || [[1, 0.1], [0, 1]];
                                               const B = params.B || [[0], [0.1]];
                                               const C = params.C || [[1, 0]];
                                               const D = params.D || [[0]];
-                                              const Q = params.Q || [[10, 0], [0, 10]];
+                                              const Q = params.Q || [[10]]; // output weighting: one weight per output of C (default C has one output)
                                               const R = params.R || [[1]];
                                               const u_min = params.u_min !== undefined ? params.u_min : -10;
                                               const u_max = params.u_max !== undefined ? params.u_max : 10;
@@ -5287,27 +6096,45 @@ return block;
                                                   createPort('r', 'r(k)', 'input', [1], 'left', 'vector')
                                                 ],
                                                 outputs: [
-                                                  createPort('u', 'u(k)', 'output', 0, 'right', 'control'),
+                                                  createPort('u', 'u(k)', 'output', 0, 'right', 'continuous'),
                                                   createPort('pred_y', 'Predicted Y', 'output', [], 'top', 'vector')
                                                 ],
-                                                state: { solver: null, u_seq: null },
-                                                execute: (ins, p, state) => {
-                                                  const x = Array.isArray(ins[0]) ? ins[0] : [Number(ins[0])];
-                                                  const r_val = Array.isArray(ins[1]) ? ins[1] : [Number(ins[1])];
-                                                  if (!state.solver) {
-                                                    state.solver = new MpcSolver({ A: p.A, B: p.B, C: p.C, D: p.D }, p as any);
-                                                  }
-                                                  const ref_seq = Array(p.Np).fill(r_val).flat();
-                                                  const result = state.solver.solve(x, ref_seq, state.u_seq);
-                                                  return {
-                                                    outputs: [result.u[0], result.pred_y],
-                                                    nextState: { solver: state.solver, u_seq: result.u }
-                                                  };
-                                                }
-                                              };
-                                            },
+                                                state: { u_seq: null },
+execute: (ins, p, state) => {
+        // The state is plain data (the last optimal input sequence, Nc*nu values); the solver is rebuilt from the
+        // parameters (cached per parameter object), so the state survives a structured clone.
+        const nanOut = [NaN, [NaN]];
+        try {
+          const x = toFiniteVector(ins[0], 'MPC state input x');
+          const r_val = toFiniteVector(ins[1], 'MPC reference input r');
+          if (!(p.u_min <= p.u_max)) throw new Error('MPC input limits need u_min <= u_max.');
+          if (!(Number.isInteger(p.Np) && p.Np >= 1 && Number.isInteger(p.Nc) && p.Nc >= 1 && p.Nc <= p.Np)) throw new Error('MPC horizons need integers 1 <= Nc <= Np.');
+          let solver = mpcSolverCache.get(p);
+          if (!solver) {
+            solver = new MpcSolver({ A: p.A, B: p.B, C: p.C, D: p.D }, p as any);
+            mpcSolverCache.set(p, solver);
+          }
+          const nx = p.A.length, nu = p.B[0].length, ny = p.C.length;
+          if (x.length !== nx) throw new Error(`MPC state input x has ${x.length} elements, the model A has ${nx} states.`);
+          if (r_val.length !== ny) throw new Error(`MPC reference input r has ${r_val.length} elements, the model C has ${ny} outputs.`);
+          const ref_seq = Array(p.Np).fill(r_val).flat();
+          // Warm start: the previous optimal sequence shifted by one sample (the last input repeated).
+          const prev: number[] | null = Array.isArray(state.u_seq) && state.u_seq.length === p.Nc * nu ? state.u_seq : null;
+          const warm = prev ? [...prev.slice(nu), ...prev.slice(prev.length - nu)] : undefined;
+          const result = solver.solve(x, ref_seq, warm);
+          if (!result.u.every(Number.isFinite) || !result.pred_y.every(Number.isFinite)) return { outputs: nanOut, error: 'MPC produced a non-finite value (check the model, weights and inputs).' };
+          return {
+            outputs: [result.u[0], result.pred_y],
+            nextState: { u_seq: result.u_seq }
+          };
+        } catch (e: any) {
+          return { outputs: nanOut, error: String(e?.message ?? e) };
+        }
+      }
+    };
+  },
 
-                                              'NUMERIC_REPRESENTATION': (id, params) => {
+  'NUMERIC_REPRESENTATION': (id, params) => {
                                                 const mode = params.mode !== undefined ? String(params.mode) : 'fixed_point';
                                                 // Default output_type is mode-aware: float32 for floating-point, 'fixed_point' for fixed-point
                                                 const output_type = params.output_type !== undefined
@@ -5456,17 +6283,17 @@ return block;
                                                     modelType: params.modelType || 'RSM',
                                                     factors: params.factors || ['X1', 'X2'],
                                                     response: params.response || 'Y',
-                                                    maxLayers: params.maxLayers || 5,
-                                                    neuronsPerLayer: params.neuronsPerLayer || 10
+                                                    maxLayers: params.maxLayers ?? 5,
+                                                    neuronsPerLayer: params.neuronsPerLayer ?? 10
                                                   },
                                                   isStateful: true,
                                                   inputs: [
-                                                    createPort('dataset', 'Data', 'input', null, 'left', 'data'),
+                                                    createPort('dataset', 'Data', 'input', null, 'left', 'auto'),
                                                     createPort('trigger', 'Train', 'input', 0, 'top', 'logical')
                                                   ],
                                                   outputs: [
-                                                    createPort('model', 'Model', 'output', null, 'right', 'object'),
-                                                    createPort('pred', 'Pred', 'output', 0, 'right', 'control')
+                                                    createPort('model', 'Model', 'output', null, 'right', 'auto'),
+                                                    createPort('pred', 'Pred', 'output', 0, 'right', 'continuous')
                                                   ],
                                                   state: { model: null, results: null },
                                                   execute: (ins: any[], p: any, state: any) => {
@@ -5476,17 +6303,17 @@ return block;
                                                   'AC_INDUCTION_MOTOR': (id: string, params: any) => ({
                                                     id, type: 'AC_INDUCTION_MOTOR',
                                                     params: {
-                                                      Rs: params.Rs || 0.5, Ls: params.Ls || 0.1,
-                                                      Rr: params.Rr || 0.4, Lr: params.Lr || 0.1,
-                                                      Lm: params.Lm || 0.09, P: params.P || 2,
-                                                      J: params.J || 0.01, B: params.B || 0.001
+                                                      Rs: params.Rs ?? 0.5, Ls: params.Ls ?? 0.1,
+                                                      Rr: params.Rr ?? 0.4, Lr: params.Lr ?? 0.1,
+                                                      Lm: params.Lm ?? 0.09, P: params.P ?? 2,
+                                                      J: params.J ?? 0.01, B: params.B ?? 0.001
                                                     },
                                                     isStateful: true,
                                                     inputs: [
                                                       createPort('va', 'Va', 'input', 0, 'left', 'power'),
                                                       createPort('vb', 'Vb', 'input', 0, 'left', 'power'),
                                                       createPort('vc', 'Vc', 'input', 0, 'left', 'power'),
-                                                      createPort('tl', 'Tl', 'input', 0, 'bottom', 'load')
+                                                      createPort('tl', 'Tl', 'input', 0, 'bottom', 'power')
                                                     ],
                                                     outputs: [
                                                       createPort('ia', 'Ia', 'output', 0, 'right', 'measurement'),
@@ -5523,8 +6350,8 @@ return block;
                                                       const kr = p.Lm / p.Lr;
                                                       const tr = p.Lr / p.Rr;
 
-                                                      const dias = (vAlpha - (p.Rs + kr * kr * p.Rr) / sigma * state.ias + (kr / (sigma * tr)) * state.psiar + (kr * p.P * state.omega / sigma) * state.psibr) / (sigma * p.Ls);
-                                                      const dibs = (vBeta - (p.Rs + kr * kr * p.Rr) / sigma * state.ibs + (kr / (sigma * tr)) * state.psibr - (kr * p.P * state.omega / sigma) * state.psiar) / (sigma * p.Ls);
+                                                      const dias = (vAlpha - (p.Rs + kr * kr * p.Rr) * state.ias + (kr / tr) * state.psiar + (kr * p.P * state.omega) * state.psibr) / (sigma * p.Ls);
+                                                      const dibs = (vBeta - (p.Rs + kr * kr * p.Rr) * state.ibs + (kr / tr) * state.psibr - (kr * p.P * state.omega) * state.psiar) / (sigma * p.Ls);
                                                       const dpsiar = (p.Lm / tr) * state.ias - (1 / tr) * state.psiar - p.P * state.omega * state.psibr;
                                                       const dpsibr = (p.Lm / tr) * state.ibs - (1 / tr) * state.psibr + p.P * state.omega * state.psiar;
 
@@ -5539,15 +6366,15 @@ return block;
                                                     'IM_SCALAR_CONTROL': (id: string, params: any) => ({
                                                       id, type: 'IM_SCALAR_CONTROL',
                                                       params: {
-                                                        v_f_ratio: params.v_f_ratio || 4,
-                                                        boost: params.boost || 10,
-                                                        rated_f: params.rated_f || 50
+                                                        v_f_ratio: params.v_f_ratio ?? 4,
+                                                        boost: params.boost ?? 10,
+                                                        rated_f: params.rated_f ?? 50
                                                       },
-                                                      inputs: [createPort('w_ref', 'ω*', 'input', 0, 'left', 'control')],
+                                                      inputs: [createPort('w_ref', 'ω*', 'input', 0, 'left', 'continuous')],
                                                       outputs: [
-                                                        createPort('va', 'Va*', 'output', 0, 'right', 'control'),
-                                                        createPort('vb', 'Vb*', 'output', 0, 'right', 'control'),
-                                                        createPort('vc', 'Vc*', 'output', 0, 'right', 'control')
+                                                        createPort('va', 'Va*', 'output', 0, 'right', 'continuous'),
+                                                        createPort('vb', 'Vb*', 'output', 0, 'right', 'continuous'),
+                                                        createPort('vc', 'Vc*', 'output', 0, 'right', 'continuous')
                                                       ],
                                                       icon: 'activity',
                                                       equation: 'V = Vf * f + Vboost',
@@ -5566,7 +6393,7 @@ return block;
                                                     }),
 
                                                       'IM_FOC_CONTROL': (id: string, params: any) => ({
-                                                        id, type: 'IM_FOC_CONTROL',
+                                                        id, type: 'IM_FOC_CONTROL', directFeedthrough: true,
                                                         params: {
                                                           Kp_speed: params.Kp_speed !== undefined ? Number(params.Kp_speed) : 2,
                                                           Ki_speed: params.Ki_speed !== undefined ? Number(params.Ki_speed) : 20,
@@ -5580,16 +6407,16 @@ return block;
                                                         },
                                                         isStateful: true,
                                                         inputs: [
-                                                          createPort('w_ref', 'ω*', 'input', 0, 'left', 'control'),
+                                                          createPort('w_ref', 'ω*', 'input', 0, 'left', 'continuous'),
                                                           createPort('w_meas', 'ω', 'input', 0, 'top', 'measurement'),
                                                           createPort('ia', 'Ia', 'input', 0, 'top', 'measurement'),
                                                           createPort('ib', 'Ib', 'input', 0, 'top', 'measurement'),
                                                           createPort('theta', 'θ_flux', 'input', 0, 'bottom', 'measurement')
                                                         ],
                                                         outputs: [
-                                                          createPort('va', 'Va*', 'output', 0, 'right', 'control'),
-                                                          createPort('vb', 'Vb*', 'output', 0, 'right', 'control'),
-                                                          createPort('vc', 'Vc*', 'output', 0, 'right', 'control'),
+                                                          createPort('va', 'Va*', 'output', 0, 'right', 'continuous'),
+                                                          createPort('vb', 'Vb*', 'output', 0, 'right', 'continuous'),
+                                                          createPort('vc', 'Vc*', 'output', 0, 'right', 'continuous'),
                                                           createPort('id_ref', 'Id*', 'output', 0, 'top', 'measurement'),
                                                           createPort('iq_ref', 'Iq*', 'output', 0, 'top', 'measurement')
                                                         ],
@@ -5626,7 +6453,7 @@ return block;
 
                                                         'IM_FLUX_OBSERVER': (id: string, params: any) => ({
                                                           id, type: 'IM_FLUX_OBSERVER',
-                                                          params: { Lm: params.Lm || 0.09, Lr: params.Lr || 0.1, Rr: params.Rr || 0.4, P: params.P || 2 },
+                                                          params: { Lm: params.Lm ?? 0.09, Lr: params.Lr ?? 0.1, Rr: params.Rr ?? 0.4, P: params.P ?? 2 },
                                                           isStateful: true,
                                                           inputs: [
                                                             createPort('ia', 'Ia', 'input', 0, 'left', 'measurement'),
@@ -5658,18 +6485,18 @@ return block;
                                                           'VF_SLIP_COMP': (id: string, params: any) => ({
                                                             id, type: 'VF_SLIP_COMP',
                                                             params: {
-                                                              v_f_ratio: params.v_f_ratio || 4,
-                                                              rated_slip: params.rated_slip || 0.05,
-                                                              rated_iq: params.rated_iq || 10
+                                                              v_f_ratio: params.v_f_ratio ?? 4,
+                                                              rated_slip: params.rated_slip ?? 0.05,
+                                                              rated_iq: params.rated_iq ?? 10
                                                             },
                                                             inputs: [
-                                                              createPort('w_ref', 'ω*', 'input', 0, 'left', 'control'),
+                                                              createPort('w_ref', 'ω*', 'input', 0, 'left', 'continuous'),
                                                               createPort('iq_actual', 'Iq', 'input', 0, 'top', 'measurement')
                                                             ],
                                                             outputs: [
-                                                              createPort('va', 'Va*', 'output', 0, 'right', 'control'),
-                                                              createPort('vb', 'Vb*', 'output', 0, 'right', 'control'),
-                                                              createPort('vc', 'Vc*', 'output', 0, 'right', 'control'),
+                                                              createPort('va', 'Va*', 'output', 0, 'right', 'continuous'),
+                                                              createPort('vb', 'Vb*', 'output', 0, 'right', 'continuous'),
+                                                              createPort('vc', 'Vc*', 'output', 0, 'right', 'continuous'),
                                                               createPort('w_sync', 'ω_sync', 'output', 0, 'top', 'measurement')
                                                             ],
                                                             icon: 'zap',
@@ -5691,20 +6518,20 @@ return block;
                                                           }),
 
                                                             'FIELD_WEAKENING': (id: string, params: any) => ({
-                                                              id, type: 'FIELD_WEAKENING',
+                                                              id, type: 'FIELD_WEAKENING', directFeedthrough: true,
                                                               params: {
-                                                                v_max: params.v_max || 300,
-                                                                Kp: params.Kp || 0.1,
-                                                                Ki: params.Ki || 1,
+                                                                v_max: params.v_max ?? 300,
+                                                                Kp: params.Kp ?? 0.1,
+                                                                Ki: params.Ki ?? 1,
                                                                 id_min: params.id_min !== undefined ? params.id_min : (params.min !== undefined ? params.min : -20),
                                                                 id_max: params.id_max !== undefined ? params.id_max : (params.max !== undefined ? params.max : 10)
                                                               },
                                                               isStateful: true,
                                                               inputs: [
                                                                 createPort('v_mag', '|V|', 'input', 0, 'left', 'measurement'),
-                                                                createPort('id_base', 'Id_base', 'input', 10, 'left', 'control')
+                                                                createPort('id_base', 'Id_base', 'input', 10, 'left', 'continuous')
                                                               ],
-                                                              outputs: [createPort('id_ref', 'Id*', 'output', 0, 'right', 'control')],
+                                                              outputs: [createPort('id_ref', 'Id*', 'output', 0, 'right', 'continuous')],
                                                               state: { integral: 0, lastTime: 0 },
                                                               icon: 'activity',
                                                               description: 'Field weakening controller. Reduces the d-axis current (flux reference) when the terminal voltage exceeds the maximum limit.',
@@ -5738,41 +6565,57 @@ return block;
 
                                                               'MTPA_CONTROLLER': (id: string, params: any) => ({
                                                                 id, type: 'MTPA_CONTROLLER',
-                                                                params: { Ld: params.Ld || 0.01, Lq: params.Lq || 0.02, psi_m: params.psi_m || 0.1 },
-                                                                inputs: [createPort('te_ref', 'Te*', 'input', 0, 'left', 'control')],
+                                                                params: { Ld: params.Ld ?? 0.01, Lq: params.Lq ?? 0.02, psi_m: params.psi_m ?? 0.1, P: params.P ?? 2 },
+                                                                inputs: [createPort('te_ref', 'Te*', 'input', 0, 'left', 'continuous')],
                                                                 outputs: [
-                                                                  createPort('id_ref', 'Id*', 'output', 0, 'right', 'control'),
-                                                                  createPort('iq_ref', 'Iq*', 'output', 0, 'right', 'control')
+                                                                  createPort('id_ref', 'Id*', 'output', 0, 'right', 'continuous'),
+                                                                  createPort('iq_ref', 'Iq*', 'output', 0, 'right', 'continuous')
                                                                 ],
                                                                 icon: 'zap',
                                                                 description: 'Maximum Torque Per Ampere (MTPA) trajectory generator for salient-pole motors (IPMSM).',
                                                                 execute: (ins, p) => {
                                                                   const Te = Number(ins[0]);
-                                                                  // Simplified MTPA for learning
-                                                                  const iq = Te / (1.5 * 2 * (p.psi_m)); // Assuming 2 pole pairs
-                                                                  const id = -Math.abs(iq * 0.2); // Rough salient effect
-                                                                  return { outputs: [id, iq] };
+                                                                  const Ld = Number(p.Ld), Lq = Number(p.Lq), psi = Number(p.psi_m), P = Number(p.P);
+                                                                  if (!Number.isFinite(Te)) return { outputs: [NaN, NaN], error: 'MTPA controller needs a finite torque reference.' };
+                                                                  if (!(Number.isFinite(Ld) && Number.isFinite(Lq) && psi > 0 && Number.isFinite(psi) && P > 0 && Number.isFinite(P))) {
+                                                                    return { outputs: [NaN, NaN], error: 'MTPA controller needs finite Ld, Lq and positive psi_m and pole pairs P.' };
+                                                                  }
+                                                                  // Te = 1.5 P iq (psi + (Lq - Ld)(-id)) with the MTPA locus (Lagrange condition d id^2 - psi id - d iq^2 = 0, d = Lq - Ld):
+                                                                  // id(iq) = -2 d iq^2 / (psi + sqrt(psi^2 + 4 d^2 iq^2)); Te(|iq|) is increasing, so bisect for the given torque.
+                                                                  const d = Lq - Ld;
+                                                                  const idOf = (iq: number) => (-2 * d * iq * iq) / (psi + Math.sqrt(psi * psi + 4 * d * d * iq * iq));
+                                                                  const torqueOf = (iq: number) => 1.5 * P * iq * (psi - d * idOf(iq));
+                                                                  const target = Math.abs(Te);
+                                                                  if (target === 0) return { outputs: [0, 0] };
+                                                                  let lo = 0, hi = target / (1.5 * P * psi); // Te >= 1.5 P psi iq when d id <= 0 (always on the locus)
+                                                                  for (let k = 0; k < 200 && hi > lo; k++) {
+                                                                    const mid = 0.5 * (lo + hi);
+                                                                    if (torqueOf(mid) < target) lo = mid; else hi = mid;
+                                                                  }
+                                                                  const iq = 0.5 * (lo + hi);
+                                                                  const id = idOf(iq);
+                                                                  return { outputs: [id, Te < 0 ? -iq : iq] };
                                                                 }
                                                               }),
 
                                                                 'MTPA_FW_MANAGER': (id, params) => ({
                                                                   id, type: 'MTPA_FW_MANAGER',
                                                                   params: {
-                                                                    Ld: params.Ld || 0.005,
-                                                                    Lq: params.Lq || 0.012,
-                                                                    psi_m: params.psi_m || 0.12,
-                                                                    P: params.P || 2,
-                                                                    i_max: params.i_max || 20,
-                                                                    v_max: params.v_max || 300
+                                                                    Ld: params.Ld ?? 0.005,
+                                                                    Lq: params.Lq ?? 0.012,
+                                                                    psi_m: params.psi_m ?? 0.12,
+                                                                    P: params.P ?? 2,
+                                                                    i_max: params.i_max ?? 20,
+                                                                    v_max: params.v_max ?? 300
                                                                   },
                                                                   inputs: [
-                                                                    createPort('te_ref', 'Te*', 'input', 0, 'left', 'control'),
+                                                                    createPort('te_ref', 'Te*', 'input', 0, 'left', 'continuous'),
                                                                     createPort('speed', 'ω', 'input', 0, 'left', 'measurement'),
                                                                     createPort('vdc', 'Vdc', 'input', 400, 'bottom', 'measurement')
                                                                   ],
                                                                   outputs: [
-                                                                    createPort('id_ref', 'Id*', 'output', 0, 'right', 'control'),
-                                                                    createPort('iq_ref', 'Iq*', 'output', 0, 'right', 'control'),
+                                                                    createPort('id_ref', 'Id*', 'output', 0, 'right', 'continuous'),
+                                                                    createPort('iq_ref', 'Iq*', 'output', 0, 'right', 'continuous'),
                                                                     createPort('fw_active', 'FW_Active', 'output', 0, 'top', 'logical')
                                                                   ],
                                                                   execute: (ins, p) => {
@@ -5843,23 +6686,23 @@ return block;
                                                                     const pid = BLOCK_LIBRARY['PID_CONTROLLER'](id + '_p', params);
 
                                                                     return {
-                                                                      id, type: 'AC_MOTOR_PID_CONTROL',
+                                                                      id, type: 'AC_MOTOR_PID_CONTROL', directFeedthrough: true,
                                                                       params: {
-                                                                        Kp: params.Kp || 2.5, Ki: params.Ki || 1.2, Kd: params.Kd || 0.1,
-                                                                        w_ref: params.w_ref || 157,
-                                                                        tl: params.tl || 0,
-                                                                        Rs: params.Rs || 0.5, Ls: params.Ls || 0.1,
-                                                                        Rr: params.Rr || 0.4, Lr: params.Lr || 0.1,
-                                                                        Lm: params.Lm || 0.09, P: params.P || 2,
-                                                                        J: params.J || 0.01, B: params.B || 0.001,
-                                                                        N: params.N || 100
+                                                                        Kp: params.Kp ?? 2.5, Ki: params.Ki ?? 1.2, Kd: params.Kd ?? 0.1,
+                                                                        w_ref: params.w_ref ?? 157,
+                                                                        tl: params.tl ?? 0,
+                                                                        Rs: params.Rs ?? 0.5, Ls: params.Ls ?? 0.1,
+                                                                        Rr: params.Rr ?? 0.4, Lr: params.Lr ?? 0.1,
+                                                                        Lm: params.Lm ?? 0.09, P: params.P ?? 2,
+                                                                        J: params.J ?? 0.01, B: params.B ?? 0.001,
+                                                                        N: params.N ?? 100
                                                                       },
                                                                       isStateful: true,
                                                                       icon: 'graduation-cap',
                                                                       description: 'A complete pedagogical model for PID Speed Control of an Induction Motor. It integrates the motor dynamics and the speed regulator into one block for easy analysis of tuning effects.',
                                                                       inputs: [
-                                                                        createPort('w_ref', 'ω*', 'input', params.w_ref || 157, 'left', 'control'),
-                                                                        createPort('tl', 'Tl', 'input', params.tl || 0, 'bottom', 'load')
+                                                                        createPort('w_ref', 'ω*', 'input', params.w_ref ?? 157, 'left', 'continuous'),
+                                                                        createPort('tl', 'Tl', 'input', params.tl ?? 0, 'bottom', 'power')
                                                                       ],
                                                                       outputs: [
                                                                         createPort('omega', 'ω', 'output', 0, 'right', 'measurement'),
@@ -5868,7 +6711,8 @@ return block;
                                                                       ],
                                                                       state: {
                                                                         ias: 0, ibs: 0, psiar: 0.001, psibr: 0, omega: 0, theta: 0, // Motor states
-                                                                        i_state: 0, d_state: 0, last_e: 0, lastTime: 0 // PID states
+                                                                        i_state: 0, d_state: 0, // PID states (integral and derivative-filter state)
+    theta_v: 0, lastTime: 0 // stator voltage angle (integral of the electrical stator frequency P omega + slip)
                                                                       },
                                                                       execute: (ins: any[], p: any, state: any) => {
                                                                         const Te = 1.5 * p.P * (p.Lm / p.Lr) * (state.psiar * state.ibs - state.psibr * state.ias);
@@ -5883,15 +6727,22 @@ return block;
                                                                         const w_meas = state.omega;
                                                                         const error = w_ref - w_meas;
 
-                                                                        // 1. PID Logic (Stationary Frame Approximation for Learning)
-                                                                        const P = p.Kp * error;
-                                                                        const I = state.i_state;
-                                                                        const D = state.d_state;
-                                                                        const v_mag = Math.max(0, P + I + D); // Voltage magnitude
+                                                                        // 1. Speed PID. Its output is the slip frequency command (electrical rad/s) of a V/f drive with slip regulation, limited to
+    // the pull-out slip Rr/(sigma Lr) under constant stator flux; the integral stops accumulating while the command is saturated (anti-windup).
+    const N = p.N ?? 100;
+    const slipMax = p.Rr / ((1 - (p.Lm * p.Lm) / (p.Ls * p.Lr)) * p.Lr); // pull-out slip under constant stator flux
+    const D = p.Kd * N * (error - state.d_state); // filtered derivative
+    const uPid = p.Kp * error + state.i_state + D;
+    const slip = Math.max(-slipMax, Math.min(slipMax, uPid));
+    const saturated = slip !== uPid && Math.sign(uPid) === Math.sign(error);
 
-                                                                        // 2. Stator Voltage Generation (V/f synchronous)
-                                                                        const theta_v = w_ref * time;
-                                                                        const va = v_mag * Math.sin(theta_v);
+    // 2. Stator voltage generation: the stator field turns at the electrical shaft speed plus the slip, w_e = P w + slip;
+    // constant flux (V/f ratio 4 V/Hz as in IM_SCALAR_CONTROL) plus the stator resistance drop Rs |Is|. The integral action
+    // trims the slip until the speed error is zero.
+    const wE = p.P * state.omega + slip;
+    const v_mag = (4 / (2 * Math.PI)) * Math.abs(wE) + p.Rs * Math.hypot(state.ias, state.ibs);
+    const theta_v = state.theta_v;
+    const va = v_mag * Math.sin(theta_v);
                                                                         const vb = v_mag * Math.sin(theta_v - 2 * Math.PI / 3);
                                                                         const vc = v_mag * Math.sin(theta_v + 2 * Math.PI / 3);
 
@@ -5903,39 +6754,38 @@ return block;
                                                                         const kr = p.Lm / p.Lr;
                                                                         const tr = p.Lr / p.Rr;
 
-                                                                        const dias = (vAlpha - (p.Rs + kr * kr * p.Rr) / sigma * state.ias + (kr / (sigma * tr)) * state.psiar + (kr * p.P * state.omega / sigma) * state.psibr) / (sigma * p.Ls);
-                                                                        const dibs = (vBeta - (p.Rs + kr * kr * p.Rr) / sigma * state.ibs + (kr / (sigma * tr)) * state.psibr - (kr * p.P * state.omega / sigma) * state.psiar) / (sigma * p.Ls);
+                                                                        const dias = (vAlpha - (p.Rs + kr * kr * p.Rr) * state.ias + (kr / tr) * state.psiar + (kr * p.P * state.omega) * state.psibr) / (sigma * p.Ls);
+                                                                        const dibs = (vBeta - (p.Rs + kr * kr * p.Rr) * state.ibs + (kr / tr) * state.psibr - (kr * p.P * state.omega) * state.psiar) / (sigma * p.Ls);
                                                                         const dpsiar = (p.Lm / tr) * state.ias - (1 / tr) * state.psiar - p.P * state.omega * state.psibr;
                                                                         const dpsibr = (p.Lm / tr) * state.ibs - (1 / tr) * state.psibr + p.P * state.omega * state.psiar;
 
                                                                         const Te = 1.5 * p.P * kr * (state.psiar * state.ibs - state.psibr * state.ias);
-                                                                        const domega = (Te - tl - (p.B || 0.001) * state.omega) / (p.J || 0.01);
+                                                                        const domega = (Te - tl - (p.B ?? 0.001) * state.omega) / (p.J ?? 0.01);
                                                                         const dtheta = state.omega;
 
                                                                         // 4. PID Derivatives
-                                                                        const di = p.Ki * error;
-                                                                        const N = p.N || 100;
-                                                                        const dd = N * (p.Kd * N * (error - (state.last_e || 0)) - state.d_state);
+                                                                        const di = saturated ? 0 : p.Ki * error;
+                                                                        const dd = N * (error - state.d_state);
 
-                                                                        return [dias, dibs, dpsiar, dpsibr, domega, dtheta, di, dd];
+    return { ias: dias, ibs: dibs, psiar: dpsiar, psibr: dpsibr, omega: domega, theta: dtheta, i_state: di, d_state: dd, theta_v: wE };
                                                                       }
                                                                     };
                                                                   },
 
                                                                     'LMS_ADAPTIVE_FILTER': (id: string, params: any) => ({
-                                                                      id, type: 'LMS_ADAPTIVE_FILTER',
-                                                                      params: { lr: params.lr || 0.05 },
+                                                                      id, type: 'LMS_ADAPTIVE_FILTER', directFeedthrough: true,
+                                                                      params: { lr: params.lr ?? 0.05 },
                                                                       isStateful: true,
                                                                       inputs: [
-                                                                        createPort('x', 'x', 'input', 0, 'left', 'control'),
-                                                                        createPort('d', 'd', 'input', 0, 'left', 'control'),
-                                                                        createPort('lr', 'Learning Rate', 'input', params.lr || 0.05, 'bottom', 'control')
+                                                                        createPort('x', 'x', 'input', 0, 'left', 'continuous'),
+                                                                        createPort('d', 'd', 'input', 0, 'left', 'continuous'),
+                                                                        createPort('lr', 'Learning Rate', 'input', params.lr ?? 0.05, 'bottom', 'continuous')
                                                                       ],
                                                                       outputs: [
-                                                                        createPort('y', 'y', 'output', 0, 'right', 'control'),
-                                                                        createPort('err', 'err', 'output', 0, 'right', 'control'),
-                                                                        createPort('w1', 'w1', 'output', 0, 'right', 'control'),
-                                                                        createPort('w2', 'w2', 'output', 0, 'right', 'control')
+                                                                        createPort('y', 'y', 'output', 0, 'right', 'continuous'),
+                                                                        createPort('err', 'err', 'output', 0, 'right', 'continuous'),
+                                                                        createPort('w1', 'w1', 'output', 0, 'right', 'continuous'),
+                                                                        createPort('w2', 'w2', 'output', 0, 'right', 'continuous')
                                                                       ],
                                                                       state: { w1: 0, w2: 0, x_prev: 0 },
                                                                       icon: 'graduation-cap',
@@ -5964,25 +6814,25 @@ return block;
                                                                     }),
 
                                                                       'NEURAL_NEURON_LEARNING': (id: string, params: any) => ({
-                                                                        id, type: 'NEURAL_NEURON_LEARNING',
-                                                                        params: { lr: params.lr || 0.1, initW1: params.initW1 || 0.5, initW2: params.initW2 || -0.5, initBias: params.initBias || 0.0 },
+                                                                        id, type: 'NEURAL_NEURON_LEARNING', directFeedthrough: true,
+                                                                        params: { lr: params.lr ?? 0.1, initW1: params.initW1 ?? 0.5, initW2: params.initW2 ?? -0.5, initBias: params.initBias || 0.0 },
                                                                         isStateful: true,
                                                                         inputs: [
-                                                                          createPort('x1', 'x1', 'input', 0, 'left', 'control'),
-                                                                          createPort('x2', 'x2', 'input', 0, 'left', 'control'),
-                                                                          createPort('target', 'target', 'input', 0, 'left', 'control'),
-                                                                          createPort('lr', 'Learning Rate', 'input', params.lr || 0.1, 'bottom', 'control')
+                                                                          createPort('x1', 'x1', 'input', 0, 'left', 'continuous'),
+                                                                          createPort('x2', 'x2', 'input', 0, 'left', 'continuous'),
+                                                                          createPort('target', 'target', 'input', 0, 'left', 'continuous'),
+                                                                          createPort('lr', 'Learning Rate', 'input', params.lr ?? 0.1, 'bottom', 'continuous')
                                                                         ],
                                                                         outputs: [
-                                                                          createPort('y', 'y', 'output', 0, 'right', 'control'),
-                                                                          createPort('err', 'err', 'output', 0, 'right', 'control'),
-                                                                          createPort('w1', 'w1', 'output', params.initW1 || 0.5, 'right', 'control'),
-                                                                          createPort('w2', 'w2', 'output', params.initW2 || -0.5, 'right', 'control'),
-                                                                          createPort('bias', 'bias', 'output', params.initBias || 0.0, 'right', 'control')
+                                                                          createPort('y', 'y', 'output', 0, 'right', 'continuous'),
+                                                                          createPort('err', 'err', 'output', 0, 'right', 'continuous'),
+                                                                          createPort('w1', 'w1', 'output', params.initW1 ?? 0.5, 'right', 'continuous'),
+                                                                          createPort('w2', 'w2', 'output', params.initW2 ?? -0.5, 'right', 'continuous'),
+                                                                          createPort('bias', 'bias', 'output', params.initBias || 0.0, 'right', 'continuous')
                                                                         ],
                                                                         state: {
-                                                                          w1: params.initW1 || 0.5,
-                                                                          w2: params.initW2 || -0.5,
+                                                                          w1: params.initW1 ?? 0.5,
+                                                                          w2: params.initW2 ?? -0.5,
                                                                           bias: params.initBias || 0.0
                                                                         },
                                                                         icon: 'graduation-cap',
@@ -5994,8 +6844,8 @@ return block;
                                                                           const target = Number(ins[2] ?? 0);
                                                                           const lr = Number(ins[3] ?? p.lr ?? 0.1);
 
-                                                                          const w1 = state.w1 !== undefined ? state.w1 : (p.initW1 || 0.5);
-                                                                          const w2 = state.w2 !== undefined ? state.w2 : (p.initW2 || -0.5);
+                                                                          const w1 = state.w1 !== undefined ? state.w1 : (p.initW1 ?? 0.5);
+                                                                          const w2 = state.w2 !== undefined ? state.w2 : (p.initW2 ?? -0.5);
                                                                           const bias = state.bias !== undefined ? state.bias : (p.initBias || 0.0);
 
                                                                           const net = w1 * x1 + w2 * x2 + bias;
@@ -6016,8 +6866,9 @@ return block;
                                                                       }),
 
                                                                         'RL_Q_LEARNING_CONTROLLER': (id: string, params: any) => {
-                                                                          const numStates = params.numStates || 5;
-                                                                          const numActions = params.numActions || 3;
+                                                                          const numStates = params.numStates ?? 5;
+                                                                          const numActions = params.numActions ?? 3;
+    const seed = Math.trunc(numParam(params.seed, 1));
                                                                           return {
                                                                             id, type: 'RL_Q_LEARNING_CONTROLLER',
                                                                             params: {
@@ -6025,23 +6876,25 @@ return block;
                                                                               gamma: params.gamma !== undefined ? params.gamma : 0.9,
                                                                               epsilon: params.epsilon !== undefined ? params.epsilon : 0.1,
                                                                               numStates,
-                                                                              numActions
+                                                                              numActions,
+                                                                              seed
                                                                             },
                                                                             isStateful: true,
                                                                             inputs: [
-                                                                              createPort('error', 'error', 'input', 0, 'left', 'control'),
-                                                                              createPort('reward', 'reward', 'input', 0, 'left', 'control'),
+                                                                              createPort('error', 'error', 'input', 0, 'left', 'continuous'),
+                                                                              createPort('reward', 'reward', 'input', 0, 'left', 'continuous'),
                                                                               createPort('reset', 'reset', 'input', 0, 'bottom', 'logical')
                                                                             ],
                                                                             outputs: [
-                                                                              createPort('action', 'action', 'output', 0, 'right', 'control'),
-                                                                              createPort('max_q', 'max_q', 'output', 0, 'right', 'control')
+                                                                              createPort('action', 'action', 'output', 0, 'right', 'continuous'),
+                                                                              createPort('max_q', 'max_q', 'output', 0, 'right', 'continuous')
                                                                             ],
                                                                             state: {
                                                                               qTable: Array.from({ length: numStates }, () => Array(numActions).fill(0)),
                                                                               lastStateIdx: Math.floor(numStates / 2),
                                                                               lastActionIdx: Math.floor(numActions / 2),
-                                                                              hasPrev: 0
+                                                                              hasPrev: 0,
+                                                                              rng: seed
                                                                             },
                                                                             icon: 'graduation-cap',
                                                                             equation: 'Q(s,a) += α*(R + γ*max_q(s\') - Q(s,a))',
@@ -6108,9 +6961,18 @@ return block;
                                                                                 qTable[lastStateIdx][lastActionIdx] = currentQ + alpha * (targetQ - currentQ);
                                                                               }
 
-                                                                              let aIdx = Math.floor(nA / 2);
-                                                                              if (Math.random() < epsilon) {
-                                                                                aIdx = Math.floor(Math.random() * nA);
+                                                                              // Exploration draws come from a seeded generator (mulberry32) whose state lives in the block state, so two fresh
+    // instances with the same seed give the same run.
+    let rngState = Math.trunc(Number(state && state.rng !== undefined ? state.rng : p.seed)) | 0;
+    const draw = (): number => {
+      rngState = (rngState + 0x6D2B79F5) | 0;
+      let t = Math.imul(rngState ^ (rngState >>> 15), 1 | rngState);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    let aIdx = Math.floor(nA / 2);
+    if (draw() < epsilon) {
+      aIdx = Math.floor(draw() * nA);
                                                                               } else {
                                                                                 let maxVal = qTable[s][0];
                                                                                 aIdx = 0;
@@ -6130,7 +6992,8 @@ return block;
                                                                                   qTable,
                                                                                   lastStateIdx: s,
                                                                                   lastActionIdx: aIdx,
-                                                                                  hasPrev: 1
+                                                                                  hasPrev: 1,
+                                                                                  rng: rngState
                                                                                 }
                                                                               };
                                                                             }
@@ -6153,25 +7016,25 @@ return block;
                                                                             const sampleTime = params.sampleTime !== undefined ? Number(params.sampleTime) : 0.1;
 
                                                                             return {
-                                                                              id, type: 'AIR_FRYER_LEARNING_MODEL',
+                                                                              id, type: 'AIR_FRYER_LEARNING_MODEL', directFeedthrough: true,
                                                                               params: {
                                                                                 K_h, tau_h, K_f, tau_f, K_c, tau_c, theta, tau_s,
                                                                                 K_evap, K_loss, T_ambient, learning_rate, sampleTime
                                                                               },
                                                                               isStateful: true,
                                                                               inputs: [
-                                                                                createPort('power', 'Power', 'input', 0, 'left', 'control'),
-                                                                                createPort('fan_speed', 'Fan Speed', 'input', 1.0, 'left', 'control'),
-                                                                                createPort('measured_temp', 'Measured Temp', 'input', -999.0, 'left', 'control'),
-                                                                                createPort('lr', 'Learning Rate', 'input', learning_rate, 'bottom', 'control'),
+                                                                                createPort('power', 'Power', 'input', 0, 'left', 'continuous'),
+                                                                                createPort('fan_speed', 'Fan Speed', 'input', 1.0, 'left', 'continuous'),
+                                                                                createPort('measured_temp', 'Measured Temp', 'input', -999.0, 'left', 'continuous'),
+                                                                                createPort('lr', 'Learning Rate', 'input', learning_rate, 'bottom', 'continuous'),
                                                                                 createPort('cavity_dim', 'Cavity Dimensions [W,D,H]', 'input', [0.3, 0.3, 0.2], 'left', 'vector')
                                                                               ],
                                                                               outputs: [
-                                                                                createPort('temp_actual', 'Temp Actual', 'output', T_ambient, 'right', 'control'),
-                                                                                createPort('estimated_gain', 'Est. Gain (K)', 'output', K_h * K_c, 'right', 'control'),
-                                                                                createPort('estimated_tau_c', 'Est. Tau_c', 'output', tau_c, 'right', 'control'),
-                                                                                createPort('prediction_error', 'Pred. Error', 'output', 0.0, 'right', 'control'),
-                                                                                createPort('temp_pred', 'Temp Pred', 'output', T_ambient, 'right', 'control')
+                                                                                createPort('temp_actual', 'Temp Actual', 'output', T_ambient, 'right', 'continuous'),
+                                                                                createPort('estimated_gain', 'Est. Gain (K)', 'output', K_h * K_c, 'right', 'continuous'),
+                                                                                createPort('estimated_tau_c', 'Est. Tau_c', 'output', tau_c, 'right', 'continuous'),
+                                                                                createPort('prediction_error', 'Pred. Error', 'output', 0.0, 'right', 'continuous'),
+                                                                                createPort('temp_pred', 'Temp Pred', 'output', T_ambient, 'right', 'continuous')
                                                                               ],
                                                                               state: {
                                                                                 T_heater: T_ambient,
@@ -6336,20 +7199,22 @@ return block;
                                                                             'ROBOT_VACUUM_BATTERY': (id: string, params: any) => ({
                                                                               id, type: 'ROBOT_VACUUM_BATTERY',
                                                                               params: {
-                                                                                nominal_voltage: params.nominal_voltage || 12.0,
-                                                                                capacity_Ah: params.capacity_Ah || 2.6,
-                                                                                static_draw_A: params.static_draw_A || 0.1,
-                                                                                charge_rate: params.charge_rate || 5.0
+                                                                                nominal_voltage: params.nominal_voltage ?? 12.0,
+                                                                                capacity_Ah: params.capacity_Ah ?? 2.6,
+                                                                                static_draw_A: params.static_draw_A ?? 0.1,
+                                                                                charge_rate: params.charge_rate ?? 5.0
                                                                               },
                                                                               isStateful: true,
+  // The clamp of the level and the voltage is a projection of the state at the major step (nextState), as the block did in place.
+  projectsState: true,
                                                                               inputs: [
-                                                                                createPort('I_L', 'I_L', 'input', 0, 'left', 'control'),
-                                                                                createPort('I_R', 'I_R', 'input', 0, 'left', 'control'),
-                                                                                createPort('is_docked', 'Docked', 'input', 0, 'left', 'boolean')
+                                                                                createPort('I_L', 'I_L', 'input', 0, 'left', 'continuous'),
+                                                                                createPort('I_R', 'I_R', 'input', 0, 'left', 'continuous'),
+                                                                                createPort('is_docked', 'Docked', 'input', 0, 'left', 'logical')
                                                                               ],
                                                                               outputs: [
-                                                                                createPort('battery_level', 'Bat %', 'output', 100.0, 'right', 'control'),
-                                                                                createPort('battery_voltage', 'V_bat', 'output', 12.0, 'right', 'control')
+                                                                                createPort('battery_level', 'Bat %', 'output', 100.0, 'right', 'continuous'),
+                                                                                createPort('battery_voltage', 'V_bat', 'output', 12.0, 'right', 'continuous')
                                                                               ],
                                                                               state: {
                                                                                 battery_level: 100.0,
@@ -6358,22 +7223,22 @@ return block;
                                                                               icon: 'graduation-cap',
                                                                               description: 'Simulates robot battery system. Integrates motor and static current draw to compute discharge rate, and charges at a fixed rate when docked.',
                                                                               execute: (ins: any[], p: any, state: any, time: number) => {
-                                                                                const nominal_voltage = Number(p.nominal_voltage || 12.0);
-                                                                                state.battery_level = Math.max(0, Math.min(100.0, state.battery_level ?? 100.0));
-                                                                                state.battery_voltage = nominal_voltage * (0.7 + 0.3 * (state.battery_level / 100.0));
-                                                                                return {
-                                                                                  outputs: [state.battery_level, state.battery_voltage],
-                                                                                  nextState: state
-                                                                                };
+                                                                                const nominal_voltage = Number(p.nominal_voltage ?? 12.0);
+                                                                                const battery_level = Math.max(0, Math.min(100.0, state.battery_level ?? 100.0));
+ const battery_voltage = nominal_voltage * (0.7 + 0.3 * (battery_level / 100.0));
+ return {
+ outputs: [battery_level, battery_voltage],
+ nextState: { ...state, battery_level, battery_voltage }
+ };
                                                                               },
                                                                               evaluateDerivatives: (ins: any[], p: any, state: any, time: number) => {
                                                                                 const I_L = Number(ins[0] ?? 0);
                                                                                 const I_R = Number(ins[1] ?? 0);
                                                                                 const is_docked = !!ins[2];
 
-                                                                                const capacity_Ah = Number(p.capacity_Ah || 2.6);
-                                                                                const static_draw_A = Number(p.static_draw_A || 0.1);
-                                                                                const charge_rate = Number(p.charge_rate || 5.0);
+                                                                                const capacity_Ah = Number(p.capacity_Ah ?? 2.6);
+                                                                                const static_draw_A = Number(p.static_draw_A ?? 0.1);
+                                                                                const charge_rate = Number(p.charge_rate ?? 5.0);
 
                                                                                 let dbat = 0;
                                                                                 if (is_docked) {
@@ -6391,34 +7256,35 @@ return block;
                                                                                 params: {
                                                                                   latency_ms: params.latency_ms ?? 50.0,
                                                                                   packet_loss_rate: params.packet_loss_rate ?? 0.05,
-                                                                                  protocol: params.protocol || 'CAN'
+                                                                                  protocol: params.protocol || 'CAN',
+                                                                                  seed: xbSeedParam(id, params)
                                                                                 },
                                                                                 isStateful: true,
                                                                                 inputs: [
-                                                                                  createPort('enc_L_in', 'Enc L In', 'input', 0, 'left', 'control'),
-                                                                                  createPort('enc_R_in', 'Enc R In', 'input', 0, 'left', 'control'),
-                                                                                  createPort('omega_L_in', 'ωL In', 'input', 0, 'left', 'control'),
-                                                                                  createPort('omega_R_in', 'ωR In', 'input', 0, 'left', 'control'),
-                                                                                  createPort('battery_in', 'Bat In', 'input', 100, 'left', 'control'),
-                                                                                  createPort('x_odom_in', 'Xod In', 'input', 0, 'left', 'control'),
-                                                                                  createPort('y_odom_in', 'Yod In', 'input', 0, 'left', 'control'),
-                                                                                  createPort('theta_odom_in', 'θod In', 'input', 0, 'left', 'control'),
-                                                                                  createPort('v_ref_in', 'Vref In', 'input', 0, 'left', 'control'),
-                                                                                  createPort('w_ref_in', 'wref In', 'input', 0, 'left', 'control'),
-                                                                                  createPort('nav_state_in', 'State In', 'input', 1, 'left', 'control')
+                                                                                  createPort('enc_L_in', 'Enc L In', 'input', 0, 'left', 'continuous'),
+                                                                                  createPort('enc_R_in', 'Enc R In', 'input', 0, 'left', 'continuous'),
+                                                                                  createPort('omega_L_in', 'ωL In', 'input', 0, 'left', 'continuous'),
+                                                                                  createPort('omega_R_in', 'ωR In', 'input', 0, 'left', 'continuous'),
+                                                                                  createPort('battery_in', 'Bat In', 'input', 100, 'left', 'continuous'),
+                                                                                  createPort('x_odom_in', 'Xod In', 'input', 0, 'left', 'continuous'),
+                                                                                  createPort('y_odom_in', 'Yod In', 'input', 0, 'left', 'continuous'),
+                                                                                  createPort('theta_odom_in', 'θod In', 'input', 0, 'left', 'continuous'),
+                                                                                  createPort('v_ref_in', 'Vref In', 'input', 0, 'left', 'continuous'),
+                                                                                  createPort('w_ref_in', 'wref In', 'input', 0, 'left', 'continuous'),
+                                                                                  createPort('nav_state_in', 'State In', 'input', 1, 'left', 'continuous')
                                                                                 ],
                                                                                 outputs: [
-                                                                                  createPort('enc_L', 'Enc L', 'output', 0, 'right', 'control'),
-                                                                                  createPort('enc_R', 'Enc R', 'output', 0, 'right', 'control'),
-                                                                                  createPort('omega_L', 'ωL', 'output', 0, 'right', 'control'),
-                                                                                  createPort('omega_R', 'ωR', 'output', 0, 'right', 'control'),
-                                                                                  createPort('battery', 'Bat', 'output', 100, 'right', 'control'),
-                                                                                  createPort('x_odom', 'Xod', 'output', 0, 'right', 'control'),
-                                                                                  createPort('y_odom', 'Yod', 'output', 0, 'right', 'control'),
-                                                                                  createPort('theta_odom', 'θod', 'output', 0, 'right', 'control'),
-                                                                                  createPort('v_ref', 'Vref', 'output', 0, 'right', 'control'),
-                                                                                  createPort('w_ref', 'wref', 'output', 0, 'right', 'control'),
-                                                                                  createPort('nav_state', 'State', 'output', 1, 'right', 'control'),
+                                                                                  createPort('enc_L', 'Enc L', 'output', 0, 'right', 'continuous'),
+                                                                                  createPort('enc_R', 'Enc R', 'output', 0, 'right', 'continuous'),
+                                                                                  createPort('omega_L', 'ωL', 'output', 0, 'right', 'continuous'),
+                                                                                  createPort('omega_R', 'ωR', 'output', 0, 'right', 'continuous'),
+                                                                                  createPort('battery', 'Bat', 'output', 100, 'right', 'continuous'),
+                                                                                  createPort('x_odom', 'Xod', 'output', 0, 'right', 'continuous'),
+                                                                                  createPort('y_odom', 'Yod', 'output', 0, 'right', 'continuous'),
+                                                                                  createPort('theta_odom', 'θod', 'output', 0, 'right', 'continuous'),
+                                                                                  createPort('v_ref', 'Vref', 'output', 0, 'right', 'continuous'),
+                                                                                  createPort('w_ref', 'wref', 'output', 0, 'right', 'continuous'),
+                                                                                  createPort('nav_state', 'State', 'output', 1, 'right', 'continuous'),
                                                                                   createPort('comm_stats', 'Comm Stats', 'output', [50.0, 0, 0], 'right', 'vector')
                                                                                 ],
                                                                                 state: {
@@ -6430,8 +7296,14 @@ return block;
                                                                                 icon: 'graduation-cap',
                                                                                 description: 'Simulates CAN/UART message passing with protocol latency and random packet drop rate.',
                                                                                 execute: (ins: any[], p: any, state: any, time: number) => {
+      state = cloneState(state); // execute never mutates the committed state
+
                                                                                   const latency_ms = Number(p.latency_ms ?? 50.0);
                                                                                   const packet_loss_rate = Number(p.packet_loss_rate ?? 0.05);
+  if (!(Number.isFinite(latency_ms) && latency_ms >= 0) || !(packet_loss_rate >= 0 && packet_loss_rate <= 1) || !xbIsSeed(Number(p.seed))) {
+    return xbParamError([...(Array.isArray(state?.last_data) && state.last_data.length >= 11 ? state.last_data.slice(0, 11) : [0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 1]), [Number.isFinite(latency_ms) ? latency_ms : 0, 0, 0]], 'Communication link: latency_ms must be >= 0, packet_loss_rate in [0, 1] and seed a finite number.');
+  }
+  const draw = xbNoiseAt(Number(p.seed), time);
 
                                                                                   const current_data = ins.slice(0, 11);
 
@@ -6449,7 +7321,7 @@ return block;
                                                                                   while (state.history.length > 0 && state.history[0].time < target_time) {
                                                                                     const item = state.history.shift();
                                                                                     state.total_packets++;
-                                                                                    if (Math.random() < packet_loss_rate) {
+                                                                                    if (draw() < packet_loss_rate) {
                                                                                       state.packets_dropped++;
                                                                                     } else {
                                                                                       selected_data = item.data;
@@ -6478,20 +7350,20 @@ return block;
                                                                               }),
 
                                                                                 'ROBOT_VACUUM_BOUSTROPHEDON_SWEEP': (id: string, params: any) => ({
-                                                                                  id, type: 'ROBOT_VACUUM_BOUSTROPHEDON_SWEEP',
+                                                                                  id, type: 'ROBOT_VACUUM_BOUSTROPHEDON_SWEEP', directFeedthrough: true,
                                                                                   params: {
-                                                                                    spacing: params.spacing || 0.54
+                                                                                    spacing: params.spacing ?? 0.54
                                                                                   },
                                                                                   isStateful: true,
                                                                                   inputs: [
-                                                                                    createPort('room_id', 'Room ID', 'input', 0, 'left', 'control'),
+                                                                                    createPort('room_id', 'Room ID', 'input', 0, 'left', 'continuous'),
                                                                                     createPort('grid', 'Grid Mask', 'input', Array.from({ length: 30 }, () => Array(30).fill(0)), 'left', 'matrix'),
                                                                                     createPort('pose', 'Robot Pose', 'input', [0, 0, 0], 'left', 'vector')
                                                                                   ],
                                                                                   outputs: [
                                                                                     createPort('waypoints', 'Waypoints', 'output', [], 'right', 'matrix'),
                                                                                     createPort('current_waypoint', 'Active WP', 'output', [0, 0], 'right', 'vector'),
-                                                                                    createPort('done', 'Done', 'output', 0, 'right', 'control')
+                                                                                    createPort('done', 'Done', 'output', 0, 'right', 'continuous')
                                                                                   ],
                                                                                   state: {
                                                                                     sweepWaypoints: [] as [number, number][],
@@ -6502,11 +7374,13 @@ return block;
                                                                                   icon: 'navigation',
                                                                                   description: 'Generates boustrophedon sweep waypoints inside the selected room zone and tracks execution.',
                                                                                   execute: (ins: any[], p: any, state: any, time: number) => {
+      state = cloneState(state); // execute never mutates the committed state
+
                                                                                     const room_id = Number(ins[0] ?? 0);
                                                                                     const pose = ins[2] as number[] || [0, 0, 0];
                                                                                     const rx = pose[0] ?? 0;
                                                                                     const ry = pose[1] ?? 0;
-                                                                                    const spacing = Number(p.spacing || 0.54);
+                                                                                    const spacing = Number(p.spacing ?? 0.54);
 
                                                                                     if (state.currentRoom !== room_id || state.sweepWaypoints.length === 0) {
                                                                                       state.currentRoom = room_id;
@@ -6566,7 +7440,7 @@ return block;
                                                                                   'ROBOT_VACUUM_ERODE_MASK': (id: string, params: any) => ({
                                                                                     id, type: 'ROBOT_VACUUM_ERODE_MASK',
                                                                                     params: {
-                                                                                      radius: params.radius || 0.3
+                                                                                      radius: params.radius ?? 0.3
                                                                                     },
                                                                                     isStateful: true,
                                                                                     inputs: [
@@ -6581,8 +7455,11 @@ return block;
                                                                                     icon: 'crop',
                                                                                     description: 'Erodes the room free space boundary mask using the robot physical radius to prevent wall collisions.',
                                                                                     execute: (ins: any[], p: any, state: any, time: number) => {
-                                                                                      const grid = ins[0] as number[][];
-                                                                                      const radius = Number(p.radius || 0.3);
+                                                                                      const grid = xbGrid30(ins[0]);
+                                                                                      const radius = Number(p.radius ?? 0.3);
+                                                                                      const zeros = Array.from({ length: 30 }, () => Array(30).fill(0));
+                                                                                      if (grid === null) return xbParamError([zeros], 'Room mask erosion: the Room Mask input must be a 30 x 30 numeric grid.');
+                                                                                      if (!(Number.isFinite(radius) && radius >= 0)) return xbParamError([zeros], 'Room mask erosion: radius must be a finite number >= 0.');
                                                                                       const cell_size = 12.0 / 30.0;
                                                                                       const k_cells = Math.max(1, Math.round(radius / cell_size));
 
@@ -6611,10 +7488,9 @@ return block;
                                                                                         }
                                                                                       }
 
-                                                                                      state.erodedGrid = eroded;
                                                                                       return {
                                                                                         outputs: [eroded],
-                                                                                        nextState: state
+                                                                                        nextState: { ...(state ?? {}), erodedGrid: eroded }
                                                                                       };
                                                                                     }
                                                                                   }),
@@ -6639,6 +7515,8 @@ return block;
                                                                                       icon: 'log-in',
                                                                                       description: 'Tracks which door/exit the robot used to enter the current room for return path planning.',
                                                                                       execute: (ins: any[], p: any, state: any, time: number) => {
+      state = cloneState(state); // execute never mutates the committed state
+
                                                                                         const pose = ins[0] as number[] || [0, 0, 0];
                                                                                         const rx = pose[0] ?? 0;
                                                                                         const ry = pose[1] ?? 0;
@@ -6674,10 +7552,10 @@ return block;
                                                                                         inputs: [
                                                                                           createPort('pose', 'Robot Pose', 'input', [0, 0, 0], 'left', 'vector'),
                                                                                           createPort('door_pos', 'Door Pos', 'input', [0, 0], 'left', 'vector'),
-                                                                                          createPort('target_room', 'Target Room', 'input', 0, 'bottom', 'control')
+                                                                                          createPort('target_room', 'Target Room', 'input', 0, 'bottom', 'continuous')
                                                                                         ],
                                                                                         outputs: [
-                                                                                          createPort('crossed', 'Crossed', 'output', 0, 'right', 'control')
+                                                                                          createPort('crossed', 'Crossed', 'output', 0, 'right', 'continuous')
                                                                                         ],
                                                                                         icon: 'check-square',
                                                                                         description: 'Completes door traversal and returns true when the robot centroid has physically passed into the target room cells.',
@@ -6703,61 +7581,71 @@ return block;
                                                                                         'ROBOT_VACUUM_CONTINUOUS_ENERGY': (id: string, params: any) => ({
                                                                                           id, type: 'ROBOT_VACUUM_CONTINUOUS_ENERGY',
                                                                                           params: {
-                                                                                            energy_per_meter: params.energy_per_meter || 0.005,
-                                                                                            safety_margin: params.safety_margin || 5.0
+                                                                                            energy_per_meter: params.energy_per_meter ?? 0.005,
+                                                                                            safety_margin: params.safety_margin ?? 5.0
                                                                                           },
                                                                                           isStateful: false,
                                                                                           inputs: [
-                                                                                            createPort('battery', 'Bat %', 'input', 100, 'left', 'control'),
+                                                                                            createPort('battery', 'Bat %', 'input', 100, 'left', 'continuous'),
                                                                                             createPort('pose', 'Robot Pose', 'input', [0, 0, 0], 'left', 'vector'),
                                                                                             createPort('dock_pos', 'Dock Pos', 'input', [-5.1, -5.1], 'left', 'vector'),
                                                                                             createPort('exits_sequence', 'Exits Seq', 'input', [], 'left', 'matrix')
                                                                                           ],
                                                                                           outputs: [
-                                                                                            createPort('e_required', 'E Req', 'output', 0, 'right', 'control'),
-                                                                                            createPort('return_trigger', 'Return Trig', 'output', 0, 'right', 'control')
+                                                                                            createPort('e_required', 'E Req', 'output', 0, 'right', 'continuous'),
+                                                                                            createPort('return_trigger', 'Return Trig', 'output', 0, 'right', 'continuous')
                                                                                           ],
                                                                                           icon: 'battery-charging',
                                                                                           description: 'Continuously monitors battery level against estimated energy requirements along the door-hopping path back to the dock.',
                                                                                           execute: (ins: any[], p: any, state: any, time: number) => {
-                                                                                            const battery = Number(ins[0] ?? 100);
-                                                                                            const pose = ins[1] as number[] || [0, 0, 0];
-                                                                                            const rx = pose[0] ?? 0;
-                                                                                            const ry = pose[1] ?? 0;
-                                                                                            const dock_pos = ins[2] as number[] || [-5.1, -5.1];
-                                                                                            const exits = ins[3] as [number, number][];
-
-                                                                                            const energy_per_meter = Number(p.energy_per_meter || 0.005);
-                                                                                            const safety_margin = Number(p.safety_margin || 5.0);
-
-                                                                                            let dist = 0;
-                                                                                            let cx = rx, cy = ry;
-                                                                                            if (exits && exits.length > 0) {
-                                                                                              for (const e of exits) {
-                                                                                                dist += Math.sqrt(Math.pow(e[0] - cx, 2) + Math.pow(e[1] - cy, 2));
-                                                                                                cx = e[0];
-                                                                                                cy = e[1];
-                                                                                              }
+                                                                                          const battery = ins[0] === undefined || ins[0] === null ? 100 : Number(ins[0]);
+                                                                                          const pose = ins[1] === undefined || ins[1] === null ? [0, 0, 0] : ins[1];
+                                                                                          const dock_pos = ins[2] === undefined || ins[2] === null ? [-5.1, -5.1] : ins[2];
+                                                                                          const exitsIn = ins[3] === undefined || ins[3] === null ? [] : ins[3];
+                                                                                          const energy_per_meter = Number(p.energy_per_meter ?? 0.005);
+                                                                                          const safety_margin = Number(p.safety_margin ?? 5.0);
+                                                                                          const poseP = xbPoint(pose);
+                                                                                          const dockP = xbPoint(dock_pos);
+                                                                                          const exits: [number, number][] = [];
+                                                                                          let exitsOk = Array.isArray(exitsIn);
+                                                                                          if (exitsOk) {
+                                                                                            for (const e of exitsIn as unknown[]) {
+                                                                                              const ep = xbPoint(e);
+                                                                                              if (ep === null) { exitsOk = false; break; }
+                                                                                              exits.push(ep);
                                                                                             }
-                                                                                            dist += Math.sqrt(Math.pow(dock_pos[0] - cx, 2) + Math.pow(dock_pos[1] - cy, 2));
+                                                                                          }
+                                                                                          if (!Number.isFinite(battery) || poseP === null || dockP === null || !exitsOk
+                                                                                            || !Number.isFinite(energy_per_meter) || !Number.isFinite(safety_margin)) {
+                                                                                            return xbParamError([0, 0], 'Continuous energy monitor: battery must be a finite number, pose and dock position [x, y] vectors, exits a list of [x, y] points, and energy_per_meter / safety_margin finite.');
+                                                                                          }
 
-                                                                                            const e_required = dist * energy_per_meter * 100.0 * 1.25;
-                                                                                            const return_trigger = (battery <= e_required + safety_margin);
+                                                                                          let dist = 0;
+                                                                                          let cx = poseP[0], cy = poseP[1];
+                                                                                          for (const e of exits) {
+                                                                                            dist += Math.sqrt(Math.pow(e[0] - cx, 2) + Math.pow(e[1] - cy, 2));
+                                                                                            cx = e[0];
+                                                                                            cy = e[1];
+                                                                                          }
+                                                                                          dist += Math.sqrt(Math.pow(dockP[0] - cx, 2) + Math.pow(dockP[1] - cy, 2));
 
-                                                                                            return {
+                                                                                          const e_required = dist * energy_per_meter * 100.0 * 1.25;
+                                                                                          const return_trigger = (battery <= e_required + safety_margin);
+
+                                                                                          return {
                                                                                               outputs: [e_required, return_trigger ? 1 : 0]
                                                                                             };
                                                                                           }
                                                                                         }),
 
                                                                                           'ROBOT_VACUUM_TOPOLOGY_RETURN': (id: string, params: any) => ({
-                                                                                            id, type: 'ROBOT_VACUUM_TOPOLOGY_RETURN',
+                                                                                            id, type: 'ROBOT_VACUUM_TOPOLOGY_RETURN', directFeedthrough: true,
                                                                                             params: {},
                                                                                             isStateful: true,
                                                                                             inputs: [
                                                                                               createPort('topo_graph', 'Graph', 'input', [], 'left', 'matrix'),
-                                                                                              createPort('current_room', 'Room ID', 'input', 0, 'left', 'control'),
-                                                                                              createPort('dock_room', 'Dock Room', 'input', 0, 'left', 'control'),
+                                                                                              createPort('current_room', 'Room ID', 'input', 0, 'left', 'continuous'),
+                                                                                              createPort('dock_room', 'Dock Room', 'input', 0, 'left', 'continuous'),
                                                                                               createPort('exits', 'Detected Exits', 'input', [], 'left', 'matrix')
                                                                                             ],
                                                                                             outputs: [
@@ -6808,7 +7696,8 @@ return block;
                                                                                             'ROBOT_VACUUM_THETA_STAR': (id: string, params: any) => ({
                                                                                               id, type: 'ROBOT_VACUUM_THETA_STAR',
                                                                                               params: {
-                                                                                                inflation: params.inflation || 0.3
+                                                                                                inflation: params.inflation ?? 0.3,
+                                                                                              robot_radius: params.robot_radius ?? 0.15
                                                                                               },
                                                                                               isStateful: true,
                                                                                               inputs: [
@@ -6819,7 +7708,7 @@ return block;
                                                                                               outputs: [
                                                                                                 createPort('path', 'Path', 'output', [], 'right', 'matrix'),
                                                                                                 createPort('next_point', 'Next Pt', 'output', [0, 0], 'right', 'vector'),
-                                                                                                createPort('failed', 'Failed', 'output', 0, 'right', 'control')
+                                                                                                createPort('failed', 'Failed', 'output', 0, 'right', 'continuous')
                                                                                               ],
                                                                                               state: {
                                                                                                 lastStart: [0, 0],
@@ -6828,89 +7717,100 @@ return block;
                                                                                               },
                                                                                               icon: 'activity',
                                                                                               description: 'Calculates path to target using A* with line-of-sight shortcutting optimization (Theta*).',
-                                                                                              execute: (ins: any[], p: any, state: any, time: number) => {
-                                                                                                if (time === 0 || time === 0.0) {
-                                                                                                  g_isMatlabActive = false;
-                                                                                                }
-                                                                                                const grid = ins[0] as number[][];
-                                                                                                const start = ins[1] as number[] || [0, 0];
-                                                                                                const goal = ins[2] as number[] || [0, 0];
+                                                                                              execute: (ins: any[], p: any, committed: any, time: number) => {
+                                                                                            if (time === 0 || time === 0.0) {
+                                                                                              g_isMatlabActive = false;
+                                                                                            }
+                                                                                            const grid = xbGrid30(ins[0]);
+                                                                                            const s_wp = xbPoint(ins[1]);
+                                                                                            const g_wp = xbPoint(ins[2]);
+                                                                                            const inflation = Number(p.inflation ?? 0.3);
+                                                                                            const robotRadius = Number(p.robot_radius ?? 0.15);
+                                                                                            if (grid === null || s_wp === null || g_wp === null) {
+                                                                                              return xbParamError([[], [0, 0], 1], 'Theta* planner: grid must be a 30 x 30 numeric grid and start / goal [x, y] points.');
+                                                                                            }
+                                                                                            if (!(Number.isFinite(inflation) && inflation >= 0) || !(Number.isFinite(robotRadius) && robotRadius >= 0)) {
+                                                                                              return xbParamError([[], [0, 0], 1], 'Theta* planner: inflation and robot_radius must be finite numbers >= 0.');
+                                                                                            }
+                                                                                            const state = cloneState(committed ?? {}); // execute never mutates the committed state
+                                                                                            const lastStart: number[] = Array.isArray(state.lastStart) ? state.lastStart : [0, 0];
+                                                                                            const lastGoal: number[] = Array.isArray(state.lastGoal) ? state.lastGoal : [0, 0];
+                                                                                            if (!Array.isArray(state.path)) state.path = [];
 
-                                                                                                const s_wp = [start[0] ?? 0, start[1] ?? 0] as [number, number];
-                                                                                                const g_wp = [goal[0] ?? 0, goal[1] ?? 0] as [number, number];
+                                                                                            const dist_start = Math.sqrt(Math.pow(s_wp[0] - lastStart[0], 2) + Math.pow(s_wp[1] - lastStart[1], 2));
+                                                                                            const dist_goal = Math.sqrt(Math.pow(g_wp[0] - lastGoal[0], 2) + Math.pow(g_wp[1] - lastGoal[1], 2));
 
-                                                                                                const dist_start = Math.sqrt(Math.pow(s_wp[0] - state.lastStart[0], 2) + Math.pow(s_wp[1] - state.lastStart[1], 2));
-                                                                                                const dist_goal = Math.sqrt(Math.pow(g_wp[0] - state.lastGoal[0], 2) + Math.pow(g_wp[1] - state.lastGoal[1], 2));
+                                                                                            if (dist_start > 0.4 || dist_goal > 0.4 || state.path.length === 0) {
+                                                                                              state.lastStart = s_wp;
+                                                                                              state.lastGoal = g_wp;
+                                                                                              const activeMatlab = g_isMatlabActive || Math.abs(s_wp[0]) > 3.05 || Math.abs(s_wp[1]) > 3.05 || Math.abs(g_wp[0]) > 3.05 || Math.abs(g_wp[1]) > 3.05;
+                                                                                              // A* keeps cell centres `inflation` from occupied cell centres; every leg keeps the robot radius from occupied cells and walls.
+                                                                                              const astarPath = astar_planner(s_wp, g_wp, grid, inflation, 1.0, activeMatlab, robotRadius);
 
-                                                                                                if (dist_start > 0.4 || dist_goal > 0.4 || state.path.length === 0) {
-                                                                                                  state.lastStart = s_wp;
-                                                                                                  state.lastGoal = g_wp;
-                                                                                                  const activeMatlab = g_isMatlabActive || Math.abs(s_wp[0]) > 3.05 || Math.abs(s_wp[1]) > 3.05 || Math.abs(g_wp[0]) > 3.05 || Math.abs(g_wp[1]) > 3.05;
-                                                                                                  const astarPath = astar_planner(s_wp, g_wp, grid, 0.28, 1.0, activeMatlab);
-
-                                                                                                  if (astarPath.length > 2) {
-                                                                                                    const optPath: [number, number][] = [astarPath[0]];
-                                                                                                    let currentIdx = 0;
-                                                                                                    while (currentIdx < astarPath.length - 1) {
-                                                                                                      let furthestLosIdx = currentIdx + 1;
-                                                                                                      for (let j = currentIdx + 2; j < astarPath.length; j++) {
-                                                                                                        if (lineOfSightClear(astarPath[currentIdx], astarPath[j], grid, 0.15, activeMatlab)) {
-                                                                                                          furthestLosIdx = j;
-                                                                                                        }
-                                                                                                      }
-                                                                                                      optPath.push(astarPath[furthestLosIdx]);
-                                                                                                      currentIdx = furthestLosIdx;
+                                                                                              if (astarPath.length > 2) {
+                                                                                                const optPath: [number, number][] = [astarPath[0]];
+                                                                                                let currentIdx = 0;
+                                                                                                while (currentIdx < astarPath.length - 1) {
+                                                                                                  let furthestLosIdx = currentIdx + 1;
+                                                                                                  for (let j = currentIdx + 2; j < astarPath.length; j++) {
+                                                                                                    if (xbLegClearOfGrid(astarPath[currentIdx], astarPath[j], grid, robotRadius, activeMatlab)) {
+                                                                                                      furthestLosIdx = j;
                                                                                                     }
-                                                                                                    state.path = optPath;
-                                                                                                  } else {
-                                                                                                    state.path = astarPath;
                                                                                                   }
+                                                                                                  optPath.push(astarPath[furthestLosIdx]);
+                                                                                                  currentIdx = furthestLosIdx;
                                                                                                 }
-
-                                                                                                const nextPt = state.path[0] || g_wp;
-                                                                                                const failed = (state.path.length === 0);
-
-                                                                                                return {
-                                                                                                  outputs: [state.path, nextPt, failed ? 1 : 0],
-                                                                                                  nextState: state
-                                                                                                };
+                                                                                                state.path = optPath;
+                                                                                              } else {
+                                                                                                state.path = astarPath;
                                                                                               }
+                                                                                            }
+
+                                                                                            const nextPt = state.path[0] || g_wp;
+                                                                                            const failed = (state.path.length === 0);
+
+                                                                                            return {
+                                                                                              outputs: [state.path, nextPt, failed ? 1 : 0],
+                                                                                              nextState: state
+                                                                                            };
+                                                                                          }
                                                                                             }),
 
                                                                                               'ROBOT_VACUUM_DIGITAL_TWIN': (id: string, params: any) => ({
-                                                                                                id, type: 'ROBOT_VACUUM_DIGITAL_TWIN',
+                                                                                                id, type: 'ROBOT_VACUUM_DIGITAL_TWIN', 
                                                                                                 params: {
-                                                                                                  wheel_radius: params.wheel_radius || 0.033,
-                                                                                                  wheel_separation: params.wheel_separation || 0.16,
-                                                                                                  encoder_cpr: params.encoder_cpr || 360,
-                                                                                                  motor_R: params.motor_R || 2.5,
-                                                                                                  motor_L: params.motor_L || 0.005,
-                                                                                                  motor_K: params.motor_K || 0.04,
-                                                                                                  robot_mass: params.robot_mass || 2.5,
-                                                                                                  robot_inertia: params.robot_inertia || 0.015,
-                                                                                                  Kp_wheel: params.Kp_wheel || 12.0,
-                                                                                                  Ki_wheel: params.Ki_wheel || 45.0,
-                                                                                                  lidar_noise_std: params.lidar_noise_std || 0.015,
-                                                                                                  lidar_max_range: params.lidar_max_range || 5.5
+                                                                                                  wheel_radius: params.wheel_radius ?? 0.033,
+                                                                                                  wheel_separation: params.wheel_separation ?? 0.16,
+                                                                                                  encoder_cpr: params.encoder_cpr ?? 360,
+                                                                                                  motor_R: params.motor_R ?? 2.5,
+                                                                                                  motor_L: params.motor_L ?? 0.005,
+                                                                                                  motor_K: params.motor_K ?? 0.04,
+                                                                                                  robot_mass: params.robot_mass ?? 2.5,
+                                                                                                  robot_inertia: params.robot_inertia ?? 0.015,
+                                                                                                  Kp_wheel: params.Kp_wheel ?? 12.0,
+                                                                                                  Ki_wheel: params.Ki_wheel ?? 45.0,
+                                                                                                  lidar_noise_std: params.lidar_noise_std ?? 0.015,
+                                                                                                  lidar_max_range: params.lidar_max_range ?? 5.5,
+                                                                                                  seed: xbSeedParam(id, params)
                                                                                                 },
                                                                                                 isStateful: true,
                                                                                                 inputs: [
-                                                                                                  createPort('target_x', 'Target X', 'input', 0, 'left', 'control'),
-                                                                                                  createPort('target_y', 'Target Y', 'input', 0, 'left', 'control'),
-                                                                                                  createPort('mode_select', 'Mode', 'input', 4, 'bottom', 'control'),
+                                                                                                  createPort('target_x', 'Target X', 'input', 0, 'left', 'continuous'),
+                                                                                                  createPort('target_y', 'Target Y', 'input', 0, 'left', 'continuous'),
+                                                                                                  createPort('mode_select', 'Mode', 'input', 4, 'bottom', 'continuous'),
                                                                                                   createPort('vel_cmd', 'Vel CMD', 'input', [0, 0], 'left', 'vector')
                                                                                                 ],
                                                                                                 outputs: [
-                                                                                                  createPort('x_pos', 'X', 'output', 0, 'right', 'control'),
-                                                                                                  createPort('y_pos', 'Y', 'output', 0, 'right', 'control'),
-                                                                                                  createPort('theta', 'θ', 'output', 0, 'right', 'control'),
-                                                                                                  createPort('x_est', 'X_est', 'output', 0, 'right', 'control'),
-                                                                                                  createPort('y_est', 'Y_est', 'output', 0, 'right', 'control'),
-                                                                                                  createPort('theta_est', 'θ_est', 'output', 0, 'right', 'control'),
+                                                                                                  createPort('x_pos', 'X', 'output', 0, 'right', 'continuous'),
+                                                                                                  createPort('y_pos', 'Y', 'output', 0, 'right', 'continuous'),
+                                                                                                  createPort('theta', 'θ', 'output', 0, 'right', 'continuous'),
+                                                                                                  createPort('x_est', 'X_est', 'output', 0, 'right', 'continuous'),
+                                                                                                  createPort('y_est', 'Y_est', 'output', 0, 'right', 'continuous'),
+                                                                                                  createPort('theta_est', 'θ_est', 'output', 0, 'right', 'continuous'),
                                                                                                   createPort('lidar_ranges', 'LiDAR', 'output', Array(45).fill(0), 'right', 'vector'),
                                                                                                   createPort('wheel_vels', 'V_wheels', 'output', [0, 0], 'right', 'vector'),
                                                                                                   createPort('control_signals', 'PWM', 'output', [0, 0], 'right', 'vector'),
-                                                                                                  createPort('nav_state', 'Mode_out', 'output', 0, 'right', 'control'),
+                                                                                                  createPort('nav_state', 'Mode_out', 'output', 0, 'right', 'continuous'),
                                                                                                   createPort('grid', 'Grid', 'output', Array.from({ length: 30 }, () => Array(30).fill(0)), 'right', 'matrix'),
                                                                                                   createPort('astar_path', 'A* Path', 'output', [], 'right', 'vector')
                                                                                                 ],
@@ -6983,14 +7883,20 @@ return block;
                                                                                                 icon: 'graduation-cap',
                                                                                                 description: 'MATLAB Autonomous Vacuum cleaner Plant/Control/Perception/Planning Closed Loop Co-simulation Block.',
                                                                                                 execute: (ins: any[], p: any, state: any, time: number) => {
+      state = cloneState(state); // execute never mutates the committed state
+
                                                                                                   if (time === 0 || time === 0.0) {
                                                                                                     g_isMatlabActive = false;
                                                                                                   }
                                                                                                   const mode_select = Number(ins[2] ?? 4);
                                                                                                   const vel_cmd_in = ins[3] as number[];
 
-                                                                                                  const lidar_noise_std = Number(p.lidar_noise_std || 0.015);
-                                                                                                  const lidar_max_range = Number(p.lidar_max_range || 5.5);
+                                                                                                  const lidar_noise_std = Number(p.lidar_noise_std ?? 0.015);
+                                                                                                  const lidar_max_range = Number(p.lidar_max_range ?? 5.5);
+  if (!(Number.isFinite(lidar_max_range) && lidar_max_range > 0) || !(Number.isFinite(lidar_noise_std) && lidar_noise_std >= 0) || !xbIsSeed(Number(p.seed))) {
+    return xbParamError([state.x, state.y, state.theta, state.x_est, state.y_est, state.theta_est, state.lidarRanges, [state.omegaL, state.omegaR], [state.currentL, state.currentR], 0, state.grid, state.astar_path ?? []], 'Digital twin: lidar_max_range must be > 0, lidar_noise_std >= 0 and seed a finite number.');
+  }
+  const draw = xbNoiseAt(Number(p.seed), time);
 
                                                                                                   const dt = 0.08; // Fixed step in MATLAB
                                                                                                   state.lastTime = time;
@@ -7014,7 +7920,7 @@ return block;
                                                                                                   for (let i = 0; i < numBeams; i++) {
                                                                                                     const absAngle = state.theta + beamAngles[i];
                                                                                                     // Raycast against walls & obstacles (isMatlab = true)
-                                                                                                    let r = raycastTwin(state.x, state.y, absAngle, lidar_max_range, lidar_noise_std, true);
+                                                                                                    let r = raycastTwin(state.x, state.y, absAngle, lidar_max_range, lidar_noise_std, true, 2 * draw() - 1);
 
                                                                                                     // Raycast against dynamic obstacle
                                                                                                     const dx_dyn = state.dyn_x - state.x;
@@ -7040,8 +7946,8 @@ return block;
                                                                                                     }
 
                                                                                                     // Noise injection (TC-03): 15% random range noise
-                                                                                                    if (Math.random() < 0.15) {
-                                                                                                      r = 0.1 + Math.random() * (lidar_max_range - 0.2);
+                                                                                                    if (draw() < 0.15) {
+                                                                                                      r = 0.1 + draw() * (lidar_max_range - 0.2);
                                                                                                     }
 
                                                                                                     currentRanges.push(r);
@@ -7059,8 +7965,8 @@ return block;
                                                                                                   state.escape_dir = Math.sign(min_angle + 1e-6);
 
                                                                                                   // 3. Odometry updates with noise
-                                                                                                  const slipL = 1.0 + (Math.random() - 0.5) * 0.05;
-                                                                                                  const slipR = 1.0 + (Math.random() - 0.5) * 0.05;
+                                                                                                  const slipL = 1.0 + (draw() - 0.5) * 0.05;
+                                                                                                  const slipR = 1.0 + (draw() - 0.5) * 0.05;
                                                                                                   const dS_L = state.omegaL * dt * p.wheel_radius * slipL;
                                                                                                   const dS_R = state.omegaR * dt * p.wheel_radius * slipR;
                                                                                                   const dS_drift = (dS_R + dS_L) / 2;
@@ -7097,9 +8003,9 @@ return block;
                                                                                                   ];
 
                                                                                                   // Measured pose from EKF sensor (adds noise)
-                                                                                                  const meas_x = state.x + (Math.random() - 0.5) * 2 * 0.04;
-                                                                                                  const meas_y = state.y + (Math.random() - 0.5) * 2 * 0.04;
-                                                                                                  const meas_theta = angdiff(state.theta + (Math.random() - 0.5) * 2 * 0.008);
+                                                                                                  const meas_x = state.x + (draw() - 0.5) * 2 * 0.04;
+                                                                                                  const meas_y = state.y + (draw() - 0.5) * 2 * 0.04;
+                                                                                                  const meas_theta = angdiff(state.theta + (draw() - 0.5) * 2 * 0.008);
 
                                                                                                   // K = P_pred * (P_pred + R)^-1
                                                                                                   const S = [
@@ -7690,8 +8596,8 @@ return block;
                                                                                                   }
 
                                                                                                   // Convert v, w reference to motor wheel velocity commands
-                                                                                                  const wheel_radius = Number(p.wheel_radius || 0.033);
-                                                                                                  const wheel_separation = Number(p.wheel_separation || 0.16);
+                                                                                                  const wheel_radius = Number(p.wheel_radius ?? 0.033);
+                                                                                                  const wheel_separation = Number(p.wheel_separation ?? 0.16);
                                                                                                   state.omegaL = (v - w * wheel_separation / 2) / wheel_radius;
                                                                                                   state.omegaR = (v + w * wheel_separation / 2) / wheel_radius;
 
@@ -7762,15 +8668,15 @@ return block;
                                                                                                   };
                                                                                                 },
                                                                                                 evaluateDerivatives: (ins: any[], p: any, state: any, time: number) => {
-                                                                                                  const wheel_radius = Number(p.wheel_radius || 0.033);
-                                                                                                  const wheel_separation = Number(p.wheel_separation || 0.16);
+                                                                                                  const wheel_radius = Number(p.wheel_radius ?? 0.033);
+                                                                                                  const wheel_separation = Number(p.wheel_separation ?? 0.16);
                                                                                                   const V_bat = 12.0;
-                                                                                                  const motor_R = Number(p.motor_R || 2.5);
-                                                                                                  const motor_L = Number(p.motor_L || 0.005);
-                                                                                                  const motor_K = Number(p.motor_K || 0.04);
-                                                                                                  const robot_inertia = Number(p.robot_inertia || 0.015);
-                                                                                                  const Kp_wheel = Number(p.Kp_wheel || 12.0);
-                                                                                                  const Ki_wheel = Number(p.Ki_wheel || 45.0);
+                                                                                                  const motor_R = Number(p.motor_R ?? 2.5);
+                                                                                                  const motor_L = Number(p.motor_L ?? 0.005);
+                                                                                                  const motor_K = Number(p.motor_K ?? 0.04);
+                                                                                                  const robot_inertia = Number(p.robot_inertia ?? 0.015);
+                                                                                                  const Kp_wheel = Number(p.Kp_wheel ?? 12.0);
+                                                                                                  const Ki_wheel = Number(p.Ki_wheel ?? 45.0);
 
                                                                                                   // Get target velocities v, w
                                                                                                   const vel_cmd_in = ins[3] as number[];
@@ -7892,25 +8798,26 @@ return block;
                                                                                               }),
 
                                                                                                 'ROBOT_VACUUM_MOTOR': (id: string, params: any) => ({
-                                                                                                  id, type: 'ROBOT_VACUUM_MOTOR',
+                                                                                                  id, type: 'ROBOT_VACUUM_MOTOR', 
                                                                                                   params: {
-                                                                                                    motor_R: params.motor_R || 2.5,
-                                                                                                    motor_L: params.motor_L || 0.005,
-                                                                                                    motor_K: params.motor_K || 0.04,
-                                                                                                    inertia: params.inertia || 0.0075,
-                                                                                                    encoder_cpr: params.encoder_cpr || 360,
-                                                                                                    encoder_noise_std: params.encoder_noise_std ?? 0.1
+                                                                                                    motor_R: params.motor_R ?? 2.5,
+                                                                                                    motor_L: params.motor_L ?? 0.005,
+                                                                                                    motor_K: params.motor_K ?? 0.04,
+                                                                                                    inertia: params.inertia ?? 0.0075,
+                                                                                                    encoder_cpr: params.encoder_cpr ?? 360,
+                                                                                                    encoder_noise_std: params.encoder_noise_std ?? 0.1,
+                                                                                                  seed: xbSeedParam(id, params)
                                                                                                   },
                                                                                                   isStateful: true,
                                                                                                   inputs: [
-                                                                                                    createPort('pwm_duty', 'PWM', 'input', 0, 'left', 'control'),
-                                                                                                    createPort('v_bat', 'V_bat', 'input', 12.0, 'left', 'control')
+                                                                                                    createPort('pwm_duty', 'V_cmd', 'input', 0, 'left', 'continuous'),
+                                                                                                    createPort('v_bat', 'V_bat', 'input', 12.0, 'left', 'continuous')
                                                                                                   ],
                                                                                                   outputs: [
-                                                                                                    createPort('omega', 'ω', 'output', 0, 'right', 'control'),
-                                                                                                    createPort('current', 'I', 'output', 0, 'right', 'control'),
-                                                                                                    createPort('encoder', 'Enc', 'output', 0, 'right', 'control'),
-                                                                                                    createPort('omega_est', 'ω_est', 'output', 0, 'right', 'control')
+                                                                                                    createPort('omega', 'ω', 'output', 0, 'right', 'continuous'),
+                                                                                                    createPort('current', 'I', 'output', 0, 'right', 'continuous'),
+                                                                                                    createPort('encoder', 'Enc', 'output', 0, 'right', 'continuous'),
+                                                                                                    createPort('omega_est', 'ω_est', 'output', 0, 'right', 'continuous')
                                                                                                   ],
                                                                                                   state: {
                                                                                                     theta_wheel: 0,
@@ -7918,16 +8825,20 @@ return block;
                                                                                                     current: 0
                                                                                                   },
                                                                                                   icon: 'graduation-cap',
-                                                                                                  description: 'Simulates single-wheel DC motor H-Bridge terminal voltage scaling, mechanical dynamics, and noisy quantized incremental encoder counts.',
+                                                                                                  description: 'Simulates a single-wheel DC motor driven by a voltage command (saturated at +-V_bat by the H-bridge), mechanical dynamics, and noisy quantized incremental encoder counts.',
                                                                                                   execute: (ins: any[], p: any, state: any, time: number) => {
-                                                                                                    const encoder_cpr = Number(p.encoder_cpr || 360);
+                                                                                                    const encoder_cpr = Number(p.encoder_cpr ?? 360);
                                                                                                     const noise_std = Number(p.encoder_noise_std ?? 0.1);
+  if (!(Number.isFinite(encoder_cpr) && encoder_cpr > 0) || !(Number.isFinite(noise_std) && noise_std >= 0) || !xbIsSeed(Number(p.seed))) {
+    return xbParamError([state.omega, state.current, 0, state.omega], 'Motor: encoder_cpr must be > 0, encoder_noise_std >= 0 and seed a finite number.');
+  }
+  const draw = xbNoiseAt(Number(p.seed), time);
 
                                                                                                     const raw_ticks = state.theta_wheel * (encoder_cpr / (2 * Math.PI));
                                                                                                     const ticks_quantized = Math.floor(raw_ticks);
-                                                                                                    const ticks_noisy = ticks_quantized + (noise_std > 0 ? (Math.random() - 0.5) * 2 * noise_std : 0);
+                                                                                                    const ticks_noisy = ticks_quantized + (noise_std > 0 ? (draw() - 0.5) * 2 * noise_std : 0);
 
-                                                                                                    const omega_est = state.omega + (noise_std > 0 ? (Math.random() - 0.5) * 0.15 : 0);
+                                                                                                    const omega_est = state.omega + (noise_std > 0 ? (draw() - 0.5) * 0.15 : 0);
 
                                                                                                     return {
                                                                                                       outputs: [state.omega, state.current, ticks_noisy, omega_est],
@@ -7936,14 +8847,15 @@ return block;
                                                                                                   },
                                                                                                   evaluateDerivatives: (ins: any[], p: any, state: any, time: number) => {
                                                                                                     const pwm_duty_raw = Number(ins[0] ?? 0);
-                                                                                                    const v_bat = Math.max(0.1, Number(ins[1] ?? 12.0));
-                                                                                                    const pwm_duty = Math.max(-1.0, Math.min(1.0, Math.abs(pwm_duty_raw) > 1.0001 ? pwm_duty_raw / v_bat : pwm_duty_raw));
-                                                                                                    const V_in = pwm_duty * v_bat;
+                                                                                                    // The 'pwm_duty' port is the motor voltage command in V; the H-bridge saturates it at +-V_bat (V_bat <= 0 gives 0 V).
+                                                                                                    const v_bat = Number(ins[1] ?? 12.0);
+                                                                                                    const v_max = Math.max(v_bat, 0);
+                                                                                                    const V_in = Math.max(-v_max, Math.min(v_max, pwm_duty_raw));
 
-                                                                                                    const motor_R = Number(p.motor_R || 2.5);
-                                                                                                    const motor_L = Number(p.motor_L || 0.005);
-                                                                                                    const motor_K = Number(p.motor_K || 0.04);
-                                                                                                    const inertia = Number(p.inertia || 0.0075);
+                                                                                                    const motor_R = Number(p.motor_R ?? 2.5);
+                                                                                                    const motor_L = Number(p.motor_L ?? 0.005);
+                                                                                                    const motor_K = Number(p.motor_K ?? 0.04);
+                                                                                                    const inertia = Number(p.inertia ?? 0.0075);
 
                                                                                                     const dcurrent = (V_in - motor_R * state.current - motor_K * state.omega) / motor_L;
                                                                                                     const domega = (motor_K * state.current - 0.02 * state.omega) / inertia;
@@ -7954,30 +8866,30 @@ return block;
                                                                                                 }),
 
                                                                                                   'ROBOT_VACUUM_DYNAMICS': (id: string, params: any) => ({
-                                                                                                    id, type: 'ROBOT_VACUUM_DYNAMICS',
+                                                                                                    id, type: 'ROBOT_VACUUM_DYNAMICS', directFeedthrough: true,
                                                                                                     params: {
-                                                                                                      wheel_radius: params.wheel_radius || 0.033,
-                                                                                                      wheel_separation: params.wheel_separation || 0.16,
-                                                                                                      robot_mass: params.robot_mass || 2.5,
-                                                                                                      robot_inertia: params.robot_inertia || 0.015,
-                                                                                                      wheel_friction: params.wheel_friction || 0.02,
-                                                                                                      cg_offset: params.cg_offset || 0.0
+                                                                                                      wheel_radius: params.wheel_radius ?? 0.033,
+                                                                                                      wheel_separation: params.wheel_separation ?? 0.16,
+                                                                                                      robot_mass: params.robot_mass ?? 2.5,
+                                                                                                      robot_inertia: params.robot_inertia ?? 0.015,
+                                                                                                      wheel_friction: params.wheel_friction ?? 0.02,
+                                                                                                      cg_offset: params.cg_offset ?? 0.0
                                                                                                     },
                                                                                                     isStateful: true,
                                                                                                     inputs: [
-                                                                                                      createPort('omega_L', 'ω_L', 'input', 0, 'left', 'control'),
-                                                                                                      createPort('omega_R', 'ω_R', 'input', 0, 'left', 'control')
+                                                                                                      createPort('omega_L', 'ω_L', 'input', 0, 'left', 'continuous'),
+                                                                                                      createPort('omega_R', 'ω_R', 'input', 0, 'left', 'continuous')
                                                                                                     ],
                                                                                                     outputs: [
-                                                                                                      createPort('x', 'X', 'output', 0, 'right', 'control'),
-                                                                                                      createPort('y', 'Y', 'output', 0, 'right', 'control'),
-                                                                                                      createPort('theta', 'θ', 'output', 0, 'right', 'control'),
-                                                                                                      createPort('v_chassis', 'V', 'output', 0, 'right', 'control'),
-                                                                                                      createPort('w_chassis', 'ω', 'output', 0, 'right', 'control')
+                                                                                                      createPort('x', 'X', 'output', 0, 'right', 'continuous'),
+                                                                                                      createPort('y', 'Y', 'output', 0, 'right', 'continuous'),
+                                                                                                      createPort('theta', 'θ', 'output', 0, 'right', 'continuous'),
+                                                                                                      createPort('v_chassis', 'V', 'output', 0, 'right', 'continuous'),
+                                                                                                      createPort('w_chassis', 'ω', 'output', 0, 'right', 'continuous')
                                                                                                     ],
                                                                                                     state: {
                                                                                                       x: 0,
-                                                                                                      y: 0,
+                                                                                                      y: 1.05, // default pose (0, 1.05): free floor of the 12 x 12 m twin map (the origin holds an obstacle), outside every wall zone,
                                                                                                       theta: 0
                                                                                                     },
                                                                                                     icon: 'graduation-cap',
@@ -7985,8 +8897,8 @@ return block;
                                                                                                     execute: (ins: any[], p: any, state: any, time: number) => {
                                                                                                       const omega_L = Number(ins[0] ?? 0);
                                                                                                       const omega_R = Number(ins[1] ?? 0);
-                                                                                                      const wheel_radius = Number(p.wheel_radius || 0.033);
-                                                                                                      const wheel_separation = Number(p.wheel_separation || 0.16);
+                                                                                                      const wheel_radius = Number(p.wheel_radius ?? 0.033);
+                                                                                                      const wheel_separation = Number(p.wheel_separation ?? 0.16);
 
                                                                                                       const vL = omega_L * wheel_radius;
                                                                                                       const vR = omega_R * wheel_radius;
@@ -8001,16 +8913,13 @@ return block;
                                                                                                     evaluateDerivatives: (ins: any[], p: any, state: any, time: number) => {
                                                                                                       const omega_L = Number(ins[0] ?? 0);
                                                                                                       const omega_R = Number(ins[1] ?? 0);
-                                                                                                      const wheel_radius = Number(p.wheel_radius || 0.033);
-                                                                                                      const wheel_separation = Number(p.wheel_separation || 0.16);
-                                                                                                      const cg_offset = Number(p.cg_offset || 0.0);
-                                                                                                      const wheel_friction = Number(p.wheel_friction || 0.02);
-                                                                                                      const robot_mass = Number(p.robot_mass || 2.5);
-
-                                                                                                      // Calculate speeds with basic damping/friction effects
-                                                                                                      const slip_factor = Math.max(0.1, 1.0 - (wheel_friction / robot_mass));
-                                                                                                      const vL = omega_L * wheel_radius * slip_factor;
-                                                                                                      const vR = omega_R * wheel_radius * slip_factor;
+                                                                                                      const wheel_radius = Number(p.wheel_radius ?? 0.033);
+                                                                                                      const wheel_separation = Number(p.wheel_separation ?? 0.16);
+                                                                                                      const cg_offset = Number(p.cg_offset ?? 0.0);
+                                                                                                                                                                                                            
+                                                                                                      // Kinematic differential drive (v = r (wL + wR) / 2, w = r (wR - wL) / L): no hidden slip factor.
+                                                                                                                                                                                                            const vL = omega_L * wheel_radius;
+                                                                                                      const vR = omega_R * wheel_radius;
 
                                                                                                       const V = (vL + vR) / 2;
                                                                                                       const w = (vR - vL) / wheel_separation;
@@ -8022,39 +8931,40 @@ return block;
 
                                                                                                       const next_x = state.x + dx * 0.08;
                                                                                                       const next_y = state.y + dy * 0.08;
-                                                                                                      const collided = checkCollisionTwin(next_x, next_y, 0.15, false);
+                                                                                                      const collided = checkCollisionTwin(next_x, next_y, 0.15, true);
 
                                                                                                       return [collided ? 0 : dx, collided ? 0 : dy, dtheta];
                                                                                                     }
                                                                                                   }),
 
                                                                                                     'ROBOT_VACUUM_ENVIRONMENT': (id: string, params: any) => ({
-                                                                                                      id, type: 'ROBOT_VACUUM_ENVIRONMENT',
+                                                                                                      id, type: 'ROBOT_VACUUM_ENVIRONMENT', directFeedthrough: true, feedthroughInputs: ['x', 'y', 'theta'],
                                                                                                       params: {
-                                                                                                        lidar_max_range: params.lidar_max_range || 4.0,
-                                                                                                        lidar_noise_std: params.lidar_noise_std || 0.02
+                                                                                                        lidar_max_range: params.lidar_max_range ?? 4.0,
+                                                                                                        lidar_noise_std: params.lidar_noise_std ?? 0.02,
+                                                                                                      seed: xbSeedParam(id, params)
                                                                                                       },
                                                                                                       isStateful: true,
                                                                                                       inputs: [
-                                                                                                        createPort('x', 'X_true', 'input', 0, 'left', 'control'),
-                                                                                                        createPort('y', 'Y_true', 'input', 0, 'left', 'control'),
-                                                                                                        createPort('theta', 'θ_true', 'input', 0, 'left', 'control'),
-                                                                                                        createPort('x_est', 'X_est', 'input', 0, 'left', 'control'),
-                                                                                                        createPort('y_est', 'Y_est', 'input', 0, 'left', 'control'),
-                                                                                                        createPort('theta_est', 'θ_est', 'input', 0, 'left', 'control'),
-                                                                                                        createPort('target_x_in', 'Target X', 'input', 0, 'left', 'control'),
-                                                                                                        createPort('target_y_in', 'Target Y', 'input', 0, 'left', 'control'),
-                                                                                                        createPort('nav_state', 'Nav State', 'input', 5, 'bottom', 'control'),
+                                                                                                        createPort('x', 'X_true', 'input', 0, 'left', 'continuous'),
+                                                                                                        createPort('y', 'Y_true', 'input', 0, 'left', 'continuous'),
+                                                                                                        createPort('theta', 'θ_true', 'input', 0, 'left', 'continuous'),
+                                                                                                        createPort('x_est', 'X_est', 'input', 0, 'left', 'continuous'),
+                                                                                                        createPort('y_est', 'Y_est', 'input', 0, 'left', 'continuous'),
+                                                                                                        createPort('theta_est', 'θ_est', 'input', 0, 'left', 'continuous'),
+                                                                                                        createPort('target_x_in', 'Target X', 'input', 0, 'left', 'continuous'),
+                                                                                                        createPort('target_y_in', 'Target Y', 'input', 0, 'left', 'continuous'),
+                                                                                                        createPort('nav_state', 'Nav State', 'input', 5, 'bottom', 'continuous'),
                                                                                                         createPort('grid', 'SLAM Grid', 'input', Array.from({ length: 30 }, () => Array(30).fill(0)), 'bottom', 'matrix'),
-                                                                                                        createPort('battery_level', 'Bat', 'input', 100, 'bottom', 'control'),
+                                                                                                        createPort('battery_level', 'Bat', 'input', 100, 'bottom', 'continuous'),
                                                                                                         createPort('comm_stats', 'Comm Stats', 'input', [50.0, 0, 0], 'bottom', 'vector'),
                                                                                                         createPort('nav_stats', 'Nav Stats', 'input', [0, 100, 0, 100], 'bottom', 'vector'),
-                                                                                                        createPort('confidence', 'Conf', 'input', 100, 'bottom', 'control')
+                                                                                                        createPort('confidence', 'Conf', 'input', 100, 'bottom', 'continuous')
                                                                                                       ],
                                                                                                       outputs: [
                                                                                                         createPort('lidar_ranges', 'LiDAR', 'output', [0, 0, 0, 0, 0, 0, 0, 0], 'right', 'vector'),
-                                                                                                        createPort('collision', 'Crash', 'output', 0, 'right', 'control'),
-                                                                                                        createPort('is_docked', 'Docked', 'output', 0, 'right', 'control')
+                                                                                                        createPort('collision', 'Crash', 'output', 0, 'right', 'continuous'),
+                                                                                                        createPort('is_docked', 'Docked', 'output', 0, 'right', 'logical')
                                                                                                       ],
                                                                                                       state: {
                                                                                                         trail: [],
@@ -8080,6 +8990,8 @@ return block;
                                                                                                       icon: 'graduation-cap',
                                                                                                       description: 'Models the physical room map, obstacle collision physics (15cm clearance check), and raycasts LiDAR scan vectors. Displays the live 2D virtual twin.',
                                                                                                       execute: (ins: any[], p: any, state: any, time: number) => {
+      state = cloneState(state); // execute never mutates the committed state
+
                                                                                                         const rx = Number(ins[0] ?? 0);
                                                                                                         const ry = Number(ins[1] ?? 0);
                                                                                                         const rtheta = Number(ins[2] ?? 0);
@@ -8137,8 +9049,12 @@ return block;
                                                                                                           }
                                                                                                         }
 
-                                                                                                        const lidar_max_range = Number(p.lidar_max_range || 4.0);
-                                                                                                        const lidar_noise_std = Number(p.lidar_noise_std || 0.02);
+                                                                                                        const lidar_max_range = Number(p.lidar_max_range ?? 4.0);
+                                                                                                        const lidar_noise_std = Number(p.lidar_noise_std ?? 0.02);
+  if (!(Number.isFinite(lidar_max_range) && lidar_max_range > 0) || !(Number.isFinite(lidar_noise_std) && lidar_noise_std >= 0) || !xbIsSeed(Number(p.seed))) {
+    return xbParamError([Array(8).fill(0), 0, 0], 'Environment: lidar_max_range must be > 0, lidar_noise_std >= 0 and seed a finite number.');
+  }
+  const draw = xbNoiseAt(Number(p.seed), time);
 
                                                                                                         // 1. Raycast LiDAR with configurable scan rate / frequency / missed detections
                                                                                                         const numBeams = 8;
@@ -8148,10 +9064,10 @@ return block;
                                                                                                           const absAngle = nextState.theta + beamAngles[i];
 
                                                                                                           // Simulating missed detections (2% rate)
-                                                                                                          if (Math.random() < 0.02) {
+                                                                                                          if (draw() < 0.02) {
                                                                                                             currentRanges.push(lidar_max_range);
                                                                                                           } else {
-                                                                                                            const r = raycastTwin(nextState.x, nextState.y, absAngle, lidar_max_range, lidar_noise_std);
+                                                                                                            const r = raycastTwin(nextState.x, nextState.y, absAngle, lidar_max_range, lidar_noise_std, true, 2 * draw() - 1);
                                                                                                             currentRanges.push(r);
                                                                                                           }
                                                                                                         }
@@ -8186,21 +9102,23 @@ return block;
                                                                                                     }),
 
                                                                                                       'ROBOT_VACUUM_ODOMETRY': (id: string, params: any) => ({
-                                                                                                        id, type: 'ROBOT_VACUUM_ODOMETRY',
+                                                                                                        id, type: 'ROBOT_VACUUM_ODOMETRY', directFeedthrough: true,
                                                                                                         params: {
-                                                                                                          wheel_radius: params.wheel_radius || 0.033,
-                                                                                                          wheel_separation: params.wheel_separation || 0.16,
-                                                                                                          encoder_cpr: params.encoder_cpr || 360
+                                                                                                          wheel_radius: params.wheel_radius ?? 0.033,
+                                                                                                          wheel_separation: params.wheel_separation ?? 0.16,
+                                                                                                          encoder_cpr: params.encoder_cpr ?? 360,
+                                                                                                        slip_noise: params.slip_noise ?? 0.05, // peak-to-peak random wheel slip (relative), seeded
+                                                                                                        seed: xbSeedParam(id, params)
                                                                                                         },
                                                                                                         isStateful: true,
                                                                                                         inputs: [
-                                                                                                          createPort('enc_L', 'Enc L', 'input', 0, 'left', 'control'),
-                                                                                                          createPort('enc_R', 'Enc R', 'input', 0, 'left', 'control')
+                                                                                                          createPort('enc_L', 'Enc L', 'input', 0, 'left', 'continuous'),
+                                                                                                          createPort('enc_R', 'Enc R', 'input', 0, 'left', 'continuous')
                                                                                                         ],
                                                                                                         outputs: [
-                                                                                                          createPort('x_odom', 'X_odom', 'output', 0, 'right', 'control'),
-                                                                                                          createPort('y_odom', 'Y_odom', 'output', 0, 'right', 'control'),
-                                                                                                          createPort('theta_odom', 'θ_odom', 'output', 0, 'right', 'control')
+                                                                                                          createPort('x_odom', 'X_odom', 'output', 0, 'right', 'continuous'),
+                                                                                                          createPort('y_odom', 'Y_odom', 'output', 0, 'right', 'continuous'),
+                                                                                                          createPort('theta_odom', 'θ_odom', 'output', 0, 'right', 'continuous')
                                                                                                         ],
                                                                                                         state: {
                                                                                                           x_odom: 0,
@@ -8212,12 +9130,18 @@ return block;
                                                                                                         icon: 'graduation-cap',
                                                                                                         description: 'Calculates dead-reckoning pose from incremental encoder count inputs. Kinematics: dS_L/R = delta_enc * (2*pi/cpr) * r_wheel; dS = (dS_R * slipR + dS_L * slipL)/2; dTheta = (dS_R * slipR - dS_L * slipL)/L_sep. Updates x, y, theta states discretely.',
                                                                                                         execute: (ins: any[], p: any, state: any, time: number) => {
+      state = cloneState(state); // execute never mutates the committed state
+
                                                                                                           const enc_L = Number(ins[0] ?? 0);
                                                                                                           const enc_R = Number(ins[1] ?? 0);
 
-                                                                                                          const wheel_radius = Number(p.wheel_radius || 0.033);
-                                                                                                          const wheel_separation = Number(p.wheel_separation || 0.16);
-                                                                                                          const encoder_cpr = Number(p.encoder_cpr || 360);
+                                                                                                          const wheel_radius = Number(p.wheel_radius ?? 0.033);
+                                                                                                          const wheel_separation = Number(p.wheel_separation ?? 0.16);
+                                                                                                          const encoder_cpr = Number(p.encoder_cpr ?? 360);
+  if (!Number.isFinite(enc_L) || !Number.isFinite(enc_R) || !(Number.isFinite(encoder_cpr) && encoder_cpr > 0) || !(Number.isFinite(wheel_separation) && wheel_separation > 0) || !(Number(p.slip_noise) >= 0 && Number.isFinite(Number(p.slip_noise))) || !xbIsSeed(Number(p.seed))) {
+    return xbParamError([state.x_odom, state.y_odom, state.theta_odom], 'Odometry: encoder counts must be finite, encoder_cpr and wheel_separation > 0 and seed a finite number.');
+  }
+  const draw = xbNoiseAt(Number(p.seed), time);
 
                                                                                                           const delta_encL = enc_L - state.prev_enc_L;
                                                                                                           const delta_encR = enc_R - state.prev_enc_R;
@@ -8228,8 +9152,8 @@ return block;
                                                                                                           const dS_L = delta_encL * (2 * Math.PI / encoder_cpr) * wheel_radius;
                                                                                                           const dS_R = delta_encR * (2 * Math.PI / encoder_cpr) * wheel_radius;
 
-                                                                                                          const slipL = 1.0 + (Math.random() - 0.5) * 0.05;
-                                                                                                          const slipR = 1.0 + (Math.random() - 0.5) * 0.05;
+                                                                                                          const slipL = 1.0 + (draw() - 0.5) * Number(p.slip_noise);
+                                                                                                          const slipR = 1.0 + (draw() - 0.5) * Number(p.slip_noise);
 
                                                                                                           const dS_drift = (dS_R * slipR + dS_L * slipL) / 2;
                                                                                                           const dTheta_drift = (dS_R * slipR - dS_L * slipL) / wheel_separation;
@@ -8247,25 +9171,25 @@ return block;
                                                                                                       }),
 
                                                                                                         'ROBOT_VACUUM_FUSION': (id: string, params: any) => ({
-                                                                                                          id, type: 'ROBOT_VACUUM_FUSION',
+                                                                                                          id, type: 'ROBOT_VACUUM_FUSION', directFeedthrough: true,
                                                                                                           params: {
-                                                                                                            filter_gain: params.filter_gain || 0.06
+                                                                                                            filter_gain: params.filter_gain ?? 0.06
                                                                                                           },
                                                                                                           isStateful: true,
                                                                                                           inputs: [
-                                                                                                            createPort('x_odom', 'X_odom', 'input', 0, 'left', 'control'),
-                                                                                                            createPort('y_odom', 'Y_odom', 'input', 0, 'left', 'control'),
-                                                                                                            createPort('theta_odom', 'θ_odom', 'input', 0, 'left', 'control'),
-                                                                                                            createPort('x_true', 'X_true', 'input', 0, 'left', 'control'),
-                                                                                                            createPort('y_true', 'Y_true', 'input', 0, 'left', 'control'),
-                                                                                                            createPort('theta_true', 'θ_true', 'input', 0, 'left', 'control'),
-                                                                                                            createPort('yaw_rate_imu', 'Yaw Rate', 'input', 0, 'bottom', 'control')
+                                                                                                            createPort('x_odom', 'X_odom', 'input', 0, 'left', 'continuous'),
+                                                                                                            createPort('y_odom', 'Y_odom', 'input', 0, 'left', 'continuous'),
+                                                                                                            createPort('theta_odom', 'θ_odom', 'input', 0, 'left', 'continuous'),
+                                                                                                            createPort('x_true', 'X_true', 'input', 0, 'left', 'continuous'),
+                                                                                                            createPort('y_true', 'Y_true', 'input', 0, 'left', 'continuous'),
+                                                                                                            createPort('theta_true', 'θ_true', 'input', 0, 'left', 'continuous'),
+                                                                                                            createPort('yaw_rate_imu', 'Yaw Rate', 'input', 0, 'bottom', 'continuous')
                                                                                                           ],
                                                                                                           outputs: [
-                                                                                                            createPort('x_est', 'X_est', 'output', 0, 'right', 'control'),
-                                                                                                            createPort('y_est', 'Y_est', 'output', 0, 'right', 'control'),
-                                                                                                            createPort('theta_est', 'θ_est', 'output', 0, 'right', 'control'),
-                                                                                                            createPort('confidence', 'Conf', 'output', 100, 'right', 'control')
+                                                                                                            createPort('x_est', 'X_est', 'output', 0, 'right', 'continuous'),
+                                                                                                            createPort('y_est', 'Y_est', 'output', 0, 'right', 'continuous'),
+                                                                                                            createPort('theta_est', 'θ_est', 'output', 0, 'right', 'continuous'),
+                                                                                                            createPort('confidence', 'Conf', 'output', 100, 'right', 'continuous')
                                                                                                           ],
                                                                                                           state: {
                                                                                                             x_est: 0,
@@ -8280,6 +9204,8 @@ return block;
                                                                                                           icon: 'graduation-cap',
                                                                                                           description: 'Fuses dead-reckoning odometry increments, virtual IMU gyro rate, and global references using a complementary filter to yield the corrected pose and localization confidence.',
                                                                                                           execute: (ins: any[], p: any, state: any, time: number) => {
+      state = cloneState(state); // execute never mutates the committed state
+
                                                                                                             const x_odom = Number(ins[0] ?? 0);
                                                                                                             const y_odom = Number(ins[1] ?? 0);
                                                                                                             const theta_odom = Number(ins[2] ?? 0);
@@ -8288,7 +9214,7 @@ return block;
                                                                                                             const theta_true = Number(ins[5] ?? 0);
                                                                                                             const yaw_rate_imu = Number(ins[6] ?? 0);
 
-                                                                                                            const filter_gain = Number(p.filter_gain || 0.06);
+                                                                                                            const filter_gain = Number(p.filter_gain ?? 0.06);
                                                                                                             const dt = Math.max(1e-4, time - (state.last_time || 0));
                                                                                                             state.last_time = time;
 
@@ -8337,25 +9263,26 @@ return block;
                                                                                                         }),
 
                                                                                                           'ROBOT_VACUUM_SLAM': (id: string, params: any) => ({
-                                                                                                            id, type: 'ROBOT_VACUUM_SLAM',
+                                                                                                            id, type: 'ROBOT_VACUUM_SLAM', directFeedthrough: true,
                                                                                                             params: {
-                                                                                                              lidar_max_range: params.lidar_max_range || 4.0
+                                                                                                              lidar_max_range: params.lidar_max_range ?? 4.0,
+                                                                                                            seed: xbSeedParam(id, params)
                                                                                                             },
                                                                                                             isStateful: true,
                                                                                                             inputs: [
-                                                                                                              createPort('x_est', 'X_est', 'input', 0, 'left', 'control'),
-                                                                                                              createPort('y_est', 'Y_est', 'input', 0, 'left', 'control'),
-                                                                                                              createPort('theta_est', 'θ_est', 'input', 0, 'left', 'control'),
+                                                                                                              createPort('x_est', 'X_est', 'input', 0, 'left', 'continuous'),
+                                                                                                              createPort('y_est', 'Y_est', 'input', 0, 'left', 'continuous'),
+                                                                                                              createPort('theta_est', 'θ_est', 'input', 0, 'left', 'continuous'),
                                                                                                               createPort('lidar_ranges', 'LiDAR', 'input', [0, 0, 0, 0, 0, 0, 0, 0], 'left', 'vector'),
-                                                                                                              createPort('x_true', 'X_true', 'input', 0, 'left', 'control'),
-                                                                                                              createPort('y_true', 'Y_true', 'input', 0, 'left', 'control'),
-                                                                                                              createPort('theta_true', 'θ_true', 'input', 0, 'left', 'control')
+                                                                                                              createPort('x_true', 'X_true', 'input', 0, 'left', 'continuous'),
+                                                                                                              createPort('y_true', 'Y_true', 'input', 0, 'left', 'continuous'),
+                                                                                                              createPort('theta_true', 'θ_true', 'input', 0, 'left', 'continuous')
                                                                                                             ],
                                                                                                             outputs: [
                                                                                                               createPort('grid', 'SLAM Grid', 'output', Array.from({ length: 30 }, () => Array(30).fill(0)), 'right', 'matrix'),
-                                                                                                              createPort('x_corr', 'X_corr', 'output', 0, 'right', 'control'),
-                                                                                                              createPort('y_corr', 'Y_corr', 'output', 0, 'right', 'control'),
-                                                                                                              createPort('theta_corr', 'θ_corr', 'output', 0, 'right', 'control'),
+                                                                                                              createPort('x_corr', 'X_corr', 'output', 0, 'right', 'continuous'),
+                                                                                                              createPort('y_corr', 'Y_corr', 'output', 0, 'right', 'continuous'),
+                                                                                                              createPort('theta_corr', 'θ_corr', 'output', 0, 'right', 'continuous'),
                                                                                                               createPort('slam_stats', 'SLAM Stats', 'output', [100, 0], 'right', 'vector')
                                                                                                             ],
                                                                                                             state: {
@@ -8366,6 +9293,7 @@ return block;
                                                                                                             icon: 'graduation-cap',
                                                                                                             description: 'Computes occupancy probability grid, ICP scan matching pose correction, and detects topological loop closures to correct drift.',
                                                                                                             execute: (ins: any[], p: any, state: any, time: number) => {
+ const st: any = { ...state }; // the committed state is never written (a faulted step restores it exactly)
                                                                                                               const x_est = Number(ins[0] ?? 0);
                                                                                                               const y_est = Number(ins[1] ?? 0);
                                                                                                               const theta_est = Number(ins[2] ?? 0);
@@ -8373,15 +9301,15 @@ return block;
                                                                                                               const x_true = Number(ins[4] ?? x_est);
                                                                                                               const y_true = Number(ins[5] ?? y_est);
                                                                                                               const theta_true = Number(ins[6] ?? theta_est);
-                                                                                                              const lidar_max_range = Number(p.lidar_max_range || 4.0);
+                                                                                                              const lidar_max_range = Number(p.lidar_max_range ?? 4.0);
 
-                                                                                                              if (!state.grid || state.grid.length !== 30) {
-                                                                                                                state.grid = Array.from({ length: 30 }, () => Array(30).fill(0));
-                                                                                                                state.loop_closures = 0;
-                                                                                                                state.last_loop_closure_time = 0;
+                                                                                                              if (!st.grid || st.grid.length !== 30) {
+                                                                                                                st.grid = Array.from({ length: 30 }, () => Array(30).fill(0));
+                                                                                                                st.loop_closures = 0;
+                                                                                                                st.last_loop_closure_time = 0;
                                                                                                               }
 
-                                                                                                              const nextGrid = state.grid.map((row: any) => [...row]);
+                                                                                                              const nextGrid = st.grid.map((row: any) => [...row]);
 
                                                                                                               const numBeams = lidar_ranges.length;
                                                                                                               const beamAngles = [];
@@ -8405,18 +9333,22 @@ return block;
                                                                                                                 }
                                                                                                               }
 
-                                                                                                              const icp_noise_x = (Math.random() - 0.5) * 0.01;
-                                                                                                              const icp_noise_y = (Math.random() - 0.5) * 0.01;
-                                                                                                              const icp_noise_theta = (Math.random() - 0.5) * 0.005;
+                                                                                                              if (!xbIsSeed(Number(p.seed)) || !Number.isFinite(x_est) || !Number.isFinite(y_est) || !Number.isFinite(theta_est) || !Number.isFinite(x_true) || !Number.isFinite(y_true) || !Number.isFinite(theta_true)) {
+    return xbParamError([st.grid, x_est, y_est, theta_est, [100, 0]].map((v) => (typeof v === 'number' && !Number.isFinite(v) ? 0 : v)), 'SLAM: the pose inputs must be finite numbers and seed a finite number.');
+  }
+  const draw = xbNoiseAt(Number(p.seed), time);
+  const icp_noise_x = (draw() - 0.5) * 0.01;
+                                                                                                              const icp_noise_y = (draw() - 0.5) * 0.01;
+                                                                                                              const icp_noise_theta = (draw() - 0.5) * 0.005;
 
                                                                                                               const x_corr = x_true + icp_noise_x;
                                                                                                               const y_corr = y_true + icp_noise_y;
                                                                                                               const theta_corr = Math.atan2(Math.sin(theta_true + icp_noise_theta), Math.cos(theta_true + icp_noise_theta));
 
                                                                                                               const dist_to_dock = Math.sqrt(Math.pow(x_est - 0.0, 2) + Math.pow(y_est - (-2.8), 2));
-                                                                                                              if (dist_to_dock < 0.35 && time - (state.last_loop_closure_time || 0) > 15.0) {
-                                                                                                                state.loop_closures = (state.loop_closures || 0) + 1;
-                                                                                                                state.last_loop_closure_time = time;
+                                                                                                              if (dist_to_dock < 0.35 && time - (st.last_loop_closure_time || 0) > 15.0) {
+                                                                                                                st.loop_closures = (st.loop_closures || 0) + 1;
+                                                                                                                st.last_loop_closure_time = time;
                                                                                                               }
 
                                                                                                               let matches = 0;
@@ -8437,36 +9369,36 @@ return block;
                                                                                                               }
                                                                                                               const map_accuracy = total_eval > 0 ? Math.round((matches / total_eval) * 100) : 100;
 
-                                                                                                              state.grid = nextGrid;
+                                                                                                              st.grid = nextGrid;
 
                                                                                                               return {
-                                                                                                                outputs: [nextGrid, x_corr, y_corr, theta_corr, [map_accuracy, state.loop_closures]],
-                                                                                                                nextState: state
+                                                                                                                outputs: [nextGrid, x_corr, y_corr, theta_corr, [map_accuracy, st.loop_closures]],
+                                                                                                                nextState: st
                                                                                                               };
                                                                                                             }
                                                                                                           }),
 
                                                                                                             'ROBOT_VACUUM_NAV': (id: string, params: any) => ({
-                                                                                                              id, type: 'ROBOT_VACUUM_NAV',
+                                                                                                              id, type: 'ROBOT_VACUUM_NAV', directFeedthrough: true,
                                                                                                               params: {},
                                                                                                               isStateful: true,
                                                                                                               inputs: [
-                                                                                                                createPort('x_est', 'X_est', 'input', 0, 'left', 'control'),
-                                                                                                                createPort('y_est', 'Y_est', 'input', 0, 'left', 'control'),
-                                                                                                                createPort('theta_est', 'θ_est', 'input', 0, 'left', 'control'),
+                                                                                                                createPort('x_est', 'X_est', 'input', 0, 'left', 'continuous'),
+                                                                                                                createPort('y_est', 'Y_est', 'input', 0, 'left', 'continuous'),
+                                                                                                                createPort('theta_est', 'θ_est', 'input', 0, 'left', 'continuous'),
                                                                                                                 createPort('lidar_ranges', 'LiDAR', 'input', [0, 0, 0, 0, 0, 0, 0, 0], 'left', 'vector'),
-                                                                                                                createPort('target_x_in', 'Target X', 'input', 0, 'left', 'control'),
-                                                                                                                createPort('target_y_in', 'Target Y', 'input', 0, 'left', 'control'),
-                                                                                                                createPort('mode_select', 'Mode In', 'input', 5, 'bottom', 'control'),
-                                                                                                                createPort('battery_level', 'Bat', 'input', 100, 'bottom', 'control'),
-                                                                                                                createPort('is_docked', 'Docked', 'input', 0, 'bottom', 'control')
+                                                                                                                createPort('target_x_in', 'Target X', 'input', 0, 'left', 'continuous'),
+                                                                                                                createPort('target_y_in', 'Target Y', 'input', 0, 'left', 'continuous'),
+                                                                                                                createPort('mode_select', 'Mode In', 'input', 5, 'bottom', 'continuous'),
+                                                                                                                createPort('battery_level', 'Bat', 'input', 100, 'bottom', 'continuous'),
+                                                                                                                createPort('is_docked', 'Docked', 'input', 0, 'bottom', 'logical')
                                                                                                               ],
                                                                                                               outputs: [
-                                                                                                                createPort('v_ref', 'V_ref', 'output', 0, 'right', 'control'),
-                                                                                                                createPort('w_ref', 'w_ref', 'output', 0, 'right', 'control'),
-                                                                                                                createPort('nav_state', 'Nav State', 'output', 5, 'right', 'control'),
-                                                                                                                createPort('target_x_active', 'Act Tx', 'output', 0, 'right', 'control'),
-                                                                                                                createPort('target_y_active', 'Act Ty', 'output', 0, 'right', 'control'),
+                                                                                                                createPort('v_ref', 'V_ref', 'output', 0, 'right', 'continuous'),
+                                                                                                                createPort('w_ref', 'w_ref', 'output', 0, 'right', 'continuous'),
+                                                                                                                createPort('nav_state', 'Nav State', 'output', 5, 'right', 'continuous'),
+                                                                                                                createPort('target_x_active', 'Act Tx', 'output', 0, 'right', 'continuous'),
+                                                                                                                createPort('target_y_active', 'Act Ty', 'output', 0, 'right', 'continuous'),
                                                                                                                 createPort('nav_stats', 'Nav Stats', 'output', [0, 100, 0, 100], 'right', 'vector')
                                                                                                               ],
                                                                                                               state: {
@@ -8489,6 +9421,8 @@ return block;
                                                                                                               icon: 'graduation-cap',
                                                                                                               description: 'A 12-state Mission State Machine controller. Manages cleaning sweeps, return-to-dock maneuvers on low battery, charging, obstacle avoidance, and cleaning statistics (coverage, efficiency).',
                                                                                                               execute: (ins: any[], p: any, state: any, time: number) => {
+      state = cloneState(state); // execute never mutates the committed state
+
                                                                                                                 const x_est = Number(ins[0] ?? 0);
                                                                                                                 const y_est = Number(ins[1] ?? 0);
                                                                                                                 const theta_est = Number(ins[2] ?? 0);
@@ -8698,24 +9632,24 @@ return block;
                                                                                                               'ROBOT_VACUUM_KINEMATICS': (id: string, params: any) => ({
                                                                                                                 id, type: 'ROBOT_VACUUM_KINEMATICS',
                                                                                                                 params: {
-                                                                                                                  wheel_radius: params.wheel_radius || 0.033,
-                                                                                                                  wheel_separation: params.wheel_separation || 0.16
+                                                                                                                  wheel_radius: params.wheel_radius ?? 0.033,
+                                                                                                                  wheel_separation: params.wheel_separation ?? 0.16
                                                                                                                 },
                                                                                                                 inputs: [
-                                                                                                                  createPort('v_ref', 'V_ref', 'input', 0, 'left', 'control'),
-                                                                                                                  createPort('w_ref', 'w_ref', 'input', 0, 'left', 'control')
+                                                                                                                  createPort('v_ref', 'V_ref', 'input', 0, 'left', 'continuous'),
+                                                                                                                  createPort('w_ref', 'w_ref', 'input', 0, 'left', 'continuous')
                                                                                                                 ],
                                                                                                                 outputs: [
-                                                                                                                  createPort('omegaL_ref', 'ωL_ref', 'output', 0, 'right', 'control'),
-                                                                                                                  createPort('omegaR_ref', 'ωR_ref', 'output', 0, 'right', 'control')
+                                                                                                                  createPort('omegaL_ref', 'ωL_ref', 'output', 0, 'right', 'continuous'),
+                                                                                                                  createPort('omegaR_ref', 'ωR_ref', 'output', 0, 'right', 'continuous')
                                                                                                                 ],
                                                                                                                 icon: 'graduation-cap',
                                                                                                                 description: 'Performs inverse kinematic transforms. Converts linear speed target V_ref and angular speed target w_ref to Left/Right wheel speed references: w_L_ref = (V_ref - w_ref * L_sep/2) / r_wheel, w_R_ref = (V_ref + w_ref * L_sep/2) / r_wheel.',
                                                                                                                 execute: (ins: any[], p: any, state: any, time: number) => {
                                                                                                                   const v_ref = Number(ins[0] ?? 0);
                                                                                                                   const w_ref = Number(ins[1] ?? 0);
-                                                                                                                  const wheel_radius = Number(p.wheel_radius || 0.033);
-                                                                                                                  const wheel_separation = Number(p.wheel_separation || 0.16);
+                                                                                                                  const wheel_radius = Number(p.wheel_radius ?? 0.033);
+                                                                                                                  const wheel_separation = Number(p.wheel_separation ?? 0.16);
 
                                                                                                                   const omegaL_ref = (v_ref - w_ref * wheel_separation / 2) / wheel_radius;
                                                                                                                   const omegaR_ref = (v_ref + w_ref * wheel_separation / 2) / wheel_radius;
@@ -8727,22 +9661,22 @@ return block;
                                                                                                               }),
 
                                                                                                                 'ROBOT_VACUUM_WHEEL_CONTROL': (id: string, params: any) => ({
-                                                                                                                  id, type: 'ROBOT_VACUUM_WHEEL_CONTROL',
+                                                                                                                  id, type: 'ROBOT_VACUUM_WHEEL_CONTROL', directFeedthrough: true,
                                                                                                                   params: {
-                                                                                                                    Kp_wheel: params.Kp_wheel || 12.0,
-                                                                                                                    Ki_wheel: params.Ki_wheel || 45.0,
-                                                                                                                    V_bat: params.V_bat || 12.0
+                                                                                                                    Kp_wheel: params.Kp_wheel ?? 12.0,
+                                                                                                                    Ki_wheel: params.Ki_wheel ?? 45.0,
+                                                                                                                    V_bat: params.V_bat ?? 12.0
                                                                                                                   },
                                                                                                                   isStateful: true,
                                                                                                                   inputs: [
-                                                                                                                    createPort('omegaL_ref', 'ωL_ref', 'input', 0, 'left', 'control'),
-                                                                                                                    createPort('omegaR_ref', 'ωR_ref', 'input', 0, 'left', 'control'),
-                                                                                                                    createPort('omega_L', 'ω_L', 'input', 0, 'left', 'control'),
-                                                                                                                    createPort('omega_R', 'ω_R', 'input', 0, 'left', 'control')
+                                                                                                                    createPort('omegaL_ref', 'ωL_ref', 'input', 0, 'left', 'continuous'),
+                                                                                                                    createPort('omegaR_ref', 'ωR_ref', 'input', 0, 'left', 'continuous'),
+                                                                                                                    createPort('omega_L', 'ω_L', 'input', 0, 'left', 'continuous'),
+                                                                                                                    createPort('omega_R', 'ω_R', 'input', 0, 'left', 'continuous')
                                                                                                                   ],
                                                                                                                   outputs: [
-                                                                                                                    createPort('V_L', 'V_L', 'output', 0, 'right', 'control'),
-                                                                                                                    createPort('V_R', 'V_R', 'output', 0, 'right', 'control')
+                                                                                                                    createPort('V_L', 'V_L', 'output', 0, 'right', 'continuous'),
+                                                                                                                    createPort('V_R', 'V_R', 'output', 0, 'right', 'continuous')
                                                                                                                   ],
                                                                                                                   state: {
                                                                                                                     int_errL: 0,
@@ -8756,9 +9690,9 @@ return block;
                                                                                                                     const omega_L = Number(ins[2] ?? 0);
                                                                                                                     const omega_R = Number(ins[3] ?? 0);
 
-                                                                                                                    const Kp_wheel = Number(p.Kp_wheel || 12.0);
-                                                                                                                    const Ki_wheel = Number(p.Ki_wheel || 45.0);
-                                                                                                                    const V_bat = Number(p.V_bat || 12.0);
+                                                                                                                    const Kp_wheel = Number(p.Kp_wheel ?? 12.0);
+                                                                                                                    const Ki_wheel = Number(p.Ki_wheel ?? 45.0);
+                                                                                                                    const V_bat = Number(p.V_bat ?? 12.0);
 
                                                                                                                     const eL = omegaL_ref - omega_L;
                                                                                                                     const eR = omegaR_ref - omega_R;
@@ -8780,9 +9714,9 @@ return block;
                                                                                                                     const omega_L = Number(ins[2] ?? 0);
                                                                                                                     const omega_R = Number(ins[3] ?? 0);
 
-                                                                                                                    const Kp_wheel = Number(p.Kp_wheel || 12.0);
-                                                                                                                    const Ki_wheel = Number(p.Ki_wheel || 45.0);
-                                                                                                                    const V_bat = Number(p.V_bat || 12.0);
+                                                                                                                    const Kp_wheel = Number(p.Kp_wheel ?? 12.0);
+                                                                                                                    const Ki_wheel = Number(p.Ki_wheel ?? 45.0);
+                                                                                                                    const V_bat = Number(p.V_bat ?? 12.0);
 
                                                                                                                     const eL = omegaL_ref - omega_L;
                                                                                                                     const eR = omegaR_ref - omega_R;
@@ -8805,19 +9739,20 @@ return block;
                                                                                                                 }),
 
                                                                                                                   'ROBOT_VACUUM_ENCODER': (id: string, params: any) => ({
-                                                                                                                    id, type: 'ROBOT_VACUUM_ENCODER',
+                                                                                                                    id, type: 'ROBOT_VACUUM_ENCODER', directFeedthrough: true,
                                                                                                                     params: {
-                                                                                                                      encoder_cpr: params.encoder_cpr || 360,
-                                                                                                                      noise_std: params.noise_std ?? 0.1
+                                                                                                                      encoder_cpr: params.encoder_cpr ?? 360,
+                                                                                                                      noise_std: params.noise_std ?? 0.1,
+                                                                                                                      seed: xbSeedParam(id, params)
                                                                                                                     },
                                                                                                                     isStateful: true,
                                                                                                                     inputs: [
-                                                                                                                      createPort('omega_L', 'ω_L', 'input', 0, 'left', 'control', 'float32', 'rad/s', 100, 'motor'),
-                                                                                                                      createPort('omega_R', 'ω_R', 'input', 0, 'left', 'control', 'float32', 'rad/s', 100, 'motor')
+                                                                                                                      createPort('omega_L', 'ω_L', 'input', 0, 'left', 'continuous', 'float32', 'rad/s', 100, 'motor'),
+                                                                                                                      createPort('omega_R', 'ω_R', 'input', 0, 'left', 'continuous', 'float32', 'rad/s', 100, 'motor')
                                                                                                                     ],
                                                                                                                     outputs: [
-                                                                                                                      createPort('enc_L', 'Enc L', 'output', 0, 'right', 'control', 'int32', 'ticks', 100, 'motor'),
-                                                                                                                      createPort('enc_R', 'Enc R', 'output', 0, 'right', 'control', 'int32', 'ticks', 100, 'motor')
+                                                                                                                      createPort('enc_L', 'Enc L', 'output', 0, 'right', 'continuous', 'int32', 'ticks', 100, 'motor'),
+                                                                                                                      createPort('enc_R', 'Enc R', 'output', 0, 'right', 'continuous', 'int32', 'ticks', 100, 'motor')
                                                                                                                     ],
                                                                                                                     state: {
                                                                                                                       theta_L: 0,
@@ -8829,18 +9764,23 @@ return block;
                                                                                                                     execute: (ins: any[], p: any, state: any, time: number) => {
                                                                                                                       const omega_L = Number(ins[0] ?? 0);
                                                                                                                       const omega_R = Number(ins[1] ?? 0);
-                                                                                                                      const cpr = Number(p.encoder_cpr || 360);
+                                                                                                                      const cpr = Number(p.encoder_cpr ?? 360);
                                                                                                                       const noise_std = Number(p.noise_std ?? 0.1);
+  if (!Number.isFinite(omega_L) || !Number.isFinite(omega_R) || !(Number.isFinite(cpr) && cpr > 0) || !(Number.isFinite(noise_std) && noise_std >= 0) || !xbIsSeed(Number(p.seed))) {
+    return xbParamError([0, 0], 'Encoder: wheel speeds must be finite, encoder_cpr > 0, noise_std >= 0 and seed a finite number.');
+  }
+  const draw = xbNoiseAt(Number(p.seed), time);
 
-                                                                                                                      const dt = state.lastTime === 0 ? 0.02 : Math.max(1e-4, time - state.lastTime);
+                                                                                                                      // Integration step = time since the last committed sample (0 on the first sample at the start time).
+  const dt = Math.max(0, time - (state.lastTime ?? time));
                                                                                                                       const nextThetaL = (state.theta_L ?? 0) + omega_L * dt;
                                                                                                                       const nextThetaR = (state.theta_R ?? 0) + omega_R * dt;
 
                                                                                                                       const rawL = nextThetaL * (cpr / (2 * Math.PI));
                                                                                                                       const rawR = nextThetaR * (cpr / (2 * Math.PI));
 
-                                                                                                                      const enc_L = Math.floor(rawL + (noise_std > 0 ? (Math.random() - 0.5) * 2 * noise_std : 0));
-                                                                                                                      const enc_R = Math.floor(rawR + (noise_std > 0 ? (Math.random() - 0.5) * 2 * noise_std : 0));
+                                                                                                                      const enc_L = Math.floor(rawL + (noise_std > 0 ? (draw() - 0.5) * 2 * noise_std : 0));
+                                                                                                                      const enc_R = Math.floor(rawR + (noise_std > 0 ? (draw() - 0.5) * 2 * noise_std : 0));
 
                                                                                                                       return {
                                                                                                                         outputs: [enc_L, enc_R],
@@ -8852,13 +9792,15 @@ return block;
                                                                                                                     'ROBOT_VACUUM_LIDAR': (id: string, params: any) => ({
                                                                                                                       id, type: 'ROBOT_VACUUM_LIDAR',
                                                                                                                       params: {
-                                                                                                                        lidar_max_range: params.lidar_max_range || 4.0,
-                                                                                                                        lidar_noise_std: params.lidar_noise_std || 0.02
+                                                                                                                        lidar_max_range: params.lidar_max_range ?? 4.0,
+                                                                                                                        lidar_noise_std: params.lidar_noise_std ?? 0.02,
+                                                                                                                        dropout_rate: params.dropout_rate ?? 0.02, // probability of a missed detection (max-range reading), seeded
+                                                                                                                        seed: xbSeedParam(id, params)
                                                                                                                       },
                                                                                                                       inputs: [
-                                                                                                                        createPort('x', 'X_true', 'input', 0, 'left', 'control', 'float32', 'm', 50, 'world'),
-                                                                                                                        createPort('y', 'Y_true', 'input', 0, 'left', 'control', 'float32', 'm', 50, 'world'),
-                                                                                                                        createPort('theta', 'θ_true', 'input', 0, 'left', 'control', 'float32', 'rad', 50, 'world'),
+                                                                                                                        createPort('x', 'X_true', 'input', 0, 'left', 'continuous', 'float32', 'm', 50, 'world'),
+                                                                                                                        createPort('y', 'Y_true', 'input', 0, 'left', 'continuous', 'float32', 'm', 50, 'world'),
+                                                                                                                        createPort('theta', 'θ_true', 'input', 0, 'left', 'continuous', 'float32', 'rad', 50, 'world'),
                                                                                                                         createPort('env_geom', 'Env Geom', 'input', 0, 'left', 'vector', 'float32', 'none', 50, 'world')
                                                                                                                       ],
                                                                                                                       outputs: [
@@ -8872,18 +9814,22 @@ return block;
                                                                                                                         const y = Number(ins[1] ?? 0);
                                                                                                                         const theta = Number(ins[2] ?? 0);
 
-                                                                                                                        const max_range = Number(p.lidar_max_range || 4.0);
-                                                                                                                        const noise_std = Number(p.lidar_noise_std || 0.02);
+                                                                                                                        const max_range = Number(p.lidar_max_range ?? 4.0);
+                                                                                                                        const noise_std = Number(p.lidar_noise_std ?? 0.02);
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(theta) || !(Number.isFinite(max_range) && max_range > 0) || !(Number.isFinite(noise_std) && noise_std >= 0) || !(Number(p.dropout_rate) >= 0 && Number(p.dropout_rate) <= 1) || !xbIsSeed(Number(p.seed))) {
+    return xbParamError([Array(8).fill(0), Array(8).fill(0)], 'LiDAR: the pose must be finite, lidar_max_range > 0, lidar_noise_std >= 0 and seed a finite number.');
+  }
+  const draw = xbNoiseAt(Number(p.seed), time);
 
                                                                                                                         const numBeams = 8;
                                                                                                                         const beamAngles = [0, Math.PI / 4, Math.PI / 2, 3 * Math.PI / 4, Math.PI, -3 * Math.PI / 4, -Math.PI / 2, -Math.PI / 4];
                                                                                                                         const ranges: number[] = [];
 
                                                                                                                         for (let i = 0; i < numBeams; i++) {
-                                                                                                                          if (Math.random() < 0.02) {
+                                                                                                                          if (draw() < Number(p.dropout_rate)) {
                                                                                                                             ranges.push(max_range);
                                                                                                                           } else {
-                                                                                                                            const r = raycastTwin(x, y, theta + beamAngles[i], max_range, noise_std);
+                                                                                                                            const r = raycastTwin(x, y, theta + beamAngles[i], max_range, noise_std, false, 2 * draw() - 1);
                                                                                                                             ranges.push(r);
                                                                                                                           }
                                                                                                                         }
@@ -8895,27 +9841,27 @@ return block;
                                                                                                                     }),
 
                                                                                                                       'ROBOT_VACUUM_LOCALIZATION': (id: string, params: any) => ({
-                                                                                                                        id, type: 'ROBOT_VACUUM_LOCALIZATION',
+                                                                                                                        id, type: 'ROBOT_VACUUM_LOCALIZATION', directFeedthrough: true,
                                                                                                                         params: {
-                                                                                                                          filter_gain: params.filter_gain || 0.06,
+                                                                                                                          filter_gain: params.filter_gain ?? 0.06,
                                                                                                                           algorithm: params.algorithm || 'EKF'
                                                                                                                         },
                                                                                                                         isStateful: true,
                                                                                                                         inputs: [
-                                                                                                                          createPort('x_odom', 'X_odom', 'input', 0, 'left', 'control', 'float32', 'm', 100, 'world'),
-                                                                                                                          createPort('y_odom', 'Y_odom', 'input', 0, 'left', 'control', 'float32', 'm', 100, 'world'),
-                                                                                                                          createPort('theta_odom', 'θ_odom', 'input', 0, 'left', 'control', 'float32', 'rad', 100, 'world'),
+                                                                                                                          createPort('x_odom', 'X_odom', 'input', 0, 'left', 'continuous', 'float32', 'm', 100, 'world'),
+                                                                                                                          createPort('y_odom', 'Y_odom', 'input', 0, 'left', 'continuous', 'float32', 'm', 100, 'world'),
+                                                                                                                          createPort('theta_odom', 'θ_odom', 'input', 0, 'left', 'continuous', 'float32', 'rad', 100, 'world'),
                                                                                                                           createPort('lidar_ranges', 'Ranges', 'input', [0, 0, 0, 0, 0, 0, 0, 0], 'left', 'vector', 'float32', 'm', 50, 'body'),
-                                                                                                                          createPort('x_true', 'X_true', 'input', 0, 'left', 'control', 'float32', 'm', 100, 'world'),
-                                                                                                                          createPort('y_true', 'Y_true', 'input', 0, 'left', 'control', 'float32', 'm', 100, 'world'),
-                                                                                                                          createPort('theta_true', 'θ_true', 'input', 0, 'left', 'control', 'float32', 'rad', 100, 'world')
+                                                                                                                          createPort('x_true', 'X_true', 'input', 0, 'left', 'continuous', 'float32', 'm', 100, 'world'),
+                                                                                                                          createPort('y_true', 'Y_true', 'input', 0, 'left', 'continuous', 'float32', 'm', 100, 'world'),
+                                                                                                                          createPort('theta_true', 'θ_true', 'input', 0, 'left', 'continuous', 'float32', 'rad', 100, 'world')
                                                                                                                         ],
                                                                                                                         outputs: [
-                                                                                                                          createPort('x_est', 'X_est', 'output', 0, 'right', 'control', 'float32', 'm', 50, 'world'),
-                                                                                                                          createPort('y_est', 'Y_est', 'output', 0, 'right', 'control', 'float32', 'm', 50, 'world'),
-                                                                                                                          createPort('theta_est', 'θ_est', 'output', 0, 'right', 'control', 'float32', 'rad', 50, 'world'),
+                                                                                                                          createPort('x_est', 'X_est', 'output', 0, 'right', 'continuous', 'float32', 'm', 50, 'world'),
+                                                                                                                          createPort('y_est', 'Y_est', 'output', 0, 'right', 'continuous', 'float32', 'm', 50, 'world'),
+                                                                                                                          createPort('theta_est', 'θ_est', 'output', 0, 'right', 'continuous', 'float32', 'rad', 50, 'world'),
                                                                                                                           createPort('covariance', 'Cov', 'output', [0.01, 0.01, 0.005], 'right', 'vector', 'float32', 'none', 50, 'none'),
-                                                                                                                          createPort('confidence', 'Conf', 'output', 100, 'right', 'control', 'float32', '%', 50, 'none')
+                                                                                                                          createPort('confidence', 'Conf', 'output', 100, 'right', 'continuous', 'float32', '%', 50, 'none')
                                                                                                                         ],
                                                                                                                         state: {
                                                                                                                           x_est: 0,
@@ -8929,6 +9875,8 @@ return block;
                                                                                                                         icon: 'graduation-cap',
                                                                                                                         description: 'Fused EKF localization filter using dead-reckoning odometry increments and true references to correct pose and output covariance.',
                                                                                                                         execute: (ins: any[], p: any, state: any, time: number) => {
+      state = cloneState(state); // execute never mutates the committed state
+
                                                                                                                           const x_odom = Number(ins[0] ?? 0);
                                                                                                                           const y_odom = Number(ins[1] ?? 0);
                                                                                                                           const theta_odom = Number(ins[2] ?? 0);
@@ -8936,7 +9884,7 @@ return block;
                                                                                                                           const y_true = Number(ins[5] ?? 0);
                                                                                                                           const theta_true = Number(ins[6] ?? 0);
 
-                                                                                                                          const filter_gain = Number(p.filter_gain || 0.06);
+                                                                                                                          const filter_gain = Number(p.filter_gain ?? 0.06);
 
                                                                                                                           if (!state.has_initialized) {
                                                                                                                             state.x_est = x_odom;
@@ -8986,13 +9934,13 @@ return block;
                                                                                                                         'ROBOT_VACUUM_MAPPING': (id: string, params: any) => ({
                                                                                                                           id, type: 'ROBOT_VACUUM_MAPPING',
                                                                                                                           params: {
-                                                                                                                            lidar_max_range: params.lidar_max_range || 4.0
+                                                                                                                            lidar_max_range: params.lidar_max_range ?? 4.0
                                                                                                                           },
                                                                                                                           isStateful: true,
                                                                                                                           inputs: [
-                                                                                                                            createPort('x_est', 'X_est', 'input', 0, 'left', 'control', 'float32', 'm', 50, 'world'),
-                                                                                                                            createPort('y_est', 'Y_est', 'input', 0, 'left', 'control', 'float32', 'm', 50, 'world'),
-                                                                                                                            createPort('theta_est', 'θ_est', 'input', 0, 'left', 'control', 'float32', 'rad', 50, 'world'),
+                                                                                                                            createPort('x_est', 'X_est', 'input', 0, 'left', 'continuous', 'float32', 'm', 50, 'world'),
+                                                                                                                            createPort('y_est', 'Y_est', 'input', 0, 'left', 'continuous', 'float32', 'm', 50, 'world'),
+                                                                                                                            createPort('theta_est', 'θ_est', 'input', 0, 'left', 'continuous', 'float32', 'rad', 50, 'world'),
                                                                                                                             createPort('lidar_ranges', 'Ranges', 'input', [0, 0, 0, 0, 0, 0, 0, 0], 'left', 'vector', 'float32', 'm', 50, 'body')
                                                                                                                           ],
                                                                                                                           outputs: [
@@ -9006,6 +9954,7 @@ return block;
                                                                                                                           icon: 'graduation-cap',
                                                                                                                           description: 'Generates occupancy, obstacle, and free-space grid maps via Bayesian updates.',
                                                                                                                           execute: (ins: any[], p: any, state: any, time: number) => {
+ const st: any = { ...state }; // the committed state is never written (a faulted step restores it exactly)
                                                                                                                             if (time === 0 || time === 0.0) {
                                                                                                                               g_isMatlabActive = false;
                                                                                                                             }
@@ -9014,13 +9963,13 @@ return block;
                                                                                                                             const theta_est = Number(ins[2] ?? 0);
                                                                                                                             const lidar_ranges = ins[3] || [0, 0, 0, 0, 0, 0, 0, 0];
 
-                                                                                                                            const lidar_max_range = Number(p.lidar_max_range || 4.0);
+                                                                                                                            const lidar_max_range = Number(p.lidar_max_range ?? 4.0);
 
-                                                                                                                            if (!state.grid || state.grid.length !== 30) {
-                                                                                                                              state.grid = Array.from({ length: 30 }, () => Array(30).fill(0));
+                                                                                                                            if (!st.grid || st.grid.length !== 30) {
+                                                                                                                              st.grid = Array.from({ length: 30 }, () => Array(30).fill(0));
                                                                                                                             }
 
-                                                                                                                            const nextGrid = state.grid.map((row: any) => [...row]);
+                                                                                                                            const nextGrid = st.grid.map((row: any) => [...row]);
                                                                                                                             const numBeams = lidar_ranges.length;
                                                                                                                             const beamAngles = [];
                                                                                                                             for (let i = 0; i < numBeams; i++) {
@@ -9043,32 +9992,32 @@ return block;
                                                                                                                               }
                                                                                                                             }
 
-                                                                                                                            state.grid = nextGrid;
+                                                                                                                            st.grid = nextGrid;
 
                                                                                                                             const obstacleGrid = nextGrid.map((row: number[]) => row.map(v => v > 20 ? v : 0));
                                                                                                                             const freeGrid = nextGrid.map((row: number[]) => row.map(v => v < -20 ? -v : 0));
 
                                                                                                                             return {
                                                                                                                               outputs: [nextGrid, obstacleGrid, freeGrid],
-                                                                                                                              nextState: state
+                                                                                                                              nextState: st
                                                                                                                             };
                                                                                                                           }
                                                                                                                         }),
 
                                                                                                                           'ROBOT_VACUUM_COVERAGE': (id: string, params: any) => ({
-                                                                                                                            id, type: 'ROBOT_VACUUM_COVERAGE',
+                                                                                                                            id, type: 'ROBOT_VACUUM_COVERAGE', directFeedthrough: true,
                                                                                                                             params: {
                                                                                                                               strategy: params.strategy || 'Boustrophedon'
                                                                                                                             },
                                                                                                                             isStateful: true,
                                                                                                                             inputs: [
                                                                                                                               createPort('grid', 'Grid', 'input', Array.from({ length: 30 }, () => Array(30).fill(0)), 'left', 'matrix', 'int32', '%', 50, 'world'),
-                                                                                                                              createPort('x_est', 'X_est', 'input', 0, 'left', 'control', 'float32', 'm', 50, 'world'),
-                                                                                                                              createPort('y_est', 'Y_est', 'input', 0, 'left', 'control', 'float32', 'm', 50, 'world')
+                                                                                                                              createPort('x_est', 'X_est', 'input', 0, 'left', 'continuous', 'float32', 'm', 50, 'world'),
+                                                                                                                              createPort('y_est', 'Y_est', 'input', 0, 'left', 'continuous', 'float32', 'm', 50, 'world')
                                                                                                                             ],
                                                                                                                             outputs: [
-                                                                                                                              createPort('goal_x', 'Goal X', 'output', 0, 'right', 'control', 'float32', 'm', 50, 'world'),
-                                                                                                                              createPort('goal_y', 'Goal Y', 'output', 0, 'right', 'control', 'float32', 'm', 50, 'world'),
+                                                                                                                              createPort('goal_x', 'Goal X', 'output', 0, 'right', 'continuous', 'float32', 'm', 50, 'world'),
+                                                                                                                              createPort('goal_y', 'Goal Y', 'output', 0, 'right', 'continuous', 'float32', 'm', 50, 'world'),
                                                                                                                               createPort('coverage_status', 'Stats', 'output', [0, 0, 0], 'right', 'vector', 'float32', 'none', 50, 'none')
                                                                                                                             ],
                                                                                                                             state: {
@@ -9082,6 +10031,8 @@ return block;
                                                                                                                             icon: 'graduation-cap',
                                                                                                                             description: 'Generates coverage waypoints and tracks coverage status based on lawnmower/boustrophedon sweep.',
                                                                                                                             execute: (ins: any[], p: any, state: any, time: number) => {
+      state = cloneState(state); // execute never mutates the committed state
+
                                                                                                                               const x_est = Number(ins[1] ?? 0);
                                                                                                                               const y_est = Number(ins[2] ?? 0);
 
@@ -9143,47 +10094,75 @@ return block;
                                                                                                                             'ROBOT_VACUUM_GLOBAL_PLANNER': (id: string, params: any) => ({
                                                                                                                               id, type: 'ROBOT_VACUUM_GLOBAL_PLANNER',
                                                                                                                               params: {
-                                                                                                                                algorithm: params.algorithm || 'A*'
+                                                                                                                                algorithm: params.algorithm || 'A*',
+                                                                                                                                inflation: params.inflation ?? 0.3,
+                                                                                                                                robot_radius: params.robot_radius ?? 0.15
                                                                                                                               },
                                                                                                                               inputs: [
                                                                                                                                 createPort('grid', 'Grid', 'input', Array.from({ length: 30 }, () => Array(30).fill(0)), 'left', 'matrix', 'int32', '%', 50, 'world'),
-                                                                                                                                createPort('x_est', 'X_est', 'input', 0, 'left', 'control', 'float32', 'm', 50, 'world'),
-                                                                                                                                createPort('y_est', 'Y_est', 'input', 0, 'left', 'control', 'float32', 'm', 50, 'world'),
-                                                                                                                                createPort('goal_x', 'Goal X', 'input', 0, 'left', 'control', 'float32', 'm', 50, 'world'),
-                                                                                                                                createPort('goal_y', 'Goal Y', 'input', 0, 'left', 'control', 'float32', 'm', 50, 'world')
+                                                                                                                                createPort('x_est', 'X_est', 'input', 0, 'left', 'continuous', 'float32', 'm', 50, 'world'),
+                                                                                                                                createPort('y_est', 'Y_est', 'input', 0, 'left', 'continuous', 'float32', 'm', 50, 'world'),
+                                                                                                                                createPort('goal_x', 'Goal X', 'input', 0, 'left', 'continuous', 'float32', 'm', 50, 'world'),
+                                                                                                                                createPort('goal_y', 'Goal Y', 'input', 0, 'left', 'continuous', 'float32', 'm', 50, 'world')
                                                                                                                               ],
                                                                                                                               outputs: [
                                                                                                                                 createPort('planned_path', 'Path', 'output', [0, 0], 'right', 'vector', 'float32', 'm', 50, 'world'),
-                                                                                                                                createPort('target_x', 'Target X', 'output', 0, 'right', 'control', 'float32', 'm', 50, 'world'),
-                                                                                                                                createPort('target_y', 'Target Y', 'output', 0, 'right', 'control', 'float32', 'm', 50, 'world')
+                                                                                                                                createPort('target_x', 'Target X', 'output', 0, 'right', 'continuous', 'float32', 'm', 50, 'world'),
+                                                                                                                                createPort('target_y', 'Target Y', 'output', 0, 'right', 'continuous', 'float32', 'm', 50, 'world')
                                                                                                                               ],
                                                                                                                               icon: 'graduation-cap',
                                                                                                                               description: 'Finds collision-free paths using A* and outputs the next local waypoint target.',
                                                                                                                               execute: (ins: any[], p: any, state: any, time: number) => {
-                                                                                                                                const goal_x = Number(ins[3] ?? 0);
-                                                                                                                                const goal_y = Number(ins[4] ?? 0);
-                                                                                                                                return {
-                                                                                                                                  outputs: [[goal_x, goal_y], goal_x, goal_y]
-                                                                                                                                };
-                                                                                                                              }
-                                                                                                                            }),
+                                                                                                                                  const num = (v: unknown) => (typeof v === 'number' ? v : Number.NaN);
+                                                                                                                                  const sx = num(ins[1]), sy = num(ins[2]), goal_x = num(ins[3]), goal_y = num(ins[4]);
+                                                                                                                                  const grid = xbGrid30(ins[0]);
+                                                                                                                                  const inflation = Number(p?.inflation ?? 0.3);
+                                                                                                                                  const robotRadius = Number(p?.robot_radius ?? 0.15);
+                                                                                                                                  if (grid === null || !Number.isFinite(sx) || !Number.isFinite(sy) || !Number.isFinite(goal_x) || !Number.isFinite(goal_y)) {
+                                                                                                                                    return xbParamError([[], Number.isFinite(sx) ? sx : 0, Number.isFinite(sy) ? sy : 0], 'Global planner: the grid must be 30 x 30 numeric and the start and goal coordinates finite numbers.');
+                                                                                                                                  }
+                                                                                                                                  if (!(Number.isFinite(inflation) && inflation >= 0) || !(Number.isFinite(robotRadius) && robotRadius >= 0)) {
+                                                                                                                                    return xbParamError([[], sx, sy], 'Global planner: inflation and robot_radius must be finite numbers >= 0.');
+                                                                                                                                  }
+                                                                                                                                  const start: [number, number] = [sx, sy];
+                                                                                                                                  const goal: [number, number] = [goal_x, goal_y];
+                                                                                                                                  const activeMatlab = g_isMatlabActive || Math.abs(sx) > 3.05 || Math.abs(sy) > 3.05 || Math.abs(goal_x) > 3.05 || Math.abs(goal_y) > 3.05;
+                                                                                                                                  // Straight line free for the robot footprint: the goal is the next waypoint.
+                                                                                                                                  if (xbLegClearOfGrid(start, goal, grid, robotRadius, activeMatlab)) {
+                                                                                                                                    return { outputs: [[start, goal], goal_x, goal_y] };
+                                                                                                                                  }
+                                                                                                                                  // A* around the occupied cells (inflation = distance kept between cell centres).
+                                                                                                                                  const cells = astar_planner(start, goal, grid, inflation, 1.0, activeMatlab, robotRadius);
+                                                                                                                                  if (cells.length === 0) {
+                                                                                                                                    // No path: the planned path is empty (the failure report) and the target holds the current position.
+                                                                                                                                    return { outputs: [[], sx, sy] };
+
+                                                                                                                                  }
+                                                                                                                                  const path: [number, number][] = [start, ...cells.slice(1, -1), goal];
+                                                                                                                                  let next = 1;
+                                                                                                                                  for (let j = path.length - 1; j >= 1; j--) {
+                                                                                                                                    if (xbLegClearOfGrid(start, path[j], grid, robotRadius, activeMatlab)) { next = j; break; }
+                                                                                                                                  }
+                                                                                                                                  return { outputs: [path, path[next][0], path[next][1]] };
+                                                                                                                                }
+                                                                                                                              }),
 
                                                                                                                               'ROBOT_VACUUM_OBSTACLE_AVOIDANCE': (id: string, params: any) => ({
-                                                                                                                                id, type: 'ROBOT_VACUUM_OBSTACLE_AVOIDANCE',
+                                                                                                                                id, type: 'ROBOT_VACUUM_OBSTACLE_AVOIDANCE', directFeedthrough: true,
                                                                                                                                 params: {
                                                                                                                                   algorithm: params.algorithm || 'VFH'
                                                                                                                                 },
                                                                                                                                 isStateful: true,
                                                                                                                                 inputs: [
                                                                                                                                   createPort('lidar_ranges', 'Ranges', 'input', [0, 0, 0, 0, 0, 0, 0, 0], 'left', 'vector', 'float32', 'm', 50, 'body'),
-                                                                                                                                  createPort('target_x', 'Target X', 'input', 0, 'left', 'control', 'float32', 'm', 50, 'world'),
-                                                                                                                                  createPort('target_y', 'Target Y', 'input', 0, 'left', 'control', 'float32', 'm', 50, 'world')
+                                                                                                                                  createPort('target_x', 'Target X', 'input', 0, 'left', 'continuous', 'float32', 'm', 50, 'world'),
+                                                                                                                                  createPort('target_y', 'Target Y', 'input', 0, 'left', 'continuous', 'float32', 'm', 50, 'world')
                                                                                                                                 ],
                                                                                                                                 outputs: [
-                                                                                                                                  createPort('safe_x', 'Safe X', 'output', 0, 'right', 'control', 'float32', 'm', 50, 'world'),
-                                                                                                                                  createPort('safe_y', 'Safe Y', 'output', 0, 'right', 'control', 'float32', 'm', 50, 'world'),
+                                                                                                                                  createPort('safe_x', 'Safe X', 'output', 0, 'right', 'continuous', 'float32', 'm', 50, 'world'),
+                                                                                                                                  createPort('safe_y', 'Safe Y', 'output', 0, 'right', 'continuous', 'float32', 'm', 50, 'world'),
                                                                                                                                   createPort('velocity_constraints', 'V_const', 'output', [0.22, 1.6], 'right', 'vector', 'float32', 'none', 50, 'none'),
-                                                                                                                                  createPort('nav_state', 'State', 'output', 5, 'right', 'control', 'int32', 'none', 50, 'none')
+                                                                                                                                  createPort('nav_state', 'State', 'output', 5, 'right', 'continuous', 'int32', 'none', 50, 'none')
                                                                                                                                 ],
                                                                                                                                 state: {
                                                                                                                                   navState: 5,
@@ -9192,22 +10171,23 @@ return block;
                                                                                                                                 icon: 'graduation-cap',
                                                                                                                                 description: 'Computes velocity limits and safe local waypoint trajectories to avoid dynamic/unexpected obstacles.',
                                                                                                                                 execute: (ins: any[], p: any, state: any, time: number) => {
+ const st: any = { ...state }; // the committed state is never written (a faulted step restores it exactly)
                                                                                                                                   const ranges = ins[0] || [0, 0, 0, 0, 0, 0, 0, 0];
                                                                                                                                   const target_x = Number(ins[1] ?? 0);
                                                                                                                                   const target_y = Number(ins[2] ?? 0);
 
                                                                                                                                   const frontObstacle = ranges[0] < 0.4 || ranges[1] < 0.35 || ranges[7] < 0.35;
 
-                                                                                                                                  let currentMode = state.navState ?? 5;
+                                                                                                                                  let currentMode = st.navState ?? 5;
                                                                                                                                   if (currentMode !== 1 && currentMode !== 9 && currentMode !== 7) {
                                                                                                                                     if (frontObstacle) {
-                                                                                                                                      state.prevNavState = currentMode;
+                                                                                                                                      st.prevNavState = currentMode;
                                                                                                                                       currentMode = 7; // Obstacle Avoidance spin
                                                                                                                                     }
                                                                                                                                   } else if (currentMode === 7 && !frontObstacle) {
-                                                                                                                                    currentMode = state.prevNavState !== undefined ? state.prevNavState : 5;
+                                                                                                                                    currentMode = st.prevNavState !== undefined ? st.prevNavState : 5;
                                                                                                                                   }
-                                                                                                                                  state.navState = currentMode;
+                                                                                                                                  st.navState = currentMode;
 
                                                                                                                                   let max_v = 0.22;
                                                                                                                                   let max_w = 1.6;
@@ -9221,7 +10201,7 @@ return block;
 
                                                                                                                                   return {
                                                                                                                                     outputs: [safe_x, safe_y, [max_v, max_w], currentMode],
-                                                                                                                                    nextState: state
+                                                                                                                                    nextState: st
                                                                                                                                   };
                                                                                                                                 }
                                                                                                                               }),
@@ -9232,16 +10212,16 @@ return block;
                                                                                                                                     controller_type: params.controller_type || 'Pure Pursuit'
                                                                                                                                   },
                                                                                                                                   inputs: [
-                                                                                                                                    createPort('x_est', 'X_est', 'input', 0, 'left', 'control', 'float32', 'm', 50, 'world'),
-                                                                                                                                    createPort('y_est', 'Y_est', 'input', 0, 'left', 'control', 'float32', 'm', 50, 'world'),
-                                                                                                                                    createPort('theta_est', 'θ_est', 'input', 0, 'left', 'control', 'float32', 'rad', 50, 'world'),
-                                                                                                                                    createPort('target_x', 'Target X', 'input', 0, 'left', 'control', 'float32', 'm', 50, 'world'),
-                                                                                                                                    createPort('target_y', 'Target Y', 'input', 0, 'left', 'control', 'float32', 'm', 50, 'world'),
+                                                                                                                                    createPort('x_est', 'X_est', 'input', 0, 'left', 'continuous', 'float32', 'm', 50, 'world'),
+                                                                                                                                    createPort('y_est', 'Y_est', 'input', 0, 'left', 'continuous', 'float32', 'm', 50, 'world'),
+                                                                                                                                    createPort('theta_est', 'θ_est', 'input', 0, 'left', 'continuous', 'float32', 'rad', 50, 'world'),
+                                                                                                                                    createPort('target_x', 'Target X', 'input', 0, 'left', 'continuous', 'float32', 'm', 50, 'world'),
+                                                                                                                                    createPort('target_y', 'Target Y', 'input', 0, 'left', 'continuous', 'float32', 'm', 50, 'world'),
                                                                                                                                     createPort('velocity_constraints', 'V_const', 'input', [0.22, 1.6], 'left', 'vector', 'float32', 'none', 50, 'none')
                                                                                                                                   ],
                                                                                                                                   outputs: [
-                                                                                                                                    createPort('v_cmd', 'V_cmd', 'output', 0, 'right', 'control', 'float32', 'm/s', 50, 'body'),
-                                                                                                                                    createPort('w_cmd', 'w_cmd', 'output', 0, 'right', 'control', 'float32', 'rad/s', 50, 'body')
+                                                                                                                                    createPort('v_cmd', 'V_cmd', 'output', 0, 'right', 'continuous', 'float32', 'm/s', 50, 'body'),
+                                                                                                                                    createPort('w_cmd', 'w_cmd', 'output', 0, 'right', 'continuous', 'float32', 'rad/s', 50, 'body')
                                                                                                                                   ],
                                                                                                                                   icon: 'graduation-cap',
                                                                                                                                   description: 'Steering motion controller executing path tracking algorithms like Pure Pursuit.',
@@ -9282,23 +10262,23 @@ return block;
                                                                                                                                 }),
 
                                                                                                                                   'ROBOT_VACUUM_MOTOR_COMMAND': (id: string, params: any) => ({
-                                                                                                                                    id, type: 'ROBOT_VACUUM_MOTOR_COMMAND',
+                                                                                                                                    id, type: 'ROBOT_VACUUM_MOTOR_COMMAND', directFeedthrough: true,
                                                                                                                                     params: {
-                                                                                                                                      wheel_radius: params.wheel_radius || 0.033,
-                                                                                                                                      wheel_separation: params.wheel_separation || 0.16,
-                                                                                                                                      Kp_wheel: params.Kp_wheel || 12.0,
-                                                                                                                                      Ki_wheel: params.Ki_wheel || 45.0
+                                                                                                                                      wheel_radius: params.wheel_radius ?? 0.033,
+                                                                                                                                      wheel_separation: params.wheel_separation ?? 0.16,
+                                                                                                                                      Kp_wheel: params.Kp_wheel ?? 12.0,
+                                                                                                                                      Ki_wheel: params.Ki_wheel ?? 45.0
                                                                                                                                     },
                                                                                                                                     isStateful: true,
                                                                                                                                     inputs: [
-                                                                                                                                      createPort('v_cmd', 'V_cmd', 'input', 0, 'left', 'control', 'float32', 'm/s', 50, 'body'),
-                                                                                                                                      createPort('w_cmd', 'w_cmd', 'input', 0, 'left', 'control', 'float32', 'rad/s', 50, 'body'),
-                                                                                                                                      createPort('omega_L', 'ω_L', 'input', 0, 'left', 'control', 'float32', 'rad/s', 100, 'motor'),
-                                                                                                                                      createPort('omega_R', 'ω_R', 'input', 0, 'left', 'control', 'float32', 'rad/s', 100, 'motor')
+                                                                                                                                      createPort('v_cmd', 'V_cmd', 'input', 0, 'left', 'continuous', 'float32', 'm/s', 50, 'body'),
+                                                                                                                                      createPort('w_cmd', 'w_cmd', 'input', 0, 'left', 'continuous', 'float32', 'rad/s', 50, 'body'),
+                                                                                                                                      createPort('omega_L', 'ω_L', 'input', 0, 'left', 'continuous', 'float32', 'rad/s', 100, 'motor'),
+                                                                                                                                      createPort('omega_R', 'ω_R', 'input', 0, 'left', 'continuous', 'float32', 'rad/s', 100, 'motor')
                                                                                                                                     ],
                                                                                                                                     outputs: [
-                                                                                                                                      createPort('V_cmd_L', 'V_L', 'output', 0, 'right', 'control', 'float32', 'V', 100, 'motor'),
-                                                                                                                                      createPort('V_cmd_R', 'V_R', 'output', 0, 'right', 'control', 'float32', 'V', 100, 'motor')
+                                                                                                                                      createPort('V_cmd_L', 'V_L', 'output', 0, 'right', 'continuous', 'float32', 'V', 100, 'motor'),
+                                                                                                                                      createPort('V_cmd_R', 'V_R', 'output', 0, 'right', 'continuous', 'float32', 'V', 100, 'motor')
                                                                                                                                     ],
                                                                                                                                     state: {
                                                                                                                                       int_errL: 0,
@@ -9313,10 +10293,10 @@ return block;
                                                                                                                                       const omega_L = Number(ins[2] ?? 0);
                                                                                                                                       const omega_R = Number(ins[3] ?? 0);
 
-                                                                                                                                      const wheel_radius = Number(p.wheel_radius || 0.033);
-                                                                                                                                      const wheel_separation = Number(p.wheel_separation || 0.16);
-                                                                                                                                      const Kp = Number(p.Kp_wheel || 12.0);
-                                                                                                                                      const Ki = Number(p.Ki_wheel || 45.0);
+                                                                                                                                      const wheel_radius = Number(p.wheel_radius ?? 0.033);
+                                                                                                                                      const wheel_separation = Number(p.wheel_separation ?? 0.16);
+                                                                                                                                      const Kp = Number(p.Kp_wheel ?? 12.0);
+                                                                                                                                      const Ki = Number(p.Ki_wheel ?? 45.0);
                                                                                                                                       const V_bat = 12.0;
 
                                                                                                                                       const omegaL_ref = (v_cmd - w_cmd * wheel_separation / 2) / wheel_radius;
@@ -9347,24 +10327,24 @@ return block;
                                                                                                                                       params: {},
                                                                                                                                       isStateful: true,
                                                                                                                                       inputs: [
-                                                                                                                                        createPort('x', 'X_true', 'input', 0, 'left', 'control', 'float32', 'm', 100, 'world'),
-                                                                                                                                        createPort('y', 'Y_true', 'input', 0, 'left', 'control', 'float32', 'm', 100, 'world'),
-                                                                                                                                        createPort('theta', 'θ_true', 'input', 0, 'left', 'control', 'float32', 'rad', 100, 'world'),
-                                                                                                                                        createPort('x_est', 'X_est', 'input', 0, 'left', 'control', 'float32', 'm', 50, 'world'),
-                                                                                                                                        createPort('y_est', 'Y_est', 'input', 0, 'left', 'control', 'float32', 'm', 50, 'world'),
-                                                                                                                                        createPort('theta_est', 'θ_est', 'input', 0, 'left', 'control', 'float32', 'rad', 50, 'world'),
+                                                                                                                                        createPort('x', 'X_true', 'input', 0, 'left', 'continuous', 'float32', 'm', 100, 'world'),
+                                                                                                                                        createPort('y', 'Y_true', 'input', 0, 'left', 'continuous', 'float32', 'm', 100, 'world'),
+                                                                                                                                        createPort('theta', 'θ_true', 'input', 0, 'left', 'continuous', 'float32', 'rad', 100, 'world'),
+                                                                                                                                        createPort('x_est', 'X_est', 'input', 0, 'left', 'continuous', 'float32', 'm', 50, 'world'),
+                                                                                                                                        createPort('y_est', 'Y_est', 'input', 0, 'left', 'continuous', 'float32', 'm', 50, 'world'),
+                                                                                                                                        createPort('theta_est', 'θ_est', 'input', 0, 'left', 'continuous', 'float32', 'rad', 50, 'world'),
                                                                                                                                         createPort('grid', 'Grid', 'input', Array.from({ length: 30 }, () => Array(30).fill(0)), 'bottom', 'matrix', 'int32', '%', 50, 'world'),
                                                                                                                                         createPort('lidar_ranges', 'Ranges', 'input', [0, 0, 0, 0, 0, 0, 0, 0], 'bottom', 'vector', 'float32', 'm', 50, 'body'),
-                                                                                                                                        createPort('target_x', 'Target X', 'input', 0, 'bottom', 'control', 'float32', 'm', 50, 'world'),
-                                                                                                                                        createPort('target_y', 'Target Y', 'input', 0, 'bottom', 'control', 'float32', 'm', 50, 'world'),
-                                                                                                                                        createPort('nav_state', 'State', 'input', 5, 'bottom', 'control', 'int32', 'none', 50, 'none'),
-                                                                                                                                        createPort('battery_level', 'Bat', 'input', 100, 'bottom', 'control', 'float32', '%', 100, 'none'),
+                                                                                                                                        createPort('target_x', 'Target X', 'input', 0, 'bottom', 'continuous', 'float32', 'm', 50, 'world'),
+                                                                                                                                        createPort('target_y', 'Target Y', 'input', 0, 'bottom', 'continuous', 'float32', 'm', 50, 'world'),
+                                                                                                                                        createPort('nav_state', 'State', 'input', 5, 'bottom', 'continuous', 'int32', 'none', 50, 'none'),
+                                                                                                                                        createPort('battery_level', 'Bat', 'input', 100, 'bottom', 'continuous', 'float32', '%', 100, 'none'),
                                                                                                                                         createPort('comm_stats', 'Comm Stats', 'input', [50.0, 0, 0], 'bottom', 'vector', 'float32', 'none', 50, 'none'),
                                                                                                                                         createPort('nav_stats', 'Nav Stats', 'input', [0, 100, 0, 100], 'bottom', 'vector', 'float32', 'none', 50, 'none'),
-                                                                                                                                        createPort('confidence', 'Conf', 'input', 100, 'bottom', 'control', 'float32', '%', 50, 'none')
+                                                                                                                                        createPort('confidence', 'Conf', 'input', 100, 'bottom', 'continuous', 'float32', '%', 50, 'none')
                                                                                                                                       ],
                                                                                                                                       outputs: [
-                                                                                                                                        createPort('animation', 'Anim', 'output', 0, 'right', 'control', 'float32', 'none', 50, 'none'),
+                                                                                                                                        createPort('animation', 'Anim', 'output', 0, 'right', 'continuous', 'float32', 'none', 50, 'none'),
                                                                                                                                         createPort('diagnostic_plots', 'Diag', 'output', [0, 0], 'right', 'vector', 'float32', 'none', 50, 'none')
                                                                                                                                       ],
                                                                                                                                       state: {
@@ -9391,6 +10371,8 @@ return block;
                                                                                                                                       icon: 'graduation-cap',
                                                                                                                                       description: 'Visualizer representing coverage grid trails, true robot, EKF estimated chevrons, and LiDAR scans.',
                                                                                                                                       execute: (ins: any[], p: any, state: any, time: number) => {
+      state = cloneState(state); // execute never mutates the committed state
+
                                                                                                                                         const rx = Number(ins[0] ?? 0);
                                                                                                                                         const ry = Number(ins[1] ?? 0);
                                                                                                                                         const rtheta = Number(ins[2] ?? 0);
@@ -9472,45 +10454,35 @@ return block;
 
                                                                                                                                       // --- Membership Functions ---
 
-                                                                                                                                      'FUZZY_MF_TRIMF': (id, params) => ({
-                                                                                                                                        id, type: 'FUZZY_MF_TRIMF',
-                                                                                                                                        params: { a: params.a ?? -1, b: params.b ?? 0, c: params.c ?? 1 },
-                                                                                                                                        inputs: [createPort('x', 'x', 'input', 0, 'left', 'continuous')],
-                                                                                                                                        outputs: [createPort('mu', 'μ', 'output', 0, 'right', 'continuous')],
-                                                                                                                                        icon: 'activity',
-                                                                                                                                        equation: 'μ = max(0, min((x−a)/(b−a), (c−x)/(c−b)))',
-                                                                                                                                        description: 'Triangular membership function. Computes the degree of membership μ ∈ [0,1] for a crisp input x, given vertex points a ≤ b ≤ c.',
-                                                                                                                                        execute: (ins, p) => {
-                                                                                                                                          const x = Number(ins[0]);
-                                                                                                                                          const a = Number(p.a), b = Number(p.b), c = Number(p.c);
-                                                                                                                                          let mu = 0;
-                                                                                                                                          if (b === a && b === c) mu = (x === b) ? 1 : 0;
-                                                                                                                                          else if (x <= a || x >= c) mu = 0;
-                                                                                                                                          else if (x <= b) mu = (b === a) ? 1 : (x - a) / (b - a);
-                                                                                                                                          else mu = (c === b) ? 1 : (c - x) / (c - b);
-                                                                                                                                          return { outputs: [Math.max(0, Math.min(1, mu))] };
-                                                                                                                                        }
-                                                                                                                                      }),
+  'FUZZY_MF_TRIMF': (id, params) => ({
+    id, type: 'FUZZY_MF_TRIMF',
+    params: { a: params.a ?? -1, b: params.b ?? 0, c: params.c ?? 1 },
+    inputs: [createPort('x', 'x', 'input', 0, 'left', 'continuous')],
+    outputs: [createPort('mu', 'μ', 'output', 0, 'right', 'continuous')],
+    icon: 'activity',
+    equation: 'μ = max(0, min((x−a)/(b−a), (c−x)/(c−b)))',
+    description: 'Triangular membership function. Computes the degree of membership μ ∈ [0,1] for a crisp input x, given vertex points a ≤ b ≤ c.',
+    execute: (ins, p) => {
+      const x = ins[0];
+      if (typeof x !== 'number' || Number.isNaN(x)) return { outputs: [0], ...fzNanDiagnostic('FUZZY_MF_TRIMF') };
+      return { outputs: [fzTrimf(x, Number(p.a), Number(p.b), Number(p.c))] };
+    }
+  }),
 
-                                                                                                                                        'FUZZY_MF_TRAPMF': (id, params) => ({
-                                                                                                                                          id, type: 'FUZZY_MF_TRAPMF',
-                                                                                                                                          params: { a: params.a ?? -2, b: params.b ?? -1, c: params.c ?? 1, d: params.d ?? 2 },
-                                                                                                                                          inputs: [createPort('x', 'x', 'input', 0, 'left', 'continuous')],
-                                                                                                                                          outputs: [createPort('mu', 'μ', 'output', 0, 'right', 'continuous')],
-                                                                                                                                          icon: 'activity',
-                                                                                                                                          equation: 'μ = max(0, min((x−a)/(b−a), 1, (d−x)/(d−c)))',
-                                                                                                                                          description: 'Trapezoidal membership function. Computes μ ∈ [0,1] for input x with shoulder points a, b, c, d where a ≤ b ≤ c ≤ d.',
-                                                                                                                                          execute: (ins, p) => {
-                                                                                                                                            const x = Number(ins[0]);
-                                                                                                                                            const a = Number(p.a), b = Number(p.b), c = Number(p.c), d = Number(p.d);
-                                                                                                                                            let mu = 0;
-                                                                                                                                            if (x <= a || x >= d) mu = 0;
-                                                                                                                                            else if (x >= b && x <= c) mu = 1;
-                                                                                                                                            else if (x < b) mu = (b === a) ? 1 : (x - a) / (b - a);
-                                                                                                                                            else mu = (d === c) ? 1 : (d - x) / (d - c);
-                                                                                                                                            return { outputs: [Math.max(0, Math.min(1, mu))] };
-                                                                                                                                          }
-                                                                                                                                        }),
+  'FUZZY_MF_TRAPMF': (id, params) => ({
+    id, type: 'FUZZY_MF_TRAPMF',
+    params: { a: params.a ?? -2, b: params.b ?? -1, c: params.c ?? 1, d: params.d ?? 2 },
+    inputs: [createPort('x', 'x', 'input', 0, 'left', 'continuous')],
+    outputs: [createPort('mu', 'μ', 'output', 0, 'right', 'continuous')],
+    icon: 'activity',
+    equation: 'μ = max(0, min((x−a)/(b−a), 1, (d−x)/(d−c)))',
+    description: 'Trapezoidal membership function. Computes μ ∈ [0,1] for input x with shoulder points a, b, c, d where a ≤ b ≤ c ≤ d.',
+    execute: (ins, p) => {
+      const x = ins[0];
+      if (typeof x !== 'number' || Number.isNaN(x)) return { outputs: [0], ...fzNanDiagnostic('FUZZY_MF_TRAPMF') };
+      return { outputs: [fzTrapmf(x, Number(p.a), Number(p.b), Number(p.c), Number(p.d))] };
+    }
+  }),
 
                                                                                                                                           'FUZZY_MF_GAUSSMF': (id, params) => ({
                                                                                                                                             id, type: 'FUZZY_MF_GAUSSMF',
@@ -9521,11 +10493,10 @@ return block;
                                                                                                                                             equation: 'μ = exp(−(x−c)² / (2σ²))',
                                                                                                                                             description: 'Gaussian membership function. Computes a smooth bell-curve membership grade centered at c with spread σ.',
                                                                                                                                             execute: (ins, p) => {
-                                                                                                                                              const x = Number(ins[0]);
                                                                                                                                               const sigma = Number(p.sigma) || 1;
                                                                                                                                               const c = Number(p.c);
-                                                                                                                                              const mu = Math.exp(-Math.pow(x - c, 2) / (2 * sigma * sigma));
-                                                                                                                                              return { outputs: [mu] };
+                                                                                                                                              // gaussmf is element-wise over its input (Fuzzy Logic Toolbox gaussmf(x, [sigma c]) for a vector x).
+                                                                                                                                              return ewResult([ins[0]], ([x]) => Math.exp(-Math.pow(Number(x) - c, 2) / (2 * sigma * sigma)));
                                                                                                                                             }
                                                                                                                                           }),
 
@@ -9538,142 +10509,116 @@ return block;
                                                                                                                                               equation: 'μ = 1 / (1 + exp(−a·(x−c)))',
                                                                                                                                               description: 'Sigmoidal membership function. Produces a smooth S-shaped curve with slope a and crossover point c.',
                                                                                                                                               execute: (ins, p) => {
-                                                                                                                                                const x = Number(ins[0]);
                                                                                                                                                 const a = Number(p.a) || 2;
                                                                                                                                                 const c = Number(p.c);
-                                                                                                                                                const mu = 1 / (1 + Math.exp(-a * (x - c)));
-                                                                                                                                                return { outputs: [mu] };
+                                                                                                                                                // sigmf is element-wise over its input (Fuzzy Logic Toolbox sigmf(x, [a c]) for a vector x).
+                                                                                                                                                return ewResult([ins[0]], ([x]) => 1 / (1 + Math.exp(-a * (Number(x) - c))));
                                                                                                                                               }
                                                                                                                                             }),
 
                                                                                                                                               // --- Fuzzy Operators ---
 
-                                                                                                                                              'FUZZY_AND': (id, params) => ({
-                                                                                                                                                id, type: 'FUZZY_AND',
-                                                                                                                                                params: { method: params.method || 'min', numInputs: params.numInputs || 2 },
-                                                                                                                                                allowDynamicInputs: true,
-                                                                                                                                                inputs: Array.from({ length: params.numInputs || 2 }, (_, i) => createPort(`in${i + 1}`, `μ${i + 1}`, 'input', 0, 'left', 'continuous')),
-                                                                                                                                                outputs: [createPort('out', 'μ_out', 'output', 0, 'right', 'continuous')],
-                                                                                                                                                icon: 'plus',
-                                                                                                                                                equation: 'min: μ = min(μ₁,μ₂,...)\nprod: μ = Π(μᵢ)',
-                                                                                                                                                description: 'Fuzzy AND operator (T-norm). Combines membership grades using minimum or algebraic product.',
-                                                                                                                                                execute: (ins, p) => {
-                                                                                                                                                  const vals = ins.map(v => Math.max(0, Math.min(1, Number(v) || 0)));
-                                                                                                                                                  let result: number;
-                                                                                                                                                  if (p.method === 'product') {
-                                                                                                                                                    result = vals.reduce((acc, v) => acc * v, 1);
-                                                                                                                                                  } else {
-                                                                                                                                                    result = Math.min(...vals);
-                                                                                                                                                  }
-                                                                                                                                                  return { outputs: [result] };
-                                                                                                                                                }
-                                                                                                                                              }),
+  'FUZZY_AND': (id, params) => ({
+    id, type: 'FUZZY_AND',
+    params: { method: params.method || 'min', numInputs: params.numInputs ?? 2 },
+    allowDynamicInputs: true,
+    inputs: Array.from({ length: params.numInputs ?? 2 }, (_, i) => createPort(`in${i + 1}`, `μ${i + 1}`, 'input', 0, 'left', 'continuous')),
+    outputs: [createPort('out', 'μ_out', 'output', 0, 'right', 'continuous')],
+    icon: 'plus',
+    equation: 'min: μ = min(μ₁,μ₂,...)\nprod: μ = Π(μᵢ)',
+    description: 'Fuzzy AND operator (T-norm). Combines membership grades using minimum or algebraic product. Grades are not clipped (MATLAB).',
+    execute: (ins, p) => {
+      if (ins.length === 0 || !fzValid(ins)) return { outputs: [NaN], ...fzNanDiagnostic('FUZZY_AND') };
+      const vals = ins as number[];
+      const result = p.method === 'product' ? vals.reduce((acc, v) => acc * v, 1) : Math.min(...vals);
+      return { outputs: [result] };
+    }
+  }),
 
-                                                                                                                                                'FUZZY_OR': (id, params) => ({
-                                                                                                                                                  id, type: 'FUZZY_OR',
-                                                                                                                                                  params: { method: params.method || 'max', numInputs: params.numInputs || 2 },
-                                                                                                                                                  allowDynamicInputs: true,
-                                                                                                                                                  inputs: Array.from({ length: params.numInputs || 2 }, (_, i) => createPort(`in${i + 1}`, `μ${i + 1}`, 'input', 0, 'left', 'continuous')),
-                                                                                                                                                  outputs: [createPort('out', 'μ_out', 'output', 0, 'right', 'continuous')],
-                                                                                                                                                  icon: 'grid',
-                                                                                                                                                  equation: 'max: μ = max(μ₁,μ₂,...)\nprobor: μ = μ₁+μ₂−μ₁·μ₂',
-                                                                                                                                                  description: 'Fuzzy OR operator (S-norm). Combines membership grades using maximum or probabilistic sum.',
-                                                                                                                                                  execute: (ins, p) => {
-                                                                                                                                                    const vals = ins.map(v => Math.max(0, Math.min(1, Number(v) || 0)));
-                                                                                                                                                    let result: number;
-                                                                                                                                                    if (p.method === 'probor') {
-                                                                                                                                                      result = vals.reduce((acc, v) => acc + v - acc * v, 0);
-                                                                                                                                                    } else {
-                                                                                                                                                      result = Math.max(...vals);
-                                                                                                                                                    }
-                                                                                                                                                    return { outputs: [result] };
-                                                                                                                                                  }
-                                                                                                                                                }),
+  'FUZZY_OR': (id, params) => ({
+    id, type: 'FUZZY_OR',
+    params: { method: params.method || 'max', numInputs: params.numInputs ?? 2 },
+    allowDynamicInputs: true,
+    inputs: Array.from({ length: params.numInputs ?? 2 }, (_, i) => createPort(`in${i + 1}`, `μ${i + 1}`, 'input', 0, 'left', 'continuous')),
+    outputs: [createPort('out', 'μ_out', 'output', 0, 'right', 'continuous')],
+    icon: 'grid',
+    equation: 'max: μ = max(μ₁,μ₂,...)\nprobor: μ = μ₁+μ₂−μ₁·μ₂',
+    description: 'Fuzzy OR operator (S-norm). Combines membership grades using maximum or probabilistic sum. Grades are not clipped (MATLAB).',
+    execute: (ins, p) => {
+      if (ins.length === 0 || !fzValid(ins)) return { outputs: [NaN], ...fzNanDiagnostic('FUZZY_OR') };
+      const vals = ins as number[];
+      const result = p.method === 'probor' ? vals.reduce((acc, v) => acc + v - acc * v, 0) : Math.max(...vals);
+      return { outputs: [result] };
+    }
+  }),
 
-                                                                                                                                                  'FUZZY_NOT': (id) => ({
-                                                                                                                                                    id, type: 'FUZZY_NOT', params: {},
-                                                                                                                                                    inputs: [createPort('in', 'μ', 'input', 0, 'left', 'continuous')],
-                                                                                                                                                    outputs: [createPort('out', '1−μ', 'output', 0, 'right', 'continuous')],
-                                                                                                                                                    icon: 'minus-circle',
-                                                                                                                                                    equation: 'μ_out = 1 − μ_in',
-                                                                                                                                                    description: 'Fuzzy complement (NOT). Outputs the complement of the input membership grade.',
-                                                                                                                                                    execute: (ins) => {
-                                                                                                                                                      const mu = Math.max(0, Math.min(1, Number(ins[0]) || 0));
-                                                                                                                                                      return { outputs: [1 - mu] };
-                                                                                                                                                    }
-                                                                                                                                                  }),
+  'FUZZY_NOT': (id) => ({
+    id, type: 'FUZZY_NOT', params: {},
+    inputs: [createPort('in', 'μ', 'input', 0, 'left', 'continuous')],
+    outputs: [createPort('out', '1−μ', 'output', 0, 'right', 'continuous')],
+    icon: 'minus-circle',
+    equation: 'μ_out = 1 − μ_in',
+    description: 'Fuzzy complement (NOT). Outputs the complement of the input membership grade (not clipped, MATLAB).',
+    execute: (ins) => {
+      if (!fzValid([ins[0]])) return { outputs: [NaN], ...fzNanDiagnostic('FUZZY_NOT') };
+      return { outputs: [1 - (ins[0] as number)] };
+    }
+  }),
 
-                                                                                                                                                    // --- Fuzzy Inference ---
+  // --- Fuzzy Inference ---
 
-                                                                                                                                                    'FUZZY_RULE': (id, params) => ({
-                                                                                                                                                      id, type: 'FUZZY_RULE',
-                                                                                                                                                      params: {
-                                                                                                                                                        operator: params.operator || 'AND',
-                                                                                                                                                        implication: params.implication || 'min',
-                                                                                                                                                        numAntecedents: params.numAntecedents || 2
-                                                                                                                                                      },
-                                                                                                                                                      allowDynamicInputs: true,
-                                                                                                                                                      inputs: [
-                                                                                                                                                        ...Array.from({ length: params.numAntecedents || 2 }, (_, i) => createPort(`ant${i + 1}`, `μ_ant${i + 1}`, 'input', 0, 'left', 'continuous')),
-                                                                                                                                                        createPort('cons', 'Cons', 'input', 0, 'bottom', 'continuous')
-                                                                                                                                                      ],
-                                                                                                                                                      outputs: [
-                                                                                                                                                        createPort('strength', 'Strength', 'output', 0, 'right', 'continuous'),
-                                                                                                                                                        createPort('weighted', 'Weighted', 'output', 0, 'right', 'continuous')
-                                                                                                                                                      ],
-                                                                                                                                                      icon: 'settings',
-                                                                                                                                                      equation: 'strength = op(μ₁,μ₂,...)\nweighted = strength × consequent',
-                                                                                                                                                      description: 'Evaluates a single fuzzy rule. Combines antecedent membership grades via AND/OR to produce a firing strength, then applies implication to the consequent.',
-                                                                                                                                                      execute: (ins, p) => {
-                                                                                                                                                        const numAnt = Number(p.numAntecedents) || 2;
-                                                                                                                                                        const antecedents = ins.slice(0, numAnt).map(v => Math.max(0, Math.min(1, Number(v) || 0)));
-                                                                                                                                                        const consequent = Number(ins[numAnt]) || 0;
-
-                                                                                                                                                        let strength: number;
-                                                                                                                                                        if (p.operator === 'OR') {
-                                                                                                                                                          strength = Math.max(...antecedents);
-                                                                                                                                                        } else {
-                                                                                                                                                          strength = Math.min(...antecedents);
-                                                                                                                                                        }
-
-                                                                                                                                                        if (p.implication === 'prod') {
-                                                                                                                                                          return { outputs: [strength, strength * consequent] };
-                                                                                                                                                        }
-                                                                                                                                                        return { outputs: [strength, strength * consequent] };
-                                                                                                                                                      }
-                                                                                                                                                    }),
+  'FUZZY_RULE': (id, params) => ({
+    id, type: 'FUZZY_RULE',
+    params: {
+      operator: params.operator || 'AND',
+      implication: params.implication || 'min',
+      numAntecedents: params.numAntecedents ?? 2
+    },
+    allowDynamicInputs: true,
+    inputs: [
+      ...Array.from({ length: params.numAntecedents ?? 2 }, (_, i) => createPort(`ant${i + 1}`, `μ_ant${i + 1}`, 'input', 0, 'left', 'continuous')),
+      createPort('cons', 'Cons', 'input', 0, 'bottom', 'continuous')
+    ],
+    outputs: [
+      createPort('strength', 'Strength', 'output', 0, 'right', 'continuous'),
+      createPort('weighted', 'Weighted', 'output', 0, 'right', 'continuous')
+    ],
+    icon: 'settings',
+    equation: 'strength = op(μ₁,μ₂,...)\nweighted = min(strength, consequent)  (implication min)\nweighted = strength × consequent  (implication prod)',
+    description: 'Evaluates a single fuzzy rule. Combines antecedent membership grades via AND/OR to produce a firing strength, then applies the implication (min or prod) to the consequent.',
+    execute: (ins, p) => {
+      const numAnt = numParam(p.numAntecedents, 2);
+      if (!(Number.isInteger(numAnt) && numAnt >= 1)) return { outputs: [0, 0], error: `Fuzzy rule needs at least 1 antecedent (numAntecedents = ${numAnt}).` };
+      const used = ins.slice(0, numAnt + 1);
+      if (used.length < numAnt + 1 || !fzValid(used)) return { outputs: [NaN, NaN], ...fzNanDiagnostic('FUZZY_RULE') };
+      const antecedents = used.slice(0, numAnt) as number[];
+      const consequent = used[numAnt] as number;
+      const strength = p.operator === 'OR' ? Math.max(...antecedents) : Math.min(...antecedents);
+      const weighted = p.implication === 'prod' ? strength * consequent : Math.min(strength, consequent);
+      return { outputs: [strength, weighted] };
+    }
+  }),
 
                                                                                                                                                       'FUZZY_INFERENCE_SYSTEM': (id, params) => {
-                                                                                                                                                        const numInputs = Number(params.numInputs) || 2;
+                                                                                                                                                        const numInputs = numParam(params.numInputs, 2);
 
                                                                                                                                                         // Helper: evaluate a single membership function
-                                                                                                                                                        const evalMF = (x: number, mf: any): number => {
-                                                                                                                                                          const p = mf.params || [];
-                                                                                                                                                          switch (mf.type) {
-                                                                                                                                                            case 'trimf': {
-                                                                                                                                                              const [a, b, c] = p;
-                                                                                                                                                              if (x <= a || x >= c) return 0;
-                                                                                                                                                              if (x <= b) return (b === a) ? 1 : (x - a) / (b - a);
-                                                                                                                                                              return (c === b) ? 1 : (c - x) / (c - b);
-                                                                                                                                                            }
-                                                                                                                                                            case 'trapmf': {
-                                                                                                                                                              const [a, b, c, d] = p;
-                                                                                                                                                              if (x <= a || x >= d) return 0;
-                                                                                                                                                              if (x >= b && x <= c) return 1;
-                                                                                                                                                              if (x < b) return (b === a) ? 1 : (x - a) / (b - a);
-                                                                                                                                                              return (d === c) ? 1 : (d - x) / (d - c);
-                                                                                                                                                            }
-                                                                                                                                                            case 'gaussmf': {
-                                                                                                                                                              const [sigma, c] = p;
-                                                                                                                                                              return Math.exp(-Math.pow(x - c, 2) / (2 * (sigma || 1) * (sigma || 1)));
-                                                                                                                                                            }
-                                                                                                                                                            case 'sigmf': {
-                                                                                                                                                              const [a, c] = p;
-                                                                                                                                                              return 1 / (1 + Math.exp(-(a || 2) * (x - c)));
-                                                                                                                                                            }
-                                                                                                                                                            default: return 0;
-                                                                                                                                                          }
-                                                                                                                                                        };
+    const evalMF = (x: number, mf: any): number => {
+      const p = mf.params || [];
+      switch (mf.type) {
+        case 'trimf': return fzTrimf(x, p[0], p[1], p[2]);
+        case 'trapmf': return fzTrapmf(x, p[0], p[1], p[2], p[3]);
+        case 'gaussmf': {
+          const [sigma, c] = p;
+          return Math.exp(-Math.pow(x - c, 2) / (2 * (sigma || 1) * (sigma || 1)));
+        }
+        case 'sigmf': {
+          const [a, c] = p;
+          return 1 / (1 + Math.exp(-(a || 2) * (x - c)));
+        }
+        default: return 0;
+      }
+    };
 
                                                                                                                                                         return {
                                                                                                                                                           id, type: 'FUZZY_INFERENCE_SYSTEM',
@@ -9683,7 +10628,7 @@ return block;
                                                                                                                                                             andMethod: params.andMethod || 'min',
                                                                                                                                                             orMethod: params.orMethod || 'max',
                                                                                                                                                             defuzzMethod: params.defuzzMethod || 'centroid',
-                                                                                                                                                            defuzzResolution: params.defuzzResolution || 101,
+                                                                                                                                                            defuzzResolution: params.defuzzResolution ?? 101,
                                                                                                                                                             inputMFs: params.inputMFs || [
                                                                                                                                                               {
                                                                                                                                                                 name: 'Error', range: [-3, 3], mfs: [
@@ -9743,151 +10688,103 @@ return block;
                                                                                                                                                           icon: 'cpu',
                                                                                                                                                           equation: 'y = Defuzz(Aggregate(Rules(Fuzzify(x))))',
                                                                                                                                                           description: 'A complete Fuzzy Inference System supporting Mamdani (with centroid/bisector/MOM defuzzification) and Sugeno (weighted-average) inference. Configure membership functions, rules, and methods via the properties panel.',
-                                                                                                                                                          execute: (ins, p) => {
-                                                                                                                                                            try {
-                                                                                                                                                              const crispInputs = ins.map(v => Number(v) || 0);
-                                                                                                                                                              const inputMFs = p.inputMFs || [];
-                                                                                                                                                              const outputMFs = p.outputMFs || [];
-                                                                                                                                                              const rules = p.rules || [];
-                                                                                                                                                              const andMethod = p.andMethod || 'min';
-                                                                                                                                                              const defuzzMethod = p.defuzzMethod || 'centroid';
-                                                                                                                                                              const resolution = Number(p.defuzzResolution) || 101;
+    execute: (ins, p) => {
+      try {
+        if (!fzValid(ins)) return { outputs: [NaN, []], ...fzNanDiagnostic('FUZZY_INFERENCE_SYSTEM') };
+        const crispInputs = ins as number[];
+        const inputMFs = p.inputMFs || [];
+        const outputMFs = p.outputMFs || [];
+        const rules = p.rules || [];
+        const andMethod = p.andMethod || 'min';
+        const orMethod = p.orMethod || 'max';
+        const defuzzMethod = p.defuzzMethod || 'centroid';
+        const resolution = numParam(p.defuzzResolution, 101);
 
-                                                                                                                                                              // 1. Fuzzification: compute membership grades for each input
-                                                                                                                                                              const inputGrades: number[][] = crispInputs.map((x, i) => {
-                                                                                                                                                                const mfSet = inputMFs[i];
-                                                                                                                                                                if (!mfSet || !mfSet.mfs) return [0];
-                                                                                                                                                                return mfSet.mfs.map((mf: any) => evalMF(x, mf));
-                                                                                                                                                              });
+        // 1. Fuzzification
+        const inputGrades: number[][] = crispInputs.map((x, i) => {
+          const mfSet = inputMFs[i];
+          if (!mfSet || !mfSet.mfs) return [0];
+          return mfSet.mfs.map((mf: any) => evalMF(x, mf));
+        });
 
-                                                                                                                                                              // 2. Rule evaluation
-                                                                                                                                                              const firingStrengths: number[] = rules.map((rule: any) => {
-                                                                                                                                                                const antecedentGrades = (rule.antecedents || []).map((mfIdx: number, inputIdx: number) => {
-                                                                                                                                                                  return (inputGrades[inputIdx] || [])[mfIdx] || 0;
-                                                                                                                                                                });
-                                                                                                                                                                const weight = Number(rule.weight ?? 1);
+        // 2. Rule evaluation
+        const firingStrengths: number[] = rules.map((rule: any) => {
+          const antecedentGrades = (rule.antecedents || []).map((mfIdx: number, inputIdx: number) => {
+            return (inputGrades[inputIdx] || [])[mfIdx] || 0;
+          });
+          const weight = Number(rule.weight ?? 1);
+          // A rule with operator 'OR' combines its antecedents with orMethod (max | probor); every other rule uses andMethod.
+          const isOr = String(rule.operator ?? 'AND') === 'OR';
+          const strength = isOr
+            ? (orMethod === 'probor' ? antecedentGrades.reduce((acc: number, v: number) => acc + v - acc * v, 0) : Math.max(...antecedentGrades))
+            : andMethod === 'product'
+              ? antecedentGrades.reduce((acc: number, v: number) => acc * v, 1)
+              : Math.min(...antecedentGrades);
+          return strength * weight;
+        });
 
-                                                                                                                                                                let strength: number;
-                                                                                                                                                                if (andMethod === 'product') {
-                                                                                                                                                                  strength = antecedentGrades.reduce((acc: number, v: number) => acc * v, 1);
-                                                                                                                                                                } else {
-                                                                                                                                                                  strength = Math.min(...antecedentGrades);
-                                                                                                                                                                }
-                                                                                                                                                                return strength * weight;
-                                                                                                                                                              });
+        const outRange = (outputMFs[0] && outputMFs[0].range) || [-1, 1];
+        const midRange = (Number(outRange[0]) + Number(outRange[1])) / 2;
 
-                                                                                                                                                              // 3. Inference & Defuzzification
-                                                                                                                                                              let crispOutput = 0;
+        // 3. Inference & Defuzzification
+        let crispOutput = 0;
 
-                                                                                                                                                              if (p.type === 'Sugeno') {
-                                                                                                                                                                // Sugeno: weighted average
-                                                                                                                                                                const coeffs = p.sugenoCoeffs;
-                                                                                                                                                                let numSum = 0, denSum = 0;
-                                                                                                                                                                rules.forEach((rule: any, ri: number) => {
-                                                                                                                                                                  const w = firingStrengths[ri];
-                                                                                                                                                                  if (w > 0) {
-                                                                                                                                                                    let ruleOutput = 0;
-                                                                                                                                                                    if (coeffs && coeffs[rule.consequent]) {
-                                                                                                                                                                      const c = coeffs[rule.consequent];
-                                                                                                                                                                      ruleOutput = crispInputs.reduce((sum: number, x: number, xi: number) => sum + (c[xi] || 0) * x, 0) + (c[crispInputs.length] || 0);
-                                                                                                                                                                    } else {
-                                                                                                                                                                      // Default: use consequent index as constant
-                                                                                                                                                                      const outMfSet = outputMFs[0];
-                                                                                                                                                                      if (outMfSet && outMfSet.mfs && outMfSet.mfs[rule.consequent]) {
-                                                                                                                                                                        const mfParams = outMfSet.mfs[rule.consequent].params || [0];
-                                                                                                                                                                        ruleOutput = mfParams[Math.floor(mfParams.length / 2)] || 0;
-                                                                                                                                                                      }
-                                                                                                                                                                    }
-                                                                                                                                                                    numSum += w * ruleOutput;
-                                                                                                                                                                    denSum += w;
-                                                                                                                                                                  }
-                                                                                                                                                                });
-                                                                                                                                                                crispOutput = denSum > 0 ? numSum / denSum : 0;
-                                                                                                                                                              } else {
-                                                                                                                                                                // Mamdani: aggregate and defuzzify
-                                                                                                                                                                const outMfSet = outputMFs[0];
-                                                                                                                                                                if (!outMfSet || !outMfSet.mfs) {
-                                                                                                                                                                  return { outputs: [0, firingStrengths] };
-                                                                                                                                                                }
+        if (p.type === 'Sugeno') {
+          const coeffs = p.sugenoCoeffs;
+          let numSum = 0, denSum = 0;
+          rules.forEach((rule: any, ri: number) => {
+            const w = firingStrengths[ri];
+            if (w > 0) {
+              let ruleOutput = 0;
+              if (coeffs && coeffs[rule.consequent]) {
+                const c = coeffs[rule.consequent];
+                ruleOutput = crispInputs.reduce((sum: number, x: number, xi: number) => sum + (c[xi] || 0) * x, 0) + (c[crispInputs.length] || 0);
+              } else {
+                const outMfSet = outputMFs[0];
+                if (outMfSet && outMfSet.mfs && outMfSet.mfs[rule.consequent]) {
+                  const mfParams = outMfSet.mfs[rule.consequent].params || [0];
+                  ruleOutput = mfParams[Math.floor(mfParams.length / 2)] || 0;
+                }
+              }
+              numSum += w * ruleOutput;
+              denSum += w;
+            }
+          });
+          if (!(denSum > 0)) return { outputs: [midRange, firingStrengths], ...fzZeroAggregateWarning('FUZZY_INFERENCE_SYSTEM') };
+          crispOutput = numSum / denSum;
+        } else {
+          const outMfSet = outputMFs[0];
+          if (!outMfSet || !outMfSet.mfs) {
+            return { outputs: [0, firingStrengths] };
+          }
+          const range = outMfSet.range || [-1, 1];
+          const step = (range[1] - range[0]) / (resolution - 1);
+          const universe: number[] = [];
+          const aggregated: number[] = [];
+          for (let i = 0; i < resolution; i++) {
+            const y = range[0] + i * step;
+            universe.push(y);
+            let maxMu = 0;
+            rules.forEach((rule: any, ri: number) => {
+              const w = firingStrengths[ri];
+              if (w > 0) {
+                const outMf = outMfSet.mfs[rule.consequent];
+                if (outMf) {
+                  const impliedVal = Math.min(w, evalMF(y, outMf)); // min implication (Mamdani)
+                  maxMu = Math.max(maxMu, impliedVal);               // max aggregation
+                }
+              }
+            });
+            aggregated.push(maxMu);
+          }
+          // MATLAB evalfis: when no rule fires the output is the mid-range of the output range (with a warning).
+          if (!aggregated.some((v) => v > 0)) {
+            return { outputs: [midRange, firingStrengths], ...fzZeroAggregateWarning('FUZZY_INFERENCE_SYSTEM') };
+          }
+          crispOutput = fzDefuzz(defuzzMethod, universe, aggregated).y;
+        }
 
-                                                                                                                                                                const range = outMfSet.range || [-1, 1];
-                                                                                                                                                                const step = (range[1] - range[0]) / (resolution - 1);
-                                                                                                                                                                const universe: number[] = [];
-                                                                                                                                                                const aggregated: number[] = [];
-
-                                                                                                                                                                for (let i = 0; i < resolution; i++) {
-                                                                                                                                                                  const y = range[0] + i * step;
-                                                                                                                                                                  universe.push(y);
-
-                                                                                                                                                                  // For each point, compute aggregated membership
-                                                                                                                                                                  let maxMu = 0;
-                                                                                                                                                                  rules.forEach((rule: any, ri: number) => {
-                                                                                                                                                                    const w = firingStrengths[ri];
-                                                                                                                                                                    if (w > 0) {
-                                                                                                                                                                      const outMf = outMfSet.mfs[rule.consequent];
-                                                                                                                                                                      if (outMf) {
-                                                                                                                                                                        const mfVal = evalMF(y, outMf);
-                                                                                                                                                                        const impliedVal = Math.min(w, mfVal); // min implication (Mamdani)
-                                                                                                                                                                        maxMu = Math.max(maxMu, impliedVal); // max aggregation
-                                                                                                                                                                      }
-                                                                                                                                                                    }
-                                                                                                                                                                  });
-                                                                                                                                                                  aggregated.push(maxMu);
-                                                                                                                                                                }
-
-                                                                                                                                                                // Defuzzification
-                                                                                                                                                                if (defuzzMethod === 'centroid') {
-                                                                                                                                                                  let numSum = 0, denSum = 0;
-                                                                                                                                                                  for (let i = 0; i < resolution; i++) {
-                                                                                                                                                                    numSum += universe[i] * aggregated[i];
-                                                                                                                                                                    denSum += aggregated[i];
-                                                                                                                                                                  }
-                                                                                                                                                                  crispOutput = denSum > 0 ? numSum / denSum : 0;
-                                                                                                                                                                } else if (defuzzMethod === 'bisector') {
-                                                                                                                                                                  const totalArea = aggregated.reduce((a, b) => a + b, 0);
-                                                                                                                                                                  let cumSum = 0;
-                                                                                                                                                                  for (let i = 0; i < resolution; i++) {
-                                                                                                                                                                    cumSum += aggregated[i];
-                                                                                                                                                                    if (cumSum >= totalArea / 2) {
-                                                                                                                                                                      crispOutput = universe[i];
-                                                                                                                                                                      break;
-                                                                                                                                                                    }
-                                                                                                                                                                  }
-                                                                                                                                                                } else if (defuzzMethod === 'mom') {
-                                                                                                                                                                  // Mean of Maximum
-                                                                                                                                                                  const maxVal = Math.max(...aggregated);
-                                                                                                                                                                  if (maxVal > 0) {
-                                                                                                                                                                    let sum = 0, count = 0;
-                                                                                                                                                                    for (let i = 0; i < resolution; i++) {
-                                                                                                                                                                      if (Math.abs(aggregated[i] - maxVal) < 1e-10) {
-                                                                                                                                                                        sum += universe[i];
-                                                                                                                                                                        count++;
-                                                                                                                                                                      }
-                                                                                                                                                                    }
-                                                                                                                                                                    crispOutput = count > 0 ? sum / count : 0;
-                                                                                                                                                                  }
-                                                                                                                                                                } else if (defuzzMethod === 'som') {
-                                                                                                                                                                  // Smallest of Maximum
-                                                                                                                                                                  const maxVal = Math.max(...aggregated);
-                                                                                                                                                                  for (let i = 0; i < resolution; i++) {
-                                                                                                                                                                    if (Math.abs(aggregated[i] - maxVal) < 1e-10) {
-                                                                                                                                                                      crispOutput = universe[i];
-                                                                                                                                                                      break;
-                                                                                                                                                                    }
-                                                                                                                                                                  }
-                                                                                                                                                                } else if (defuzzMethod === 'lom') {
-                                                                                                                                                                  // Largest of Maximum
-                                                                                                                                                                  const maxVal = Math.max(...aggregated);
-                                                                                                                                                                  for (let i = resolution - 1; i >= 0; i--) {
-                                                                                                                                                                    if (Math.abs(aggregated[i] - maxVal) < 1e-10) {
-                                                                                                                                                                      crispOutput = universe[i];
-                                                                                                                                                                      break;
-                                                                                                                                                                    }
-                                                                                                                                                                  }
-                                                                                                                                                                }
-                                                                                                                                                              }
-
-                                                                                                                                                              return { outputs: [crispOutput, firingStrengths] };
+        return { outputs: [crispOutput, firingStrengths] };
                                                                                                                                                             } catch (err) {
                                                                                                                                                               return { outputs: [0, []], error: String(err) };
                                                                                                                                                             }
@@ -9899,7 +10796,7 @@ return block;
                                                                                                                                                           id, type: 'FUZZY_DEFUZZIFY',
                                                                                                                                                           params: {
                                                                                                                                                             method: params.method || params.defuzzMethod || 'centroid',
-                                                                                                                                                            resolution: params.resolution || 101,
+                                                                                                                                                            resolution: params.resolution ?? 101,
                                                                                                                                                             range_min: params.range_min ?? -1,
                                                                                                                                                             range_max: params.range_max ?? 1
                                                                                                                                                           },
@@ -9910,61 +10807,31 @@ return block;
                                                                                                                                                           icon: 'filter',
                                                                                                                                                           equation: 'y = Defuzz(aggregated_μ)',
                                                                                                                                                           description: 'Standalone defuzzification block. Takes a discretized aggregated fuzzy set (vector of μ values) and produces a crisp output using centroid, bisector, MOM, SOM, or LOM methods.',
-                                                                                                                                                          execute: (ins, p) => {
-                                                                                                                                                            const aggregated = Array.isArray(ins[0]) ? (ins[0] as number[]) : [Number(ins[0]) || 0];
-                                                                                                                                                            const resolution = aggregated.length;
-                                                                                                                                                            const rangeMin = Number(p.range_min);
-                                                                                                                                                            const rangeMax = Number(p.range_max);
-                                                                                                                                                            const step = resolution > 1 ? (rangeMax - rangeMin) / (resolution - 1) : 1;
-                                                                                                                                                            const universe = Array.from({ length: resolution }, (_, i) => rangeMin + i * step);
-
-                                                                                                                                                            let crispOutput = 0;
-                                                                                                                                                            const method = p.method || p.defuzzMethod || 'centroid';
-
-                                                                                                                                                            if (method === 'centroid') {
-                                                                                                                                                              let numSum = 0, denSum = 0;
-                                                                                                                                                              for (let i = 0; i < resolution; i++) {
-                                                                                                                                                                numSum += universe[i] * (aggregated[i] || 0);
-                                                                                                                                                                denSum += (aggregated[i] || 0);
-                                                                                                                                                              }
-                                                                                                                                                              crispOutput = denSum > 0 ? numSum / denSum : 0;
-                                                                                                                                                            } else if (method === 'bisector') {
-                                                                                                                                                              const totalArea = aggregated.reduce((a, b) => a + b, 0);
-                                                                                                                                                              let cumSum = 0;
-                                                                                                                                                              for (let i = 0; i < resolution; i++) {
-                                                                                                                                                                cumSum += (aggregated[i] || 0);
-                                                                                                                                                                if (cumSum >= totalArea / 2) { crispOutput = universe[i]; break; }
-                                                                                                                                                              }
-                                                                                                                                                            } else if (method === 'mom') {
-                                                                                                                                                              const maxVal = Math.max(...aggregated);
-                                                                                                                                                              if (maxVal > 0) {
-                                                                                                                                                                let sum = 0, count = 0;
-                                                                                                                                                                for (let i = 0; i < resolution; i++) {
-                                                                                                                                                                  if (Math.abs((aggregated[i] || 0) - maxVal) < 1e-10) { sum += universe[i]; count++; }
-                                                                                                                                                                }
-                                                                                                                                                                crispOutput = count > 0 ? sum / count : 0;
-                                                                                                                                                              }
-                                                                                                                                                            } else if (method === 'som') {
-                                                                                                                                                              const maxVal = Math.max(...aggregated);
-                                                                                                                                                              for (let i = 0; i < resolution; i++) {
-                                                                                                                                                                if (Math.abs((aggregated[i] || 0) - maxVal) < 1e-10) { crispOutput = universe[i]; break; }
-                                                                                                                                                              }
-                                                                                                                                                            } else if (method === 'lom') {
-                                                                                                                                                              const maxVal = Math.max(...aggregated);
-                                                                                                                                                              for (let i = resolution - 1; i >= 0; i--) {
-                                                                                                                                                                if (Math.abs((aggregated[i] || 0) - maxVal) < 1e-10) { crispOutput = universe[i]; break; }
-                                                                                                                                                              }
-                                                                                                                                                            }
-
-                                                                                                                                                            return { outputs: [crispOutput] };
-                                                                                                                                                          }
+    execute: (ins, p) => {
+      const agg = ins[0];
+      if (!Array.isArray(agg) || agg.length === 0 || !agg.every((v) => typeof v === 'number' && Number.isFinite(v))) {
+        return { outputs: [NaN], ...fzNanDiagnostic('FUZZY_DEFUZZIFY') };
+      }
+      const aggregated = agg as number[];
+      const resolution = aggregated.length;
+      const rangeMin = Number(p.range_min);
+      const rangeMax = Number(p.range_max);
+      if (!Number.isFinite(rangeMin) || !Number.isFinite(rangeMax)) {
+        return { outputs: [NaN], error: 'FUZZY_DEFUZZIFY: range_min and range_max must be finite numbers.' };
+      }
+      const step = resolution > 1 ? (rangeMax - rangeMin) / (resolution - 1) : 1;
+      const universe = Array.from({ length: resolution }, (_, i) => rangeMin + i * step);
+      const method = p.method || p.defuzzMethod || 'centroid';
+      const r = fzDefuzz(method, universe, aggregated);
+      return { outputs: [r.y], ...(r.zero ? fzZeroAggregateWarning('FUZZY_DEFUZZIFY') : {}) };
+    }
                                                                                                                                                         }),
 
                                                                                                                                                           // --- Fuzzy Control Systems ---
 
                                                                                                                                                           'FUZZY_PID_CONTROLLER': (id, params) => {
                                                                                                                                                             // Build the internal FIS for gain scheduling
-                                                                                                                                                            const numMFs = Number(params.numMFs) || 5;
+                                                                                                                                                            const numMFs = numParam(params.numMFs, 5);
                                                                                                                                                             const eRange = params.error_universe || [-10, 10];
                                                                                                                                                             const deRange = params.derror_universe || [-5, 5];
 
@@ -10009,7 +10876,7 @@ return block;
                                                                                                                                                             }
 
                                                                                                                                                             return {
-                                                                                                                                                              id, type: 'FUZZY_PID_CONTROLLER',
+                                                                                                                                                              id, type: 'FUZZY_PID_CONTROLLER', directFeedthrough: true,
                                                                                                                                                               params: {
                                                                                                                                                                 Kp_base: params.Kp_base ?? 1,
                                                                                                                                                                 Ki_base: params.Ki_base ?? 0.5,
@@ -10029,11 +10896,11 @@ return block;
                                                                                                                                                               inputs: [
                                                                                                                                                                 createPort('r', 'Ref', 'input', 0, 'left', 'continuous'),
                                                                                                                                                                 createPort('y', 'Feedback', 'input', 0, 'left', 'continuous'),
-                                                                                                                                                                createPort('enable', 'Enable', 'input', 1, 'bottom', 'control'),
-                                                                                                                                                                createPort('reset', 'Reset', 'input', 0, 'bottom', 'control')
+                                                                                                                                                                createPort('enable', 'Enable', 'input', 1, 'bottom', 'continuous'),
+                                                                                                                                                                createPort('reset', 'Reset', 'input', 0, 'bottom', 'continuous')
                                                                                                                                                               ],
                                                                                                                                                               outputs: [
-                                                                                                                                                                createPort('u', 'Control', 'output', 0, 'right', 'control'),
+                                                                                                                                                                createPort('u', 'Control', 'output', 0, 'right', 'continuous'),
                                                                                                                                                                 createPort('error', 'Error', 'output', 0, 'top', 'measurement'),
                                                                                                                                                                 createPort('kp_eff', 'Kp_eff', 'output', 0, 'top', 'measurement'),
                                                                                                                                                                 createPort('ki_eff', 'Ki_eff', 'output', 0, 'top', 'measurement'),
@@ -10140,7 +11007,7 @@ return block;
                                                                                                                                                             'FUZZY_SURFACE_VIEWER': (id, params) => ({
                                                                                                                                                               id, type: 'FUZZY_SURFACE_VIEWER',
                                                                                                                                                               params: {
-                                                                                                                                                                resolution: params.resolution || 25,
+                                                                                                                                                                resolution: params.resolution ?? 25,
                                                                                                                                                                 input1_range: params.input1_range || [-3, 3],
                                                                                                                                                                 input2_range: params.input2_range || [-3, 3],
                                                                                                                                                                 fisConfig: params.fisConfig || null
@@ -10173,7 +11040,7 @@ return block;
 
                                                                                                                                                                 // Compute surface on first call or when resolution changes
                                                                                                                                                                 if (!state.computed && p.fisConfig && fisBlock) {
-                                                                                                                                                                  const res = Number(p.resolution) || 25;
+                                                                                                                                                                  const res = numParam(p.resolution, 25);
                                                                                                                                                                   const r1 = p.input1_range || [-3, 3];
                                                                                                                                                                   const r2 = p.input2_range || [-3, 3];
                                                                                                                                                                   const surface: number[][] = [];
@@ -10209,7 +11076,7 @@ return block;
                                                                                                                                                                   const pulsator_mode = params.pulsator_mode !== undefined ? !!params.pulsator_mode : false;
                                                                                                                                                                   const pulsator_speed_ratio = params.pulsator_speed_ratio !== undefined ? Number(params.pulsator_speed_ratio) : 3.0;
                                                                                                                                                                   return {
-                                                                                                                                                                    id, type: 'DEM_DRUM', isStateful: true, params: { drum_radius, pulsator_mode, pulsator_speed_ratio },
+                                                                                                                                                                    id, type: 'DEM_DRUM', directFeedthrough: true, isStateful: true, params: { drum_radius, pulsator_mode, pulsator_speed_ratio },
                                                                                                                                                                     inputs: [createPort('rpm', 'rpm', 'input')],
                                                                                                                                                                     outputs: [
                                                                                                                                                                       createPort('angle', 'angle', 'output'),
@@ -10217,14 +11084,18 @@ return block;
                                                                                                                                                                       createPort('drum_state', 'drum_state', 'output')
                                                                                                                                                                     ],
                                                                                                                                                                     state: { angle: 0, drum_angle: 0, pulsator_angle: 0, initialized: false },
-                                                                                                                                                                    execute: (ins, p, state, dt) => {
-                                                                                                                                                                      const rpm = Number(ins[0]) || 0;
+                                                                                                                                                                    execute: (ins, p, state, time) => {
+                                                                                                                                                                      const rpm = ins[0] === undefined || ins[0] === null ? 0 : Number(ins[0]);
+                 if (!Number.isFinite(rpm) || !(Number.isFinite(p.drum_radius) && p.drum_radius > 0) || !Number.isFinite(p.pulsator_speed_ratio)) {
+                   return xbParamError([state?.angle ?? 0, 0, [Number.isFinite(p.drum_radius) ? p.drum_radius : 0, state?.angle ?? 0, 0]], 'Drum: rpm must be a finite number, drum_radius > 0 and pulsator_speed_ratio finite.');
+                 }
                                                                                                                                                                       const omega = (rpm * 2 * Math.PI) / 60;
-                                                                                                                                                                      const dtSec = (dt !== undefined && dt > 0 && dt < 0.05) ? dt : 0.016;
-                                                                                                                                                                      const nextAngle = (state.angle || 0) + omega * dtSec;
+                                                                                                                                                                      // Integration step = time since the last committed sample (0 on the first sample): the engine passes the simulation time, not the step.
+                 const dtSec = demStep(state, time);
+                                                                                                                                                                      const nextAngle = (state.angle ?? 0) + omega * dtSec;
 
                                                                                                                                                                       const pulsator_omega = p.pulsator_mode ? omega * p.pulsator_speed_ratio : 0;
-                                                                                                                                                                      const nextPulsatorAngle = (state.pulsator_angle || 0) + pulsator_omega * dtSec;
+                                                                                                                                                                      const nextPulsatorAngle = (state.pulsator_angle ?? 0) + pulsator_omega * dtSec;
                                                                                                                                                                       const drumStateArray = [p.drum_radius, nextAngle, omega];
                                                                                                                                                                       if (p.pulsator_mode) {
                                                                                                                                                                         drumStateArray.push(1, nextPulsatorAngle, pulsator_omega);
@@ -10238,7 +11109,9 @@ return block;
                                                                                                                                                                           pulsator_angle: nextPulsatorAngle,
                                                                                                                                                                           has_pulsator: p.pulsator_mode,
                                                                                                                                                                           pulsator_omega,
-                                                                                                                                                                          initialized: true
+                                                                                                                                                                          initialized: true,
+                     lastTime: time
+
                                                                                                                                                                         }
                                                                                                                                                                       };
                                                                                                                                                                     }
@@ -10247,8 +11120,9 @@ return block;
 
                                                                                                                                                                   'DEM_PARTICLE_SYSTEM': (id, params) => {
                                                                                                                                                                     const particle_radius = params.particle_radius !== undefined ? Number(params.particle_radius) : 0.05;
+               const seed = xbSeedParam(id, params);
                                                                                                                                                                     return {
-                                                                                                                                                                      id, type: 'DEM_PARTICLE_SYSTEM', isStateful: true, params: { particle_radius },
+                                                                                                                                                                      id, type: 'DEM_PARTICLE_SYSTEM',  isStateful: true, params: { particle_radius, seed },
                                                                                                                                                                       inputs: [
                                                                                                                                                                         createPort('contact_forces', 'contact_forces', 'input'),
                                                                                                                                                                         createPort('bond_forces', 'bond_forces', 'input'),
@@ -10261,17 +11135,21 @@ return block;
                                                                                                                                                                         createPort('cleanliness', 'cleanliness', 'output')
                                                                                                                                                                       ],
                                                                                                                                                                       state: { initialized: false, particles: [], bonds: [], drum_angle: 0, cleanliness: 0 },
-                                                                                                                                                                      execute: (ins, p, state, dt) => {
-                                                                                                                                                                        const contactForces = (ins[0] || []) as any;
-                                                                                                                                                                        const bondForces = (ins[1] || []) as any;
-                                                                                                                                                                        const fluidForces = (ins[2] || []) as any;
-                                                                                                                                                                        const drumState = (ins[3] || [0.8, 0, 0, 0, 0, 0]) as any;
-                                                                                                                                                                        const drum_radius = Number(drumState[0]) || 0.8;
-                                                                                                                                                                        const drum_angle = Number(drumState[1]) || 0;
-                                                                                                                                                                        const omega = Number(drumState[2]) || 0;
-                                                                                                                                                                        const has_pulsator = Number(drumState[3]) === 1;
-                                                                                                                                                                        const pulsator_angle = Number(drumState[4]) || 0;
-                                                                                                                                                                        const pulsator_omega = Number(drumState[5]) || 0;
+                                                                                                                                                                      execute: (ins, p, state, time) => {
+                                                                                                                                                                        const contactForces = xbNumVector(ins[0]);
+                   const bondForces = xbNumVector(ins[1]);
+                   const fluidForces = xbNumVector(ins[2]);
+                   const drumState: unknown[] = Array.isArray(ins[3]) ? ins[3] : [0.8, 0, 0, 0, 0, 0];
+                   const drum_radius = xbFiniteOr(drumState[0], 0.8);
+                   const drum_angle = xbFiniteOr(drumState[1], 0);
+                   const omega = xbFiniteOr(drumState[2], 0);
+                   const has_pulsator = Number(drumState[3]) === 1;
+                   const pulsator_angle = xbFiniteOr(drumState[4], 0);
+                   const pulsator_omega = xbFiniteOr(drumState[5], 0);
+                   if (contactForces === null || bondForces === null || fluidForces === null
+                     || !(drum_radius > 0) || !(Number.isFinite(p.particle_radius) && p.particle_radius > 0) || !xbIsSeed(Number(p.seed))) {
+                     return xbParamError([[], [], 0], 'Particle system: the force inputs must be vectors of finite numbers, the drum radius and particle_radius > 0 and seed a finite number.');
+                   }
 
                                                                                                                                                                         const numSheets = p.num_sheets !== undefined ? Number(p.num_sheets) : 2;
                                                                                                                                                                         const gridRows = p.grid_rows !== undefined ? Number(p.grid_rows) : 4;
@@ -10283,15 +11161,16 @@ return block;
                                                                                                                                                                         let initialized = state.initialized;
 
                                                                                                                                                                         if (!initialized) {
-                                                                                                                                                                          particles = [];
+ particles = [];
+                     const draw = xbNoiseAt(Number(p.seed), 0); // seeded initial jitter: the same cloth for the same seed
                                                                                                                                                                           for (let c = 0; c < numSheets; c++) {
                                                                                                                                                                             const sheetSpacing = 0.15;
                                                                                                                                                                             const startX = -((gridCols - 1) * particleSpacing) / 2;
                                                                                                                                                                             const startY = -((gridRows - 1) * particleSpacing) / 2 + (c - (numSheets - 1) / 2) * sheetSpacing;
                                                                                                                                                                             for (let r = 0; r < gridRows; r++) {
                                                                                                                                                                               for (let col = 0; col < gridCols; col++) {
-                                                                                                                                                                                const x = startX + col * particleSpacing + (Math.random() - 0.5) * 0.01;
-                                                                                                                                                                                const y = startY + r * particleSpacing + (Math.random() - 0.5) * 0.01;
+                                                                                                                                                                                const x = startX + col * particleSpacing + (draw() - 0.5) * 0.01;
+                                                                                                                                                                                const y = startY + r * particleSpacing + (draw() - 0.5) * 0.01;
                                                                                                                                                                                 particles.push({
                                                                                                                                                                                   x,
                                                                                                                                                                                   y,
@@ -10333,16 +11212,17 @@ return block;
                                                                                                                                                                           initialized = true;
                                                                                                                                                                         }
 
-                                                                                                                                                                        const dtSec = (dt !== undefined && dt > 0 && dt < 0.05) ? dt : 0.016;
+                                                                                                                                                                        // Integration step = time since the last committed sample (0 on the first sample): the engine passes the simulation time, not the step.
+                   const dtSec = demStep(state, time);
                                                                                                                                                                         const nextParticles = particles.map((part: any, idx: number) => {
-                                                                                                                                                                          const fx_c = Number(contactForces[idx * 2]) || 0;
-                                                                                                                                                                          const fy_c = Number(contactForces[idx * 2 + 1]) || 0;
+                                                                                                                                                                          const fx_c = contactForces[idx * 2] ?? 0;
+                                                                                                                                                                          const fy_c = contactForces[idx * 2 + 1] ?? 0;
 
-                                                                                                                                                                          const fx_b = Number(bondForces[idx * 2]) || 0;
-                                                                                                                                                                          const fy_b = Number(bondForces[idx * 2 + 1]) || 0;
+                                                                                                                                                                          const fx_b = bondForces[idx * 2] ?? 0;
+                                                                                                                                                                          const fy_b = bondForces[idx * 2 + 1] ?? 0;
 
-                                                                                                                                                                          const fx_f = Number(fluidForces[idx * 2]) || 0;
-                                                                                                                                                                          const fy_f = Number(fluidForces[idx * 2 + 1]) || 0;
+                                                                                                                                                                          const fx_f = fluidForces[idx * 2] ?? 0;
+                                                                                                                                                                          const fy_f = fluidForces[idx * 2 + 1] ?? 0;
 
                                                                                                                                                                           const fx = fx_c + fx_b + fx_f;
                                                                                                                                                                           const fy = fy_c + fy_b + fy_f - 9.81 * part.mass;
@@ -10521,7 +11401,8 @@ return block;
                                                                                                                                                                           outputs: [positions, velocities, cleanliness],
                                                                                                                                                                           nextState: {
                                                                                                                                                                             initialized: true,
-                                                                                                                                                                            particles: nextParticles,
+                   lastTime: time,
+                   particles: nextParticles,
                                                                                                                                                                             bonds,
                                                                                                                                                                             drum_angle,
                                                                                                                                                                             has_pulsator,
@@ -10542,23 +11423,26 @@ return block;
                                                                                                                                                                           createPort('positions', 'positions', 'input'),
                                                                                                                                                                           createPort('velocities', 'velocities', 'input'),
                                                                                                                                                                           createPort('drum_state', 'drum_state', 'input'),
-                                                                                                                                                                          createPort('radius', 'radius', 'input')
+                                                                                                                                                                          createPort('radius', 'radius', 'input', 0.05)
                                                                                                                                                                         ],
                                                                                                                                                                         outputs: [
                                                                                                                                                                           createPort('contact_forces', 'contact_forces', 'output')
                                                                                                                                                                         ],
                                                                                                                                                                         state: { particles: [], drum_angle: 0, initialized: false },
                                                                                                                                                                         execute: (ins, p, state, dt) => {
-                                                                                                                                                                          const positions = (ins[0] || []) as any;
-                                                                                                                                                                          const velocities = (ins[1] || []) as any;
-                                                                                                                                                                          const drumState = (ins[2] || [0.8, 0, 0, 0, 0, 0]) as any;
-                                                                                                                                                                          const radius = Number(ins[3]) || 0.05;
+                                                                                                                                                                          const positions = xbNumVector(ins[0]);
+                   const velocities = xbNumVector(ins[1]);
+                   const drumState: unknown[] = Array.isArray(ins[2]) ? ins[2] : [0.8, 0, 0, 0, 0, 0];
+                   const radius = ins[3] === undefined || ins[3] === null ? 0.05 : Number(ins[3]);
 
-                                                                                                                                                                          const drum_radius = Number(drumState[0]) || 0.8;
-                                                                                                                                                                          const drum_angle = Number(drumState[1]) || 0;
-                                                                                                                                                                          const has_pulsator = Number(drumState[3]) === 1;
-                                                                                                                                                                          const pulsator_angle = Number(drumState[4]) || 0;
-                                                                                                                                                                          const pulsator_omega = Number(drumState[5]) || 0;
+                   const drum_radius = xbFiniteOr(drumState[0], 0.8);
+                   const drum_angle = xbFiniteOr(drumState[1], 0);
+                   const has_pulsator = Number(drumState[3]) === 1;
+                   const pulsator_angle = xbFiniteOr(drumState[4], 0);
+                   const pulsator_omega = xbFiniteOr(drumState[5], 0);
+                   if (positions === null || velocities === null || !(Number.isFinite(radius) && radius > 0) || !(drum_radius > 0) || !Number.isFinite(p.stiffness_normal)) {
+                     return xbParamError([[]], 'Hertz contact: positions and velocities must be vectors of finite numbers, radius and the drum radius > 0 and stiffness_normal finite.');
+                   }
 
                                                                                                                                                                           const numParticles = positions.length / 2;
                                                                                                                                                                           const particles = [];
@@ -10566,8 +11450,8 @@ return block;
                                                                                                                                                                             particles.push({
                                                                                                                                                                               x: positions[i * 2],
                                                                                                                                                                               y: positions[i * 2 + 1],
-                                                                                                                                                                              vx: velocities[i * 2] || 0,
-                                                                                                                                                                              vy: velocities[i * 2 + 1] || 0
+                                                                                                                                                                              vx: velocities[i * 2] ?? 0,
+                                                                                                                                                                              vy: velocities[i * 2 + 1] ?? 0
                                                                                                                                                                             });
                                                                                                                                                                           }
 
@@ -10623,7 +11507,7 @@ return block;
                                                                                                                                                                           inputs: [
                                                                                                                                                                             createPort('positions', 'positions', 'input'),
                                                                                                                                                                             createPort('velocities', 'velocities', 'input'),
-                                                                                                                                                                            createPort('radius', 'radius', 'input')
+                                                                                                                                                                            createPort('radius', 'radius', 'input', 0.05)
                                                                                                                                                                           ],
                                                                                                                                                                           outputs: [
                                                                                                                                                                             createPort('bond_forces', 'bond_forces', 'output'),
@@ -10631,9 +11515,12 @@ return block;
                                                                                                                                                                           ],
                                                                                                                                                                           state: { bonds: [], particles: [], initialized: false },
                                                                                                                                                                           execute: (ins, p, state, dt) => {
-                                                                                                                                                                            const positions = (ins[0] || []) as any;
-                                                                                                                                                                            const velocities = (ins[1] || []) as any;
-                                                                                                                                                                            const radius = Number(ins[2]) || 0.05;
+                                                                                                                                                                            const positions = xbNumVector(ins[0]);
+                   const velocities = xbNumVector(ins[1]);
+                   const radius = ins[2] === undefined || ins[2] === null ? 0.05 : Number(ins[2]);
+                   if (positions === null || velocities === null || !(Number.isFinite(radius) && radius > 0) || !Number.isFinite(p.bond_stiffness)) {
+                     return xbParamError([[], []], 'Bond fabric: positions and velocities must be vectors of finite numbers, radius > 0 and bond_stiffness finite.');
+                   }
 
                                                                                                                                                                             const numParticles = positions.length / 2;
                                                                                                                                                                             const particles: any[] = [];
@@ -10641,8 +11528,8 @@ return block;
                                                                                                                                                                               particles.push({
                                                                                                                                                                                 x: positions[i * 2],
                                                                                                                                                                                 y: positions[i * 2 + 1],
-                                                                                                                                                                                vx: velocities[i * 2] || 0,
-                                                                                                                                                                                vy: velocities[i * 2 + 1] || 0
+                                                                                                                                                                                vx: velocities[i * 2] ?? 0,
+                                                                                                                                                                                vy: velocities[i * 2 + 1] ?? 0
                                                                                                                                                                               });
                                                                                                                                                                             }
 
@@ -10737,7 +11624,7 @@ return block;
                                                                                                                                                                             inputs: [
                                                                                                                                                                               createPort('positions', 'positions', 'input'),
                                                                                                                                                                               createPort('velocities', 'velocities', 'input'),
-                                                                                                                                                                              createPort('fill_level', 'fill_level', 'input'),
+                                                                                                                                                                              createPort('fill_level', 'fill_level', 'input', 0.35),
                                                                                                                                                                               createPort('drum_state', 'drum_state', 'input')
                                                                                                                                                                             ],
                                                                                                                                                                             outputs: [
@@ -10745,14 +11632,17 @@ return block;
                                                                                                                                                                             ],
                                                                                                                                                                             state: { particles: [], drum_angle: 0 },
                                                                                                                                                                             execute: (ins, p, state, dt) => {
-                                                                                                                                                                              const positions = (ins[0] || []) as any;
-                                                                                                                                                                              const velocities = (ins[1] || []) as any;
-                                                                                                                                                                              const fillLevel = Number(ins[2]) || 0.35;
-                                                                                                                                                                              const drumState = (ins[3] || [0.8, 0, 0]) as any;
+                                                                                                                                                                              const positions = xbNumVector(ins[0]);
+                   const velocities = xbNumVector(ins[1]);
+                   const fillLevel = ins[2] === undefined || ins[2] === null ? 0.35 : Number(ins[2]);
+                   const drumState: unknown[] = Array.isArray(ins[3]) ? ins[3] : [0.8, 0, 0];
 
-                                                                                                                                                                              const drum_radius = Number(drumState[0]) || 0.8;
-                                                                                                                                                                              const drum_angle = Number(drumState[1]) || 0;
-                                                                                                                                                                              const drum_omega = Number(drumState[2]) || 0;
+                   const drum_radius = xbFiniteOr(drumState[0], 0.8);
+                   const drum_angle = xbFiniteOr(drumState[1], 0);
+                   const drum_omega = xbFiniteOr(drumState[2], 0);
+                   if (positions === null || velocities === null || !(fillLevel >= 0 && fillLevel <= 1) || !(drum_radius > 0) || !Number.isFinite(p.drag_coeff)) {
+                     return xbParamError([[]], 'Fluid coupling: positions and velocities must be vectors of finite numbers, fill_level in [0, 1], the drum radius > 0 and drag_coeff finite.');
+                   }
 
                                                                                                                                                                               const numParticles = positions.length / 2;
                                                                                                                                                                               const particles: any[] = [];
@@ -10760,8 +11650,9 @@ return block;
                                                                                                                                                                                 particles.push({
                                                                                                                                                                                   x: positions[i * 2],
                                                                                                                                                                                   y: positions[i * 2 + 1],
-                                                                                                                                                                                  vx: velocities[i * 2],
-                                                                                                                                                                                  vy: velocities[i * 2 + 1]
+                                                                                                                                                                                  vx: velocities[i * 2] ?? 0,
+                                                                                                                                                                                  vy: velocities[i * 2 + 1] ?? 0
+
                                                                                                                                                                                 });
                                                                                                                                                                               }
 
@@ -10795,12 +11686,13 @@ return block;
                                                                                                                                                                             const fluid_viscosity = params.fluid_viscosity !== undefined ? Number(params.fluid_viscosity) : 1.5;
                                                                                                                                                                             const sph_smoothing_length = params.sph_smoothing_length !== undefined ? Number(params.sph_smoothing_length) : 0.12;
                                                                                                                                                                             const sph_stiffness = params.sph_stiffness !== undefined ? Number(params.sph_stiffness) : 25;
+   const seed = xbSeedParam(id, params);
 
                                                                                                                                                                             return {
-                                                                                                                                                                              id, type: 'CFD_SPH_WATER_SOLVER', isStateful: true,
-                                                                                                                                                                              params: { num_fluid_particles, fluid_density, fluid_viscosity, sph_smoothing_length, sph_stiffness },
+                                                                                                                                                                              id, type: 'CFD_SPH_WATER_SOLVER', directFeedthrough: true, isStateful: true,
+                                                                                                                                                                              params: { num_fluid_particles, fluid_density, fluid_viscosity, sph_smoothing_length, sph_stiffness, seed },
                                                                                                                                                                               inputs: [
-                                                                                                                                                                                createPort('fill_level', 'fill_level', 'input'),
+                                                                                                                                                                                createPort('fill_level', 'fill_level', 'input', 0.35),
                                                                                                                                                                                 createPort('drum_state', 'drum_state', 'input'),
                                                                                                                                                                                 createPort('coupling_forces', 'coupling_forces', 'input')
                                                                                                                                                                               ],
@@ -10811,16 +11703,24 @@ return block;
                                                                                                                                                                                 createPort('slosh_intensity', 'slosh_intensity', 'output')
                                                                                                                                                                               ],
                                                                                                                                                                               state: { initialized: false, fluidParticles: [], drum_angle: 0 },
-                                                                                                                                                                              execute: (ins, p, state, dt) => {
-                                                                                                                                                                                const fillLevel = Number(ins[0]) || 0.35;
-                                                                                                                                                                                const drumState = (ins[1] || [0.8, 0, 0, 0, 0, 0]) as any;
-                                                                                                                                                                                const couplingForces = (ins[2] || []) as any;
-                                                                                                                                                                                const drum_radius = Number(drumState[0]) || 0.8;
-                                                                                                                                                                                const drum_angle = Number(drumState[1]) || 0;
-                                                                                                                                                                                const drum_omega = Number(drumState[2]) || 0;
-                                                                                                                                                                                const has_pulsator = Number(drumState[3]) === 1;
-                                                                                                                                                                                const pulsator_angle = Number(drumState[4]) || 0;
-                                                                                                                                                                                const pulsator_omega = Number(drumState[5]) || 0;
+                                                                                                                                                                              execute: (ins, p, state, time) => {
+                                                                                                                                                                                const fillLevel = ins[0] === undefined || ins[0] === null ? 0.35 : Number(ins[0]);
+                   const drumState: unknown[] = Array.isArray(ins[1]) ? ins[1] : [0.8, 0, 0, 0, 0, 0];
+                   const couplingForces = xbNumVector(ins[2]);
+                   const drum_radius = xbFiniteOr(drumState[0], 0.8);
+                   const drum_angle = xbFiniteOr(drumState[1], 0);
+                   const drum_omega = xbFiniteOr(drumState[2], 0);
+                   const has_pulsator = Number(drumState[3]) === 1;
+                   const pulsator_angle = xbFiniteOr(drumState[4], 0);
+                   const pulsator_omega = xbFiniteOr(drumState[5], 0);
+                   const nFluid = Math.trunc(Number(p.num_fluid_particles));
+                   if (!(fillLevel >= 0 && fillLevel <= 1) || couplingForces === null || !(drum_radius > 0)
+                     || !(Number.isFinite(nFluid) && nFluid >= 0 && nFluid <= 2000)
+                     || !(Number.isFinite(p.fluid_density) && p.fluid_density > 0) || !(Number.isFinite(p.fluid_viscosity) && p.fluid_viscosity >= 0)
+                     || !(Number.isFinite(p.sph_smoothing_length) && p.sph_smoothing_length > 0) || !(Number.isFinite(p.sph_stiffness) && p.sph_stiffness >= 0)
+                     || !xbIsSeed(Number(p.seed))) {
+                     return xbParamError([[], [], 0, 0], 'SPH water solver: fill_level in [0, 1], coupling forces a vector of finite numbers, the drum radius > 0, 0 <= num_fluid_particles <= 2000, fluid_density and sph_smoothing_length > 0, fluid_viscosity and sph_stiffness >= 0 and seed a finite number.');
+                   }
 
                                                                                                                                                                                 let fluidParticles = (state.fluidParticles || []) as any[];
                                                                                                                                                                                 let initialized = state.initialized;
@@ -10828,9 +11728,10 @@ return block;
                                                                                                                                                                                 if (!initialized) {
                                                                                                                                                                                   fluidParticles = [];
                                                                                                                                                                                   const y_water = -drum_radius + fillLevel * 2 * drum_radius;
-                                                                                                                                                                                  for (let i = 0; i < p.num_fluid_particles; i++) {
-                                                                                                                                                                                    const angle = Math.PI + (i / p.num_fluid_particles) * Math.PI;
-                                                                                                                                                                                    const r = drum_radius * 0.6 * (0.3 + 0.7 * Math.random());
+                                                                                                                                                                                  const draw = xbNoiseAt(Number(p.seed), 0); // seeded initial placement
+                   for (let i = 0; i < nFluid; i++) {
+                                                                                                                                                                                    const angle = Math.PI + (i / nFluid) * Math.PI;
+                                                                                                                                                                                    const r = drum_radius * 0.6 * (0.3 + 0.7 * draw());
                                                                                                                                                                                     fluidParticles.push({
                                                                                                                                                                                       x: r * Math.cos(angle),
                                                                                                                                                                                       y: Math.min(y_water, r * Math.sin(angle)),
@@ -10841,21 +11742,41 @@ return block;
                                                                                                                                                                                   initialized = true;
                                                                                                                                                                                 }
 
-                                                                                                                                                                                const dtSec = (dt !== undefined && dt > 0 && dt < 0.05) ? dt : 0.01;
-                                                                                                                                                                                const nextParticles = fluidParticles.map((part: any, idx: number) => {
-                                                                                                                                                                                  const fx_c = Number(couplingForces[idx * 2]) || 0;
-                                                                                                                                                                                  const fy_c = Number(couplingForces[idx * 2 + 1]) || 0;
-
-                                                                                                                                                                                  const ax = fx_c / 0.05;
-                                                                                                                                                                                  const ay = -9.81 + fy_c / 0.05;
-
-                                                                                                                                                                                  const vx_prev = part.vx + ax * dtSec;
-                                                                                                                                                                                  const vy_prev = part.vy + ay * dtSec;
-
-                                                                                                                                                                                  let x = part.x + vx_prev * dtSec;
-                                                                                                                                                                                  let y = part.y + vy_prev * dtSec;
-                                                                                                                                                                                  let vx = vx_prev;
-                                                                                                                                                                                  let vy = vy_prev;
+                                                                                                                                                                                // Integration step = time since the last committed sample (0 on the first sample): the engine passes the simulation time, not the step.
+                   const dtSec = demStep(state, time);
+                   // Weakly compressible SPH: pressure and viscosity forces from the stiffness, density, viscosity and smoothing-length parameters,
+                   // plus gravity and the coupling force on a fluid parcel of 0.05 kg. Particle mass m = rho0 * A_fluid / N so the rest density is rho0
+                   // (A_fluid = area of the circular segment filled to fill_level * 2 R). Sub-stepping keeps the explicit scheme inside the
+                   // sound-speed (c = sqrt(k)) and viscous limits: dt_sub <= 0.25 h / (c + 1) and 0.125 h^2 rho0 / mu.
+                   const cosArg = Math.max(-1, Math.min(1, (drum_radius - fillLevel * 2 * drum_radius) / drum_radius));
+                   const hFill = fillLevel * 2 * drum_radius;
+                   const fluidArea = fillLevel <= 0 ? 0 : drum_radius * drum_radius * Math.acos(cosArg) - (drum_radius - hFill) * Math.sqrt(Math.max(0, 2 * drum_radius * hFill - hFill * hFill));
+                   const sphMass = fluidParticles.length > 0 ? (p.fluid_density * fluidArea) / fluidParticles.length : 0;
+                   const sx = fluidParticles.map((q: any) => q.x as number);
+                   const sy = fluidParticles.map((q: any) => q.y as number);
+                   const svx = fluidParticles.map((q: any) => q.vx as number);
+                   const svy = fluidParticles.map((q: any) => q.vy as number);
+                   if (dtSec > 0 && fluidParticles.length > 0) {
+                     const h = p.sph_smoothing_length;
+                     let dtMax = (0.25 * h) / (Math.sqrt(p.sph_stiffness) + 1);
+                     if (p.fluid_viscosity > 0) dtMax = Math.min(dtMax, (0.125 * h * h * p.fluid_density) / p.fluid_viscosity);
+                     const nSub = Math.max(1, Math.min(400, Math.ceil(dtSec / dtMax)));
+                     const dtSub = dtSec / nSub;
+                     for (let sub = 0; sub < nSub; sub++) {
+                       const f = sphForces(sx, sy, svx, svy, sphMass, p.fluid_density, p.sph_stiffness, p.fluid_viscosity, h);
+                       for (let i = 0; i < sx.length; i++) {
+                         svx[i] += (f.ax[i] + (couplingForces[i * 2] ?? 0) / 0.05) * dtSub;
+                         svy[i] += (f.ay[i] - 9.81 + (couplingForces[i * 2 + 1] ?? 0) / 0.05) * dtSub;
+                         sx[i] += svx[i] * dtSub;
+                         sy[i] += svy[i] * dtSub;
+                       }
+                     }
+                   }
+                   const nextParticles = fluidParticles.map((part: any, idx: number) => {
+                   let x = sx[idx];
+                   let y = sy[idx];
+                   let vx = svx[idx];
+                   let vy = svy[idx];
 
                                                                                                                                                                                   // 1. Drum Outer Shell Collision with Friction
                                                                                                                                                                                   const dist = Math.sqrt(x * x + y * y);
@@ -11041,7 +11962,8 @@ return block;
                                                                                                                                                                                   outputs: [positions, velocities, drum_fluid_torque, slosh_intensity],
                                                                                                                                                                                   nextState: {
                                                                                                                                                                                     initialized: true,
-                                                                                                                                                                                    fluidParticles: nextParticles,
+                   lastTime: time,
+                   fluidParticles: nextParticles,
                                                                                                                                                                                     drum_angle,
                                                                                                                                                                                     has_pulsator,
                                                                                                                                                                                     pulsator_angle,
@@ -11232,7 +12154,7 @@ return block;
                                                                                                                                                                                   const mode = params.mode || 'training';
 
                                                                                                                                                                                   return {
-                                                                                                                                                                                    id, type: 'CFD_DEM_SURROGATE_LEARNER', isStateful: true, params: { learning_rate, mode },
+                                                                                                                                                                                    id, type: 'CFD_DEM_SURROGATE_LEARNER', directFeedthrough: true, isStateful: true, params: { learning_rate, mode },
                                                                                                                                                                                     inputs: [
                                                                                                                                                                                       createPort('rpm', 'rpm', 'input'),
                                                                                                                                                                                       createPort('fill', 'fill', 'input'),
@@ -11371,11 +12293,13 @@ return block;
                                                                                                                                                                                         createPort('y', 'y', 'output', 0, 'right', 'vector')
                                                                                                                                                                                       ],
                                                                                                                                                                                       state: {
-                                                                                                                                                                                        x: null,
+ x: (() => { const order = (simulationType === 'closed_loop' ? Math.max(numerator.length, denominator.length) : denominator.length) - 1; return order > 0 ? new Array(order).fill(0) : null; })(), // zero initial state of the realization
                                                                                                                                                                                         history: [],
                                                                                                                                                                                         stepCount: 0
                                                                                                                                                                                       },
                                                                                                                                                                                       execute: (ins, p, state, time) => {
+      state = cloneState(state); // execute never mutates the committed state
+
                                                                                                                                                                                         const num = p.numerator || [1];
                                                                                                                                                                                         const den = p.denominator || [1, 1];
                                                                                                                                                                                         const K = p.gain !== undefined ? Number(p.gain) : 1;
@@ -11504,11 +12428,728 @@ return block;
                                                                                                                                                                                       icon: 'file-text',
                                                                                                                                                                                       description: 'A text block to write custom notes directly next to the models. Has no simulation ports or reactions.',
                                                                                                                                                                                       execute: () => ({ outputs: [] })
-                                                                                                                                                                                    })
+                                                                                                                                                                                    }),
+  ...LOOKUP_FACTORIES,
+  ...BUS_FACTORIES,
+  ...POWERTRAIN_FACTORIES
 };
 
+/** The nextEventTime contract of a block type (undefined: none); the engine restores it on blocks whose model was cloned or spread. */
+export const nextEventTimeOf = (type: string) => Object.prototype.hasOwnProperty.call(NEXT_EVENT_TIME, type) ? NEXT_EVENT_TIME[type] : undefined;
+for (const [type, nextEventTime] of Object.entries(NEXT_EVENT_TIME)) {
+  const build = BLOCK_LIBRARY[type];
+  BLOCK_LIBRARY[type] = (id, params) => {
+    const block = build(id, params);
+    Object.defineProperty(block, 'nextEventTime', { value: nextEventTime, enumerable: false, writable: true, configurable: true });
+    return block;
+  };
+}
+
+/** Trigonometric and hyperbolic blocks are element-wise for vector and matrix inputs (Simulink Trigonometric Function). */
+for (const type of ['SIN', 'COS', 'TAN', 'COT', 'SEC', 'COSEC', 'ASIN', 'ACOS', 'ATAN', 'ACOT', 'ASEC', 'ACOSEC',
+  'SINH', 'COSH', 'TANH', 'COTH', 'SECH', 'COSECH', 'ASINH', 'ACOSH', 'ATANH', 'ACOTH', 'ASECH', 'ACOSECH']) {
+  const build = BLOCK_LIBRARY[type];
+  BLOCK_LIBRARY[type] = (id, params) => {
+    const block = build(id, params);
+    const scalarExecute = block.execute;
+    block.execute = (ins, p, state, time) => {
+      if (!Array.isArray(ins[0])) return scalarExecute(ins, p, state, time);
+      let diagnostic: BlockDiagnostic | undefined;
+      const y = ewMap([ins[0]], (v) => {
+        const r = scalarExecute([v[0]], p, state, time);
+        diagnostic ??= (r as any).diagnostic;
+        return r.outputs[0];
+      });
+      return diagnostic ? { outputs: [y], diagnostic } : { outputs: [y] };
+    };
+    return block;
+  };
+}
+
+/**
+ * Parameter text is MATLAB-style ('2*pi', '[1 2 3]'). Factories receive the evaluated values; text the evaluator
+ * rejects is kept verbatim on the block (factories would otherwise replace it by a default and hide the mistake), so
+ * the compile-time checks report it ("Invalid setting in block").
+ */
+for (const type of Object.keys(BLOCK_LIBRARY)) {
+  const kinds = (XB_PARAMETER_SCHEMA as Record<string, Record<string, any>>)[type];
+  if (!kinds) continue;
+  const build = BLOCK_LIBRARY[type];
+  BLOCK_LIBRARY[type] = (id, params) => {
+    if (!params || typeof params !== 'object') return build(id, params);
+    const resolved: Record<string, any> = { ...params };
+    const invalid: string[] = [];
+    for (const [name, kind] of Object.entries(kinds)) {
+      const raw = params[name];
+      if (raw === undefined || raw === null) continue;
+      const r = evaluateParameter(raw, kind);
+      if (!r.ok) invalid.push(name);
+      else if (typeof raw === 'string' && kind.kind !== 'option') resolved[name] = r.value;
+    }
+    let block: XBlock;
+    try {
+      block = build(id, resolved);
+    } catch (e) {
+      if (invalid.length === 0) throw e;
+      const safe = { ...resolved };
+      for (const name of invalid) delete safe[name];
+      block = build(id, safe);
+    }
+    for (const name of invalid) block.params[name] = params[name];
+    return block;
+  };
+}
+
+
+/**
+ * Numeric-input guard (universal battery U5). The listed math blocks accept numbers, booleans and (nested) arrays of
+ * them. Any other value kind (text, null, undefined, an object) or an operation the underlying matrix library rejects
+ * (empty vector, non-conformable sizes) is reported as the block `error` with a NaN output instead of an exception.
+ */
+const isNumericValue = (v: unknown): boolean =>
+  typeof v === 'number' || typeof v === 'boolean' || (Array.isArray(v) && v.every(isNumericValue));
+const NUMERIC_INPUT_GUARDED = [
+  'Abs', 'Diag', 'DiagExtract', 'ExtractDiag', 'GAIN', 'MatrixDiag', 'MatrixConcat', 'Max', 'Mean', 'Sum', 'SumElements',
+  'UnaryNeg', 'VectorAdd', 'VectorDiv', 'VectorMul', 'VectorPow', 'VectorSub'
+];
+for (const type of NUMERIC_INPUT_GUARDED) {
+  const build = BLOCK_LIBRARY[type];
+  BLOCK_LIBRARY[type] = (id, params) => {
+    const block = build(id, params);
+    const inner = block.execute;
+    block.execute = (ins, p, state, time, ctx) => {
+      const bad = ins.findIndex((v) => !isNumericValue(v));
+      if (bad >= 0) {
+        return { outputs: [NaN], error: `${type}: input ${bad + 1} is not a numeric value (number, boolean or array of them).` };
+      }
+      try {
+        return inner(ins, p, state, time, ctx);
+      } catch (e: any) {
+        return { outputs: [NaN], error: `${type}: ${String(e?.message ?? e)}` };
+      }
+    };
+    return block;
+  };
+}
+
+/**
+ * Catalogue text of the library blocks (XBV-012, XBV-013): the equation each block implements and the unit of each port.
+ * Applied below to every factory output that does not already carry its own value. Units: SI symbols; '1' is a
+ * dimensionless signal; 'inherit' means the unit follows the connected signal (element-wise and signal-processing
+ * blocks); 'none' marks structured data without a unit (maps, lists, state bundles); '@angle' is rad or deg
+ * according to the angle_unit parameter.
+ */
+const CATALOGUE_EQUATIONS: Readonly<Record<string, string>> = {
+  COS: 'y = cos(u)  (u in rad or deg per angle_unit)',
+  TAN: 'y = tan(u)  (u in rad or deg per angle_unit)',
+  COT: 'y = 1 / tan(u)  (u in rad or deg per angle_unit)',
+  SEC: 'y = 1 / cos(u)  (u in rad or deg per angle_unit)',
+  COSEC: 'y = 1 / sin(u)  (u in rad or deg per angle_unit)',
+  ASIN: 'y = asin(u), |u| <= 1; y in rad or deg per angle_unit',
+  ACOS: 'y = acos(u), |u| <= 1; y in rad or deg per angle_unit',
+  ATAN: 'y = atan(u); y in rad or deg per angle_unit',
+  ACOT: 'y = atan(1 / u); y in rad or deg per angle_unit',
+  ASEC: 'y = acos(1 / u), |u| >= 1; y in rad or deg per angle_unit',
+  ACOSEC: 'y = asin(1 / u), |u| >= 1; y in rad or deg per angle_unit',
+  SINH: 'y = sinh(u)',
+  COSH: 'y = cosh(u)',
+  TANH: 'y = tanh(u)',
+  COTH: 'y = 1 / tanh(u)',
+  SECH: 'y = 1 / cosh(u)',
+  COSECH: 'y = 1 / sinh(u)',
+  ASINH: 'y = asinh(u)',
+  ACOSH: 'y = acosh(u), u >= 1',
+  ATANH: 'y = atanh(u), |u| <= 1',
+  ACOTH: 'y = atanh(1 / u), |u| >= 1',
+  ASECH: 'y = acosh(1 / u), 0 < u <= 1',
+  ACOSECH: 'y = asinh(1 / u)',
+  Abs: 'y = |u| (element-wise)',
+  UnaryNeg: 'Out = -In (element-wise)',
+  VectorSub: 'Out = A - B (element-wise, scalars expanded)',
+  VectorDiv: 'Out = Num / Den (element-wise IEEE division; Den = 0 reports DIVIDE_BY_ZERO)',
+  VectorPow: 'Out = Base ^ Exp (element-wise; a negative base with a non-integer exponent gives NaN)',
+  SumElements: 'Out = sum of all elements of In',
+  Mean: 'vector: Out = mean of the elements (NaN when empty); matrix: Out(j) = mean of column j',
+  Max: 'one input: Out = largest element of In (empty gives []); several inputs: element-wise maximum, NaN propagates',
+  MatrixMul: 'Out = A * B (matrix product; incompatible shapes are a block error)',
+  Transpose: 'Out = A^T',
+  Inverse: 'Out = A^-1 (a singular matrix is a block error)',
+  Determinant: 'Out = det(A)',
+  MatrixConcat: 'axis 0: Out = [In1; In2; ...] (vertical), axis 1: Out = [In1, In2, ...] (horizontal); mode vector joins scalars and vectors into one vector, multidimensional promotes them to matrices; mismatched sizes are a block error',
+  MatrixDiag: 'diag(In): a vector gives the diagonal matrix, a matrix gives its main diagonal as a vector',
+  DiagExtract: 'Out = diag(In): a vector gives the diagonal matrix, a matrix gives its main diagonal as a vector',
+  ExtractDiag: 'Out = diag(In): a vector gives the diagonal matrix, a matrix gives its main diagonal as a vector',
+  Diag: 'Out = diag(In): a vector gives the diagonal matrix, a matrix gives its main diagonal as a vector',
+  IdentityMatrix: 'Out = I(dim), the dim-by-dim identity matrix (dim = 3 when not valid)',
+  SubMatrix: 'Out = In(rowStart:rowEnd, colStart:colEnd), one-based and inclusive; an index outside the input is a block error',
+  MatrixSolve: 'x = A \\ B (LU solution of A x = B; x has the shape of B; a singular A is a block error)',
+  Constant: 'y = value, cast to output_type: auto and float64 keep it, float32 rounds to single, boolean is (value != 0), intN / uintN round to nearest and saturate',
+  DATA_TYPE_CONVERSION: 'y = Q(u): u converted to output_type (fixed point wordLength / fractionLength, integer, boolean or float) with the chosen rounding and overflow (saturate, wrap or error)',
+  NUMERIC_REPRESENTATION: 'y = Q(u) quantised to the chosen floating-point or fixed-point representation (rounding, overflow, word and fraction length); e = the quantization error of that conversion',
+  PRODUCT: 'operation multiply: y = u1 * u2 * ... ; operation divide: y = u1 / u2 / ... (one input gives 1 / u1); element-wise, division by 0 reports DIVIDE_BY_ZERO',
+  BitwiseOR: 'Out = A | B (32-bit signed integer OR, element-wise)',
+  BitwiseXOR: 'Out = A ^ B (32-bit signed integer XOR, element-wise)',
+  BitwiseNOT: 'Out = ~In (32-bit signed integer complement, element-wise)',
+  ShiftLeft: 'Out = In << Shift (32-bit signed integer; a Shift of 32 or more shifts every bit out, a negative Shift shifts the other way)',
+  ShiftRight: 'Out = In >> Shift (arithmetic shift of a 32-bit signed integer; a Shift of 32 or more gives 0 or -1, a negative Shift shifts the other way)',
+  MUX: 'y = [u1, u2, ...] (inputs concatenated into one vector; vector inputs are flattened)',
+  DEMUX: 'the elements of u are split in order into numOutputs chunks of near-equal length (the first n mod q chunks one element longer); more outputs than elements is a block error',
+  IF_ELSE: 'y = cond ? u_true : u_false',
+  SWITCH_CASE: 'y = in_k with k = floor(sel); sel outside 1..numCases is a block error',
+  INTEGRATOR_CONTINUOUS: 'dy/dt = u, y(0) = initial_condition',
+  TERMINATOR: 'the input is discarded (no output)',
+  Inport: 'Out = In when connected, otherwise the stored value (parameter value)',
+  Outport: 'Out = In',
+  Subsystem: 'container: its contents are flattened at compile time; the block itself computes nothing',
+  Scope: 'no output: the inputs are recorded and displayed',
+  THREE_PHASE_PWM: 'Reference k is mapped to r = clamp((Vk* + 1) / 2, 0, 1) (for method Saddle or SVPWM first Vk* - (max + min) / 2); Gk = 1 when r >= 1 or r > carrier, carrier = symmetric triangle of the given frequency in [0, 1]',
+  SIX_STEP_COMMUTATION: 'Hall code h = 4 H1 + 2 H2 + H3 selects the gate pattern [AH AL BH BL CH CL]: 5 -> A+ B-, 1 -> A+ C-, 3 -> B+ C-, 2 -> B+ A-, 6 -> C+ A-, 4 -> C+ B-, other codes -> all off',
+  SENSORLESS_SIX_STEP: 'floating phase voltage minus neutral (va + vb + vc) / 3 is tested for a sign change; on a zero crossing the step advances (step mod 6) + 1 and speed = 2 pi / (2 (t - t_zc)); theta advances by speed * dt (mod 2 pi); gates follow the six-step table',
+  DC_VOLTAGE_SOURCE: 'V+ = voltage, V- = 0',
+  THREE_PHASE_LOAD: 'Ik = Vk / max(0.001, R) for each phase',
+  THREE_PHASE_INVERTER: 'vdc = Vdc+ - Vdc-; vPh,k = vdc when gate k > 0.5 else 0; Vk = vPh,k - mean(vPh) (line-to-neutral voltages)',
+  SINGLE_PHASE_H_BRIDGE: 'Vout = (S1 > 0.5 ? vdc : 0) - (S2 > 0.5 ? vdc : 0) with vdc = Vdc+ - Vdc-',
+  VOLTAGE_REFERENCE_GENERATOR: 'Va = A sin(2 pi f t), Vb = A sin(2 pi f t - 2 pi / 3), Vc = A sin(2 pi f t - 4 pi / 3)',
+  CURRENT_CONTROLLER_DQ: 'the reference (id*, iq*) is scaled to magnitude iMax when larger; Vd = Kp_d (id* - id) + Ki_d integral(id* - id) dt, Vq = Kp_q (iq* - iq) + Ki_q integral(iq* - iq) dt',
+  SPEED_CONTROLLER: 'Iq* = clamp(Kp (w* - w) + Ki integral(w* - w) dt, -maxIq, maxIq)',
+  FLUX_REFERENCE: 'constant: Id* = value; field_weakening: Id* = value for |ω| <= base_speed, Id* = value * base_speed / |ω| above the base speed',
+  PARK_TRANSFORM: 'Id = Ialpha cos(theta) + Ibeta sin(theta); Iq = -Ialpha sin(theta) + Ibeta cos(theta)',
+  INVERSE_PARK: 'Valpha = Vd cos(theta) - Vq sin(theta); Vbeta = Vd sin(theta) + Vq cos(theta)',
+  INVERSE_CLARKE: 'Va = Valpha; Vb = -Valpha / 2 + (sqrt(3) / 2) Vbeta; Vc = -Valpha / 2 - (sqrt(3) / 2) Vbeta',
+  ZERO_SEQUENCE_INJECTION: 'Vx_mod = Vx - (max(Va, Vb, Vc) + min(Va, Vb, Vc)) / 2',
+  SECTOR_SELECTOR: 'sector = floor(mod(theta, 2 pi) / (pi / 3)) + 1; a non-finite angle gives sector 1 with a NON_FINITE_INPUT warning',
+  SWITCHING_TIME_CALCULATOR: 'SVPWM dwell times T1, T2 of the two active vectors of the sector of theta_s for the reference Vref, DC link Vdc and period Ts, and T0 = Ts - T1 - T2 (svpwmTimes); non-finite inputs, Vdc <= 0 or Ts < 0 are block errors',
+  SVPWM_GATE_GENERATOR: 't = triangular time within the period Ts (t = Ts - (time mod Ts) in the second half); compare levels da, db, dc from sector, T0 / 4, T1 / 2 and T2 / 2 (for sector 1: da = T0/4, db = T0/4 + T1/2, dc = T0/4 + T1/2 + T2/2); Gx = 1 when t > dx, else 0',
+  ROTOR_POSITION_ESTIMATOR: 'method Hall_sensor: sector code from the phase voltages above their mean selects theta from a 60-degree table and speed = wrapped dtheta / dt; otherwise back-EMF: e = v - Rs i - Ls di/dt in the alpha-beta frame, theta = atan2(-e_alpha, e_beta) wrapped to [0, 2 pi) and speed from its change',
+  AC_MOTOR_PID_CONTROL: 'Induction motor (same model as AC_INDUCTION_MOTOR) closed with a PID speed controller on e = w_ref - w (Kp, Ki, Kd, derivative filter N); outputs w, e and Te = 1.5 P (Lm / Lr) (psi_ar i_bs - psi_br i_as)',
+  IM_FLUX_OBSERVER: 'current-model observer: dpsi_ar/dt = (Lm i_alpha - psi_ar) / Tr - w psi_br ..., Tr = Lr / Rr; theta = atan2(psi_br, psi_ar); psi_r = sqrt(psi_ar^2 + psi_br^2)',
+  IM_FOC_CONTROL: 'Iq* = Kp_speed (w* - w) + Ki_speed integral(w* - w) dt; Id* = psi_ref / Lm; currents rotated into the flux frame by theta; PI current loops (Kp_curr, Ki_curr) give Vd, Vq, rotated back to Va*, Vb*, Vc*',
+  VF_SLIP_COMP: 'w_slip = (Iq / rated_iq) rated_slip 2 pi 50; w_sync = w* + w_slip; V = v_f_ratio |w_sync| / (2 pi) + 10; Va, Vb, Vc = V sin(w_sync t - phase)',
+  MTPA_CONTROLLER: 'd = Lq - Ld; on the MTPA locus id(iq) = -2 d iq^2 / (psi_m + sqrt(psi_m^2 + 4 d^2 iq^2)); iq is found by bisection so that 1.5 P iq (psi_m - d id) = |Te*|; the sign of iq follows Te*',
+  FIELD_WEAKENING: 'e = v_max - |V|; the integral accumulates e while e < 0 and is released toward 0 otherwise; Id* = clamp(Id_base + Kp min(e, 0) + Ki integral, id_min, id_max)',
+  MTPA_FW_MANAGER: 'iq = Te* / (1.5 P psi_m) with the MTPA id for a salient motor, limited to |i| <= i_max; when the voltage estimate exceeds 0.95 Vdc / sqrt(3) at electrical speed w_e = P w, field weakening sets id = (-psi_m - sqrt((vMax / w_e)^2 - (Lq iq)^2)) / Ld and FW_Active = 1',
+  WHITE_NOISE: 'y = mean + sqrt(variance) * g, g standard normal from the seeded generator (Box-Muller pairs)',
+  BAND_LIMITED_NOISE: 'w = mean + sqrt(variance) * g (seeded standard normal g); y = y_prev + alpha (w - y_prev) with alpha = dt / (tau + dt), tau = 1 / (2 pi fc), dt = sampleTime or the elapsed time',
+  DEADZONE: 'y = u - upperLimit for u > upperLimit, y = u - lowerLimit for u < lowerLimit, else y = 0 (element-wise; the region is held during minor steps)',
+  SATURATION: 'y = upperLimit for u >= upperLimit, y = lowerLimit for u <= lowerLimit, else y = u (element-wise; the region is held during minor steps)',
+  RELAY: 'on when u >= switchOn, off when u <= switchOff, otherwise unchanged (hysteresis); y = onValue when on, offValue when off',
+  RATE_LIMITER: 'y = u when fallingSlewRate * dt <= u - y_prev <= risingSlewRate * dt, else y = y_prev + risingSlewRate * dt (rising) or y_prev + fallingSlewRate * dt (falling)',
+  HIGH_PASS_FILTER: 'continuous (sampleTime <= 0): dy/dt = -2 pi fc (y + u); discrete: y[k] = alpha (y[k-1] + u[k] - u[k-1]) with alpha = tau / (tau + Ts), tau = 1 / (2 pi fc)',
+  DOE_MODEL: 'y = f(x1 ... xn) with f the deployed DoE model (RSM polynomial, GMDH layers or Taguchi level means) evaluated on the inputs; an invalid or missing model, a non-finite input or an exception is a block error',
+  DOE_MODULE: 'Model = the DoE model held in the block state (null until one is assigned); Pred = 0 (the block does not train or predict during simulation)',
+  Note: 'no equation: a text annotation without ports',
+  DEM_WASHING_MACHINE_TWIN: 'out = in',
+  DEM_DRUM: 'omega = 2 pi rpm / 60; the drum angle advances by omega dt; drum_state = [drum_radius, drum_angle, omega, pulsator flag, pulsator angle, pulsator omega] (pulsator speed = pulsator_speed_ratio times the drum speed when pulsator_mode is on)',
+  DEM_PARTICLE_SYSTEM: 'explicit time stepping of the particles: acceleration from the contact, bond and fluid forces and gravity, drum wall and pulsator limits taken from drum_state; outputs the positions, velocities and the cleanliness accumulated by the mechanical action',
+  DEM_HERTZ_CONTACT: 'normal contact force fn = stiffness_normal * overlap^1.5 along the contact normal, with overlap = 2 radius - distance between two particles and overlap = distance - wall limit against the drum wall; summed per particle into contact_forces',
+  DEM_BOND_FABRIC: 'linear spring bonds between particles: force = bond_stiffness * (distance - restLength) along the bond; bond_forces per particle and bond_magnitudes per bond',
+  DEM_FLUID_COUPLING: 'drag force on each particle proportional to the relative velocity (fluid velocity - particle velocity) with coefficient drag_coeff, the fluid velocity following the drum rotation within the fill_level',
+  CFD_SPH_WATER_SOLVER: 'smoothed-particle hydrodynamics of num_fluid_particles water particles (density, viscosity, smoothing length, stiffness) in the rotating drum with the coupling forces; outputs fluid positions and velocities, the fluid torque on the drum and the slosh intensity',
+  DEM_CFD_COSIMULATION_INTERFACE: 'two-way coupling: the drag_model (default Gidaspow) force on each DEM particle from the nearby fluid particles and the opposite reaction on the fluid particles',
+  FABRIC_HARMONIC_ANALYZER: 'eccentricity = mean particle position; the drum suspension (drum_mass, suspension_stiffness) is integrated under the unbalance and the fluid forces; vibration_amplitude = displacement amplitude',
+  CFD_DEM_SURROGATE_LEARNER: 'online linear surrogates predicted = w * input + b (rpm, fill) of vibration, cleanliness, torque and slosh, updated by gradient steps of learning_rate toward the actual values in training mode; recommended_rpm and recommended_fill from the predictions',
+  ROBOT_VACUUM_LIDAR_SENSOR: 'ranges(i) = distance from the pose (x, y, theta) along each of 45 beams to the nearest wall, obstacle or furniture of the room, limited to lidar_max_range, plus noise of lidar_noise_std; x_odom = x',
+  ROBOT_VACUUM_ODOMETRY_SENSOR: 'dL = (encL - prevL) 2 pi r / cpr, dR likewise; dS = (dL + dR) / 2; dTheta = (dR - dL) / L; the pose integrates dS along the heading: x += dS cos(theta), y += dS sin(theta), theta += dTheta',
+  ROBOT_VACUUM_CLIFF_IR: 'cliff = 0.6 when |x| > 2.8 or |y| > 2.8, else 0.05',
+  ROBOT_VACUUM_DUSTBIN_SENSOR: 'dust level (percent) from the cleaned fraction of the clean grid: 100 * (number of cells > 0) / (number of cells), as held in the sensor state',
+  ROBOT_VACUUM_MOTOR_CURRENT: 'I = |I_L| + |I_R| when positive, else 0.5 + 0.15 sin(3.7 t)',
+  ROBOT_VACUUM_SENSOR_FUSION_EKF: 'extended Kalman filter on the pose (x, y, theta): prediction from the odometry increments, correction toward the measured true pose with the state covariance P; outputs the estimated pose',
+  ROBOT_VACUUM_ROOM_SEGMENTATION: 'room = 1 for x < 0.5 and y > -1, 2 for x >= 0.5 and y > -1, 4 for x < 0.5 and y <= -1, else 3',
+  ROBOT_VACUUM_SEMANTIC_MAP: 'cell type 2 (dock) when y < -2.5 and |x| < 0.5; 1 (door) when |x| < 0.2 and -1 < y < 0.8; else 0',
+  ROBOT_VACUUM_COVERAGE_PLANNER: 'coverage_plan = room_seg',
+  ROBOT_VACUUM_ROOM_SCHEDULER: 'room_schedule = [1, 2, 4, 3]',
+  ROBOT_VACUUM_BATTERY_MONITOR: 'needed = drain_rate * distance to the dock (0, -2.8) + safety_margin; status = 1 when the battery level <= needed, else 0',
+  ROBOT_VACUUM_GOAL_MANAGER: 'goal = dock (0, -2.8) when the battery status is low, else (1.5, 1.5)',
+  ROBOT_VACUUM_3D_VIZ_COLORS: 'room_colors = the fixed palette [#10b981, #3b82f6, #f59e0b, #ef4444]',
+  ROBOT_VACUUM_BATTERY_HUD: 'hud = \'hud_battery\' (constant label)',
+  ROBOT_VACUUM_BUMPER_SENSOR: 'bump = 1 when the point (x, y) collides with a wall or obstacle of the twin room, else 0',
+  ROBOT_VACUUM_CAPACITY_THRESHOLD: 'flag = 1 when dust > limit, else 0',
+  ROBOT_VACUUM_CLIFF_HALT: 'halt_cmd = 1 when cliff_val > 0.3, else 0',
+  ROBOT_VACUUM_COLLISION_MESH: 'mesh = [\'circle1\', \'circle2\', \'box1\', \'box2\'] (constant list of collision shapes)',
+  ROBOT_VACUUM_COVERAGE_HEATMAP: 'heatmap = a 30 by 30 matrix of zeros',
+  ROBOT_VACUUM_DIRT_DENSITY: 'density = a 30 by 30 matrix of zeros',
+  ROBOT_VACUUM_DOCK_BEACON: 'beacon = max(0, 1 / (1 + d^2)) with d the distance from (x, y) to the dock (0, -2.8)',
+  ROBOT_VACUUM_DOCK_DETECT: 'docked = 1 when the battery monitor flag is set or beacon > 0.95, else 0',
+  ROBOT_VACUUM_DOCK_ICON: 'icon = \'dock-icon.png\' (constant)',
+  ROBOT_VACUUM_DUSTBIN_HUD: 'hud = \'hud_dustbin\' (constant label)',
+  ROBOT_VACUUM_FURNITURE_MESH: 'mesh = [\'sofa\', \'bed\'] (constant list)',
+  ROBOT_VACUUM_HALT_ALERT: 'alert = 1 when flag is non-zero, else 0',
+  ROBOT_VACUUM_MODE_SUPERVISOR: 'halt: suction_pwm = 0, brush_pwm = 0; otherwise suction_pwm = 0.8, brush_pwm = 0.6',
+  ROBOT_VACUUM_RESUME_SCHEDULER: 'resume = 0 when docked, else 1',
+  ROBOT_VACUUM_ROOM_ZONE_COLORS: 'colors = the fixed palette [#10b981, #3b82f6, #f59e0b, #ef4444]',
+  ROBOT_VACUUM_SIDE_BRUSH: 'torque = brush_pwm (1 + 0.1 w) with w the angular component of the speed command',
+  ROBOT_VACUUM_SUCTION_PWM: 'suction_force = 240 * suction_pwm',
+  ROBOT_VACUUM_SURFACE_ADAPTER: 'surface = 1 (carpet) when (x > 0 and y > 0) or (x < -1 and y < -1), else 0 (hard floor)',
+  ROBOT_VACUUM_TERRAIN_MODEL: 'friction = 0.35 on carpet ((x > 0 and y > 0) or (x < -1 and y < -1)), else 0.15',
+  ROBOT_VACUUM_VELOCITY_PID: 'speed_pwm = [v, w] taken unchanged from vel_cmd (no PID action is applied)',
+  ROBOT_VACUUM_BATTERY: 'V_bat = nominal_voltage (0.7 + 0.3 level / 100); level (percent, clamped to [0, 100]) is a state with d level/dt = charge_rate when docked, else -(|I_L| + |I_R| + static_draw_A) / capacity_Ah * 100 / 3600',
+  ROBOT_VACUUM_KINEMATICS: 'wL_ref = (V_ref - w_ref L_sep / 2) / r_wheel; wR_ref = (V_ref + w_ref L_sep / 2) / r_wheel',
+  ROBOT_VACUUM_WHEEL_CONTROL: 'dual PI speed loops: V_x = Kp_wheel e_x + Ki_wheel integral(e_x) dt with e_x = w_x_ref - w_x, limited to the battery voltage V_bat with integrator anti-windup',
+  ROBOT_VACUUM_MOTOR: 'V = voltage command (pwm_duty port, in V) saturated by the H-bridge to [-V_bat, V_bat]; L di/dt = V - R i - K w; J dw/dt = K i - 0.02 w; dtheta/dt = w; encoder = wheel angle quantised to encoder_cpr counts plus seeded noise of encoder_noise_std; omega_est = w plus seeded noise',
+  ROBOT_VACUUM_ENCODER: 'theta_x = integral(omega_x) dt; enc_x = floor(theta_x * cpr / (2 pi) + n) with n a seeded uniform noise in [-noise_std, noise_std] ticks, as int32 ticks',
+  ROBOT_VACUUM_DYNAMICS: 'vL = wL r, vR = wR r; V = (vL + vR) / 2; w = (vR - vL) / L_sep; dx/dt = V cos(theta) - cg_offset w sin(theta), dy/dt = V sin(theta) + cg_offset w cos(theta), dtheta/dt = w; a step into a wall of the twin room is blocked',
+  ROBOT_VACUUM_ODOMETRY: 'dL = (encL - prevL) 2 pi r / cpr (with seeded relative wheel slip of slip_noise), dR likewise; dS = (dL + dR) / 2, dTheta = (dR - dL) / L_sep; the pose integrates x += dS cos(theta), y += dS sin(theta), theta += dTheta',
+  ROBOT_VACUUM_MOTOR_COMMAND: 'wL_ref = (v_cmd - w_cmd L_sep / 2) / r, wR_ref = (v_cmd + w_cmd L_sep / 2) / r; PI speed loops (Kp_wheel, Ki_wheel) on the wheel speeds give the wheel voltages V_cmd_L, V_cmd_R',
+  ROBOT_VACUUM_COMM: 'the signal bundle is delayed by latency_ms: the packet that left the history at time t - latency_ms is delivered unless a seeded draw is below packet_loss_rate, in which case the last delivered values are held; the 12th output is [latency_ms, packets dropped, packets total]',
+  ROBOT_VACUUM_CONTINUOUS_ENERGY: 'dist = polyline length from the pose through the exit sequence to the dock; e_required = dist * energy_per_meter * 100 * 1.25 (percent); return_trigger = 1 when the battery level is at or below e_required + safety_margin',
+  ROBOT_VACUUM_ENVIRONMENT: 'models the physical room map, obstacle collision physics (15 cm clearance check) and raycasts the LiDAR scan vectors; displays the live 2D virtual twin',
+  ROBOT_VACUUM_FUSION: 'complementary filter of the dead-reckoning odometry increments, the virtual IMU gyro rate and the global references; outputs the corrected pose and the localization confidence',
+  ROBOT_VACUUM_LOCALIZATION: 'EKF localization: dead-reckoning odometry increments corrected by the true references; outputs the pose estimate, the confidence and the covariance',
+  ROBOT_VACUUM_MAPPING: 'occupancy, obstacle and free-space grid maps by Bayesian (log-odds) updates from the LiDAR ranges at the estimated pose',
+  ROBOT_VACUUM_COVERAGE: 'coverage waypoints by a lawnmower (boustrophedon) sweep and the coverage status of the grid',
+  ROBOT_VACUUM_GLOBAL_PLANNER: 'A* path on the grid from the estimated pose to the goal; target = next waypoint of the path',
+  ROBOT_VACUUM_OBSTACLE_AVOIDANCE: 'velocity limits and a safe local waypoint (safe_x, safe_y) from the target and the unexpected obstacles in the scan',
+  ROBOT_VACUUM_MOTION_CONTROLLER: 'Pure Pursuit path tracking: the steering and speed commands v_cmd, w_cmd toward the target from the estimated pose, within the velocity constraints',
+  ROBOT_VACUUM_NAV: '12-state mission state machine: cleaning sweeps, return to dock on low battery, charging, obstacle avoidance; outputs v_ref, w_ref, the nav state, the active target and the cleaning statistics (coverage, efficiency)',
+  ROBOT_VACUUM_SLAM: 'occupancy probability grid from the LiDAR scan at the estimated pose, ICP scan matching to correct the pose (x_corr, y_corr, theta_corr) and detection of topological loop closures',
+  ROBOT_VACUUM_THETA_STAR: 'Theta*: A* on the grid with line-of-sight shortcutting; outputs the path, the next point and a failed flag when no path exists',
+  ROBOT_VACUUM_TOPOLOGY_RETURN: 'room-by-room door-hopping return sequence by graph search on the room connectivity (topo_graph) from the current room to the dock room using the recorded exits',
+  ROBOT_VACUUM_VISUALIZATION: 'visualizer of the coverage grid trails, the true robot, the EKF estimated chevrons and the LiDAR scans; outputs the animation state',
+  ROBOT_VACUUM_DIGITAL_TWIN: 'closed-loop co-simulation of the vacuum cleaner plant (kinematics, motors, battery), perception (LiDAR, odometry, fusion, SLAM), planning (A*) and control (navigation state machine); outputs the true and estimated pose, the scan, the wheel speeds and the control signals',
+  ROBOT_VACUUM_DOOR_CROSSING: 'crossed = true when the robot centroid has physically passed into the cells of the target room',
+  ROBOT_VACUUM_DOOR_TRACKER: 'records the door (exit) used to enter the current room from the pose and the zone map, for the return path planning; log keeps the entries',
+  ROBOT_VACUUM_ERODE_MASK: 'morphological erosion of the free-space mask by the robot physical radius so that paths keep clear of walls',
+  ROBOT_VACUUM_BOUSTROPHEDON_SWEEP: 'boustrophedon sweep waypoints inside the selected room zone of the grid and tracking of the current waypoint; done when the sweep is complete',
+  ROBOT_VACUUM_LIDAR: 'range vector and scan angles of an 8-beam raycast LiDAR sensor to the room geometry (env_geom)',
+  ROBOT_VACUUM_WAYPOINT_GEN: 'coverage waypoints of the selected room (a boustrophedon sweep of its bounds, MAPPING then CLEANING phase); a low battery status switches to the DOCKING phase with the single waypoint (0, -2.8)',
+  ROBOT_VACUUM_COLLISION_AVOID: 'turns the 45 LiDAR ranges into obstacle points, takes the front and 360-degree minimum ranges and adjusts the velocity command toward the waypoint to avoid them',
+  ROBOT_VACUUM_3D_SCENE_VIEW: 'visualisation sink: renders the pose (true and estimated), room colors, battery, dust, grid, LiDAR ranges and A* path as the animation output',
+};
+
+const CATALOGUE_PORT_UNITS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  ACOS: { u: '1', y: '@angle' },
+  ACOSEC: { u: '1', y: '@angle' },
+  ACOSECH: { u: '1', y: '1' },
+  ACOSH: { u: '1', y: '1' },
+  ACOT: { u: '1', y: '@angle' },
+  ACOTH: { u: '1', y: '1' },
+  AC_INDUCTION_MOTOR: { va: 'V', vb: 'V', vc: 'V', tl: 'N*m', ia: 'A', ib: 'A', ic: 'A', omega: 'rad/s', theta: 'rad', te: 'N*m' },
+  AC_MOTOR_PID_CONTROL: { w_ref: 'rad/s', tl: 'N*m', omega: 'rad/s', error: 'rad/s', te: 'N*m' },
+  AIR_FRYER_LEARNING_MODEL: { power: 'W', fan_speed: '%', measured_temp: 'K', lr: '1', cavity_dim: 'm', temp_actual: 'K', estimated_gain: 'K/W', estimated_tau_c: 's', prediction_error: 'K', temp_pred: 'K' },
+  AND: { in1: '1', in2: '1', out: '1' },
+  ASEC: { u: '1', y: '@angle' },
+  ASECH: { u: '1', y: '1' },
+  ASIN: { u: '1', y: '@angle' },
+  ASINH: { u: '1', y: '1' },
+  ATAN: { u: '1', y: '@angle' },
+  ATANH: { u: '1', y: '1' },
+  Abs: { in: 'inherit', out: 'inherit' },
+  BAND_LIMITED_NOISE: { y: 'inherit' },
+  BUS_CREATOR: { in1: 'inherit', in2: 'inherit' },
+  BUS_SELECTOR: { out1: 'inherit', out2: 'inherit' },
+  BitwiseAND: { in1: '1', in2: '1', out: '1' },
+  BitwiseNOT: { in: '1', out: '1' },
+  BitwiseOR: { in1: '1', in2: '1', out: '1' },
+  BitwiseXOR: { in1: '1', in2: '1', out: '1' },
+  CFD_DEM_SURROGATE_LEARNER: { rpm: 'rpm', fill: '1', actual_vibration: 'm', actual_cleanliness: '%', fluid_torque: 'N*m', slosh_intensity: '1', predicted_vibration: 'm', predicted_cleanliness: '%', predicted_torque: 'N*m', predicted_slosh: '1', recommended_rpm: 'rpm', recommended_fill: '1', recommended_radius: 'm', recommended_lifters: '1', motion_pattern: 'none', rotation_direction: '1' },
+  CFD_SPH_WATER_SOLVER: { fill_level: '1', drum_state: 'none', coupling_forces: 'N', fluid_positions: 'm', fluid_velocities: 'm/s', drum_fluid_torque: 'N*m', slosh_intensity: '1' },
+  CLARKE_TRANSFORM: { ia: 'inherit', ib: 'inherit', ic: 'inherit', alpha: 'inherit', beta: 'inherit' },
+  COS: { u: '@angle', y: '1' },
+  COSEC: { u: '@angle', y: '1' },
+  COSECH: { u: '1', y: '1' },
+  COSH: { u: '1', y: '1' },
+  COT: { u: '@angle', y: '1' },
+  COTH: { u: '1', y: '1' },
+  CURRENT_CONTROLLER_DQ: { id_ref: 'A', iq_ref: 'A', id: 'A', iq: 'A', vd: 'V', vq: 'V' },
+  Clock: { clk: 's' },
+  Constant: { out: 'inherit' },
+  Counter: { clk: '1', en: '1', rst: '1', out: '1' },
+  DATA_TYPE_CONVERSION: { u: 'inherit', y: 'inherit' },
+  DC_VOLTAGE_SOURCE: { v_pos: 'V', v_neg: 'V' },
+  DEADZONE: { u: 'inherit', y: 'inherit' },
+  DELAY: { u: 'inherit', y: 'inherit' },
+  DEMUX: { u: 'inherit', out1: 'inherit', out2: 'inherit' },
+  DEM_BOND_FABRIC: { positions: 'm', velocities: 'm/s', radius: 'm', bond_forces: 'N', bond_magnitudes: 'N' },
+  DEM_CFD_COSIMULATION_INTERFACE: { dem_positions: 'm', dem_velocities: 'm/s', fluid_positions: 'm', fluid_velocities: 'm/s', drum_state: 'none', dem_coupling_forces: 'N', fluid_coupling_forces: 'N' },
+  DEM_DRUM: { rpm: 'rpm', angle: 'rad', omega: 'rad/s', drum_state: 'none' },
+  DEM_FLUID_COUPLING: { positions: 'm', velocities: 'm/s', fill_level: '1', drum_state: 'none', fluid_forces: 'N' },
+  DEM_HERTZ_CONTACT: { positions: 'm', velocities: 'm/s', drum_state: 'none', radius: 'm', contact_forces: 'N' },
+  DEM_PARTICLE_SYSTEM: { contact_forces: 'N', bond_forces: 'N', fluid_forces: 'N', drum_state: 'none', positions: 'm', velocities: 'm/s', cleanliness: '%' },
+  DEM_WASHING_MACHINE_TWIN: { in: 'inherit', out: 'inherit' },
+  DERIVATIVE: { u: 'inherit', y: 'inherit' },
+  DFlipFlop: { d: '1', clk: '1', rst: '1', q: '1', qbar: '1' },
+  DISCRETE_IMPULSE: { out: 'inherit' },
+  DISCRETE_TRANSFER_FUNCTION: { u: 'inherit', y: 'inherit', x: 'inherit' },
+  DOE_MODEL: { in1: 'inherit', out: 'inherit' },
+  DOE_MODULE: { dataset: 'none', trigger: '1', model: 'none', pred: 'inherit' },
+  Determinant: { in: 'inherit', out: 'inherit' },
+  Diag: { in: 'inherit', out: 'inherit' },
+  DiagExtract: { in: 'inherit', out: 'inherit' },
+  EXTENDED_KALMAN_FILTER: { u: 'inherit', y_meas: 'inherit', x_hat: 'inherit', y_hat: 'inherit', innovation: 'inherit', kg: 'inherit' },
+  ExtractDiag: { in: 'inherit', out: 'inherit' },
+  FABRIC_HARMONIC_ANALYZER: { dem_positions: 'm', dem_velocities: 'm/s', fluid_forces: 'N', drum_state: 'none', vibration_amplitude: 'm', eccentricity: 'm' },
+  FIELD_ORIENTED_CONTROL: { id_ref: 'A', iq_ref: 'A', ia: 'A', ib: 'A', theta: 'rad', vd: 'V', vq: 'V', va_ref: 'V', vb_ref: 'V', vc_ref: 'V' },
+  FIELD_WEAKENING: { v_mag: 'V', id_base: 'A', id_ref: 'A' },
+  FLUX_REFERENCE: { speed: 'rad/s', id_ref: 'A' },
+  FUZZY_AND: { in1: '1', in2: '1', out: '1' },
+  FUZZY_DEFUZZIFY: { agg: '1', y: 'inherit' },
+  FUZZY_INFERENCE_SYSTEM: { x1: 'inherit', x2: 'inherit', y: 'inherit', strengths: '1' },
+  FUZZY_MF_GAUSSMF: { x: 'inherit', mu: '1' },
+  FUZZY_MF_SIGMF: { x: 'inherit', mu: '1' },
+  FUZZY_MF_TRAPMF: { x: 'inherit', mu: '1' },
+  FUZZY_MF_TRIMF: { x: 'inherit', mu: '1' },
+  FUZZY_NOT: { in: '1', out: '1' },
+  FUZZY_OR: { in1: '1', in2: '1', out: '1' },
+  FUZZY_PID_CONTROLLER: { r: 'inherit', y: 'inherit', enable: '1', reset: '1', u: 'inherit', error: 'inherit', kp_eff: 'inherit', ki_eff: 'inherit', kd_eff: 'inherit' },
+  FUZZY_RULE: { ant1: '1', ant2: '1', cons: '1', strength: '1', weighted: '1' },
+  FUZZY_SURFACE_VIEWER: { x1: 'inherit', x2: 'inherit', surface: 'inherit', y: 'inherit' },
+  GAIN: { u: 'inherit', y: 'inherit' },
+  HIGH_PASS_FILTER: { u: 'inherit', y: 'inherit' },
+  IF_ELSE: { cond: '1', u_true: 'inherit', u_false: 'inherit', y: 'inherit' },
+  IM_FLUX_OBSERVER: { ia: 'A', ib: 'A', omega: 'rad/s', theta: 'rad', psi_r: 'Wb' },
+  IM_FOC_CONTROL: { w_ref: 'rad/s', w_meas: 'rad/s', ia: 'A', ib: 'A', theta: 'rad', va: 'V', vb: 'V', vc: 'V', id_ref: 'A', iq_ref: 'A' },
+  IM_SCALAR_CONTROL: { w_ref: 'rad/s', va: 'V', vb: 'V', vc: 'V' },
+  INTEGRATOR: { u: 'inherit', y: 'inherit' },
+  INTEGRATOR_CONTINUOUS: { u: 'inherit', y: 'inherit' },
+  INTEGRATOR_DISCRETE: { u: 'inherit', y: 'inherit' },
+  INTERP_PRELOOKUP: { k1: '1', f1: '1', k2: '1', f2: '1', y: 'inherit' },
+  INVERSE_CLARKE: { alpha: 'inherit', beta: 'inherit', va: 'inherit', vb: 'inherit', vc: 'inherit' },
+  INVERSE_PARK: { vd: 'inherit', vq: 'inherit', theta: 'rad', alpha: 'inherit', beta: 'inherit' },
+  IdentityMatrix: { out: '1' },
+  Inport: { in: 'inherit', out: 'inherit' },
+  Integrator: { in: 'inherit', out: 'inherit' },
+  Inverse: { in: 'inherit', out: 'inherit' },
+  JKFlipFlop: { j: '1', k: '1', clk: '1', rst: '1', q: '1', qbar: '1' },
+  KALMAN_FILTER: { u: 'inherit', y_meas: 'inherit', x_hat: 'inherit', y_hat: 'inherit', innovation: 'inherit', kg: 'inherit' },
+  LAPLACE_TRANSFORM: { u: 'inherit', doe: 'none', y: 'inherit', x: 'inherit' },
+  LMS_ADAPTIVE_FILTER: { x: 'inherit', d: 'inherit', lr: '1', y: 'inherit', err: 'inherit', w1: '1', w2: '1' },
+  LOOKUP_1D: { u1: 'inherit', y: 'inherit' },
+  LOOKUP_2D: { u1: 'inherit', u2: 'inherit', y: 'inherit' },
+  LOOKUP_ND: { u1: 'inherit', u2: 'inherit', y: 'inherit' },
+  LOW_PASS_FILTER: { u: 'inherit', y: 'inherit' },
+  MEMORY: { u: 'inherit', y: 'inherit' },
+  MOVING_AVERAGE: { u: 'inherit', y: 'inherit' },
+  MPC_CONTROLLER: { x: 'inherit', r: 'inherit', u: 'inherit', pred_y: 'inherit' },
+  MTPA_CONTROLLER: { te_ref: 'N*m', id_ref: 'A', iq_ref: 'A' },
+  MTPA_FW_MANAGER: { te_ref: 'N*m', speed: 'rad/s', vdc: 'V', id_ref: 'A', iq_ref: 'A', fw_active: '1' },
+  MUX: { in1: 'inherit', in2: 'inherit', y: 'inherit' },
+  MatrixConcat: { in1: 'inherit', in2: 'inherit', out: 'inherit' },
+  MatrixDiag: { in: 'inherit', out: 'inherit' },
+  MatrixMul: { in1: 'inherit', in2: 'inherit', out: 'inherit' },
+  MatrixSolve: { in1: 'inherit', in2: 'inherit', out: 'inherit' },
+  Max: { in1: 'inherit', out: 'inherit' },
+  Mean: { in: 'inherit', out: 'inherit' },
+  NAND: { in1: '1', in2: '1', out: '1' },
+  NEURAL_NEURON_LEARNING: { x1: 'inherit', x2: 'inherit', target: 'inherit', lr: '1', y: 'inherit', err: 'inherit', w1: '1', w2: '1', bias: 'inherit' },
+  NOR: { in1: '1', in2: '1', out: '1' },
+  NOT: { in: '1', out: '1' },
+  NUMERIC_REPRESENTATION: { u: 'inherit', y: 'inherit', e: 'inherit' },
+  OR: { in1: '1', in2: '1', out: '1' },
+  Outport: { in: 'inherit', out: 'inherit' },
+  PARK_TRANSFORM: { alpha: 'inherit', beta: 'inherit', theta: 'rad', id: 'inherit', iq: 'inherit' },
+  PID_BASIC: { e: 'inherit', enable: '1', reset: '1', u: 'inherit' },
+  PID_CONTROLLER: { r: 'inherit', y: 'inherit', enable: '1', reset: '1', u: 'inherit', error: 'inherit', p_term: 'inherit', i_term: 'inherit', d_term: 'inherit' },
+  PRELOOKUP: { u: 'inherit', k: '1', f: '1' },
+  PRODUCT: { in1: 'inherit', in2: 'inherit', y: 'inherit' },
+  PWM_GENERATOR: { duty: '1', pwm: '1' },
+  RATE_LIMITER: { u: 'inherit', y: 'inherit' },
+  RELAY: { u: 'inherit', y: 'inherit' },
+  RL_Q_LEARNING_CONTROLLER: { error: 'inherit', reward: '1', reset: '1', action: '1', max_q: '1' },
+  ROBOT_VACUUM_3D_SCENE_VIEW: { x: 'm', y: 'm', theta: 'rad', room_colors: 'none', battery: '%', dust: '%', grid: '%', lidar_ranges: 'm', astar_path: 'm', animation: 'none' },
+  ROBOT_VACUUM_3D_VIZ_COLORS: { goal_path: 'm', room_colors: 'none' },
+  ROBOT_VACUUM_BATTERY: { I_L: 'A', I_R: 'A', is_docked: '1', battery_level: '%', battery_voltage: 'V' },
+  ROBOT_VACUUM_BATTERY_HUD: { hud: 'none' },
+  ROBOT_VACUUM_BATTERY_MONITOR: { battery_level: '%', x_est: 'm', y_est: 'm', battery_status: '1' },
+  ROBOT_VACUUM_BOUSTROPHEDON_SWEEP: { room_id: 'none', grid: '%', pose: 'm', waypoints: 'm', current_waypoint: 'm', done: '1' },
+  ROBOT_VACUUM_BUMPER_SENSOR: { x: 'm', y: 'm', bump: '1' },
+  ROBOT_VACUUM_CAPACITY_THRESHOLD: { dust: '%', flag: '1' },
+  ROBOT_VACUUM_CLIFF_HALT: { surface: '1', cliff_val: '1', halt_cmd: '1' },
+  ROBOT_VACUUM_CLIFF_IR: { x: 'm', y: 'm', cliff_val: '1' },
+  ROBOT_VACUUM_COLLISION_AVOID: { current: 'A', waypoints: 'm', ranges: 'm', x_est: 'm', y_est: 'm', theta_est: 'rad', vel_cmd: 'none' },
+  ROBOT_VACUUM_COLLISION_MESH: { x: 'm', y: 'm', mesh: 'none' },
+  ROBOT_VACUUM_COMM: { enc_L_in: 'ticks', enc_R_in: 'ticks', omega_L_in: 'rad/s', omega_R_in: 'rad/s', battery_in: '%', x_odom_in: 'm', y_odom_in: 'm', theta_odom_in: 'rad', v_ref_in: 'm/s', w_ref_in: 'rad/s', nav_state_in: 'none', enc_L: 'ticks', enc_R: 'ticks', omega_L: 'rad/s', omega_R: 'rad/s', battery: '%', x_odom: 'm', y_odom: 'm', theta_odom: 'rad', v_ref: 'm/s', w_ref: 'rad/s', nav_state: 'none', comm_stats: 'none' },
+  ROBOT_VACUUM_CONTINUOUS_ENERGY: { battery: '%', pose: 'm', dock_pos: 'm', exits_sequence: 'none', e_required: '%', return_trigger: '1' },
+  ROBOT_VACUUM_COVERAGE_HEATMAP: { heatmap: '1' },
+  ROBOT_VACUUM_COVERAGE_PLANNER: { room_seg: 'none', semantic_map: 'none', coverage_plan: 'none' },
+  ROBOT_VACUUM_DIGITAL_TWIN: { target_x: 'm', target_y: 'm', mode_select: 'none', vel_cmd: 'none', x_pos: 'm', y_pos: 'm', theta: 'rad', x_est: 'm', y_est: 'm', theta_est: 'rad', lidar_ranges: 'm', wheel_vels: 'rad/s', control_signals: 'none', nav_state: 'none', grid: '%', astar_path: 'm' },
+  ROBOT_VACUUM_DIRT_DENSITY: { density: '1' },
+  ROBOT_VACUUM_DOCK_BEACON: { x: 'm', y: 'm', beacon: '1' },
+  ROBOT_VACUUM_DOCK_DETECT: { battery: '1', beacon: '1', docked: '1' },
+  ROBOT_VACUUM_DOCK_ICON: { icon: 'none' },
+  ROBOT_VACUUM_DOOR_CROSSING: { pose: 'm', door_pos: 'm', target_room: 'none', crossed: '1' },
+  ROBOT_VACUUM_DOOR_TRACKER: { pose: 'm', zone_map: 'none', entry_door: 'none', log: 'none' },
+  ROBOT_VACUUM_DUSTBIN_HUD: { hud: 'none' },
+  ROBOT_VACUUM_DUSTBIN_SENSOR: { clean_grid: '%', dust_level: '%' },
+  ROBOT_VACUUM_DYNAMICS: { omega_L: 'rad/s', omega_R: 'rad/s', x: 'm', y: 'm', theta: 'rad', v_chassis: 'm/s', w_chassis: 'rad/s' },
+  ROBOT_VACUUM_ENVIRONMENT: { x: 'm', y: 'm', theta: 'rad', x_est: 'm', y_est: 'm', theta_est: 'rad', target_x_in: 'm', target_y_in: 'm', nav_state: 'none', grid: '%', battery_level: '%', comm_stats: 'none', nav_stats: 'none', confidence: '1', lidar_ranges: 'm', collision: '1', is_docked: '1' },
+  ROBOT_VACUUM_ERODE_MASK: { grid: '%', eroded: '%' },
+  ROBOT_VACUUM_FURNITURE_MESH: { mesh: 'none' },
+  ROBOT_VACUUM_FUSION: { x_odom: 'm', y_odom: 'm', theta_odom: 'rad', x_true: 'm', y_true: 'm', theta_true: 'rad', yaw_rate_imu: 'rad/s', x_est: 'm', y_est: 'm', theta_est: 'rad', confidence: '1' },
+  ROBOT_VACUUM_GOAL_MANAGER: { room_schedule: 'none', battery_status: '1', x_est: 'm', y_est: 'm', goal_path: 'm' },
+  ROBOT_VACUUM_HALT_ALERT: { flag: '1', alert: '1' },
+  ROBOT_VACUUM_KINEMATICS: { v_ref: 'm/s', w_ref: 'rad/s', omegaL_ref: 'rad/s', omegaR_ref: 'rad/s' },
+  ROBOT_VACUUM_LIDAR_SENSOR: { x: 'm', y: 'm', theta: 'rad', ranges: 'm', x_odom: 'm' },
+  ROBOT_VACUUM_MODE_SUPERVISOR: { halt_cmd: '1', suction_pwm: '1', brush_pwm: '1' },
+  ROBOT_VACUUM_MOTOR: { pwm_duty: 'V', v_bat: 'V', omega: 'rad/s', current: 'A', encoder: 'ticks', omega_est: 'rad/s' },
+  ROBOT_VACUUM_MOTOR_CURRENT: { current_L: 'A', current_R: 'A', current: 'A' },
+  ROBOT_VACUUM_NAV: { x_est: 'm', y_est: 'm', theta_est: 'rad', lidar_ranges: 'm', target_x_in: 'm', target_y_in: 'm', mode_select: 'none', battery_level: '%', is_docked: '1', v_ref: 'm/s', w_ref: 'rad/s', nav_state: 'none', target_x_active: 'm', target_y_active: 'm', nav_stats: 'none' },
+  ROBOT_VACUUM_ODOMETRY: { enc_L: 'ticks', enc_R: 'ticks', x_odom: 'm', y_odom: 'm', theta_odom: 'rad' },
+  ROBOT_VACUUM_ODOMETRY_SENSOR: { enc_L: 'ticks', enc_R: 'ticks', x_odom: 'm', y_odom: 'm', theta_odom: 'rad' },
+  ROBOT_VACUUM_RESUME_SCHEDULER: { docked: '1', resume: '1' },
+  ROBOT_VACUUM_ROOM_SCHEDULER: { semantic_map: 'none', room_schedule: 'none' },
+  ROBOT_VACUUM_ROOM_SEGMENTATION: { x_est: 'm', y_est: 'm', room_seg: 'none' },
+  ROBOT_VACUUM_ROOM_ZONE_COLORS: { colors: 'none' },
+  ROBOT_VACUUM_SEMANTIC_MAP: { x_est: 'm', y_est: 'm', semantic_map: 'none' },
+  ROBOT_VACUUM_SENSOR_FUSION_EKF: { x_true: 'm', y_true: 'm', theta_true: 'rad', x_odom: 'm', y_odom: 'm', theta_odom: 'rad', x_est: 'm', y_est: 'm', theta_est: 'rad' },
+  ROBOT_VACUUM_SIDE_BRUSH: { speed_pwm: 'none', brush_pwm: '1', torque: '1' },
+  ROBOT_VACUUM_SLAM: { x_est: 'm', y_est: 'm', theta_est: 'rad', lidar_ranges: 'm', x_true: 'm', y_true: 'm', theta_true: 'rad', grid: '%', x_corr: 'm', y_corr: 'm', theta_corr: 'rad', slam_stats: 'none' },
+  ROBOT_VACUUM_SUCTION_PWM: { suction_pwm: '1', suction_force: '1' },
+  ROBOT_VACUUM_SURFACE_ADAPTER: { x_est: 'm', y_est: 'm', surface: '1' },
+  ROBOT_VACUUM_TERRAIN_MODEL: { x: 'm', y: 'm', friction: '1' },
+  ROBOT_VACUUM_THETA_STAR: { grid: '%', start: 'm', goal: 'm', path: 'm', next_point: 'm', failed: '1' },
+  ROBOT_VACUUM_TOPOLOGY_RETURN: { topo_graph: 'none', current_room: 'none', dock_room: 'none', exits: 'none', path_rooms: 'none', exits_sequence: 'none' },
+  ROBOT_VACUUM_VELOCITY_PID: { vel_cmd: 'none', speed_pwm: 'none' },
+  ROBOT_VACUUM_WAYPOINT_GEN: { coverage_plan: 'none', battery_status: '1', x_est: 'm', y_est: 'm', waypoints: 'm' },
+  ROBOT_VACUUM_WHEEL_CONTROL: { omegaL_ref: 'rad/s', omegaR_ref: 'rad/s', omega_L: 'rad/s', omega_R: 'rad/s', V_L: 'V', V_R: 'V' },
+  ROOT_LOCUS: { u: 'inherit', y: 'inherit' },
+  ROTOR_POSITION_ESTIMATOR: { ia: 'A', ib: 'A', ic: 'A', va: 'V', vb: 'V', vc: 'V', theta: 'rad', speed: 'rad/s' },
+  Register: { in: 'inherit', clk: '1', en: '1', rst: '1', out: 'inherit' },
+  SATURATION: { u: 'inherit', y: 'inherit' },
+  SEC: { u: '@angle', y: '1' },
+  SECH: { u: '1', y: '1' },
+  SECTOR_SELECTOR: { theta: 'rad', sector: '1' },
+  SENSORLESS_SIX_STEP: { va: 'V', vb: 'V', vc: 'V', vdc: 'V', ga: '1', gb: '1', gc: '1', theta: 'rad', speed: 'rad/s' },
+  SIN: { u: '@angle', y: '1' },
+  SINGLE_PHASE_H_BRIDGE: { vdc_p: 'V', vdc_n: 'V', g1: '1', g2: '1', vout: 'V' },
+  SINH: { u: '1', y: '1' },
+  SIX_STEP_COMMUTATION: { h1: '1', h2: '1', h3: '1', ah: '1', al: '1', bh: '1', bl: '1', ch: '1', cl: '1' },
+  SPEED_CONTROLLER: { speed_ref: 'rad/s', speed_actual: 'rad/s', iq_ref: 'A' },
+  STATE_SPACE: { u: 'inherit', y: 'inherit', x: 'inherit' },
+  SVPWM_CORE: { v_alpha: 'V', v_beta: 'V', sector: '1', t1: 's', t2: 's', t0: 's' },
+  SVPWM_GATE_GENERATOR: { sector: '1', t1: 's', t2: 's', t0: 's', ga: '1', gb: '1', gc: '1' },
+  SVPWM_MODULATOR: { v_alpha: 'V', v_beta: 'V', ga: '1', gb: '1', gc: '1' },
+  SWITCH: { u1: 'inherit', u2: 'inherit', ctrl: '1', y: 'inherit' },
+  SWITCHING_TIME_CALCULATOR: { vref: 'V', theta_s: 'rad', vdc: 'V', ts: 's', t1: 's', t2: 's', t0: 's' },
+  SWITCH_CASE: { sel: '1', in1: 'inherit', in2: 'inherit', y: 'inherit' },
+  Scope: { in1: 'inherit' },
+  ShiftLeft: { in: '1', sh: '1', out: '1' },
+  ShiftRight: { in: '1', sh: '1', out: '1' },
+  Step: { out: 'inherit' },
+  SubMatrix: { in: 'inherit', out: 'inherit' },
+  Sum: { in1: 'inherit', in2: 'inherit', out: 'inherit' },
+  SumElements: { in: 'inherit', out: 'inherit' },
+  TAN: { u: '@angle', y: '1' },
+  TANH: { u: '1', y: '1' },
+  TERMINATOR: { u: 'inherit' },
+  THREE_PHASE_INVERTER: { vdc_p: 'V', vdc_n: 'V', ga: '1', gb: '1', gc: '1', va: 'V', vb: 'V', vc: 'V' },
+  THREE_PHASE_LOAD: { va: 'V', vb: 'V', vc: 'V', ia: 'A', ib: 'A', ic: 'A' },
+  THREE_PHASE_PWM: { va_ref: 'V', vb_ref: 'V', vc_ref: 'V', ga: '1', gb: '1', gc: '1' },
+  TRANSFER_FUNCTION: { u: 'inherit', y: 'inherit', x: 'inherit' },
+  Transpose: { in: 'inherit', out: 'inherit' },
+  UNIT_DELAY: { u: 'inherit', y: 'inherit' },
+  UnaryNeg: { in: 'inherit', out: 'inherit' },
+  VF_SLIP_COMP: { w_ref: 'rad/s', iq_actual: 'A', va: 'V', vb: 'V', vc: 'V', w_sync: 'rad/s' },
+  VOLTAGE_REFERENCE_GENERATOR: { f: 'Hz', va: 'V', vb: 'V', vc: 'V' },
+  VectorAdd: { in1: 'inherit', in2: 'inherit', out: 'inherit' },
+  VectorDiv: { in1: 'inherit', in2: 'inherit', out: 'inherit' },
+  VectorMul: { in1: 'inherit', in2: 'inherit', out: 'inherit' },
+  VectorPow: { in1: 'inherit', in2: 'inherit', out: 'inherit' },
+  VectorSub: { in1: 'inherit', in2: 'inherit', out: 'inherit' },
+  WHITE_NOISE: { y: 'inherit' },
+  WaveformGen: { out: 'inherit' },
+  XOR: { in1: '1', in2: '1', out: '1' },
+  ZERO_POLE_GAIN: { u: 'inherit', y: 'inherit', x: 'inherit' },
+  ZERO_SEQUENCE_INJECTION: { va: 'V', vb: 'V', vc: 'V', va_mod: 'V', vb_mod: 'V', vc_mod: 'V' },
+};
+
+/**
+ * Ports with the role 'control' (enable / reset / learning signals, controller commands and the robot control bundle): the
+ * canvas draws their handles amber. They were typed 'control' before XBV-014 moved every port type into XSignalType, so
+ * the distinction is kept as a port role (XPort.role), not as a signal type.
+ */
+const CONTROL_ROLE_PORTS: Readonly<Record<string, readonly string[]>> = {
+  AC_MOTOR_PID_CONTROL: ['w_ref'],
+  AIR_FRYER_LEARNING_MODEL: ['power', 'fan_speed', 'measured_temp', 'lr', 'temp_actual', 'estimated_gain', 'estimated_tau_c', 'prediction_error', 'temp_pred'],
+  CURRENT_CONTROLLER_DQ: ['id_ref', 'iq_ref', 'vd', 'vq'],
+  DOE_MODULE: ['pred'],
+  FIELD_ORIENTED_CONTROL: ['id_ref', 'iq_ref', 'vd', 'vq', 'va_ref', 'vb_ref', 'vc_ref'],
+  FIELD_WEAKENING: ['id_base', 'id_ref'],
+  FLUX_REFERENCE: ['id_ref'],
+  FUZZY_PID_CONTROLLER: ['enable', 'reset', 'u'],
+  IM_FOC_CONTROL: ['w_ref', 'va', 'vb', 'vc'],
+  IM_SCALAR_CONTROL: ['w_ref', 'va', 'vb', 'vc'],
+  LMS_ADAPTIVE_FILTER: ['x', 'd', 'lr', 'y', 'err', 'w1', 'w2'],
+  MPC_CONTROLLER: ['u'],
+  MTPA_CONTROLLER: ['te_ref', 'id_ref', 'iq_ref'],
+  MTPA_FW_MANAGER: ['te_ref', 'id_ref', 'iq_ref'],
+  NEURAL_NEURON_LEARNING: ['x1', 'x2', 'target', 'lr', 'y', 'err', 'w1', 'w2', 'bias'],
+  PID_BASIC: ['enable', 'reset', 'u'],
+  PID_CONTROLLER: ['enable', 'reset', 'u'],
+  PWM_GENERATOR: ['duty'],
+  RL_Q_LEARNING_CONTROLLER: ['error', 'reward', 'action', 'max_q'],
+  ROBOT_VACUUM_3D_SCENE_VIEW: ['x', 'y', 'theta', 'battery', 'dust'],
+  ROBOT_VACUUM_BATTERY: ['I_L', 'I_R', 'battery_level', 'battery_voltage'],
+  ROBOT_VACUUM_BOUSTROPHEDON_SWEEP: ['room_id', 'done'],
+  ROBOT_VACUUM_COMM: ['enc_L_in', 'enc_R_in', 'omega_L_in', 'omega_R_in', 'battery_in', 'x_odom_in', 'y_odom_in', 'theta_odom_in', 'v_ref_in', 'w_ref_in', 'nav_state_in', 'enc_L', 'enc_R', 'omega_L', 'omega_R', 'battery', 'x_odom', 'y_odom', 'theta_odom', 'v_ref', 'w_ref', 'nav_state'],
+  ROBOT_VACUUM_CONTINUOUS_ENERGY: ['battery', 'e_required', 'return_trigger'],
+  ROBOT_VACUUM_COVERAGE: ['x_est', 'y_est', 'goal_x', 'goal_y'],
+  ROBOT_VACUUM_DIGITAL_TWIN: ['target_x', 'target_y', 'mode_select', 'x_pos', 'y_pos', 'theta', 'x_est', 'y_est', 'theta_est', 'nav_state'],
+  ROBOT_VACUUM_DOOR_CROSSING: ['target_room', 'crossed'],
+  ROBOT_VACUUM_DYNAMICS: ['omega_L', 'omega_R', 'x', 'y', 'theta', 'v_chassis', 'w_chassis'],
+  ROBOT_VACUUM_ENCODER: ['omega_L', 'omega_R', 'enc_L', 'enc_R'],
+  ROBOT_VACUUM_ENVIRONMENT: ['x', 'y', 'theta', 'x_est', 'y_est', 'theta_est', 'target_x_in', 'target_y_in', 'nav_state', 'battery_level', 'confidence', 'collision', 'is_docked'],
+  ROBOT_VACUUM_FUSION: ['x_odom', 'y_odom', 'theta_odom', 'x_true', 'y_true', 'theta_true', 'yaw_rate_imu', 'x_est', 'y_est', 'theta_est', 'confidence'],
+  ROBOT_VACUUM_GLOBAL_PLANNER: ['x_est', 'y_est', 'goal_x', 'goal_y', 'target_x', 'target_y'],
+  ROBOT_VACUUM_KINEMATICS: ['v_ref', 'w_ref', 'omegaL_ref', 'omegaR_ref'],
+  ROBOT_VACUUM_LIDAR: ['x', 'y', 'theta'],
+  ROBOT_VACUUM_LOCALIZATION: ['x_odom', 'y_odom', 'theta_odom', 'x_true', 'y_true', 'theta_true', 'x_est', 'y_est', 'theta_est', 'confidence'],
+  ROBOT_VACUUM_MAPPING: ['x_est', 'y_est', 'theta_est'],
+  ROBOT_VACUUM_MOTION_CONTROLLER: ['x_est', 'y_est', 'theta_est', 'target_x', 'target_y', 'v_cmd', 'w_cmd'],
+  ROBOT_VACUUM_MOTOR: ['pwm_duty', 'v_bat', 'omega', 'current', 'encoder', 'omega_est'],
+  ROBOT_VACUUM_MOTOR_COMMAND: ['v_cmd', 'w_cmd', 'omega_L', 'omega_R', 'V_cmd_L', 'V_cmd_R'],
+  ROBOT_VACUUM_NAV: ['x_est', 'y_est', 'theta_est', 'target_x_in', 'target_y_in', 'mode_select', 'battery_level', 'is_docked', 'v_ref', 'w_ref', 'nav_state', 'target_x_active', 'target_y_active'],
+  ROBOT_VACUUM_OBSTACLE_AVOIDANCE: ['target_x', 'target_y', 'safe_x', 'safe_y', 'nav_state'],
+  ROBOT_VACUUM_ODOMETRY: ['enc_L', 'enc_R', 'x_odom', 'y_odom', 'theta_odom'],
+  ROBOT_VACUUM_SLAM: ['x_est', 'y_est', 'theta_est', 'x_true', 'y_true', 'theta_true', 'x_corr', 'y_corr', 'theta_corr'],
+  ROBOT_VACUUM_THETA_STAR: ['failed'],
+  ROBOT_VACUUM_TOPOLOGY_RETURN: ['current_room', 'dock_room'],
+  ROBOT_VACUUM_VISUALIZATION: ['x', 'y', 'theta', 'x_est', 'y_est', 'theta_est', 'target_x', 'target_y', 'nav_state', 'battery_level', 'confidence', 'animation'],
+  ROBOT_VACUUM_WHEEL_CONTROL: ['omegaL_ref', 'omegaR_ref', 'omega_L', 'omega_R', 'V_L', 'V_R'],
+  SPEED_CONTROLLER: ['speed_ref', 'iq_ref'],
+  SWITCH: ['ctrl'],
+  SWITCHING_TIME_CALCULATOR: ['vref', 'vdc', 'ts'],
+  THREE_PHASE_PWM: ['va_ref', 'vb_ref', 'vc_ref'],
+  VF_SLIP_COMP: ['w_ref', 'va', 'vb', 'vc'],
+  VOLTAGE_REFERENCE_GENERATOR: ['f', 'va', 'vb', 'vc'],
+  ZERO_SEQUENCE_INJECTION: ['va', 'vb', 'vc', 'va_mod', 'vb_mod', 'vc_mod'],
+};
+
+/** Fills the equation and the port units a factory left out (never overrides what the factory sets). */
+function applyCatalogueText(block: XBlock): XBlock {
+  if (!block.equation) {
+    const equation = CATALOGUE_EQUATIONS[block.type];
+    if (equation !== undefined) block.equation = equation;
+  }
+  const controlPorts = CONTROL_ROLE_PORTS[block.type];
+  if (controlPorts !== undefined) {
+    for (const port of [...block.inputs, ...block.outputs]) if (controlPorts.includes(port.id)) port.role = 'control';
+  }
+  const units = CATALOGUE_PORT_UNITS[block.type];
+  if (units !== undefined) {
+    for (const port of [...block.inputs, ...block.outputs]) {
+      if (port.unit) continue;
+      const unit = units[port.id];
+      if (unit === undefined) continue;
+      port.unit = unit === '@angle' ? (block.params?.angle_unit === 'degrees' ? 'deg' : 'rad') : unit;
+    }
+  }
+  return block;
+}
+/** The unit of a port at compile time: an '@angle' unit follows the angle_unit parameter as it is now (it may be edited after the block was created). */
+export function effectivePortUnit(block: XBlock, port: XPort): string | undefined {
+  if (CATALOGUE_PORT_UNITS[block.type]?.[port.id] === '@angle') return block.params?.angle_unit === 'degrees' ? 'deg' : 'rad';
+  return port.unit;
+}
+/**
+ * XBV-300. Inputs with a fixed meaning (the phase currents and voltages of a Clarke / Park transform, motor-control and robot signals,
+ * LMS / neural inputs, DEM particle coordinates) are scalars or the documented vector. Such a block does not broadcast over a vector or
+ * matrix (Simulink would report a dimension mismatch at the port), so a wrong shape is a block error naming the port and the expected
+ * shape, never a NaN output. scalar: a number (a 1x1 array is a scalar, as in Simulink). vector: a number or a flat numeric vector
+ * ([x, y] pose, [v, w] command). pairs: a flat numeric vector of x, y pairs (an even length).
+ */
+type FixedInputShape = 'scalar' | 'vector' | 'pairs';
+const FIXED_SHAPE_INPUTS: Record<string, Record<string, FixedInputShape>> = {
+  AC_MOTOR_PID_CONTROL: { tl: 'scalar', w_ref: 'scalar' },
+  AIR_FRYER_LEARNING_MODEL: { fan_speed: 'scalar', lr: 'scalar', measured_temp: 'scalar', power: 'scalar' },
+  CLARKE_TRANSFORM: { ia: 'scalar', ib: 'scalar', ic: 'scalar' },
+  CURRENT_CONTROLLER_DQ: { id: 'scalar', id_ref: 'scalar', iq: 'scalar', iq_ref: 'scalar' },
+  DEM_BOND_FABRIC: { positions: 'pairs' },
+  FABRIC_HARMONIC_ANALYZER: { dem_positions: 'pairs' },
+  FIELD_ORIENTED_CONTROL: { ia: 'scalar', ib: 'scalar', id_ref: 'scalar', iq_ref: 'scalar', theta: 'scalar' },
+  FIELD_WEAKENING: { id_base: 'scalar', v_mag: 'scalar' },
+  FUZZY_PID_CONTROLLER: { enable: 'scalar', r: 'scalar', reset: 'scalar', y: 'scalar' },
+  IM_FOC_CONTROL: { ia: 'scalar', ib: 'scalar', theta: 'scalar', w_meas: 'scalar', w_ref: 'scalar' },
+  IM_SCALAR_CONTROL: { w_ref: 'scalar' },
+  INVERSE_CLARKE: { alpha: 'scalar', beta: 'scalar' },
+  INVERSE_PARK: { theta: 'scalar', vd: 'scalar', vq: 'scalar' },
+  LMS_ADAPTIVE_FILTER: { d: 'scalar', lr: 'scalar', x: 'scalar' },
+  MTPA_FW_MANAGER: { speed: 'scalar', te_ref: 'scalar', vdc: 'scalar' },
+  NEURAL_NEURON_LEARNING: { lr: 'scalar', target: 'scalar', x1: 'scalar', x2: 'scalar' },
+  PARK_TRANSFORM: { alpha: 'scalar', beta: 'scalar', theta: 'scalar' },
+  ROBOT_VACUUM_COLLISION_AVOID: { current: 'scalar', theta_est: 'scalar', waypoints: 'vector', x_est: 'scalar', y_est: 'scalar' },
+  ROBOT_VACUUM_COVERAGE_PLANNER: { room_seg: 'scalar' },
+  ROBOT_VACUUM_DIGITAL_TWIN: { mode_select: 'scalar', target_x: 'scalar', target_y: 'scalar', vel_cmd: 'vector' },
+  ROBOT_VACUUM_DOCK_BEACON: { x: 'vector', y: 'scalar' },
+  ROBOT_VACUUM_DYNAMICS: { omega_L: 'scalar', omega_R: 'scalar' },
+  ROBOT_VACUUM_FUSION: { theta_odom: 'scalar', theta_true: 'scalar', x_odom: 'scalar', x_true: 'scalar', y_odom: 'scalar', y_true: 'scalar', yaw_rate_imu: 'scalar' },
+  ROBOT_VACUUM_KINEMATICS: { v_ref: 'scalar', w_ref: 'scalar' },
+  ROBOT_VACUUM_LOCALIZATION: { theta_odom: 'scalar', theta_true: 'scalar', x_odom: 'scalar', x_true: 'scalar', y_odom: 'scalar', y_true: 'scalar' },
+  ROBOT_VACUUM_MOTOR_COMMAND: { omega_L: 'scalar', omega_R: 'scalar', v_cmd: 'scalar', w_cmd: 'scalar' },
+  ROBOT_VACUUM_NAV: { battery_level: 'scalar', is_docked: 'scalar', mode_select: 'scalar', target_x_in: 'scalar', target_y_in: 'scalar', theta_est: 'scalar', x_est: 'scalar', y_est: 'scalar' },
+  ROBOT_VACUUM_OBSTACLE_AVOIDANCE: { target_x: 'scalar', target_y: 'scalar' },
+  ROBOT_VACUUM_ODOMETRY_SENSOR: { enc_L: 'scalar', enc_R: 'scalar' },
+  ROBOT_VACUUM_SENSOR_FUSION_EKF: { theta_odom: 'scalar', theta_true: 'scalar', x_odom: 'vector', x_true: 'vector', y_odom: 'scalar', y_true: 'scalar' },
+  ROBOT_VACUUM_SIDE_BRUSH: { brush_pwm: 'scalar', speed_pwm: 'vector' },
+  ROBOT_VACUUM_SUCTION_PWM: { suction_pwm: 'scalar' },
+  ROBOT_VACUUM_TOPOLOGY_RETURN: { current_room: 'scalar', dock_room: 'scalar' },
+  ROBOT_VACUUM_VELOCITY_PID: { vel_cmd: 'vector' },
+  ROBOT_VACUUM_WHEEL_CONTROL: { omegaL_ref: 'scalar', omegaR_ref: 'scalar', omega_L: 'scalar', omega_R: 'scalar' },
+  ROTOR_POSITION_ESTIMATOR: { ia: 'scalar', ib: 'scalar', ic: 'scalar', va: 'scalar', vb: 'scalar', vc: 'scalar' },
+  SPEED_CONTROLLER: { speed_actual: 'scalar', speed_ref: 'scalar' },
+  SVPWM_CORE: { v_alpha: 'scalar', v_beta: 'scalar' },
+  THREE_PHASE_LOAD: { va: 'scalar', vb: 'scalar', vc: 'scalar' },
+  VF_SLIP_COMP: { iq_actual: 'scalar', w_ref: 'scalar' },
+  VOLTAGE_REFERENCE_GENERATOR: { f: 'scalar' },
+  ZERO_SEQUENCE_INJECTION: { va: 'scalar', vb: 'scalar', vc: 'scalar' },
+};
+const describeShape = (v: unknown): string => {
+  if (!Array.isArray(v)) return typeof v;
+  if (v.length > 0 && v.every((x) => typeof x === 'number')) return `a vector of ${v.length} elements`;
+  if (v.length > 0 && v.every((x) => Array.isArray(x) && x.length === (v[0] as unknown[]).length && x.every((y: unknown) => typeof y === 'number'))) return `a ${v.length}x${(v[0] as unknown[]).length} matrix`;
+  return v.length === 0 ? 'an empty array' : 'a ragged array';
+};
+const fixedShapeMismatch = (value: unknown, shape: FixedInputShape): string | null => {
+  if (!Array.isArray(value)) return null;
+  const flat = value.length > 0 && value.every((x) => typeof x === 'number');
+  if (shape === 'scalar') {
+    if (value.length === 1 && (typeof value[0] === 'number' || (Array.isArray(value[0]) && value[0].length === 1 && typeof value[0][0] === 'number'))) return null;
+    return 'a scalar';
+  }
+  if (shape === 'vector') return flat || (value.length === 1 && Array.isArray(value[0]) && value[0].length === 1) ? null : 'a scalar or a vector';
+  return flat && value.length % 2 === 0 ? null : 'a vector of x, y pairs (an even number of elements)';
+};
+for (const [type, ports] of Object.entries(FIXED_SHAPE_INPUTS)) {
+  const build = BLOCK_LIBRARY[type];
+  if (!build) continue;
+  BLOCK_LIBRARY[type] = (id, params) => {
+    const block = build(id, params);
+    const run = block.execute;
+    block.execute = (ins, p, state, t, ctx) => {
+      for (const [portId, shape] of Object.entries(ports)) {
+        const index = block.inputs.findIndex((port) => port.id === portId);
+        if (index < 0) continue;
+        const expected = fixedShapeMismatch(ins[index], shape);
+        if (expected !== null) {
+          return { outputs: block.outputs.map(() => NaN), error: `${type}: input '${portId}' must be ${expected}, got ${describeShape(ins[index])}.` };
+        }
+      }
+      return run(ins, p, state, t, ctx);
+    };
+    return block;
+  };
+}
+for (const type of Object.keys(BLOCK_LIBRARY)) {
+  // Only the types the tables cover are wrapped (the powertrain, lookup and bus factories carry their own text).
+  if (!Object.prototype.hasOwnProperty.call(CATALOGUE_EQUATIONS, type) && !Object.prototype.hasOwnProperty.call(CATALOGUE_PORT_UNITS, type) && !Object.prototype.hasOwnProperty.call(CONTROL_ROLE_PORTS, type)) continue;
+  const build = BLOCK_LIBRARY[type];
+  BLOCK_LIBRARY[type] = (id, params) => applyCatalogueText(build(id, params));
+}
 
 export const XBRIDGES_CATEGORIES = [
+  {
+    name: 'DEM & Particle Simulation',
+    blocks: [
+      { type: 'DEM_WASHING_MACHINE_TWIN', label: 'Washing Machine Twin', icon: 'rotate-cw' },
+      { type: 'DEM_DRUM', label: 'DEM Drum Geometry', icon: 'rotate-cw' },
+      { type: 'DEM_PARTICLE_SYSTEM', label: 'DEM Particle System', icon: 'layers' },
+      { type: 'DEM_HERTZ_CONTACT', label: 'Hertz Contact Model', icon: 'activity' },
+      { type: 'DEM_BOND_FABRIC', label: 'Fabric Bond Model', icon: 'network' },
+      { type: 'DEM_FLUID_COUPLING', label: 'Fluid Phase Coupling', icon: 'wind' },
+      { type: 'CFD_SPH_WATER_SOLVER', label: 'CFD SPH Water Solver', icon: 'wind' },
+      { type: 'DEM_CFD_COSIMULATION_INTERFACE', label: 'CFD-DEM 2-Way Coupling', icon: 'refresh-ccw' },
+      { type: 'FABRIC_HARMONIC_ANALYZER', label: 'Fabric Harmonic Analyzer', icon: 'activity' }
+    ]
+  },
   {
     name: 'Navigation & Autonomous',
     blocks: [
@@ -11550,7 +13191,8 @@ export const XBRIDGES_CATEGORIES = [
       { type: 'ROBOT_VACUUM_OBSTACLE_AVOIDANCE', label: 'Robot Obstacle Avoidance', icon: 'graduation-cap' },
       { type: 'ROBOT_VACUUM_MOTION_CONTROLLER', label: 'Robot Motion Controller', icon: 'graduation-cap' },
       { type: 'ROBOT_VACUUM_MOTOR_COMMAND', label: 'Robot Motor Command Gen', icon: 'graduation-cap' },
-      { type: 'ROBOT_VACUUM_VISUALIZATION', label: 'Robot Visualization Twin', icon: 'graduation-cap' }
+      { type: 'ROBOT_VACUUM_VISUALIZATION', label: 'Robot Visualization Twin', icon: 'graduation-cap' },
+      { type: 'CFD_DEM_SURROGATE_LEARNER', label: 'CFD-DEM Surrogate Learner', icon: 'graduation-cap' }
     ]
   },
   {
@@ -11604,11 +13246,11 @@ export const XBRIDGES_CATEGORIES = [
     blocks: [
       { type: 'Integrator', label: 'Integrator', icon: 'integral' },
       { type: 'INTEGRATOR_CONTINUOUS', label: 'Continuous Integrator', icon: 'integral' },
-      { type: 'STATE_SPACE', label: 'State-Space Model', icon: 'settings-2' },
-      { type: 'TRANSFER_FUNCTION', label: 'Transfer Function', icon: 'settings-2' },
-      { type: 'ZERO_POLE_GAIN', label: 'Zero-Pole-Gain', icon: 'settings-2' },
+      { type: 'STATE_SPACE', label: 'State-Space Model', icon: 'activity' },
+      { type: 'TRANSFER_FUNCTION', label: 'Transfer Function', icon: 'activity' },
+      { type: 'ZERO_POLE_GAIN', label: 'Zero-Pole-Gain', icon: 'activity' },
       { type: 'ROOT_LOCUS', label: 'Root Locus Plotter', icon: 'activity' },
-      { type: 'LAPLACE_TRANSFORM', label: 'Laplace Transform', icon: 'settings-2' }
+      { type: 'LAPLACE_TRANSFORM', label: 'Laplace Transform', icon: 'activity' }
     ]
   },
   {
@@ -11625,10 +13267,12 @@ export const XBRIDGES_CATEGORIES = [
     blocks: [
       { type: 'DELAY', label: 'Unit Delay', icon: 'database' },
       { type: 'INTEGRATOR_DISCRETE', label: 'Discrete Integrator', icon: 'layers' },
-      { type: 'DISCRETE_TRANSFER_FUNCTION', label: 'Discrete TF', icon: 'settings-2' },
+      { type: 'DISCRETE_TRANSFER_FUNCTION', label: 'Discrete TF', icon: 'activity' },
       { type: 'Counter', label: 'Counter', icon: 'trending-up' }
     ]
   },
+  LOOKUP_CATEGORY,
+  BUS_CATEGORY,
   {
     name: 'Trigonometric & Hyperbolic',
     blocks: [
@@ -11661,8 +13305,8 @@ export const XBRIDGES_CATEGORIES = [
   {
     name: 'Control & Feedback',
     blocks: [
-      { type: 'PID_BASIC', label: 'Basic PID Controller', icon: 'settings-2' },
-      { type: 'PID_CONTROLLER', label: 'Advanced PID Controller', icon: 'settings-2' },
+      { type: 'PID_BASIC', label: 'Basic PID Controller', icon: 'settings' },
+      { type: 'PID_CONTROLLER', label: 'Advanced PID Controller', icon: 'cpu' },
       { type: 'SPEED_CONTROLLER', label: 'PI Speed Controller', icon: 'cpu' },
       { type: 'CURRENT_CONTROLLER_DQ', label: 'dq Current Controller', icon: 'cpu' },
       { type: 'VOLTAGE_REFERENCE_GENERATOR', label: 'Voltage Reference Gen', icon: 'activity' },
@@ -11674,7 +13318,9 @@ export const XBRIDGES_CATEGORIES = [
     name: 'Power Electronics & Bridges',
     blocks: [
       { type: 'SINGLE_PHASE_H_BRIDGE', label: 'H-Bridge Inverter', icon: 'zap' },
-      { type: 'THREE_PHASE_INVERTER', label: 'Three-Phase Inverter', icon: 'zap' }
+      { type: 'THREE_PHASE_INVERTER', label: 'Three-Phase Inverter', icon: 'zap' },
+      { type: 'DC_VOLTAGE_SOURCE', label: 'DC Voltage Source', icon: 'zap' },
+      { type: 'THREE_PHASE_LOAD', label: '3-Phase Load', icon: 'activity' }
     ]
   },
   {
@@ -11685,7 +13331,9 @@ export const XBRIDGES_CATEGORIES = [
       { type: 'SVPWM_MODULATOR', label: 'SVPWM Modulator', icon: 'network' },
       { type: 'SVPWM_CORE', label: 'SVPWM Core Timing', icon: 'network' },
       { type: 'SVPWM_GATE_GENERATOR', label: 'SVPWM Gate Generator', icon: 'network' },
-      { type: 'ZERO_SEQUENCE_INJECTION', label: 'Zero Sequence Injection', icon: 'network' }
+      { type: 'ZERO_SEQUENCE_INJECTION', label: 'Zero Sequence Injection', icon: 'network' },
+      { type: 'SECTOR_SELECTOR', label: 'Sector Selector', icon: 'rotate-cw' },
+      { type: 'SWITCHING_TIME_CALCULATOR', label: 'Switching Time Calc', icon: 'activity' }
     ]
   },
   {
@@ -11819,5 +13467,57 @@ export const XBRIDGES_CATEGORIES = [
     blocks: [
       { type: 'Note', label: 'Note Text Block', icon: 'file-text' }
     ]
-  }
+  },
+  {
+    name: 'Reference Frame Transformations',
+    blocks: [
+      { type: 'CLARKE_TRANSFORM', label: 'Clarke Transform', icon: 'refresh-ccw' },
+      { type: 'PARK_TRANSFORM', label: 'Park Transform', icon: 'refresh-ccw' },
+      { type: 'INVERSE_PARK', label: 'Inverse Park', icon: 'refresh-ccw' },
+      { type: 'INVERSE_CLARKE', label: 'Inverse Clarke', icon: 'refresh-ccw' }
+    ]
+  },
+  {
+    name: 'Robot Vacuum Learning',
+    blocks: [
+      { type: 'ROBOT_VACUUM_LIDAR_SENSOR', label: 'Lidar Sensor', icon: 'graduation-cap' },
+      { type: 'ROBOT_VACUUM_ODOMETRY_SENSOR', label: 'Odometry Sensor', icon: 'graduation-cap' },
+      { type: 'ROBOT_VACUUM_CLIFF_IR', label: 'Cliff IR Sensor', icon: 'graduation-cap' },
+      { type: 'ROBOT_VACUUM_DUSTBIN_SENSOR', label: 'Dustbin Sensor', icon: 'graduation-cap' },
+      { type: 'ROBOT_VACUUM_MOTOR_CURRENT', label: 'Motor Current', icon: 'graduation-cap' },
+      { type: 'ROBOT_VACUUM_SENSOR_FUSION_EKF', label: 'EKF Localization', icon: 'graduation-cap' },
+      { type: 'ROBOT_VACUUM_ROOM_SEGMENTATION', label: 'Room Segmentation', icon: 'graduation-cap' },
+      { type: 'ROBOT_VACUUM_SEMANTIC_MAP', label: 'Semantic Zone Map', icon: 'graduation-cap' },
+      { type: 'ROBOT_VACUUM_COVERAGE_PLANNER', label: 'Coverage Planner', icon: 'graduation-cap' },
+      { type: 'ROBOT_VACUUM_ROOM_SCHEDULER', label: 'Room Scheduler', icon: 'graduation-cap' },
+      { type: 'ROBOT_VACUUM_BATTERY_MONITOR', label: 'Battery Monitor', icon: 'graduation-cap' },
+      { type: 'ROBOT_VACUUM_GOAL_MANAGER', label: 'Goal Manager', icon: 'graduation-cap' },
+      { type: 'ROBOT_VACUUM_3D_VIZ_COLORS', label: '3D Visualization (Room Colors)', icon: 'graduation-cap' },
+      { type: 'ROBOT_VACUUM_WAYPOINT_GEN', label: 'Waypoint Generation', icon: 'graduation-cap' },
+      { type: 'ROBOT_VACUUM_COLLISION_AVOID', label: 'Collision Avoidance', icon: 'graduation-cap' },
+      { type: 'ROBOT_VACUUM_SURFACE_ADAPTER', label: 'Surface Adapter', icon: 'graduation-cap' },
+      { type: 'ROBOT_VACUUM_CLIFF_HALT', label: 'Cliff Halt Logic', icon: 'graduation-cap' },
+      { type: 'ROBOT_VACUUM_VELOCITY_PID', label: 'Velocity PID', icon: 'graduation-cap' },
+      { type: 'ROBOT_VACUUM_MODE_SUPERVISOR', label: 'Mode Supervisor', icon: 'graduation-cap' },
+      { type: 'ROBOT_VACUUM_BUMPER_SENSOR', label: 'Bumper Sensor', icon: 'graduation-cap' },
+      { type: 'ROBOT_VACUUM_SIDE_BRUSH', label: 'Side Brush Model', icon: 'graduation-cap' },
+      { type: 'ROBOT_VACUUM_SUCTION_PWM', label: 'Variable Suction', icon: 'graduation-cap' },
+      { type: 'ROBOT_VACUUM_TERRAIN_MODEL', label: 'Terrain Model', icon: 'graduation-cap' },
+      { type: 'ROBOT_VACUUM_COLLISION_MESH', label: 'Collision Mesh', icon: 'graduation-cap' },
+      { type: 'ROBOT_VACUUM_DOCK_BEACON', label: 'Dock Station (Beacon)', icon: 'graduation-cap' },
+      { type: 'ROBOT_VACUUM_CAPACITY_THRESHOLD', label: 'Capacity Threshold', icon: 'graduation-cap' },
+      { type: 'ROBOT_VACUUM_HALT_ALERT', label: 'Halt & Alert State', icon: 'graduation-cap' },
+      { type: 'ROBOT_VACUUM_DOCK_DETECT', label: 'Dock Detect Logic', icon: 'graduation-cap' },
+      { type: 'ROBOT_VACUUM_RESUME_SCHEDULER', label: 'Resume Scheduler', icon: 'graduation-cap' },
+      { type: 'ROBOT_VACUUM_3D_SCENE_VIEW', label: '3D Scene View', icon: 'graduation-cap' },
+      { type: 'ROBOT_VACUUM_FURNITURE_MESH', label: 'Furniture Mesh 3D', icon: 'graduation-cap' },
+      { type: 'ROBOT_VACUUM_DIRT_DENSITY', label: 'Dirt Density Map', icon: 'graduation-cap' },
+      { type: 'ROBOT_VACUUM_ROOM_ZONE_COLORS', label: 'Room Zone Colors', icon: 'graduation-cap' },
+      { type: 'ROBOT_VACUUM_COVERAGE_HEATMAP', label: 'Coverage Heatmap', icon: 'graduation-cap' },
+      { type: 'ROBOT_VACUUM_DOCK_ICON', label: 'Dock Station Icon', icon: 'graduation-cap' },
+      { type: 'ROBOT_VACUUM_BATTERY_HUD', label: 'Battery HUD', icon: 'graduation-cap' },
+      { type: 'ROBOT_VACUUM_DUSTBIN_HUD', label: 'Dustbin Level HUD', icon: 'graduation-cap' }
+    ]
+  },
+  ...POWERTRAIN_CATEGORIES
 ];

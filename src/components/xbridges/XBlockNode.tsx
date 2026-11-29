@@ -13,6 +13,8 @@ import { LineChart, Line, AreaChart, Area, ResponsiveContainer, YAxis } from 're
 import { XPort } from '../../engine/xbridges/types';
 import { XBRIDGES_CATEGORIES, raycastTwin, ROOM_WALLS, ROOM_CIRCLES, ROOM_BOXES, MATLAB_WALLS, MATLAB_OBSTACLES, polyToString, zpgToString, findRoots } from '../../engine/xbridges/BlockDefinitions';
 import { WorkspaceContext } from './context';
+import { getPowertrainSpec } from '../../engine/xbridges/powertrain/index';
+import { PtSymbol } from './powertrain/PtSymbol';
 
 // Map icon string names to Lucide icon components
 const LucideIconMap: Record<string, React.ComponentType<any>> = {
@@ -1876,6 +1878,8 @@ export const XBlockNode = React.memo(({ data, selected, id }: any) => {
   };
 
   const getIcon = (type: string) => {
+    const ptSpec = getPowertrainSpec(type);
+    if (ptSpec) return <PtSymbol id={ptSpec.symbol} size={18} />;
     const iconName = blockTypeToIconName[type] || data?.icon;
     if (iconName && LucideIconMap[iconName]) {
       const IconComponent = LucideIconMap[iconName];
@@ -1977,11 +1981,11 @@ export const XBlockNode = React.memo(({ data, selected, id }: any) => {
     }
   };
 
-  const getHandleColor = (type: string) => {
+  const getHandleColor = (type: string, role?: string) => {
+    if (role === 'control') return '#f59e0b'; // Amber: control port (a role, XPort.role)
     switch (type) {
       case 'vector': return '#3b82f6'; // Blue
-      case 'boolean': return '#ef4444'; // Red
-      case 'control': return '#f59e0b'; // Amber
+      case 'logical': return '#ef4444'; // Red
       case 'transform': return '#a855f7'; // Purple
       default: return '#94a3b8'; // Gray
     }
@@ -2026,7 +2030,7 @@ export const XBlockNode = React.memo(({ data, selected, id }: any) => {
           id={port.id}
           className="cursor-pointer hover:scale-125 transition-all duration-300"
           style={{
-            background: isSelected ? '#c9a86c' : getHandleColor(port.type),
+            background: isSelected ? '#c9a86c' : getHandleColor(port.type, port.role),
             width: isSelected ? 14 : 10,
             height: isSelected ? 14 : 10,
             border: isSelected ? '2px solid #000000' : '1.5px solid #1e293b',
@@ -2388,11 +2392,6 @@ export const XBlockNode = React.memo(({ data, selected, id }: any) => {
                 {data.type === 'MatrixConcat' && (
                   <div className="px-2 py-0.5 rounded bg-[#222] border border-[#333] text-[9px] font-mono font-bold text-slate-300">
                     Axis: {data.params?.axis === 1 ? 'Horizontal' : 'Vertical'}
-                  </div>
-                )}
-                {data.type === 'MatrixDiag' && (
-                  <div className="px-2 py-0.5 rounded bg-[#222] border border-[#333] text-[9px] font-mono font-bold text-slate-300 capitalize">
-                    Mode: {data.params?.diagMode || 'create'}
                   </div>
                 )}
                 {data.type === 'IdentityMatrix' && (

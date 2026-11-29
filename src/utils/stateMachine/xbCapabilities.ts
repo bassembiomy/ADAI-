@@ -95,7 +95,7 @@ const VECTOR_COVERAGE: readonly XBConformanceCoverage[] =
 
 const REDUCTION_COVERAGE: readonly XBConformanceCoverage[] = [
   shapedCoverage('SumElements', ['vector', 'matrix'], ['scalar']),
-  shapedCoverage('Mean', ['vector', 'matrix'], ['scalar']),
+  shapedCoverage('Mean', ['vector', 'matrix'], ['scalar', 'vector']),
   shapedCoverage('Max', ['vector', 'matrix'], ['scalar']),
 ];
 
@@ -168,6 +168,7 @@ export const XB_INTERPRETER_CONFORMANCE_CASES: Readonly<Record<
   ],
 });
 
+import { POWERTRAIN_HOST_ONLY_TYPES } from '../../engine/xbridges/powertrain/index';
 import { getExecutedCoverage, XB_EXECUTABLE_C_CASES } from './xbCConformanceCases';
 
 export const XB_C_CONFORMANCE_CASES: Readonly<Record<
@@ -256,6 +257,10 @@ const hostOnlySet = (
 ): Record<string, XBHostOnlyCapability> => Object.fromEntries(
   types.map((type) => [type, hostOnly(reason)]),
 );
+
+const LOOKUP_HOST_ONLY = hostOnlySet(['LOOKUP_1D', 'LOOKUP_2D', 'LOOKUP_ND', 'PRELOOKUP', 'INTERP_PRELOOKUP'], 'Lookup-table embedded C is scheduled in Powertrain plan WP-30; tables run in the host engine only for now.');
+const BUS_HOST_ONLY = hostOnlySet(['BUS_CREATOR', 'BUS_SELECTOR'], 'Bus signals become C structs in Powertrain plan WP-30; host engine only for now.');
+const POWERTRAIN_HOST_ONLY = hostOnlySet(POWERTRAIN_HOST_ONLY_TYPES, 'Powertrain blocks run in the host engine; embedded C is Powertrain plan WP-30.');
 
 const UNCLASSIFIED_HOST_ONLY = hostOnlySet([
   'DC_VOLTAGE_SOURCE', 'THREE_PHASE_LOAD',
@@ -384,7 +389,7 @@ export const XB_CAPABILITIES: Readonly<Record<string, XBBlockCapability>> = {
   UnaryNeg: direct(scalar),
   Abs: direct(scalar),
   SumElements: direct(vectorOrMatrix, undefined, ['T10-INT-REDUCTIONS'], ['T10-C99-REDUCTIONS'], { inputShapes: ['vector', 'matrix'], outputShapes: ['scalar'] }),
-  Mean: direct(vectorOrMatrix, undefined, ['T10-INT-REDUCTIONS'], ['T10-C99-REDUCTIONS'], { inputShapes: ['vector', 'matrix'], outputShapes: ['scalar'] }),
+  Mean: direct(vectorOrMatrix, undefined, ['T10-INT-REDUCTIONS'], ['T10-C99-REDUCTIONS'], { inputShapes: ['vector', 'matrix'], outputShapes: ['scalar', 'vector'] }),
   Max: direct(vectorOrMatrix, undefined, ['T10-INT-REDUCTIONS'], ['T10-C99-REDUCTIONS'], { inputShapes: ['vector', 'matrix'], outputShapes: ['scalar'] }),
 
   // Statically bounded linear algebra. Each entry has interpreter and C99
@@ -395,6 +400,9 @@ export const XB_CAPABILITIES: Readonly<Record<string, XBBlockCapability>> = {
   MatrixDiag: direct(vectorOrMatrix, undefined, ['T10-INT-MATRIX-OPS'], ['T10-C99-VECTOR-MATRIX'], {
     inputShapes: ['vector', 'matrix'], outputShapes: ['matrix', 'vector'],
   }),
+  // Type names that are aliases of MatrixDiag on the canvas (XBV-006). The embedded conformance cases cover MatrixDiag only,
+  // so these names are explicit host-only entries instead of an implicit fallback.
+  ...Object.fromEntries(['DiagExtract', 'ExtractDiag', 'Diag'].map((alias) => [alias, hostOnly('Alias of MatrixDiag without its own embedded conformance case; follows MATLAB diag (a vector input builds a diagonal matrix, a matrix input extracts the diagonal).')])),
   IdentityMatrix: direct(['matrix'], undefined, ['T10-INT-IDENTITY-MATRIX'], ['T10-C99-IDENTITY-MATRIX'], { inputShapes: [], outputShapes: ['matrix'] }),
   SubMatrix: direct(['matrix'], undefined, ['T10-INT-MATRIX-OPS'], ['T10-C99-VECTOR-MATRIX']),
   MatrixSolve: direct(vectorOrMatrix, undefined, ['T10-INT-MATRIX-OPS'], ['T10-C99-VECTOR-MATRIX'], {
@@ -457,7 +465,7 @@ export const XB_CAPABILITIES: Readonly<Record<string, XBBlockCapability>> = {
   SATURATION: direct(['scalar', 'vector'], ['math-library'], ['T10-INT-DISCONTINUOUS'], ['T10-C99-DISCONTINUOUS'], {}, ['T10-PAIRED-DISCONTINUOUS']),
   DEADZONE: direct(['scalar', 'vector'], ['math-library'], ['T10-INT-DISCONTINUOUS'], ['T10-C99-DISCONTINUOUS'], {}, ['T10-PAIRED-DISCONTINUOUS']),
   RATE_LIMITER: statefulDirect(['scalar', 'vector'], ['math-library'], ['T10-INT-DISCONTINUOUS'], ['T10-C99-DISCONTINUOUS'], {}, ['T10-PAIRED-DISCONTINUOUS']),
-  RELAY: stateful(scalar, undefined, ['T10-INT-DISCONTINUOUS'], ['T10-C99-DISCONTINUOUS']),
+  RELAY: statefulDirect(scalar, undefined, ['T10-INT-DISCONTINUOUS'], ['T10-C99-DISCONTINUOUS']),
 
   // Motor-control transforms, covered against fixed reference vectors in both
   // the interpreter and generated C conformance suites (Task 10).
@@ -503,6 +511,9 @@ export const XB_CAPABILITIES: Readonly<Record<string, XBBlockCapability>> = {
   // Every public UI block is classified. The final spread intentionally
   // overrides family-level entries that still lack paired executable evidence.
   ...UNCLASSIFIED_HOST_ONLY,
+  ...LOOKUP_HOST_ONLY,
+  ...BUS_HOST_ONLY,
+  ...POWERTRAIN_HOST_ONLY,
   ...UNPAIRED_EMBEDDED_OPERATIONS,
 };
 
@@ -537,6 +548,40 @@ export const isMatrixSolveBlockType = (type: string): boolean => {
   return clean === 'matrixsolve' || clean.endsWith('matrixsolve') || clean.includes('matrixsolve');
 };
 
+/** Discrete integrator methods whose output includes the current input (Simulink: direct feedthrough). */
+export const isXBDirectDiscreteIntegratorMethod = (method: unknown): boolean => {
+  const m = String(method ?? 'forward_euler');
+  return m === 'backward_euler' || m === 'trapezoidal' || m === 'tustin';
+};
+
+const stateSpaceHasFeedthrough = (parameters: Record<string, unknown>): boolean => {
+  const flatten = (value: unknown): unknown[] => (Array.isArray(value) ? value.flatMap(flatten) : [value]);
+  if (parameters.D !== undefined) return flatten(parameters.D).some((entry) => !(Number(entry) === 0));
+  const numerator = flatten(parameters.numerator).map(Number);
+  const denominator = flatten(parameters.denominator).map(Number);
+  // Transfer function without matrices: D = b0 / a0, non-zero only when numerator and denominator have the same order.
+  return numerator.length > 0 && numerator.length >= denominator.length && Number(numerator[0]) !== 0;
+};
+
+/** Direct feedthrough of one node: the type's contract, except the discrete integrator which depends on its method. */
+export const xbNodeDirectFeedthrough = (
+  node: { type: string; parameters?: Record<string, unknown> },
+): boolean => {
+  if (node.type === 'INTEGRATOR_DISCRETE') {
+    return isXBDirectDiscreteIntegratorMethod(node.parameters?.method);
+  }
+  // y = C x + D u: direct feedthrough only when D is not zero (Simulink State-Space / Transfer Fcn).
+  if (node.type === 'STATE_SPACE' || node.type === 'DISCRETE_TRANSFER_FUNCTION') {
+    return stateSpaceHasFeedthrough(node.parameters ?? {});
+  }
+  // Delay with delay length 0 passes its input straight through (Simulink Delay, XBV-151).
+  if (node.type === 'DELAY') {
+    const length = node.parameters?.delay_length ?? node.parameters?.delayLength ?? node.parameters?.delay_samples ?? node.parameters?.N;
+    if (length === 0) return true;
+  }
+  return getXBBlockCapability(node.type)?.directFeedthrough === true;
+};
+
 export const getXBBlockCapability = (
   type: string,
 ): XBBlockCapability | null => {
@@ -555,3 +600,56 @@ export const getXBBlockCapability = (
   }
   return null;
 };
+
+/**
+ * Simulink Sum rule for the list-of-signs parameter: '|' only spaces the ports
+ * and every other character except '+' and '-' is ignored; the k-th remaining
+ * sign belongs to input k. Inputs without a sign are added.
+ */
+export const xbSumSigns = (signs: unknown, inputCount: number): readonly (1 | -1)[] => {
+  const signChars = typeof signs === 'string' ? signs.replace(/[^+-]/g, '') : '';
+  return Array.from({ length: inputCount }, (_, index) => (signChars[index] === '-' ? -1 : 1));
+};
+
+/**
+ * Continuous form of LOW_PASS_FILTER / HIGH_PASS_FILTER (canvas sampleTime <= 0): one scalar state x with
+ * dx/dt = (u - x)/tau integrated by the solver stages; LPF y = x (no feedthrough), HPF y = u - x (feedthrough).
+ */
+export const isContinuousFilter = (operation: {
+  type: string;
+  parameters: Readonly<Record<string, unknown>>;
+  state?: { slots: readonly { role: string; shape: { kind: string } }[] } | null;
+}): boolean => {
+  if (operation.type !== 'LOW_PASS_FILTER' && operation.type !== 'HIGH_PASS_FILTER') return false;
+  const raw = operation.parameters.sampleTime ?? operation.parameters.sample_time;
+  const slot = (operation.state?.slots ?? []).find((candidate) => candidate.role === 'prev_y');
+  return typeof raw === 'number' && !(raw > 0) && slot !== undefined && slot.shape.kind === 'scalar';
+};
+
+/**
+ * Continuous form of PID_CONTROLLER (canvas sampleTime <= 0, default -1 = inherited): the integrator and the derivative
+ * filter are continuous states advanced by the solver stages (euler, rk4) like any continuous state (XBV-159).
+ */
+export const isContinuousPid = (operation: {
+  type: string;
+  parameters: Readonly<Record<string, unknown>>;
+}): boolean => {
+  if (operation.type !== 'PID_CONTROLLER') return false;
+  // An explicit non-positive sampleTime (canvas default -1, 0); a block without the parameter keeps the sampled update
+  // with the normalized pidParameters.sampleTime.
+  const raw = operation.parameters.sampleTime;
+  const value = typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : raw;
+  return typeof value === 'number' && Number.isFinite(value) && !(value > 0);
+};
+
+/**
+ * Continuous STATE_SPACE (dx/dt = A x + B u) integrated by the solver stages (XBV-093). The canvas holds the state of a
+ * continuous-representation block whatever its sampleTime holds (XBV-171, XBV-174: Simulink's continuous State-Space has
+ * no sample time), so the embedded block does too.
+ */
+export const isContinuousStateSpace = (operation: {
+  type: string;
+  parameters: Readonly<Record<string, unknown>>;
+}): boolean => operation.type === 'STATE_SPACE'
+  && operation.parameters.representation === 'continuous';
+

@@ -70,7 +70,6 @@ export function evaluateDOEModelDetailed(
   const cleanIns: number[] = [];
   for (let i = 0; i < factorCount; i++) {
     const raw = inputs[i];
-    const n = Number(raw);
     if (typeof raw !== 'number' && typeof raw !== 'string') {
       return {
         value: NaN,
@@ -79,7 +78,20 @@ export function evaluateDOEModelDetailed(
           code: 'NON_NUMERIC_INPUT',
           severity: 'error',
           factor: m.factorOrder[i],
-          message: `Input for factor "${m.factorOrder[i]}" (port ${i + 1}) is not a number: ${raw}.`
+          message: `Input for factor "${m.factorOrder[i]}" (port ${i + 1}) is not a number: ${String(raw)}.`
+        }
+      };
+    }
+    const n = Number(raw);
+    if (typeof raw === 'string' && (raw as string).trim() === '') {
+      return {
+        value: NaN,
+        success: false,
+        diagnostic: {
+          code: 'NON_NUMERIC_INPUT',
+          severity: 'error',
+          factor: m.factorOrder[i],
+          message: `Input for factor "${m.factorOrder[i]}" (port ${i + 1}) is an empty string and is not coerced to 0.`
         }
       };
     }
@@ -113,23 +125,58 @@ export function evaluateDOEModelDetailed(
 
     let y = m.rsm.intercept;
     for (const term of m.rsm.terms) {
-      let termVal = term.coeff;
-      for (let i = 0; i < term.factors.length; i++) {
-        const factorIdx = term.factors[i];
-        if (factorIdx < 0 || factorIdx >= factorCount) {
+      const tname = (term as any)?.name;
+      if (!term || typeof term !== 'object' || !Array.isArray(term.factors) || !Array.isArray(term.powers) || term.factors.length !== term.powers.length) {
+        return {
+          value: NaN,
+          success: false,
+          diagnostic: {
+            code: 'MALFORMED_TERM_PAYLOAD',
+            severity: 'error',
+            message: `RSM term "${tname}" must have factors and powers arrays of equal length.`
+          }
+        };
+      }
+      for (const factorIdx of term.factors) {
+        if (!Number.isInteger(factorIdx) || factorIdx < 0 || factorIdx >= factorCount) {
           return {
             value: NaN,
             success: false,
             diagnostic: {
               code: 'INVALID_FACTOR_INDEX',
               severity: 'error',
-              message: `RSM term "${term.name}" references out-of-bounds factor index ${factorIdx}.`
+              message: `RSM term "${tname}" references invalid factor index ${factorIdx}.`
             }
           };
         }
-        const power = term.powers[i] || 1;
-        const xVal = cleanIns[factorIdx];
-        termVal *= Math.pow(xVal, power);
+      }
+      for (const pwr of term.powers) {
+        if (!Number.isInteger(pwr) || pwr < 1) {
+          return {
+            value: NaN,
+            success: false,
+            diagnostic: {
+              code: 'INVALID_TERM_POWER',
+              severity: 'error',
+              message: `RSM term "${tname}" has invalid power ${pwr} (positive integer required).`
+            }
+          };
+        }
+      }
+      if (typeof term.coeff !== 'number' || !Number.isFinite(term.coeff)) {
+        return {
+          value: NaN,
+          success: false,
+          diagnostic: {
+            code: 'NON_FINITE_COEFFICIENT',
+            severity: 'error',
+            message: `RSM term "${tname}" has a non-finite coefficient.`
+          }
+        };
+      }
+      let termVal = term.coeff;
+      for (let i = 0; i < term.factors.length; i++) {
+        termVal *= Math.pow(cleanIns[term.factors[i]], term.powers[i]);
       }
       y += termVal;
     }
@@ -162,7 +209,19 @@ export function evaluateDOEModelDetailed(
       };
     }
 
-    const polyOrder = m.gmdh.polyOrder || 2;
+    const polyOrder = m.gmdh.polyOrder as number;
+    if (polyOrder !== 2 && polyOrder !== 3) {
+      return {
+        value: NaN,
+        success: false,
+        diagnostic: {
+          code: 'INVALID_POLY_ORDER',
+          severity: 'error',
+          message: `GMDH polyOrder must be the number 2 or 3, received ${String(m.gmdh.polyOrder)}.`
+        }
+      };
+    }
+    const expectedCoeffs = polyOrder === 3 ? 10 : 6;
     let currentVals = [...cleanIns];
 
     for (let l = 0; l < m.gmdh.layers.length; l++) {
@@ -196,7 +255,7 @@ export function evaluateDOEModelDetailed(
 
         const idxA = neuron.inputs[0];
         const idxB = neuron.inputs[1];
-        if (idxA < 0 || idxA >= currentVals.length || idxB < 0 || idxB >= currentVals.length) {
+        if (!Number.isInteger(idxA) || !Number.isInteger(idxB) || idxA < 0 || idxA >= currentVals.length || idxB < 0 || idxB >= currentVals.length) {
           return {
             value: NaN,
             success: false,
@@ -216,10 +275,32 @@ export function evaluateDOEModelDetailed(
         } else {
           features = [1, xi, xj, xi * xi, xj * xj, xi * xj];
         }
-        const coeffs = neuron.coeffs || [];
+        const coeffs = neuron.coeffs;
+        if (!Array.isArray(coeffs) || coeffs.length !== expectedCoeffs) {
+          return {
+            value: NaN,
+            success: false,
+            diagnostic: {
+              code: 'INVALID_COEFFICIENT_COUNT',
+              severity: 'error',
+              message: `GMDH layer ${l} neuron ${nIdx} must have exactly ${expectedCoeffs} coefficients for polyOrder ${polyOrder}.`
+            }
+          };
+        }
+        if (!coeffs.every(c => typeof c === 'number' && Number.isFinite(c))) {
+          return {
+            value: NaN,
+            success: false,
+            diagnostic: {
+              code: 'NON_FINITE_COEFFICIENT',
+              severity: 'error',
+              message: `GMDH layer ${l} neuron ${nIdx} has a non-finite coefficient.`
+            }
+          };
+        }
         let val = 0;
         for (let c = 0; c < features.length; c++) {
-          val += features[c] * (coeffs[c] || 0);
+          val += features[c] * coeffs[c];
         }
 
         if (!Number.isFinite(val)) {
@@ -279,13 +360,29 @@ export function evaluateDOEModelDetailed(
       };
     }
 
+    for (let i = 0; i < m.taguchi.factorLevels.length; i++) {
+      const fd = m.taguchi.factorLevels[i];
+      if (!fd || fd.factorName !== m.factorOrder[i]) {
+        return {
+          value: NaN,
+          success: false,
+          diagnostic: {
+            code: 'FACTOR_NAME_MISMATCH',
+            severity: 'error',
+            factor: fd?.factorName,
+            message: `Taguchi factorLevels[${i}] is named "${fd?.factorName}" but factorOrder[${i}] is "${m.factorOrder[i]}".`
+          }
+        };
+      }
+    }
+
     const grandMean = m.taguchi.grandMean;
     let y = grandMean;
 
     for (let i = 0; i < m.taguchi.factorLevels.length; i++) {
       const factorDef = m.taguchi.factorLevels[i];
       const val = cleanIns[i];
-      const levels = factorDef.levels || [];
+      const levels = Array.isArray(factorDef.levels) ? factorDef.levels : [];
       if (levels.length === 0) {
         return {
           value: NaN,
@@ -295,6 +392,34 @@ export function evaluateDOEModelDetailed(
             severity: 'error',
             factor: factorDef.factorName,
             message: `Taguchi factor "${factorDef.factorName}" has no level statistics.`
+          }
+        };
+      }
+      const levelVals: number[] = [];
+      for (const lv of levels) {
+        if (!lv || typeof lv.level !== 'number' || !Number.isFinite(lv.level) || typeof lv.meanY !== 'number' || !Number.isFinite(lv.meanY)) {
+          return {
+            value: NaN,
+            success: false,
+            diagnostic: {
+              code: 'NON_FINITE_LEVEL_STATISTIC',
+              severity: 'error',
+              factor: factorDef.factorName,
+              message: `Taguchi factor "${factorDef.factorName}" has a non-finite level value.`
+            }
+          };
+        }
+        levelVals.push(lv.level);
+      }
+      if (new Set(levelVals).size !== levelVals.length) {
+        return {
+          value: NaN,
+          success: false,
+          diagnostic: {
+            code: 'DUPLICATE_FACTOR_LEVEL',
+            severity: 'error',
+            factor: factorDef.factorName,
+            message: `Taguchi factor "${factorDef.factorName}" has duplicate level values.`
           }
         };
       }

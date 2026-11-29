@@ -1,6 +1,8 @@
 // src/components/xbridges/XbridgesWorkspace.tsx
-import React, { useState, useCallback, useEffect, useMemo } from 'react';
-import { beginRightDragCopy, moveRightDragCopy } from '../../services/rightDragCopyGesture';
+import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react';
+import { copyBlocks, snapshotBlocks } from './blockCopy';
+import { buildCanvasRunModel } from './canvasRunModel';
+import { createDragCopyController } from './dragCopyController';
 import {
   ReactFlow,
   addEdge,
@@ -23,15 +25,35 @@ import {
   Hash, TrendingUp, Monitor, Download, LogIn, LogOut, ChevronLeft, Zap, Settings, ZapOff, Cpu, Wind, Filter, Eye,
   GraduationCap, ArrowRightCircle, ArrowLeftCircle, Cloud, CheckCircle2, AlertCircle, FileText
 } from 'lucide-react';
-import { XBRIDGES_CATEGORIES, BLOCK_LIBRARY, getPolynomialCoefficients, trimLeadingZeros } from '../../engine/xbridges/BlockDefinitions';
+import { deriveDOELaplacePolynomial } from '../../engine/doe/integration';
+import { XBRIDGES_CATEGORIES, BLOCK_LIBRARY, trimLeadingZeros } from '../../engine/xbridges/BlockDefinitions';
 import type { XBMappingV1 } from '../../utils/stateMachine/xbModel';
 import {
   reconcileXBBoundaryMappings,
   syncXBBoundaryNodeMetadata,
 } from '../../utils/stateMachine/xbBoundaryMappings';
+import { CI_V8_MAPPING_LAB, CI_V8_MAPPING_LAB_STEPS } from '../../engine/xbridges/powertrain/examples/ciV8MappingLab';
+import { OM501_MRPLD_LAB, OM501_MRPLD_LAB_STEPS } from '../../engine/xbridges/powertrain/examples/om501MrPldLab';
 import { isInputFocused } from '../../utils/domUtils';
 import { handleHorizontalToolbarWheel } from '../../utils/toolbarScroll';
+import { useReactFlowCadNavigation } from '../../utils/useCadNavigation';
 import { XbridgesWorkerClient } from '../../services/xbridgesWorkerClient';
+import {
+  parseTimeInput,
+  parseFixedStepInput,
+  solverOptionTextsFrom,
+  solverOptionGroup,
+  invalidSolverOptionTexts,
+  solverOptionDiagnostics,
+  solverOptionsForRun,
+  solverOptionsForSave,
+  type SolverOptionTexts,
+  resolveSimulationConfig,
+  toSimulationSettings,
+  fromSimulationSettings,
+  type XSimulationSettings,
+} from '../../engine/xbridges/simulationConfig';
+import type { SolverOptions } from '../../engine/xbridges/types';
 
 // Map icon string names to Lucide icon components
 const LucideIconMap: Record<string, React.ComponentType<any>> = {
@@ -81,10 +103,16 @@ const renderLibraryIcon = (iconName: string, size = 14, className?: string) => {
   return <IconComp size={size} className={className} />;
 };
 
+import { PtLibraryIcon } from './powertrain/PtSymbol';
+import { getPowertrainSpec } from '../../engine/xbridges/powertrain/index';
 import { XbridgesEngine } from '../../engine/xbridges/XbridgesEngine';
-import { Solvers } from '../../engine/xbridges/Solvers';
-import { AdaptiveSolver } from '../../engine/xbridges/AdaptiveSolver';
+import { liveStep as liveSolverStep } from '../../engine/xbridges/liveStep';
+import { applyInportOverrides } from '../../engine/xbridges/liveStep';
 import { ModelDiagnostic } from '../../engine/xbridges/types';
+import { ResizablePanel } from '../common/ResizablePanel';
+import { XbridgesStatusBar, type XbRunStatus } from './diagnostics/XbridgesStatusBar';
+import { XbridgesDiagnosticPopup } from './diagnostics/XbridgesDiagnosticPopup';
+import { mergeDiagnostics, newDiagnostics } from './diagnostics/xbDiagnosticsModel';
 import { XBlockNode, getColor } from './XBlockNode';
 import { XbridgesPropertiesPanel } from './XbridgesPropertiesPanel';
 import { XbridgesScopeWindow } from './XbridgesScopeWindow';
@@ -92,6 +120,7 @@ import { XbridgesRootLocusWindow } from './XbridgesRootLocusWindow';
 import { PremiumEdge } from './PremiumEdge';
 import { PremiumConnectionLine } from './PremiumConnectionLine';
 import { WorkspaceContext } from './context';
+import { nodesDifferOnlyInRunState, registerXBridgesSaveFlusher } from './xbridgesWorkspaceInputs';
 
 class XBlockErrorBoundary extends React.Component<{ children: React.ReactNode }, { hasError: boolean; error: Error | null }> {
   constructor(props: { children: React.ReactNode }) {
@@ -139,7 +168,37 @@ const normalizeNumerals = (val: string) => {
     .replace(/[٫،,]/g, '.');
 };
 
-const XBRIDGES_LEARNING_LABS = [
+const formatTimeInput = (v: number) => (v === Number.POSITIVE_INFINITY ? 'inf' : String(v));
+
+type WorkspaceSolverType = 'euler' | 'ode2' | 'ode3' | 'rk4' | 'ode5' | 'ode23' | 'ode45' | 'ode14x' | 'ode23tb' | 'discrete';
+
+/** One live-canvas step with the selected solver (the shared dispatch in liveStep.ts). False when the step failed. */
+function stepLiveSolver(engine: XbridgesEngine, solverType: string, t: number, dt: number): boolean {
+  return liveSolverStep(engine, solverType, t, dt);
+}
+
+/** Simulation settings as saved with the model: parsed from the toolbar text, 'auto' step resolved for the model's blocks. */
+function buildSimulationSettings(
+  inputs: { solver: string; start: string; stop: string; step: string; options: SolverOptionTexts },
+  nodes: any[],
+): XSimulationSettings {
+  const start = parseTimeInput(inputs.start);
+  const stop = parseTimeInput(inputs.stop);
+  const step = parseFixedStepInput(inputs.step);
+  const config = {
+    solver: inputs.solver,
+    startTime: start ?? 0,
+    stopTime: stop ?? 10,
+    fixedStep: step ?? ('auto' as const),
+    // Solver options are saved when their text is valid (invalid text is reported on the toolbar and refuses a run).
+    ...solverOptionsForSave(inputs.options),
+  };
+  const blocks = nodes.map(n => ({ id: n.id, type: n.data?.type, params: n.data?.params ?? {} }));
+  const resolved = resolveSimulationConfig(config, blocks as any);
+  return toSimulationSettings(config, resolved.fixedStep);
+}
+
+const XBRIDGES_LEARNING_LABS: any[] = [
   {
     id: 'lms_sys_id',
     name: 'LMS System Identification Lab',
@@ -254,6 +313,9 @@ const XBRIDGES_LEARNING_LABS = [
     name: 'Robot Vacuum Digital Twin Lab',
     category: 'Digital Twins',
     difficulty: 'Advanced',
+    // Solver configuration carried by the lab (like a Simulink model file): the motor electrical pole (-R/L = -500 1/s) is stiff for the
+    // fixed-step solvers at the 0.02 s output step. The step stays the output step.
+    simulation: { solver: 'ode23tb' },
     description: 'Build and simulate a complete differential-drive LiDAR robot vacuum using modular blocks. Observe robot pose estimation, SLAM mapping, sensor fusion, obstacle avoidance, and goal navigation.',
     nodes: [
       { id: 'target_x', type: 'Constant', position: { x: 50, y: 50 }, label: 'Target X (m)', params: { value: 1.5 } },
@@ -358,6 +420,10 @@ const XBRIDGES_LEARNING_LABS = [
     name: 'Autonomous Vacuum Navigation & Mapping System',
     category: 'Robotics',
     difficulty: 'Expert',
+    // Solver configuration carried by the lab: the motor electrical pole (-R/L = -500 1/s) needs rk4 steps below 5.5 ms. ode23tb is
+    // accurate here but about 30 times slower than rk4 at 5 ms with the planner blocks of this lab (the Jacobian re-evaluates them), so the
+    // lab runs rk4 at 5 ms.
+    simulation: { solver: 'rk4', step: 0.005 },
     description: 'Design and verify a complete closed-loop navigation, localization (EKF), mapping (SLAM), planning, and motion control system for an autonomous vacuum cleaner.',
     nodes: [
       { id: 'mode_select', type: 'Constant', position: { x: 50, y: 50 }, label: 'Cleaning Mode', params: { value: 4 } },
@@ -765,7 +831,9 @@ const XBRIDGES_LEARNING_LABS = [
       { id: 'cde31', source: 'cfd_sph', sourceHandle: 'drum_fluid_torque', target: 'surrogate_learner', targetHandle: 'fluid_torque' },
       { id: 'cde32', source: 'cfd_sph', sourceHandle: 'slosh_intensity', target: 'surrogate_learner', targetHandle: 'slosh_intensity' }
     ]
-  }
+  },
+  CI_V8_MAPPING_LAB,
+  OM501_MRPLD_LAB
 ];
 
 const XBRIDGES_LEARNING_LAB_STEPS: Record<string, any[]> = {
@@ -917,11 +985,11 @@ const XBRIDGES_LEARNING_LAB_STEPS: Record<string, any[]> = {
     },
     {
       title: '5. Experiment with Simulation Step Size',
-      instructions: 'The simulation step size (dt) is crucial for discretized learning models. If dt is too large, the gradient updates oscillate.\n\nStop the engine, change the Time Step (Δt) in the top toolbar to a different value (e.g. 0.01s or 0.05s) to explore its impact, then restart the simulation.',
+      instructions: 'The simulation step size (dt) is crucial for discretized learning models. If dt is too large, the gradient updates oscillate.\n\nStop the engine, change the Fixed Step in the top toolbar to a different value (e.g. 0.01s or 0.05s) to explore its impact, then restart the simulation.',
       objectives: [
         { 
           id: 'change_dt', 
-          label: 'Change the simulation time step (Δt) away from 0.02s', 
+          label: 'Change the Fixed Step away from 0.02s', 
           check: (wState: any) => {
             return Math.abs(wState.fixedStep - 0.02) > 0.001;
           } 
@@ -1277,7 +1345,23 @@ const XBRIDGES_LEARNING_LAB_STEPS: Record<string, any[]> = {
         }
       ]
     }
-  ]
+  ],
+  [CI_V8_MAPPING_LAB.id]: CI_V8_MAPPING_LAB_STEPS as any[],
+  [OM501_MRPLD_LAB.id]: OM501_MRPLD_LAB_STEPS as any[],
+};
+
+/** Solver names as the Solver Method list shows them (the status bar repeats them). */
+const SOLVER_LABELS: Record<string, string> = {
+  rk4: 'Fixed-Step RK4 (ODE4)',
+  euler: 'Explicit Euler (ODE1)',
+  ode2: 'Heun Method (ODE2)',
+  ode3: 'Bogacki-Shampine (ODE3)',
+  ode5: 'Dormand-Prince (ODE5)',
+  ode23: 'Adaptive ODE23 (BS)',
+  ode45: 'Adaptive ODE45 (DP)',
+  ode14x: 'Implicit Extrapolation (ODE14x, stiff)',
+  ode23tb: 'Adaptive TR-BDF2 (ODE23tb, stiff)',
+  discrete: 'Discrete (fixed-step, no continuous states)',
 };
 
 export const XbridgesWorkspace: React.FC<{
@@ -1286,10 +1370,13 @@ export const XbridgesWorkspace: React.FC<{
   initialMappings?: readonly XBMappingV1[];
   availableVariables?: any[];
   tickMs?: number; // Added to sync with State Machine
+  /** Saved Solver settings (start/stop time, solver, fixed step); older models have none and open with the defaults. */
+  initialSimulation?: XSimulationSettings;
   onBack?: () => void;
-  onSave?: (nodes: any[], edges: any[], mappings: readonly XBMappingV1[]) => void;
+  onSave?: (nodes: any[], edges: any[], mappings: readonly XBMappingV1[], simulation: XSimulationSettings) => void;
   onSaveAll?: () => void;
   onLaunchDoe?: () => void;
+  onExportDoeData?: (headers: string[], data: number[][]) => void;
   initialSelectedNodeId?: string | null;
   sharedClipboard?: { nodes: any[]; edges: any[]; sourceFileId: string } | null;
   onClipboardChange?: (clipboard: { nodes: any[]; edges: any[]; sourceFileId: string } | null) => void;
@@ -1299,16 +1386,20 @@ export const XbridgesWorkspace: React.FC<{
   isSmSimulating?: boolean;
   simulationTime?: number;
   renderRequirementAssignments?: (blockId: string) => React.ReactNode;
+  /** Opens a help chapter at a section (used by the status bar's Help button). */
+  onOpenHelp?: (topicId: string, sectionId?: string) => void;
 }> = ({
   initialNodes = [],
   initialEdges = [],
   initialMappings = [],
   availableVariables = [],
   tickMs,
+  initialSimulation,
   onBack,
   onSave,
   onSaveAll,
   onLaunchDoe,
+  onExportDoeData,
   initialSelectedNodeId,
   sharedClipboard,
   onClipboardChange,
@@ -1317,7 +1408,8 @@ export const XbridgesWorkspace: React.FC<{
   coSimEngine,
   isSmSimulating = false,
   simulationTime = 0,
-  renderRequirementAssignments
+  renderRequirementAssignments,
+  onOpenHelp
 }) => {
   const initialNodesWithMappings = useMemo(
     () => syncXBBoundaryNodeMetadata(initialNodes, initialMappings),
@@ -1330,21 +1422,67 @@ export const XbridgesWorkspace: React.FC<{
     edges: any[];
     sourceFileId: string;
   } | null>(null);
+  const pasteCountRef = React.useRef<{ clipboard: unknown; count: number }>({ clipboard: null, count: 0 });
   const [isSimulating, setIsSimulating] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const isPausedRef = React.useRef(isPaused);
   useEffect(() => {
     isPausedRef.current = isPaused;
   }, [isPaused]);
-  const [simLimitInput, setSimLimitInput] = useState('');
+  const initialSimConfig = fromSimulationSettings(initialSimulation);
+  const [startTimeInput, setStartTimeInput] = useState(formatTimeInput(initialSimConfig?.startTime ?? 0));
+  const [stopTimeInput, setStopTimeInput] = useState(formatTimeInput(initialSimConfig?.stopTime ?? 10));
+  const [solverType, setSolverType] = useState<WorkspaceSolverType>((initialSimConfig?.solver as WorkspaceSolverType | undefined) ?? 'rk4');
+  const initialStep = tickMs ? tickMs / 1000 : 0.02;
+  const [fixedStep, setFixedStep] = useState(typeof initialSimConfig?.fixedStep === 'number' ? initialSimConfig.fixedStep : initialStep);
+  const [stepSizeInput, setStepSizeInput] = useState(
+    tickMs ? String(initialStep)
+      : initialSimConfig ? (initialSimConfig.fixedStep === 'auto' ? 'auto' : String(initialSimConfig.fixedStep))
+        : 'auto',
+  );
+  const [solverOptionTexts, setSolverOptionTexts] = useState<SolverOptionTexts>(() => solverOptionTextsFrom(initialSimConfig));
+  const setSolverOptionText = (key: keyof SolverOptionTexts, value: string) =>
+    setSolverOptionTexts(prev => ({ ...prev, [key]: normalizeNumerals(value).replace(/[^0-9a-zA-Z.+-]/g, '') }));
+  // An invalid Max / Min step size is not stored: the saved model keeps the last valid text of the field (XBV-037).
+  const lastValidStepTextsRef = React.useRef({ maxStep: solverOptionTexts.maxStep, minStep: solverOptionTexts.minStep });
+  {
+    const badStep = invalidSolverOptionTexts('ode45', solverOptionTexts);
+    if (!badStep.includes('maxStep')) lastValidStepTextsRef.current.maxStep = solverOptionTexts.maxStep;
+    if (!badStep.includes('minStep')) lastValidStepTextsRef.current.minStep = solverOptionTexts.minStep;
+  }
+  const savedOptionTexts: SolverOptionTexts = {
+    ...solverOptionTexts,
+    maxStep: invalidSolverOptionTexts('ode45', solverOptionTexts).includes('maxStep') ? lastValidStepTextsRef.current.maxStep : solverOptionTexts.maxStep,
+    minStep: invalidSolverOptionTexts('ode45', solverOptionTexts).includes('minStep') ? lastValidStepTextsRef.current.minStep : solverOptionTexts.minStep,
+  };
+  const simInputsRef = React.useRef({ solver: solverType as string, start: startTimeInput, stop: stopTimeInput, step: stepSizeInput, options: savedOptionTexts });
+  simInputsRef.current = { solver: solverType, start: startTimeInput, stop: stopTimeInput, step: stepSizeInput, options: savedOptionTexts };
+  const optionGroup = solverOptionGroup(solverType);
+  const invalidOptionKeys = invalidSolverOptionTexts(solverType, solverOptionTexts);
+  const startTimeParsed = parseTimeInput(startTimeInput);
+  const stopTimeParsed = parseTimeInput(stopTimeInput);
+  const fixedStepParsed = parseFixedStepInput(stepSizeInput);
+  const startTimeInvalid = startTimeParsed === null || !Number.isFinite(startTimeParsed);
+  const stopTimeInvalid = stopTimeParsed === null || (!startTimeInvalid && stopTimeParsed < (startTimeParsed as number));
+  const fixedStepInvalid = fixedStepParsed === null || (fixedStepParsed !== 'auto' && !(Number.isFinite(fixedStepParsed) && fixedStepParsed > 0));
+  const simulationKey = `${solverType}|${startTimeInput}|${stopTimeInput}|${stepSizeInput}|${solverOptionTexts.relative}|${solverOptionTexts.absolute}|${solverOptionTexts.extrapolationOrder}|${solverOptionTexts.newtonIterations}|${solverOptionTexts.maxStep}|${solverOptionTexts.minStep}|${solverOptionTexts.algTol}|${solverOptionTexts.maxIter}`;
   const simLimitRef = React.useRef<number | null>(null);
+  const liveStepRef = React.useRef<number | null>(null);
+  // Canvas time base (plan 5.1): output step n starts at start + n * step (a product, not an accumulated sum).
+  const liveStartRef = React.useRef(0);
+  const liveIndexRef = React.useRef(0);
+  const liveTimeAfter = (n: number, stepNow: number, stopAt: number | null) => {
+    const t = liveStartRef.current + n * (liveStepRef.current ?? stepNow);
+    return stopAt !== null && t >= stopAt - 1e-12 ? stopAt : t;
+  };
   const isSpacePressedRef = React.useRef(false);
   const spaceComboUsedRef = React.useRef(false);
 
   useEffect(() => {
-    const val = parseFloat(simLimitInput);
-    simLimitRef.current = (!isNaN(val) && val > 0) ? val : null;
-  }, [simLimitInput]);
+    // Stop time: a finite number limits the run; 'inf' (or invalid text, which blocks the run) leaves it unlimited.
+    const val = parseTimeInput(stopTimeInput);
+    simLimitRef.current = val !== null && Number.isFinite(val) ? val : null;
+  }, [stopTimeInput]);
 
   // Track whether we are the ones who last changed the data (so we don't re-import our own save)
   const isSavingRef = React.useRef(false);
@@ -1366,7 +1504,7 @@ export const XbridgesWorkspace: React.FC<{
     );
     const syncedNodes = syncXBBoundaryNodeMetadata(nextNodes, mappings);
     initialMappingsRef.current = mappings;
-    onSave?.(syncedNodes, nextEdges, mappings);
+    onSave?.(syncedNodes, nextEdges, mappings, buildSimulationSettings(simInputsRef.current, syncedNodes));
   }, [onSave, validVariableIds]);
   const persistWorkspaceRef = React.useRef(persistWorkspace);
 
@@ -1381,21 +1519,44 @@ export const XbridgesWorkspace: React.FC<{
     }
   }, [initialMappings, setNodes]);
 
-  // Debounced save: fire onSave 300ms after changes settle, but never re-import changes we caused
+  // Debounced save: fire onSave 300ms after changes settle, but never re-import changes we caused.
+  // Run state (data.state, refreshed while a simulation runs) is not an edit: it does not restart the timer, so a
+  // parameter or structure edit made during a run is stored 300 ms later like any other edit.
+  const savePendingRef = React.useRef(false);
+  const lastSavedViewRef = React.useRef<{ nodes: any[]; edges: any[]; key: unknown } | null>(null);
+  const flushPendingSave = useCallback(() => {
+    if (saveTimerRef.current) { clearTimeout(saveTimerRef.current); saveTimerRef.current = null; }
+    if (!savePendingRef.current) return;
+    savePendingRef.current = false;
+    if (!onSave) return;
+    isSavingRef.current = true;
+    persistWorkspaceRef.current(nodesRef.current, edgesRef.current);
+    // Allow inward sync again after two animation frames
+    requestAnimationFrame(() => requestAnimationFrame(() => { isSavingRef.current = false; }));
+  }, [onSave]);
+  const flushPendingSaveRef = React.useRef(flushPendingSave);
+  flushPendingSaveRef.current = flushPendingSave;
+  const discardPendingSave = useCallback(() => {
+    if (saveTimerRef.current) { clearTimeout(saveTimerRef.current); saveTimerRef.current = null; }
+    savePendingRef.current = false;
+  }, []);
+  useEffect(() => registerXBridgesSaveFlusher(() => flushPendingSaveRef.current(), discardPendingSave), [discardPendingSave]);
+
   useEffect(() => {
+    const last = lastSavedViewRef.current;
+    const runStateOnly = last !== null && last.edges === edges && last.key === simulationKey && nodesDifferOnlyInRunState(last.nodes, nodes);
+    lastSavedViewRef.current = { nodes, edges, key: simulationKey };
+    if (runStateOnly) return;
     // Don't start the timer while a copy-drag is in progress; we'll save manually on mouseup
     if (isDraggingCopyRef.current) return;
+    savePendingRef.current = true;
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(() => {
-      if (onSave) {
-        isSavingRef.current = true;
-        persistWorkspace(nodes, edges);
-        // Allow inward sync again after two animation frames
-        requestAnimationFrame(() => requestAnimationFrame(() => { isSavingRef.current = false; }));
-      }
+      saveTimerRef.current = null;
+      flushPendingSaveRef.current();
     }, 300);
-    return () => { if (saveTimerRef.current) clearTimeout(saveTimerRef.current); };
-  }, [nodes, edges, onSave, persistWorkspace]);
+  }, [nodes, edges, onSave, persistWorkspace, simulationKey]);
+  useEffect(() => () => { if (saveTimerRef.current) clearTimeout(saveTimerRef.current); }, []);
 
   // Inward sync: only apply when initialNodes/initialEdges change AND we didn't cause the change
   useEffect(() => {
@@ -1426,8 +1587,35 @@ export const XbridgesWorkspace: React.FC<{
   const [searchTerm, setSearchTerm] = useState('');
   const [copiedNode, setCopiedNode] = useState<Node | null>(null);
   const [history, setHistory] = useState<{ nodes: Node[], edges: Edge[] }[]>([]);
+  // Undone states, newest last; any new edit clears it (redo is only valid directly after undo).
+  const [redoHistory, setRedoHistory] = useState<{ nodes: Node[], edges: Edge[] }[]>([]);
+  const lastParamEditRef = React.useRef<{ blockId: string; at: number } | null>(null);
   const [activeSidebarTab, setActiveSidebarTab] = useState<'library' | 'labs'>('library');
   const [diagnostics, setDiagnostics] = useState<ModelDiagnostic[]>([]);
+  // Run diagnostics: everything raised in the current run is merged (never dropped); the pop-up shows what has not been announced yet.
+  const announcedDiagnosticsRef = useRef<ModelDiagnostic[]>([]);
+  const [popupDiagnostics, setPopupDiagnostics] = useState<ModelDiagnostic[]>([]);
+  const [hasRun, setHasRun] = useState(false);
+  const [runFailed, setRunFailed] = useState(false);
+  const [statusTime, setStatusTime] = useState(0);
+  const addDiagnostics = useCallback((incoming: readonly ModelDiagnostic[] | undefined) => {
+    if (!incoming || incoming.length === 0) return;
+    setDiagnostics(prev => {
+      const next = mergeDiagnostics(prev, incoming);
+      return next.length === prev.length ? prev : next;
+    });
+  }, []);
+  useEffect(() => {
+    const fresh = newDiagnostics(announcedDiagnosticsRef.current, diagnostics);
+    if (fresh.length === 0) return;
+    announcedDiagnosticsRef.current = [...announcedDiagnosticsRef.current, ...fresh];
+    setPopupDiagnostics(prev => mergeDiagnostics(prev, fresh));
+  }, [diagnostics]);
+  const dismissPopup = useCallback(() => setPopupDiagnostics([]), []);
+  const showAllDiagnostics = useCallback(() => {
+    setShowDiagnostics(true);
+    setPopupDiagnostics([]);
+  }, []);
   const [showConfirmClear, setShowConfirmClear] = useState(false);
 
   const availableFisBlocks = React.useMemo(() => {
@@ -1435,6 +1623,11 @@ export const XbridgesWorkspace: React.FC<{
       .filter(n => n.data && n.data.type === 'FUZZY_INFERENCE_SYSTEM')
       .map(n => ({ id: n.id, label: n.data.label || n.id, params: n.data.params }));
   }, [nodes]);
+
+  const panelBlocks = React.useMemo(
+    () => nodes.map(n => ({ id: n.id, type: n.data.type, label: n.data.label, params: n.data.params })),
+    [nodes],
+  );
 
   // Tutorial / Learning Lab State
   const [activeLabId, setActiveLabId] = useState<string | null>(null);
@@ -1543,12 +1736,8 @@ export const XbridgesWorkspace: React.FC<{
   const [viewPath, setViewPath] = useState<string[]>(['root']);
   const currentParentId = viewPath[viewPath.length - 1];
 
-  const [solverType, setSolverType] = useState<'euler' | 'ode2' | 'ode3' | 'rk4' | 'ode5' | 'ode23' | 'ode45'>('rk4');
   const [edgeType, setEdgeType] = useState<'default' | 'straight' | 'smoothstep'>('smoothstep');
   const [snapEnabled, setSnapEnabled] = useState(false);
-  const initialStep = tickMs ? tickMs / 1000 : 0.02;
-  const [fixedStep, setFixedStep] = useState(initialStep);
-  const [stepSizeInput, setStepSizeInput] = useState(String(initialStep));
 
   // Update fixedStep if tickMs changes from parent
   useEffect(() => {
@@ -1564,6 +1753,9 @@ export const XbridgesWorkspace: React.FC<{
   const timeRef = React.useRef(0);
   const activeSimulating = isSimulating || (!!coSimEngine && isSmSimulating);
   const activeTime = coSimEngine && isSmSimulating ? simulationTime : timeRef.current;
+  const runStatus: XbRunStatus = activeSimulating
+    ? (isPaused ? 'paused' : 'running')
+    : runFailed ? 'failed' : hasRun ? 'stopped' : 'idle';
 
   // Sync with background co-simulation engine when running via State Machine
   useEffect(() => {
@@ -1591,90 +1783,124 @@ export const XbridgesWorkspace: React.FC<{
   }, [coSimEngine, isSmSimulating, setNodes]);
 
   const [reactFlowInstance, setReactFlowInstance] = useState<any>(null);
+  // React Flow's fit-on-init stays queued while the canvas is empty and would re-centre on the first block that is
+  // added, undoing its drop position; the first user-added block cancels it.
+  const [fitViewOnInit, setFitViewOnInitState] = useState(initialNodes.length > 0);
+  const fitViewOnInitRef = React.useRef(initialNodes.length > 0);
+  const setFitViewOnInit = (on: boolean) => { fitViewOnInitRef.current = on; setFitViewOnInitState(on); };
+  const flowContainerRef = useRef<HTMLDivElement>(null);
+  const reactFlowInstanceRef = useRef<any>(null);
+  reactFlowInstanceRef.current = reactFlowInstance;
+  useReactFlowCadNavigation(flowContainerRef, () => reactFlowInstanceRef.current, 0.2, 2.0);
 
-  // Right-click drag-to-copy state
-  const [rightClickDrag, setRightClickDrag] = useState<{
-    clonedNodeId: string;
-    startMouseX: number;
-    startMouseY: number;
-    startNodeX: number;
-    startNodeY: number;
-  } | null>(null);
-  const rightCopyGestureRef = React.useRef<ReturnType<typeof beginRightDragCopy> | null>(null);
-  const pendingRightCopyNodeRef = React.useRef<string | null>(null);
+  // Drag-copy (right-drag or Ctrl + left-drag): one controller, window listeners registered once.
+  const [copyDragging, setCopyDragging] = useState(false);
   const isDraggingCopyRef = React.useRef(false);
+  const ctrlPressNodeRef = React.useRef<string | null>(null);
+  const dragCopyHostRef = React.useRef<{
+    onSave?: typeof onSave;
+    persistWorkspace: typeof persistWorkspace;
+  }>({ onSave, persistWorkspace });
+  dragCopyHostRef.current = { onSave, persistWorkspace };
+  const dragCopyRef = React.useRef<ReturnType<typeof createDragCopyController> | null>(null);
+  if (!dragCopyRef.current) {
+    dragCopyRef.current = createDragCopyController({
+      getNodes: () => nodesRef.current as any,
+      getEdges: () => edgesRef.current as any,
+      setGraph: (nextNodes, nextEdges) => {
+        nodesRef.current = nextNodes as any;
+        edgesRef.current = nextEdges as any;
+        setNodes(nextNodes as any);
+        setEdges(nextEdges as any);
+      },
+      getZoom: () => reactFlowInstanceRef.current?.getZoom?.() || 1,
+      pushHistory: () => {
+        const snapshot = { nodes: nodesRef.current, edges: edgesRef.current };
+        setHistory(previous => [...previous.slice(-19), snapshot]);
+      },
+      commit: () => {
+        setSelectedNodeId(
+          (nodesRef.current.filter(n => n.selected).length === 1
+            ? nodesRef.current.find(n => n.selected)?.id
+            : null) ?? null,
+        );
+        const { onSave: save, persistWorkspace: persist } = dragCopyHostRef.current;
+        if (save) {
+          isSavingRef.current = true;
+          persist(nodesRef.current, edgesRef.current);
+          requestAnimationFrame(() => requestAnimationFrame(() => { isSavingRef.current = false; }));
+        }
+      },
+      onDraggingChange: (dragging) => {
+        isDraggingCopyRef.current = dragging;
+        setCopyDragging(dragging);
+      },
+    });
+  }
 
   useEffect(() => {
-    if (!rightClickDrag) return;
-    isDraggingCopyRef.current = true;
-
-    const handleWindowMouseMove = (e: MouseEvent) => {
-      const zoom = reactFlowInstance?.getZoom() || 1;
-      const dx = (e.clientX - rightClickDrag.startMouseX) / zoom;
-      const dy = (e.clientY - rightClickDrag.startMouseY) / zoom;
-      
-      setNodes(nds => nds.map(n => n.id === rightClickDrag.clonedNodeId ? {
-        ...n,
-        position: {
-          x: rightClickDrag.startNodeX + dx,
-          y: rightClickDrag.startNodeY + dy
-        }
-      } : n));
+    const ctl = dragCopyRef.current!;
+    const onMouseDown = (event: MouseEvent) => {
+      if (event.button !== 2 && !(event.button === 0 && event.ctrlKey)) return;
+      const target = event.target as Element | null;
+      const container = flowContainerRef.current;
+      if (!target || !container || !container.contains(target)) return;
+      const nodeEl = target.closest?.('.react-flow__node') as HTMLElement | null;
+      const nodeId = nodeEl?.getAttribute('data-id');
+      if (!nodeId) return;
+      // Ctrl + left press on a handle, an input or a no-drag control keeps its normal meaning.
+      if (event.button === 0 && target.closest('.react-flow__handle, .nodrag, input, textarea, select, button')) return;
+      if (ctl.pointerDown({ button: event.button, ctrlKey: event.ctrlKey, clientX: event.clientX, clientY: event.clientY }, nodeId)) {
+        // Capture phase on window: React Flow's own drag (d3-drag on the node wrapper) never sees this press,
+        // so the original block does not move while the copy does.
+        event.preventDefault();
+        event.stopPropagation();
+        ctrlPressNodeRef.current = event.button === 0 ? nodeId : null;
+      }
     };
-
-    const handleWindowMouseUp = (e: MouseEvent) => {
-      if (e.button === 2) {
-        e.preventDefault();
-        isDraggingCopyRef.current = false;
-        setRightClickDrag(null);
-        // Fire one save after copy-drag ends
-        if (onSave) {
-          isSavingRef.current = true;
-          persistWorkspace(nodesRef.current, edgesRef.current);
-          requestAnimationFrame(() => requestAnimationFrame(() => { isSavingRef.current = false; }));
+    const onMouseMove = (event: MouseEvent) => ctl.pointerMove({ clientX: event.clientX, clientY: event.clientY, buttons: event.buttons });
+    const onMouseUp = (event: MouseEvent) => {
+      const wasDragging = ctl.isDragging();
+      const pressedNode = ctrlPressNodeRef.current;
+      const wasActive = ctl.isActive();
+      ctl.pointerUp({ button: event.button, clientX: event.clientX, clientY: event.clientY });
+      if (wasActive && !ctl.isActive()) {
+        ctrlPressNodeRef.current = null;
+        if (event.button === 2 || wasDragging) event.preventDefault();
+        // A Ctrl + click without movement keeps React Flow's multi-select toggle.
+        if (pressedNode && !wasDragging && event.button === 0) {
+          const nextNodes = nodesRef.current.map(n => (n.id === pressedNode ? { ...n, selected: !n.selected } : n));
+          nodesRef.current = nextNodes;
+          setNodes(nextNodes);
         }
       }
     };
-
-    const handleContextMenu = (e: MouseEvent) => {
-      e.preventDefault();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (ctl.keyDown({ key: event.key })) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
     };
-
-    window.addEventListener('mousemove', handleWindowMouseMove);
-    window.addEventListener('mouseup', handleWindowMouseUp);
-    window.addEventListener('contextmenu', handleContextMenu);
-
+    const onContextMenu = (event: MouseEvent) => {
+      if (ctl.contextMenu()) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+    window.addEventListener('mousedown', onMouseDown, true);
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('contextmenu', onContextMenu, true);
     return () => {
-      window.removeEventListener('mousemove', handleWindowMouseMove);
-      window.removeEventListener('mouseup', handleWindowMouseUp);
-      window.removeEventListener('contextmenu', handleContextMenu);
+      window.removeEventListener('mousedown', onMouseDown, true);
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('contextmenu', onContextMenu, true);
     };
-  }, [rightClickDrag, reactFlowInstance, setNodes, onSave, persistWorkspace]);
-
-  useEffect(() => {
-    const handleMove = (event: MouseEvent) => {
-      const gesture = rightCopyGestureRef.current;
-      const nodeId = pendingRightCopyNodeRef.current;
-      if (!gesture || !nodeId || rightClickDrag) return;
-      const moved = moveRightDragCopy(gesture, { clientX: event.clientX, clientY: event.clientY });
-      rightCopyGestureRef.current = moved;
-      if (moved.phase !== 'dragging') return;
-      const node = nodesRef.current.find(candidate => candidate.id === nodeId);
-      if (!node) return;
-      const newNodeId = `${node.data.type || 'block'}-${Date.now()}`;
-      setHistory(previous => [...previous.slice(-19), { nodes: nodesRef.current, edges: edgesRef.current }]);
-      setNodes(current => [...current.map(candidate => ({ ...candidate, selected: false })), {
-        ...node, id: newNodeId, selected: true,
-        data: { ...node.data, id: newNodeId, selected: true },
-      }]);
-      setSelectedNodeId(newNodeId);
-      setRightClickDrag({ clonedNodeId: newNodeId, startMouseX: event.clientX, startMouseY: event.clientY, startNodeX: node.position.x, startNodeY: node.position.y });
-    };
-    const handleUp = () => { rightCopyGestureRef.current = null; pendingRightCopyNodeRef.current = null; };
-    window.addEventListener('mousemove', handleMove);
-    window.addEventListener('mouseup', handleUp);
-    return () => { window.removeEventListener('mousemove', handleMove); window.removeEventListener('mouseup', handleUp); };
-  }, [rightClickDrag, setNodes, setSelectedNodeId]);
+    // Registered once: everything the handlers need lives in refs, so no state update can remove a listener.
+  }, [setNodes]);
 
   // Select and focus programmatic node from V-Lab
   useEffect(() => {
@@ -1709,7 +1935,7 @@ export const XbridgesWorkspace: React.FC<{
     let t6: NodeJS.Timeout;
     if (reactFlowInstance) {
       t6 = setTimeout(() => {
-        reactFlowInstance.fitView();
+        if (fitViewOnInitRef.current) reactFlowInstance.fitView();
       }, 200);
     }
 
@@ -1759,36 +1985,70 @@ export const XbridgesWorkspace: React.FC<{
   useEffect(() => {
     let animationFrameId: number;
     let updateThrottle = 0;
+    let mainThreadEngine: XbridgesEngine | null = null;
 
     if (isSimulating) {
       // Rebuild engine model on start - use BLOCK_LIBRARY to get live execute() functions
-      const model = {
-        blocks: nodes.map(n => {
-          const d = n.data as any;
-          // Try to rebuild via BLOCK_LIBRARY to get live execute() function
-          if (BLOCK_LIBRARY[d.type]) {
-            try {
-              let freshParams = { ...d.params };
-              if (d.type === 'FUZZY_SURFACE_VIEWER' && typeof d.params.fisConfig === 'string') {
-                const targetNode = nodes.find(x => x.id === d.params.fisConfig);
-                if (targetNode && targetNode.data.type === 'FUZZY_INFERENCE_SYSTEM') {
-                  freshParams.fisConfig = targetNode.data.params;
-                } else {
-                  freshParams.fisConfig = null;
-                }
-              }
-              const freshBlock = BLOCK_LIBRARY[d.type](d.id, freshParams || {});
-              // Always start with fresh state on Play - never resume trained/stale state
-              return { ...freshBlock, id: d.id, state: freshBlock.state, params: { ...freshParams, ...freshBlock.params } };
-            } catch (e) {
-              return d; // fallback to raw data if rebuild fails
-            }
-          }
-          return d;
-        }),
-        connections: edges.map(e => ({
-          sourceBlock: e.source, sourcePort: e.sourceHandle!, targetBlock: e.target, targetPort: e.targetHandle!
-        }))
+      const model = buildCanvasRunModel(nodes, edges);
+
+      setDiagnostics([]);
+      announcedDiagnosticsRef.current = [];
+      setPopupDiagnostics([]);
+      setHasRun(true);
+      setRunFailed(false);
+      // Solver pane: start time, stop time and fixed step ('auto' resolved against the model), as in Simulink.
+      const startParsed = parseTimeInput(startTimeInput);
+      const stopParsed = parseTimeInput(stopTimeInput);
+      const stepParsed = parseFixedStepInput(stepSizeInput);
+      const resolvedConfig = resolveSimulationConfig({
+        solver: solverType,
+        startTime: startParsed ?? Number.NaN,
+        stopTime: stopParsed ?? Number.NaN,
+        fixedStep: stepParsed ?? Number.NaN,
+      }, model.blocks as any);
+      if (resolvedConfig.diagnostics.some(d => d.severity === 'error')) {
+        addDiagnostics(resolvedConfig.diagnostics);
+        setRunFailed(true);
+        setIsSimulating(false);
+        return;
+      }
+      const optionErrors = solverOptionDiagnostics(solverType, solverOptionTexts);
+      if (optionErrors.length > 0) {
+        addDiagnostics(optionErrors);
+        setRunFailed(true);
+        setIsSimulating(false);
+        return;
+      }
+      const invalidEdits = Object.entries(invalidParamEditsRef.current);
+      if (invalidEdits.length > 0) {
+        addDiagnostics(invalidEdits.map(([id, text]) => {
+          const [blockId, key] = id.split('\u0000');
+          return {
+            severity: 'error' as const,
+            code: 'PARAMETER_INVALID',
+            message: `Parameter '${key}' has invalid text "${text}"; correct it before running (the previous value is kept).`,
+            blockIds: [blockId],
+          };
+        }));
+        setRunFailed(true);
+        setIsSimulating(false);
+        return;
+      }
+      const liveStep = resolvedConfig.fixedStep;
+      liveStepRef.current = liveStep;
+      liveStartRef.current = resolvedConfig.startTime;
+      liveIndexRef.current = 0;
+      timeRef.current = resolvedConfig.startTime;
+      setStatusTime(resolvedConfig.startTime);
+      // Configuration warnings (no error) are part of the run's diagnostics too.
+      addDiagnostics(resolvedConfig.diagnostics);
+      simLimitRef.current = Number.isFinite(resolvedConfig.stopTime) ? resolvedConfig.stopTime : null;
+      const solverOptions: SolverOptions = {
+        solver: solverType,
+        startTime: resolvedConfig.startTime,
+        stopTime: resolvedConfig.stopTime,
+        fixedStep: liveStep,
+        ...solverOptionsForRun(solverType, solverOptionTexts),
       };
 
       if (!xbridgesWorkerRef.current) {
@@ -1799,28 +2059,31 @@ export const XbridgesWorkspace: React.FC<{
 
       if (!useWorker) {
         engineRef.current = new XbridgesEngine(model);
-        const compileDiagnostics = engineRef.current.compile();
-        setDiagnostics(compileDiagnostics);
+        mainThreadEngine = engineRef.current;
+        engineRef.current.options = solverOptions;
+        const compileDiagnostics = engineRef.current.compile(resolvedConfig.startTime);
+        addDiagnostics(compileDiagnostics);
 
         const hasErrors = compileDiagnostics.some(d => d.severity === 'error');
         if (hasErrors) {
+          setRunFailed(true);
           setIsSimulating(false);
-          setShowDiagnostics(true);
           return;
         }
       } else {
-        xbridgesWorkerRef.current.compile(model, timeRef.current)
+        xbridgesWorkerRef.current.compile(model, timeRef.current, solverOptions)
           .then(res => {
-            if (res.diagnostics) setDiagnostics(res.diagnostics);
+            addDiagnostics(res.diagnostics);
             if (!res.ok) {
+              setRunFailed(true);
               setIsSimulating(false);
-              setShowDiagnostics(true);
             }
           })
           .catch(err => {
             console.error('Failed to compile model in Xbridges worker:', err);
+            if (Array.isArray(err?.diagnostics)) addDiagnostics(err.diagnostics);
+            setRunFailed(true);
             setIsSimulating(false);
-            setShowDiagnostics(true);
           });
       }
 
@@ -1842,31 +2105,45 @@ export const XbridgesWorkspace: React.FC<{
             }
           });
 
+          // The run ends exactly at the stop time: the last step is shortened to land on it.
+          const stopAt = simLimitRef.current;
+          const remaining = stopAt === null ? Infinity : stopAt - timeRef.current;
+          if (remaining <= 1e-12) {
+            timeRef.current = stopAt ?? timeRef.current;
+            setStatusTime(timeRef.current);
+            setIsSimulating(false);
+            return;
+          }
+          const stepNow = Math.min(liveStep, remaining);
+
           if (useWorker && xbridgesWorkerRef.current?.available) {
             if (!xbridgesWorkerRef.current.inFlight) {
+              const stepIndexSent = liveIndexRef.current;
               xbridgesWorkerRef.current.step({
                 time: timeRef.current,
-                dt: fixedStep,
+                dt: stepNow,
                 solverType,
                 paramUpdates,
                 inportOverrides,
+                // The last step logs the sample at the stop time (outputs once at t_stop), as Simulink does.
+                finalOutputs: stopAt !== null && remaining - stepNow <= 1e-12,
               }).then(res => {
                 if (!res.ok) {
-                  if (res.diagnostics) setDiagnostics(res.diagnostics);
+                  addDiagnostics(res.diagnostics);
+                  setRunFailed(true);
                   setIsSimulating(false);
-                  setShowDiagnostics(true);
                   return;
                 }
-                timeRef.current = res.simulationTime;
+                liveIndexRef.current = stepIndexSent + 1;
+                timeRef.current = liveTimeAfter(liveIndexRef.current, stepNow, simLimitRef.current);
                 if (res.engineSnapshot?.blockStates) {
                   lastWorkerStatesRef.current = res.engineSnapshot.blockStates;
                 }
-                if (res.diagnostics && res.diagnostics.length > 0) {
-                  setDiagnostics(res.diagnostics);
-                }
+                addDiagnostics(res.diagnostics);
 
-                if (simLimitRef.current !== null && timeRef.current >= simLimitRef.current) {
+                if (simLimitRef.current !== null && timeRef.current >= simLimitRef.current - 1e-12) {
                   timeRef.current = simLimitRef.current;
+                  setStatusTime(timeRef.current);
                   setIsSimulating(false);
                   setNodes(nds => nds.map(n => {
                     const state = lastWorkerStatesRef.current[n.id];
@@ -1878,6 +2155,8 @@ export const XbridgesWorkspace: React.FC<{
                 }
               }).catch(err => {
                 console.error('Xbridges worker step error:', err);
+                if (Array.isArray(err?.diagnostics)) addDiagnostics(err.diagnostics);
+                setRunFailed(true);
                 setIsSimulating(false);
               });
             }
@@ -1885,6 +2164,7 @@ export const XbridgesWorkspace: React.FC<{
             // Throttle UI updates to ~15fps (every 4th frame at 60fps)
             updateThrottle++;
             if (updateThrottle % 4 === 0) {
+              setStatusTime(timeRef.current);
               setNodes(nds => nds.map(n => {
                 const state = lastWorkerStatesRef.current[n.id];
                 if (state !== undefined && n.type === 'xblock') {
@@ -1899,27 +2179,41 @@ export const XbridgesWorkspace: React.FC<{
               const block = engineRef.current!['blockMap'].get(node.id);
               if (block) {
                 if (paramUpdates[node.id]) {
-                  Object.assign(block.params, paramUpdates[node.id]);
-                }
-                if (inportOverrides[node.id] !== undefined) {
-                  engineRef.current!.setSignalValue(node.id, 'out', inportOverrides[node.id]);
-                  if (block.params) block.params.value = inportOverrides[node.id];
+                  // Evaluates MATLAB-style text; an invalid value is reported and the last valid one is kept.
+                  // An Inport driven by a State Machine variable takes its value from that variable below, so its
+                  // stored 'value' is not re-applied (that would rebuild the block every frame).
+                  const updates = inportOverrides[node.id] !== undefined
+                    ? Object.fromEntries(Object.entries(paramUpdates[node.id]).filter(([key]) => key !== 'value'))
+                    : paramUpdates[node.id];
+                  engineRef.current!.applyParameterUpdates(node.id, updates);
                 }
               }
             });
 
-            if (solverType === 'rk4') Solvers.stepRK4(engineRef.current, timeRef.current, fixedStep);
-            else if (solverType === 'ode2') Solvers.stepODE2(engineRef.current, timeRef.current, fixedStep);
-            else if (solverType === 'ode3') Solvers.stepODE3(engineRef.current, timeRef.current, fixedStep);
-            else if (solverType === 'ode5') Solvers.stepODE5(engineRef.current, timeRef.current, fixedStep);
-            else if (solverType === 'ode23') AdaptiveSolver.stepODE23(engineRef.current, timeRef.current, fixedStep);
-            else if (solverType === 'ode45') AdaptiveSolver.stepODE45(engineRef.current, timeRef.current, fixedStep);
-            else Solvers.stepEuler(engineRef.current, timeRef.current, fixedStep);
+            applyInportOverrides(engineRef.current, inportOverrides);
 
-            timeRef.current += fixedStep;
+            const stepped = stepLiveSolver(engineRef.current, solverType, timeRef.current, stepNow);
 
-            if (simLimitRef.current !== null && timeRef.current >= simLimitRef.current) {
+            if (engineRef.current.hasFatalError() || !stepped) {
+              // A block raised an exception (BLOCK_RUNTIME_FAULT) or the solver could not take the step
+              // (UNSUPPORTED_SOLVER, step too small, ...): stop the live run and mark it Failed.
+              addDiagnostics(engineRef.current.diagnostics);
+              setStatusTime(timeRef.current);
+              setRunFailed(true);
+              setIsSimulating(false);
+              return;
+            }
+
+            liveIndexRef.current += 1;
+            timeRef.current = liveTimeAfter(liveIndexRef.current, stepNow, simLimitRef.current);
+
+            if (simLimitRef.current !== null && timeRef.current >= simLimitRef.current - 1e-12) {
               timeRef.current = simLimitRef.current;
+              // Sample at the stop time: outputs once at t_stop, then the final time is shown with the run's end.
+              engineRef.current.computeOutputs(timeRef.current);
+              engineRef.current.updateDiscreteStates(timeRef.current);
+              addDiagnostics(engineRef.current.diagnostics);
+              setStatusTime(timeRef.current);
               setIsSimulating(false);
               setNodes(nds => nds.map(n => {
                 const engineBlock = engineRef.current!['blockMap'].get(n.id);
@@ -1933,6 +2227,9 @@ export const XbridgesWorkspace: React.FC<{
 
             updateThrottle++;
             if (updateThrottle % 4 === 0) {
+              // Runtime diagnostics (DIVIDE_BY_ZERO, ...) live on the engine; merge them on the throttled update.
+              addDiagnostics(engineRef.current.diagnostics);
+              setStatusTime(timeRef.current);
               setNodes(nds => nds.map(n => {
                 const engineBlock = engineRef.current!['blockMap'].get(n.id);
                 if (engineBlock && n.type === 'xblock') {
@@ -1950,38 +2247,53 @@ export const XbridgesWorkspace: React.FC<{
     } else {
       timeRef.current = 0; // Reset time when stopped
       setIsPaused(false);
-      setDiagnostics([]);
-      setShowDiagnostics(false);
+      // Diagnostics stay visible after a stop (a failed compile stops the run, and its errors must remain readable);
+      // they are replaced by the next run's compile.
       xbridgesWorkerRef.current?.dispose();
       xbridgesWorkerRef.current = null;
     }
 
     return () => {
       cancelAnimationFrame(animationFrameId);
+      if (isSimulating) {
+        // End of a run (stop, stop time, failure): keep the last time and the engine's runtime diagnostics.
+        setStatusTime(timeRef.current);
+        if (mainThreadEngine) addDiagnostics(mainThreadEngine.diagnostics);
+      }
       xbridgesWorkerRef.current?.dispose();
       xbridgesWorkerRef.current = null;
     };
   }, [isSimulating]); // Deliberately omitted nodes/edges to prevent restarting loop while dragging
 
+  // Status bar "Show block": select the block, open its subsystem level and bring it into view.
+  const showDiagnosticBlocks = useCallback((blockIds: string[]) => {
+    const target = nodesRef.current.find(n => blockIds.includes(n.id));
+    if (!target) return;
+    const path: string[] = [];
+    let parent: string | undefined = target.data?.parentId;
+    while (parent && parent !== 'root' && !path.includes(parent)) {
+      path.unshift(parent);
+      parent = nodesRef.current.find(n => n.id === parent)?.data?.parentId;
+    }
+    setViewPath(['root', ...path]);
+    setSelectedNodeId(target.id);
+    setNodes(nds => nds.map(n => (n.selected === (n.id === target.id) ? n : { ...n, selected: n.id === target.id })));
+    window.setTimeout(() => {
+      reactFlowInstanceRef.current?.fitView({ nodes: [{ id: target.id }], duration: 400, maxZoom: 1.2, padding: 0.5 });
+    }, 80);
+  }, [setNodes]);
+
   const saveHistory = useCallback(() => {
     setHistory(prev => [...prev.slice(-19), { nodes, edges }]);
+    setRedoHistory([]);
   }, [nodes, edges]);
-
-  const handleNodeMouseDown = useCallback((event: React.MouseEvent, nodeId: string) => {
-    if (event.button === 2) {
-      const node = nodes.find(n => n.id === nodeId);
-      if (!node) return;
-      event.preventDefault();
-      event.stopPropagation();
-      rightCopyGestureRef.current = beginRightDragCopy({ sourceIds: [nodeId], clientX: event.clientX, clientY: event.clientY });
-      pendingRightCopyNodeRef.current = nodeId;
-    }
-  }, [nodes]);
 
   // Auto-save on unmount to prevent data loss (FR-Persistence)
   React.useEffect(() => {
     return () => {
-      persistWorkspaceRef.current(nodesRef.current, edgesRef.current);
+      // Only canvas edits that are not stored yet are written: an unchanged canvas must not overwrite a project that
+      // was opened (and has replaced the stored model) while this workspace was still mounted.
+      if (savePendingRef.current) persistWorkspaceRef.current(nodesRef.current, edgesRef.current);
     };
   }, []); // Run ONLY on unmount
 
@@ -2010,14 +2322,16 @@ export const XbridgesWorkspace: React.FC<{
             const mappingType = node.data.params?.mappingType || 'denominator';
             const maxDegree = Number(node.data.params?.maxDegree) || 3;
             
-            if (equationStr && (
+            if ((equationStr || sourceNode.data.params?.deploymentModel) && (
               node.data.params?.equation !== equationStr || 
               node.data.params?.lastFactor !== factorName || 
               node.data.params?.lastMaxDegree !== maxDegree || 
               node.data.params?.lastMappingType !== mappingType
             )) {
-              const coeffs = getPolynomialCoefficients(equationStr, factorName, inputNames, maxDegree);
-              const poly = trimLeadingZeros([...coeffs].reverse());
+              const derived = deriveDOELaplacePolynomial(sourceNode.data.params, maxDegree);
+              // On failure the LAPLACE parameters stay as they are (the engine reports DOE_LAPLACE_SYNC_FAILED at compile).
+              if (!derived.ok) return node;
+              const poly = trimLeadingZeros([...derived.coefficients].reverse());
               
               const newParams = { ...node.data.params };
               if (mappingType === 'denominator') {
@@ -2068,7 +2382,20 @@ export const XbridgesWorkspace: React.FC<{
     }
   }, [nodes, edges]);
 
+  // One driver per input (Simulink): a connection is valid only from an output port to an input port that has no driver yet.
+  const isValidConnection = useCallback((c: Connection | Edge) => {
+    if (!c.source || !c.target || !c.sourceHandle || !c.targetHandle) return false;
+    const src = nodesRef.current.find(n => n.id === c.source);
+    const dst = nodesRef.current.find(n => n.id === c.target);
+    const outs = src?.data?.outputs as { id: string }[] | undefined;
+    const ins = dst?.data?.inputs as { id: string }[] | undefined;
+    if (Array.isArray(outs) && !outs.some(p => p.id === c.sourceHandle)) return false;
+    if (Array.isArray(ins) && !ins.some(p => p.id === c.targetHandle)) return false;
+    return !edgesRef.current.some(e => e.target === c.target && e.targetHandle === c.targetHandle);
+  }, []);
+
   const onConnect = useCallback((params: Connection) => {
+    if (!isValidConnection(params)) return;
     saveHistory();
     setEdges((eds) => addEdge({
       ...params,
@@ -2134,7 +2461,7 @@ export const XbridgesWorkspace: React.FC<{
       });
       engineRef.current['compiled'] = false; // Force recompile on next step
     }
-  }, [setEdges, setNodes, isSimulating, saveHistory, edgeType]);
+  }, [setEdges, setNodes, isSimulating, saveHistory, edgeType, isValidConnection]);
 
   const onDragStart = (event: React.DragEvent, nodeType: string) => {
     event.dataTransfer.setData('application/reactflow', nodeType);
@@ -2148,16 +2475,33 @@ export const XbridgesWorkspace: React.FC<{
     if (!type || !BLOCK_LIBRARY[type]) return;
 
     saveHistory();
+    setFitViewOnInit(false);
 
     let position = { x: reactFlowBounds.width / 2 - 70, y: reactFlowBounds.height / 2 - 40 };
     if (reactFlowInstance) {
-      position = reactFlowInstance.screenToFlowPosition({
-        x: reactFlowBounds.left + reactFlowBounds.width / 2,
-        y: reactFlowBounds.top + reactFlowBounds.height / 2
-      });
+      // The block lands where it is dropped (pointer position); without a pointer position the pane centre is used.
+      const hasPointer = Number.isFinite(event.clientX) && Number.isFinite(event.clientY);
+      position = reactFlowInstance.screenToFlowPosition(hasPointer
+        ? { x: event.clientX, y: event.clientY }
+        : {
+          x: reactFlowBounds.left + reactFlowBounds.width / 2,
+          y: reactFlowBounds.top + reactFlowBounds.height / 2
+        });
       // offset slightly for block dimensions
+      const dropCentre = { x: position.x, y: position.y };
       position.x -= 70;
       position.y -= 40;
+      // First block on an empty canvas: the view keeps the zoom that fit-to-view gave a single block (as before),
+      // anchored so that the block stays under the pointer instead of jumping to the centre.
+      const pane = flowContainerRef.current?.getBoundingClientRect();
+      if (hasPointer && nodes.length === 0 && pane && pane.width > 0 && pane.height > 0) {
+        const zoom = Math.min(2.0, pane.width / (140 * 1.2), pane.height / (80 * 1.2));
+        reactFlowInstance.setViewport({
+          x: event.clientX - pane.left - dropCentre.x * zoom,
+          y: event.clientY - pane.top - dropCentre.y * zoom,
+          zoom,
+        });
+      }
     }
 
     // Instantiate block definition to get inputs/outputs/params
@@ -2535,18 +2879,34 @@ export const XbridgesWorkspace: React.FC<{
       }
 
       // Undo (Ctrl+Z or Cmd+Z)
-      if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') {
+      if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ' && !e.shiftKey) {
         e.preventDefault();
         if (history.length > 0) {
           const previousState = history[history.length - 1];
+          setRedoHistory(prev => [...prev.slice(-19), { nodes, edges }]);
           setNodes(previousState.nodes);
           setEdges(previousState.edges);
           setHistory(prev => prev.slice(0, -1));
           setSelectedNodeId(null);
+          lastParamEditRef.current = null;
         }
       }
 
-      // Copy (Ctrl+C or Cmd+C)
+      // Redo (Ctrl+Y or Ctrl+Shift+Z)
+      if ((e.ctrlKey || e.metaKey) && (e.code === 'KeyY' || (e.code === 'KeyZ' && e.shiftKey))) {
+        e.preventDefault();
+        if (redoHistory.length > 0) {
+          const nextState = redoHistory[redoHistory.length - 1];
+          setHistory(prev => [...prev.slice(-19), { nodes, edges }]);
+          setNodes(nextState.nodes);
+          setEdges(nextState.edges);
+          setRedoHistory(prev => prev.slice(0, -1));
+          setSelectedNodeId(null);
+          lastParamEditRef.current = null;
+        }
+      }
+
+      // Copy (Ctrl+C or Cmd+C): a deep snapshot, so later edits of the originals do not change what is pasted
       if ((e.ctrlKey || e.metaKey) && e.code === 'KeyC') {
         const activeSelectedNodes = nodes.filter(n => n.selected);
         const copyList = activeSelectedNodes.length > 0
@@ -2554,76 +2914,54 @@ export const XbridgesWorkspace: React.FC<{
           : nodes.filter(n => n.id === selectedNodeId);
 
         if (copyList.length > 0) {
-          const copyNodeIds = new Set(copyList.map(n => n.id));
-          const copyEdges = edges.filter(ed => copyNodeIds.has(ed.source) && copyNodeIds.has(ed.target));
-          
+          const snapshot = snapshotBlocks(nodes as any[], edges as any[], copyList.map(n => n.id));
+          const payload = { nodes: snapshot.nodes, edges: snapshot.edges, sourceFileId: fileId || 'unknown' };
           if (onClipboardChange) {
-            onClipboardChange({
-              nodes: copyList,
-              edges: copyEdges,
-              sourceFileId: fileId || 'unknown'
-            });
+            onClipboardChange(payload);
           } else {
-            setLocalClipboard({
-              nodes: copyList,
-              edges: copyEdges,
-              sourceFileId: fileId || 'unknown'
-            });
+            setLocalClipboard(payload);
           }
         }
       }
 
-      // Paste (Ctrl+V or Cmd+V)
+      // Paste (Ctrl+V or Cmd+V): independent copies with unique names; each paste of the same clipboard lands 40 px further
       if ((e.ctrlKey || e.metaKey) && e.code === 'KeyV') {
         const clipboardToUse = sharedClipboard !== undefined ? sharedClipboard : localClipboard;
         if (clipboardToUse && clipboardToUse.nodes.length > 0) {
           saveHistory();
 
-          const idMap: Record<string, string> = {};
-          
-          const newNodes = clipboardToUse.nodes.map(oldNode => {
-            const newNodeId = `${oldNode.data.type || 'block'}-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`;
-            idMap[oldNode.id] = newNodeId;
-            
-            return {
-              ...oldNode,
-              id: newNodeId,
-              position: {
-                x: oldNode.position.x + 40,
-                y: oldNode.position.y + 40,
-              },
-              selected: true,
-              data: {
-                ...oldNode.data,
-                id: newNodeId,
-                selected: true
-              }
-            };
-          });
+          if (pasteCountRef.current.clipboard !== clipboardToUse) {
+            pasteCountRef.current = { clipboard: clipboardToUse, count: 0 };
+          }
+          pasteCountRef.current.count += 1;
+          const step = 40 * pasteCountRef.current.count;
 
-          const newEdges = clipboardToUse.edges.map(oldEdge => {
-            const newSource = idMap[oldEdge.source];
-            const newTarget = idMap[oldEdge.target];
-            const newEdgeId = `edge-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`;
-            return {
-              ...oldEdge,
-              id: newEdgeId,
-              source: newSource,
-              target: newTarget
-            };
-          });
+          const clipIds = new Set(clipboardToUse.nodes.map((n: any) => n.id));
+          const topIds = clipboardToUse.nodes
+            .filter((n: any) => !clipIds.has(n.data?.parentId))
+            .map((n: any) => n.id);
+          const pasted = copyBlocks(
+            clipboardToUse.nodes,
+            clipboardToUse.edges,
+            topIds,
+            { offset: { x: step, y: step }, reservedLabels: nodes.map(n => n.data?.label).filter(Boolean) as string[] },
+          );
+          // Top-level pasted blocks land in the diagram level that is open now.
+          const topCopies = new Set(topIds.map((id: string) => pasted.idMap[id]));
+          const newNodes = pasted.nodes.map(n => (topCopies.has(n.id) ? { ...n, data: { ...n.data, parentId: currentParentId } } : n));
+          const newEdges = pasted.edges;
 
           setNodes(nds => [
             ...nds.map(n => ({ ...n, selected: false })),
-            ...newNodes
+            ...newNodes as any[]
           ]);
           
           if (newEdges.length > 0) {
-            setEdges(eds => [...eds, ...newEdges]);
+            setEdges(eds => [...eds, ...newEdges as any[]]);
           }
 
-          if (newNodes.length === 1) {
-            setSelectedNodeId(newNodes[0].id);
+          if (topCopies.size === 1) {
+            setSelectedNodeId([...topCopies][0] as string);
           } else {
             setSelectedNodeId(null);
           }
@@ -2644,9 +2982,29 @@ export const XbridgesWorkspace: React.FC<{
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
     };
-  }, [nodes, edges, history, selectedNodeId, sharedClipboard, onClipboardChange, localClipboard, fileId, setNodes, setEdges, setIsSimulating, saveHistory, isLibCollapsed, isPropsCollapsed, onSave, onSaveAll, persistWorkspace]);
+  }, [nodes, edges, history, redoHistory, selectedNodeId, sharedClipboard, onClipboardChange, localClipboard, fileId, setNodes, setEdges, setIsSimulating, saveHistory, isLibCollapsed, isPropsCollapsed, onSave, onSaveAll, persistWorkspace, currentParentId]);
+
+  // Invalid text left in a parameter editor: the stored value is kept, but a run is refused until the text is fixed.
+  const invalidParamEditsRef = React.useRef<Record<string, string>>({});
+  const onInvalidParameter = useCallback((blockId: string, key: string, text: string | null) => {
+    const id = `${blockId}\u0000${key}`;
+    if (text === null) delete invalidParamEditsRef.current[id];
+    else invalidParamEditsRef.current[id] = text;
+  }, []);
+  // XBV-157: the record survives a change of selection; it is dropped only when the block is deleted (or a valid value is entered).
+  useEffect(() => {
+    const alive = new Set(nodes.map((n) => n.id));
+    for (const id of Object.keys(invalidParamEditsRef.current)) {
+      if (!alive.has(id.split('\u0000')[0])) delete invalidParamEditsRef.current[id];
+    }
+  }, [nodes]);
 
   const updateBlock = (blockId: string, data: any) => {
+    // A parameter edit is one undo step; keystrokes into the same block within one second share it.
+    const nowMs = Date.now();
+    const lastEdit = lastParamEditRef.current;
+    if (!lastEdit || lastEdit.blockId !== blockId || nowMs - lastEdit.at > 1000) saveHistory();
+    lastParamEditRef.current = { blockId, at: nowMs };
     setNodes(nds => nds.map(n => {
       if (n.id === blockId) {
         const updatedData = { ...n.data, ...data };
@@ -2713,18 +3071,66 @@ export const XbridgesWorkspace: React.FC<{
     }
   };
 
+  // Single Step while paused: exactly one fixed step, on the engine that runs the live simulation (main thread or worker).
+  const singleStepChainRef = React.useRef<Promise<void>>(Promise.resolve());
   const stepSimulation = () => {
+    const stopAt = simLimitRef.current;
+    const worker = xbridgesWorkerRef.current;
+    if (isSimulating && worker?.available) {
+      // Worker engine: steps are chained so rapid clicks each advance one step from the then-current time.
+      singleStepChainRef.current = singleStepChainRef.current.then(async () => {
+        const client = xbridgesWorkerRef.current;
+        if (!client?.available) return;
+        while (client.inFlight) await new Promise(r => setTimeout(r, 2));
+        const remaining = stopAt === null ? Infinity : stopAt - timeRef.current;
+        if (remaining <= 1e-12) return;
+        const stepNow = Math.min(liveStepRef.current ?? fixedStep, remaining);
+        const reachesStop = stopAt !== null && remaining - stepNow <= 1e-12;
+        try {
+          const res = await client.step({
+            time: timeRef.current,
+            dt: stepNow,
+            solverType,
+            paramUpdates: {},
+            inportOverrides: {},
+            finalOutputs: reachesStop,
+          });
+          liveIndexRef.current += 1;
+          timeRef.current = reachesStop ? (stopAt as number) : liveTimeAfter(liveIndexRef.current, stepNow, stopAt);
+          if (res.engineSnapshot?.blockStates) lastWorkerStatesRef.current = res.engineSnapshot.blockStates;
+          addDiagnostics(res.diagnostics);
+          setStatusTime(timeRef.current);
+          setNodes(nds => nds.map(n => {
+            const state = lastWorkerStatesRef.current[n.id];
+            return state !== undefined && n.type === 'xblock' ? { ...n, data: { ...n.data, state } } : n;
+          }));
+        } catch (err) {
+          console.error('Xbridges worker single step error:', err);
+          setRunFailed(true);
+        }
+      });
+      return;
+    }
     if (!engineRef.current) return;
 
-    if (solverType === 'rk4') Solvers.stepRK4(engineRef.current, timeRef.current, fixedStep);
-    else if (solverType === 'ode2') Solvers.stepODE2(engineRef.current, timeRef.current, fixedStep);
-    else if (solverType === 'ode3') Solvers.stepODE3(engineRef.current, timeRef.current, fixedStep);
-    else if (solverType === 'ode5') Solvers.stepODE5(engineRef.current, timeRef.current, fixedStep);
-    else if (solverType === 'ode23') AdaptiveSolver.stepODE23(engineRef.current, timeRef.current, fixedStep);
-    else if (solverType === 'ode45') AdaptiveSolver.stepODE45(engineRef.current, timeRef.current, fixedStep);
-    else Solvers.stepEuler(engineRef.current, timeRef.current, fixedStep);
+    const remaining = stopAt === null ? Infinity : stopAt - timeRef.current;
+    if (remaining <= 1e-12) return;
+    const stepNow = Math.min(liveStepRef.current ?? fixedStep, remaining);
+    if (!stepLiveSolver(engineRef.current, solverType, timeRef.current, stepNow) || engineRef.current.hasFatalError()) {
+      addDiagnostics(engineRef.current.diagnostics);
+      setRunFailed(true);
+      setIsSimulating(false);
+      return;
+    }
 
-    timeRef.current += fixedStep;
+    liveIndexRef.current += 1;
+    timeRef.current = liveTimeAfter(liveIndexRef.current, stepNow, stopAt);
+    if (stopAt !== null && timeRef.current >= stopAt - 1e-12) {
+      timeRef.current = stopAt;
+      engineRef.current.computeOutputs(stopAt);
+      engineRef.current.updateDiscreteStates(stopAt);
+    }
+    setStatusTime(timeRef.current);
 
     setNodes(nds => nds.map(n => {
       const engineBlock = engineRef.current!['blockMap'].get(n.id);
@@ -2802,7 +3208,7 @@ export const XbridgesWorkspace: React.FC<{
         isSimulating,
         openScopes,
         selectedNodeId,
-        fixedStep
+        fixedStep: typeof parseFixedStepInput(stepSizeInput) === 'number' ? (parseFixedStepInput(stepSizeInput) as number) : fixedStep
       };
 
       let changed = false;
@@ -2822,7 +3228,7 @@ export const XbridgesWorkspace: React.FC<{
     }, 400);
 
     return () => clearInterval(interval);
-  }, [activeLabId, currentStepIndex, nodes, edges, isSimulating, openScopes, selectedNodeId, fixedStep, completedObjectives]);
+  }, [activeLabId, currentStepIndex, nodes, edges, isSimulating, openScopes, selectedNodeId, fixedStep, stepSizeInput, completedObjectives]);
 
   const selectedNode = nodes.find(n => n.id === selectedNodeId);
 
@@ -2846,6 +3252,7 @@ export const XbridgesWorkspace: React.FC<{
       }
     };
 
+    setFitViewOnInit(false);
     setNodes(nds => [...nds, newNode]);
     setSearchMenuPos(null);
     setSearchTerm('');
@@ -2869,7 +3276,7 @@ export const XbridgesWorkspace: React.FC<{
     setLabCompleted(false);
     setViewPath(['root']);
 
-    const newNodes = lab.nodes.map(n => {
+    const newNodes = lab.nodes.map((n: any) => {
       const blockDef = BLOCK_LIBRARY[n.type](n.id, n.params || {});
       return {
         id: n.id,
@@ -2877,6 +3284,7 @@ export const XbridgesWorkspace: React.FC<{
         position: n.position,
         data: {
           ...blockDef,
+          ...(n.label ? { label: n.label } : {}),
           parentId: (n as any).parentId || 'root',
           selected: false,
           onUpdate: (newData: any) => updateBlock(n.id, newData),
@@ -2885,7 +3293,7 @@ export const XbridgesWorkspace: React.FC<{
       };
     });
 
-    const newEdges = lab.edges.map(e => ({
+    const newEdges = lab.edges.map((e: any) => ({
       id: e.id,
       source: e.source,
       sourceHandle: e.sourceHandle || 'out',
@@ -2898,6 +3306,14 @@ export const XbridgesWorkspace: React.FC<{
 
     setNodes(newNodes);
     setEdges(newEdges);
+    if (lab.solverType) setSolverType(lab.solverType);
+    if (lab.fixedStep) { setFixedStep(lab.fixedStep); setStepSizeInput(String(lab.fixedStep)); }
+    // Optional solver configuration of the lab: solver, stop time and output step (labs without it keep the toolbar as it is).
+    if (lab.simulation) {
+      if (lab.simulation.solver) setSolverType(lab.simulation.solver);
+      if (typeof lab.simulation.stopTime === 'number') setStopTimeInput(formatTimeInput(lab.simulation.stopTime));
+      if (typeof lab.simulation.step === 'number') { setFixedStep(lab.simulation.step); setStepSizeInput(String(lab.simulation.step)); }
+    }
 
     if (reactFlowInstance) {
       setTimeout(() => reactFlowInstance.fitView(), 150);
@@ -2942,8 +3358,8 @@ export const XbridgesWorkspace: React.FC<{
                 onClick={() => addBlockAtPos(b.type, searchMenuPos.x, searchMenuPos.y)}
               >
                 <div className="flex items-center gap-3">
-                  <div className="text-slate-500 group-hover:text-[#c9a86c] transition-colors flex items-center justify-center w-5 h-5">
-                    {renderLibraryIcon(b.icon)}
+                  <div className={`text-slate-500 group-hover:text-[#c9a86c] transition-colors flex items-center justify-center ${getPowertrainSpec(b.type) ? 'w-9' : 'w-5'} h-5`}>
+                    {getPowertrainSpec(b.type) ? <PtLibraryIcon type={b.type} /> : renderLibraryIcon(b.icon)}
                   </div>
                   <div className="flex flex-col">
                     <span className="text-xs font-bold text-[#e0e0e0] group-hover:text-[#c9a86c]">{b.label}</span>
@@ -2962,7 +3378,7 @@ export const XbridgesWorkspace: React.FC<{
         </div>
       )}
       {/* Sidebar Library */}
-      <div className={`${isLibCollapsed ? 'w-12' : 'w-72'} bg-[#1a1a1a] border-r border-[#333] flex flex-col shadow-sm z-40 transition-all duration-500 ease-in-out relative group`}>
+      <ResizablePanel id="xbridges.library" label="Library" edge="right" defaultSize={275} minSize={200} maxSize={640} className={`${isLibCollapsed ? '!w-12 [&>[role=separator]]:hidden' : ''} bg-[#1a1a1a] border-r border-[#333] flex flex-col shadow-sm z-40 group`}>
         {/* Cinematic Header */}
         <div className="p-5 border-b border-[#333] bg-gradient-to-br from-[#222] to-transparent flex items-center justify-between overflow-hidden">
           {!isLibCollapsed && (
@@ -3052,8 +3468,8 @@ export const XbridgesWorkspace: React.FC<{
                           onDragStart={(e) => onDragStart(e, b.type)}
                           className="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-[#222] border border-transparent hover:border-[#333] cursor-grab active:cursor-grabbing transition-all group"
                         >
-                          <div className="text-slate-500 group-hover:text-[#c9a86c] transition-colors flex items-center justify-center w-5 h-5">
-                            {renderLibraryIcon(b.icon)}
+                          <div className={`text-slate-500 group-hover:text-[#c9a86c] transition-colors flex items-center justify-center ${getPowertrainSpec(b.type) ? 'w-9' : 'w-5'} h-5`}>
+                            {getPowertrainSpec(b.type) ? <PtLibraryIcon type={b.type} /> : renderLibraryIcon(b.icon)}
                           </div>
                           <span className="text-xs font-bold text-slate-400 group-hover:text-[#e0e0e0] transition-colors">
                             {b.label}
@@ -3112,10 +3528,10 @@ export const XbridgesWorkspace: React.FC<{
             </div>
           )}
         </div>
-      </div>
+      </ResizablePanel>
 
       {/* Main Canvas Area */}
-      <div className="flex-1 relative flex flex-col min-h-0">
+      <div className="flex-1 relative flex flex-col min-w-0 min-h-0">
         {/* Premium Top Toolbar */}
         <div data-help-feature="live:components/xbridges/XbridgesWorkspace:2baeda448e81"
           onWheel={handleHorizontalToolbarWheel}
@@ -3183,6 +3599,9 @@ export const XbridgesWorkspace: React.FC<{
                     <option value="ode5">Dormand-Prince (ODE5)</option>
                     <option value="ode23">Adaptive ODE23 (BS)</option>
                     <option value="ode45">Adaptive ODE45 (DP)</option>
+                    <option value="ode14x">Implicit Extrapolation (ODE14x, stiff)</option>
+                    <option value="ode23tb">Adaptive TR-BDF2 (ODE23tb, stiff)</option>
+                    <option value="discrete">Discrete (fixed-step, no continuous states)</option>
                   </select>
                 </div>
               </div>
@@ -3224,30 +3643,172 @@ export const XbridgesWorkspace: React.FC<{
               </div>
 
               <div className="flex flex-col">
-                <span className="text-[8px] text-slate-400 font-black uppercase tracking-widest mb-1">Time Step (Δt)</span>
+                <span className="text-[8px] text-slate-400 font-black uppercase tracking-widest mb-1">Start Time</span>
                 <div className="relative group">
                   <div className="absolute left-2.5 top-1/2 -translate-y-1/2 text-emerald-600 text-[8px] font-bold italic">s</div>
-                  <input data-help-feature="ui:xbridges/XbridgesWorkspace:d928378d041c" data-help-source="src/components/xbridges/XbridgesWorkspace.tsx"
+                  <input data-help-feature="ui:xbridges/XbridgesWorkspace:cb8a7f3d200e" data-help-source="src/components/xbridges/XbridgesWorkspace.tsx"
                     type="text"
-                    value={stepSizeInput}
-                    onChange={e => setStepSizeInput(normalizeNumerals(e.target.value).replace(/[^0-9.]/g, ''))}
-                    disabled={!!tickMs || activeSimulating}
-                    className={`w-20 bg-[#0a0a0a] border border-[#333] rounded-xl pl-7 pr-3 py-1.5 text-[10px] font-mono font-bold focus:outline-none focus:border-emerald-500 transition-all ${tickMs ? 'text-[#c9a86c] opacity-80 cursor-not-allowed' : 'text-[#e0e0e0] hover:bg-[#222]'}`}
+                    value={startTimeInput}
+                    onChange={e => setStartTimeInput(normalizeNumerals(e.target.value).replace(/[^0-9a-zA-Z.+-]/g, ''))}
+                    disabled={activeSimulating}
+                    title={startTimeInvalid ? 'Start time must be a finite number' : 'Simulation start time in seconds (default 0)'}
+                    aria-invalid={startTimeInvalid}
+                    className={`w-20 bg-[#0a0a0a] border rounded-xl pl-7 pr-3 py-1.5 text-[10px] font-mono font-bold text-[#e0e0e0] focus:outline-none transition-all hover:bg-[#222] disabled:opacity-50 ${startTimeInvalid ? 'border-red-500 focus:border-red-500' : 'border-[#333] focus:border-emerald-500'}`}
                   />
                 </div>
               </div>
 
               <div className="flex flex-col">
-                <span className="text-[8px] text-slate-400 font-black uppercase tracking-widest mb-1">End Time</span>
+                <span className="text-[8px] text-slate-400 font-black uppercase tracking-widest mb-1">Stop Time</span>
                 <div className="relative group">
                   <div className="absolute left-2.5 top-1/2 -translate-y-1/2 text-rose-500 text-[8px] font-bold italic">s</div>
-                  <input data-help-feature="ui:xbridges/XbridgesWorkspace:84388e80584d" data-help-source="src/components/xbridges/XbridgesWorkspace.tsx"
+                  <input data-help-feature="ui:xbridges/XbridgesWorkspace:0f1f63961b7b" data-help-source="src/components/xbridges/XbridgesWorkspace.tsx"
                     type="text"
-                    value={simLimitInput}
-                    onChange={e => setSimLimitInput(normalizeNumerals(e.target.value).replace(/[^0-9.]/g, ''))}
+                    value={stopTimeInput}
+                    onChange={e => setStopTimeInput(normalizeNumerals(e.target.value).replace(/[^0-9a-zA-Z.+-]/g, ''))}
                     disabled={activeSimulating}
-                    placeholder="Unlimited"
-                    className="w-20 bg-[#0a0a0a] border border-[#333] rounded-xl pl-7 pr-3 py-1.5 text-[10px] font-mono font-bold text-[#e0e0e0] focus:outline-none focus:border-rose-500 transition-all hover:bg-[#222] disabled:opacity-50"
+                    placeholder="inf"
+                    title={stopTimeInvalid ? 'Stop time must be a number not less than the start time, or inf' : 'Simulation stop time in seconds (default 10, inf runs until stopped)'}
+                    aria-invalid={stopTimeInvalid}
+                    className={`w-20 bg-[#0a0a0a] border rounded-xl pl-7 pr-3 py-1.5 text-[10px] font-mono font-bold text-[#e0e0e0] focus:outline-none transition-all hover:bg-[#222] disabled:opacity-50 ${stopTimeInvalid ? 'border-red-500 focus:border-red-500' : 'border-[#333] focus:border-rose-500'}`}
+                  />
+                </div>
+              </div>
+
+              {optionGroup === 'tolerances' && (
+                <>
+              <div className="flex flex-col">
+                <span className="text-[8px] text-slate-400 font-black uppercase tracking-widest mb-1">Rel Tol</span>
+                <input data-help-feature="live:components/xbridges/XbridgesWorkspace:a1623755ef69"
+                  type="text"
+                  value={solverOptionTexts.relative}
+                  onChange={e => setSolverOptionText('relative', e.target.value)}
+                  disabled={activeSimulating}
+                  title={invalidOptionKeys.includes('relative') ? 'Relative tolerance must be a number greater than 0' : 'Relative tolerance of the variable-step solver (default 1e-3)'}
+                  aria-invalid={invalidOptionKeys.includes('relative')}
+                  className={`w-20 bg-[#0a0a0a] border rounded-xl px-3 py-1.5 text-[10px] font-mono font-bold text-[#e0e0e0] focus:outline-none transition-all hover:bg-[#222] disabled:opacity-50 ${invalidOptionKeys.includes('relative') ? 'border-red-500 focus:border-red-500' : 'border-[#333] focus:border-emerald-500'}`}
+                />
+              </div>
+              <div className="flex flex-col">
+                <span className="text-[8px] text-slate-400 font-black uppercase tracking-widest mb-1">Abs Tol</span>
+                <input data-help-feature="live:components/xbridges/XbridgesWorkspace:c520f1d4b921"
+                  type="text"
+                  value={solverOptionTexts.absolute}
+                  onChange={e => setSolverOptionText('absolute', e.target.value)}
+                  disabled={activeSimulating}
+                  title={invalidOptionKeys.includes('absolute') ? 'Absolute tolerance must be a number greater than 0' : 'Absolute tolerance of the variable-step solver (default 1e-6)'}
+                  aria-invalid={invalidOptionKeys.includes('absolute')}
+                  className={`w-20 bg-[#0a0a0a] border rounded-xl px-3 py-1.5 text-[10px] font-mono font-bold text-[#e0e0e0] focus:outline-none transition-all hover:bg-[#222] disabled:opacity-50 ${invalidOptionKeys.includes('absolute') ? 'border-red-500 focus:border-red-500' : 'border-[#333] focus:border-emerald-500'}`}
+                />
+              </div>
+              <div className="flex flex-col">
+                <span className="text-[8px] text-slate-400 font-black uppercase tracking-widest mb-1">Max Step</span>
+                <input data-help-feature="live:components/xbridges/XbridgesWorkspace:4a64eb2dda0b"
+                  type="text"
+                  value={solverOptionTexts.maxStep}
+                  onChange={e => setSolverOptionText('maxStep', e.target.value)}
+                  disabled={activeSimulating}
+                  placeholder="auto"
+                  title={invalidOptionKeys.includes('maxStep') ? 'Max step size must be a number greater than 0 (or empty for auto)' : 'Max step size of the variable-step solver (empty = auto)'}
+                  aria-invalid={invalidOptionKeys.includes('maxStep')}
+                  className={`w-20 bg-[#0a0a0a] border rounded-xl px-3 py-1.5 text-[10px] font-mono font-bold text-[#e0e0e0] focus:outline-none transition-all hover:bg-[#222] disabled:opacity-50 ${invalidOptionKeys.includes('maxStep') ? 'border-red-500 focus:border-red-500' : 'border-[#333] focus:border-emerald-500'}`}
+                />
+                {invalidOptionKeys.includes('maxStep') && (
+                  <span role="alert" className="text-[8px] text-red-400 mt-0.5">Must be greater than 0 or empty</span>
+                )}
+              </div>
+              <div className="flex flex-col">
+                <span className="text-[8px] text-slate-400 font-black uppercase tracking-widest mb-1">Min Step</span>
+                <input data-help-feature="live:components/xbridges/XbridgesWorkspace:c148cf0affa4"
+                  type="text"
+                  value={solverOptionTexts.minStep}
+                  onChange={e => setSolverOptionText('minStep', e.target.value)}
+                  disabled={activeSimulating}
+                  placeholder="auto"
+                  title={invalidOptionKeys.includes('minStep') ? 'Min step size must be a number greater than 0 and not greater than Max step size (or empty for auto)' : 'Min step size of the variable-step solver (empty = auto)'}
+                  aria-invalid={invalidOptionKeys.includes('minStep')}
+                  className={`w-20 bg-[#0a0a0a] border rounded-xl px-3 py-1.5 text-[10px] font-mono font-bold text-[#e0e0e0] focus:outline-none transition-all hover:bg-[#222] disabled:opacity-50 ${invalidOptionKeys.includes('minStep') ? 'border-red-500 focus:border-red-500' : 'border-[#333] focus:border-emerald-500'}`}
+                />
+                {invalidOptionKeys.includes('minStep') && (
+                  <span role="alert" className="text-[8px] text-red-400 mt-0.5">Must be greater than 0 and not above Max step</span>
+                )}
+              </div>
+                </>
+              )}
+              {optionGroup === 'extrapolation' && (
+                <>
+              <div className="flex flex-col">
+                <span className="text-[8px] text-slate-400 font-black uppercase tracking-widest mb-1">Extrap. Order</span>
+                <input data-help-feature="live:components/xbridges/XbridgesWorkspace:932393242023"
+                  type="text"
+                  value={solverOptionTexts.extrapolationOrder}
+                  onChange={e => setSolverOptionText('extrapolationOrder', e.target.value)}
+                  disabled={activeSimulating}
+                  title={invalidOptionKeys.includes('extrapolationOrder') ? 'Extrapolation order must be an integer of 1 or more' : 'Extrapolation order of ode14x (integer, default 4)'}
+                  aria-invalid={invalidOptionKeys.includes('extrapolationOrder')}
+                  className={`w-20 bg-[#0a0a0a] border rounded-xl px-3 py-1.5 text-[10px] font-mono font-bold text-[#e0e0e0] focus:outline-none transition-all hover:bg-[#222] disabled:opacity-50 ${invalidOptionKeys.includes('extrapolationOrder') ? 'border-red-500 focus:border-red-500' : 'border-[#333] focus:border-emerald-500'}`}
+                />
+              </div>
+              <div className="flex flex-col">
+                <span className="text-[8px] text-slate-400 font-black uppercase tracking-widest mb-1">Newton Iter.</span>
+                <input data-help-feature="live:components/xbridges/XbridgesWorkspace:e5d9363ae480"
+                  type="text"
+                  value={solverOptionTexts.newtonIterations}
+                  onChange={e => setSolverOptionText('newtonIterations', e.target.value)}
+                  disabled={activeSimulating}
+                  title={invalidOptionKeys.includes('newtonIterations') ? 'Newton iterations must be an integer of 1 or more' : 'Newton iterations of ode14x (integer, default 1)'}
+                  aria-invalid={invalidOptionKeys.includes('newtonIterations')}
+                  className={`w-20 bg-[#0a0a0a] border rounded-xl px-3 py-1.5 text-[10px] font-mono font-bold text-[#e0e0e0] focus:outline-none transition-all hover:bg-[#222] disabled:opacity-50 ${invalidOptionKeys.includes('newtonIterations') ? 'border-red-500 focus:border-red-500' : 'border-[#333] focus:border-emerald-500'}`}
+                />
+              </div>
+                </>
+              )}
+
+              {/* Algebraic loop solver (XBV-417): applies to every solver, as in the Simulink configuration parameters. */}
+              <div className="flex flex-col">
+                <span className="text-[8px] text-slate-400 font-black uppercase tracking-widest mb-1">Loop Tol</span>
+                <input data-help-feature="live:components/xbridges/XbridgesWorkspace:8c1a7d3f4e21"
+                  type="text"
+                  value={solverOptionTexts.algTol}
+                  onChange={e => setSolverOptionText('algTol', e.target.value)}
+                  disabled={activeSimulating}
+                  title={invalidOptionKeys.includes('algTol') ? 'Algebraic loop tolerance must be a number greater than 0' : 'Solution tolerance of the algebraic loop solver (default 1e-6)'}
+                  aria-invalid={invalidOptionKeys.includes('algTol')}
+                  className={`w-20 bg-[#0a0a0a] border rounded-xl px-3 py-1.5 text-[10px] font-mono font-bold text-[#e0e0e0] focus:outline-none transition-all hover:bg-[#222] disabled:opacity-50 ${invalidOptionKeys.includes('algTol') ? 'border-red-500 focus:border-red-500' : 'border-[#333] focus:border-emerald-500'}`}
+                />
+                {invalidOptionKeys.includes('algTol') && (
+                  <span role="alert" className="text-[8px] text-red-400 mt-0.5">Must be greater than 0</span>
+                )}
+              </div>
+              <div className="flex flex-col">
+                <span className="text-[8px] text-slate-400 font-black uppercase tracking-widest mb-1">Loop Iter.</span>
+                <input data-help-feature="live:components/xbridges/XbridgesWorkspace:2b7e9c5a10d4"
+                  type="text"
+                  value={solverOptionTexts.maxIter}
+                  onChange={e => setSolverOptionText('maxIter', e.target.value)}
+                  disabled={activeSimulating}
+                  title={invalidOptionKeys.includes('maxIter') ? 'Algebraic loop iterations must be an integer of 1 or more' : 'Newton iteration limit of the algebraic loop solver (integer, default 100)'}
+                  aria-invalid={invalidOptionKeys.includes('maxIter')}
+                  className={`w-20 bg-[#0a0a0a] border rounded-xl px-3 py-1.5 text-[10px] font-mono font-bold text-[#e0e0e0] focus:outline-none transition-all hover:bg-[#222] disabled:opacity-50 ${invalidOptionKeys.includes('maxIter') ? 'border-red-500 focus:border-red-500' : 'border-[#333] focus:border-emerald-500'}`}
+                />
+                {invalidOptionKeys.includes('maxIter') && (
+                  <span role="alert" className="text-[8px] text-red-400 mt-0.5">Must be an integer of 1 or more</span>
+                )}
+              </div>
+
+              <div className="flex flex-col">
+                <span className="text-[8px] text-slate-400 font-black uppercase tracking-widest mb-1">Fixed Step</span>
+                <div className="relative group">
+                  <div className="absolute left-2.5 top-1/2 -translate-y-1/2 text-emerald-600 text-[8px] font-bold italic">s</div>
+                  <input data-help-feature="ui:xbridges/XbridgesWorkspace:a3feed12fada" data-help-source="src/components/xbridges/XbridgesWorkspace.tsx"
+                    type="text"
+                    value={stepSizeInput}
+                    onChange={e => setStepSizeInput(normalizeNumerals(e.target.value).replace(/[^0-9a-zA-Z.+-]/g, ''))}
+                    disabled={!!tickMs || activeSimulating}
+                    placeholder="auto"
+                    title={fixedStepInvalid ? 'Fixed step must be auto or a number greater than 0' : "Fixed-step size in seconds, or auto (fundamental sample time, else (stop - start) / 50)"}
+                    aria-invalid={fixedStepInvalid}
+                    className={`w-20 bg-[#0a0a0a] border rounded-xl pl-7 pr-3 py-1.5 text-[10px] font-mono font-bold focus:outline-none transition-all ${fixedStepInvalid ? 'border-red-500 focus:border-red-500' : 'border-[#333] focus:border-emerald-500'} ${tickMs ? 'text-[#c9a86c] opacity-80 cursor-not-allowed' : 'text-[#e0e0e0] hover:bg-[#222]'}`}
                   />
                 </div>
               </div>
@@ -3275,7 +3836,7 @@ export const XbridgesWorkspace: React.FC<{
                           ? 'bg-red-900/20 border-red-700/30 text-red-400 hover:bg-red-900/30'
                           : 'bg-amber-900/20 border-amber-700/30 text-amber-400 hover:bg-amber-900/30'
                       }`}
-                      title="Model Diagnostics"
+                      title="Show or hide the Problems list in the status bar"
                     >
                       <span className="font-mono">
                         {diagnostics.filter(d => d.severity === 'error').length > 0 && (
@@ -3288,44 +3849,6 @@ export const XbridgesWorkspace: React.FC<{
                       </span>
                       <span>DIAG</span>
                     </button>
-
-                    {/* Floating Diagnostics Panel */}
-                    {showDiagnostics && (
-                      <div className="absolute top-full right-0 mt-2 w-[400px] bg-[#1a1a1a] border border-[#333] rounded-xl shadow-2xl z-[9999] overflow-hidden text-[#e0e0e0] animate-in fade-in slide-in-from-top-2 duration-200">
-                        <div className="flex items-center justify-between px-4 py-3 border-b border-[#333] bg-[#111]/50">
-                          <span className="text-[10px] font-black uppercase tracking-[0.3em] text-slate-400">Model Diagnostics</span>
-                          <button data-help-feature="ui:xbridges/XbridgesWorkspace:8df1bd58765f" data-help-source="src/components/xbridges/XbridgesWorkspace.tsx" onClick={() => setShowDiagnostics(false)} className="text-slate-500 hover:text-slate-300 transition-colors">
-                            <X size={14} />
-                          </button>
-                        </div>
-                        <div className="max-h-[300px] overflow-y-auto custom-scrollbar p-2 space-y-1">
-                          {diagnostics.map((d, i) => (
-                            <div
-                              key={i}
-                              className={`flex gap-3 p-2.5 rounded-lg text-[11px] ${
-                                d.severity === 'error'
-                                  ? 'bg-red-900/15 border border-red-700/25'
-                                  : d.severity === 'warning'
-                                  ? 'bg-amber-900/15 border border-amber-700/25'
-                                  : 'bg-blue-900/15 border border-blue-700/25'
-                              }`}
-                            >
-                              <span className={`font-black text-[9px] uppercase mt-0.5 shrink-0 ${
-                                d.severity === 'error' ? 'text-red-500' : d.severity === 'warning' ? 'text-amber-500' : 'text-blue-500'
-                              }`}>
-                                {d.severity === 'error' ? '✖' : d.severity === 'warning' ? '⚠' : 'ℹ'}
-                              </span>
-                              <div className="flex flex-col gap-0.5 min-w-0">
-                                <span className={`font-black text-[9px] tracking-wider uppercase ${
-                                  d.severity === 'error' ? 'text-red-500' : d.severity === 'warning' ? 'text-amber-500' : 'text-blue-500'
-                                }`}>[{d.code}]</span>
-                                <span className="text-slate-300 leading-relaxed break-words">{d.message}</span>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
                   </div>
                 )}
 
@@ -3406,19 +3929,19 @@ export const XbridgesWorkspace: React.FC<{
           })}
         </div>
 
-        <div className="flex-1 relative flex min-h-0">
-          <div className="flex-1 relative" onContextMenu={(e) => e.preventDefault()} style={{ cursor: rightClickDrag ? 'copy' : undefined }}>
+        <div className="flex-1 relative flex min-w-0 min-h-0">
+          <div className="flex-1 relative flex flex-col min-w-0 min-h-0">
+          <div ref={flowContainerRef} className="flex-1 relative min-h-0" onContextMenu={(e) => e.preventDefault()} style={{ cursor: copyDragging ? 'copy' : undefined }}>
             {/* Copy-mode indicator badge */}
-            {rightClickDrag && (
+            {copyDragging && (
               <div className="absolute top-3 left-1/2 -translate-x-1/2 z-[9999] pointer-events-none flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#c9a86c]/90 backdrop-blur-md shadow-lg text-black text-[10px] font-black uppercase tracking-widest select-none animate-pulse">
-                <span>⊕</span> Copying Block — Release Right Click to Place
+                <span>⊕</span> Copying — Release to Place, Esc to Cancel
               </div>
             )}
             <WorkspaceContext.Provider value={{
               saveHistory,
               updateBlock: (id, newData) => updateBlock(id, newData),
               onOpenScope: (blockId) => setOpenScopes(prev => prev.includes(blockId) ? prev : [...prev, blockId]),
-              onNodeMouseDown: (e, n) => handleNodeMouseDown(e, n),
               isTargetBlock: (blockId) => {
                 const steps = activeLabId ? XBRIDGES_LEARNING_LAB_STEPS[activeLabId] : null;
                 const currentStep = steps ? steps[currentStepIndex] : null;
@@ -3440,6 +3963,7 @@ export const XbridgesWorkspace: React.FC<{
               onEdgesChange={onEdgesChange}
               onNodeDragStop={onNodeDragStop}
               onConnect={onConnect}
+              isValidConnection={isValidConnection}
               onDrop={onDrop}
               onDragOver={(e) => e.preventDefault()}
               onNodeClick={onNodeClick}
@@ -3471,7 +3995,7 @@ export const XbridgesWorkspace: React.FC<{
               maxZoom={2.0}
               snapToGrid={snapEnabled}
               snapGrid={[15, 15]}
-              fitView
+              fitView={fitViewOnInit}
               connectionLineStyle={{ stroke: '#4caf50', strokeWidth: 3 }}
               connectionLineType={
                 edgeType === 'straight' ? ConnectionLineType.Straight :
@@ -3635,20 +4159,57 @@ export const XbridgesWorkspace: React.FC<{
               <Trash2 size={12} />
               Clear Canvas
             </button>
+
+            {popupDiagnostics.length > 0 && (
+              <div className="absolute top-14 right-14 bottom-4 left-4 z-[60] flex flex-col items-end pointer-events-none [&>*]:pointer-events-auto">
+                <XbridgesDiagnosticPopup
+                  diagnostics={popupDiagnostics}
+                  onDismiss={dismissPopup}
+                  onShowAll={showAllDiagnostics}
+                />
+              </div>
+            )}
+          </div>
+          <XbridgesStatusBar
+            renderProblemsFrame={(list) => (
+              <ResizablePanel id="xbridges.problems" label="Problems list" edge="top" defaultSize={220} minSize={80} maxSize={500}>{list}</ResizablePanel>
+            )}
+            status={runStatus}
+            time={activeSimulating && coSimEngine && isSmSimulating ? simulationTime : statusTime}
+            solver={SOLVER_LABELS[solverType] ?? String(solverType)}
+            stopTime={stopTimeInput}
+            fixedStep={stepSizeInput}
+            diagnostics={diagnostics}
+            expanded={showDiagnostics}
+            onExpandedChange={setShowDiagnostics}
+            onSelectBlocks={showDiagnosticBlocks}
+            onOpenHelp={(topicId, sectionId) => onOpenHelp?.(topicId, sectionId)}
+          />
           </div>
 
           {selectedNode && (
+            <ResizablePanel id="xbridges.properties" label="Properties" edge="left" defaultSize={320} minSize={220} maxSize={720} className={`${isPropsCollapsed ? '!w-12 [&>[role=separator]]:hidden' : ''} flex h-full z-50`}>
             <XbridgesPropertiesPanel
               block={selectedNode.data as any}
               availableVariables={availableVariables}
               availableFisBlocks={availableFisBlocks}
               onUpdate={updateBlock}
               onLaunchDoe={onLaunchDoe}
+              availableBlocks={panelBlocks}
+              onExportDoeData={onExportDoeData}
+              onInvalidParameter={onInvalidParameter}
+              invalidParameterTexts={(() => {
+                const prefix = `${selectedNode.id}\u0000`;
+                const out: Record<string, string> = {};
+                for (const [id, text] of Object.entries(invalidParamEditsRef.current)) if (id.startsWith(prefix)) out[id.slice(prefix.length)] = text;
+                return out;
+              })()}
               onClose={() => setSelectedNodeId(null)}
               isCollapsed={isPropsCollapsed}
               onCollapseToggle={setIsPropsCollapsed}
               requirementAssignments={renderRequirementAssignments?.(selectedNode.id)}
             />
+            </ResizablePanel>
           )}
 
           {openScopes.map(scopeId => {

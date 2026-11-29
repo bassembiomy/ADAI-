@@ -115,6 +115,7 @@ const cloneLegacyPorts = (
     };
     for (const key of [
       'type',
+      'role',
       'shape',
       'dimensions',
       'dataType',
@@ -125,6 +126,14 @@ const cloneLegacyPorts = (
       if (entry[key] !== undefined) {
         port[key] = cloneParameterValue(entry[key], `${path}[${index}].${key}`);
       }
+    }
+    // A control input keeps its default value so an unconnected port can use it (e.g. PID Enable = 1).
+    if (
+      expectedDirection === 'input'
+      && (entry.type === 'control' || entry.role === 'control')
+      && (typeof entry.value === 'number' || typeof entry.value === 'boolean')
+    ) {
+      port.value = entry.value;
     }
     return port;
   });
@@ -324,9 +333,9 @@ export const adaptXBModel = (input: unknown): XBAdaptResult => {
       : null;
 
   if (solver === null
-    || (solver.kind !== 'euler' && solver.kind !== 'rk4')
+    || (solver.kind !== 'euler' && solver.kind !== 'rk4' && solver.kind !== 'discrete')
     || typeof solver.stepSeconds !== 'number') {
-    invalid(diagnostics, 'X-Bridges solver must select Euler or RK4 with an explicit step.');
+    invalid(diagnostics, 'X-Bridges solver must select Euler, RK4 or Discrete with an explicit step.');
   }
   if (policy === null
     || (policy.memory !== 'reset' && policy.memory !== 'retain')

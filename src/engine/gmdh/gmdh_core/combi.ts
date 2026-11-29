@@ -25,7 +25,7 @@ export function solveLeastSquares(X: number[][], Y: number[]): number[] {
     }
   } catch (e) {
     console.error("GMDH Solve Error:", e);
-    return new Array(X[0].length).fill(0);
+    return new Array(X[0].length).fill(NaN);
   }
 }
 

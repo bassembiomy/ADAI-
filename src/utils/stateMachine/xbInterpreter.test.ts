@@ -221,7 +221,9 @@ describe('X-Bridges interpreter', () => {
     expect(runtime.stateSlots['pid:i_state$state'][0]).toBeCloseTo(1.5, 12);
     Object.assign(runtime.signals, { 'pid:enable': [1], 'pid:reset': [1] });
     stepXBState(runtime, {});
-    expect(runtime.signals['pid:u']).toEqual([0]);
+    // XBV-168 (WP-21): during reset the output keeps the proportional action, Kp e = 99 clamped to max 1 (canvas
+    // PID_BASIC execute with the same parameters and inputs gives 1; Simulink PID reset clears the integrator only).
+    expect(runtime.signals['pid:u']).toEqual([1]);
     expect(runtime.stateSlots['pid:i_state$state']).toEqual([0]);
     expect(runtime.stateSlots['pid:d_state$state']).toEqual([0]);
     expect(runtime.stateSlots['pid:last_e$state']).toEqual([0]);
@@ -277,9 +279,14 @@ describe('X-Bridges interpreter', () => {
     // unlimitedU = 0.5 + 1.0 = 1.5. Clamped to 1.
     // Anti-windup: unlimitedU (1.5) > upper (1) and error (0.5) > 0. nextI reverts to previousI (0)!
     Object.assign(runtime.signals, { 'pid:r': [0.5], 'pid:y': [0], 'pid:enable': [1], 'pid:reset': [0] });
+    // WP-21 batch F (XBV-150): oracle = the canvas PID_CONTROLLER block with the same parameters (BLOCK_LIBRARY execute):
+    // D = Kd N (ed - d) with d' = d + N Ts (ed - d): step 1 d = 0 -> D = 4, d = 2; step 2 ed = 0.5 -> D = 4 (0.5 - 2) = -6,
+    // P = 0.5, I = 0, unlimited -5.5 -> u = -1; I advances to 0 + Ki e Ts = 2 * 0.5 * 0.5 = 0.5 (anti-windup reverts only
+    // when the error pushes further into the saturated side, error 0.5 > 0 at the lower limit: no revert); d = -1.
     stepXBState(runtime, {});
-    expect(runtime.signals['pid:u']).toEqual([1]);
-    expect(runtime.stateSlots['pid:i_state$state']).toEqual([0]); // Anti-windup in action
+    expect(runtime.signals['pid:u']).toEqual([-1]);
+    expect(runtime.stateSlots['pid:i_state$state']).toEqual([0.5]);
+    expect(runtime.stateSlots['pid:d_state$state']).toEqual([-1]);
 
     // Step 3: Disable
     Object.assign(runtime.signals, { 'pid:r': [100], 'pid:y': [0], 'pid:enable': [0], 'pid:reset': [0] });
@@ -289,7 +296,8 @@ describe('X-Bridges interpreter', () => {
     // Step 4: Reset
     Object.assign(runtime.signals, { 'pid:r': [100], 'pid:y': [0], 'pid:enable': [1], 'pid:reset': [1] });
     stepXBState(runtime, {});
-    expect(runtime.signals['pid:u']).toEqual([0]); // reset emits 0
+    // XBV-168 (WP-21): reset keeps Kp (b r - y) = 100 plus the reset-time D term, clamped to max 1 (canvas block oracle: 1).
+    expect(runtime.signals['pid:u']).toEqual([1]);
     expect(runtime.stateSlots['pid:last_e$state']).toEqual([0]);
   });
 
@@ -460,7 +468,7 @@ describe('X-Bridges interpreter', () => {
       transpose: operation('transpose', 'Transpose', ['transpose:u'], ['transpose:y']),
       concat: operation('concat', 'MatrixConcat', ['concat:a', 'concat:b'], ['concat:y'], { axis: 1 }),
       diag: operation('diag', 'MatrixDiag', ['diag:u'], ['diag:y']),
-      sub: operation('sub', 'SubMatrix', ['sub:u'], ['sub:y'], { rowStart: 0, rowEnd: 0, colStart: 1, colEnd: 2 }),
+      sub: operation('sub', 'SubMatrix', ['sub:u'], ['sub:y'], { rowStart: 1, rowEnd: 1, colStart: 2, colEnd: 3 } /* one-based, XBV-052/154 */),
     }, {
       'a:y': shapedSignal('a:y', 'output', { kind: 'matrix', rows: 2, columns: 3 }),
       'b:y': shapedSignal('b:y', 'output', { kind: 'matrix', rows: 3, columns: 2 }),
@@ -489,7 +497,8 @@ describe('X-Bridges interpreter', () => {
     expect(runtime.signals['sub:y']).toEqual([64, 58]);
   });
 
-  it('T10-INT-MATRIX-OPS solves a bounded linear system and returns zero for a deterministic pivot failure', () => {
+  // D11 (WP-21 F2): a singular system publishes NaN with the numeric fault, no fallback 0 (MATLAB mldivide of a singular matrix gives Inf/NaN with a warning).
+  it('T10-INT-MATRIX-OPS solves a bounded linear system and returns NaN for a deterministic pivot failure', () => {
     const makeRuntime = (matrix: number[]) => createXBRuntime(model('retain', {
       a: operation('a', 'Constant', [], ['a:y'], { value: matrix }),
       b: operation('b', 'Constant', [], ['b:y'], { value: [5, 5] }),
@@ -508,7 +517,7 @@ describe('X-Bridges interpreter', () => {
     stepXBState(singular, {});
 
     expect(solved.signals['solve:y']).toEqual([2, 1]);
-    expect(singular.signals['solve:y']).toEqual([0, 0]);
+    expect(singular.signals['solve:y'].every(Number.isNaN)).toBe(true);
   });
   it('T14-INT-CONTINUOUS uses five integer solver substeps per tick and holds a 20 ms delay between samples', () => {
     const delay = {
@@ -723,7 +732,10 @@ describe('X-Bridges interpreter', () => {
         exact,
         kind === 'rk4' ? 6 : 4,
       );
-      expect(data.x).toBeCloseTo(exact, kind === 'rk4' ? 6 : 4);
+      // D9 (output then update per substep): the published x is the output of the last substep, x(24 h), h = 0.002 s;
+      // the state slot above is x(25 h). Euler: 1 - (1 - h)^24, rk4: 1 - exp(-0.048).
+      const published = kind === 'rk4' ? 1 - Math.exp(-0.048) : 1 - (1 - 0.002) ** 24;
+      expect(data.x).toBeCloseTo(published, kind === 'rk4' ? 6 : 8);
       expect(data.twice).toBeCloseTo(2 * data.x, kind === 'rk4' ? 6 : 4);
     },
   );

@@ -21,6 +21,27 @@ interface PendingTask<T = any> {
   onProgress?: (progress: number) => void;
 }
 
+/** Deep copy of plain data with functions dropped, so the value can be structured-cloned. */
+function stripFunctions(value: any, seen = new WeakMap<object, any>()): any {
+  if (typeof value === 'function') return undefined;
+  if (!value || typeof value !== 'object') return value;
+  if (seen.has(value)) return seen.get(value);
+  if (Array.isArray(value)) {
+    const arr: any[] = [];
+    seen.set(value, arr);
+    for (const v of value) arr.push(stripFunctions(v, seen));
+    return arr;
+  }
+  const out: any = {};
+  seen.set(value, out);
+  for (const key of Object.keys(value)) {
+    const v = value[key];
+    if (typeof v === 'function') continue;
+    out[key] = stripFunctions(v, seen);
+  }
+  return out;
+}
+
 export class DOEWorkerClient {
   private worker: Worker | null = null;
   private nextId = 1;
@@ -62,8 +83,9 @@ export class DOEWorkerClient {
         return;
       }
 
-      if (progress !== undefined && pending.onProgress) {
-        pending.onProgress(progress);
+      if (progress !== undefined) {
+        // Progress never settles the request.
+        if (pending.onProgress) pending.onProgress(progress);
         return;
       }
 
@@ -129,13 +151,25 @@ export class DOEWorkerClient {
         return currentVals[0];
       };
 
+      // Non-enumerable so the result stays structured-cloneable (a function raises DataCloneError).
+      const attach = (target: any) =>
+        Object.defineProperty(target, 'predict', {
+          value: predictFn,
+          enumerable: false,
+          writable: true,
+          configurable: true,
+        });
       if (result.details?.model) {
-        result.details.model.predict = predictFn;
+        attach(result.details.model);
       } else if (result.details) {
-        result.details.model = { layers, predict: predictFn };
+        result.details.model = { layers };
+        attach(result.details.model);
       }
       if (!result.model && result.details?.model) {
         result.model = result.details.model;
+      }
+      if (result.model && result.model !== result.details?.model) {
+        attach(result.model);
       }
     }
     return result;
@@ -176,7 +210,11 @@ export class DOEWorkerClient {
         onProgress,
       });
 
-      const request: DOEWorkerRequest = { requestId, taskType, payload };
+      const safePayload =
+        taskType === 'computeSurface' && payload && typeof payload === 'object'
+          ? { ...payload, results: stripFunctions(payload.results) }
+          : payload;
+      const request: DOEWorkerRequest = { requestId, taskType, payload: safePayload };
       this.worker!.postMessage(request);
     });
 

@@ -1,6 +1,10 @@
+import { accurateSin } from './xbAccurateMath';
 import { evaluate as mathEvaluate } from 'mathjs';
 import {
+  xbArith,
+  xbComputeTypeOf,
   xbConvertScalar,
+  type XBArith,
   type XBConversionResult,
   type XBNumericFault,
   type XBNumericType,
@@ -9,17 +13,22 @@ import { nextGaussianPair } from './xbDeterministicNoise';
 import { evaluateEkfVector, computeEkfJacobian } from './xbEkfExpressions';
 import {
   matrixAdd,
+  matrixAddArith,
   matrixSubtract,
+  matrixSubtractArith,
   matrixInverseGaussJordan,
+  matrixInverseGaussJordanArith,
   matrixMultiply,
+  matrixMultiplyArith,
   matrixTranspose,
+  type MatrixInverseResult,
 } from './xbStaticMatrix';
 import type {
   XBSemanticModel,
   XBSemanticOperation,
 } from './xbSemanticModel';
 import { synthesizeTransferFunctionStateSpace } from './xbSemanticBuilder';
-import { isDiagBlockType, isMatrixSolveBlockType } from './xbCapabilities';
+import { isContinuousFilter, isContinuousPid, isContinuousStateSpace, isDiagBlockType, isMatrixSolveBlockType, xbSumSigns } from './xbCapabilities';
 
 type XBScalar = number | boolean;
 
@@ -32,6 +41,8 @@ export interface XBRuntime {
   operationFaults: Record<string, { active: boolean; fault: XBNumericFault | null }>;
   numericFaults: Array<{ operationId: string; fault: XBNumericFault }>;
   simTime?: number;
+  /** Inputs of the mode-held blocks (SWITCH, SATURATION, DEADZONE) at the major step, set during the rk4 minor stages. */
+  heldInputs?: ReadonlyMap<string, readonly (readonly XBScalar[])[]>;
 }
 
 interface XBSnapshot {
@@ -43,6 +54,96 @@ interface XBSnapshot {
 const defaultValue = (type: XBNumericType): XBScalar =>
   type.kind === 'boolean' ? false : 0;
 
+/*
+ * XBV-434 / D20 / D26 -- GROUPING OF EVERY MULTI-OP BLOCK WHEN THE OUTPUT IS float32 (the generated C must match).
+ * f(x) = Math.fround(x); every "op" below rounds both operands and the result (A.add / A.sub / A.mul / A.div / A.neg).
+ * "const" = derived constant: computed in double from the parameters, rounded ONCE (D26 rule 6). Float64: plain operators.
+ * Parameters (Kp, gain, dt, ...) enter as operands, so they are rounded to float32 by the operation that uses them.
+ *
+ *   Sum / SUM_JUNCTION / VectorAdd  acc = 0; for port i = 1..n (port order): acc = acc + (sign_i * u_i)   (sign * u exact)
+ *   PRODUCT / VectorMul multiply    acc = 1; for i = 1..n: acc = acc * u_i
+ *   PRODUCT divide                  acc = u_1; for i = 2..n: acc = acc / u_i   (a single input gives 1 / u_1)
+ *   SumElements                     acc = 0; for k = 0..n-1 (index order): acc = acc + v_k
+ *   Mean (vector)                   acc as SumElements, then y = acc / n   (matrix: per column, rows in index order)
+ *   Max                             comparison only, no arithmetic
+ *   MatrixMul                       per element: acc = 0; for k = 0..n-1: acc = acc + (A[i][k] * B[k][j])
+ *   MatrixSolve                     partial pivoting; factor = a[r][p] / a[p][p]; a[r][c] = a[r][c] - (factor * a[p][c]);
+ *                                   b[r][c] = b[r][c] - (factor * b[p][c]); back substitution:
+ *                                   v = b[r][c]; for k = r+1..n-1: v = v - (a[r][k] * x[k]); x[r] = v / a[r][r]
+ *   INTEGRATOR_DISCRETE             y' = y + (dt * u)   (forward / backward Euler);
+ *                                   trapezoidal: y' = y + (h * (u + u_prev)),  h = const(0.5 * dt)
+ *   LOW_PASS_FILTER                 a = const(dt / (tau + dt)), om = const(1 - a) from the rounded a;
+ *                                   y' = (om * y) + (a * u)
+ *   HIGH_PASS_FILTER                a = const(tau / (tau + dt));  y' = a * ((y + u) - u_prev)
+ *   MOVING_AVERAGE                  acc = 0; for w = 0..W-1 (window slot order): acc = acc + buf_w;  y = acc / W
+ *   RATE_LIMITER                    up = const(rising * dt), dn = const(falling * dt);  delta = u - prev;
+ *                                   delta > up: y = prev + up;  delta < dn: y = prev + dn;  else y = u
+ *   STATE_SPACE / DISCRETE_TRANSFER_FUNCTION (the builder's controllable-canonical A, B, C, D, themselves rounded as operands)
+ *                                   ONE left-to-right chain per output / state row, starting with its first term (no leading 0):
+ *                                   y_r = ((C[r][0]*x_0 + C[r][1]*x_1 + ...) + D[r][0]*u_0) + D[r][1]*u_1 + ...  (C*x terms, then D*u terms);
+ *                                   x'_r = the same chain over the A*x terms, then the B*u terms (no separately rounded partial sums)
+ *   PID_CONTROLLER (canvas ports r, y; forward Euler shown, backward / tustin below)
+ *                                   e = r - y;  ed = (gamma * r) - y;  P = Kp * ((beta * r) - y)
+ *                                   I' = I + ((Ki * e) * dt)     (output term I, the previous integral)
+ *                                   dOut = (Kd * N) * (ed - D);  D' = D + ((N * (ed - D)) * dt)
+ *                                   u = (P + I) + dOut, then clamp to [min, max] (no arithmetic)
+ *                                   backward: I' = I + ((Ki*e)*dt) (also the output term);  with c1 = const(1 + N*dt):
+ *                                     dOut = ((Kd*N)*(ed - D)) / c1;  D' = (D + ((N*ed)*dt)) / c1
+ *                                   tustin: I' = I + (((Ki * (e + e_prev)) / 2) * dt);  c2 = const(2 + N*dt), c3 = const(2 - N*dt):
+ *                                     dOut = (((2*Kd)*N) * (ed - D)) / c2;  D' = ((D * c3) + (((2*N)*ed)*dt)) / c2
+ *                                   PID_BASIC / legacy path: same groupings with e from the input, and
+ *                                     u = ((Kp * e) + I') + derivative
+ *   PARK / INVERSE_PARK             c = cosf(theta), s = sinf(theta) (D23 libm);
+ *                                   park: d = (alpha * c) + (beta * s), q = ((-alpha) * s) + (beta * c);
+ *                                   inverse: alpha = (d * c) - (q * s), beta = (d * s) + (q * c)
+ *   CLARKE / INVERSE_CLARKE         s3 = const(sqrt(3)), sc = const(sqrt(2/3));
+ *                                   clarke: b = (ia + (2 * ib)) / s3; power invariant: a = sc * ((ia - (0.5 * ib)) - (0.5 * ic)),
+ *                                   b = (((sc * s3) * (ib - ic)) / 2);  inverse: h = (-0.5) * alpha, t = (s3 * beta) / 2,
+ *                                   b = h + t, c = h - t
+ *   libm blocks (SIN ... ACOSECH, VectorPow)  f(Math.fn(x)) on a float32 argument (D23; an input of another type is converted to
+ *                                   float32 first, a float32 signal already is one); reciprocals: COT = 1 / tanf(x), ACOT = atanf(1 / x), ...
+ * KALMAN_FILTER / EXTENDED_KALMAN_FILTER: the matrix algebra uses the xbStaticMatrix `*Arith` helpers for a float32 output (the C's grouping).
+ * Not converted here (reported):
+ * WHITE_NOISE / BAND_LIMITED_NOISE, WaveformGen (stimulus, stays double), continuous (solver-staged) derivatives.
+ */
+/**
+ * One left-to-right accumulation in the compute type (D26 rule 2): s = t0; s = s + t1; s = s + t2; ... It starts with the first
+ * term, like the C (no leading 0, so a sum of -0 terms is -0 on both sides); an empty sum is 0.
+ */
+const chainSum = (A: XBArith, terms: readonly number[]): number => (terms.length === 0
+  ? 0
+  : terms.slice(1).reduce((sum, term) => A.add(sum, term), terms[0]));
+
+/**
+ * XBV-434 / D26 rule 1: the arithmetic of an operation. When the operation's float output is float32 every operation
+ * (add, sub, mul, div, neg) rounds both operands and the result with Math.fround; a float64 output uses the plain
+ * operators and is unchanged.
+ */
+const arithOf = (runtime: XBRuntime, operation: XBSemanticOperation): XBArith => {
+  for (const signalId of operation.outputSignalIds) {
+    const type = runtime.ir.signals[signalId]?.numericType;
+    if (type !== undefined && type.kind !== 'boolean' && type.kind !== 'fixed') return xbArith(xbComputeTypeOf(type));
+  }
+  return xbArith('float64');
+};
+
+const oneElementScalar = (value: unknown): number | boolean | undefined => {
+  if (typeof value === 'number' || typeof value === 'boolean') return value;
+  let element: unknown;
+  if (Array.isArray(value)) {
+    if (value.length !== 1) return undefined;
+    element = value[0];
+  } else if (typeof value === 'string') {
+    const match = /^\s*\[([^\]]*)\]\s*$/.exec(value);
+    const tokens = (match ? match[1] : value).split(/[\s,]+/).filter((token) => token !== '');
+    if (tokens.length !== 1) return undefined;
+    element = tokens[0];
+  } else return undefined;
+  if (typeof element === 'number' || typeof element === 'boolean') return element;
+  if (typeof element === 'string' && element.trim() !== '' && Number.isFinite(Number(element))) return Number(element);
+  return undefined;
+};
+
 const parameter = (
   operation: XBSemanticOperation,
   names: readonly string[],
@@ -50,7 +151,8 @@ const parameter = (
 ): XBScalar => {
   for (const name of names) {
     const value = operation.parameters[name];
-    if (typeof value === 'number' || typeof value === 'boolean') return value;
+    const scalar = oneElementScalar(value);
+    if (scalar !== undefined) return scalar;
   }
   return fallback;
 };
@@ -260,7 +362,7 @@ const operationFaultContract = (
   fallback: operation.stateful ? 'previous-value' : 'zero',
   errorSignalId: operation.outputSignalIds.find((signalId) => {
     const portId = runtime.ir.signals[signalId]?.portId;
-    return portId === 'error' || (
+    return (portId === 'error' && operation.type !== 'PID_CONTROLLER') || (
       portId === 'e'
       && operation.type !== 'DATA_TYPE_CONVERSION'
       && operation.type !== 'NUMERIC_REPRESENTATION'
@@ -293,6 +395,18 @@ const recordOperationFault = (
       continue;
     }
     if (contract.fallback === 'previous-value') continue;
+    // D11: an out-of-domain float result is published as the non-finite value (NaN, like Simulink / libm) and raises the
+    // fault; it is not replaced by a fallback 0.
+    // D11 under every fault policy: a float result of VectorDiv by zero publishes the IEEE value (Inf / NaN) and a singular
+    // MatrixSolve publishes NaN, both with the fault raised (XBV-160); only integer / fixed-point outputs, which cannot hold
+    // a non-finite value, fall back to the default value.
+    const isFloatSignal = signal.numericType.kind === 'float32' || signal.numericType.kind === 'float64'
+      || signal.numericType.kind === 'float16' || signal.numericType.kind === 'float';
+    if (isFloatSignal && fault === 'solve-pivot-failure') {
+      runtime.signals[signalId] = Array.from({ length: signal.elementCount }, () => Number.NaN);
+      continue;
+    }
+    if (isFloatSignal && (fault === 'non-finite' || (fault === 'division-by-zero' && operation.type === 'VectorDiv'))) continue;
     runtime.signals[signalId] = Array.from(
       { length: signal.elementCount },
       () => defaultValue(signal.numericType),
@@ -310,10 +424,10 @@ const shouldRecordFault = (
   fault: XBNumericFault,
 ): boolean => {
   if (fault !== 'non-finite') return true;
-  if (['SATURATION', 'Saturation', 'DEADZONE', 'Deadzone', 'RateLimiter', 'RATE_LIMITER', 'POW', 'POWER', 'VectorPow', 'VECTOR_POW'].includes(operation.type)) return false;
+  if (['SATURATION', 'Saturation', 'DEADZONE', 'Deadzone', 'RateLimiter', 'RATE_LIMITER'].includes(operation.type)) return false;
   if (['GAIN', 'Gain'].includes(operation.type)) return true;
-  return operationFaultContract(runtime, operation).errorSignalId !== null
-    || runtime.ir.policy.numericFault === 'escalate';
+  // D11: non-finite results raise the numeric fault on every policy (the value stays NaN).
+  return true;
 };
 
 const hasSolvePivotFailure = (
@@ -391,6 +505,38 @@ const shapeFor = (
   signalId: string,
 ) => runtime.ir.signals[signalId]?.shape;
 
+// Relay with hysteresis (Simulink): direct feedthrough - the output of tick k follows the input of tick k and the
+// state of the previous tick (XBV-163).
+const relayOutputValue = (runtime: XBRuntime, operation: XBSemanticOperation): number | null => {
+  const onSlot = stateSlotForRole(operation, 'current_on');
+  if (onSlot === undefined) return null;
+  const u = Number(signalValues(runtime, operation.inputSignalIds[0] ?? '')[0] ?? 0);
+  const on = Number(parameter(operation, ['switchOn'], 1));
+  const off = Number(parameter(operation, ['switchOff'], 0));
+  const currentOnPrev = Boolean((runtime.stateSlots[onSlot.id] ?? onSlot.initialValues)[0]);
+  const currentOn = u >= on || (currentOnPrev && u > off);
+  const onValue = Number(parameter(operation, ['onValue'], 1));
+  const offValue = Number(parameter(operation, ['offValue'], 0));
+  return currentOn ? onValue : offValue;
+};
+
+// Shift counts follow Simulink and the canvas (XBV-161): a count >= 32 shifts every bit out (0, or -1 for a negative
+// value under the arithmetic right shift), a negative count shifts the other way. int32 two's complement (D10).
+const SHIFT_WORD_LENGTH = 32;
+// XBV-172 (D11): a non-finite operand gives NaN (not ToInt32(Inf) = 0); the non-finite write raises the numeric fault.
+const shiftLeft32 = (value: number, count: number): number => {
+  const c = Math.trunc(count);
+  if (!Number.isFinite(value) || !Number.isFinite(count)) return Number.NaN;
+  if (c < 0) return shiftRight32(value, -c);
+  return c >= SHIFT_WORD_LENGTH ? 0 : (value << c) | 0;
+};
+const shiftRight32 = (value: number, count: number): number => {
+  const c = Math.trunc(count);
+  if (!Number.isFinite(value) || !Number.isFinite(count)) return Number.NaN;
+  if (c < 0) return shiftLeft32(value, -c);
+  return c >= SHIFT_WORD_LENGTH ? ((value | 0) < 0 ? -1 : 0) : (value >> c) | 0;
+};
+
 const matrixShape = (
   runtime: XBRuntime,
   signalId: string,
@@ -419,6 +565,7 @@ const boundedSolve = (
   dimension: number,
   rightColumns: number,
   maximumDimension: number,
+  A: XBArith = xbArith('float64'),
 ): XBScalar[] => {
   if (!Number.isSafeInteger(maximumDimension) || maximumDimension < 1 || maximumDimension > 8
     || dimension > 8 || rightColumns > 8
@@ -427,8 +574,8 @@ const boundedSolve = (
       `X-Bridges MatrixSolve dimensions must not exceed static maximum 8 (configured ${maximumDimension})`,
     );
   }
-  const a = matrix.map(Number);
-  const b = right.map(Number);
+  const a = matrix.map((value) => A.round(Number(value)));
+  const b = right.map((value) => A.round(Number(value)));
   const solution = Array.from({ length: dimension * rightColumns }, () => 0);
   for (let pivot = 0; pivot < dimension; pivot++) {
     let selected = pivot;
@@ -449,13 +596,13 @@ const boundedSolve = (
       }
     }
     for (let row = pivot + 1; row < dimension; row++) {
-      const factor = a[row * dimension + pivot] / a[pivot * dimension + pivot];
+      const factor = A.div(a[row * dimension + pivot], a[pivot * dimension + pivot]);
       a[row * dimension + pivot] = 0;
       for (let column = pivot + 1; column < dimension; column++) {
-        a[row * dimension + column] -= factor * a[pivot * dimension + column];
+        a[row * dimension + column] = A.sub(a[row * dimension + column], A.mul(factor, a[pivot * dimension + column]));
       }
       for (let column = 0; column < rightColumns; column++) {
-        b[row * rightColumns + column] -= factor * b[pivot * rightColumns + column];
+        b[row * rightColumns + column] = A.sub(b[row * rightColumns + column], A.mul(factor, b[pivot * rightColumns + column]));
       }
     }
   }
@@ -463,9 +610,9 @@ const boundedSolve = (
     for (let column = 0; column < rightColumns; column++) {
       let value = b[row * rightColumns + column];
       for (let k = row + 1; k < dimension; k++) {
-        value -= a[row * dimension + k] * Number(solution[k * rightColumns + column]);
+        value = A.sub(value, A.mul(a[row * dimension + k], Number(solution[k * rightColumns + column])));
       }
-      solution[row * rightColumns + column] = value / a[row * dimension + row];
+      solution[row * rightColumns + column] = A.div(value, a[row * dimension + row]);
     }
   }
   return solution;
@@ -499,13 +646,29 @@ const matrixParameter = (
   return fallback;
 };
 
+const filterTau = (operation: XBSemanticOperation): number =>
+  1 / (2 * Math.PI * Number(parameter(operation, ['cutoff_frequency', 'cutoffFrequency', 'fc'], 1)));
+
 const evaluateDirectOperation = (
   runtime: XBRuntime,
   operation: XBSemanticOperation,
   faults: XBNumericFault[] = [],
 ): readonly (readonly XBScalar[])[] => {
-  const inputs = operation.inputSignalIds.map((signalId) =>
-    signalValues(runtime, signalId));
+  const A = arithOf(runtime, operation);
+  // D26 rule 1: with a float32 compute type an input of another type (float64, integer, fixed point) is converted to
+  // float32 first. A float32 signal already holds a float32 value (every write rounds), so it is read as it is; that is
+  // also why the libm argument below needs no second rounding.
+  const inputs = operation.inputSignalIds.map((signalId) => {
+    const values = signalValues(runtime, signalId);
+    if (A.computeType !== 'float32') return values;
+    const type = runtime.ir.signals[signalId]?.numericType;
+    if (type === undefined || type.kind === 'boolean' || xbComputeTypeOf(type) === 'float32') return values;
+    return values.map((value) => (typeof value === 'number' ? Math.fround(value) : value));
+  });
+  // D23: libm on a (float32) argument, result rounded to float32; float64 calls the function itself.
+  const L = (fn: (x: number) => number): ((x: number) => number) => (A.computeType === 'float32'
+    ? (x: number): number => Math.fround(fn(x))
+    : fn);
   switch (operation.type) {
     case 'Constant':
       return [parameterValues(
@@ -530,17 +693,28 @@ const evaluateDirectOperation = (
     case 'Sum':
     case 'SUM_JUNCTION':
     case 'VectorAdd': {
+      const signs = xbSumSigns(operation.parameters.signs, inputs.length);
       const result = inputs.reduce<readonly XBScalar[]>(
-        (sum, input) => binary(sum, input, (left, right) => left + right),
+        (sum, input, index) => binary(sum, input,
+          (left, right) => A.add(left, A.mul(signs[index] ?? 1, right))),
         [0],
       );
       return [result];
     }
     case 'PRODUCT':
     case 'VectorMul': {
+      if (operation.type === 'PRODUCT' && operation.parameters.operation === 'divide') {
+        // Simulink Product '/': y = u1 / u2 / ... (a single input gives 1/u1); IEEE results for x/0 (fault via non-finite).
+        if (inputs.length === 0) return [[1]];
+        if (inputs.length === 1) return [binary([1], inputs[0], (left, right) => A.div(left, right))];
+        return [inputs.slice(1).reduce<readonly XBScalar[]>(
+          (quotient, input) => binary(quotient, input, (left, right) => A.div(left, right)),
+          inputs[0],
+        )];
+      }
       const result = inputs.reduce<readonly XBScalar[]>(
         (product, input) =>
-          binary(product, input, (left, right) => left * right),
+          binary(product, input, (left, right) => A.mul(left, right)),
         [1],
       );
       return [result];
@@ -573,8 +747,10 @@ const evaluateDirectOperation = (
         const column = index % outputShape.columns;
         let total = 0;
         for (let k = 0; k < leftShape.columns; k++) {
-          total += Number(inputs[0][row * leftShape.columns + k])
-            * Number(inputs[1][k * rightShape.columns + column]);
+          total = A.add(total, A.mul(
+            Number(inputs[0][row * leftShape.columns + k]),
+            Number(inputs[1][k * rightShape.columns + column]),
+          ));
         }
         return total;
       })];
@@ -659,11 +835,13 @@ const evaluateDirectOperation = (
       if (inputId === undefined || outputId === undefined) return [[0]];
       const inputShape = matrixShape(runtime, inputId);
       const outputShape = matrixShape(runtime, outputId);
-      const rowStart = Number(parameter(operation, ['rowStart'], 0));
-      const rowEnd = Number(parameter(operation, ['rowEnd'], inputShape.rows - 1));
-      const colStart = Number(parameter(operation, ['colStart'], 0));
-      const colEnd = Number(parameter(operation, ['colEnd'], inputShape.columns - 1));
-      if (rowEnd - rowStart + 1 !== outputShape.rows || colEnd - colStart + 1 !== outputShape.columns
+      // Simulink Submatrix: one-based inclusive indices, every default 1 (XBV-154); stored zero-based below.
+      const rowStart = Number(parameter(operation, ['rowStart'], 1)) - 1;
+      const rowEnd = Number(parameter(operation, ['rowEnd'], 1)) - 1;
+      const colStart = Number(parameter(operation, ['colStart'], 1)) - 1;
+      const colEnd = Number(parameter(operation, ['colEnd'], 1)) - 1;
+      if (![rowStart, rowEnd, colStart, colEnd].every(Number.isInteger)
+        || rowEnd - rowStart + 1 !== outputShape.rows || colEnd - colStart + 1 !== outputShape.columns
         || rowStart < 0 || colStart < 0 || rowEnd >= inputShape.rows || colEnd >= inputShape.columns) {
         throw new Error(`X-Bridges SubMatrix '${operation.id}' has invalid static bounds`);
       }
@@ -685,34 +863,46 @@ const evaluateDirectOperation = (
         throw new Error(`X-Bridges MatrixSolve '${operation.id}' has incompatible static shapes`);
       }
       return [boundedSolve(inputs[0] ?? [], inputs[1] ?? [], matrixRows, rightCols,
-        Number(parameter(operation, ['maxDimension', 'maximumDimension'], 8)))];
+        Number(parameter(operation, ['maxDimension', 'maximumDimension'], 8)), A)];
     }
     case 'CLARKE_TRANSFORM': {
       const ia = Number(inputs[0]?.[0] ?? 0);
       const ib = Number(inputs[1]?.[0] ?? 0);
       const ic = Number(inputs[2]?.[0] ?? 0);
+      // D26 rule 6: sqrt(2/3) and sqrt(3) are constants of the block, rounded once; the signal arithmetic is per operation.
+      const sqrt3 = A.round(Math.sqrt(3));
       if (operation.parameters.mode === 'power_invariant') {
-        const scale = Math.sqrt(2 / 3);
-        return [[scale * (ia - 0.5 * ib - 0.5 * ic)], [scale * Math.sqrt(3) * (ib - ic) / 2]];
+        const scale = A.round(Math.sqrt(2 / 3));
+        return [
+          [A.mul(scale, A.sub(A.sub(ia, A.mul(0.5, ib)), A.mul(0.5, ic)))],
+          [A.div(A.mul(A.mul(scale, sqrt3), A.sub(ib, ic)), 2)],
+        ];
       }
-      return [[ia], [(ia + 2 * ib) / Math.sqrt(3)]];
+      return [[ia], [A.div(A.add(ia, A.mul(2, ib)), sqrt3)]];
     }
     case 'PARK_TRANSFORM': {
       const alpha = Number(inputs[0]?.[0] ?? 0);
       const beta = Number(inputs[1]?.[0] ?? 0);
       const theta = Number(inputs[2]?.[0] ?? 0);
-      return [[alpha * Math.cos(theta) + beta * Math.sin(theta)], [-alpha * Math.sin(theta) + beta * Math.cos(theta)]];
+      const cosT = L(Math.cos)(theta);
+      const sinT = L(Math.sin)(theta);
+      return [[A.add(A.mul(alpha, cosT), A.mul(beta, sinT))], [A.add(A.mul(A.neg(alpha), sinT), A.mul(beta, cosT))]];
     }
     case 'INVERSE_PARK': {
       const d = Number(inputs[0]?.[0] ?? 0);
       const q = Number(inputs[1]?.[0] ?? 0);
       const theta = Number(inputs[2]?.[0] ?? 0);
-      return [[d * Math.cos(theta) - q * Math.sin(theta)], [d * Math.sin(theta) + q * Math.cos(theta)]];
+      const cosT = L(Math.cos)(theta);
+      const sinT = L(Math.sin)(theta);
+      return [[A.sub(A.mul(d, cosT), A.mul(q, sinT))], [A.add(A.mul(d, sinT), A.mul(q, cosT))]];
     }
     case 'INVERSE_CLARKE': {
       const alpha = Number(inputs[0]?.[0] ?? 0);
       const beta = Number(inputs[1]?.[0] ?? 0);
-      return [[alpha], [-0.5 * alpha + Math.sqrt(3) * beta / 2], [-0.5 * alpha - Math.sqrt(3) * beta / 2]];
+      const sqrt3 = A.round(Math.sqrt(3));
+      const halfAlpha = A.mul(-0.5, alpha);
+      const side = A.div(A.mul(sqrt3, beta), 2);
+      return [[alpha], [A.add(halfAlpha, side)], [A.sub(halfAlpha, side)]];
     }
     case 'AND':
       return [[inputs.every((input) => input.every(Boolean))]];
@@ -732,17 +922,17 @@ const evaluateDirectOperation = (
       return [[activeCount % 2 === 1]];
     }
     case 'BitwiseAND':
-      return [binary(inputs[0] ?? [0], inputs[1] ?? [0], (left, right) => (Number(left) & Number(right)) >>> 0)];
+      return [binary(inputs[0] ?? [0], inputs[1] ?? [0], (left, right) => (Number(left) & Number(right)) | 0)];
     case 'BitwiseOR':
-      return [binary(inputs[0] ?? [0], inputs[1] ?? [0], (left, right) => (Number(left) | Number(right)) >>> 0)];
+      return [binary(inputs[0] ?? [0], inputs[1] ?? [0], (left, right) => (Number(left) | Number(right)) | 0)];
     case 'BitwiseXOR':
-      return [binary(inputs[0] ?? [0], inputs[1] ?? [0], (left, right) => (Number(left) ^ Number(right)) >>> 0)];
+      return [binary(inputs[0] ?? [0], inputs[1] ?? [0], (left, right) => (Number(left) ^ Number(right)) | 0)];
     case 'BitwiseNOT':
-      return [unary(inputs[0] ?? [0], (value) => (~Number(value)) >>> 0)];
+      return [unary(inputs[0] ?? [0], (value) => (~Number(value)) | 0)];
     case 'ShiftLeft':
-      return [binary(inputs[0] ?? [0], inputs[1] ?? [0], (left, right) => (Number(left) << Number(right)) >>> 0)];
+      return [binary(inputs[0] ?? [0], inputs[1] ?? [0], (left, right) => shiftLeft32(Number(left), Number(right)))];
     case 'ShiftRight':
-      return [binary(inputs[0] ?? [0], inputs[1] ?? [0], (left, right) => (Number(left) >> Number(right)) >>> 0)];
+      return [binary(inputs[0] ?? [0], inputs[1] ?? [0], (left, right) => shiftRight32(Number(left), Number(right)))];
     case 'SWITCH': {
       const getSignal = (kw: string[]) => {
         const idx = operation.inputSignalIds.findIndex((id) => {
@@ -752,15 +942,20 @@ const evaluateDirectOperation = (
         return idx >= 0 ? inputs[idx] : undefined;
       };
       const ctrlSignal = getSignal(['ctrl', 'control', 'cond', 'condition']);
-      const ctrl = Number((ctrlSignal ?? (operation.inputSignalIds.length === 3 ? inputs[0] : inputs[1]))?.[0] ?? 0);
+      // The control decision is a mode: decided at the major step and held during the rk4 minor stages (Simulink Switch).
+      const heldInputs = runtime.heldInputs?.get(operation.id);
+      const ctrlIndex = ctrlSignal === undefined ? (operation.inputSignalIds.length === 3 ? 0 : 1) : inputs.indexOf(ctrlSignal);
+      const ctrl = Number((heldInputs?.[ctrlIndex] ?? ctrlSignal ?? (operation.inputSignalIds.length === 3 ? inputs[0] : inputs[1]))?.[0] ?? 0);
       const u1 = getSignal(['u1', 'in1', 'pass', 'u_true']) ?? (ctrlSignal === inputs[0] ? inputs[1] : inputs[0]) ?? [0];
       const u2 = getSignal(['u2', 'in2', 'fail', 'u_false']) ?? inputs[2] ?? [0];
-      const threshold = Number(parameter(operation, ['threshold', 'Threshold'], 0.5));
-      const criteria = String(parameter(operation, ['criteria'], 0) || 'u2 >= Threshold');
+      const threshold = Number(parameter(operation, ['threshold', 'Threshold'], 0));
+      const criteria = String(parameter(operation, ['criteria'], 0) || '>=');
       let pass = false;
-      if (criteria === 'u2 > Threshold') pass = ctrl > threshold;
+      if (criteria === '>' || criteria === 'u2 > Threshold') pass = ctrl > threshold;
+      else if (criteria === '<') pass = ctrl < threshold;
+      else if (criteria === '<=') pass = ctrl <= threshold;
       else if (criteria === 'u2 ~= 0') pass = ctrl !== 0;
-      else pass = ctrl >= threshold;
+      else pass = ctrl >= threshold; // '>=' (Simulink default), 'u2 >= Threshold' or missing
       return [pass ? u1 : u2];
     }
     case 'IF_ELSE': {
@@ -798,30 +993,30 @@ const evaluateDirectOperation = (
         padded.slice(idx * elementsPerOutput, (idx + 1) * elementsPerOutput),
       );
     }
-    case 'SIN': return [unary(inputs[0] ?? [0], Math.sin)];
-    case 'COS': return [unary(inputs[0] ?? [0], Math.cos)];
-    case 'TAN': return [unary(inputs[0] ?? [0], Math.tan)];
-    case 'COT': return [unary(inputs[0] ?? [0], (x) => 1 / Math.tan(x))];
-    case 'SEC': return [unary(inputs[0] ?? [0], (x) => 1 / Math.cos(x))];
-    case 'COSEC': return [unary(inputs[0] ?? [0], (x) => 1 / Math.sin(x))];
-    case 'ASIN': return [unary(inputs[0] ?? [0], Math.asin)];
-    case 'ACOS': return [unary(inputs[0] ?? [0], Math.acos)];
-    case 'ATAN': return [unary(inputs[0] ?? [0], Math.atan)];
-    case 'ACOT': return [unary(inputs[0] ?? [0], (x) => Math.atan(1 / x))];
-    case 'ASEC': return [unary(inputs[0] ?? [0], (x) => Math.acos(1 / x))];
-    case 'ACOSEC': return [unary(inputs[0] ?? [0], (x) => Math.asin(1 / x))];
-    case 'SINH': return [unary(inputs[0] ?? [0], Math.sinh)];
-    case 'COSH': return [unary(inputs[0] ?? [0], Math.cosh)];
-    case 'TANH': return [unary(inputs[0] ?? [0], Math.tanh)];
-    case 'COTH': return [unary(inputs[0] ?? [0], (x) => 1 / Math.tanh(x))];
-    case 'SECH': return [unary(inputs[0] ?? [0], (x) => 1 / Math.cosh(x))];
-    case 'COSECH': return [unary(inputs[0] ?? [0], (x) => 1 / Math.sinh(x))];
-    case 'ASINH': return [unary(inputs[0] ?? [0], Math.asinh)];
-    case 'ACOSH': return [unary(inputs[0] ?? [0], Math.acosh)];
-    case 'ATANH': return [unary(inputs[0] ?? [0], Math.atanh)];
-    case 'ACOTH': return [unary(inputs[0] ?? [0], (x) => Math.atanh(1 / x))];
-    case 'ASECH': return [unary(inputs[0] ?? [0], (x) => Math.acosh(1 / x))];
-    case 'ACOSECH': return [unary(inputs[0] ?? [0], (x) => Math.asinh(1 / x))];
+    case 'SIN': return [unary(inputs[0] ?? [0], L(Math.sin))];
+    case 'COS': return [unary(inputs[0] ?? [0], L(Math.cos))];
+    case 'TAN': return [unary(inputs[0] ?? [0], L(Math.tan))];
+    case 'COT': return [unary(inputs[0] ?? [0], (x) => A.div(1, L(Math.tan)(x)))];
+    case 'SEC': return [unary(inputs[0] ?? [0], (x) => A.div(1, L(Math.cos)(x)))];
+    case 'COSEC': return [unary(inputs[0] ?? [0], (x) => A.div(1, L(Math.sin)(x)))];
+    case 'ASIN': return [unary(inputs[0] ?? [0], L(Math.asin))];
+    case 'ACOS': return [unary(inputs[0] ?? [0], L(Math.acos))];
+    case 'ATAN': return [unary(inputs[0] ?? [0], L(Math.atan))];
+    case 'ACOT': return [unary(inputs[0] ?? [0], (x) => L(Math.atan)(A.div(1, x)))];
+    case 'ASEC': return [unary(inputs[0] ?? [0], (x) => L(Math.acos)(A.div(1, x)))];
+    case 'ACOSEC': return [unary(inputs[0] ?? [0], (x) => L(Math.asin)(A.div(1, x)))];
+    case 'SINH': return [unary(inputs[0] ?? [0], L(Math.sinh))];
+    case 'COSH': return [unary(inputs[0] ?? [0], L(Math.cosh))];
+    case 'TANH': return [unary(inputs[0] ?? [0], L(Math.tanh))];
+    case 'COTH': return [unary(inputs[0] ?? [0], (x) => A.div(1, L(Math.tanh)(x)))];
+    case 'SECH': return [unary(inputs[0] ?? [0], (x) => A.div(1, L(Math.cosh)(x)))];
+    case 'COSECH': return [unary(inputs[0] ?? [0], (x) => A.div(1, L(Math.sinh)(x)))];
+    case 'ASINH': return [unary(inputs[0] ?? [0], L(Math.asinh))];
+    case 'ACOSH': return [unary(inputs[0] ?? [0], L(Math.acosh))];
+    case 'ATANH': return [unary(inputs[0] ?? [0], L(Math.atanh))];
+    case 'ACOTH': return [unary(inputs[0] ?? [0], (x) => L(Math.atanh)(A.div(1, x)))];
+    case 'ASECH': return [unary(inputs[0] ?? [0], (x) => L(Math.acosh)(A.div(1, x)))];
+    case 'ACOSECH': return [unary(inputs[0] ?? [0], (x) => L(Math.asinh)(A.div(1, x)))];
     case 'TERMINATOR':
       return [];
     case 'SATURATION': {
@@ -831,13 +1026,16 @@ const evaluateDirectOperation = (
       const lowerArr = Array.isArray(lower) ? lower.map(Number) : [Number(lower)];
       const upperArr = Array.isArray(upper) ? upper.map(Number) : [Number(upper)];
 
+      const held = runtime.heldInputs?.get(operation.id)?.[0];
       const res = inputs0.map((uVal, idx) => {
         const u = Number(uVal);
         if (Number.isNaN(u)) return NaN;
         const l = lowerArr[idx % lowerArr.length];
         const h = upperArr[idx % upperArr.length];
-        if (u > h) return h;
-        if (u < l) return l;
+        // The region (above, below, linear) is a mode held during the minor stages; the output follows the stage input.
+        const m = held === undefined ? u : Number(held[idx % held.length]);
+        if (m > h) return h;
+        if (m < l) return l;
         return u;
       });
       return [res];
@@ -849,13 +1047,15 @@ const evaluateDirectOperation = (
       const lowerArr = Array.isArray(lower) ? lower.map(Number) : [Number(lower)];
       const upperArr = Array.isArray(upper) ? upper.map(Number) : [Number(upper)];
 
+      const held = runtime.heldInputs?.get(operation.id)?.[0];
       const res = inputs0.map((uVal, idx) => {
         const u = Number(uVal);
         if (Number.isNaN(u)) return NaN;
         const l = lowerArr[idx % lowerArr.length];
         const h = upperArr[idx % upperArr.length];
-        if (u > h) return u - h;
-        if (u < l) return u - l;
+        const m = held === undefined ? u : Number(held[idx % held.length]);
+        if (m > h) return u - h;
+        if (m < l) return u - l;
         return 0;
       });
       return [res];
@@ -870,63 +1070,97 @@ const evaluateDirectOperation = (
         : -Math.abs(Number(parameter(operation, ['fallingLimit'], 1)));
       const rawDt = operation.parameters.sampleTime ?? operation.parameters.dt;
       const parsedDt = typeof rawDt === 'number' ? rawDt : (typeof rawDt === 'string' ? parseFloat(rawDt) : NaN);
-      const dt = Number.isFinite(parsedDt) && parsedDt > 0 ? parsedDt : (runtime.ir.solver?.stepSeconds ?? 0.01);
+      // D12: with an inherited/continuous sample time the first output is the initial condition (no time elapsed).
+    const dt = operation.parameters.sampleTimeInherited === true && (runtime.simTime ?? 0) === 0
+      ? 0
+      : (Number.isFinite(parsedDt) && parsedDt > 0 ? parsedDt : (runtime.ir.solver?.stepSeconds ?? 0.01));
 
-      const maxIncrease = rising * dt;
-      const maxDecrease = falling * dt;
+      // D26 rule 6: rate * dt is a derived constant of the block, rounded once.
+      const maxIncrease = A.round(rising * dt);
+      const maxDecrease = A.round(falling * dt);
 
       const yVec = uSig.map((uVal, idx) => {
         const u = Number(uVal);
         const prev = prevSig[idx % prevSig.length] ?? 0;
         if (Number.isNaN(u) || Number.isNaN(prev)) return NaN;
-        const delta = u - prev;
-        if (delta > maxIncrease) return prev + maxIncrease;
-        if (delta < maxDecrease) return prev + maxDecrease;
+        const delta = A.sub(u, prev);
+        if (delta > maxIncrease) return A.add(prev, maxIncrease);
+        if (delta < maxDecrease) return A.add(prev, maxDecrease);
         return u;
       });
       return [yVec];
     }
     case 'LOW_PASS_FILTER': {
       const prevYSlot = stateSlotForRole(operation, 'prev_y');
-      const prev_y = prevYSlot ? Number((runtime.stateSlots[prevYSlot.id] ?? prevYSlot.initialValues)[0] ?? 0) : 0;
-      const u = Number(inputs[0]?.[0] ?? 0);
+      const prevY = prevYSlot ? (runtime.stateSlots[prevYSlot.id] ?? prevYSlot.initialValues).map(Number) : [0];
+      if (isContinuousFilter(operation)) return [prevY];
+      const u = broadcast(inputs[0] ?? [0], prevY.length, operation.id);
       const fc = Number(parameter(operation, ['cutoff_frequency', 'cutoffFrequency', 'fc'], 1));
       const dt = Number(parameter(operation, ['sample_time', 'sampleTime', 'dt'], runtime.ir.solver.stepSeconds));
       const tau = 1 / (2 * Math.PI * fc);
-      const alpha = dt / (tau + dt);
-      const y = (1 - alpha) * prev_y + alpha * u;
-      return [[y]];
+      // D26 rule 6: alpha is computed in double and rounded once; om = 1 - alpha is rounded once from the rounded alpha.
+      const alpha = A.round(dt / (tau + dt));
+      const oneMinusAlpha = A.round(1 - alpha);
+      return [prevY.map((prev_y, index) => A.add(A.mul(oneMinusAlpha, prev_y), A.mul(alpha, Number(u[index]))))];
     }
     case 'HIGH_PASS_FILTER': {
       const prevYSlot = stateSlotForRole(operation, 'prev_y');
       const prevUSlot = stateSlotForRole(operation, 'prev_u');
-      const prev_y = prevYSlot ? Number((runtime.stateSlots[prevYSlot.id] ?? prevYSlot.initialValues)[0] ?? 0) : 0;
-      const prev_u = prevUSlot ? Number((runtime.stateSlots[prevUSlot.id] ?? prevUSlot.initialValues)[0] ?? 0) : 0;
-      const u = Number(inputs[0]?.[0] ?? 0);
+      const prevY = prevYSlot ? (runtime.stateSlots[prevYSlot.id] ?? prevYSlot.initialValues).map(Number) : [0];
+      const prevU = prevUSlot ? (runtime.stateSlots[prevUSlot.id] ?? prevUSlot.initialValues).map(Number) : [0];
+      const u = broadcast(inputs[0] ?? [0], prevY.length, operation.id);
+      if (isContinuousFilter(operation)) return [prevY.map((x, index) => Number(u[index]) - x)];
       const fc = Number(parameter(operation, ['cutoff_frequency', 'cutoffFrequency', 'fc'], 1));
       const dt = Number(parameter(operation, ['sample_time', 'sampleTime', 'dt'], runtime.ir.solver.stepSeconds));
       const tau = 1 / (2 * Math.PI * fc);
-      const alpha = tau / (tau + dt);
-      const y = alpha * (prev_y + u - prev_u);
-      return [[y]];
+      const alpha = A.round(tau / (tau + dt));
+      return [prevY.map((prev_y, index) => A.mul(alpha, A.sub(A.add(prev_y, Number(u[index])), prevU[index] ?? 0)))];
     }
     case 'MOVING_AVERAGE': {
       const bufferSlot = stateSlotForRole(operation, 'buffer');
       const indexSlot = stateSlotForRole(operation, 'index');
-      const u = Number(inputs[0]?.[0] ?? 0);
       if (bufferSlot && indexSlot) {
         const currentBuf = [...(runtime.stateSlots[bufferSlot.id] ?? bufferSlot.initialValues)];
         const idx = Number((runtime.stateSlots[indexSlot.id] ?? indexSlot.initialValues)[0] ?? 0);
-        const windowSize = bufferSlot.shape.kind === 'vector' ? bufferSlot.shape.length : 4;
-        currentBuf[idx] = u;
-        const sum = currentBuf.slice(0, windowSize).reduce((acc: number, val) => acc + Number(val), 0);
-        return [[sum / windowSize]];
+        const elementCount = Math.max(1, inputs[0]?.length ?? 1);
+        const windowSize = Math.max(1, Math.floor(currentBuf.length / elementCount));
+        const u = broadcast(inputs[0] ?? [0], elementCount, operation.id);
+        return [Array.from({ length: elementCount }, (_, element) => {
+          let sum = 0;
+          for (let w = 0; w < windowSize; w++) {
+            sum = A.add(sum, Number(w === idx ? u[element] : currentBuf[w * elementCount + element]));
+          }
+          return A.div(sum, windowSize);
+        })];
       }
-      return [[u]];
+      return [inputs[0] ?? [0]];
     }
     case 'PID_BASIC':
     case 'PID_CONTROLLER': {
-      return [[pidValues(runtime, operation).output]];
+      const values = pidValues(runtime, operation);
+      if (operation.type === 'PID_CONTROLLER') {
+        return operation.outputSignalIds.map((signalId) => [pidPortValue(runtime, signalId, values)]);
+      }
+      return [[values.output]];
+    }
+    case 'INTEGRATOR_DISCRETE': {
+      // Direct-feedthrough methods only: y(k) = y(k-1) + T*u(k) (backward Euler),
+      // y(k) = y(k-1) + T/2*(u(k) + u(k-1)) (Tustin); the state slot holds y(k-1).
+      const dt = Number(parameter(operation, ['sample_time', 'sampleTime', 'dt'], 1));
+      const method = String(operation.parameters.method ?? 'forward_euler');
+      const yPrevSlot = operation.state?.slots.find((s) => s.role !== 'u_prev');
+      const uPrevSlot = stateSlotForRole(operation, 'u_prev');
+      const yPrev = yPrevSlot ? (runtime.stateSlots[yPrevSlot.id] ?? yPrevSlot.initialValues) : [0];
+      const uPrev = uPrevSlot ? (runtime.stateSlots[uPrevSlot.id] ?? uPrevSlot.initialValues) : [];
+      const u = inputs[0] ?? [0];
+      const tustin = method === 'trapezoidal' || method === 'tustin';
+      // D26 rule 6: dt/2 is a derived constant (double, rounded once); y = y + (dt/2) * (u + u_prev), one rounding per operation.
+      const halfDt = A.round(0.5 * dt);
+      return [yPrev.map((value, index) => {
+        const uCurr = Number(u[index % u.length] ?? 0);
+        const uOld = Number(uPrev[index] ?? 0);
+        return A.add(Number(value), tustin ? A.mul(halfDt, A.add(uCurr, uOld)) : A.mul(dt, uCurr));
+      })];
     }
     case 'DISCRETE_TRANSFER_FUNCTION':
     case 'STATE_SPACE': {
@@ -948,10 +1182,10 @@ const evaluateDirectOperation = (
       const rawX = xSlot ? runtime.stateSlots[xSlot.id] : undefined;
       const x = (rawX && rawX.length === nStates ? rawX : (xSlot?.initialValues ?? Array(nStates).fill(0))).map(Number);
       const u = (inputs[0] ?? [0]).map(Number);
-      const y = c.map((cRow, row) =>
-        cRow.reduce((sum, val, col) => sum + val * (x[col] ?? 0), 0)
-        + (d[row] ?? []).reduce((sum, val, col) => sum + val * (u[col] ?? 0), 0),
-      );
+      // D26 rule 2: ONE left-to-right chain, C*x terms then D*u terms (the generator's grouping), not (sum C*x) + (sum D*u)
+      const y = c.map((cRow, row) => chainSum(A,
+        [...cRow.map((val, col) => A.mul(val, x[col] ?? 0)), ...(d[row] ?? []).map((val, col) => A.mul(val, u[col] ?? 0))],
+      ));
       return operation.outputSignalIds.map((signalId) => {
         const portId = runtime.ir.signals[signalId]?.portId;
         if (portId === 'x' || (xSlot && signalId === xSlot.signalId)) {
@@ -970,7 +1204,7 @@ const evaluateDirectOperation = (
         ?? Number(parameter(operation, ['final_value', 'finalValue', 'final'], 1));
       const t = runtime.simTime ?? 0;
       const beforeThreshold = operation.stepParameters
-        ? Math.round((t + runtime.ir.solver.stepSeconds) * 1000)
+        ? Math.round(t * 1000)
         < operation.stepParameters.threshold.milliseconds
         : t < stepTime;
       return [[beforeThreshold ? initial : final]];
@@ -1025,16 +1259,16 @@ const evaluateDirectOperation = (
       const arg = 2.0 * Math.PI * freq * t + phase;
       let val = bias;
       if (type === 'sine' || type === 'sin') {
-        val += amp * Math.sin(arg);
+        val += amp * accurateSin(arg);
       } else if (type === 'square') {
-        val += amp * (Math.sin(arg) >= 0 ? 1 : -1);
+        val += amp * (accurateSin(arg) >= 0 ? 1 : -1);
       } else if (type === 'triangle') {
-        val += amp * (2.0 / Math.PI) * Math.asin(Math.sin(arg));
+        val += amp * (2.0 / Math.PI) * Math.asin(accurateSin(arg));
       } else if (type === 'sawtooth') {
         const u = freq * t + phase / (2.0 * Math.PI);
         val += amp * (2.0 * (u - Math.floor(u)) - 1);
       } else {
-        val += amp * Math.sin(arg);
+        val += amp * accurateSin(arg);
       }
       return [[val]];
     }
@@ -1049,22 +1283,35 @@ const evaluateDirectOperation = (
         throw new Error(`X-Bridges VectorPow '${operation.id}' connected exponent input is empty`);
       }
       const expValues = exponentInput ?? [Number(parameter(operation, ['exponent', 'power'], 1))];
-      return [binary(baseInput, expValues, (base, exp) => Math.pow(Number(base), Number(exp)))];
+      const powf = (base: number, exp: number): number => (A.computeType === 'float32'
+        ? Math.fround(Math.pow(Math.fround(base), Math.fround(exp)))
+        : Math.pow(base, exp));
+      return [binary(baseInput, expValues, (base, exp) => powf(Number(base), Number(exp)))];
     }
     case 'SumElements': {
       const input = inputs[0];
       if (!input || input.length === 0) {
         throw new Error(`X-Bridges SumElements '${operation.id}' requires non-empty input vector`);
       }
-      return [[input.reduce((sum: number, val) => sum + Number(val), 0)]];
+      return [[input.reduce((sum: number, val) => A.add(sum, Number(val)), 0)]];
     }
     case 'Mean': {
       const input = inputs[0];
       if (!input || input.length === 0) {
         throw new Error(`X-Bridges Mean '${operation.id}' requires non-empty input vector`);
       }
-      const sum = input.reduce((acc: number, val) => acc + Number(val), 0);
-      return [[sum / input.length]];
+      // MATLAB mean / Simulink Mean (each column): a matrix gives its column means (XBV-154).
+      const meanInputId = operation.inputSignalIds[0];
+      const meanShape = meanInputId === undefined ? undefined : shapeFor(runtime, meanInputId);
+      if (meanShape?.kind === 'matrix') {
+        return [Array.from({ length: meanShape.columns }, (_, column) => {
+          let columnSum = 0;
+          for (let row = 0; row < meanShape.rows; row += 1) columnSum = A.add(columnSum, Number(input[row * meanShape.columns + column]));
+          return A.div(columnSum, meanShape.rows);
+        })];
+      }
+      const sum = input.reduce((acc: number, val) => A.add(acc, Number(val)), 0);
+      return [[A.div(sum, input.length)]];
     }
     case 'Max': {
       const values = inputs[0];
@@ -1092,6 +1339,14 @@ const evaluateDirectOperation = (
       const flatResult = Array.from({ length: N * N }, (_, idx) => Math.floor(idx / N) === idx % N ? 1 : 0);
       return [flatResult];
     }
+    case 'RELAY': {
+      const relay = relayOutputValue(runtime, operation);
+      if (relay === null) throw new Error(`X-Bridges RELAY '${operation.id}' requires a current_on state slot`);
+      return [[relay]];
+    }
+    case 'DELAY':
+      // Delay length 0 is a direct-feedthrough pass-through (stateful delays never reach this path).
+      return [inputs[0] ?? [0]];
     case 'Clock':
     case 'CLOCK':
       return [[runtime.simTime ?? 0]];
@@ -1189,7 +1444,150 @@ interface PIDValues {
   readonly iState: number;
   readonly dState: number;
   readonly lastE: number;
+  /** Terms of the PID_CONTROLLER outputs p_term, i_term, d_term (0 while reset or disabled). */
+  readonly pTerm?: number;
+  readonly iTerm?: number;
+  readonly dTerm?: number;
+  /** PID_CONTROLLER 'error' output: r - y (0 while disabled; r - y while reset), a signal, not the fault flag. */
+  readonly error?: number;
+  /** Continuous form (sample time <= 0): d(i_state)/dt and d(d_state)/dt integrated by the solver stages (XBV-159). */
+  readonly iRate?: number;
+  readonly dRate?: number;
+  /** The reset input is high: the states are cleared at the major step. */
+  readonly reset?: boolean;
 }
+
+// Derivative term of a block in reset (Simulink PID Controller reset): the integrator and filter states are cleared,
+// so D acts on a zero filter state; the canvas helper pidResetOutput (XBV-168).
+const pidResetDerivative = (
+  hasD: boolean,
+  kd: number,
+  n: number,
+  dInput: number,
+  dt: number,
+  method: 'forward' | 'backward' | 'tustin',
+  continuousForm: boolean,
+  A: XBArith = xbArith('float64'),
+): number => {
+  if (!hasD) return 0;
+  if (continuousForm || method === 'forward') return A.mul(A.mul(kd, n), dInput);
+  // D26 rule 6: (1 + n dt) and (2 + n dt) are derived constants (double, rounded once).
+  if (method === 'backward') return A.div(A.mul(A.mul(kd, n), dInput), A.round(1 + n * dt));
+  return A.div(A.mul(A.mul(A.mul(2, kd), n), dInput), A.round(2 + n * dt));
+};
+
+const pidPortValue = (
+  runtime: XBRuntime,
+  signalId: string,
+  values: PIDValues,
+): number => {
+  switch (runtime.ir.signals[signalId]?.portId) {
+    // PID_CONTROLLER 'error' is the control error r - y (canvas); the numeric-fault flag is not routed to a port of this block.
+    case 'error': return values.error ?? 0;
+    case 'p_term': return values.pTerm ?? 0;
+    case 'i_term': return values.iTerm ?? 0;
+    case 'd_term': return values.dTerm ?? 0;
+    default: return values.output;
+  }
+};
+
+/**
+ * Canvas PID_CONTROLLER on the sampled grid (parallel form with setpoint weights beta, gamma and a filtered derivative):
+ *   e = r - y, ed = gamma r - y, P = Kp (beta r - y); the integral and the derivative filter follow the 'method'
+ *   (forward_euler, backward_euler, tustin); reset and disable give all-zero outputs (disable holds the states).
+ */
+const pidControllerValues = (
+  operation: XBSemanticOperation,
+  r: number,
+  y: number,
+  enabled: number,
+  reset: number,
+  previousI: number,
+  previousD: number,
+  previousE: number,
+  A: XBArith = xbArith('float64'),
+): PIDValues => {
+  const pidParams = operation.pidParameters as Record<string, unknown> | undefined;
+  const kp = Number(pidParams?.kp ?? parameter(operation, ['Kp', 'kp'], 1));
+  const ki = Number(pidParams?.ki ?? parameter(operation, ['Ki', 'ki'], 0));
+  const kd = Number(pidParams?.kd ?? parameter(operation, ['Kd', 'kd'], 0));
+  const n = Number(pidParams?.filterN ?? parameter(operation, ['N', 'n'], 100));
+  const beta = Number(pidParams?.beta ?? parameter(operation, ['beta', 'b'], 1));
+  const gamma = Number(pidParams?.gamma ?? parameter(operation, ['gamma', 'c'], 0));
+  const dt = Number(pidParams?.sampleTime ?? parameter(operation, ['sampleTime', 'dt'], 1));
+  const lower = Number(pidParams?.minimum ?? parameter(operation, ['min', 'minimum'], -100));
+  const upper = Number(pidParams?.maximum ?? parameter(operation, ['max', 'maximum'], 100));
+  const structure = operation.parameters.mode;
+  const mode = typeof structure === 'string' && ['P', 'PI', 'PD', 'PID'].includes(structure) ? structure : 'PID';
+  const methodKey = String(pidParams?.method ?? operation.parameters.method ?? 'forward_euler')
+    .toLowerCase().replace(/[_\s-]/g, '');
+  // Canvas: a sample time <= 0 (default -1 = inherited, 0 = continuous) selects the continuous form, whose integral and
+  // derivative filter are the forward-Euler update of the ODE states whatever the 'method' says.
+  const rawSampleTime = operation.parameters.sampleTime;
+  const continuousForm = typeof rawSampleTime !== 'number' || !(rawSampleTime > 0);
+  const method = continuousForm || methodKey === 'forwardeuler'
+    ? 'forward'
+    : (methodKey === 'backwardeuler' ? 'backward' : 'tustin');
+  const error = A.sub(r, y);
+  const ed = A.sub(A.mul(gamma, r), y);
+  const pTerm = A.mul(kp, A.sub(A.mul(beta, r), y));
+  if (reset > 0.5) {
+    // Reset: the states are cleared, the proportional action and the derivative of a zero filter state stay (XBV-168).
+    const dReset = pidResetDerivative(mode === 'PD' || mode === 'PID', kd, n, ed, dt, method, continuousForm, A);
+    return {
+      output: Math.max(lower, Math.min(upper, A.add(pTerm, dReset))), iState: 0, dState: 0, lastE: 0,
+      pTerm, iTerm: 0, dTerm: dReset, error, iRate: 0, dRate: 0, reset: true,
+    };
+  }
+  if (enabled < 0.5) {
+    return {
+      output: 0, iState: previousI, dState: previousD, lastE: previousE, pTerm: 0, iTerm: 0, dTerm: 0, error: 0,
+      iRate: 0, dRate: 0,
+    };
+  }
+  let nextI = previousI;
+  let iOut = previousI;
+  let dOut = 0;
+  let nextD = previousD;
+  if (mode === 'PI' || mode === 'PID') {
+    if (method === 'forward') {
+      iOut = previousI;
+      nextI = A.add(iOut, A.mul(A.mul(ki, error), dt));
+    } else if (method === 'backward') {
+      nextI = A.add(previousI, A.mul(A.mul(ki, error), dt));
+      iOut = nextI;
+    } else {
+      nextI = A.add(previousI, A.mul(A.div(A.mul(ki, A.add(error, previousE)), 2), dt));
+      iOut = nextI;
+    }
+  }
+  if (mode === 'PD' || mode === 'PID') {
+    // D26 rule 6: the discretisation denominators / factors (1 + n dt), (2 + n dt), (2 - n dt) are derived constants.
+    const onePlus = A.round(1 + n * dt);
+    const twoPlus = A.round(2 + n * dt);
+    const twoMinus = A.round(2 - n * dt);
+    if (method === 'forward') {
+      dOut = A.mul(A.mul(kd, n), A.sub(ed, previousD));
+      nextD = A.add(previousD, A.mul(A.mul(n, A.sub(ed, previousD)), dt));
+    } else if (method === 'backward') {
+      dOut = A.div(A.mul(A.mul(kd, n), A.sub(ed, previousD)), onePlus);
+      nextD = A.div(A.add(previousD, A.mul(A.mul(n, ed), dt)), onePlus);
+    } else {
+      dOut = A.div(A.mul(A.mul(A.mul(2, kd), n), A.sub(ed, previousD)), twoPlus);
+      nextD = A.div(A.add(A.mul(previousD, twoMinus), A.mul(A.mul(A.mul(2, n), ed), dt)), twoPlus);
+    }
+  }
+  const unlimited = A.add(A.add(pTerm, iOut), dOut);
+  const output = Math.max(lower, Math.min(upper, unlimited));
+  const saturated = ki !== 0 && ((unlimited > upper && error > 0) || (unlimited < lower && error < 0));
+  if (saturated) nextI = previousI;
+  return {
+    output, iState: nextI, dState: nextD, lastE: error, pTerm, iTerm: iOut, dTerm: dOut, error,
+    // Continuous form: dI/dt = Ki e (0 while the output saturates in the direction of e), dD/dt = N (ed - D).
+    iRate: mode === 'PI' || mode === 'PID' ? (saturated ? 0 : ki * error) : 0,
+    dRate: mode === 'PD' || mode === 'PID' ? n * (ed - previousD) : 0,
+  };
+};
 
 const pidValues = (
   runtime: XBRuntime,
@@ -1204,7 +1602,18 @@ const pidValues = (
   let error = 0;
   let enabled = 1;
   let reset = 0;
-  if (operation.inputSignalIds.length >= 4) {
+  const portSignal = (portId: string) => operation.inputSignalIds.find(
+    (signalId) => runtime.ir.signals[signalId]?.portId === portId);
+  const refId = portSignal('r');
+  const feedbackId = portSignal('y');
+  const enableId = portSignal('enable');
+  const resetId = portSignal('reset');
+  if (operation.type === 'PID_CONTROLLER' && refId !== undefined && feedbackId !== undefined) {
+    // Canvas ports: r, y, enable, reset (the builder orders the ports by id, so look them up by id).
+    error = Number(signalValues(runtime, refId)[0] ?? 0) - Number(signalValues(runtime, feedbackId)[0] ?? 0);
+    enabled = enableId === undefined ? 1 : Number(signalValues(runtime, enableId)[0] ?? 1);
+    reset = resetId === undefined ? 0 : Number(signalValues(runtime, resetId)[0] ?? 0);
+  } else if (operation.inputSignalIds.length >= 4) {
     const port0 = runtime.ir.signals[operation.inputSignalIds[0] ?? '']?.portId;
     const val0 = Number(signalValues(runtime, operation.inputSignalIds[0] ?? '')[0] ?? 0);
     const val1 = Number(signalValues(runtime, operation.inputSignalIds[1] ?? '')[0] ?? 0);
@@ -1221,14 +1630,16 @@ const pidValues = (
     enabled = Number(signalValues(runtime, operation.inputSignalIds[1] ?? '')[0] ?? 1);
     reset = Number(signalValues(runtime, operation.inputSignalIds[2] ?? '')[0] ?? 0);
   }
+  const A = arithOf(runtime, operation);
   const previousI = Number((runtime.stateSlots[iSlot.id] ?? iSlot.initialValues)[0] ?? 0);
   const previousD = Number((runtime.stateSlots[dSlot.id] ?? dSlot.initialValues)[0] ?? 0);
   const previousE = Number((runtime.stateSlots[lastESlot.id] ?? lastESlot.initialValues)[0] ?? 0);
-  if (reset > 0.5) return { output: 0, iState: 0, dState: 0, lastE: 0 };
-  if (enabled < 0.5) return {
-    output: 0, iState: previousI, dState: previousD, lastE: previousE,
-  };
-
+  if (operation.type === 'PID_CONTROLLER' && refId !== undefined && feedbackId !== undefined) {
+    return pidControllerValues(
+      operation, Number(signalValues(runtime, refId)[0] ?? 0), Number(signalValues(runtime, feedbackId)[0] ?? 0),
+      enabled, reset, previousI, previousD, previousE, A,
+    );
+  }
   const pidParams = operation.pidParameters as Record<string, unknown> | undefined;
   const kp = Number(pidParams?.kp ?? pidParams?.proportionalGain ?? parameter(operation, ['Kp', 'kp'], 1));
   const ki = Number(pidParams?.ki ?? pidParams?.integralGain ?? parameter(operation, ['Ki', 'ki'], 0));
@@ -1237,39 +1648,63 @@ const pidValues = (
   const dt = Number(pidParams?.sampleTime ?? parameter(operation, ['sampleTime', 'dt'], 1));
   const lower = Number(pidParams?.minimum ?? pidParams?.minimumOutput ?? parameter(operation, ['min', 'minimum'], -100));
   const upper = Number(pidParams?.maximum ?? pidParams?.maximumOutput ?? parameter(operation, ['max', 'maximum'], 100));
-  const mode = (pidParams?.mode ?? operation.parameters.mode) as string | undefined;
+  // Controller structure P / PI / PD / PID (canvas mode parameter); the contract modes 'continuous' / 'discrete'
+  // and a missing mode evaluate the full PID on the sampled grid.
+  const structure = operation.parameters.mode;
+  const mode = typeof structure === 'string' && ['P', 'PI', 'PD', 'PID'].includes(structure) ? structure : 'PID';
   const method = (pidParams?.method ?? operation.parameters.method) as string | undefined;
   const methodLower = String(method ?? 'trapezoidal').toLowerCase();
+  if (reset > 0.5) {
+    // Reset: the states are cleared, Kp e and the derivative of a zero filter state stay (XBV-168, canvas pidResetOutput).
+    const resetMethod = methodLower.includes('forward') ? 'forward' : (methodLower.includes('backward') ? 'backward' : 'tustin');
+    const dReset = pidResetDerivative(mode === 'PD' || mode === 'PID', kd, n, error, dt, resetMethod, false, A);
+    return {
+      output: Math.max(lower, Math.min(upper, A.add(A.mul(kp, error), dReset))), iState: 0, dState: 0, lastE: 0,
+      pTerm: A.mul(kp, error), iTerm: 0, dTerm: dReset, reset: true,
+    };
+  }
+  if (enabled < 0.5) return {
+    output: 0, iState: previousI, dState: previousD, lastE: previousE, pTerm: 0, iTerm: 0, dTerm: 0,
+  };
   let nextI = previousI;
   let nextD = previousD;
   let derivative = 0;
-  if (mode === 'PI' || mode === 'PID' || mode === 'discrete' || mode === undefined) {
-    if (methodLower.includes('forward')) nextI = previousI + ki * previousE * dt;
-    else if (methodLower.includes('backward')) nextI = previousI + ki * error * dt;
-    else nextI = previousI + ki * (error + previousE) * dt / 2;
+  if (mode === 'PI' || mode === 'PID') {
+    if (methodLower.includes('forward')) nextI = A.add(previousI, A.mul(A.mul(ki, previousE), dt));
+    else if (methodLower.includes('backward')) nextI = A.add(previousI, A.mul(A.mul(ki, error), dt));
+    else nextI = A.add(previousI, A.div(A.mul(A.mul(ki, A.add(error, previousE)), dt), 2));
   }
-  if (mode === 'PD' || mode === 'PID' || mode === 'discrete' || mode === undefined) {
+  if (mode === 'PD' || mode === 'PID') {
+    const onePlus = A.round(1 + n * dt);
+    const twoPlus = A.round(2 + n * dt);
     if (dSlot?.role === 'd_state' && operation.type === 'PID_CONTROLLER') {
-      const dFiltered = (previousD + n * (error - previousE)) / (1 + n * dt);
-      derivative = kd * dFiltered;
+      // Filtered derivative: the d state holds the filtered derivative of the error.
+      const dFiltered = A.div(A.add(previousD, A.mul(n, A.sub(error, previousE))), onePlus);
+      derivative = A.mul(kd, dFiltered);
       nextD = dFiltered;
     } else if (methodLower.includes('forward')) {
-      derivative = kd * n * (error - previousE);
-      nextD = error;
+      // Canvas PID_BASIC (XBV-442): the filter state d is the filtered error, D = Kd N (e - d), d+ = d + N (e - d) dt.
+      derivative = A.mul(A.mul(kd, n), A.sub(error, previousD));
+      nextD = A.add(previousD, A.mul(A.mul(n, A.sub(error, previousD)), dt));
     } else if (methodLower.includes('backward')) {
-      derivative = (kd * n * (error - previousE)) / (1 + n * dt);
-      nextD = error;
+      derivative = A.div(A.mul(A.mul(kd, n), A.sub(error, previousD)), onePlus);
+      nextD = A.div(A.add(previousD, A.mul(A.mul(n, error), dt)), onePlus);
     } else {
-      derivative = (2 * kd * n * (error - previousE)) / (2 + n * dt);
-      nextD = error;
+      const twoMinus = A.round(2 - n * dt);
+      derivative = A.div(A.mul(A.mul(A.mul(2, kd), n), A.sub(error, previousD)), twoPlus);
+      nextD = A.div(A.add(A.mul(previousD, twoMinus), A.mul(A.mul(A.mul(2, n), error), dt)), twoPlus);
     }
   }
-  const unlimited = kp * error + nextI + derivative;
+  const unlimited = A.add(A.add(A.mul(kp, error), nextI), derivative);
   const output = Math.max(lower, Math.min(upper, unlimited));
+  const integralTerm = nextI;
   if (ki !== 0 && ((unlimited > upper && error > 0) || (unlimited < lower && error < 0))) {
     nextI = previousI;
   }
-  return { output, iState: nextI, dState: nextD, lastE: error };
+  return {
+    output, iState: nextI, dState: nextD, lastE: error,
+    pTerm: A.mul(kp, error), iTerm: integralTerm, dTerm: derivative,
+  };
 };
 
 function writeStateOutputs(
@@ -1309,7 +1744,8 @@ function writeStateOutputs(
         const filterSlot = stateSlotForRole(operation, 'filter_state');
         if (filterSlot) {
           let filterState = Number((runtime.stateSlots[filterSlot.id] ?? filterSlot.initialValues)[0] ?? 0);
-          const dt = Number(parameter(operation, ['sampleTime', 'dt'], 1));
+          const rawDt = Number(parameter(operation, ['sampleTime', 'dt'], runtime.ir.solver.stepSeconds));
+          const dt = rawDt > 0 ? rawDt : runtime.ir.solver.stepSeconds;
           const fc = Number(parameter(operation, ['fc'], 100));
           const alpha = dt / (1 / (2 * Math.PI * fc) + dt);
           filterState += alpha * (y - filterState);
@@ -1322,8 +1758,15 @@ function writeStateOutputs(
     return;
   }
   if (operation.type === 'PID_BASIC' || operation.type === 'PID_CONTROLLER') {
+    const values = pidValues(runtime, operation);
+    if (operation.type === 'PID_CONTROLLER') {
+      for (const signalId of operation.outputSignalIds) {
+        writeSignal(runtime, signalId, [pidPortValue(runtime, signalId, values)], faults, operation);
+      }
+      return;
+    }
     const output = operation.outputSignalIds.find((id) => runtime.ir.signals[id]?.portId === 'u') ?? operation.outputSignalIds[0];
-    if (output !== undefined) writeSignal(runtime, output, [pidValues(runtime, operation).output], faults, operation);
+    if (output !== undefined) writeSignal(runtime, output, [values.output], faults, operation);
     return;
   }
   if (operation.type === 'DISCRETE_TRANSFER_FUNCTION' || operation.type === 'STATE_SPACE') {
@@ -1337,15 +1780,23 @@ function writeStateOutputs(
       const c = matrixParameter(operation, 'C', [[]]);
       const d = matrixParameter(operation, 'D', [[]]);
       const yLength = runtime.ir.signals[ySignalId].elementCount;
-      const y = Array.from({ length: yLength }, (_, row) =>
-        x.reduce<number>((total, value, column) => total + (c[row]?.[column] ?? 0) * Number(value), 0)
-        + input.reduce<number>((total, value, column) => total + (d[row]?.[column] ?? 0) * Number(value), 0));
+      const A = arithOf(runtime, operation);
+      const y = Array.from({ length: yLength }, (_, row) => chainSum(A,
+        [...x.map((value, column) => A.mul(c[row]?.[column] ?? 0, Number(value))), ...input.map((value, column) => A.mul(d[row]?.[column] ?? 0, Number(value)))],
+      ));
       writeSignal(runtime, ySignalId, y, faults, operation);
       if (xSlot.signalId !== null) writeSignal(runtime, xSlot.signalId, x, faults, operation);
       return;
     }
   }
   if (operation.type === 'KALMAN_FILTER') {
+    // D26 / XBV-434: a float32 output rounds every operation of the matrix algebra (the C's grouping); float64 keeps the plain helpers.
+    const ar = arithOf(runtime, operation);
+    const f32Ops = ar.computeType === 'float32';
+    const kMul = (a: readonly (readonly number[])[], b: readonly (readonly number[])[]): number[][] => (f32Ops ? matrixMultiplyArith(ar, a, b) : matrixMultiply(a, b));
+    const kAdd = (a: readonly (readonly number[])[], b: readonly (readonly number[])[]): number[][] => (f32Ops ? matrixAddArith(ar, a, b) : matrixAdd(a, b));
+    const kSub = (a: readonly (readonly number[])[], b: readonly (readonly number[])[]): number[][] => (f32Ops ? matrixSubtractArith(ar, a, b) : matrixSubtract(a, b));
+    const kInv = (a: readonly (readonly number[])[], type: XBNumericType): MatrixInverseResult => (f32Ops ? matrixInverseGaussJordanArith(ar, a, type) : matrixInverseGaussJordan(a, type));
     const xSlot = stateSlotForRole(operation, 'x');
     const pSlot = stateSlotForRole(operation, 'P');
     const xHatId = operation.outputSignalIds.find((id) => runtime.ir.signals[id]?.portId === 'x_hat');
@@ -1376,7 +1827,6 @@ function writeStateOutputs(
       const A = matrixParameter(operation, 'A', [[1]]);
       const B = matrixParameter(operation, 'B', [[0]]);
       const C = matrixParameter(operation, 'C', [[1]]);
-      const D = matrixParameter(operation, 'D', [[0]]);
       const Q = matrixParameter(operation, 'Q', [[0]]);
       const R = matrixParameter(operation, 'R', [[1]]);
       const I: number[][] = [];
@@ -1388,19 +1838,15 @@ function writeStateOutputs(
       const uVec = u.map(v => [Number(v)]);
       const yMeasVec = yMeas.map(v => [Number(v)]);
 
-      // Predict: x = Ax + Bu
-      let xPred = matrixAdd(matrixMultiply(A, xPrev, type, faults), matrixMultiply(B, uVec, type, faults), type, faults);
-      // P = APA' + Q
-      let pPred = matrixAdd(matrixMultiply(matrixMultiply(A, pPrev, type, faults), matrixTranspose(A), type, faults), Q, type, faults);
+      // Simulink Kalman Filter order (XBV-167): the state slots hold the prior x[n|n-1], P[n|n-1] (x[0|-1] = x0,
+      // P[0|-1] = P0); each tick first updates with y(n) (the outputs are x[n|n]), then predicts for the next tick.
+      // Update: innovation = y_meas - C x[n|n-1] (canvas block equation, no feed-through term)
+      const innovation = kSub(yMeasVec, kMul(C, xPrev));
 
-      // Update: innovation = y_meas - (C xPred + D u)
-      const yHat = matrixAdd(matrixMultiply(C, xPred, type, faults), matrixMultiply(D, uVec, type, faults), type, faults);
-      const innovation = matrixSubtract(yMeasVec, yHat, type, faults);
-
-      // K = P_pred C' (C P_pred C' + R)^-1
+      // K = P C' (C P C' + R)^-1
       const cTrans = matrixTranspose(C);
-      const sPre = matrixAdd(matrixMultiply(matrixMultiply(C, pPred, type, faults), cTrans, type, faults), R, type, faults);
-      const invRes = matrixInverseGaussJordan(sPre, type, faults);
+      const sPre = kAdd(kMul(kMul(C, pPrev), cTrans), R);
+      const invRes = kInv(sPre, type);
 
       let xHat = xPrev;
       let pHat = pPrev;
@@ -1412,16 +1858,22 @@ function writeStateOutputs(
 
       if (invRes.fault) {
         // Fallback: retain state, output default
-        if (invRes.fault) faults.push('solve-pivot-failure');
+        faults.push('solve-pivot-failure');
         xHat = xPrev;
         pHat = pPrev;
       } else {
-        K = matrixMultiply(matrixMultiply(pPred, cTrans, type, faults), invRes.matrix, type, faults);
-        xHat = matrixAdd(xPred, matrixMultiply(K, innovation, type, faults), type, faults);
-        const kc = matrixMultiply(K, C, type, faults);
-        const ikc = matrixSubtract(I, kc, type, faults);
-        pHat = matrixAdd(matrixMultiply(matrixMultiply(ikc, pPred, type, faults), matrixTranspose(ikc), type, faults), matrixMultiply(matrixMultiply(K, R, type, faults), matrixTranspose(K), type, faults), type, faults);
+        K = kMul(kMul(pPrev, cTrans), invRes.matrix);
+        xHat = kAdd(xPrev, kMul(K, innovation));
+        const kc = kMul(K, C);
+        const ikc = kSub(I, kc);
+        pHat = kMul(ikc, pPrev);
       }
+      // y_hat = C x_hat (the canvas block equation)
+      const yHat = kMul(C, xHat);
+
+      // Predict for the next tick: x[n+1|n] = A x[n|n] + B u(n), P[n+1|n] = A P[n|n] A' + Q
+      const xNext = kAdd(kMul(A, xHat), kMul(B, uVec));
+      const pNext = kAdd(kMul(kMul(A, pHat), matrixTranspose(A)), Q);
 
       // Write state outputs
       const xHatFlat = xHat.map(r => r[0]!);
@@ -1431,12 +1883,19 @@ function writeStateOutputs(
       if (kId !== undefined) writeSignal(runtime, kId, K.flat(), faults, operation);
 
       // Update internal state directly to avoid re-evaluating
-      runtime.stateSlots[xSlot.id] = xHatFlat;
-      runtime.stateSlots[pSlot.id] = pHat.flat();
+      runtime.stateSlots[xSlot.id] = xNext.map(r => convertValue(r[0]!, xSlot.numericType, faults, operation));
+      runtime.stateSlots[pSlot.id] = pNext.flat().map(v => convertValue(v, pSlot.numericType, faults, operation));
     }
     return;
   }
   if (operation.type === 'EXTENDED_KALMAN_FILTER') {
+    // D26 / XBV-434: a float32 output rounds every operation of the matrix algebra (the C's grouping); float64 keeps the plain helpers.
+    const ar = arithOf(runtime, operation);
+    const f32Ops = ar.computeType === 'float32';
+    const kMul = (a: readonly (readonly number[])[], b: readonly (readonly number[])[]): number[][] => (f32Ops ? matrixMultiplyArith(ar, a, b) : matrixMultiply(a, b));
+    const kAdd = (a: readonly (readonly number[])[], b: readonly (readonly number[])[]): number[][] => (f32Ops ? matrixAddArith(ar, a, b) : matrixAdd(a, b));
+    const kSub = (a: readonly (readonly number[])[], b: readonly (readonly number[])[]): number[][] => (f32Ops ? matrixSubtractArith(ar, a, b) : matrixSubtract(a, b));
+    const kInv = (a: readonly (readonly number[])[], type: XBNumericType): MatrixInverseResult => (f32Ops ? matrixInverseGaussJordanArith(ar, a, type) : matrixInverseGaussJordan(a, type));
     const xSlot = stateSlotForRole(operation, 'x');
     const pSlot = stateSlotForRole(operation, 'P');
     const xHatId = operation.outputSignalIds.find((id) => runtime.ir.signals[id]?.portId === 'x_hat');
@@ -1507,9 +1966,9 @@ function writeStateOutputs(
       const xPredVec = evalVec(fExprs, xPrev, u);
       const xPred = xPredVec.map((v) => [v]);
       const F = computeJacobian(fExprs, xPrev, u);
-      const pPred = matrixAdd(
-        matrixMultiply(matrixMultiply(F, pPrev, type, faults), matrixTranspose(F), type, faults),
-        Q, type, faults,
+      const pPred = kAdd(
+        kMul(kMul(F, pPrev), matrixTranspose(F)),
+        Q,
       );
 
       // Update
@@ -1517,14 +1976,14 @@ function writeStateOutputs(
       const yHatVec = evalVec(hExprs, xPredVec, u);
       const yHat = yHatVec.map((v) => [v]);
       const yMeasVec = yMeas.map((v) => [v]);
-      const innovation = matrixSubtract(yMeasVec, yHat, type, faults);
+      const innovation = kSub(yMeasVec, yHat);
 
       const hTrans = matrixTranspose(H);
-      const sPre = matrixAdd(
-        matrixMultiply(matrixMultiply(H, pPred, type, faults), hTrans, type, faults),
-        R, type, faults,
+      const sPre = kAdd(
+        kMul(kMul(H, pPred), hTrans),
+        R,
       );
-      const invRes = matrixInverseGaussJordan(sPre, type, faults);
+      const invRes = kInv(sPre, type);
 
       let xHat = xPred;
       let pHat = pPred;
@@ -1542,14 +2001,13 @@ function writeStateOutputs(
         const I: number[][] = Array.from({ length: xLength }, (_, r) =>
           Array.from({ length: xLength }, (_, c) => (r === c ? 1 : 0)),
         );
-        K = matrixMultiply(matrixMultiply(pPred, hTrans, type, faults), invRes.matrix, type, faults);
-        xHat = matrixAdd(xPred, matrixMultiply(K, innovation, type, faults), type, faults);
-        const kh = matrixMultiply(K, H, type, faults);
-        const ikh = matrixSubtract(I, kh, type, faults);
-        pHat = matrixAdd(
-          matrixMultiply(matrixMultiply(ikh, pPred, type, faults), matrixTranspose(ikh), type, faults),
-          matrixMultiply(matrixMultiply(K, R, type, faults), matrixTranspose(K), type, faults),
-          type, faults,
+        K = kMul(kMul(pPred, hTrans), invRes.matrix);
+        xHat = kAdd(xPred, kMul(K, innovation));
+        const kh = kMul(K, H);
+        const ikh = kSub(I, kh);
+        pHat = kAdd(
+          kMul(kMul(ikh, pPred), matrixTranspose(ikh)),
+          kMul(kMul(K, R), matrixTranspose(K)),
         );
       }
 
@@ -1559,14 +2017,15 @@ function writeStateOutputs(
       if (innovationId !== undefined) writeSignal(runtime, innovationId, innovation.map(r => r[0]!), faults, operation);
       if (kId !== undefined) writeSignal(runtime, kId, K.flat(), faults, operation);
 
-      runtime.stateSlots[xSlot.id] = xHatFlat;
-      runtime.stateSlots[pSlot.id] = pHat.flat();
+      runtime.stateSlots[xSlot.id] = xHatFlat.map(v => convertValue(v, xSlot.numericType, faults, operation));
+      runtime.stateSlots[pSlot.id] = pHat.flat().map(v => convertValue(v, pSlot.numericType, faults, operation));
     }
     return;
   }
   if (operation.type === 'RATE_LIMITER') {
     const prevSlot = stateSlotForRole(operation, 'previousOutput') ?? stateSlotForRole(operation, 'prev_y');
     const outputId = operation.outputSignalIds[0];
+    const A = arithOf(runtime, operation);
     if (prevSlot !== undefined && outputId !== undefined) {
       const uSig = signalValues(runtime, operation.inputSignalIds[0] ?? '');
       const prevSig = (runtime.stateSlots[prevSlot.id] ?? prevSlot.initialValues).map(Number);
@@ -1576,18 +2035,22 @@ function writeStateOutputs(
         : -Math.abs(Number(parameter(operation, ['fallingLimit'], 1)));
       const rawDt = operation.parameters.sampleTime ?? operation.parameters.dt;
       const parsedDt = typeof rawDt === 'number' ? rawDt : (typeof rawDt === 'string' ? parseFloat(rawDt) : NaN);
-      const dt = Number.isFinite(parsedDt) && parsedDt > 0 ? parsedDt : (runtime.ir.solver?.stepSeconds ?? 0.01);
+      // D12: with an inherited/continuous sample time the first output is the initial condition (no time elapsed).
+    const dt = operation.parameters.sampleTimeInherited === true && (runtime.simTime ?? 0) === 0
+      ? 0
+      : (Number.isFinite(parsedDt) && parsedDt > 0 ? parsedDt : (runtime.ir.solver?.stepSeconds ?? 0.01));
 
-      const maxIncrease = rising * dt;
-      const maxDecrease = falling * dt;
+      // D26 rule 6: rate * dt is a derived constant of the block, rounded once.
+      const maxIncrease = A.round(rising * dt);
+      const maxDecrease = A.round(falling * dt);
 
       const yVec = uSig.map((uVal, idx) => {
         const u = Number(uVal);
         const prev = prevSig[idx % prevSig.length] ?? 0;
         if (Number.isNaN(u) || Number.isNaN(prev)) return NaN;
-        const delta = u - prev;
-        if (delta > maxIncrease) return prev + maxIncrease;
-        if (delta < maxDecrease) return prev + maxDecrease;
+        const delta = A.sub(u, prev);
+        if (delta > maxIncrease) return A.add(prev, maxIncrease);
+        if (delta < maxDecrease) return A.add(prev, maxDecrease);
         return u;
       });
       writeSignal(runtime, outputId, yVec, faults, operation);
@@ -1595,16 +2058,9 @@ function writeStateOutputs(
     return;
   }
   if (operation.type === 'RELAY') {
-    const onSlot = stateSlotForRole(operation, 'current_on');
     const outputId = operation.outputSignalIds[0];
-    if (onSlot !== undefined && outputId !== undefined) {
-      const u = Number(signalValues(runtime, operation.inputSignalIds[0] ?? '')[0] ?? 0);
-      const on = Number(parameter(operation, ['switchOn'], 1));
-      const off = Number(parameter(operation, ['switchOff'], 0));
-      const current_on_prev = Boolean((runtime.stateSlots[onSlot.id] ?? onSlot.initialValues)[0]);
-      const current_on = u >= on || (current_on_prev && u > off);
-      writeSignal(runtime, outputId, [current_on], faults, operation);
-    }
+    const relay = relayOutputValue(runtime, operation);
+    if (relay !== null && outputId !== undefined) writeSignal(runtime, outputId, [relay], faults, operation);
     return;
   }
   if (operation.type === 'DELAY' || operation.type === 'UNIT_DELAY') {
@@ -1663,14 +2119,20 @@ const statefulUpdate = (
   if (operation.type === 'PID_BASIC' || operation.type === 'PID_CONTROLLER') {
     const values = pidValues(runtime, operation);
     const updates: Record<string, XBScalar[]> = {};
+    const solverIntegrates = isContinuousPid(operation) && runtime.ir.solver.kind !== 'discrete';
     for (const [role, value] of Object.entries({
       i_state: values.iState, d_state: values.dState, last_e: values.lastE,
     })) {
+      // Continuous form: the integrator and filter states are advanced by the solver stages (updateContinuousState).
+      if (solverIntegrates && (role === 'i_state' || role === 'd_state')) continue;
       const slot = stateSlotForRole(operation, role);
       if (slot !== undefined) updates[slot.id] = [convertValue(value, slot.numericType, faults, operation)];
     }
     return updates;
   }
+  // Continuous representation: integrated by the solver stages (updateContinuousState), or - explicit positive sampleTime,
+  // as the canvas - held (no update).
+  if (operation.type === 'STATE_SPACE' && operation.parameters.representation === 'continuous') return {};
   if (operation.type === 'DISCRETE_TRANSFER_FUNCTION' || operation.type === 'STATE_SPACE') {
     let effectiveOp = operation;
     if (operation.type === 'DISCRETE_TRANSFER_FUNCTION' && (operation.parameters.A === undefined || operation.parameters.C === undefined)) {
@@ -1691,10 +2153,12 @@ const statefulUpdate = (
     const rawState = runtime.stateSlots[xSlot.id];
     const state = (rawState && rawState.length === nStates ? rawState : xSlot.initialValues).map(Number);
     const inputValues = signalValues(runtime, effectiveOp.inputSignalIds[0] ?? '').map(Number);
+    const A = arithOf(runtime, effectiveOp);
     return {
       [xSlot.id]: state.map((_, row) => convertValue(
-        state.reduce((sum, value, column) => sum + (a[row]?.[column] ?? 0) * value, 0)
-        + inputValues.reduce((sum, value, column) => sum + (b[row]?.[column] ?? 0) * value, 0),
+        chainSum(A,
+          [...state.map((value, column) => A.mul(a[row]?.[column] ?? 0, value)), ...inputValues.map((value, column) => A.mul(b[row]?.[column] ?? 0, value))],
+        ),
         xSlot.numericType, faults, effectiveOp,
       )),
     };
@@ -1702,6 +2166,7 @@ const statefulUpdate = (
   if (operation.type === 'RATE_LIMITER') {
     const prevSlot = stateSlotForRole(operation, 'previousOutput') ?? stateSlotForRole(operation, 'prev_y');
     if (prevSlot === undefined) throw new Error(`X-Bridges RATE_LIMITER '${operation.id}' requires a previousOutput state slot`);
+    const A = arithOf(runtime, operation);
     const uSig = signalValues(runtime, operation.inputSignalIds[0] ?? '');
     const prevSig = (runtime.stateSlots[prevSlot.id] ?? prevSlot.initialValues).map(Number);
     const rising = Number(parameter(operation, ['risingSlewRate', 'risingLimit'], 1));
@@ -1710,19 +2175,22 @@ const statefulUpdate = (
       : -Math.abs(Number(parameter(operation, ['fallingLimit'], 1)));
     const rawDt = operation.parameters.sampleTime ?? operation.parameters.dt;
     const parsedDt = typeof rawDt === 'number' ? rawDt : (typeof rawDt === 'string' ? parseFloat(rawDt) : NaN);
-    const dt = Number.isFinite(parsedDt) && parsedDt > 0 ? parsedDt : (runtime.ir.solver?.stepSeconds ?? 0.01);
+    // D12: with an inherited/continuous sample time the first output is the initial condition (no time elapsed).
+    const dt = operation.parameters.sampleTimeInherited === true && (runtime.simTime ?? 0) === 0
+      ? 0
+      : (Number.isFinite(parsedDt) && parsedDt > 0 ? parsedDt : (runtime.ir.solver?.stepSeconds ?? 0.01));
 
-    const maxIncrease = rising * dt;
-    const maxDecrease = falling * dt;
+    const maxIncrease = A.round(rising * dt);
+    const maxDecrease = A.round(falling * dt);
 
     const nextPrev = uSig.map((uVal, idx) => {
       const u = Number(uVal);
       const prev = prevSig[idx % prevSig.length] ?? 0;
       if (Number.isNaN(u) || Number.isNaN(prev)) return NaN;
-      const delta = u - prev;
+      const delta = A.sub(u, prev);
       let y = u;
-      if (delta > maxIncrease) y = prev + maxIncrease;
-      else if (delta < maxDecrease) y = prev + maxDecrease;
+      if (delta > maxIncrease) y = A.add(prev, maxIncrease);
+      else if (delta < maxDecrease) y = A.add(prev, maxDecrease);
       return convertValue(y, prevSlot.numericType, faults, operation);
     });
     return { [prevSlot.id]: nextPrev };
@@ -1737,18 +2205,23 @@ const statefulUpdate = (
     const current_on = u >= on || (current_on_prev && u > off);
     return { [onSlot.id]: [current_on] };
   }
+  if (isContinuousFilter(operation)) return {};
   if (operation.type === 'LOW_PASS_FILTER') {
     const prevYSlot = stateSlotForRole(operation, 'prev_y');
     if (prevYSlot === undefined) throw new Error(`X-Bridges LOW_PASS_FILTER '${operation.id}' requires a prev_y state slot`);
     const inputId = operation.inputSignalIds[0];
-    const u = inputId ? Number(signalValues(runtime, inputId)[0] ?? 0) : 0;
+    const prevY = (runtime.stateSlots[prevYSlot.id] ?? prevYSlot.initialValues).map(Number);
+    const u = broadcast(inputId ? signalValues(runtime, inputId) : [0], prevY.length, operation.id);
     const fc = Number(parameter(operation, ['cutoff_frequency', 'cutoffFrequency', 'fc'], 1));
     const dt = Number(parameter(operation, ['sample_time', 'sampleTime', 'dt'], 0.1));
     const tau = 1 / (2 * Math.PI * fc);
-    const alpha = dt / (tau + dt);
-    const prev_y = Number((runtime.stateSlots[prevYSlot.id] ?? prevYSlot.initialValues)[0] ?? 0);
-    const y = (1 - alpha) * prev_y + alpha * u;
-    return { [prevYSlot.id]: [convertValue(y, prevYSlot.numericType, faults, operation)] };
+    const A = arithOf(runtime, operation);
+    const alpha = A.round(dt / (tau + dt));
+    const oneMinusAlpha = A.round(1 - alpha);
+    return {
+      [prevYSlot.id]: prevY.map((prev_y, index) =>
+        convertValue(A.add(A.mul(oneMinusAlpha, prev_y), A.mul(alpha, Number(u[index]))), prevYSlot.numericType, faults, operation)),
+    };
   }
   if (operation.type === 'HIGH_PASS_FILTER') {
     const prevYSlot = stateSlotForRole(operation, 'prev_y');
@@ -1757,17 +2230,19 @@ const statefulUpdate = (
       throw new Error(`X-Bridges HIGH_PASS_FILTER '${operation.id}' requires prev_y and prev_u state slots`);
     }
     const inputId = operation.inputSignalIds[0];
-    const u = inputId ? Number(signalValues(runtime, inputId)[0] ?? 0) : 0;
+    const prevY = (runtime.stateSlots[prevYSlot.id] ?? prevYSlot.initialValues).map(Number);
+    const prevU = (runtime.stateSlots[prevUSlot.id] ?? prevUSlot.initialValues).map(Number);
+    const u = broadcast(inputId ? signalValues(runtime, inputId) : [0], prevY.length, operation.id);
     const fc = Number(parameter(operation, ['cutoff_frequency', 'cutoffFrequency', 'fc'], 1));
     const dt = Number(parameter(operation, ['sample_time', 'sampleTime', 'dt'], 0.1));
     const tau = 1 / (2 * Math.PI * fc);
-    const alpha = tau / (tau + dt);
-    const prev_y = Number((runtime.stateSlots[prevYSlot.id] ?? prevYSlot.initialValues)[0] ?? 0);
-    const prev_u = Number((runtime.stateSlots[prevUSlot.id] ?? prevUSlot.initialValues)[0] ?? 0);
-    const y = alpha * (prev_y + u - prev_u);
+    const A = arithOf(runtime, operation);
+    const alpha = A.round(tau / (tau + dt));
     return {
-      [prevYSlot.id]: [convertValue(y, prevYSlot.numericType, faults, operation)],
-      [prevUSlot.id]: [convertValue(u, prevUSlot.numericType, faults, operation)],
+      [prevYSlot.id]: prevY.map((prev_y, index) =>
+        convertValue(A.mul(alpha, A.sub(A.add(prev_y, Number(u[index])), prevU[index] ?? 0)), prevYSlot.numericType, faults, operation)),
+      [prevUSlot.id]: prevY.map((_, index) =>
+        convertValue(Number(u[index]), prevUSlot.numericType, faults, operation)),
     };
   }
   if (operation.type === 'MOVING_AVERAGE') {
@@ -1777,11 +2252,17 @@ const statefulUpdate = (
       throw new Error(`X-Bridges MOVING_AVERAGE '${operation.id}' requires buffer and index state slots`);
     }
     const inputId = operation.inputSignalIds[0];
-    const u = inputId ? Number(signalValues(runtime, inputId)[0] ?? 0) : 0;
     const buffer = [...(runtime.stateSlots[bufferSlot.id] ?? bufferSlot.initialValues)].map(Number);
     const index = Number((runtime.stateSlots[indexSlot.id] ?? indexSlot.initialValues)[0] ?? 0);
-    buffer[index] = convertValue(u, bufferSlot.numericType, faults, operation) as number;
-    const nextIndex = (index + 1) % buffer.length;
+    const inputValues = inputId ? signalValues(runtime, inputId) : [0];
+    const elementCount = Math.max(1, inputValues.length);
+    const windowSize = Math.max(1, Math.floor(buffer.length / elementCount));
+    const u = broadcast(inputValues, elementCount, operation.id);
+    for (let element = 0; element < elementCount; element++) {
+      buffer[index * elementCount + element] =
+        convertValue(Number(u[element]), bufferSlot.numericType, faults, operation) as number;
+    }
+    const nextIndex = (index + 1) % windowSize;
     return {
       [bufferSlot.id]: buffer,
       [indexSlot.id]: [nextIndex],
@@ -1955,6 +2436,7 @@ const statefulUpdate = (
   }
   if (operation.inputSignalIds.length === 0 || operation.inputSignalIds[0] === undefined) return {};
   const input = signalValues(runtime, operation.inputSignalIds[0]);
+  const A = arithOf(runtime, operation);
   const updates: Record<string, XBScalar[]> = {};
   for (const [slotIndex, slot] of (operation.state?.slots ?? []).entries()) {
     const previous = runtime.stateSlots[slot.id] ?? [...slot.initialValues];
@@ -1995,15 +2477,15 @@ const statefulUpdate = (
             const uPrev = Number(uPrevValues[index] ?? 0);
             let delta = 0;
             if (method === 'backward_euler') {
-              delta = dt * uCurr;
+              delta = A.mul(dt, uCurr);
             } else if (method === 'trapezoidal' || method === 'tustin') {
-              delta = 0.5 * dt * (uCurr + uPrev);
+              delta = A.mul(A.round(0.5 * dt), A.add(uCurr, uPrev));
             } else {
               // forward_euler or default
-              delta = uPrevSlot ? dt * uPrev : dt * uCurr;
+              delta = uPrevSlot ? A.mul(dt, uPrev) : A.mul(dt, uCurr);
             }
             return convertValue(
-              Number(value) + delta,
+              A.add(Number(value), delta),
               slot.numericType,
               faults, operation,
             );
@@ -2036,10 +2518,36 @@ const statefulUpdate = (
   return updates;
 };
 
+/** Blocks whose output is a function of a mode decided at the major step: Step (time reached), Relay (on / off). */
+/** Blocks whose region / side is a mode decided from their input at the major step. */
+const XB_MODE_HELD_INPUT_TYPES: ReadonlySet<string> = new Set(['SWITCH', 'SATURATION', 'DEADZONE']);
+const XB_MODE_HELD_TYPES: ReadonlySet<string> = new Set(['Step', 'RELAY']);
+
+/** True when statefulUpdate advances the block's own state in the discrete update (not the solver stages). */
+const updatesDiscreteState = (runtime: XBRuntime, operation: XBSemanticOperation): boolean => {
+  const solverStages = runtime.ir.solver.kind !== 'discrete';
+  switch (operation.type) {
+    case 'LOW_PASS_FILTER':
+    case 'HIGH_PASS_FILTER':
+      return !isContinuousFilter(operation);
+    case 'PID_BASIC':
+    case 'PID_CONTROLLER':
+      return !(solverStages && isContinuousPid(operation));
+    case 'STATE_SPACE':
+      return !(solverStages && isContinuousStateSpace(operation));
+    case 'MOVING_AVERAGE':
+    case 'DISCRETE_TRANSFER_FUNCTION':
+      return true;
+    default:
+      return false;
+  }
+};
+
 const executeDirectOperations = (
   runtime: XBRuntime,
   faults: XBNumericFault[],
   forceEvaluation = false,
+  minorStage = false,
 ): void => {
   for (const operationId of runtime.ir.executionOrder) {
     const operation = runtime.ir.operations[operationId];
@@ -2048,6 +2556,8 @@ const executeDirectOperations = (
         `X-Bridges execution order references missing operation '${operationId}'`,
       );
     }
+    // Discontinuous blocks decide their mode at major steps and hold it during the solver stages (Simulink, XBV-164).
+    if (minorStage && XB_MODE_HELD_TYPES.has(operation.type)) continue;
     if (
       operation.stateful &&
       !operation.directFeedthrough &&
@@ -2061,6 +2571,12 @@ const executeDirectOperations = (
     ) continue;
     if (runtime.operationFaults[operation.id]?.active) continue;
     if (!forceEvaluation && !scheduledThisSubstep(runtime, operation)) continue;
+    // The forced passes of the solver stages run after the discrete state update: re-evaluating a discrete-state block now would
+    // read the state of the NEXT sample (one update ahead of the C, which computes the output once per substep). Its output is held
+    // during the minor stages (Simulink: a discrete block does not run at minor time steps).
+    if (forceEvaluation && updatesDiscreteState(runtime, operation)) continue;
+    // The Kalman update advances its state: it is never repeated by forced re-evaluations of the direct pass.
+    if (forceEvaluation && operation.type === 'KALMAN_FILTER') continue;
     if ((operation.type === 'Inport' || operation.type === 'Outport')
       && (operation.inputSignalIds.length === 0
         || operation.outputSignalIds.length === 0)) {
@@ -2099,15 +2615,55 @@ const executeDirectOperations = (
 interface ContinuousSlot {
   readonly operation: XBSemanticOperation;
   readonly slotId: string;
-  readonly signalId: string;
+  /** Signal that publishes the state (integrators); null for the state of a continuous filter. */
+  readonly signalId: string | null;
   readonly numericType: XBNumericType;
   readonly base: readonly XBScalar[];
+  /** Time constant of a continuous filter (dx/dt = (u - x)/tau); undefined for integrators. */
+  readonly tau?: number;
+  /** Continuous PID_CONTROLLER integrator / filter state, or the state vector of a continuous STATE_SPACE. */
+  readonly rate?: 'pid_i' | 'pid_d' | 'state_space';
 }
 
 const continuousSlots = (runtime: XBRuntime): ContinuousSlot[] => {
   const slots: ContinuousSlot[] = [];
   for (const operationId of runtime.ir.executionOrder) {
     const operation = runtime.ir.operations[operationId];
+    if (operation !== undefined && isContinuousFilter(operation)) {
+      const slot = (operation.state?.slots ?? []).find((candidate) => candidate.role === 'prev_y')!;
+      slots.push({
+        operation,
+        slotId: slot.id,
+        signalId: null,
+        numericType: slot.numericType,
+        base: runtime.stateSlots[slot.id] ?? slot.initialValues,
+        tau: filterTau(operation),
+      });
+      continue;
+    }
+    if (operation !== undefined && runtime.ir.solver.kind !== 'discrete' && isContinuousPid(operation)) {
+      for (const role of ['i_state', 'd_state'] as const) {
+        const slot = stateSlotForRole(operation, role);
+        if (slot === undefined) continue;
+        slots.push({
+          operation, slotId: slot.id, signalId: null, numericType: slot.numericType,
+          base: runtime.stateSlots[slot.id] ?? slot.initialValues,
+          rate: role === 'i_state' ? 'pid_i' : 'pid_d',
+        });
+      }
+      continue;
+    }
+    if (operation !== undefined && runtime.ir.solver.kind !== 'discrete' && isContinuousStateSpace(operation)) {
+      const slot = stateSlotForRole(operation, 'x');
+      if (slot !== undefined) {
+        slots.push({
+          operation, slotId: slot.id, signalId: null, numericType: slot.numericType,
+          base: runtime.stateSlots[slot.id] ?? slot.initialValues,
+          rate: 'state_space',
+        });
+      }
+      continue;
+    }
     if (
       operation?.type !== 'INTEGRATOR_CONTINUOUS'
       && operation?.type !== 'Integrator'
@@ -2131,11 +2687,27 @@ const continuousSlots = (runtime: XBRuntime): ContinuousSlot[] => {
 const continuousDerivatives = (
   runtime: XBRuntime,
   slots: readonly ContinuousSlot[],
-): XBScalar[][] => slots.map(({ operation, base }) => broadcast(
-  signalValues(runtime, operation.inputSignalIds[0]),
-  base.length,
-  operation.id,
-).map(Number));
+): XBScalar[][] => slots.map(({ operation, base, slotId, tau, rate }) => {
+  if (rate === 'pid_i' || rate === 'pid_d') {
+    const values = pidValues(runtime, operation);
+    return [rate === 'pid_i' ? (values.iRate ?? 0) : (values.dRate ?? 0)];
+  }
+  if (rate === 'state_space') {
+    // dx/dt = A x + B u with x the current (stage) state.
+    const a = matrixParameter(operation, 'A', [[0]]);
+    const b = matrixParameter(operation, 'B', [[1]]);
+    const x = (runtime.stateSlots[slotId] ?? base).map(Number);
+    const input = signalValues(runtime, operation.inputSignalIds[0] ?? '').map(Number);
+    return x.map((_, row) =>
+      x.reduce((sum, value, column) => sum + (a[row]?.[column] ?? 0) * value, 0)
+      + input.reduce((sum, value, column) => sum + (b[row]?.[column] ?? 0) * value, 0));
+  }
+  const u = broadcast(signalValues(runtime, operation.inputSignalIds[0]), base.length, operation.id).map(Number);
+  if (tau === undefined) return u;
+  // Continuous filter: dx/dt = (u - x)/tau with x the current (stage) state.
+  const x = runtime.stateSlots[slotId] ?? base;
+  return u.map((value, index) => (value - Number(x[index])) / tau);
+});
 
 const writeContinuousStage = (
   runtime: XBRuntime,
@@ -2149,6 +2721,16 @@ const writeContinuousStage = (
     if (runtime.operationFaults[slot.operation.id]?.active) return;
     const values = slot.base.map((value, valueIndex) =>
       Number(value) + scale * Number(derivatives[index][valueIndex]));
+    if (slot.signalId === null) {
+      // C: the stage writes the state field in its own type, `state = (float)(base + scale * k)`; the stage derivative reads that rounded state.
+      if (slot.tau !== undefined) {
+        runtime.stateSlots[slot.slotId] = values.map((value) => convertValue(value, slot.numericType, faults, slot.operation));
+        return;
+      }
+      // Minor stage of a continuous filter: the stage state is read by the output pass and the derivative.
+      runtime.stateSlots[slot.slotId] = values;
+      return;
+    }
     const faultStart = faults.length;
     writeSignal(runtime, slot.signalId, values, faults, slot.operation);
     const fault = faults[faultStart];
@@ -2162,6 +2744,8 @@ const updateContinuousState = (
   runtime: XBRuntime,
   faults: XBNumericFault[],
 ): void => {
+  // The Discrete solver performs no continuous integration (validator rejects continuous states).
+  if (runtime.ir.solver.kind === 'discrete') return;
   const slots = continuousSlots(runtime);
   if (slots.length === 0) return;
   const snapshots = new Map<string, XBSnapshot>();
@@ -2172,22 +2756,48 @@ const updateContinuousState = (
   }
   const step = runtime.ir.solver.stepSeconds;
   const k1 = continuousDerivatives(runtime, slots);
+  // States advanced to t_(k+1) by continuous filters; committed after the outputs at t_k are republished.
+  const pendingFilter = new Map<string, XBScalar[]>();
   if (runtime.ir.solver.kind === 'euler') {
-    writeContinuousStage(runtime, slots, k1, step, faults, snapshots);
+    writeContinuousStage(runtime, slots.filter((slot) => slot.signalId !== null), k1.filter((_, i) => slots[i].signalId !== null), step, faults, snapshots);
+    slots.forEach((slot, index) => {
+      if (slot.signalId !== null || runtime.operationFaults[slot.operation.id]?.active) return;
+      const faultStart = faults.length;
+      pendingFilter.set(slot.slotId, slot.base.map((value, valueIndex) => convertValue(
+        Number(value) + step * Number(k1[index][valueIndex]), slot.numericType, faults, slot.operation,
+      )));
+      const fault = faults[faultStart];
+      if (fault !== undefined) recordOperationFault(runtime, slot.operation, fault, snapshots.get(slot.operation.id));
+    });
   } else {
+    // Minor stages see the stage time (t + h/2, t + h/2, t + h) like the canvas solver; t_k is restored afterwards.
+    const tK = runtime.simTime ?? 0;
+    // Mode-held blocks keep the mode decided at the major step during the minor stages (Simulink; canvas heldMode).
+    const heldInputs = new Map<string, readonly (readonly XBScalar[])[]>();
+    for (const operationId of runtime.ir.executionOrder) {
+      const operation = runtime.ir.operations[operationId];
+      if (operation !== undefined && XB_MODE_HELD_INPUT_TYPES.has(operation.type)) {
+        heldInputs.set(operation.id, operation.inputSignalIds.map((id) => [...signalValues(runtime, id)]));
+      }
+    }
+    runtime.heldInputs = heldInputs;
     writeContinuousStage(runtime, slots, k1, step / 2, faults, snapshots);
-    executeDirectOperations(runtime, faults, true);
+    runtime.simTime = tK + step / 2;
+    executeDirectOperations(runtime, faults, true, true);
     const k2 = continuousDerivatives(runtime, slots);
     writeContinuousStage(runtime, slots, k2, step / 2, faults, snapshots);
-    executeDirectOperations(runtime, faults, true);
+    executeDirectOperations(runtime, faults, true, true);
     const k3 = continuousDerivatives(runtime, slots);
     writeContinuousStage(runtime, slots, k3, step, faults, snapshots);
-    executeDirectOperations(runtime, faults, true);
+    runtime.simTime = tK + step;
+    executeDirectOperations(runtime, faults, true, true);
     const k4 = continuousDerivatives(runtime, slots);
+    runtime.heldInputs = undefined;
+    runtime.simTime = tK;
     slots.forEach((slot, index) => {
       if (runtime.operationFaults[slot.operation.id]?.active) return;
       const faultStart = faults.length;
-      runtime.stateSlots[slot.slotId] = slot.base.map((value, valueIndex) =>
+      const advanced = slot.base.map((value, valueIndex) =>
         convertValue(
           Number(value) + step * (
             Number(k1[index][valueIndex])
@@ -2198,6 +2808,12 @@ const updateContinuousState = (
           slot.numericType,
           faults, slot.operation,
         ));
+      if (slot.signalId === null) {
+        pendingFilter.set(slot.slotId, advanced);
+        runtime.stateSlots[slot.slotId] = [...slot.base];
+      } else {
+        runtime.stateSlots[slot.slotId] = advanced;
+      }
       const fault = faults[faultStart];
       if (fault !== undefined) recordOperationFault(
         runtime, slot.operation, fault, snapshots.get(slot.operation.id),
@@ -2206,6 +2822,7 @@ const updateContinuousState = (
   }
   if (runtime.ir.solver.kind === 'euler') {
     slots.forEach((slot) => {
+      if (slot.signalId === null) return;
       if (runtime.operationFaults[slot.operation.id]?.active) return;
       const faultStart = faults.length;
       runtime.stateSlots[slot.slotId] = signalValues(runtime, slot.signalId)
@@ -2217,10 +2834,19 @@ const updateContinuousState = (
     });
   }
   for (const slot of slots) {
+    if (slot.signalId === null) continue;
     if (runtime.operationFaults[slot.operation.id]?.active) continue;
-    writeSignal(runtime, slot.signalId, runtime.stateSlots[slot.slotId], faults, slot.operation);
+    // Output-then-update (D9): the tick publishes the state at t_k; the state advanced to t_(k+1) is read next tick.
+    writeSignal(runtime, slot.signalId, slot.base, faults, slot.operation);
   }
   executeDirectOperations(runtime, faults, true);
+  // A continuous PID_CONTROLLER in reset clears its integrator and filter states at the major step (canvas projectsState).
+  for (const slot of slots) {
+    if ((slot.rate === 'pid_i' || slot.rate === 'pid_d') && pidValues(runtime, slot.operation).reset === true) {
+      pendingFilter.set(slot.slotId, [0]);
+    }
+  }
+  for (const [slotId, values] of pendingFilter) runtime.stateSlots[slotId] = values;
 };
 
 const executeSolverSubstep = (
@@ -2236,6 +2862,11 @@ const executeSolverSubstep = (
     if (!operation.stateful) continue;
 
     if (runtime.operationFaults[operation.id]?.active) {
+      statefulOperations.push(operation);
+      continue;
+    }
+    // KALMAN_FILTER is feed-through: it runs once per scheduled substep in the direct pass, when its inputs are known.
+    if (operation.type === 'KALMAN_FILTER' && operation.directFeedthrough) {
       statefulOperations.push(operation);
       continue;
     }

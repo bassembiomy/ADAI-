@@ -1,14 +1,20 @@
+import { cDataMemberName, cMcalChannelMacro, cStateActionSymbol, cStateIndexSymbol, limitCIdentifierLength } from './smCIdentifierPolicy';
 import type { ErrorItem } from '../../types/sm_types';
 import type { ModelDiagnostic } from './smModel';
 import { analyzeSemanticModel } from '../smAnalysisEngine';
 
 import { toCIdentifier } from './smExpressions';
 import {
+  expressionHasDivision,
+  actionStoreIsTrivial,
+  expressionNeedsModelArithmetic,
+  isDivisionGuarded,
   renderCAction,
   renderCExpression,
   renderCInitialValue,
   renderCType,
   unwrapTopLevelCondition,
+  withGuardedDivision,
 } from './smCExpressions';
 import type {
   SemanticLayer,
@@ -40,6 +46,13 @@ export interface CGeneratorOptions {
   vectorCount?: number;
   reportSourceFiles?: readonly GeneratedCFile[];
   verificationEvidence?: VerificationEvidence;
+  /**
+   * Target platform of the rendered core. 'generic' (default) keeps the MCAL
+   * based output. 'autosar' omits every MCAL include/call: I/O belongs to the
+   * RTE and the safe-output hook SM_Platform_ApplySafeOutputs() is provided by
+   * the AUTOSAR software component.
+   */
+  platform?: 'generic' | 'autosar';
 }
 
 
@@ -87,7 +100,7 @@ const stateNode = (ir: SemanticModel, stateId: string): string =>
   ir.states[stateId].enumName;
 
 const stateIndex = (ir: SemanticModel, stateId: string): string =>
-  `${stateNode(ir, stateId)}_IDX`;
+  cStateIndexSymbol(stateNode(ir, stateId));
 
 const xbStateFunction = (
   state: SemanticState,
@@ -96,7 +109,7 @@ const xbStateFunction = (
   const suffix = toCIdentifier(
     state.enumName.replace(/^SM_ST_/, ''),
   ).toUpperCase();
-  return `SM_XB_${suffix}_${phase}`;
+  return limitCIdentifierLength(`SM_XB_${suffix}_${phase}`);
 };
 
 const stateFunction = (
@@ -112,7 +125,7 @@ const layerFunction = (
 ): string => `${prefix}_${index.layerNumber.get(layerId)!}`;
 
 const layerMacro = (layer: SemanticLayer): string =>
-  `SM_LYR_${toCIdentifier(layer.id).toUpperCase()}_IDX`;
+  limitCIdentifierLength(`SM_LYR_${toCIdentifier(layer.id).toUpperCase()}_IDX`);
 
 const descendantsOfLayer = (
   ir: SemanticModel,
@@ -165,7 +178,8 @@ const renderActions = (
   indent = '    ',
 ): string => lines(
   actions.map((action) =>
-    `${indent}${renderCAction(action, ir.variables)}`).join('\n'),
+    renderCAction(action, ir.variables).split('\n')
+      .map((row) => `${indent}${row}`).join('\n')).join('\n'),
   actions.length === 0
     ? null
     : `${indent}SM_TraceAction(instance, ${renderCStringLiteral(traceLabel)});`,
@@ -217,7 +231,7 @@ const renderMarkEntered = (
     state.xBridges?.policy.memory === 'reset'
       ? `${indent}${xbStateFunction(state, 'Enter')}(instance);`
       : null,
-    `${indent}${stateNode(ir, stateId)}_Entry(instance);`,
+    `${indent}${cStateActionSymbol(stateNode(ir, stateId), 'Entry')}(instance);`,
   ).trimEnd();
 };
 
@@ -482,7 +496,7 @@ const renderExitFunctions = (
     `            if (!instance->state_active[${stateIndex(ir, state.id)}]) { break; }`,
     ...[...state.childLayerIds].reverse().map((layerId) =>
       `            SM_Exit_Layer(instance, ${layerMacro(ir.layers[layerId])});`),
-    `            ${stateNode(ir, state.id)}_Exit(instance);`,
+    `            ${cStateActionSymbol(stateNode(ir, state.id), 'Exit')}(instance);`,
     `            instance->state_active[${stateIndex(ir, state.id)}] = false;`,
     `            instance->state_timers[${stateIndex(ir, state.id)}] = 0U;`,
     state.activeSlot >= 0
@@ -756,7 +770,7 @@ const renderExecuteFunctions = (
       '{',
       state.childLayerIds.length > 0 ? '    bool transitioned = false;' : null,
       renderTransitionPhase(ir, index, state.id, 'outer') || null,
-      `    ${stateNode(ir, state.id)}_During(instance);`,
+      `    ${cStateActionSymbol(stateNode(ir, state.id), 'During')}(instance);`,
       state.xBridges === null
         ? null
         : lines(
@@ -899,7 +913,7 @@ export const renderConfigHeader = (ir: SemanticModel): string => {
       `#define ${layerMacro(layer)} ${index.layerNumber.get(layer.id)!}U`),
     ...states.flatMap((state) => [
       stateTraceComment(state),
-      `#define ${stateNode(ir, state.id)}_IDX ${index.stateNumber.get(state.id)!}U`,
+      `#define ${stateIndex(ir, state.id)} ${index.stateNumber.get(state.id)!}U`,
     ]),
     '',
     'typedef enum {',
@@ -915,7 +929,8 @@ export const renderConfigHeader = (ir: SemanticModel): string => {
     '    SM_ERR_CONFIGURATION,',
     '    SM_ERR_SAFETY_VIOLATION,',
     '    SM_ERR_XBRIDGES_NUMERIC,',
-    '    SM_ERR_INVALID_ARGUMENT',
+    isDivisionGuarded() ? '    SM_ERR_INVALID_ARGUMENT,' : '    SM_ERR_INVALID_ARGUMENT',
+    ...(isDivisionGuarded() ? ['    SM_ERR_ARITHMETIC'] : []),
     '} SM_Error_t;',
     '',
     'typedef uint32_t SM_Group_t;',
@@ -953,7 +968,7 @@ export const renderConfigHeader = (ir: SemanticModel): string => {
   );
 };
 
-export const renderCoreHeader = (): string => lines(
+export const renderCoreHeader = (options: CGeneratorOptions = {}): string => lines(
   '#ifndef SM_CORE_H',
   '#define SM_CORE_H',
   '',
@@ -971,6 +986,22 @@ export const renderCoreHeader = (): string => lines(
   '/* Deprecated: use SM_GetActiveSlot(). The argument is an active-slot ID. */',
   'SM_Node_t SM_GetActive(const ADIA_Instance_t *instance, SM_Group_t slot);',
   'SM_Error_t SM_GetError(const ADIA_Instance_t *instance);',
+  ...(options.platform === 'autosar'
+    ? [
+      '/* AUTOSAR platform: latches an externally detected fault (e.g. persistent loss of a required input) as SM_ERR_SAFETY_VIOLATION, */',
+      '/* exactly like a fault the core detects itself: every state is exited and, in safety mode, the safe state is entered. */',
+      'SM_Error_t SM_Report_External_Fault(ADIA_Instance_t *instance);',
+    ]
+    : []),
+  ...(isDivisionGuarded()
+    ? [
+      '/* Guarded arithmetic (AUTOSAR platform): a zero divisor or a non-finite result latches SM_ERR_ARITHMETIC. */',
+      'double SM_Div(ADIA_Instance_t *instance, double dividend, double divisor);',
+      'double SM_Rem(ADIA_Instance_t *instance, double dividend, double divisor);',
+      'double SM_Coerce_Integer(ADIA_Instance_t *instance, double value, double minimum, double maximum, bool fault_on_overflow);',
+      'double SM_Coerce_Real(ADIA_Instance_t *instance, double value, bool single_precision, bool fault_on_overflow);',
+    ]
+    : []),
   '#ifdef SM_TRACE_ENABLED',
   'void SM_SetTraceSink(ADIA_Instance_t *instance, SM_TraceSink_t sink);',
   'void SM_TraceAction(ADIA_Instance_t *instance, const char *action);',
@@ -997,9 +1028,9 @@ export const renderUserLogicHeader = (ir: SemanticModel): string => lines(
   '',
   ...orderedStates(ir).flatMap((state) => [
     stateTraceComment(state),
-    `void ${stateNode(ir, state.id)}_Entry(ADIA_Instance_t *instance);`,
-    `void ${stateNode(ir, state.id)}_During(ADIA_Instance_t *instance);`,
-    `void ${stateNode(ir, state.id)}_Exit(ADIA_Instance_t *instance);`,
+    `void ${cStateActionSymbol(stateNode(ir, state.id), 'Entry')}(ADIA_Instance_t *instance);`,
+    `void ${cStateActionSymbol(stateNode(ir, state.id), 'During')}(ADIA_Instance_t *instance);`,
+    `void ${cStateActionSymbol(stateNode(ir, state.id), 'Exit')}(ADIA_Instance_t *instance);`,
   ]),
   '',
   '#endif /* SM_USER_LOGIC_H */',
@@ -1012,7 +1043,7 @@ export const renderUserLogicSource = (ir: SemanticModel): string => lines(
   ...orderedStates(ir).flatMap((state) => [
     stateTraceComment(state),
     lines(
-      `void ${stateNode(ir, state.id)}_Entry(ADIA_Instance_t *instance)`,
+      `void ${cStateActionSymbol(stateNode(ir, state.id), 'Entry')}(ADIA_Instance_t *instance)`,
       '{',
       state.entryActions.length === 0
         ? '    (void)instance;'
@@ -1024,7 +1055,7 @@ export const renderUserLogicSource = (ir: SemanticModel): string => lines(
       '}',
     ),
     lines(
-      `void ${stateNode(ir, state.id)}_During(ADIA_Instance_t *instance)`,
+      `void ${cStateActionSymbol(stateNode(ir, state.id), 'During')}(ADIA_Instance_t *instance)`,
       '{',
       state.duringActions.length === 0
         ? '    (void)instance;'
@@ -1036,7 +1067,7 @@ export const renderUserLogicSource = (ir: SemanticModel): string => lines(
       '}',
     ),
     lines(
-      `void ${stateNode(ir, state.id)}_Exit(ADIA_Instance_t *instance)`,
+      `void ${cStateActionSymbol(stateNode(ir, state.id), 'Exit')}(ADIA_Instance_t *instance)`,
       '{',
       state.exitActions.length === 0
         ? '    (void)instance;'
@@ -1145,7 +1176,10 @@ export const renderMappingSource = (ir: SemanticModel): string => {
   );
 };
 
-export const renderSafetyHeader = (): string => lines(
+export const renderSafetyHeader = (
+  options: CGeneratorOptions = {},
+  safetyMode = true,
+): string => lines(
   '#ifndef SM_SAFETY_H',
   '#define SM_SAFETY_H',
   '',
@@ -1153,11 +1187,21 @@ export const renderSafetyHeader = (): string => lines(
   '',
   'SM_Error_t SM_Validate_State_Consistency(const ADIA_Instance_t *instance);',
   'void SM_ApplySafeOutputs(ADIA_Instance_t *instance);',
+  (options.platform === 'autosar' && safetyMode)
+    ? '/* Platform hook, defined by the AUTOSAR software component (safety mode only). */'
+    : null,
+  (options.platform === 'autosar' && safetyMode)
+    ? 'void SM_Platform_ApplySafeOutputs(ADIA_Instance_t *instance);'
+    : null,
   '',
   '#endif /* SM_SAFETY_H */',
 );
 
-export const renderSafetySource = (ir: SemanticModel): string => {
+export const renderSafetySource = (
+  ir: SemanticModel,
+  options: CGeneratorOptions = {},
+): string => {
+  const autosar = options.platform === 'autosar';
   const states = orderedStates(ir);
   const layers = orderedLayers(ir);
   const mappedOutputs = ir.ioMappings.filter(
@@ -1183,7 +1227,7 @@ export const renderSafetySource = (ir: SemanticModel): string => {
     '#include <stddef.h>',
     '#include "sm_safety.h"',
     '#include "sm_mapping.h"',
-    (ir.safetyMode || mappedOutputs.length > 0)
+    (!autosar && (ir.safetyMode || mappedOutputs.length > 0))
       ? '#include "mcal_dio.h"'
       : null,
     '',
@@ -1304,22 +1348,25 @@ export const renderSafetySource = (ir: SemanticModel): string => {
     '',
     'void SM_ApplySafeOutputs(ADIA_Instance_t *instance)',
     '{',
-    '    (void)instance;',
+    (autosar && ir.safetyMode) ? null : '    (void)instance;',
     mappedOutputs.length === 0
       ? null
       : mappedOutputs.map((mapping) =>
         mapping.channelDataType === 'bool'
           ? `    MCAL_Dio_WriteChannel(${channelMacro(mapping.channelId)}, ${mapping.safeValue === true ? 'true' : 'false'});`
           : `    MCAL_WriteChannelValue(${channelMacro(mapping.channelId)}, ${mapping.safeValue === null ? '0.0' : Number(mapping.safeValue).toString()});`).join('\n'),
-    (ir.safetyMode || mappedOutputs.length > 0)
+    (!autosar && (ir.safetyMode || mappedOutputs.length > 0))
       ? '    MCAL_ApplySafeOutputs();'
+      : null,
+    (autosar && ir.safetyMode)
+      ? '    SM_Platform_ApplySafeOutputs(instance);'
       : null,
     '}',
   );
 };
 
 const channelMacro = (channelId: string): string =>
-  `MCAL_CH_${toCIdentifier(channelId).toUpperCase()}`;
+  cMcalChannelMacro(channelId);
 
 export const renderMcalHeader = (
   ir: SemanticModel,
@@ -1383,7 +1430,105 @@ export const renderMcalTestStubs = (): string => lines(
   '}',
 );
 
-export const renderCoreSource = (ir: SemanticModel): string => {
+const renderGuardedArithmetic = (): string[] => [
+  'static void SM_Latch_Arithmetic(ADIA_Instance_t *instance)',
+  '{',
+  '    if (instance->error_status == SM_ERR_NONE) {',
+  '        instance->error_status = SM_ERR_ARITHMETIC;',
+  '    }',
+  '}',
+  '',
+  'double SM_Div(ADIA_Instance_t *instance, double dividend, double divisor)',
+  '{',
+  '    double result = 0.0;',
+  '    if (divisor == 0.0) {',
+  '        SM_Latch_Arithmetic(instance);',
+  '    } else {',
+  '        result = dividend / divisor;',
+  '    }',
+  '    return result;',
+  '}',
+  '',
+  'double SM_Rem(ADIA_Instance_t *instance, double dividend, double divisor)',
+  '{',
+  '    double result = 0.0;',
+  '    if (divisor == 0.0) {',
+  '        SM_Latch_Arithmetic(instance);',
+  '    } else {',
+  '        result = fmod(dividend, divisor);',
+  '    }',
+  '    return result;',
+  '}',
+  '',
+  '/* Model semantics: truncate toward zero, then saturate (or fault) outside the type range; non-finite values fault. */',
+  'double SM_Coerce_Integer(ADIA_Instance_t *instance, double value, double minimum, double maximum, bool fault_on_overflow)',
+  '{',
+  '    double result = 0.0;',
+  '    if (isfinite(value) == 0) {',
+  '        SM_Latch_Arithmetic(instance);',
+  '    } else if ((value < minimum) || (value > maximum)) {',
+  '        if (fault_on_overflow) {',
+  '            SM_Latch_Arithmetic(instance);',
+  '        } else if (value < minimum) {',
+  '            result = minimum;',
+  '        } else {',
+  '            result = maximum;',
+  '        }',
+  '    } else {',
+  '        result = trunc(value);',
+  '    }',
+  '    return result;',
+  '}',
+  '',
+  'double SM_Coerce_Real(ADIA_Instance_t *instance, double value, bool single_precision, bool fault_on_overflow)',
+  '{',
+  '    double result = 0.0;',
+  '    if (isfinite(value) == 0) {',
+  '        SM_Latch_Arithmetic(instance);',
+  '    } else if (single_precision && (fabs(value) > (double)FLT_MAX)) {',
+  '        if (fault_on_overflow) {',
+  '            SM_Latch_Arithmetic(instance);',
+  '        } else if (value < 0.0) {',
+  '            result = -(double)FLT_MAX;',
+  '        } else {',
+  '            result = (double)FLT_MAX;',
+  '        }',
+  '    } else {',
+  '        result = value;',
+  '    }',
+  '    return result;',
+  '}',
+  '',
+];
+
+/**
+ * AUTOSAR platform: the model needs the model-exact arithmetic (division, arithmetic that can leave the range of its
+ * target, non-trivial narrowing stores). Without it the plain C casts are exact, so the default output stays lean.
+ */
+export const modelNeedsGuardedArithmetic = (ir: SemanticModel): boolean => {
+  const actions = [
+    ...Object.values(ir.states).flatMap((state) => [...state.entryActions, ...state.duringActions, ...state.exitActions]),
+    ...Object.values(ir.transitions).flatMap((transition) => transition.actions),
+  ];
+  return modelHasDivision(ir)
+    || actions.some((action) => !actionStoreIsTrivial(action, ir.variables)
+      || expressionNeedsModelArithmetic(action.value, ir.variables))
+    || Object.values(ir.transitions).some((transition) => expressionNeedsModelArithmetic(transition.guard, ir.variables));
+};
+
+export const modelHasDivision = (ir: SemanticModel): boolean => {
+  const actions = [
+    ...Object.values(ir.states).flatMap((state) => [...state.entryActions, ...state.duringActions, ...state.exitActions]),
+    ...Object.values(ir.transitions).flatMap((transition) => transition.actions),
+  ];
+  return actions.some((action) => expressionHasDivision(action.value))
+    || Object.values(ir.transitions).some((transition) => expressionHasDivision(transition.guard));
+};
+
+export const renderCoreSource = (
+  ir: SemanticModel,
+  options: CGeneratorOptions = {},
+): string => {
   const index = buildIndex(ir);
   const states = orderedStates(ir);
   const rootLayer = ir.layers[ir.rootLayerId];
@@ -1468,9 +1613,17 @@ export const renderCoreSource = (ir: SemanticModel): string => {
     'static void SM_Enter_Fault(ADIA_Instance_t *instance)',
     '{',
     '    if (!instance->fault_latched) {',
+    ...(isDivisionGuarded()
+      ? [
+        '        /* Fault handling is not part of the aborted step: exit and safe-state actions assign normally. */',
+        '        SM_Error_t latched_error = instance->error_status;',
+        '        instance->error_status = SM_ERR_NONE;',
+      ]
+      : []),
     '        SM_Exit_All(instance);',
     '        SM_Enter_Safe_State(instance);',
     '        SM_ApplySafeOutputs(instance);',
+    ...(isDivisionGuarded() ? ['        instance->error_status = latched_error;'] : []),
     '        instance->fault_latched = true;',
     '    }',
     '}',
@@ -1485,8 +1638,9 @@ export const renderCoreSource = (ir: SemanticModel): string => {
     '#include "sm_mapping.h"',
     '#include "sm_safety.h"',
     '#include "sm_user_logic.h"',
-    '#include "mcal_dio.h"',
+    options.platform === 'autosar' ? null : '#include "mcal_dio.h"',
     '',
+    ...(isDivisionGuarded() ? renderGuardedArithmetic() : []),
     '#ifdef SM_TRACE_ENABLED',
     'void SM_SetTraceSink(ADIA_Instance_t *instance, SM_TraceSink_t sink)',
     '{',
@@ -1731,6 +1885,22 @@ export const renderCoreSource = (ir: SemanticModel): string => {
     '    return instance == NULL ? SM_ERR_NULL_INSTANCE : instance->error_status;',
     '}',
     '',
+    ...(options.platform === 'autosar'
+      ? [
+        'SM_Error_t SM_Report_External_Fault(ADIA_Instance_t *instance)',
+        '{',
+        '    if (instance == NULL) {',
+        '        return SM_ERR_NULL_INSTANCE;',
+        '    }',
+        '    if (instance->error_status == SM_ERR_NONE) {',
+        '        instance->error_status = SM_ERR_SAFETY_VIOLATION;',
+        '    }',
+        '    SM_Enter_Fault(instance);',
+        '    return instance->error_status;',
+        '}',
+        '',
+      ]
+      : []),
     '#ifdef ADIA_TESTING',
     'SM_Error_t SM_Test_SetActiveState(ADIA_Instance_t *instance, uint32_t slot, SM_Node_t state)',
     '{',
@@ -1804,25 +1974,35 @@ export const renderTestingReport = (
 export const generateCArtifacts = (
   ir: SemanticModel,
   options: CGeneratorOptions = {},
+): CGeneratorResult =>
+  // Only the AUTOSAR platform guards division; Generate C/H output stays byte-identical.
+  withGuardedDivision(options.platform === 'autosar' && modelNeedsGuardedArithmetic(ir), () =>
+    generateCArtifactsUnguarded(ir, options));
+
+const generateCArtifactsUnguarded = (
+  ir: SemanticModel,
+  options: CGeneratorOptions = {},
 ): CGeneratorResult => {
   const implementationFiles: GeneratedCFile[] = [
     { name: 'sm_config.h', content: renderConfigHeader(ir) },
     { name: 'sm_mapping.h', content: renderMappingHeader() },
     { name: 'sm_mapping.c', content: renderMappingSource(ir) },
-    { name: 'sm_core.h', content: renderCoreHeader() },
-    { name: 'sm_core.c', content: renderCoreSource(ir) },
-    { name: 'sm_safety.h', content: renderSafetyHeader() },
-    { name: 'sm_safety.c', content: renderSafetySource(ir) },
+    { name: 'sm_core.h', content: renderCoreHeader(options) },
+    { name: 'sm_core.c', content: renderCoreSource(ir, options) },
+    { name: 'sm_safety.h', content: renderSafetyHeader(options, ir.safetyMode) },
+    { name: 'sm_safety.c', content: renderSafetySource(ir, options) },
     { name: 'sm_user_logic.h', content: renderUserLogicHeader(ir) },
     { name: 'sm_user_logic.c', content: renderUserLogicSource(ir) },
-    { name: 'mcal_dio.h', content: renderMcalHeader(ir, options) },
+    ...(options.platform === 'autosar'
+      ? []
+      : [{ name: 'mcal_dio.h', content: renderMcalHeader(ir, options) }]),
     ...(orderedStates(ir).some((state) => state.xBridges !== null)
       ? [
           { name: 'sm_xbridges.h', content: renderXBHeader(ir) },
-          { name: 'sm_xbridges.c', content: renderXBSource(ir) },
+          { name: 'sm_xbridges.c', content: renderXBSource(ir, options) },
         ]
       : []),
-    ...(options.includeTestShims
+    ...(options.includeTestShims && options.platform !== 'autosar'
       ? [{ name: 'mcal_dio_test_stubs.c', content: renderMcalTestStubs() }]
       : []),
     ...(options.includeHostHarness

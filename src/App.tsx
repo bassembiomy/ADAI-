@@ -1,9 +1,13 @@
+import { toLegacyCompatibleResult } from './engine/doe/legacyCompatible';
 import React, { useState, useRef, useEffect, useCallback, useMemo, MouseEvent, KeyboardEvent, ChangeEvent, Profiler, startTransition, lazy, Suspense } from 'react';
 import { recordRenderCommit, resetProjectLoadTelemetry } from './features/sysml/performance/renderTelemetry';
 import { projectExternalEndpoints, projectExternalEndpointSignature, projectSimSources, buildSimEndpoints } from './engine/trmSim/simEndpoints';
 import { repositoryChangeCommands, runAllSimulationCases, simEvidenceStatusFor } from './engine/trmSim/simVerification';
+import { flushSync } from 'react-dom';
+import { ResizablePanel } from './components/common/ResizablePanel';
+import { notifyShellPanelResize, HIDE_PANEL_HANDLE } from './components/AppShellPanels';
 import { SimVerificationPanel } from './components/trmSim/SimVerificationPanel';
-import { useXBridgesWorkspaceInputs } from './components/xbridges/xbridgesWorkspaceInputs';
+import { discardXBridgesPendingSave, flushXBridgesPendingSave, useXBridgesWorkspaceInputs } from './components/xbridges/xbridgesWorkspaceInputs';
 import { buildSimExternalElements } from './engine/trmSim/simExternalElements';
 import { buildTraceabilityIndex } from './engine/sysml/traceabilityIndex';
 import { parseProjectJsonBuffer } from './utils/projectJsonBuffer';
@@ -11,6 +15,7 @@ import * as math from 'mathjs';
 import Plot from './components/doe/PlotlyRenderer';
 import { PlotlyPlots } from './components/doe/PlotlyPlots';
 import { createVLabDOEBlock, createXBridgesDOEBlock } from './engine/doe/integration';
+import { planDOEExportIntoWorkspace } from './engine/doe/workspaceExport';
 import { fitRSM, fitGMDH, fitTaguchi } from './engine/doe/statistics';
 import DOMPurify from 'dompurify';
 import { v4 as uuidv4 } from 'uuid';
@@ -61,9 +66,12 @@ import {
   calculateSeparatedRelationshipPath,
   calculateOrthogonalConnectorPath,
 } from './utils/sysmlConnectionRouting';
+import { dragCopyStates } from './utils/stateMachineDragCopy';
 import { createStateMachineClipboard, pasteStateMachineClipboard, StateMachineClipboardData } from './utils/stateMachineClipboard';
 import { pruneStateHierarchy, pruneMultipleStatesHierarchy, countDescendants } from './utils/stateMachine/smStatePruner';
 import { generateMISRACCode, getCTimeType, validateInitialValue } from './utils/stateMachineCodeGenerator';
+import { generateAutosarSwc, toAutosarSwcName } from './utils/stateMachine/autosar/autosarSwcGenerator';
+import { buildAutosarReportSection } from './utils/stateMachine/autosar/autosarReport';
 import { applyAutostartEdit, canTransitionBeInternal, findPartiallyParallelRegions, findUnreachableStates, partiallyParallelRegionMessage } from './utils/stateMachine/smOrthogonalRegions';
 import { applyStateHistoryChange, getStateHistoryType, type StateHistoryType } from './utils/stateMachine/smHistoryRegion';
 import { findInternalTransitionSyntaxErrors } from './utils/stateMachine/smExpressions';
@@ -95,6 +103,7 @@ import {
 import { serializeInlineScriptJson } from './utils/stateMachine/smInlineScriptSerialization';
 import { migrateStateMachineModel } from './utils/stateMachine/smModelMigration';
 import type { XBMappingV1 } from './utils/stateMachine/xbModel';
+import { embeddedSolverKind, type XSimulationSettings } from './engine/xbridges/simulationConfig';
 import {
   createXBBoundaryMapping,
   listXBBoundaryTargets,
@@ -272,6 +281,7 @@ import { resolveCanvasSymbolDiagramTargets, resolveExactDiagramCanvasContext, re
 import type { StateMachineDiagramData } from './types/sm_types';
 import { resolveActiveSysmlDiagramTarget } from './services/sysmlDiagramTarget';
 import { planContextualCreation } from './features/sysml/contextualCreation';
+import { beginNavGesture, createFrameBatcher, createMiddleClickTracker, fitViewToBounds, navigationModeForPress, stepNavGesture, switchNavGestureToZoom, wheelZoomFactor, zoomViewAt, type NavGesture } from './utils/canvasNavigation';
 
 // Security Helper: Escapes HTML special characters to prevent XSS / HTML injection attacks
 const escapeHtml = (str: unknown): string => {
@@ -319,7 +329,6 @@ import {
   Separator,
   Triangle,
   Checkbox,
-  Resizer,
   EngineeringButton,
   EngineeringInput,
   EngineeringLabel,
@@ -583,7 +592,7 @@ class Plant {
 };
 
 const HierarchyTree: React.FC<any> = (props) => (
-  <AppModelExplorer
+  <AppModelExplorer data-help-feature="ui:modelExplorer/ModelTreeRow:d6ca5f847c12"
     diagramMode={props.diagramMode}
     states={props.states}
     layers={props.layers}
@@ -3833,7 +3842,7 @@ const WorkspaceTabBar = ({
 
   return (
     <div className="workspace-tab-bar ui-surface h-10 bg-[var(--surface-canvas)] border-b border-[var(--border-default)] flex items-center px-4 shrink-0 justify-between select-none">
-      <div className="flex items-center gap-1 overflow-x-auto no-scrollbar flex-1 h-full pt-1">
+      <div data-help-feature="live:App:2baeda448e81" onWheel={handleHorizontalToolbarWheel} className="flex items-center gap-1 overflow-x-auto overflow-y-hidden adia-toolbar-scrollbar min-w-0 flex-1 h-full pt-1">
         {openTabIds.map((tabId) => {
           const file = workspaceFiles.find(f => f.id === tabId);
           if (!file) return null;
@@ -4617,20 +4626,7 @@ const ADIA = () => {
       return;
     }
     const Y = data.map(r => r[headers.length - 1]);
-    const legacyCompatible = {
-      ...res,
-      canonicalResult: res,
-      type: 'RSM',
-      Beta: res.details?.Beta,
-      Beta_coded: res.details?.Beta_coded,
-      R2: res.rSquared,
-      R2Adj: res.adjustedRSquared,
-      F: res.fStatistic,
-      P: res.pValue,
-      fits: res.details?.predicted,
-      residuals: res.details?.residuals,
-      actuals: Y
-    };
+    const legacyCompatible = toLegacyCompatibleResult(res, Y);
     setResults(legacyCompatible);
     setActiveModel('RSM');
     addError('info', `RSM Calculated: R² = ${((res.rSquared ?? 0) * 100).toFixed(2)}%`);
@@ -4647,17 +4643,7 @@ const ADIA = () => {
       return;
     }
     const Y = data.map(r => r[headers.length - 1]);
-    const legacyCompatible = {
-      ...res,
-      canonicalResult: res,
-      type: 'GMDH',
-      model: res.details?.model,
-      R2: res.rSquared,
-      R2Adj: res.adjustedRSquared,
-      fits: res.details?.predicted,
-      residuals: res.details?.residuals,
-      actuals: Y
-    };
+    const legacyCompatible = toLegacyCompatibleResult(res, Y);
     setResults(legacyCompatible);
     setActiveModel('GMDH');
     addError('info', `GMDH Trained: R² = ${((res.rSquared ?? 0) * 100).toFixed(2)}%`);
@@ -4679,20 +4665,7 @@ const ADIA = () => {
       return;
     }
     const Y = data.map(r => r[headers.length - 1]);
-    const legacyCompatible = {
-      ...res,
-      canonicalResult: res,
-      type: 'Taguchi',
-      snRatios: res.details?.snRatios,
-      factorLevels: res.details?.factorLevels,
-      objective: taguchiConfig.objective,
-      targetValue: taguchiConfig.targetValue,
-      R2: res.rSquared,
-      grandMean: res.details?.grandMeanY,
-      fits: res.details?.predicted,
-      residuals: res.details?.residuals,
-      actuals: Y
-    };
+    const legacyCompatible = toLegacyCompatibleResult(res, Y, { objective: taguchiConfig.objective, targetValue: taguchiConfig.targetValue });
     setResults(legacyCompatible);
     setActiveModel('Taguchi');
     addError('info', `Taguchi Analysis Completed. R² = ${((res.rSquared ?? 0) * 100).toFixed(2)}%`);
@@ -4878,10 +4851,24 @@ const ADIA = () => {
   const canvasRef = useRef<HTMLDivElement>(null);
   const isSpacePressed = useRef(false);
   const spaceComboUsed = useRef(false);
-  const lastMousePos = useRef<Point>({ x: 0, y: 0 });
-  const midDown = useRef(false);
-  const rightDown = useRef(false);
+  const navGestureRef = useRef<NavGesture | null>(null);
+  const suppressContextMenuRef = useRef(false);
+  const middleClickTrackerRef = useRef(createMiddleClickTracker());
+  const zoomIndicatorTimerRef = useRef<number | null>(null);
+  const worldGroupRef = useRef<SVGGElement>(null);
   const rightDragCopyRef = useRef<RightDragCopyState | null>(null);
+  // State Machine: the state a Ctrl + left press started a copy gesture on (a click without movement still toggles its selection).
+  const ctrlCopyPressRef = useRef<string | null>(null);
+  useEffect(() => {
+    // Esc cancels a copy gesture that has not been dropped yet; nothing was created before the drop.
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape' || !rightDragCopyRef.current) return;
+      rightDragCopyRef.current = null;
+      ctrlCopyPressRef.current = null;
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, []);
   const [smCanvasContextMenu, setSmCanvasContextMenu] = useState<{
     x: number;
     y: number;
@@ -5487,6 +5474,8 @@ const ADIA = () => {
 
   // Global X-Bridges persistence
   const [globalXBridgesEdges, setGlobalXBridgesEdges] = useState<any[]>([]);
+  // Solver settings of the global X-Bridges canvas (start/stop time, solver, fixed step); absent in older projects.
+  const [globalXBridgesSimulation, setGlobalXBridgesSimulation] = useState<XSimulationSettings | undefined>(undefined);
   const globalXBridgesNodesRef = useRef<any[]>(globalXBridgesNodes);
   const globalXBridgesEdgesRef = useRef<any[]>(globalXBridgesEdges);
 
@@ -5603,7 +5592,7 @@ const ADIA = () => {
       case 'ibd':
         return { parts, connectors, interfaceRealizations };
       case 'xbridges':
-        return { globalXBridgesNodes, globalXBridgesEdges };
+        return { globalXBridgesNodes, globalXBridgesEdges, globalXBridgesSimulation };
       case 'vlab':
         return { vlabNodes, vlabEdges };
       case 'hil':
@@ -5620,7 +5609,7 @@ const ADIA = () => {
   }, [
     states, junctions, transitions, layers, variables, view, tickMs, safetyMode,
     blocks, relationships, customStereotypes, parts, connectors, interfaceRealizations,
-    globalXBridgesNodes, globalXBridgesEdges, vlabNodes, vlabEdges, hilConfig,
+    globalXBridgesNodes, globalXBridgesEdges, globalXBridgesSimulation, vlabNodes, vlabEdges, hilConfig,
     entropyNodes, entropyEdges, opmSimulationConfig, hmiComponents, headers, data, activeModel, taguchiConfig, results,
     requirementsDiagramScope,
   ]);
@@ -5671,7 +5660,7 @@ const ADIA = () => {
           // empty tab must not erase shared semantic model elements.
           break;
         case 'xbridges':
-          setGlobalXBridgesNodes([]); setGlobalXBridgesEdges([]);
+          setGlobalXBridgesNodes([]); setGlobalXBridgesEdges([]); setGlobalXBridgesSimulation(undefined);
           break;
         case 'vlab':
           setVlabNodes([]); setVlabEdges([]);
@@ -5752,6 +5741,7 @@ const ADIA = () => {
       case 'xbridges':
         setGlobalXBridgesNodes(d.globalXBridgesNodes || []);
         setGlobalXBridgesEdges(d.globalXBridgesEdges || []);
+        setGlobalXBridgesSimulation(d.globalXBridgesSimulation ?? undefined);
         break;
       case 'vlab':
         setVlabNodes(d.vlabNodes || []);
@@ -5780,7 +5770,7 @@ const ADIA = () => {
     setStates, setJunctions, setTransitions, setLayers, setVariables, setView, setTickMs,
     blocks, relationships, parts, connectors, applyCanonicalProjectLoad, setCustomStereotypes, setInterfaceRealizations,
     canonicalSysmlRepository,
-    setGlobalXBridgesNodes, setGlobalXBridgesEdges, setVlabNodes, setVlabEdges, setHilConfig,
+    setGlobalXBridgesNodes, setGlobalXBridgesEdges, setGlobalXBridgesSimulation, setVlabNodes, setVlabEdges, setHilConfig,
     setEntropyNodes, setEntropyEdges, setOpmSimulationConfig, setHmiComponents, setHeaders, setData, setActiveModel, setTaguchiConfig, setResults,
     applyStateMachineSnapshot
   ]);
@@ -5999,101 +5989,19 @@ const ADIA = () => {
       newNode = exportRes;
     }
 
-    const getTargetFileForMode = (mode: DiagramMode) => {
-      const activeFile = workspaceFiles.find(f => f.id === activeFileId);
-      if (activeFile && activeFile.type === mode) {
-        return { id: activeFile.id, isNew: false, name: activeFile.name };
-      }
-      const openTabFile = workspaceFiles.find(f => openTabIds.includes(f.id) && f.type === mode);
-      if (openTabFile) {
-        return { id: openTabFile.id, isNew: false, name: openTabFile.name };
-      }
-      const existingFile = workspaceFiles.find(f => f.type === mode);
-      if (existingFile) {
-        return { id: existingFile.id, isNew: false, name: existingFile.name };
-      }
-      const defaultNames: Record<string, string> = {
-        xbridges: 'Main X-Bridges',
-        vlab: 'Main V-Lab'
-      };
-      const name = defaultNames[mode] || `Main ${mode}`;
-      const newId = `file_${Date.now()}`;
-      return { id: newId, isNew: true, name };
-    };
-
-    const target = getTargetFileForMode('vlab');
-
-    if (target.isNew) {
-      const newFile: WorkspaceFile = {
-        id: target.id,
-        name: target.name,
-        type: 'vlab',
-        data: {
-          vlabNodes: [newNode],
-          vlabEdges: []
-        }
-      };
-
-      setWorkspaceFiles(prev => {
-        let updatedFiles = prev;
-        if (activeFileId) {
-          updatedFiles = saveCurrentFileState(prev, activeFileId);
-        }
-        return [...updatedFiles, newFile];
-      });
-
-      setOpenTabIds(prev => {
-        if (prev.includes(target.id)) return prev;
-        return [...prev, target.id];
-      });
-
-      setActiveFileId(target.id);
-      setDiagramModeState('vlab');
-      loadStateForFile(newFile);
+    const saved = activeFileId ? saveCurrentFileState(workspaceFiles, activeFileId) : workspaceFiles;
+    const plan = planDOEExportIntoWorkspace({
+      files: saved, activeFileId, openTabIds, mode: 'vlab', node: newNode, newFileId: `file_${Date.now()}`
+    });
+    setWorkspaceFiles(plan.files as WorkspaceFile[]);
+    setOpenTabIds(plan.openTabIds);
+    if (plan.targetFile.id === activeFileId) {
+      setVlabNodes(plan.targetFile.data.vlabNodes);
     } else {
-      // Repeated exports must not stack on one spot or reuse an id: offset the new block and de-duplicate its id against
-      // the nodes already in the target diagram (the active diagram's live nodes when it is the target).
-      const existingNodes: any[] = activeFileId === target.id
-        ? vlabNodes
-        : (workspaceFiles.find(f => f.id === target.id)?.data?.vlabNodes || []);
-      if (existingNodes.length > 0 && newNode && typeof newNode === 'object') {
-        const taken = new Set(existingNodes.map((n: any) => n.id));
-        let uniqueId = newNode.id;
-        for (let k = 2; taken.has(uniqueId); k++) uniqueId = `${newNode.id}_${k}`;
-        const offset = existingNodes.filter((n: any) => n?.data?.type === 'doe_custom').length * 40;
-        newNode = {
-          ...newNode,
-          id: uniqueId,
-          position: { x: (newNode.position?.x ?? 400) + offset, y: (newNode.position?.y ?? 300) + offset },
-          data: newNode.data ? { ...newNode.data, id: uniqueId } : newNode.data
-        };
-      }
-      setWorkspaceFiles(prev => {
-        let updated = prev;
-        if (activeFileId) {
-          updated = saveCurrentFileState(prev, activeFileId);
-        }
-        return updated.map(f => {
-          if (f.id === target.id) {
-            const currentData = f.data || { vlabNodes: [], vlabEdges: [] };
-            const currentNodes = currentData.vlabNodes || [];
-            return {
-              ...f,
-              data: {
-                ...currentData,
-                vlabNodes: [...currentNodes, newNode]
-              }
-            };
-          }
-          return f;
-        });
-      });
-
-      if (activeFileId === target.id) {
-        setVlabNodes(prev => [...prev, newNode]);
-      }
-
-      openFileInTab(target.id);
+      setActiveFileId(plan.targetFile.id);
+      setDiagramModeState('vlab');
+      loadStateForFile(plan.targetFile as WorkspaceFile);
+      setDiagramWorkspace(previous => ({ ...previous, activeTab: null }));
     }
 
     toggleWindow('doe');
@@ -6129,85 +6037,20 @@ const ADIA = () => {
       ));
       addError('info', `Exported ${activeModel} model to state sub-workspace.`);
     } else {
-      // 2. Otherwise, find or create the target xbridges file
-      const getTargetFileForMode = (mode: DiagramMode) => {
-        const activeFile = workspaceFiles.find(f => f.id === activeFileId);
-        if (activeFile && activeFile.type === mode) {
-          return { id: activeFile.id, isNew: false, name: activeFile.name };
-        }
-        const openTabFile = workspaceFiles.find(f => openTabIds.includes(f.id) && f.type === mode);
-        if (openTabFile) {
-          return { id: openTabFile.id, isNew: false, name: openTabFile.name };
-        }
-        const existingFile = workspaceFiles.find(f => f.type === mode);
-        if (existingFile) {
-          return { id: existingFile.id, isNew: false, name: existingFile.name };
-        }
-        const defaultNames: Record<string, string> = {
-          xbridges: 'Main X-Bridges',
-          vlab: 'Main V-Lab'
-        };
-        const name = defaultNames[mode] || `Main ${mode}`;
-        const newId = `file_${Date.now()}`;
-        return { id: newId, isNew: true, name };
-      };
-
-      const target = getTargetFileForMode('xbridges');
-
-      if (target.isNew) {
-        const newFile: WorkspaceFile = {
-          id: target.id,
-          name: target.name,
-          type: 'xbridges',
-          data: {
-            globalXBridgesNodes: [...(globalXBridgesNodes || []), newNode],
-            globalXBridgesEdges: []
-          }
-        };
-
-        setWorkspaceFiles(prev => {
-          let updatedFiles = prev;
-          if (activeFileId) {
-            updatedFiles = saveCurrentFileState(prev, activeFileId);
-          }
-          return [...updatedFiles, newFile];
-        });
-
-        setOpenTabIds(prev => {
-          if (prev.includes(target.id)) return prev;
-          return [...prev, target.id];
-        });
-
-        setActiveFileId(target.id);
-        setDiagramModeState('xbridges');
-        loadStateForFile(newFile);
+      // 2. Otherwise, plan the export into the target xbridges file
+      const saved = activeFileId ? saveCurrentFileState(workspaceFiles, activeFileId) : workspaceFiles;
+      const plan = planDOEExportIntoWorkspace({
+        files: saved, activeFileId, openTabIds, mode: 'xbridges', node: newNode, newFileId: `file_${Date.now()}`
+      });
+      setWorkspaceFiles(plan.files as WorkspaceFile[]);
+      setOpenTabIds(plan.openTabIds);
+      if (plan.targetFile.id === activeFileId) {
+        setGlobalXBridgesNodes(plan.targetFile.data.globalXBridgesNodes);
       } else {
-        setWorkspaceFiles(prev => {
-          let updated = prev;
-          if (activeFileId) {
-            updated = saveCurrentFileState(prev, activeFileId);
-          }
-          return updated.map(f => {
-            if (f.id === target.id) {
-              const currentData = f.data || { globalXBridgesNodes: [], globalXBridgesEdges: [] };
-              const currentNodes = currentData.globalXBridgesNodes || [];
-              return {
-                ...f,
-                data: {
-                  ...currentData,
-                  globalXBridgesNodes: [...currentNodes, newNode]
-                }
-              };
-            }
-            return f;
-          });
-        });
-
-        if (activeFileId === target.id) {
-          setGlobalXBridgesNodes(prev => [...prev, newNode]);
-        }
-
-        openFileInTab(target.id);
+        setActiveFileId(plan.targetFile.id);
+        setDiagramModeState('xbridges');
+        loadStateForFile(plan.targetFile as WorkspaceFile);
+        setDiagramWorkspace(previous => ({ ...previous, activeTab: null }));
       }
       addError('info', `Exported ${activeModel} model to X-Bridges workspace.`);
     }
@@ -6341,12 +6184,6 @@ const ADIA = () => {
   const [resizeHandle, setResizeHandle] = useState<string | null>(null);
   const [resizeStart, setResizeStart] = useState<{ id: string, x: number, y: number, w: number, h: number, mx: number, my: number, type?: 'block' | 'package' | 'state' | 'ibdContext' | 'part' } | null>(null);
 
-  // Panel resizing state
-  const [hierarchyWidth, setHierarchyWidth] = useState(256);
-  const [variablesWidth, setVariablesWidth] = useState(288);
-  const [propertiesWidth, setPropertiesWidth] = useState(352);
-  const [scopeHeight, setScopeHeight] = useState(224);
-  const [resizingPanel, setResizingPanel] = useState<string | null>(null);
 
   // ERROR SYSTEM
   const addError = useCallback((type: 'error' | 'warning' | 'info', message: string, source?: string, elementId?: string) => {
@@ -6374,6 +6211,18 @@ const ADIA = () => {
   }), [states, junctions, transitions, variables, layers, tickMs, hilConfig, safetyMode, globalXBridgesNodes, globalXBridgesEdges, vlabNodes, vlabEdges]);
   // Stable XbridgesWorkspace inputs: a fresh array per render re-imports the stored model over unsaved edits.
   const xBridgesWorkspaceInputs = useXBridgesWorkspaceInputs(states, xBridgesStateId, globalXBridgesNodes, globalXBridgesEdges);
+  // Saved Solver settings for the workspace. A state-embedded model saved before `simulation` existed opens with the
+  // solver it already has (kind and step), so opening it does not change code generation.
+  const xBridgesStateSimulation = useMemo<XSimulationSettings | undefined>(() => {
+    if (!xBridgesStateId) return undefined;
+    const model = states.find(s => s.id === xBridgesStateId)?.xBridgesModel as { simulation?: XSimulationSettings; solver?: { kind: string; stepSeconds: number } } | undefined;
+    if (model?.simulation) return model.simulation;
+    if (model?.solver) return { solver: model.solver.kind, startTime: 0, stopTime: 10, fixedStep: model.solver.stepSeconds };
+    return undefined;
+  // Only the state that is open matters; later saves must not feed back into the open workspace.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [xBridgesStateId]);
+  const xBridgesInitialSimulation = xBridgesStateId ? xBridgesStateSimulation : globalXBridgesSimulation;
   const simEvidenceCurrency = useCallback((evidence: { id: string; simulation?: unknown }): 'current' | 'stale' =>
     evidence.simulation && simEvidenceStatusFor(canonicalSysmlRepository, evidence.id, simVerificationProject) === 'stale' ? 'stale' : 'current',
   [canonicalSysmlRepository, simVerificationProject]);
@@ -6777,7 +6626,7 @@ const ADIA = () => {
       projectFiles['requirements.adia'] = { blocks: blocks.filter(b => b.stereotype === 'requirement'), relationships };
     }
     if (selectedKeys.includes('xbridges')) {
-      projectFiles['xbridges.adia'] = { globalXBridgesNodes, globalXBridgesEdges };
+      projectFiles['xbridges.adia'] = { globalXBridgesNodes, globalXBridgesEdges, globalXBridgesSimulation };
     }
     if (selectedKeys.includes('vlab')) {
       projectFiles['vlab.adia'] = { vlabNodes, vlabEdges };
@@ -6870,22 +6719,34 @@ const ADIA = () => {
 
 
 
-  const handleXBridgesSave = useCallback((nodes: any[], edges: any[], mappings: readonly XBMappingV1[]) => {
+  const handleXBridgesSave = useCallback((nodes: any[], edges: any[], mappings: readonly XBMappingV1[], simulation?: XSimulationSettings) => {
     const prunedMappings = pruneXBBoundaryMappings(mappings, nodes);
     if (xBridgesStateId) {
-      setStates(prev => prev.map(s =>
-        s.id === xBridgesStateId
-          ? { ...s, xBridgesModel: { ...s.xBridgesModel, nodes, edges, mappings: Array.from(prunedMappings) } }
-          : s
-      ));
+      setStates(prev => prev.map(s => {
+        if (s.id !== xBridgesStateId) return s;
+        const next = { ...s.xBridgesModel, nodes, edges, mappings: Array.from(prunedMappings) } as NonNullable<typeof s.xBridgesModel>;
+        if (simulation) {
+          // Embedded code generation follows the workspace solver: Euler / RK4 / Discrete with the resolved fixed step.
+          // Other workspace solvers are stored as chosen; the embedded adapter then reports the supported kinds.
+          const resolvedStep = simulation.resolvedStep ?? (typeof simulation.fixedStep === 'number' ? simulation.fixedStep : undefined);
+          (next as any).simulation = simulation;
+          if (resolvedStep !== undefined) {
+            (next as any).solver = { kind: embeddedSolverKind(simulation.solver), stepSeconds: resolvedStep };
+          }
+        }
+        return { ...s, xBridgesModel: next };
+      }));
     } else {
       setGlobalXBridgesNodes(nodes);
       setGlobalXBridgesEdges(edges);
+      if (simulation) setGlobalXBridgesSimulation(simulation);
     }
-  }, [xBridgesStateId, setGlobalXBridgesNodes, setGlobalXBridgesEdges, setStates]);
+  }, [xBridgesStateId, setGlobalXBridgesNodes, setGlobalXBridgesEdges, setGlobalXBridgesSimulation, setStates]);
 
 
   const hydrateProjectImmediate = useCallback((importedData: any, preloadedResult?: any) => {
+    // The opened project replaces the model: unsaved edits of a mounted X-Bridges canvas must not be written over it.
+    discardXBridgesPendingSave();
     const hydrationSequence = ++pendingHydrationSequenceRef.current;
     try {
       // Canonical repositories are preferred; legacy imports are migrated by
@@ -6964,6 +6825,7 @@ const ADIA = () => {
       // X-Bridges Architecture
       setGlobalXBridgesNodes(importedData.globalXBridgesNodes ?? []);
       setGlobalXBridgesEdges(importedData.globalXBridgesEdges ?? []);
+      setGlobalXBridgesSimulation(importedData.globalXBridgesSimulation ?? undefined);
 
       // ENTROPY OPM
       setEntropyNodes(importedData.entropyNodes ?? []);
@@ -7053,7 +6915,8 @@ const ADIA = () => {
             type: 'xbridges',
             data: {
               globalXBridgesNodes: importedData.globalXBridgesNodes || [],
-              globalXBridgesEdges: importedData.globalXBridgesEdges || []
+              globalXBridgesEdges: importedData.globalXBridgesEdges || [],
+              globalXBridgesSimulation: importedData.globalXBridgesSimulation
             }
           },
           {
@@ -7198,7 +7061,7 @@ const ADIA = () => {
   }, [
     setStates, setJunctions, setTransitions, setLayers, setVariables, setView, setTickMs,
     applyCanonicalProjectLoad, setInterfaceRealizations, setCustomStereotypes,
-    setHmiComponents, setVlabNodes, setVlabEdges, setGlobalXBridgesNodes, setGlobalXBridgesEdges,
+    setHmiComponents, setVlabNodes, setVlabEdges, setGlobalXBridgesNodes, setGlobalXBridgesEdges, setGlobalXBridgesSimulation,
     setHilConfig,
     setHeaders, setData, setActiveModel, setTaguchiConfig, setResults, setManagedWindows,
     setIsRunning, setActiveStates, setStateTimers, setTraceHistory, setScopeData, setSimulationTime,
@@ -7245,6 +7108,7 @@ const ADIA = () => {
       vlabEdges,
       globalXBridgesNodes,
       globalXBridgesEdges,
+      globalXBridgesSimulation,
       entropyNodes,
       entropyEdges,
       opmSimulationConfig,
@@ -7288,6 +7152,7 @@ const ADIA = () => {
     vlabEdges,
     globalXBridgesNodes,
     globalXBridgesEdges,
+    globalXBridgesSimulation,
     entropyNodes,
     entropyEdges,
     opmSimulationConfig,
@@ -7311,8 +7176,11 @@ const ADIA = () => {
       return;
     }
     try {
+      // The X-Bridges canvas reaches the project state through a 300 ms debounce: store it now and wait for the
+      // commit, so the file holds the canvas as it is at this moment (the payload builder is re-read after the flush).
+      try { flushSync(() => flushXBridgesPendingSave()); } catch { /* not inside a React-safe context: the debounce stays */ }
       // Both desktop and browser saves prepare format 5 in the Worker.
-      const rawPayload = buildUnifiedProjectPayload({ deferSysmlPreparation: true });
+      const rawPayload = (buildUnifiedProjectPayloadRef.current ?? buildUnifiedProjectPayload)({ deferSysmlPreparation: true });
       let savedSnapshot: string | null = null;
       const buffer = await serializeProjectInWorker(rawPayload, { onSnapshot: value => { savedSnapshot = value; } });
       const electron = (window as any).electronAPI;
@@ -10387,42 +10255,6 @@ const ADIA = () => {
     addError('info', 'Disconnected interface');
   }, [addError, addToHistory]);
 
-  const handleResizeStart = useCallback((e: React.MouseEvent, panel: string) => {
-    e.preventDefault();
-    setResizingPanel(panel);
-  }, []);
-
-  useEffect(() => {
-    const handleResizeMove = (e: globalThis.MouseEvent) => {
-      if (!resizingPanel) return;
-
-      if (resizingPanel === 'hierarchy') {
-        setHierarchyWidth(prev => Math.max(150, Math.min(500, prev + e.movementX / uiZoom)));
-      } else if (resizingPanel === 'variables') {
-        setVariablesWidth(prev => Math.max(150, Math.min(500, prev + e.movementX / uiZoom)));
-      } else if (resizingPanel === 'properties') {
-        setPropertiesWidth(prev => Math.max(200, Math.min(600, prev - e.movementX / uiZoom)));
-      } else if (resizingPanel === 'scope') {
-        setScopeHeight(prev => Math.max(100, Math.min(window.innerHeight - 200, prev - e.movementY / uiZoom)));
-      }
-    };
-
-    const handleResizeEnd = () => {
-      setResizingPanel(null);
-    };
-
-    if (resizingPanel) {
-      window.addEventListener('mousemove', handleResizeMove);
-      window.addEventListener('mouseup', handleResizeEnd);
-      window.addEventListener('mouseleave', handleResizeEnd);
-    }
-
-    return () => {
-      window.removeEventListener('mousemove', handleResizeMove);
-      window.removeEventListener('mouseup', handleResizeEnd);
-      window.removeEventListener('mouseleave', handleResizeEnd);
-    };
-  }, [resizingPanel, uiZoom]);
 
   const handleResizeMouseDown = useCallback((e: MouseEvent<SVGRectElement>, handle: string, id: string) => {
     e.stopPropagation();
@@ -10471,31 +10303,10 @@ const ADIA = () => {
     }
   }, [sysmlCanvasView, states, view, addToHistory, uiZoom, diagramMode, currentLayerId]);
 
-  // CANVAS NAVIGATION (CATIA-style)
+  // Canvas navigation (pan / zoom / fit) is handled in the capture phase by
+  // handleNavigationMouseDownCapture, so it works over symbols too.
   const handleMouseDown = useCallback((e: MouseEvent<HTMLDivElement>) => {
-    if (e.button === 1) {
-      midDown.current = true;
-      if (rightDown.current) {
-        setIsPanning(true);
-        lastMousePos.current = { x: e.clientX, y: e.clientY };
-      }
-      e.preventDefault();
-      return;
-    }
-
-    if (e.button === 2) {
-      rightDown.current = true;
-      if (midDown.current) {
-        setIsPanning(true);
-        lastMousePos.current = { x: e.clientX, y: e.clientY };
-      }
-      e.preventDefault();
-      return;
-    }
-
-    if (e.button === 0 && isSpacePressed.current) {
-      setIsPanning(true);
-      lastMousePos.current = { x: e.clientX, y: e.clientY };
+    if (e.button === 1 || e.button === 2) {
       e.preventDefault();
       return;
     }
@@ -10511,7 +10322,7 @@ const ADIA = () => {
       }
       setSelectedIds([]);
     }
-  }, [isCreatingTransition, isCreatingConnector, setIsCreatingTransition, setTransitionSourceId, setIsCreatingConnector, setConnectorSource, setSelectedIds, canvasRef, isSpacePressed, setIsPanning, rightDown, midDown, lastMousePos]);
+  }, [isCreatingTransition, isCreatingConnector, setIsCreatingTransition, setTransitionSourceId, setIsCreatingConnector, setConnectorSource, setSelectedIds, canvasRef]);
 
   const performDragMove = useCallback((worldX: number, worldY: number) => {
     const gesture = pendingBddBlockGestureRef.current;
@@ -10750,6 +10561,12 @@ const ADIA = () => {
     if (!isDragging) setMousePos({ x: worldX, y: worldY });
 
     if (rightDragCopyRef.current) {
+      if (e.buttons === 0) {
+        // The button was released outside the canvas: end the gesture without a copy.
+        rightDragCopyRef.current = null;
+        ctrlCopyPressRef.current = null;
+        return;
+      }
       rightDragCopyRef.current = moveRightDragCopy(rightDragCopyRef.current, {
         clientX: e.clientX,
         clientY: e.clientY,
@@ -10784,15 +10601,7 @@ const ADIA = () => {
       return;
     }
 
-    if (isPanning) {
-      const dx = e.clientX - lastMousePos.current.x;
-      const dy = e.clientY - lastMousePos.current.y;
-      setView(prev => ({
-        ...prev,
-        offsetX: prev.offsetX + dx,
-        offsetY: prev.offsetY + dy
-      }));
-      lastMousePos.current = { x: e.clientX, y: e.clientY };
+    if (navGestureRef.current) {
       e.preventDefault();
       return;
     }
@@ -10936,35 +10745,42 @@ const ADIA = () => {
       }
       return;
     }
-  }, [isPanning, isDragging, draggedPort, selectedIds, states, junctions, blocks, parts, sysmlCanvasView, view, snapEnabled, updateState, updateJunction, updateBlock, updatePart, diagramMode, currentLayerId, activeSysmlDiagramId, sysmlDiagramPresentations, isResizing, resizeStart, resizeHandle, layers, handleExecuteSysmlCommand, addError, setDiagramDragOffset, addToHistory, packageNestingNodes, diagramShortcuts]);
+  }, [isDragging, draggedPort, selectedIds, states, junctions, blocks, parts, sysmlCanvasView, view, snapEnabled, updateState, updateJunction, updateBlock, updatePart, diagramMode, currentLayerId, activeSysmlDiagramId, sysmlDiagramPresentations, isResizing, resizeStart, resizeHandle, layers, handleExecuteSysmlCommand, addError, setDiagramDragOffset, addToHistory, packageNestingNodes, diagramShortcuts]);
 
   const handleMouseUp = useCallback((e: MouseEvent<HTMLDivElement>) => {
-    if (e.button === 2 && rightDragCopyRef.current) {
+    if ((e.button === 2 || (e.button === 0 && ctrlCopyPressRef.current)) && rightDragCopyRef.current) {
       const completedGesture = endRightDragCopy(rightDragCopyRef.current);
       rightDragCopyRef.current = null;
+      const ctrlPressedStateId = ctrlCopyPressRef.current;
+      ctrlCopyPressRef.current = null;
+      if (completedGesture.kind === 'contextMenu' && ctrlPressedStateId) {
+        setSelectedIds(prev => prev.includes(ctrlPressedStateId) ? prev.filter(id => id !== ctrlPressedStateId) : [...prev, ctrlPressedStateId]);
+      }
       if (completedGesture.kind === 'copy') {
         const rect = canvasRef.current?.getBoundingClientRect();
         if (rect) {
           const x = ((completedGesture.clientX - rect.left) / uiZoom - view.offsetX) / view.scale;
           const y = ((completedGesture.clientY - rect.top) / uiZoom - view.offsetY) / view.scale;
           const stateSources = completedGesture.sourceIds
-            .map(id => states.find(state => state.id === id))
-            .filter((state): state is StateData => Boolean(state));
-          if (stateSources.length === completedGesture.sourceIds.length) {
+            .map(id => states.find(state => state.id === id) ?? junctions.find(junction => junction.id === id))
+            .filter((node): node is StateData | JunctionData => Boolean(node));
+          if (diagramMode === 'statemachine' && stateSources.length === completedGesture.sourceIds.length) {
+            // The group keeps its shape; the pressed state's top-left lands under the pointer.
+            const sourceSet = new Set(completedGesture.sourceIds);
+            const topLeftX = Math.min(...stateSources.map(source => source.x));
+            const topLeftY = Math.min(...stateSources.map(source => source.y));
             const origin = stateSources[0];
-            const clones = stateSources.map(source => ({
-              ...source,
-              id: uuidv4(),
-              name: `${source.name}_copy`,
-              x: x + (source.x - origin.x),
-              y: y + (source.y - origin.y),
-            }));
+            const result = dragCopyStates(
+              { states, junctions, transitions, layers },
+              [...sourceSet],
+              { layerId: currentLayerId, drop: { x: x + (topLeftX - origin.x), y: y + (topLeftY - origin.y) } },
+            );
             addToHistory();
-            setStates(previous => [...previous, ...clones]);
-            setLayers(previous => previous.map(layer => layer.id === currentLayerId
-              ? { ...layer, stateIds: [...layer.stateIds, ...clones.map(clone => clone.id)] }
-              : layer));
-            setSelectedIds(clones.map(clone => clone.id));
+            setStates(result.states);
+            setJunctions(result.junctions);
+            setTransitions(result.transitions);
+            setLayers(result.layers);
+            setSelectedIds([...result.newTopLevelStateIds, ...result.newTopLevelJunctionIds]);
             return;
           }
           const diagramId = activeSysmlDiagramId;
@@ -11026,12 +10842,6 @@ const ADIA = () => {
             : [...previous, pendingBlockGesture.blockId])
           : [pendingBlockGesture.blockId]);
       }
-    }
-    if (e.button === 1) {
-      midDown.current = false;
-    }
-    if (e.button === 2) {
-      rightDown.current = false;
     }
     if (isResizing) {
       setIsResizing(false);
@@ -11116,10 +10926,7 @@ const ADIA = () => {
       setPresentationDrafts({});
       dragRawPositionsRef.current = {};
     }
-    if (isPanning) {
-      setIsPanning(false);
-    }
-  }, [bddFeatureDrag, dropBddFeatureOnBlock, sysmlCanvasView, uiZoom, view, isDragging, isPanning, draggedPort, isResizing, selectedIds, diagramMode, currentLayerId, activeSysmlDiagramId, handleExecuteSysmlCommand, sysmlDiagramPresentations, canonicalSysmlRepository, packageNestingNodes, requestPackageOwnershipMove, addError]);
+  }, [states, junctions, transitions, layers, addToHistory, bddFeatureDrag, dropBddFeatureOnBlock, sysmlCanvasView, uiZoom, view, isDragging, draggedPort, isResizing, selectedIds, diagramMode, currentLayerId, activeSysmlDiagramId, handleExecuteSysmlCommand, sysmlDiagramPresentations, canonicalSysmlRepository, packageNestingNodes, requestPackageOwnershipMove, addError]);
 
   const diagramMouseHandlersRef = useRef({ move: handleMouseMove, up: handleMouseUp });
   diagramMouseHandlersRef.current = { move: handleMouseMove, up: handleMouseUp };
@@ -11168,31 +10975,147 @@ const ADIA = () => {
     };
   }, []);
 
-  const handleWheel = useCallback((e: React.WheelEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    const rect = canvasRef.current?.getBoundingClientRect();
-    if (!rect) return;
+  // ---- Canvas navigation (SolidWorks mouse scheme, CATIA chord kept) ----
+  // The view is mirrored in a ref and updates are batched to one per frame, so
+  // pan and zoom never lag behind the pointer and never drop motion.
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const uiZoomRef = useRef(uiZoom);
+  uiZoomRef.current = uiZoom;
+  const viewBatcherRef = useRef<ReturnType<typeof createFrameBatcher<typeof view>> | null>(null);
+  if (!viewBatcherRef.current) {
+    viewBatcherRef.current = createFrameBatcher(() => viewRef.current, next => { viewRef.current = next; setView(next); });
+  }
+  useEffect(() => () => {
+    viewBatcherRef.current?.cancel();
+    if (zoomIndicatorTimerRef.current !== null) window.clearTimeout(zoomIndicatorTimerRef.current);
+  }, []);
 
-    const mouseX = (e.clientX - rect.left) / uiZoom;
-    const mouseY = (e.clientY - rect.top) / uiZoom;
-
-    const zoomFactor = e.deltaY > 0 ? 0.9 : 1.1;
-    const newScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, view.scale * zoomFactor));
-
-    const zoomPointX = (mouseX - view.offsetX) / view.scale;
-    const zoomPointY = (mouseY - view.offsetY) / view.scale;
-    const newOffsetX = mouseX - zoomPointX * newScale;
-    const newOffsetY = mouseY - zoomPointY * newScale;
-
-    setView({
-      scale: newScale,
-      offsetX: newOffsetX,
-      offsetY: newOffsetY
-    });
-
+  const flashZoomIndicator = useCallback(() => {
     setShowZoomIndicator(true);
-    setTimeout(() => setShowZoomIndicator(false), 500);
-  }, [view, uiZoom]);
+    if (zoomIndicatorTimerRef.current !== null) window.clearTimeout(zoomIndicatorTimerRef.current);
+    zoomIndicatorTimerRef.current = window.setTimeout(() => {
+      zoomIndicatorTimerRef.current = null;
+      setShowZoomIndicator(false);
+    }, 600);
+  }, []);
+
+  const canvasLocalPoint = useCallback((clientX: number, clientY: number) => {
+    const rect = canvasRef.current?.getBoundingClientRect();
+    const ratio = uiZoomRef.current || 1;
+    return { x: (clientX - (rect?.left ?? 0)) / ratio, y: (clientY - (rect?.top ?? 0)) / ratio };
+  }, []);
+
+  /** Zoom to fit everything drawn on the diagram (double middle click / F). */
+  const fitDiagramToView = useCallback(() => {
+    const canvas = canvasRef.current;
+    const world = worldGroupRef.current;
+    if (!canvas || !world) return;
+    const rect = canvas.getBoundingClientRect();
+    const ratio = uiZoomRef.current || 1;
+    const current = viewRef.current;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    // Child 0 is the origin marker, which is not diagram content.
+    Array.from(world.children).slice(1).forEach(child => {
+      const box = child.getBoundingClientRect();
+      if (box.width === 0 && box.height === 0) return;
+      minX = Math.min(minX, box.left); minY = Math.min(minY, box.top);
+      maxX = Math.max(maxX, box.right); maxY = Math.max(maxY, box.bottom);
+    });
+    if (!Number.isFinite(minX)) return;
+    const toWorldX = (cx: number) => ((cx - rect.left) / ratio - current.offsetX) / current.scale;
+    const toWorldY = (cy: number) => ((cy - rect.top) / ratio - current.offsetY) / current.scale;
+    const bounds = { x: toWorldX(minX), y: toWorldY(minY), width: toWorldX(maxX) - toWorldX(minX), height: toWorldY(maxY) - toWorldY(minY) };
+    viewBatcherRef.current?.cancel();
+    const next = fitViewToBounds(bounds, rect.width / ratio, rect.height / ratio, MIN_SCALE, MAX_SCALE);
+    viewRef.current = next;
+    setView(next);
+    flashZoomIndicator();
+  }, [flashZoomIndicator]);
+  const fitDiagramToViewRef = useRef(fitDiagramToView);
+  fitDiagramToViewRef.current = fitDiagramToView;
+
+  const endCanvasNavigation = useCallback(() => {
+    if (!navGestureRef.current) return;
+    navGestureRef.current = null;
+    viewBatcherRef.current?.flush();
+    setIsPanning(false);
+  }, []);
+
+  useEffect(() => {
+    const onMove = (event: globalThis.MouseEvent) => {
+      const gesture = navGestureRef.current;
+      if (!gesture) return;
+      event.preventDefault();
+      middleClickTrackerRef.current.move(event.clientX, event.clientY);
+      viewBatcherRef.current?.push(current => {
+        const live = navGestureRef.current;
+        if (!live) return current;
+        const stepped = stepNavGesture(live, current, event.clientX, event.clientY, MIN_SCALE, MAX_SCALE, uiZoomRef.current || 1);
+        navGestureRef.current = stepped.gesture;
+        return stepped.view;
+      });
+      if (gesture.mode === 'zoom') flashZoomIndicator();
+    };
+    const onUp = (event: globalThis.MouseEvent) => {
+      const gesture = navGestureRef.current;
+      if (!gesture) return;
+      // A chord ends when the button that started it (middle / space+left) is released.
+      if (event.button === gesture.button) endCanvasNavigation();
+    };
+    // Capture phase: panels the pointer crosses must not be able to swallow the drag.
+    window.addEventListener('mousemove', onMove, { passive: false, capture: true });
+    window.addEventListener('mouseup', onUp, true);
+    window.addEventListener('blur', endCanvasNavigation);
+    return () => {
+      window.removeEventListener('mousemove', onMove, true);
+      window.removeEventListener('mouseup', onUp, true);
+      window.removeEventListener('blur', endCanvasNavigation);
+    };
+  }, [endCanvasNavigation, flashZoomIndicator]);
+
+  const handleNavigationMouseDownCapture = useCallback((e: MouseEvent<HTMLDivElement>) => {
+    const running = navGestureRef.current;
+    if (running) {
+      // CATIA chord: with the middle button held, a left or right click turns the drag into a zoom.
+      if (running.button === 1 && (e.button === 0 || e.button === 2)) {
+        const local = canvasLocalPoint(e.clientX, e.clientY);
+        viewBatcherRef.current?.flush();
+        navGestureRef.current = switchNavGestureToZoom(running, e.clientX, e.clientY, local.x, local.y, viewRef.current);
+        if (e.button === 2) suppressContextMenuRef.current = true;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    const mode = navigationModeForPress(e, isSpacePressed.current);
+    if (!mode) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.button === 1 && middleClickTrackerRef.current.press(e.clientX, e.clientY)) {
+      fitDiagramToView();
+      return;
+    }
+    const local = canvasLocalPoint(e.clientX, e.clientY);
+    viewBatcherRef.current?.flush();
+    navGestureRef.current = beginNavGesture(mode, e.button, e.clientX, e.clientY, local.x, local.y, viewRef.current);
+    setIsPanning(true);
+  }, [canvasLocalPoint, fitDiagramToView]);
+
+  // Wheel zoom needs a non-passive native listener (React's onWheel is passive).
+  useEffect(() => {
+    const element = canvasRef.current;
+    if (!element) return undefined;
+    const onWheel = (event: globalThis.WheelEvent) => {
+      event.preventDefault();
+      const local = canvasLocalPoint(event.clientX, event.clientY);
+      const factor = wheelZoomFactor(event);
+      viewBatcherRef.current?.push(current => zoomViewAt(current, local.x, local.y, factor, MIN_SCALE, MAX_SCALE));
+      flashZoomIndicator();
+    };
+    element.addEventListener('wheel', onWheel, { passive: false });
+    return () => element.removeEventListener('wheel', onWheel);
+  }, [canvasLocalPoint, flashZoomIndicator]);
 
   const beginElementDrag = useCallback((e: MouseEvent<SVGElement>, elementId: string, worldX: number, worldY: number) => {
     const dragIds = selectedIds.includes(elementId) ? [...selectedIds]
@@ -11243,6 +11166,18 @@ const ADIA = () => {
       return;
     }
 
+    if (e.button === 0 && e.ctrlKey && diagramMode === 'statemachine') {
+      // Ctrl + left-drag copies; a Ctrl + click without movement still toggles the selection (on release).
+      e.preventDefault();
+      ctrlCopyPressRef.current = stateId;
+      rightDragCopyRef.current = beginRightDragCopy({
+        sourceIds: selectedIds.includes(stateId) ? selectedIds : [stateId],
+        clientX: e.clientX,
+        clientY: e.clientY,
+      });
+      return;
+    }
+
     if (e.ctrlKey) {
       setSelectedIds(prev => prev.includes(stateId) ? prev.filter(id => id !== stateId) : [...prev, stateId]);
     } else {
@@ -11256,7 +11191,7 @@ const ADIA = () => {
 
     // For dragging, we track the mouse position relative to world
     setDiagramDragOffset({ x: worldX, y: worldY });
-  }, [isCreatingTransition, transitionSourceId, states, view, createTransition, selectedIds, addToHistory, uiZoom, currentLayerId]);
+  }, [isCreatingTransition, transitionSourceId, states, view, createTransition, selectedIds, addToHistory, uiZoom, currentLayerId, diagramMode]);
 
   const handleJunctionMouseDown = useCallback((e: MouseEvent<SVGGElement>, junctionId: string) => {
     e.stopPropagation();
@@ -11707,6 +11642,22 @@ const ADIA = () => {
       extraSections.push({ id: 'state-machine-analysis', title: 'State Machine Analysis', html: renderStateMachineAnalysisHtml(analysis) });
     }
 
+    // AUTOSAR SWC evidence: static report (toolchain gates stay NOT RUN until the verifier ran them).
+    if (hierarchySource.states.length > 0) {
+      try {
+        const projectFile = activeProjectPath ? (activeProjectPath.split(/[/\\]/).pop() ?? '') : '';
+        const swcName = toAutosarSwcName(projectFile || currentProjectName);
+        const autosarChart = { tickMs, states, junctions, transitions, variables, layers, safetyMode };
+        extraSections.push(buildAutosarReportSection(autosarChart, swcName));
+      } catch (error) {
+        extraSections.push({
+          id: 'autosar-swc',
+          title: 'AUTOSAR Software Component',
+          html: `<p>The AUTOSAR section could not be built: ${escapeHtml(error instanceof Error ? error.message : 'unknown error')}</p>`,
+        });
+      }
+    }
+
     // Helper to generate SVG for HMI
     const renderHmiSVG = (components: HmiComponent[]) => {
       if (components.length === 0) return '';
@@ -12029,8 +11980,10 @@ const ADIA = () => {
             </div>
           </div>
 
-          <div id="portable-hmi-canvas" class="hmi-canvas-wrapper" style="width: ${width}px; height: ${height}px;">
-            ${componentsHtml}
+          <div class="hmi-fit" data-w="${width}" data-h="${height}">
+            <div id="portable-hmi-canvas" class="hmi-canvas-wrapper" style="width: ${width}px; height: ${height}px;">
+              ${componentsHtml}
+            </div>
           </div>
 
           <div style="background: #111115; border: 1px solid #2a2a36; border-radius: 8px; padding: 16px; margin-bottom: 20px;">
@@ -12539,12 +12492,13 @@ const ADIA = () => {
         diagnostics: traceabilitySnapshot.diagnostics.map(item => ({ code: item.code, message: item.message })),
       },
       extraSections,
+      diagramPresentations: sysmlDiagramPresentations,
     });
     setGlobalReportData({ html, projectName });
     setShowGlobalReportPreview(true);
     setShowReportDialog(false);
     addError('info', 'Report preview ready');
-  }, [blocks, parts, connectors, relationships, states, transitions, junctions, hmiComponents, variables, activeStates, addError, setShowReportDialog, layers, tickMs, safetyMode, canonicalSysmlRepository, traceabilityExternalElements, simEvidenceCurrency]);
+  }, [blocks, parts, connectors, relationships, states, transitions, junctions, hmiComponents, variables, activeStates, addError, setShowReportDialog, layers, tickMs, safetyMode, canonicalSysmlRepository, traceabilityExternalElements, simEvidenceCurrency, sysmlDiagramPresentations, activeProjectPath, currentProjectName]);
 
   // KEYBOARD SHORTCUTS
   useEffect(() => {
@@ -12777,6 +12731,10 @@ const ADIA = () => {
         }
       }
 
+      if ((e.key === 'f' || e.key === 'F') && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !isSpacePressed.current) {
+        fitDiagramToViewRef.current();
+      }
+
       if (e.key === 'Escape') {
         setIsCreatingTransition(false);
         setTransitionSourceId(null);
@@ -12907,6 +12865,45 @@ const ADIA = () => {
       setIsGenerating(false);
     }
   }, [tickMs, states, junctions, transitions, variables, layers, safetyMode, hilConfig, addError, validateModel, calculateChecksum, validateWithAI]);
+
+  // AUTOSAR CLASSIC SWC GENERATION (MISRA C, ARXML, RTE stubs, host test)
+  const generateAutosarCode = useCallback(async () => {
+    if (!validateModel()) {
+      return;
+    }
+
+    setIsGenerating(true);
+    try {
+      const projectFile = activeProjectPath ? (activeProjectPath.split(/[/\\]/).pop() ?? '') : '';
+      const swcName = toAutosarSwcName(projectFile || currentProjectName);
+      const chart = { tickMs, states, junctions, transitions, variables, layers, safetyMode };
+      const { files, errors: validationErrors, warnings } = generateAutosarSwc(chart, { swcName });
+
+      if (validationErrors.length > 0) {
+        setCodegenErrors(validationErrors);
+        setCodegenWarnings([]);
+        validationErrors.forEach(err => addError(err.type, err.message, err.source, err.elementId));
+        addError('error', `AUTOSAR generation blocked: ${validationErrors.length} errors found. Fix errors before generating.`);
+        setShowCodegenDialog(true);
+        return;
+      }
+
+      const checksums = files.map(f => `${f.name}:${calculateChecksum(f.content)}`).join(', ');
+      const logEntry = `[${new Date().toLocaleTimeString()}] Generated AUTOSAR SWC ${swcName}: ${checksums}`;
+      setGenerationLog(prev => [logEntry, ...prev]);
+
+      setGeneratedFiles(files);
+      setCodegenErrors([]);
+      setCodegenWarnings(warnings);
+      setShowCodegenDialog(true);
+      addError('info', `AUTOSAR Classic SWC '${swcName}' generated successfully.`);
+    } catch (error) {
+      console.error('AUTOSAR generation failed:', error);
+      addError('error', `AUTOSAR generation failed: ${error instanceof Error ? error.message : 'Unknown error'}. This might be an internal issue.`);
+    } finally {
+      setIsGenerating(false);
+    }
+  }, [tickMs, states, junctions, transitions, variables, layers, safetyMode, activeProjectPath, currentProjectName, addError, validateModel, calculateChecksum]);
 
   const renderStates = useCallback((): React.ReactNode => {
     return currentStates.map(state => {
@@ -14806,7 +14803,7 @@ const ADIA = () => {
         <input data-help-feature="app-open" data-help-source="src/App.tsx" type="file" ref={projectImportRef} onChange={handleProjectFileChange} className="hidden" accept=".adia,.json" />
 
         {/* Top Toolbar - Modernized & Unified Semantic Header */}
-        <header className="h-14 ui-surface bg-[var(--surface-panel)] border-b border-[var(--border-default)] flex items-center px-4 gap-3 shrink-0 overflow-x-auto no-scrollbar">
+        <header data-help-feature="live:App:34ecff87bb82" onWheel={handleHorizontalToolbarWheel} className="h-14 ui-surface bg-[var(--surface-panel)] border-b border-[var(--border-default)] flex items-center px-4 gap-3 shrink-0 overflow-x-auto overflow-y-hidden adia-toolbar-scrollbar">
           {/* Brand & Project Identity Group */}
           <div className="flex items-center gap-2.5 shrink-0">
             <button data-help-feature="app-asset-manager" data-help-source="src/App.tsx"
@@ -14977,6 +14974,21 @@ const ADIA = () => {
                 <polyline points="8 6 2 12 8 18" />
               </svg>
               {isGenerating ? 'Generating...' : 'Generate C/H'}
+            </Button>
+
+            <Button data-help-feature="app-generate-autosar" data-help-source="src/App.tsx"
+              variant="outline"
+              size="sm"
+              onClick={generateAutosarCode}
+              disabled={isGenerating}
+              className="h-7 px-2.5 text-xs font-semibold whitespace-nowrap bg-orange-500/10 border-orange-500/30 text-orange-500 hover:bg-orange-500/20 hover:text-orange-600 disabled:opacity-50 disabled:cursor-wait"
+              title="Generate AUTOSAR Classic SWC (MISRA C, ARXML, RTE)"
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="mr-1">
+                <rect x="3" y="3" width="18" height="18" rx="2" />
+                <path d="M3 9h18M9 21V9" />
+              </svg>
+              Generate AUTOSAR
             </Button>
 
             <Separator orientation="vertical" className="h-4" />
@@ -15200,7 +15212,7 @@ const ADIA = () => {
             data-testid="diagram-workspace-tabs"
             className="ui-surface bg-[var(--surface-canvas)] border-b border-[var(--border-default)] flex items-center px-4 shrink-0 select-none"
           >
-            <div className="flex items-center gap-1 overflow-x-auto no-scrollbar flex-1 h-9 pt-1">
+            <div data-help-feature="live:App:2baeda448e81" onWheel={handleHorizontalToolbarWheel} className="flex items-center gap-1 overflow-x-auto overflow-y-hidden adia-toolbar-scrollbar min-w-0 flex-1 h-9 pt-1">
               {moduleWorkspaceFiles.map(file => {
                 const isActive = activeWorkspaceTab.key === moduleWorkspaceTabKey(file.id);
                 return (
@@ -15277,10 +15289,11 @@ const ADIA = () => {
         )}
 
         {/* Main Content Area */}
-        <div data-help-feature="live:App:eca48c76262c" className="flex flex-1 overflow-hidden" onMouseUp={() => setResizingPanel(null)}>
+        <div data-help-feature="live:App:eca48c76262c" className="flex flex-1 overflow-hidden">
           {/* Left Sidebar - Hierarchy */}
           {![ 'hil', 'entropy'].includes(diagramMode) && (
-            <aside style={{ width: isMobile ? '100%' : (isHierarchyCollapsed ? '48px' : `${hierarchyWidth}px`), display: isMobile && mobileTab !== 'hierarchy' ? 'none' : 'flex' }} className="ui-surface bg-[var(--surface-panel)] border-r border-[var(--border-default)] flex flex-col shrink-0 transition-all duration-300 overflow-hidden">
+<ResizablePanel id="shell.hierarchy" label="Hierarchy" edge="right" defaultSize={256} minSize={180} maxSize={640} onSizeChange={notifyShellPanelResize} style={{ display: isMobile && mobileTab !== 'hierarchy' ? 'none' : 'flex' }} className={isMobile ? `!w-full ${HIDE_PANEL_HANDLE}` : isHierarchyCollapsed ? `!w-12 ${HIDE_PANEL_HANDLE}` : ''}>
+<aside className="ui-surface bg-[var(--surface-panel)] border-r border-[var(--border-default)] flex flex-col shrink-0 transition-all duration-300 overflow-hidden w-full h-full">
               <div className="h-10 flex items-center justify-between px-4 border-b border-[var(--border-default)]">
                 {!isHierarchyCollapsed && (
                   <div className="flex items-center overflow-hidden whitespace-nowrap">
@@ -15301,7 +15314,7 @@ const ADIA = () => {
               </div>
               {!isHierarchyCollapsed && (
                 <Profiler id="explorer" onRender={(_, phase, actualDuration) => recordRenderCommit('explorer', phase, actualDuration)}>
-                  <HierarchyTree
+                  <HierarchyTree data-help-feature="ui:modelExplorer/ModelTreeRow:d6ca5f847c12"
                     states={states}
                     layers={layers}
                     transitions={transitions}
@@ -15362,12 +15375,14 @@ const ADIA = () => {
                 </Profiler>
               )}
             </aside>
+</ResizablePanel>
           )}
-          {!isMobile && !isHierarchyCollapsed && !['xbridges', 'vlab', 'hil', 'entropy'].includes(diagramMode) && <Resizer data-help-feature="live:App:590d20381723" onMouseDown={(e) => handleResizeStart(e, 'hierarchy')} />}
+
 
           {/* Left Sidebar - Variables */}
           {!['xbridges', 'vlab', 'hil', 'entropy'].includes(diagramMode) && (
-            <aside style={{ width: isMobile ? '100%' : (isVariablesCollapsed ? '48px' : `${variablesWidth}px`), display: isMobile && mobileTab !== 'variables' ? 'none' : 'flex' }} className="bg-[#1a1a1a] flex flex-col shrink-0 transition-all duration-300 overflow-hidden">
+<ResizablePanel id="shell.variables" label="Variables" edge="right" defaultSize={288} minSize={180} maxSize={640} onSizeChange={notifyShellPanelResize} style={{ display: isMobile && mobileTab !== 'variables' ? 'none' : 'flex' }} className={isMobile ? `!w-full ${HIDE_PANEL_HANDLE}` : isVariablesCollapsed ? `!w-12 ${HIDE_PANEL_HANDLE}` : ''}>
+<aside className="bg-[#1a1a1a] flex flex-col shrink-0 transition-all duration-300 overflow-hidden w-full h-full">
               <div className="h-10 flex items-center justify-between px-4 border-b border-[#222]">
                 {!isVariablesCollapsed && (
                   <div className="flex items-center overflow-hidden whitespace-nowrap">
@@ -15508,8 +15523,9 @@ const ADIA = () => {
                 </div>
               )}
             </aside>
+</ResizablePanel>
           )}
-          {!isMobile && !['xbridges', 'vlab', 'hil', 'entropy'].includes(diagramMode) && <Resizer data-help-feature="live:App:76a83fd32464" onMouseDown={(e) => handleResizeStart(e, 'variables')} />}
+
 
           {/* Canvas Area */}
           <div style={{ display: isMobile && mobileTab !== 'canvas' ? 'none' : 'flex' }} className="flex-1 flex flex-col min-w-0">
@@ -15522,8 +15538,16 @@ const ADIA = () => {
                   initialEdges={xBridgesWorkspaceInputs.initialEdges}
                   initialMappings={xBridgesWorkspaceInputs.initialMappings}
                   availableVariables={variables}
-                  tickMs={tickMs}
+                  // The chart Tick fixes the step only for an X-Bridges state (code generation runs it per tick);
+                  // the standalone canvas keeps its own Fixed Step, including 'auto'.
+                  tickMs={xBridgesStateId ? tickMs : undefined}
+                  initialSimulation={xBridgesInitialSimulation}
                   onLaunchDoe={() => toggleWindow('doe')}
+                  onExportDoeData={(doeHeaders, doeData) => {
+                    setHeaders(doeHeaders);
+                    setData(doeData);
+                    setManagedWindows(prev => (prev.doe.isOpen ? { ...prev, doe: { ...prev.doe, isMinimized: false } } : { ...prev, doe: { ...prev.doe, isOpen: true } }));
+                  }}
                   onBack={() => {
                     if (xBridgesStateId) setXBridgesStateId(null);
                     else setDiagramMode('statemachine');
@@ -15537,6 +15561,7 @@ const ADIA = () => {
                   workspaceFiles={workspaceFiles}
                   isSmSimulating={isRunning}
                   simulationTime={simulationTime}
+                  onOpenHelp={handleOpenHelp}
                   renderRequirementAssignments={xBridgesStateId ? undefined : (blockId: string) => (
                     <RequirementAssignmentsPanel
                       repository={canonicalSysmlRepository}
@@ -16175,10 +16200,15 @@ const ADIA = () => {
                   if (pendingBddBlockGestureRef.current || isDraggingRef.current) return;
                   handleMouseUp(e);
                 }}
+                onMouseDownCapture={handleNavigationMouseDownCapture}
                 onDoubleClick={handleDoubleClick}
-                onWheel={handleWheel}
                 onContextMenu={(e) => {
                   e.preventDefault();
+                  if (suppressContextMenuRef.current) {
+                    suppressContextMenuRef.current = false;
+                    e.stopPropagation();
+                    return;
+                  }
                   if (diagramMode === 'statemachine') {
                     const rect = canvasRef.current?.getBoundingClientRect();
                     if (!rect) return;
@@ -16226,13 +16256,16 @@ const ADIA = () => {
               >
                 <svg className="sysml-diagram-canvas" width="100%" height="100%" style={{ pointerEvents: 'none' }}>
                   <defs>
+                    {/* The grid is anchored to the world, so it pans and zooms with the diagram. */}
                     <pattern
                       id="grid"
-                      width={GRID_SIZE}
-                      height={GRID_SIZE}
+                      x={view.offsetX}
+                      y={view.offsetY}
+                      width={GRID_SIZE * view.scale * (GRID_SIZE * view.scale < 8 ? 5 : 1)}
+                      height={GRID_SIZE * view.scale * (GRID_SIZE * view.scale < 8 ? 5 : 1)}
                       patternUnits="userSpaceOnUse"
                     >
-                      <path d={`M ${GRID_SIZE} 0 L 0 0 0 ${GRID_SIZE}`} fill="none" stroke="var(--canvas-grid-dot)" strokeWidth="1" />
+                      {(() => { const g = GRID_SIZE * view.scale * (GRID_SIZE * view.scale < 8 ? 5 : 1); return <path d={`M ${g} 0 L 0 0 0 ${g}`} fill="none" stroke="var(--canvas-grid-dot)" strokeWidth="1" />; })()}
                     </pattern>
                   </defs>
 
@@ -16247,7 +16280,7 @@ const ADIA = () => {
                   )}
 
                   {/* World content */}
-                  <g transform={`translate(${view.offsetX}, ${view.offsetY}) scale(${view.scale})`}>
+                  <g ref={worldGroupRef} transform={`translate(${view.offsetX}, ${view.offsetY}) scale(${view.scale})`}>
                     {/* Origin marker */}
                     <g>
                       <line x1={-10} y1={0} x2={10} y2={0} stroke="#f97316" strokeWidth={0.5} opacity={0.5} />
@@ -16385,8 +16418,9 @@ const ADIA = () => {
             {!['xbridges', 'vlab', 'hil', 'entropy'].includes(diagramMode) && (
               <>
                 {/* Bottom Panel */}
-            {!isMobile && !isScopeCollapsed && <Resizer data-help-feature="live:App:ca067bd95989" onMouseDown={(e) => handleResizeStart(e, 'scope')} orientation="horizontal" />}
-            <div style={{ height: isMobile ? '30%' : (isScopeCollapsed ? '40px' : `${scopeHeight}px`), display: isMobile && mobileTab !== 'canvas' ? 'none' : 'flex' }} className="bg-[#1a1a1a] border-t border-[#222] flex flex-col shrink-0 transition-all duration-300 overflow-hidden">
+
+<ResizablePanel id="shell.scope" label="Scope" edge="top" defaultSize={224} minSize={100} maxSize={600} onSizeChange={notifyShellPanelResize} style={{ display: isMobile && mobileTab !== 'canvas' ? 'none' : 'flex' }} className={isMobile ? `!h-[30%] ${HIDE_PANEL_HANDLE}` : isScopeCollapsed ? `!h-10 ${HIDE_PANEL_HANDLE}` : ''}>
+<div className="bg-[#1a1a1a] border-t border-[#222] flex flex-col shrink-0 transition-all duration-300 overflow-hidden w-full h-full">
               <div data-help-feature="app-scope-dock" data-help-source="src/App.tsx"
                 onDoubleClick={() => setIsScopeDetached(!isScopeDetached)}
                 title="Double-click header to expand/dock Scope window"
@@ -16586,16 +16620,18 @@ const ADIA = () => {
                 />
               )}
             </div>
+</ResizablePanel>
 
               </>
             )}          </div>
-          {!isMobile && !['xbridges', 'vlab', 'hil', 'entropy'].includes(diagramMode) && <Resizer data-help-feature="live:App:1991d07ad9b1" onMouseDown={(e) => handleResizeStart(e, 'properties')} />}
+
 
           {!['xbridges', 'vlab', 'hil', 'entropy'].includes(diagramMode) && (
             <>
             {/* Right Dock: Properties */}
             <Profiler id="inspector" onRender={(_, phase, actualDuration) => recordRenderCommit('inspector', phase, actualDuration)}>
-              <aside style={{ width: isMobile ? '100%' : (isPropertiesCollapsed ? '48px' : `${propertiesWidth}px`), display: isMobile && mobileTab !== 'properties' ? 'none' : 'flex' }} className="bg-[#1a1a1a] border-l border-[#222] flex flex-col shrink-0 transition-all duration-300 overflow-hidden">
+<ResizablePanel id="shell.properties" label="Properties panel" edge="left" defaultSize={352} minSize={220} maxSize={720} onSizeChange={notifyShellPanelResize} style={{ display: isMobile && mobileTab !== 'properties' ? 'none' : 'flex' }} className={isMobile ? `!w-full ${HIDE_PANEL_HANDLE}` : isPropertiesCollapsed ? `!w-12 ${HIDE_PANEL_HANDLE}` : ''}>
+<aside className="bg-[#1a1a1a] border-l border-[#222] flex flex-col shrink-0 transition-all duration-300 overflow-hidden w-full h-full">
             <div className="h-10 flex items-center justify-between px-4 border-b border-[#222]">
               {!isPropertiesCollapsed && (
                 <div className="flex items-center overflow-hidden whitespace-nowrap">
@@ -17745,7 +17781,7 @@ const ADIA = () => {
                 </>
               ) : selectedConnector ? (
                 <>
-                  {editedConnector && <IbdConnectorEditor
+                  {editedConnector && <IbdConnectorEditor data-help-feature="sysml:relationship:Connector"
                     connector={editedConnector}
                     availablePorts={[
                       ...((blocksById.get(currentLayerId)?.ports ?? []).map(port => ({
@@ -17977,6 +18013,7 @@ const ADIA = () => {
               )}
             </div>
           </aside>
+</ResizablePanel>
         </Profiler>
             </>
           )}
@@ -18800,7 +18837,7 @@ const ADIA = () => {
             </div>
             {simVerificationRequirementId && canonicalSysmlRepository.requirements[simVerificationRequirementId] && (
               <div className="max-h-[50%] overflow-auto border-t border-[var(--border-default)]">
-                <button type="button" aria-label="Close simulation verification" onClick={() => setSimVerificationRequirementId(null)} className="float-right m-2 rounded border border-neutral-700 px-2 py-0.5 text-xs text-neutral-300">Close</button>
+                <button data-help-feature="live:App:8aa7845712fd" type="button" aria-label="Close simulation verification" onClick={() => setSimVerificationRequirementId(null)} className="float-right m-2 rounded border border-neutral-700 px-2 py-0.5 text-xs text-neutral-300">Close</button>
                 <SimVerificationPanel
                   repository={canonicalSysmlRepository}
                   requirementId={simVerificationRequirementId}

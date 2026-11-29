@@ -1,4 +1,6 @@
-import { getXBBlockCapability } from './xbCapabilities';
+import { cStateIndexSymbol } from './smCIdentifierPolicy';
+import { resolveXBParameterExpressions } from './xbParameterResolution';
+import { getXBBlockCapability, xbNodeDirectFeedthrough } from './xbCapabilities';
 import { resolveGraphShapes } from './xbShapeResolver';
 import { validateStateSpaceNode } from './stateSpaceValidation';
 import type { ModelDiagnostic } from './smModel';
@@ -7,6 +9,7 @@ import type {
   XBMappingV1,
   XBNodeV1,
   XBParameterValue,
+  XBSolverConfig,
   XBTargetCapabilities,
 } from './xbModel';
 import type {
@@ -21,6 +24,7 @@ import {
   type XBSemanticBuildResult,
   type XBSemanticConversion,
   type XBSemanticMapping,
+  type XBPidParameters,
   type XBSemanticOperation,
   type XBSemanticSchedule,
   type XBSemanticSignal,
@@ -32,6 +36,7 @@ import { STATE_MACHINE_XB_TARGET_CAPABILITIES } from './smSemanticValidator';
 import { compileEkfVectorExpressions } from './xbEkfExpressions';
 import { alignRuntimeThreshold, convertTime } from './smTiming';
 import { flattenXBSubsystems } from './xbSubsystemFlattener';
+import { materializeXBControlPortDefaults } from './xbControlPortDefaults';
 
 
 type UnknownRecord = Record<string, unknown>;
@@ -65,6 +70,43 @@ const diagnostic = (
   elementId,
   severity: 'error',
 });
+
+/**
+ * Canvas PID_CONTROLLER and PID_BASIC: 'trapezoidal' is not an allowed method (forward_euler, backward_euler, tustin).
+ * Returns the refusal message, or undefined when the method is allowed.
+ */
+const pidTrapezoidalRefusal = (node: XBNodeV1): string | undefined => {
+  const method = String(node.parameters.method ?? '').toLowerCase().replace(/[_\s-]/g, '');
+  return method === 'trapezoidal'
+    ? "method 'trapezoidal' is not one of the allowed values: forward_euler, backward_euler, tustin."
+    : undefined;
+};
+
+const pidParametersOrDiagnostic = (
+  node: XBNodeV1,
+  solver: XBSolverConfig,
+  diagnostics: ModelDiagnostic[],
+): XBPidParameters | undefined => {
+  try {
+    // Canvas PID_CONTROLLER: 'trapezoidal' is refused (see pidTrapezoidalRefusal) and a
+    // sampleTime of 0 means continuous time, executed here on the solver step grid (like an inherited sample time).
+    const refusal = pidTrapezoidalRefusal(node);
+    if (refusal !== undefined) {
+      throw new Error(refusal);
+    }
+    const parameters = node.parameters.sampleTime === 0
+      ? { ...node.parameters, sampleTime: -1 }
+      : node.parameters;
+    return normalizePidParameters(parameters, solver);
+  } catch (error) {
+    diagnostics.push(diagnostic(
+      'XB_PARAMETER_INVALID',
+      `PID_CONTROLLER '${node.id}': ${error instanceof Error ? error.message : String(error)}`,
+      node.id,
+    ));
+    return undefined;
+  }
+};
 
 interface KalmanDimensions {
   readonly nStates: number;
@@ -553,7 +595,10 @@ const scheduleForNode = (
   stateful: boolean,
   diagnostics: ModelDiagnostic[],
 ): XBSemanticSchedule => {
-  const samplePeriodSources = samplePeriodsForNode(node);
+  // XBV-174: a continuous STATE_SPACE has no sample time (Simulink); whatever its sampleTime holds, it runs on the solver grid.
+  const samplePeriodSources = node.type === 'STATE_SPACE' && node.parameters.representation === 'continuous'
+    ? []
+    : samplePeriodsForNode(node);
   let periodSubsteps = 1;
   let canonicalPeriod: Rational | null = null;
   let timingInvalid = false;
@@ -633,7 +678,7 @@ const deterministicExecutionOrder = (
   for (const edge of edges) {
     const target = nodeById.get(edge.targetNodeId);
     if (target === undefined
-      || getXBBlockCapability(target.type)?.directFeedthrough !== true
+      || !xbNodeDirectFeedthrough(target)
       || !nodeById.has(edge.sourceNodeId)) {
       continue;
     }
@@ -899,7 +944,10 @@ const stateBoundaryForNode = (
     const xSignal: XBSemanticSignal = exposedX ?? {
       ...fallback,
       id: `${node.id}:x$hidden`,
-      numericType: { kind: 'float64' },
+      // D26 rules 1 and 2: a float32 STATE_SPACE / DTF computes in float32 including its hidden state; any other output type keeps float64.
+      numericType: (fallback.numericType.kind === 'float32' || (fallback.numericType.kind === 'float' && fallback.numericType.precision === 'float32'))
+        ? { kind: 'float32' } as XBNumericType
+        : { kind: 'float64' },
       shape: { kind: 'vector' as const, length: nStates },
       elementCount: nStates,
       dimensions: [nStates],
@@ -1037,13 +1085,16 @@ const stateBoundaryForNode = (
     const output = outputByPort('y') ?? signals[outputSignalIds[0] ?? ''];
     if (output === undefined) return boundary([]);
     const ic = Number(firstPresentParameter(node.parameters as UnknownRecord, ['initial_condition', 'initialCondition', 'ic']) ?? 0);
+    const elementShape: XBShape = output.elementCount > 1
+      ? { kind: 'vector', length: output.elementCount }
+      : { kind: 'scalar' };
     return boundary([{
       id: `${node.id}:prev_y$state`,
       role: 'prev_y',
       signalId: null,
       numericType: output.numericType,
-      shape: { kind: 'scalar' },
-      initialValues: [ic],
+      shape: elementShape,
+      initialValues: Array.from({ length: output.elementCount }, () => ic),
     }]);
   }
 
@@ -1051,22 +1102,25 @@ const stateBoundaryForNode = (
     const output = outputByPort('y') ?? signals[outputSignalIds[0] ?? ''];
     if (output === undefined) return boundary([]);
     const ic = Number(firstPresentParameter(node.parameters as UnknownRecord, ['initial_condition', 'initialCondition', 'ic']) ?? 0);
+    const elementShape: XBShape = output.elementCount > 1
+      ? { kind: 'vector', length: output.elementCount }
+      : { kind: 'scalar' };
     return boundary([
       {
         id: `${node.id}:prev_y$state`,
         role: 'prev_y',
         signalId: null,
         numericType: output.numericType,
-        shape: { kind: 'scalar' },
-        initialValues: [ic],
+        shape: elementShape,
+        initialValues: Array.from({ length: output.elementCount }, () => ic),
       },
       {
         id: `${node.id}:prev_u$state`,
         role: 'prev_u',
         signalId: null,
         numericType: output.numericType,
-        shape: { kind: 'scalar' },
-        initialValues: [ic],
+        shape: elementShape,
+        initialValues: Array.from({ length: output.elementCount }, () => ic),
       },
     ]);
   }
@@ -1082,8 +1136,9 @@ const stateBoundaryForNode = (
         role: 'buffer',
         signalId: null,
         numericType: output.numericType,
-        shape: { kind: 'vector', length: windowSize },
-        initialValues: Array.from({ length: windowSize }, () => ic),
+        // Window of windowSize samples of every element: sample w, element m at w * elementCount + m.
+        shape: { kind: 'vector', length: windowSize * output.elementCount },
+        initialValues: Array.from({ length: windowSize * output.elementCount }, () => ic),
         storageCategory: 'array',
       },
       {
@@ -1139,14 +1194,16 @@ const stateBoundaryForNode = (
         ));
         return boundary([]);
       }
-      if (typeof lengthParam !== 'number' || !Number.isInteger(lengthParam) || lengthParam <= 0) {
+      if (typeof lengthParam !== 'number' || !Number.isInteger(lengthParam) || lengthParam < 0) {
         diagnostics.push(diagnostic(
           'XB_DELAY_LENGTH_INVALID',
-          `DELAY block '${node.id}' parameter 'delay_length' must be a positive integer.`,
+          `DELAY block '${node.id}' parameter 'delay_length' must be a non-negative integer.`,
           node.id,
         ));
         return boundary([]);
       }
+      // Simulink Delay with delay length 0: direct feedthrough y = u, no state (XBV-151).
+      if (lengthParam === 0) return boundary([]);
       if (lengthParam > 65536) {
         diagnostics.push(diagnostic(
           'XB_DELAY_STORAGE_LIMIT_EXCEEDED',
@@ -1207,7 +1264,7 @@ const stateBoundaryForNode = (
     return boundary([]);
   }
 
-  return boundary(outputSignalIds.map((signalId) => {
+  const fallbackSlots: XBSemanticStateSlot[] = outputSignalIds.map((signalId) => {
     const signal = signals[signalId];
     return {
       id: `${signalId}$state`,
@@ -1217,7 +1274,23 @@ const stateBoundaryForNode = (
       shape: signal.shape,
       initialValues: initialValuesForSignal(node, signal, diagnostics),
     };
-  }));
+  });
+  // Tustin needs u(k-1), with u(-1) = 0 (Simulink).
+  const integratorMethod = String(node.parameters.method ?? 'forward_euler');
+  if (node.type === 'INTEGRATOR_DISCRETE' && (integratorMethod === 'tustin' || integratorMethod === 'trapezoidal')) {
+    const first = signals[outputSignalIds[0] ?? ''];
+    if (first !== undefined) {
+      fallbackSlots.push({
+        id: `${node.id}:u_prev$state`,
+        role: 'u_prev',
+        signalId: null,
+        numericType: first.numericType,
+        shape: first.shape,
+        initialValues: Array.from({ length: first.elementCount }, () => 0),
+      });
+    }
+  }
+  return boundary(fallbackSlots);
 };
 
 export const buildXBSemanticModel = (
@@ -1236,13 +1309,15 @@ export const buildXBSemanticModel = (
   }
   const target = rawInput.target ?? STATE_MACHINE_XB_TARGET_CAPABILITIES;
 
+  const resolution = resolveXBParameterExpressions(materializeXBControlPortDefaults(flattenXBSubsystems(rawInput.model)));
   const input: XBSemanticBuildInput = {
     ...rawInput,
-    model: flattenXBSubsystems(rawInput.model),
+    model: resolution.model,
     variables: variablesRecord,
     target,
   };
   const diagnostics: ModelDiagnostic[] = [];
+  if (resolution.diagnostics.length > 0) return { diagnostics: resolution.diagnostics };
 
   const solverStep = rationalFromFiniteNumber(input.model.solver.stepSeconds);
   const baseTick = rationalFromFiniteNumber(input.baseTickMs);
@@ -1634,6 +1709,15 @@ export const buildXBSemanticModel = (
         clonedParams.sampleTime = parsedDt;
       } else {
         clonedParams.sampleTime = input.model.solver.stepSeconds;
+        // The raw sample time was inherited/continuous: the first output is the initial condition (D12).
+        clonedParams.sampleTimeInherited = true;
+      }
+    }
+
+    if (node.type === 'PID_BASIC') {
+      const refusal = pidTrapezoidalRefusal(node);
+      if (refusal !== undefined) {
+        diagnostics.push(diagnostic('XB_PARAMETER_INVALID', `PID_BASIC '${node.id}': ${refusal}`, node.id));
       }
     }
 
@@ -1644,7 +1728,7 @@ export const buildXBSemanticModel = (
         .map((port) => `${node.id}:${port.id}`),
       outputSignalIds,
       parameters: clonedParams,
-      directFeedthrough: capability.directFeedthrough,
+      directFeedthrough: xbNodeDirectFeedthrough(node),
       stateful: isStateful,
       conversion: conversionForNode(node, diagnostics),
       state: isStateful ? stateBoundary : null,
@@ -1653,17 +1737,19 @@ export const buildXBSemanticModel = (
         fallback: isStateful ? 'previous-value' : 'zero',
         errorSignalId: outputSignalIds.find((signalId) => {
           const portId = signals[signalId]?.portId;
-          return portId === 'error' || (
+          return (portId === 'error' && node.type !== 'PID_CONTROLLER') || (
             portId === 'e'
             && node.type !== 'DATA_TYPE_CONVERSION'
             && node.type !== 'NUMERIC_REPRESENTATION'
           );
         }) ?? null,
       },
-      pidParameters: node.type === 'PID_CONTROLLER' ? normalizePidParameters(node.parameters, solverStep as any) : undefined,
+      pidParameters: node.type === 'PID_CONTROLLER'
+        ? pidParametersOrDiagnostic(node, input.model.solver, diagnostics)
+        : undefined,
     };
 
-    if (node.type === 'DELAY' || node.type === 'UNIT_DELAY') {
+    if ((node.type === 'DELAY' || node.type === 'UNIT_DELAY') && isStateful) {
       const schedule = operations[node.id].schedule;
       const lengthParam = node.type === 'UNIT_DELAY'
         ? 1
@@ -1707,7 +1793,7 @@ export const buildXBSemanticModel = (
         const ownerSt = input.ownerState ?? {
           stateId: input.stateId,
           stateName: input.stateId,
-          cIndexSymbol: `SM_ST_${input.stateId.replace(/[^a-zA-Z0-9_]/g, '_').toUpperCase()}_IDX`,
+          cIndexSymbol: cStateIndexSymbol(`SM_ST_${input.stateId.replace(/[^a-zA-Z0-9_]/g, '_').toUpperCase()}`),
           numericIndex: 0,
         };
         operations[node.id] = {
@@ -1793,7 +1879,7 @@ export const buildXBSemanticModel = (
   const ownerState: XBOwnerState = input.ownerState ?? {
     stateId: input.stateId,
     stateName: input.stateId,
-    cIndexSymbol: `SM_ST_${input.stateId.replace(/[^a-zA-Z0-9_]/g, '_').toUpperCase()}_IDX`,
+    cIndexSymbol: cStateIndexSymbol(`SM_ST_${input.stateId.replace(/[^a-zA-Z0-9_]/g, '_').toUpperCase()}`),
     numericIndex: 0,
   };
 

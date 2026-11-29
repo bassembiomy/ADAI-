@@ -1,11 +1,35 @@
 import { HILConfig } from './hilTypes';
-import { hilDriverTemplates } from './hilDriverTemplates';
+import { cDataMemberName } from '../../utils/stateMachine/smCIdentifierPolicy';
+import { hilDriverTemplates, GENERIC_SIM_HEADER, GENERIC_SIM_INPUTS, GENERIC_SIM_OUTPUTS, GENERIC_PIN_INDEX_HELPER } from './hilDriverTemplates';
 import { resolveTargetSelection } from './hilTypes';
 import { generateEmbeddedLayers } from '../embedded/embeddedLayerGenerator';
 import { validatePinAssignments } from './pinValidator';
 import { defaultTargetPackFor } from '../targetPacks/defaultTargetPacks';
 
 const sanitize = (n: string) => n.replace(/[^a-zA-Z0-9_]/g, '_');
+
+/*
+ * The Generic template defines static inline channel helpers (HAL_UART_ReadChannel, ...) and
+ * simulation storage. Keep only what a configured channel references, so that clang -Wall -Werror
+ * does not report unused static objects or functions. Other targets are not passed through here.
+ */
+function pruneGenericGlobals(
+  globals: string,
+  usedHelpers: Record<string, boolean>,
+  inputsUsed: boolean,
+  outputsUsed: boolean
+): string {
+  let out = globals.replace(
+    /static inline [^\n]*?\b(HAL_(?:UART|SPI)_(?:Read|Write)Channel)\([^)]*\) \{\n[\s\S]*?\n\}\n?/g,
+    (block: string, name: string) => (usedHelpers[name] ? block : '')
+  );
+  if (!inputsUsed) out = out.replace(GENERIC_SIM_INPUTS, '');
+  if (!outputsUsed) out = out.replace(GENERIC_SIM_OUTPUTS, '');
+  if (!inputsUsed && !outputsUsed) {
+    out = out.replace(GENERIC_SIM_HEADER, '').replace(GENERIC_PIN_INDEX_HELPER, '');
+  }
+  return out;
+}
 
 export function generateHALCode(
   config: HILConfig,
@@ -144,7 +168,12 @@ void HIL_Receive_Poll(void);
 #include <string.h>
 ${mcu.systemIncludes}
 
-${mcu.globals}
+${target === 'Generic' ? pruneGenericGlobals(mcu.globals, {
+  HAL_UART_ReadChannel: uartReadChannels.length > 0,
+  HAL_UART_WriteChannel: uartWriteChannels.length > 0,
+  HAL_SPI_ReadChannel: spiReadChannels.length > 0,
+  HAL_SPI_WriteChannel: spiWriteChannels.length > 0,
+}, gpioReadChannels.length > 0 || adcChannels.length > 0, gpioWriteChannels.length > 0 || dacChannels.length > 0 || pwmChannels.length > 0) : mcu.globals}
 
 void HAL_Drivers_Init(void) {
     ${mcu.systemInit.trim()}
@@ -337,7 +366,7 @@ void HIL_SendTelemetry(ADIA_Instance_t* instance);
         if (t === 'single') return 'float';
         return t;
       };
-      return `    if (override_active_${sanitize(ch.name)}) {\n        instance->data.${smVar.name} = (${targetType(smVar.type || 'float')})(override_val_${sanitize(ch.name)});\n    } else {\n        instance->data.${smVar.name} = ${expr};\n    }`;
+      return `    if (override_active_${sanitize(ch.name)}) {\n        instance->data.${cDataMemberName(smVar.name)} = (${targetType(smVar.type || 'float')})(override_val_${sanitize(ch.name)});\n    } else {\n        instance->data.${cDataMemberName(smVar.name)} = ${expr};\n    }`;
     })
     .filter(Boolean)
     .join('\n');
@@ -348,7 +377,7 @@ void HIL_SendTelemetry(ADIA_Instance_t* instance);
     if (!channel || !variable) return '';
     const types: Record<string, string> = {uint8:'uint8_t',int8:'int8_t',uint16:'uint16_t',int16:'int16_t',uint32:'uint32_t',uint:'uint32_t',int32:'int32_t',int:'int32_t',single:'float'};
     const type = types[variable.type] ?? variable.type ?? 'float';
-    return `    if (override_active_${sanitize(channel.name)}) {\n        instance->data.${variable.name} = (${type})(override_val_${sanitize(channel.name)});\n    }`;
+    return `    if (override_active_${sanitize(channel.name)}) {\n        instance->data.${cDataMemberName(variable.name)} = (${type})(override_val_${sanitize(channel.name)});\n    }`;
   }).filter(Boolean).join('\n');
 
   // Output synchronization logic
@@ -359,7 +388,7 @@ void HIL_SendTelemetry(ADIA_Instance_t* instance);
       const smVar = smVariables.find(v => v.name === m.adiaVarId);
       if (!ch || !smVar) return '';
 
-      let valExpr = `instance->data.${smVar.name}`;
+      let valExpr = `instance->data.${cDataMemberName(smVar.name)}`;
       if (ch.scalingFactor && ch.scalingFactor !== 1) {
         valExpr = `((float)(${valExpr}) * ${ch.scalingFactor}f)`;
       }
@@ -420,7 +449,7 @@ void HIL_SendTelemetry(ADIA_Instance_t* instance);
       const mapping = config.mappings.find(m => m.channelId === ch.id);
       let valExpr = '0.0f';
       if (mapping) {
-        valExpr = `instance->data.${mapping.adiaVarId}`;
+        valExpr = `instance->data.${cDataMemberName(mapping.adiaVarId)}`;
       } else {
         const pinMacro = `PIN_${sanitize(ch.name).toUpperCase()}`;
         if (ch.peripheral === 'GPIO') {
@@ -536,7 +565,7 @@ ${telemetryCompositions || '    len += snprintf(buf + len, sizeof(buf) - (size_t
 `;
 
   // 6. main_hil.c
-  const mainHilC = `${disclaimer}#ifdef __cplusplus
+  const mainHilC = `${disclaimer}${target === 'Generic' ? '#ifndef _WIN32\n#ifndef _DEFAULT_SOURCE\n#define _DEFAULT_SOURCE 1 /* usleep under -std=c99 */\n#endif\n#endif\n' : ''}#ifdef __cplusplus
 extern "C" {
 #endif
 #include "sm_core.h"

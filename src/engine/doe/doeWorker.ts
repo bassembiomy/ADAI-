@@ -1,5 +1,6 @@
 import { fitRSM, fitGMDH, fitTaguchi } from './statistics';
 import { evaluateDOEModelDetailed } from './modelEvaluator';
+import { resolveDOEDeploymentModel } from './integration';
 import type {
   DOEWorkerRequest,
   DOEWorkerResponse,
@@ -8,6 +9,70 @@ import type {
 } from './doeWorkerProtocol';
 
 const cancelledRequestIds = new Set<number>();
+
+/**
+ * Shared surface evaluator (worker and PlotlyPlots main-thread fallback). Evaluates the canonical deployment with
+ * evaluateDOEModelDetailed; NaN on any failure. An unplotted factor without a finite hold value is held at the
+ * midpoint of its data column (spec section 5).
+ */
+export function createSurfaceZEvaluator(
+  results: any,
+  data: number[][],
+  headers: string[],
+  factors: { x: number; y: number },
+  holdValues: number[],
+): (x: number, y: number) => number {
+  const k = headers.length - 1;
+  let deployment: any = results?.deployment ?? results?.canonicalResult?.deployment ?? null;
+  // The live predict is allowed only when there is no payload at all (resolver gives exactly MISSING_DEPLOYMENT_MODEL).
+  let noPayload = false;
+  if (!deployment && results && typeof results === 'object') {
+    const resolved = resolveDOEDeploymentModel(results);
+    if ('deployment' in resolved) deployment = resolved.deployment;
+    else noPayload = resolved.diagnostics.length === 1 && resolved.diagnostics[0].code === 'MISSING_DEPLOYMENT_MODEL';
+  }
+  // A live GMDH model with a callable predict (main-thread results only) is used when no payload exists.
+  const livePredict: ((x: number[]) => number) | null =
+    !deployment && noPayload && typeof (results?.details?.model ?? results?.model)?.predict === 'function'
+      ? (results.details?.model ?? results.model).predict.bind(results.details?.model ?? results.model)
+      : null;
+  if (!deployment && !livePredict) return () => NaN;
+
+  const base: number[] = [];
+  for (let f = 0; f < k; f++) {
+    const hv = holdValues?.[f];
+    if (typeof hv === 'number' && Number.isFinite(hv)) {
+      base.push(hv);
+      continue;
+    }
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const row of data) {
+      const v = row?.[f];
+      if (typeof v === 'number' && Number.isFinite(v)) {
+        if (v < lo) lo = v;
+        if (v > hi) hi = v;
+      }
+    }
+    base.push(Number.isFinite(lo) ? (lo + hi) / 2 : NaN);
+  }
+
+  return (x: number, y: number) => {
+    const cur = base.slice();
+    cur[factors.x] = x;
+    cur[factors.y] = y;
+    if (livePredict) {
+      try {
+        const p = livePredict(cur);
+        return Number.isFinite(p) ? p : NaN;
+      } catch {
+        return NaN;
+      }
+    }
+    const r = evaluateDOEModelDetailed(deployment, cur);
+    return r.success && Number.isFinite(r.value) ? r.value : NaN;
+  };
+}
 
 export function evaluateSurfaceGrid(
   req: SurfaceComputeRequest,
@@ -20,7 +85,6 @@ export function evaluateSurfaceGrid(
     factors,
     headers,
     holdValues,
-    modelType = 'RSM',
     gridRes = 40,
   } = req;
 
@@ -48,15 +112,8 @@ export function evaluateSurfaceGrid(
   const xRange = Array.from({ length: gridRes + 1 }, (_, i) => minX + i * stepX);
   const yRange = Array.from({ length: gridRes + 1 }, (_, i) => minY + i * stepY);
 
-  const resolvedModelType = modelType || results?.modelType || results?.type || 'RSM';
-  const gmdhModel = results?.details?.model || results?.model;
-  const gmdhDeployment =
-    (results?.deployment?.modelType === 'GMDH' ? results.deployment : null) ||
-    (results?.canonicalResult?.deployment?.modelType === 'GMDH' ? results.canonicalResult.deployment : null);
-
-  const k = headers.length - 1;
   const zGrid: number[][] = [];
-  const beta = results?.details?.physicalCoefficients || results?.details?.Beta || results?.Beta;
+  const evalZ = createSurfaceZEvaluator(results, data, headers, factors, holdValues);
 
   for (let j = 0; j < yRange.length; j++) {
     if (checkCancelled && checkCancelled()) {
@@ -65,64 +122,7 @@ export function evaluateSurfaceGrid(
 
     const rowZ: number[] = [];
     for (let i = 0; i < xRange.length; i++) {
-      const currentFactors = [...holdValues];
-      while (currentFactors.length < k) currentFactors.push(0);
-      currentFactors[idxX] = xRange[i];
-      currentFactors[idxY] = yRange[j];
-
-      let z = NaN;
-      if (resolvedModelType === 'RSM' && beta) {
-        let val = beta[0];
-        for (let f = 0; f < k; f++) val += (beta[f + 1] || 0) * currentFactors[f];
-        for (let f = 0; f < k; f++) val += (beta[k + 1 + f] || 0) * currentFactors[f] * currentFactors[f];
-        let idx = 2 * k + 1;
-        for (let f = 0; f < k; f++) {
-          for (let g = f + 1; g < k; g++) {
-            val += (beta[idx] || 0) * currentFactors[f] * currentFactors[g];
-            idx++;
-          }
-        }
-        z = val;
-      } else if (resolvedModelType === 'GMDH') {
-        if (gmdhModel && typeof gmdhModel.predict === 'function') {
-          try {
-            const pred = gmdhModel.predict(currentFactors.slice(0, k));
-            z = Number.isFinite(pred) ? pred : NaN;
-          } catch {
-            z = NaN;
-          }
-        } else if (gmdhDeployment) {
-          const evalRes = evaluateDOEModelDetailed(gmdhDeployment, currentFactors.slice(0, k));
-          z = evalRes.success && Number.isFinite(evalRes.value) ? evalRes.value : NaN;
-        } else if (gmdhModel && Array.isArray(gmdhModel.layers)) {
-          // Fallback evaluation from raw layers if predict is not a function
-          let currentVals = [...currentFactors.slice(0, k)];
-          for (const layer of gmdhModel.layers) {
-            currentVals = layer.map((neuron: any) => {
-              const xi = currentVals[neuron.inputs[0]];
-              const xj = currentVals[neuron.inputs[1]];
-              const c = neuron.coeffs;
-              return c[0] + c[1] * xi + c[2] * xj + c[3] * xi * xi + c[4] * xj * xj + c[5] * xi * xj;
-            });
-          }
-          z = Number.isFinite(currentVals[0]) ? currentVals[0] : NaN;
-        }
-      } else if (resolvedModelType === 'Taguchi') {
-        const factorLevels = results?.details?.factorLevels || results?.factorLevels || [];
-        const grandMean = results?.details?.grandMeanY ?? results?.grandMean ?? 0;
-        let val = grandMean;
-        factorLevels.forEach((fl: any, fIdx: number) => {
-          const curVal = currentFactors[fIdx];
-          if (fl.means && fl.means.length > 0) {
-            const sorted = [...fl.means].sort(
-              (a: any, b: any) => Math.abs(a.level - curVal) - Math.abs(b.level - curVal),
-            );
-            if (sorted[0]) val += sorted[0].meanY - grandMean;
-          }
-        });
-        z = val;
-      }
-      rowZ.push(Number.isFinite(z) ? z : NaN);
+      rowZ.push(evalZ(xRange[i], yRange[j]));
     }
     zGrid.push(rowZ);
 

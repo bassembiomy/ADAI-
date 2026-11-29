@@ -1,8 +1,11 @@
+import { VectorUtils } from '../../engine/xbridges/VectorUtils';
 import { validateStateSpaceNode } from './stateSpaceValidation';
-import { getXBBlockCapability, isMatrixSolveBlockType } from './xbCapabilities';
+import { getXBBlockCapability, isMatrixSolveBlockType, xbNodeDirectFeedthrough } from './xbCapabilities';
 import { getXBConformanceStatus } from './xbConformanceStatus';
 import { resolveGraphShapes } from './xbShapeResolver';
 import { flattenXBSubsystems } from './xbSubsystemFlattener';
+import { materializeXBControlPortDefaults } from './xbControlPortDefaults';
+import { resolveXBParameterExpressions } from './xbParameterResolution';
 import type { ModelDiagnostic } from './smModel';
 import type { SemanticVariable } from './smSemanticModel';
 import type {
@@ -305,17 +308,19 @@ const validateSampleTimes = (
   diagnostics: ModelDiagnostic[],
 ): void => {
   const step = model.solver.stepSeconds;
-  if ((model.solver.kind !== 'euler' && model.solver.kind !== 'rk4')
+  if ((model.solver.kind !== 'euler' && model.solver.kind !== 'rk4' && model.solver.kind !== 'discrete')
     || !Number.isFinite(step)
     || step <= 0) {
     diagnostics.push(diagnostic(
       'XB_SAMPLE_TIME_INVALID',
-      'The embedded solver requires a finite positive fixed step.',
+      'The embedded solver must be Euler, RK4 or Discrete with a finite positive fixed step.',
     ));
     return;
   }
 
   for (const node of model.nodes) {
+    // XBV-174: a continuous STATE_SPACE has no sample time; whatever its sampleTime holds is not checked against the grid.
+    if (node.type === 'STATE_SPACE' && (node.parameters as Record<string, unknown>).representation === 'continuous') continue;
     visitObjects(node.parameters, (value) => {
       for (const key of ['sampleTime', 'sample_time', 'sampleRate']) {
         if (!Object.prototype.hasOwnProperty.call(value, key)) continue;
@@ -373,7 +378,7 @@ const hasAlgebraicCycle = (
 ): boolean => {
   const directNodeIds = new Set(
     model.nodes
-      .filter((node) => getXBBlockCapability(node.type)?.directFeedthrough === true)
+      .filter((node) => xbNodeDirectFeedthrough(node))
       .map((node) => node.id),
   );
   const adjacency = new Map<string, string[]>();
@@ -403,15 +408,68 @@ const hasAlgebraicCycle = (
   return [...directNodeIds].some(visit);
 };
 
+const CONSTANT_INTEGER_RANGES: Readonly<Record<string, readonly [number, number]>> = {
+  int8: [-128, 127],
+  uint8: [0, 255],
+  int16: [-32768, 32767],
+  uint16: [0, 65535],
+  int32: [-2147483648, 2147483647],
+  uint32: [0, 4294967295],
+};
+const CONSTANT_NON_INTEGER_TYPES: ReadonlySet<string> = new Set(['float64', 'float32', 'boolean']);
+
+const constantElements = (value: unknown): number[] => {
+  if (Array.isArray(value)) return value.flatMap((item) => constantElements(item));
+  if (typeof value === 'string') {
+    const parsed = VectorUtils.parseMatlabArray(value);
+    if (typeof parsed === 'string') return [];
+    return constantElements(parsed);
+  }
+  return typeof value === 'number' || typeof value === 'boolean' ? [Number(value)] : [];
+};
+
+/** True when the block carries continuous states (needs an integrating solver). */
+const hasContinuousStates = (node: XBNodeV1): boolean => {
+  const p = node.parameters as Record<string, unknown>;
+  switch (node.type) {
+    case 'INTEGRATOR_CONTINUOUS':
+    case 'Integrator':
+    case 'TRANSFER_FUNCTION':
+      return true;
+    case 'STATE_SPACE': {
+      // XBV-174: a continuous-representation block integrates whatever its sampleTime holds.
+      return p.representation !== 'discrete';
+    }
+    case 'PID_CONTROLLER': {
+      const ts = typeof p.sampleTime === 'string' ? Number(p.sampleTime) : p.sampleTime;
+      return !(typeof ts === 'number' && Number.isFinite(ts) && ts > 0);
+    }
+    default:
+      return false;
+  }
+};
+
 export const validateXBModel = (
   rawModel: XBPersistedModelV1,
   variables: Readonly<Record<string, SemanticVariable>>,
   target: XBTargetCapabilities,
 ): ModelDiagnostic[] => {
-  const model = flattenXBSubsystems(rawModel);
-  const diagnostics: ModelDiagnostic[] = [];
+  const resolution = resolveXBParameterExpressions(materializeXBControlPortDefaults(flattenXBSubsystems(rawModel)));
+  const model = resolution.model;
+  const diagnostics: ModelDiagnostic[] = [...resolution.diagnostics];
   const shapeResult = resolveGraphShapes(model);
   diagnostics.push(...shapeResult.diagnostics);
+
+  if (model.solver.kind === 'discrete') {
+    for (const node of model.nodes) {
+      if (!hasContinuousStates(node)) continue;
+      diagnostics.push(diagnostic(
+        'XB_DISCRETE_SOLVER_CONTINUOUS_STATE',
+        `Block '${node.id}' (${node.type}) has continuous states, which the Discrete solver cannot integrate; choose Euler or RK4, or use a discrete block.`,
+        node.id,
+      ));
+    }
+  }
 
   const nodesById = new Map<string, XBNodeV1>();
   const portsByNode = new Map<string, readonly PortDescriptor[]>();
@@ -499,6 +557,30 @@ export const validateXBModel = (
         ));
       }
     }
+    if (['LOW_PASS_FILTER', 'HIGH_PASS_FILTER', 'MOVING_AVERAGE', 'IF_ELSE', 'SWITCH'].includes(node.type)) {
+      // Element-wise blocks: a data input has one element (broadcast) or as many as the output; the code generator
+      // relies on this and must never see anything else.
+      const countOf = (portId: string): number | null => {
+        const shape = shapeResult.portShapes.get(`${node.id}:${portId}`);
+        return shape !== undefined && shape.kind !== 'unresolved' ? shape.elementCount : null;
+      };
+      const outputPort = ports.find((p) => p.direction === 'output');
+      const outputCount = outputPort === undefined ? null : countOf(outputPort.id);
+      const controlIds = node.type === 'IF_ELSE'
+        ? ['cond', 'condition', 'ctrl', 'control']
+        : node.type === 'SWITCH' ? ['ctrl', 'control', 'cond', 'condition', 'u3'] : [];
+      for (const port of ports.filter((p) => p.direction === 'input')) {
+        if (controlIds.includes(port.id.toLowerCase())) continue;
+        const count = countOf(port.id);
+        if (outputCount !== null && count !== null && count !== 1 && count !== outputCount) {
+          diagnostics.push(diagnostic(
+            'XB_SHAPE_MISMATCH',
+            `${node.type} '${node.id}' input '${port.id}' has ${count} elements; it must have 1 or ${outputCount} (the output size).`,
+            node.id,
+          ));
+        }
+      }
+    }
     if (node.type === 'PID_BASIC' && !(typeof parameters.sampleTime === 'number' && parameters.sampleTime > 0)) {
       diagnostics.push(diagnostic(
         'XB_DISCRETE_SAMPLE_TIME_REQUIRED',
@@ -507,10 +589,13 @@ export const validateXBModel = (
       ));
     }
     if (node.type === 'STATE_SPACE') {
-      if (parameters.representation !== 'discrete') {
+      // XBV-093 / XBV-174: a continuous STATE_SPACE is integrated by the solver stages (euler, rk4; the discrete solver is
+      // refused by XB_DISCRETE_SOLVER_CONTINUOUS_STATE) whatever its sampleTime holds, like the canvas. A missing
+      // representation is not guessed.
+      if (parameters.representation !== 'discrete' && parameters.representation !== 'continuous') {
         diagnostics.push(diagnostic(
           'XB_DISCRETE_REPRESENTATION_REQUIRED',
-          `STATE_SPACE '${node.id}' requires representation: 'discrete' for embedded generation.`,
+          `STATE_SPACE '${node.id}' requires representation: 'discrete' or 'continuous' for embedded generation.`,
           node.id,
         ));
       }
@@ -549,8 +634,33 @@ export const validateXBModel = (
     }
 
     if (node.type === 'RATE_LIMITER') {
-      const rising = Number(parameters.risingSlewRate ?? parameters.risingLimit ?? 1);
-      const falling = parameters.fallingSlewRate !== undefined ? Number(parameters.fallingSlewRate) : (parameters.fallingLimit !== undefined ? -Math.abs(Number(parameters.fallingLimit)) : -1);
+      // Elements of an array or bracketed string ('[1 2 4]'); undefined for a plain scalar.
+      const slewElements = (value: unknown): unknown[] | undefined => {
+        if (Array.isArray(value)) return value;
+        if (typeof value === 'string') {
+          const match = /^\s*\[([^\]]*)\]\s*$/.exec(value);
+          return match ? match[1].split(/[\s,]+/).filter((token) => token !== '') : undefined;
+        }
+        return undefined;
+      };
+      // A one-element array or string ([2], '[2]') is the scalar 2 (MATLAB/Simulink semantics).
+      const slewScalar = (value: unknown): unknown => {
+        const elements = slewElements(value);
+        return elements !== undefined && elements.length === 1 ? elements[0] : value;
+      };
+      const isVectorSlewRate = (value: unknown) => {
+        const elements = slewElements(value);
+        return elements !== undefined && elements.length !== 1;
+      };
+
+      const risingRaw = parameters.risingSlewRate ?? parameters.risingLimit;
+      const fallingRaw = parameters.fallingSlewRate !== undefined ? parameters.fallingSlewRate : parameters.fallingLimit;
+      const risingVector = isVectorSlewRate(risingRaw);
+      const fallingVector = isVectorSlewRate(fallingRaw);
+      const rising = Number(slewScalar(risingRaw ?? 1));
+      const falling = parameters.fallingSlewRate !== undefined
+        ? Number(slewScalar(parameters.fallingSlewRate))
+        : (parameters.fallingLimit !== undefined ? -Math.abs(Number(slewScalar(parameters.fallingLimit))) : -1);
       const initCond = parameters.initialCondition ?? 0;
       const st = parameters.sampleTime ?? parameters.dt;
 
@@ -559,7 +669,27 @@ export const validateXBModel = (
 
       const stNum = typeof st === 'number' ? st : (st === 'inherited' ? 0.1 : Number(st));
 
-      if (!Number.isFinite(rising) || rising < 0 || !Number.isFinite(falling) || falling > 0 || !initValid || !Number.isFinite(stNum) || stNum <= 0) {
+      // A vector rate is reported by its own message; the scalar '>= 0' check is skipped for that rate only.
+      const emptyRate = [risingRaw, fallingRaw].some((raw) => slewElements(raw)?.length === 0
+        || (typeof raw === 'string' && raw.trim() === ''))
+        // A blank legacy alias is refused even when the canvas default filled the primary rate (it would read as 0).
+        || [parameters.risingLimit, parameters.fallingLimit].some((raw) => typeof raw === 'string' && raw.trim() === '');
+      if (emptyRate) {
+        diagnostics.push(diagnostic(
+          'XB_PARAMETER_INVALID',
+          `RATE_LIMITER '${node.id}' slew rates: a slew rate is empty ([] or an empty string); give a scalar risingSlewRate and fallingSlewRate.`,
+          node.id,
+        ));
+      } else if (risingVector || fallingVector) {
+        diagnostics.push(diagnostic(
+          'XB_PARAMETER_INVALID',
+          `RATE_LIMITER '${node.id}' slew rates: Generate C supports only scalar slew rates (the canvas accepts per-element vector rates); use a scalar risingSlewRate and fallingSlewRate for embedded code.`,
+          node.id,
+        ));
+      }
+      const scalarRateInvalid = (!risingVector && (!Number.isFinite(rising) || rising < 0))
+        || (!fallingVector && (!Number.isFinite(falling) || falling > 0));
+      if (scalarRateInvalid || !initValid || !Number.isFinite(stNum) || stNum <= 0) {
         diagnostics.push(diagnostic(
           'XB_PARAMETER_INVALID',
           `RATE_LIMITER '${node.id}' parameters invalid: risingSlewRate must be >= 0, fallingSlewRate <= 0, initialCondition finite, and sampleTime > 0.`,
@@ -611,6 +741,33 @@ export const validateXBModel = (
     }
     if (node.type === 'Constant') {
       const val = parameters.value ?? parameters.Value ?? parameters.constant;
+      const outType = parameters.output_type;
+      if (typeof outType === 'string' && outType !== 'auto') {
+        const range = CONSTANT_INTEGER_RANGES[outType];
+        if (range === undefined && !CONSTANT_NON_INTEGER_TYPES.has(outType)) {
+          diagnostics.push(diagnostic(
+            'XB_CONSTANT_TYPE_INVALID',
+            `Constant block '${node.id}' has unknown output_type '${outType}'.`,
+            node.id,
+          ));
+        } else if (range !== undefined) {
+          for (const element of constantElements(val)) {
+            if (!Number.isInteger(element)) {
+              diagnostics.push(diagnostic(
+                'XB_CONSTANT_VALUE_NOT_REPRESENTABLE',
+                `Constant block '${node.id}' value ${element} is not an integer and cannot be represented as ${outType}.`,
+                node.id,
+              ));
+            } else if (element < range[0] || element > range[1]) {
+              diagnostics.push(diagnostic(
+                'XB_CONSTANT_VALUE_OUT_OF_RANGE',
+                `Constant block '${node.id}' value ${element} is outside the ${outType} range [${range[0]}, ${range[1]}].`,
+                node.id,
+              ));
+            }
+          }
+        }
+      }
       let valLength = 0;
       if (Array.isArray(val)) {
         valLength = val.length;

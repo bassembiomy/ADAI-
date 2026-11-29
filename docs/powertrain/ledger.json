@@ -1,123 +1,299 @@
 {
   "plan": "docs/superpowers/plans/2026-10-20-powertrain-blockset-xbridges.md",
+  "revision": 2,
   "baseline": "49f07cf",
+  "statuses": "todo | in_progress | waiting_agy | deferred | done | blocked",
+  "exec_legend": "O = Opus, S = Sonnet pt-executor, AG = Antigravity (agy / pasted brief)",
+  "gates_legend": "per block: G1 ports, G2 params, G3 Simulink goldens, G4 physics, G5 C parity: pending | pass | n/a",
   "wps": [
     {
       "id": "WP-00",
       "title": "Loop setup and baseline",
+      "exec": "O",
       "deps": [],
-      "status": "in_progress",
+      "status": "done",
       "findings": [
         {
           "severity": "med",
           "summary": "Baseline suites (plan \u00a75) not run in the cloud session: npm ci fails, cdn.sheetjs.com (xlsx-0.20.3 tarball) is denied by the network policy. Run the baseline on the user's machine at the start of the first loop iteration, then mark WP-00 done."
         }
-      ]
+      ],
+      "baseline": {
+        "date": "2026-10-20",
+        "commit": "49f07cf",
+        "command": "npx vitest run src/engine/xbridges/BlockDefinitions.test.ts src/help/blockReference.test.ts src/services/ai/catalog/xbridgesCapabilityIndex.test.ts src/utils/stateMachine/xbCapabilities.test.ts src/utils/stateMachine/xbCGenerator.test.ts src/utils/stateMachine/xbInterpreter.test.ts src/components/xbridges --reporter=dot",
+        "result": "9 files / 257 tests passed",
+        "env": "cloud: node_modules from package-lock.json minus the xlsx tarball (cdn.sheetjs.com denied), installed in the scratchpad and symlinked; package.json untouched"
+      }
     },
     {
       "id": "WP-01",
-      "title": "Inventory from MATLAB (user machine)",
+      "title": "Inventory from MATLAB",
+      "exec": "AG",
       "deps": [
         "WP-00"
       ],
-      "status": "todo",
-      "findings": []
+      "status": "deferred",
+      "findings": [
+        {
+          "severity": "med",
+          "summary": "Deferred by user decision 2026-10-20 (no Antigravity / MATLAB). Port and parameter data come from plan \u00a72 and the Simulink documentation; G1/G2 are checked against the specs Opus writes per block WP. Run the brief later to confirm."
+        }
+      ],
+      "brief": "docs/powertrain/antigravity/WP-01-inventory.md"
     },
     {
       "id": "WP-02",
-      "title": "Lookup tables LOOKUP_1D / LOOKUP_2D",
+      "title": "Golden generator + parity harness",
+      "exec": "AG+O",
       "deps": [
         "WP-00"
       ],
-      "status": "todo",
-      "findings": []
+      "status": "deferred",
+      "findings": [
+        {
+          "severity": "med",
+          "summary": "Deferred by user decision 2026-10-20 (no Antigravity / MATLAB). Port and parameter data come from plan \u00a72 and the Simulink documentation; G1/G2 are checked against the specs Opus writes per block WP. Run the brief later to confirm."
+        }
+      ],
+      "brief": "docs/powertrain/antigravity/WP-02-goldens.md"
     },
     {
       "id": "WP-03",
-      "title": "Scaffold, registration, symbols, contract test",
+      "title": "Lookup tables (engine, palette, help); embedded C moves to WP-30",
+      "exec": "S",
       "deps": [
-        "WP-01",
-        "WP-02"
+        "WP-00"
+      ],
+      "status": "done",
+      "findings": [],
+      "tests": "src/engine/xbridges/lookup/lookupTables.test.ts",
+      "commit": "feat(powertrain): WP-03",
+      "review": "Opus 2026-10-20: 10 files / 275 tests pass; one rework (capability registry entry, point-slope vs Lagrange formula). G3 pending (no MATLAB)."
+    },
+    {
+      "id": "WP-04",
+      "title": "Bus signals (Info buses)",
+      "exec": "S",
+      "deps": [
+        "WP-03"
+      ],
+      "status": "done",
+      "findings": [],
+      "review": "Opus 2026-10-20: 37 files / 595 tests pass (incl. trmSim, DOE); no new tsc errors; no rework."
+    },
+    {
+      "id": "WP-05",
+      "title": "Simulink core gaps",
+      "exec": "S",
+      "deps": [
+        "WP-03"
       ],
       "status": "todo",
       "findings": []
+    },
+    {
+      "id": "WP-05b",
+      "title": "Enabled/Triggered/Variant subsystem, Goto/From",
+      "exec": "S",
+      "deps": [
+        "WP-05"
+      ],
+      "status": "todo",
+      "findings": []
+    },
+    {
+      "id": "WP-06",
+      "title": "Scaffold and registration",
+      "exec": "S",
+      "deps": [
+        "WP-03"
+      ],
+      "status": "done",
+      "findings": [],
+      "review": "Opus 2026-10-20: 10 files / 187 tests; lint:theme OK; one rework (invalid params never reach derivatives; params resolved once per params object via WeakMap - assumes params objects are replaced, not mutated, as XbridgesEngine.patchBlockParams does)."
+    },
+    {
+      "id": "WP-07",
+      "title": "Symbols",
+      "exec": "S",
+      "deps": [
+        "WP-06"
+      ],
+      "status": "done",
+      "findings": [
+        {
+          "severity": "low",
+          "summary": "Folded into each block WP: the symbol is delivered with its block (contract test checks it)."
+        }
+      ]
+    },
+    {
+      "id": "WP-07b",
+      "title": "Descriptive powertrain icons in palette and canvas, with usage tooltip",
+      "exec": "S",
+      "deps": [
+        "WP-06"
+      ],
+      "status": "done",
+      "tests": "src/components/xbridges/powertrain/PtSymbol.test.tsx",
+      "review": "Opus 2026-10-20: one rework (SI/CI engines distinct, ECM battery circuit readable, wider palette slot); palette verified in the running app.",
+      "findings": []
+    },
+    {
+      "id": "WP-08",
+      "title": "Spec transcription for all blocks",
+      "exec": "S",
+      "deps": [
+        "WP-06"
+      ],
+      "status": "done",
+      "findings": [
+        {
+          "severity": "low",
+          "summary": "Folded into each block WP: Opus writes the expected ports/params in the block-group tests, Sonnet writes the spec to match."
+        }
+      ]
+    },
+    {
+      "id": "WP-09",
+      "title": "Stiff solvers ode14x and ode23tb; no silent Euler fallback",
+      "exec": "S",
+      "deps": [
+        "WP-00"
+      ],
+      "status": "done",
+      "tests": "src/engine/xbridges/stiffSolvers.test.ts",
+      "findings": [
+        {
+          "severity": "high",
+          "summary": "SolverOptions lists ode15s/ode23s/ode113 but Solvers.runFixedStep falls back to explicit Euler for any unknown name, silently."
+        }
+      ],
+      "review": "Opus 2026-10-20: 41 files / 512 tests; ode14x 3e-11 at h=0.01 on the stiff test; ode23tb 8e-6 (safety factor 0.8). Canvas step chains in XbridgesWorkspace.tsx still lack ode14x/ode23tb (WP-09b)."
+    },
+    {
+      "id": "WP-09b",
+      "title": "Canvas: XbridgesWorkspace solverType union and its two in-file step chains run ode14x/ode23tb (today they fall through to Euler)",
+      "exec": "S",
+      "deps": [
+        "WP-09"
+      ],
+      "status": "done",
+      "findings": [],
+      "review": "Opus 2026-10-20: both in-file step chains and the solverType union handle ode14x/ode23tb; 22 tests, lint:theme and tsc clean."
+    },
+    {
+      "id": "WP-09c",
+      "title": "Engine execution order (Simulink sorted order): non-direct-feedthrough blocks are sources; edges out of them are kept, edges into them ignored; per-block directFeedthrough flag",
+      "exec": "S",
+      "deps": [
+        "WP-09"
+      ],
+      "status": "done",
+      "findings": [
+        {
+          "severity": "high",
+          "summary": "Pre-existing engine bug confirmed by Opus: XbridgesEngine.compile ignores edges OUT of stateful blocks and counts edges INTO them, so consumers of an Integrator run before it and read the previous stage's output. RK4 on x'=-x, h=0.1: one step gives 0.9025 instead of the RK4 value 0.9048375 (2.6 % error after 10 steps: first-order behaviour). Affects every X-Bridges simulation and solver."
+        },
+        {
+          "severity": "high",
+          "summary": "Measured before fix: every fixed-step solver converges with order 1 on x'=-x (error ratio ~2 for ode2/3/4/5); ode45 misses 1e-6 by 75x; ordering depends on block insertion order."
+        }
+      ],
+      "tests": "src/engine/xbridges/executionOrder.test.ts",
+      "review": "Opus 2026-10-20: convergence ratios after fix ode2 4.08, ode3 8.33, ode4 16.68, ode5 39.1; no legacy test changed or broken by the new order. src/help/helpCoverage.test.ts 'requires fresh live UI evidence...' fails identically on baseline 49f07cf (pre-existing, unrelated: stale live-UI report)."
+    },
+    {
+      "id": "WP-09d",
+      "title": "Per-output feedthrough: outputs that depend only on state break loops (Simulink port-level direct feedthrough); non-converged algebraic loops must raise an error instead of returning wrong values",
+      "exec": "S",
+      "deps": [
+        "WP-09c"
+      ],
+      "status": "done",
+      "findings": [
+        {
+          "severity": "high",
+          "summary": "Found in EC-07: block-level feedthrough makes stateful PT blocks (manifold, turbo, dyno) form false algebraic loops; Gauss-Seidel did not settle in 5 passes and Newton returned wrong values silently (charge pipe 0.7 kg/s). Workaround in examples/ciTestCell.ts: one-step Memory blocks."
+        }
+      ],
+      "review": "Opus 2026-10-20: Gauss-Seidel up to 50 passes (test cell needs 2-9), Newton restarts from pre-sweep values and rejects singular steps, final residual check -> ALGEBRAIC_LOOP_NOT_CONVERGED error. Test cell runs without delay blocks within 3 % of the delayed build."
     },
     {
       "id": "WP-10",
-      "title": "Drivers & sources",
+      "title": "Drive cycle source, longitudinal driver",
+      "exec": "S",
       "deps": [
-        "WP-03"
+        "WP-08"
       ],
-      "status": "todo",
-      "findings": []
+      "status": "done",
+      "findings": [],
+      "tests": "src/engine/xbridges/powertrain/wp10_scenarios.test.ts",
+      "review": "Opus 2026-10-20: 65 tests in isolated worktree; drive-cycle file moved from powertrain/data (ignored by .gitignore 'data/') to powertrain/cycles. G3 pending (no MATLAB)."
     },
     {
       "id": "WP-11",
-      "title": "Vehicle body and wheel",
+      "title": "Vehicle Body 1DOF Longitudinal (3DOF in a follow-up WP-11b)",
+      "exec": "S",
       "deps": [
-        "WP-03"
+        "WP-08"
       ],
-      "status": "todo",
-      "findings": []
+      "status": "done",
+      "findings": [],
+      "tests": "src/engine/xbridges/powertrain/wp11_vehicleBody.test.ts",
+      "review": "Opus 2026-10-20: 160 tests in isolated worktree; equations match spec; example hand-checked. G3 pending (no MATLAB)."
     },
     {
       "id": "WP-12",
-      "title": "Couplings",
+      "title": "Longitudinal wheel",
+      "exec": "S",
       "deps": [
-        "WP-03"
+        "WP-08"
       ],
-      "status": "todo",
-      "findings": []
+      "status": "done",
+      "findings": [],
+      "tests": "src/engine/xbridges/powertrain/wp12_wheel.test.ts",
+      "review": "Opus 2026-10-20: one rework (example 2.94 kN, BrkPrs clamped at 0, Info.Fz clamped). Powertrain suites 11 files / 100 tests in isolated worktree. G3 pending."
     },
     {
       "id": "WP-13",
-      "title": "Gears & differentials",
+      "title": "Couplings",
+      "exec": "S",
       "deps": [
-        "WP-03"
+        "WP-08"
       ],
-      "status": "todo",
-      "findings": []
+      "status": "done",
+      "findings": [],
+      "review": "reviewed",
+      "note": "Rotational Inertia, Torsional Compliance, Disc Clutch (stateless lock + ZC), Torque Converter, Planetary Gear; Info bus element names unconfirmed vs MATLAB"
     },
     {
       "id": "WP-14",
-      "title": "Energy storage",
+      "title": "Open Differential (LSD, transfer case, active diff in WP-14b)",
+      "exec": "S",
       "deps": [
-        "WP-03"
+        "WP-13"
       ],
-      "status": "todo",
-      "findings": []
+      "status": "done",
+      "findings": [],
+      "tests": "src/engine/xbridges/powertrain/wp14_openDifferential.test.ts",
+      "review": "Opus 2026-10-20: example hand-checked; efficiency direction for a left crown wheel follows physical power flow (confirm with goldens). Powertrain suites 11 files / 100 tests in isolated worktree. G3 pending."
     },
     {
       "id": "WP-15",
-      "title": "Electric machines",
-      "deps": [
-        "WP-03"
-      ],
-      "status": "todo",
-      "findings": []
-    },
-    {
-      "id": "WP-16",
-      "title": "Combustion engines (mapped)",
-      "deps": [
-        "WP-03"
-      ],
-      "status": "todo",
-      "findings": []
-    },
-    {
-      "id": "WP-17",
       "title": "Transmissions",
+      "exec": "S",
       "deps": [
-        "WP-12",
         "WP-13"
       ],
       "status": "todo",
       "findings": []
     },
     {
-      "id": "WP-18",
-      "title": "Motor controllers & inverter",
+      "id": "WP-16",
+      "title": "Transmission controllers",
+      "exec": "S",
       "deps": [
         "WP-15"
       ],
@@ -125,42 +301,68 @@
       "findings": []
     },
     {
-      "id": "WP-19",
-      "title": "Engine controllers",
+      "id": "WP-17",
+      "title": "Datasheet + Equivalent Circuit Battery (Estimation ECM in WP-17b)",
+      "exec": "S",
       "deps": [
-        "WP-16"
+        "WP-08"
+      ],
+      "status": "done",
+      "findings": [
+        {
+          "severity": "low",
+          "summary": "Equivalent Circuit Battery tables depend on SOC only (BattTemp only reported); temperature-dependent tables are a documented gap for WP-17b."
+        }
+      ],
+      "tests": "src/engine/xbridges/powertrain/wp17_batteries.test.ts",
+      "review": "Opus 2026-10-20: regression 41 files / 637 tests; examples hand-checked (360.96 V, 36.9 V). G3 pending (no MATLAB)."
+    },
+    {
+      "id": "WP-18",
+      "title": "Starter, alternator, DC-DC",
+      "exec": "S",
+      "deps": [
+        "WP-17"
       ],
       "status": "todo",
       "findings": []
     },
     {
-      "id": "WP-20",
-      "title": "Embedded C for powertrain blocks",
+      "id": "WP-19",
+      "title": "Mapped Motor (SPMSM/IPMSM in WP-19b)",
+      "exec": "S",
       "deps": [
-        "WP-10",
-        "WP-11",
-        "WP-12",
-        "WP-13",
-        "WP-14",
-        "WP-15",
-        "WP-16"
+        "WP-08"
+      ],
+      "status": "done",
+      "findings": [],
+      "tests": "src/engine/xbridges/powertrain/wp19_mappedMotor.test.ts",
+      "review": "Opus 2026-10-20: one rework (example arithmetic 2100 W / 177.4 A). Powertrain suites 11 files / 100 tests in isolated worktree. G3 pending."
+    },
+    {
+      "id": "WP-20",
+      "title": "Induction motor, flux-based PMSM",
+      "exec": "S",
+      "deps": [
+        "WP-19"
       ],
       "status": "todo",
       "findings": []
     },
     {
       "id": "WP-21",
-      "title": "Reference applications EV / Conventional",
+      "title": "Inverter",
+      "exec": "S",
       "deps": [
-        "WP-17",
-        "WP-18"
+        "WP-19"
       ],
       "status": "todo",
       "findings": []
     },
     {
       "id": "WP-22",
-      "title": "Help, AI catalog, DOE, TRM, table editor",
+      "title": "Motor controllers",
+      "exec": "S",
       "deps": [
         "WP-20",
         "WP-21"
@@ -170,22 +372,977 @@
     },
     {
       "id": "WP-23",
-      "title": "P3 blocks from inventory",
+      "title": "Mapped SI and CI Engine (Mapped Core Engine in WP-23b)",
+      "exec": "S",
       "deps": [
-        "WP-22"
+        "WP-08"
+      ],
+      "status": "done",
+      "findings": [],
+      "tests": "src/engine/xbridges/powertrain/wp23_mappedEngines.test.ts",
+      "review": "Opus 2026-10-20: examples verified by running the block (3.389 g/s, 277 g/kWh; 3.197 g/s, 218 g/kWh); default BSFC 254-315 (SI) / 218-270 (CI) g/kWh. Powertrain suites 11 files / 100 tests in isolated worktree. G3 pending."
+    },
+    {
+      "id": "WP-24",
+      "title": "SI/CI controller",
+      "exec": "S",
+      "deps": [
+        "WP-23"
       ],
       "status": "todo",
       "findings": []
     },
     {
-      "id": "WP-24",
-      "title": "Close-out and PR",
+      "id": "WP-25",
+      "title": "Engine fundamental flow",
+      "exec": "S",
       "deps": [
-        "WP-22"
+        "WP-08"
       ],
       "status": "todo",
       "findings": []
+    },
+    {
+      "id": "WP-26",
+      "title": "Boost",
+      "exec": "S",
+      "deps": [
+        "WP-25"
+      ],
+      "status": "todo",
+      "findings": []
+    },
+    {
+      "id": "WP-27",
+      "title": "SI/CI core engine",
+      "exec": "S",
+      "deps": [
+        "WP-25",
+        "WP-26"
+      ],
+      "status": "todo",
+      "findings": []
+    },
+    {
+      "id": "WP-28",
+      "title": "Remaining inventory-only blocks",
+      "exec": "S",
+      "deps": [
+        "WP-08"
+      ],
+      "status": "todo",
+      "findings": []
+    },
+    {
+      "id": "WP-30",
+      "title": "Embedded C",
+      "exec": "S",
+      "deps": [
+        "WP-10",
+        "WP-11",
+        "WP-12",
+        "WP-13",
+        "WP-14",
+        "WP-15",
+        "WP-16",
+        "WP-17",
+        "WP-18",
+        "WP-19",
+        "WP-20",
+        "WP-21",
+        "WP-22",
+        "WP-23",
+        "WP-24",
+        "WP-25",
+        "WP-26",
+        "WP-27",
+        "WP-28"
+      ],
+      "status": "todo",
+      "findings": []
+    },
+    {
+      "id": "WP-31",
+      "title": "EV reference model (Conventional vehicle in WP-31b)",
+      "exec": "S",
+      "deps": [
+        "WP-09",
+        "WP-16",
+        "WP-22",
+        "WP-23"
+      ],
+      "status": "done",
+      "findings": [],
+      "tests": "src/engine/xbridges/powertrain/wp31_evReference.test.ts",
+      "review": "Opus 2026-10-20: UDDS 0-120 s with ode14x h=0.01 in 72 s: RMS speed error 0.27 m/s, max 0.88 m/s, 146 Wh/km, regen to -27 A, charge conservation 2e-12. Test probe changed by Opus from Scope to an O(1) recorder (Scope was quadratic). Full-cycle and Conventional vehicle in WP-31b."
+    },
+    {
+      "id": "WP-31b",
+      "title": "Conventional vehicle reference (mapped SI engine + clutch + transmission) and full-cycle EV run (needs WP-13/15)",
+      "exec": "S",
+      "deps": [
+        "WP-13",
+        "WP-15",
+        "WP-31"
+      ],
+      "status": "todo",
+      "findings": []
+    },
+    {
+      "id": "WP-34a",
+      "title": "Scope block performance: execute copies the whole history on every call (O(n^2) over long runs); append in place / ring buffer",
+      "exec": "S",
+      "deps": [
+        "WP-09c"
+      ],
+      "status": "todo",
+      "findings": [
+        {
+          "severity": "high",
+          "summary": "Found in WP-31: 120 s EV run took ~730 s with a Scope probe vs ~72 s without (BlockDefinitions.ts Scope execute: let history = [...state.history])."
+        }
+      ]
+    },
+    {
+      "id": "WP-32",
+      "title": "Reference apps: HEV family",
+      "exec": "S",
+      "deps": [
+        "WP-31"
+      ],
+      "status": "todo",
+      "findings": []
+    },
+    {
+      "id": "WP-33",
+      "title": "Reference apps: engine dynamometer",
+      "exec": "S",
+      "deps": [
+        "WP-24",
+        "WP-27"
+      ],
+      "status": "todo",
+      "findings": []
+    },
+    {
+      "id": "WP-34",
+      "title": "Help, AI catalog, DOE, TRM, table editor",
+      "exec": "S",
+      "deps": [
+        "WP-30"
+      ],
+      "status": "todo",
+      "findings": []
+    },
+    {
+      "id": "WP-35",
+      "title": "Simulink exchange map",
+      "exec": "S",
+      "deps": [
+        "WP-34"
+      ],
+      "status": "todo",
+      "findings": []
+    },
+    {
+      "id": "WP-36",
+      "title": "Close-out and PR",
+      "exec": "O",
+      "deps": [
+        "WP-35"
+      ],
+      "status": "todo",
+      "findings": []
+    },
+    {
+      "id": "EC-00",
+      "title": "Engine calibration scaffolding (categories, user-spec source, symbols)",
+      "exec": "S",
+      "deps": [],
+      "status": "done",
+      "tests": "src/engine/xbridges/powertrain/ec00_scaffold.test.ts",
+      "findings": []
+    },
+    {
+      "id": "EC-01",
+      "title": "Crank-angle cylinder model (engineCycle.ts) + CI / SI Cylinder (Wiebe) blocks",
+      "exec": "S",
+      "deps": [
+        "EC-00"
+      ],
+      "status": "done",
+      "tests": "src/engine/xbridges/powertrain/ec01_cylinder.test.ts",
+      "findings": [],
+      "review": "Opus 2026-10-20: two NOx reworks (equilibrium limit, soft dissociation knee): diesel point BMEP 10.4 bar, BSFC 209, Pmax 76.5 bar, Texh 749 K, NOx ~17 g/kWh rising with advance"
+    },
+    {
+      "id": "EC-02",
+      "title": "Ambient Conditions, Throttle Body, Intake Manifold",
+      "exec": "S",
+      "deps": [
+        "EC-00"
+      ],
+      "status": "done",
+      "tests": "src/engine/xbridges/powertrain/ec02_airPath.test.ts",
+      "findings": [],
+      "review": "Opus 2026-10-20: contract-test category pattern fixed by planner; throttle example hand-checked"
+    },
+    {
+      "id": "EC-03",
+      "title": "Turbocharger (parametric)",
+      "exec": "S",
+      "deps": [
+        "EC-00"
+      ],
+      "status": "done",
+      "tests": "src/engine/xbridges/powertrain/ec03_turbocharger.test.ts",
+      "findings": [],
+      "review": "Opus 2026-10-20: power balance at settled speed checked (0.95*5870.7 = 5577.2 W)"
+    },
+    {
+      "id": "EC-04",
+      "title": "Fuel Injector, VVT / Valvetrain",
+      "exec": "S",
+      "deps": [
+        "EC-01"
+      ],
+      "status": "done",
+      "tests": "src/engine/xbridges/powertrain/ec04_fuelingActuation.test.ts",
+      "findings": [],
+      "review": "Opus 2026-10-20: one rework (k_ov default 6e8; RGF 9.3 % at 20 deg overlap); wide overlaps unphysical until calibrated"
+    },
+    {
+      "id": "EC-05",
+      "title": "Engine Dynamometer, Calibration ECU, Calibration Map 2D",
+      "exec": "S",
+      "deps": [
+        "EC-00"
+      ],
+      "status": "done",
+      "tests": "src/engine/xbridges/powertrain/ec05_testCellControl.test.ts",
+      "findings": [],
+      "review": "Opus 2026-10-20: unconnected DoE input reads as scalar 0 in DoE override mode (documented)"
+    },
+    {
+      "id": "EC-06",
+      "title": "DoE designs + DoE Sweeper & Constraint Evaluator, exports",
+      "exec": "S",
+      "deps": [
+        "EC-00"
+      ],
+      "status": "done",
+      "tests": "src/engine/xbridges/powertrain/ec06_doe.test.ts",
+      "findings": [],
+      "review": "Opus 2026-10-20: one rework ('string' parameter kind instead of a factory wrapper; inscribed CCD documented)"
+    },
+    {
+      "id": "EC-07",
+      "title": "CI engine test cell example + DoE sweep system test",
+      "exec": "S",
+      "deps": [
+        "EC-01",
+        "EC-02",
+        "EC-04",
+        "EC-05",
+        "EC-06"
+      ],
+      "status": "done",
+      "tests": "src/engine/xbridges/powertrain/ec07_ciTestCell.test.ts",
+      "findings": [],
+      "review": "Opus 2026-10-20: 3x3 SOI x P_rail sweep at 2000 rpm in ~64 s; T_brake 145-223 N*m, BSFC 190-216 g/kWh, Pmax 52-88 bar, Texh 803-939 K, NOx 18-27 g/kWh; best feasible SOI 14 / 180 MPa (190.4 g/kWh). Loops broken with one-step Memory blocks (10 ms) because of block-level feedthrough; see WP-09d."
+    },
+    {
+      "id": "EC-08",
+      "title": "UI: export DoE results to the DOE module / ECU / Mapped Engine from the properties panel",
+      "exec": "S",
+      "deps": [
+        "EC-06"
+      ],
+      "status": "done",
+      "tests": "",
+      "findings": [],
+      "review": "reviewed",
+      "note": "grid sweeps, calibrationExport, DoE panel; reviewer fix: SI engine AFR 14.7 for f_air"
+    },
+    {
+      "id": "WP-15a",
+      "status": "done",
+      "review": "reviewed",
+      "note": "Ideal Fixed Gear Transmission"
+    },
+    {
+      "id": "WP-14b",
+      "status": "done",
+      "review": "reviewed",
+      "note": "Limited Slip Differential (2-DOF, tanh clutch coupling), Transfer Case"
+    },
+    {
+      "id": "WP-15b",
+      "status": "done",
+      "review": "reviewed",
+      "note": "AMT (clutch-open shift), DCT (torque handover), CVT (first-order ratio); hybrid state via updateDiscrete + discreteStateKeys"
+    },
+    {
+      "id": "WP-16",
+      "status": "done",
+      "review": "reviewed",
+      "note": "AMT/DCT/CVT controllers; shift schedule with hysteresis and tHold"
+    },
+    {
+      "id": "WP-09e",
+      "status": "done",
+      "review": "reviewed",
+      "note": "engine: XBlock.updateDiscrete (Simulink mdlUpdate for hybrid blocks, once per accepted major step, idempotent on retried steps) and discreteStateKeys (excluded from stiff Newton state). Reviewer replaced a derivative==0 freezing heuristic in StiffSolver by the declared keys."
+    },
+    {
+      "id": "LAB-V8",
+      "status": "done",
+      "review": "reviewed",
+      "note": "X-Bridges learning lab 'V8 Diesel Engine Mapping & Calibrated Control' (examples/ciV8MappingLab.ts): Powertrain-only 6.6 L V8 test cell, 81-point grid DoE, ECU map export and closed-loop check. Reviewer fixes: Calibration Map 2D ports unit 'inherit' (engine unit check skips inherit), lab node labels passed to the canvas, layout spacing, step 5 text. Assumptions: ideal intercooler, no EGR, turbine flow = air flow (fuel mass neglected). Live canvas speed is frame-bound (one 0.02 s step per frame)."
+    },
+    {
+      "id": "LAB-OM501",
+      "status": "done",
+      "review": "reviewed",
+      "note": "OM 501 LA V6 / MR-PLD calibration lab (examples/om501MrPldLab.ts, mrPldMaps.ts): injector flow bench -> map 3 Injection Duration; engine dyno DoE (speed x Q x SOI x wastegate, limits P_max/T_exh/Lambda/NOx) -> map 1 Base SOI, 6 Smoke Limiter, 7 Full-load fuel limit/torque, Mapped Engine. Additions: CI Info Lambda/P_map, injector Info m_f/ET, DoE Lambda_min and NOx_max, DoE panel 'Calibration map' writer. Reviewer fix: NOx_max (30 g/kWh model scale) so the SOI map is NOx-shaped instead of pinned at max advance; layout. Not generatable (no blocks): maps 2, 4, 5, 8-16. Known model limits: smoke map speed-independent (constant eta_v), 3-level SOI grid."
     }
   ],
-  "goldens": "none yet (plan \u00a73.4 item 4)"
+  "blocks": {
+    "PT_AMBIENT": {
+      "gates": {
+        "G1": "pass",
+        "G2": "pass",
+        "G3": "pending",
+        "G4": "pass",
+        "G5": "pending"
+      },
+      "tests": [
+        "src/engine/xbridges/powertrain/ptContract.test.ts",
+        "src/engine/xbridges/powertrain/ec02_airPath.test.ts"
+      ]
+    },
+    "PT_AMT_CONTROLLER": {
+      "gates": {
+        "G1": "pass",
+        "G2": "pass",
+        "G3": "pending",
+        "G4": "pass",
+        "G5": "pending"
+      },
+      "tests": [
+        "src/engine/xbridges/powertrain/ptContract.test.ts",
+        "src/engine/xbridges/powertrain/wp14b_15b_16_drivetrain.test.ts"
+      ]
+    },
+    "PT_AUTOMATED_MANUAL_TRANSMISSION": {
+      "gates": {
+        "G1": "pass",
+        "G2": "pass",
+        "G3": "pending",
+        "G4": "pass",
+        "G5": "pending"
+      },
+      "tests": [
+        "src/engine/xbridges/powertrain/ptContract.test.ts",
+        "src/engine/xbridges/powertrain/wp14b_15b_16_drivetrain.test.ts"
+      ]
+    },
+    "PT_CALIBRATION_ECU": {
+      "gates": {
+        "G1": "pass",
+        "G2": "pass",
+        "G3": "pending",
+        "G4": "pass",
+        "G5": "pending"
+      },
+      "tests": [
+        "src/engine/xbridges/powertrain/ptContract.test.ts",
+        "src/engine/xbridges/powertrain/ec05_testCellControl.test.ts"
+      ]
+    },
+    "PT_CALIBRATION_MAP_2D": {
+      "gates": {
+        "G1": "pass",
+        "G2": "pass",
+        "G3": "pending",
+        "G4": "pass",
+        "G5": "pending"
+      },
+      "tests": [
+        "src/engine/xbridges/powertrain/ptContract.test.ts",
+        "src/engine/xbridges/powertrain/ciV8MappingLab.test.ts",
+        "src/engine/xbridges/powertrain/ec05_testCellControl.test.ts",
+        "src/engine/xbridges/powertrain/mrPldMaps.test.ts",
+        "src/engine/xbridges/powertrain/om501MrPldLab.test.ts"
+      ]
+    },
+    "PT_CI_CONTROLLER": {
+      "gates": {
+        "G1": "pass",
+        "G2": "pass",
+        "G3": "pending",
+        "G4": "pass",
+        "G5": "pending"
+      },
+      "tests": [
+        "src/engine/xbridges/powertrain/ptContract.test.ts",
+        "src/engine/xbridges/powertrain/wp24_ciController.test.ts"
+      ]
+    },
+    "PT_CI_CORE_ENGINE": {
+      "gates": {
+        "G1": "pass",
+        "G2": "pass",
+        "G3": "pending",
+        "G4": "pass",
+        "G5": "pending"
+      },
+      "tests": [
+        "src/engine/xbridges/powertrain/ptContract.test.ts",
+        "src/engine/xbridges/powertrain/wp27_ciCoreEngine.test.ts",
+        "src/engine/xbridges/powertrain/wp27b_characterization.test.ts"
+      ]
+    },
+    "PT_CI_CYLINDER": {
+      "gates": {
+        "G1": "pass",
+        "G2": "pass",
+        "G3": "pending",
+        "G4": "pass",
+        "G5": "pending"
+      },
+      "tests": [
+        "src/engine/xbridges/powertrain/ptContract.test.ts",
+        "src/engine/xbridges/powertrain/ciV8MappingLab.test.ts",
+        "src/engine/xbridges/powertrain/ec01_cylinder.test.ts",
+        "src/engine/xbridges/powertrain/om501MrPldLab.test.ts",
+        "src/engine/xbridges/powertrain/wp27b_characterization.test.ts"
+      ]
+    },
+    "PT_COMPRESSOR": {
+      "gates": {
+        "G1": "pass",
+        "G2": "pass",
+        "G3": "pending",
+        "G4": "pass",
+        "G5": "pending"
+      },
+      "tests": [
+        "src/engine/xbridges/powertrain/ptContract.test.ts",
+        "src/engine/xbridges/powertrain/wp26_boostDrive.test.ts"
+      ]
+    },
+    "PT_CONTINUOUSLY_VARIABLE_TRANSMISSION": {
+      "gates": {
+        "G1": "pass",
+        "G2": "pass",
+        "G3": "pending",
+        "G4": "pass",
+        "G5": "pending"
+      },
+      "tests": [
+        "src/engine/xbridges/powertrain/ptContract.test.ts",
+        "src/engine/xbridges/powertrain/wp14b_15b_16_drivetrain.test.ts"
+      ]
+    },
+    "PT_CONTROL_VOLUME": {
+      "gates": {
+        "G1": "pass",
+        "G2": "pass",
+        "G3": "pending",
+        "G4": "pass",
+        "G5": "pending"
+      },
+      "tests": [
+        "src/engine/xbridges/powertrain/ptContract.test.ts",
+        "src/engine/xbridges/powertrain/wp25_fundamentalFlow.test.ts",
+        "src/engine/xbridges/powertrain/wp26_boostDrive.test.ts",
+        "src/engine/xbridges/powertrain/wp27_ciCoreEngine.test.ts"
+      ]
+    },
+    "PT_CVT_CONTROLLER": {
+      "gates": {
+        "G1": "pass",
+        "G2": "pass",
+        "G3": "pending",
+        "G4": "pass",
+        "G5": "pending"
+      },
+      "tests": [
+        "src/engine/xbridges/powertrain/ptContract.test.ts",
+        "src/engine/xbridges/powertrain/wp14b_15b_16_drivetrain.test.ts"
+      ]
+    },
+    "PT_DATASHEET_BATTERY": {
+      "gates": {
+        "G1": "pass",
+        "G2": "pass",
+        "G3": "pending",
+        "G4": "pass",
+        "G5": "pending"
+      },
+      "tests": [
+        "src/engine/xbridges/powertrain/ptContract.test.ts",
+        "src/engine/xbridges/powertrain/wp17_batteries.test.ts"
+      ]
+    },
+    "PT_DCT_CONTROLLER": {
+      "gates": {
+        "G1": "pass",
+        "G2": "pass",
+        "G3": "pending",
+        "G4": "pass",
+        "G5": "pending"
+      },
+      "tests": [
+        "src/engine/xbridges/powertrain/ptContract.test.ts",
+        "src/engine/xbridges/powertrain/wp14b_15b_16_drivetrain.test.ts"
+      ]
+    },
+    "PT_DISC_CLUTCH": {
+      "gates": {
+        "G1": "pass",
+        "G2": "pass",
+        "G3": "pending",
+        "G4": "pass",
+        "G5": "pending"
+      },
+      "tests": [
+        "src/engine/xbridges/powertrain/ptContract.test.ts",
+        "src/engine/xbridges/powertrain/wp13_couplings.test.ts"
+      ]
+    },
+    "PT_DOE_SWEEPER": {
+      "gates": {
+        "G1": "pass",
+        "G2": "pass",
+        "G3": "pending",
+        "G4": "pass",
+        "G5": "pending"
+      },
+      "tests": [
+        "src/engine/xbridges/powertrain/ptContract.test.ts",
+        "src/engine/xbridges/powertrain/ec06_doe.test.ts",
+        "src/engine/xbridges/powertrain/ec08_calibrationExport.test.ts",
+        "src/engine/xbridges/powertrain/om501MrPldLab.test.ts"
+      ]
+    },
+    "PT_DRIVE_CYCLE_SOURCE": {
+      "gates": {
+        "G1": "pass",
+        "G2": "pass",
+        "G3": "pending",
+        "G4": "pass",
+        "G5": "pending"
+      },
+      "tests": [
+        "src/engine/xbridges/powertrain/ptContract.test.ts",
+        "src/engine/xbridges/powertrain/wp10_scenarios.test.ts"
+      ]
+    },
+    "PT_DRIVE_SHAFT": {
+      "gates": {
+        "G1": "pass",
+        "G2": "pass",
+        "G3": "pending",
+        "G4": "pass",
+        "G5": "pending"
+      },
+      "tests": [
+        "src/engine/xbridges/powertrain/ptContract.test.ts",
+        "src/engine/xbridges/powertrain/wp26_boostDrive.test.ts"
+      ]
+    },
+    "PT_DUAL_CLUTCH_TRANSMISSION": {
+      "gates": {
+        "G1": "pass",
+        "G2": "pass",
+        "G3": "pending",
+        "G4": "pass",
+        "G5": "pending"
+      },
+      "tests": [
+        "src/engine/xbridges/powertrain/ptContract.test.ts",
+        "src/engine/xbridges/powertrain/wp14b_15b_16_drivetrain.test.ts"
+      ]
+    },
+    "PT_ENGINE_DYNO": {
+      "gates": {
+        "G1": "pass",
+        "G2": "pass",
+        "G3": "pending",
+        "G4": "pass",
+        "G5": "pending"
+      },
+      "tests": [
+        "src/engine/xbridges/powertrain/ptContract.test.ts",
+        "src/engine/xbridges/powertrain/ec05_testCellControl.test.ts"
+      ]
+    },
+    "PT_EQUIVALENT_CIRCUIT_BATTERY": {
+      "gates": {
+        "G1": "pass",
+        "G2": "pass",
+        "G3": "pending",
+        "G4": "pass",
+        "G5": "pending"
+      },
+      "tests": [
+        "src/engine/xbridges/powertrain/ptContract.test.ts",
+        "src/engine/xbridges/powertrain/wp17_batteries.test.ts"
+      ]
+    },
+    "PT_FLOW_BOUNDARY": {
+      "gates": {
+        "G1": "pass",
+        "G2": "pass",
+        "G3": "pending",
+        "G4": "pass",
+        "G5": "pending"
+      },
+      "tests": [
+        "src/engine/xbridges/powertrain/ptContract.test.ts",
+        "src/engine/xbridges/powertrain/wp25_fundamentalFlow.test.ts",
+        "src/engine/xbridges/powertrain/wp26_boostDrive.test.ts",
+        "src/engine/xbridges/powertrain/wp27_ciCoreEngine.test.ts"
+      ]
+    },
+    "PT_FLOW_RESTRICTION": {
+      "gates": {
+        "G1": "pass",
+        "G2": "pass",
+        "G3": "pending",
+        "G4": "pass",
+        "G5": "pending"
+      },
+      "tests": [
+        "src/engine/xbridges/powertrain/ptContract.test.ts",
+        "src/engine/xbridges/powertrain/wp25_fundamentalFlow.test.ts",
+        "src/engine/xbridges/powertrain/wp26_boostDrive.test.ts",
+        "src/engine/xbridges/powertrain/wp27_ciCoreEngine.test.ts"
+      ]
+    },
+    "PT_FUEL_INJECTOR": {
+      "gates": {
+        "G1": "pass",
+        "G2": "pass",
+        "G3": "pending",
+        "G4": "pass",
+        "G5": "pending"
+      },
+      "tests": [
+        "src/engine/xbridges/powertrain/ptContract.test.ts",
+        "src/engine/xbridges/powertrain/ec04_fuelingActuation.test.ts",
+        "src/engine/xbridges/powertrain/om501MrPldLab.test.ts"
+      ]
+    },
+    "PT_HEAT_EXCHANGER": {
+      "gates": {
+        "G1": "pass",
+        "G2": "pass",
+        "G3": "pending",
+        "G4": "pass",
+        "G5": "pending"
+      },
+      "tests": [
+        "src/engine/xbridges/powertrain/ptContract.test.ts",
+        "src/engine/xbridges/powertrain/wp25_fundamentalFlow.test.ts"
+      ]
+    },
+    "PT_IDEAL_FIXED_GEAR_TRANSMISSION": {
+      "gates": {
+        "G1": "pass",
+        "G2": "pass",
+        "G3": "pending",
+        "G4": "pass",
+        "G5": "pending"
+      },
+      "tests": [
+        "src/engine/xbridges/powertrain/ptContract.test.ts",
+        "src/engine/xbridges/powertrain/wp13_couplings.test.ts"
+      ]
+    },
+    "PT_INTAKE_MANIFOLD": {
+      "gates": {
+        "G1": "pass",
+        "G2": "pass",
+        "G3": "pending",
+        "G4": "pass",
+        "G5": "pending"
+      },
+      "tests": [
+        "src/engine/xbridges/powertrain/ptContract.test.ts",
+        "src/engine/xbridges/powertrain/ec02_airPath.test.ts"
+      ]
+    },
+    "PT_LIMITED_SLIP_DIFFERENTIAL": {
+      "gates": {
+        "G1": "pass",
+        "G2": "pass",
+        "G3": "pending",
+        "G4": "pass",
+        "G5": "pending"
+      },
+      "tests": [
+        "src/engine/xbridges/powertrain/ptContract.test.ts",
+        "src/engine/xbridges/powertrain/wp14b_15b_16_drivetrain.test.ts"
+      ]
+    },
+    "PT_LONGITUDINAL_DRIVER": {
+      "gates": {
+        "G1": "pass",
+        "G2": "pass",
+        "G3": "pending",
+        "G4": "pass",
+        "G5": "pending"
+      },
+      "tests": [
+        "src/engine/xbridges/powertrain/ptContract.test.ts",
+        "src/engine/xbridges/powertrain/wp10_scenarios.test.ts"
+      ]
+    },
+    "PT_LONGITUDINAL_WHEEL": {
+      "gates": {
+        "G1": "pass",
+        "G2": "pass",
+        "G3": "pending",
+        "G4": "pass",
+        "G5": "pending"
+      },
+      "tests": [
+        "src/engine/xbridges/powertrain/ptContract.test.ts",
+        "src/engine/xbridges/powertrain/wp12_wheel.test.ts"
+      ]
+    },
+    "PT_MAPPED_CI_ENGINE": {
+      "gates": {
+        "G1": "pass",
+        "G2": "pass",
+        "G3": "pending",
+        "G4": "pass",
+        "G5": "pending"
+      },
+      "tests": [
+        "src/engine/xbridges/powertrain/ptContract.test.ts",
+        "src/engine/xbridges/powertrain/ciV8MappingLab.test.ts",
+        "src/engine/xbridges/powertrain/om501MrPldLab.test.ts",
+        "src/engine/xbridges/powertrain/wp23_mappedEngines.test.ts"
+      ]
+    },
+    "PT_MAPPED_MOTOR": {
+      "gates": {
+        "G1": "pass",
+        "G2": "pass",
+        "G3": "pending",
+        "G4": "pass",
+        "G5": "pending"
+      },
+      "tests": [
+        "src/engine/xbridges/powertrain/ptContract.test.ts",
+        "src/engine/xbridges/powertrain/wp19_mappedMotor.test.ts"
+      ]
+    },
+    "PT_MAPPED_SI_ENGINE": {
+      "gates": {
+        "G1": "pass",
+        "G2": "pass",
+        "G3": "pending",
+        "G4": "pass",
+        "G5": "pending"
+      },
+      "tests": [
+        "src/engine/xbridges/powertrain/ptContract.test.ts",
+        "src/engine/xbridges/powertrain/wp23_mappedEngines.test.ts"
+      ]
+    },
+    "PT_OPEN_DIFFERENTIAL": {
+      "gates": {
+        "G1": "pass",
+        "G2": "pass",
+        "G3": "pending",
+        "G4": "pass",
+        "G5": "pending"
+      },
+      "tests": [
+        "src/engine/xbridges/powertrain/ptContract.test.ts",
+        "src/engine/xbridges/powertrain/ec08_calibrationExport.test.ts",
+        "src/engine/xbridges/powertrain/wp14_openDifferential.test.ts"
+      ]
+    },
+    "PT_PLANETARY_GEAR": {
+      "gates": {
+        "G1": "pass",
+        "G2": "pass",
+        "G3": "pending",
+        "G4": "pass",
+        "G5": "pending"
+      },
+      "tests": [
+        "src/engine/xbridges/powertrain/ptContract.test.ts",
+        "src/engine/xbridges/powertrain/wp13_couplings.test.ts"
+      ]
+    },
+    "PT_ROTATIONAL_INERTIA": {
+      "gates": {
+        "G1": "pass",
+        "G2": "pass",
+        "G3": "pending",
+        "G4": "pass",
+        "G5": "pending"
+      },
+      "tests": [
+        "src/engine/xbridges/powertrain/ptContract.test.ts",
+        "src/engine/xbridges/powertrain/wp13_couplings.test.ts"
+      ]
+    },
+    "PT_SI_CYLINDER": {
+      "gates": {
+        "G1": "pass",
+        "G2": "pass",
+        "G3": "pending",
+        "G4": "pass",
+        "G5": "pending"
+      },
+      "tests": [
+        "src/engine/xbridges/powertrain/ptContract.test.ts",
+        "src/engine/xbridges/powertrain/ciV8MappingLab.test.ts",
+        "src/engine/xbridges/powertrain/ec01_cylinder.test.ts"
+      ]
+    },
+    "PT_THROTTLE_BODY": {
+      "gates": {
+        "G1": "pass",
+        "G2": "pass",
+        "G3": "pending",
+        "G4": "pass",
+        "G5": "pending"
+      },
+      "tests": [
+        "src/engine/xbridges/powertrain/ptContract.test.ts",
+        "src/engine/xbridges/powertrain/ec02_airPath.test.ts"
+      ]
+    },
+    "PT_TORQUE_CONVERTER": {
+      "gates": {
+        "G1": "pass",
+        "G2": "pass",
+        "G3": "pending",
+        "G4": "pass",
+        "G5": "pending"
+      },
+      "tests": [
+        "src/engine/xbridges/powertrain/ptContract.test.ts",
+        "src/engine/xbridges/powertrain/wp13_couplings.test.ts"
+      ]
+    },
+    "PT_TORSIONAL_COMPLIANCE": {
+      "gates": {
+        "G1": "pass",
+        "G2": "pass",
+        "G3": "pending",
+        "G4": "pass",
+        "G5": "pending"
+      },
+      "tests": [
+        "src/engine/xbridges/powertrain/ptContract.test.ts",
+        "src/engine/xbridges/powertrain/wp13_couplings.test.ts"
+      ]
+    },
+    "PT_TRANSFER_CASE": {
+      "gates": {
+        "G1": "pass",
+        "G2": "pass",
+        "G3": "pending",
+        "G4": "pass",
+        "G5": "pending"
+      },
+      "tests": [
+        "src/engine/xbridges/powertrain/ptContract.test.ts",
+        "src/engine/xbridges/powertrain/wp14b_15b_16_drivetrain.test.ts"
+      ]
+    },
+    "PT_TURBINE": {
+      "gates": {
+        "G1": "pass",
+        "G2": "pass",
+        "G3": "pending",
+        "G4": "pass",
+        "G5": "pending"
+      },
+      "tests": [
+        "src/engine/xbridges/powertrain/ptContract.test.ts",
+        "src/engine/xbridges/powertrain/wp26_boostDrive.test.ts"
+      ]
+    },
+    "PT_TURBOCHARGER": {
+      "gates": {
+        "G1": "pass",
+        "G2": "pass",
+        "G3": "pending",
+        "G4": "pass",
+        "G5": "pending"
+      },
+      "tests": [
+        "src/engine/xbridges/powertrain/ptContract.test.ts",
+        "src/engine/xbridges/powertrain/ec03_turbocharger.test.ts"
+      ]
+    },
+    "PT_VEHICLE_BODY_1DOF": {
+      "gates": {
+        "G1": "pass",
+        "G2": "pass",
+        "G3": "pending",
+        "G4": "pass",
+        "G5": "pending"
+      },
+      "tests": [
+        "src/engine/xbridges/powertrain/ptContract.test.ts",
+        "src/engine/xbridges/powertrain/wp11_vehicleBody.test.ts"
+      ]
+    },
+    "PT_VVT_VALVETRAIN": {
+      "gates": {
+        "G1": "pass",
+        "G2": "pass",
+        "G3": "pending",
+        "G4": "pass",
+        "G5": "pending"
+      },
+      "tests": [
+        "src/engine/xbridges/powertrain/ptContract.test.ts",
+        "src/engine/xbridges/powertrain/ec04_fuelingActuation.test.ts"
+      ]
+    }
+  },
+  "user_decisions": [
+    "2026-10-20: skip Antigravity and the MATLAB inventory; proceed with the block data in plan \u00a72 (docs-based). G3 Simulink goldens stay pending until MATLAB runs are available."
+  ],
+  "tsc_note": "tsc errors in this cloud env: 2 pre-existing 'xlsx' module errors (package not installable here) + errors in acceptance tests whose WP is not implemented yet. Executors report only errors in files they touch.",
+  "lessons": [
+    "Executors' hand-computed help examples were wrong twice (WP-12, WP-19): briefs now require every number in an example to be produced by running the block.",
+    "Hybrid blocks (continuous + discrete state) must use updateDiscrete/discreteStateKeys; never commit state by object identity or in-place mutation."
+  ],
+  "preexisting_failures": [
+    {
+      "test": "src/help/helpCoverage.test.ts > requires fresh live UI evidence and detects a new unmapped inline control",
+      "since": "49f07cf (baseline)",
+      "cause": "docs/help live-UI report has an 'unmapped' item; unrelated to powertrain"
+    },
+    {
+      "test": "stateMachineCodeGenerator(.behavior), smCTestRuntimeRenderer, smGeneratedVerification.e2e C-compile gates",
+      "since": "environment",
+      "cause": "avr-gcc / host C toolchain gates not available in the cloud container; unrelated to powertrain"
+    }
+  ],
+  "engine_calibration": {
+    "spec": "docs/powertrain/engine-calibration-spec.md",
+    "user_decisions": [
+      "2026-10-20: core engines both (user crank-angle blocks now, Simulink mean-value WP-27 later)",
+      "2026-10-20: all blocks at once",
+      "2026-10-20: missing models from published sources, marked as assumptions"
+    ]
+  },
+  "follow_ups": [
+    "Share the compressible-orifice Psi function between Throttle Body and Turbocharger (now duplicated) in ptMath."
+  ]
 }

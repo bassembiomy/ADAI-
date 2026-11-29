@@ -1,3 +1,4 @@
+import { cDataMemberName, cStateIndexSymbol, limitCIdentifierLength } from './smCIdentifierPolicy';
 import type { StateData } from '../../types/sm_types';
 import {
   parseActions,
@@ -387,7 +388,7 @@ export const buildSemanticModel = (
   );
   const symbols = new Map<string, { id: string; cName: string }>();
   for (const variable of model.variables) {
-    const cName = toCIdentifier(variable.name);
+    const cName = cDataMemberName(variable.name);
     const symbol = { id: variable.id, cName };
     symbols.set(variable.id, symbol);
     symbols.set(variable.name, symbol);
@@ -404,7 +405,7 @@ export const buildSemanticModel = (
       entrySource: state.entry,
       duringSource: state.during,
       exitSource: state.exit,
-      enumName: `SM_ST_${toCIdentifier(state.id).toUpperCase()}`,
+      enumName: limitCIdentifierLength(`SM_ST_${toCIdentifier(state.id).toUpperCase()}`),
       parentStateId,
       layerId: containingLayer.id,
       depth: ancestorsFromSelf(state.id, hierarchy.parentByStateId).length - 1,
@@ -676,7 +677,7 @@ export const buildSemanticModel = (
   const variableSymbols = new Map<string, SemanticVariableSymbol>();
   for (const variable of [...model.variables].sort((left, right) =>
     left.id.localeCompare(right.id))) {
-    const cIdentifier = toCIdentifier(variable.name);
+    const cIdentifier = cDataMemberName(variable.name);
     let semanticType: SemanticType = 'float64';
     let cType = 'double';
     switch (variable.type as string) {
@@ -723,7 +724,7 @@ export const buildSemanticModel = (
     stateSymbols.set(sId, {
       stateId: sourceState.id,
       stateName: sourceState.name,
-      cIndexSymbol: `SM_ST_${toCIdentifier(sourceState.id).toUpperCase()}_IDX`,
+      cIndexSymbol: cStateIndexSymbol(`SM_ST_${toCIdentifier(sourceState.id).toUpperCase()}`),
       numericIndex: idx,
     });
   }
@@ -780,6 +781,10 @@ export const buildSemanticModel = (
         ? parseCondition(mapping.conversionExpr, new Set(['x']))
         : null,
       safeValue: mapping.safeValue ?? null,
+      ...(Number.isFinite(channelById.get(mapping.channelId)?.rangeMin)
+        ? { channelRangeMin: channelById.get(mapping.channelId)!.rangeMin } : {}),
+      ...(Number.isFinite(channelById.get(mapping.channelId)?.rangeMax)
+        ? { channelRangeMax: channelById.get(mapping.channelId)!.rangeMax } : {}),
     }))
     .sort((left, right) => left.id.localeCompare(right.id));
 

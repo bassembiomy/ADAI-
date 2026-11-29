@@ -1,24 +1,27 @@
+import { POWERTRAIN_GUIDANCE } from '../engine/xbridges/powertrain/index';
 /** Reviewed instruction supplements. Registry values remain authoritative. */
 export interface BlockGuidance { description: string; behavior?: string; example?: string; equation?: string; parameters?: Record<string, string> }
 export const BLOCK_GUIDANCE: Record<string, BlockGuidance> = {};
 function add(id: string, description: string, example?: string, behavior?: string) {
   BLOCK_GUIDANCE[`xbridges:${id}`] = { description, example, behavior };
 }
-add('AND', 'Returns true only when every input is truthy.', 'Inputs [1, 0] produce false; [1, 1] produce true.');
-add('OR', 'Returns true when at least one input is truthy.', 'Inputs [0, 1] produce true.');
-add('NOT', 'Negates the truth value of its input.', 'Input 0 produces true; input 2 produces false.');
-add('XOR', 'Returns true for an odd number of truthy inputs.', 'Inputs [1, 1, 1] produce true; [1, 1] produce false.');
+add('AND', 'Returns true only when every input is truthy. A NaN input cannot be converted to a logical value: the block is still evaluated (NaN counts as false) and raises the error LOGIC_NAN_INPUT, once per block.', 'Inputs [1, 0] produce false; [1, 1] produce true.');
+add('OR', 'Returns true when at least one input is truthy. A NaN input cannot be converted to a logical value: the block is still evaluated (NaN counts as false) and raises the error LOGIC_NAN_INPUT, once per block.', 'Inputs [0, 1] produce true.');
+add('NOT', 'Negates the truth value of its input. A NaN input cannot be converted to a logical value: the block is still evaluated (NaN counts as false) and raises the error LOGIC_NAN_INPUT, once per block.', 'Input 0 produces true; input 2 produces false.');
+add('NAND', 'Not-AND: returns false only when every input is truthy. A NaN input cannot be converted to a logical value: the block is still evaluated (NaN counts as false) and raises the error LOGIC_NAN_INPUT, once per block.');
+add('NOR', 'Not-OR: returns true only when every input is falsy. A NaN input cannot be converted to a logical value: the block is still evaluated (NaN counts as false) and raises the error LOGIC_NAN_INPUT, once per block.');
+add('XOR', 'Returns true for an odd number of truthy inputs. A NaN input cannot be converted to a logical value: the block is still evaluated (NaN counts as false) and raises the error LOGIC_NAN_INPUT, once per block.', 'Inputs [1, 1, 1] produce true; [1, 1] produce false.');
 for (const [id, text, example] of [
   ['BitwiseOR', 'Combines the set bits of two signed 32-bit integers using JavaScript bitwise OR.', 'Inputs 5 and 3 produce 7.'],
   ['BitwiseXOR', 'Sets each bit where two signed 32-bit integer inputs differ.', 'Inputs 5 and 3 produce 6.'],
   ['BitwiseNOT', 'Complements every bit after converting the input to a signed 32-bit integer.', 'For a zero input, the signed output is -1.'],
-  ['ShiftLeft', 'Shifts signed 32-bit input bits left by the second input; JavaScript masks the shift count to five bits.', 'Inputs 3 and 2 produce 12.'],
-  ['ShiftRight', 'Shifts signed 32-bit input bits right with sign extension.', 'Inputs -8 and 2 produce -2.'],
-  ['Constant', 'Emits the configured value, parsing MATLAB-style scalar, vector and matrix text.', 'Set value to [1 2 3] to emit the vector [1,2,3].'],
+  ['ShiftLeft', 'Shifts the input, taken as a signed 32-bit integer, left by the second input (the count is truncated to an integer). A count of 32 or more shifts every bit out and gives 0; a negative count shifts to the right instead.', 'Inputs 3 and 2 produce 12; inputs 3 and 32 produce 0.'],
+  ['ShiftRight', 'Shifts the input, taken as a signed 32-bit integer, right with sign extension (arithmetic shift; the count is truncated to an integer). A count of 32 or more gives 0, or -1 for a negative value; a negative count shifts to the left instead.', 'Inputs -8 and 2 produce -2; inputs -8 and 40 produce -1.'],
+  ['Constant', 'Emits the configured value, parsing MATLAB-style scalar, vector and matrix text. The property Output data type (output_type) is auto (inherit), float64, float32, boolean or int8..uint32. In simulation an integer type rounds to nearest and saturates; generated embedded C refuses what it would have to change: an unknown type is XB_CONSTANT_TYPE_INVALID, a non-integer value for an integer type is XB_CONSTANT_VALUE_NOT_REPRESENTABLE and a value outside the type range (for example uint8 holds 0 to 255) is XB_CONSTANT_VALUE_OUT_OF_RANGE.', 'Set value to [1 2 3] to emit the vector [1,2,3]. Set Output data type (output_type) to uint8 and value 300: the simulation saturates to 255, whereas code generation reports XB_CONSTANT_VALUE_OUT_OF_RANGE.'],
   ['VectorAdd', 'Adds inputs element by element with scalar broadcasting through VectorUtils.', 'Inputs [1,2] and [3,4] produce [4,6].'],
   ['VectorSub', 'Subtracts the second input from the first element by element.', 'Inputs [3,5] and [1,2] produce [2,3].'],
   ['VectorMul', 'Multiplies all inputs element by element with scalar broadcasting.', 'Inputs [2,3] and 2 produce [4,6].'],
-  ['VectorDiv', 'Divides the first input by the second element by element.', 'Inputs [4,6] and 2 produce [2,3].'],
+  ['VectorDiv', 'Divides the first input (Num) by the second (Den) element by element with IEEE arithmetic: x/0 gives Inf or -Inf and 0/0 gives NaN. A zero element in Den raises the warning DIVIDE_BY_ZERO, once per block, and the run continues.', 'Inputs [4,6] and 2 produce [2,3]; a Den of 0 produces Inf and the warning DIVIDE_BY_ZERO.'],
   ['VectorPow', 'Raises each base element to the corresponding exponent.', 'Inputs [2,3] and 2 produce [4,9].'],
   ['UnaryNeg', 'Changes the sign of every scalar, vector or matrix element.', 'Input [1,-2] produces [-1,2].'],
   ['Abs', 'Returns the absolute value of each scalar, vector or matrix element.', 'Input [-1,2] produces [1,2].'],
@@ -31,7 +34,7 @@ for (const [id, text, example] of [
   ['Determinant', 'Computes the determinant of a square matrix through VectorUtils.', 'Input [[2,0],[0,3]] produces 6.'],
   ['MatrixConcat', 'Concatenates inputs sequentially along the configured axis.', 'With axis 0, concatenate [[1,2]] and [[3,4]] into two rows.'],
   ['IdentityMatrix', 'Emits a square identity matrix; dim is floored and clamped to at least one.', 'Set dim to 2 to emit [[1,0],[0,1]].'],
-  ['SubMatrix', 'Selects a rectangular submatrix using configured row and column index ranges.', 'Use all index defaults (0) on [[1,2],[3,4]] to select the first element.'],
+  ['SubMatrix', 'Selects a rectangular submatrix using configured one-based row and column index ranges (first row and first column are index 1; the end index is included).', 'With rowStart=1, rowEnd=1, colStart=1 and colEnd=1 (the defaults) on [[1,2],[3,4]] the output is the first element, 1.'],
   ['MatrixSolve', 'Solves the linear system A*x=B using VectorUtils.', 'A=[[2,0],[0,4]] and B=[2,8] give x=[1,2].'],
   ['Integrator', 'Integrates a signal from its initial condition.', 'A constant input of 2 with initialCondition 1 gives y=1+2t.', 'The output is the current state. Its derivative is exactly the input; the selected continuous solver advances that state.'],
   ['INTEGRATOR_CONTINUOUS', 'Integrates a scalar signal using continuous solver state.', 'Input 1 and initial_condition 0 yield y=t.', 'The output reads state.y; the derivative is Number(input). The continuous solver advances state.'],
@@ -39,7 +42,7 @@ for (const [id, text, example] of [
   ['DEMUX', 'Returns vector elements as separate outputs; a scalar becomes one output.', 'Input [2,5] produces output values 2 and 5.'],
   ['IF_ELSE', 'Selects the true or false data input using JavaScript truthiness of cond.', 'cond=1, u_true=5 and u_false=2 produce 5.'],
   ['SWITCH_CASE', 'Floors a one-based selector and selects that input index, falling back to case 1 when absent.', 'selector=2, case 1=10 and case 2=20 produce 20. Selector 0 reads the selector itself.'],
-  ['PRODUCT', 'Multiplies numeric inputs, or divides an accumulator by every input in divide mode.', 'Multiply mode inputs [2,3] produce 6. Divide mode [6,2] produces 0.5 because the first input is also included in the reduction.'],
+  ['PRODUCT', 'Multiply mode outputs u1·u2·…·un. Divide mode outputs u1/u2/…/un (the first input is the numerator and every other input a divisor); with a single input it outputs 1/u1. Division follows IEEE arithmetic: x/0 gives Inf or -Inf and 0/0 gives NaN, and the run continues. A divisor equal to 0 raises the warning DIVIDE_BY_ZERO, once per block.', 'Multiply mode inputs [2,3] produce 6. Divide mode inputs [6,2] produce 3; inputs [6,0] produce Inf and the warning DIVIDE_BY_ZERO.'],
   ['DATA_TYPE_CONVERSION', 'Converts a scalar into a configured integer, floating-point, boolean or fixed-point representation.', 'Select uint8, floor and saturate; input 300 becomes 255.', 'Validates output type, rounding and overflow policy before xbConvertScalar. Invalid settings return output zero with a runtime error. Float16 and Float64 require the corresponding support flags.'],
   ['TERMINATOR', 'Consumes an input without producing a signal or updating a state.', 'Connect an unused signal to u; there are no output ports.'],
   ['DFlipFlop', 'Stores a boolean data input on a rising clock edge.', 'Drive D=1, CLK from 0 to 1 and RST=0 to obtain Q=1 and Q!=0.', 'Reset has priority and clears Q. Otherwise a rising clock edge samples D; without an edge Q is held. Q! is the complement.'],
@@ -47,7 +50,7 @@ for (const [id, text, example] of [
 BLOCK_GUIDANCE['xbridges:Integrator'].behavior = 'The output is the current state. Its derivative is exactly the input; the selected continuous solver advances that state.';
 BLOCK_GUIDANCE['xbridges:INTEGRATOR_CONTINUOUS'].behavior = 'The output reads state.y; the derivative is Number(input). The continuous solver advances state.';
 BLOCK_GUIDANCE['xbridges:DFlipFlop'].behavior = 'Reset has priority and clears Q. Otherwise a rising clock edge samples D; without an edge Q is held. Q! is the complement.';
-for (const id of ['MatrixDiag', 'DiagExtract', 'ExtractDiag', 'Diag']) add(id, 'Calls the same VectorUtils.diag operation: a vector creates a diagonal matrix and a matrix yields its diagonal; diagMode does not change this execute function.', 'Input [2,3] creates [[2,0],[0,3]]. A matrix input extracts its diagonal.');
+for (const id of ['MatrixDiag', 'DiagExtract', 'ExtractDiag', 'Diag']) add(id, 'Follows MATLAB diag: a vector input builds a diagonal matrix and a matrix input gives its main diagonal as a vector. There is no mode parameter.', 'Input [2,3] creates [[2,0],[0,3]]. Input [[1,2],[3,4]] extracts [1,4].');
 BLOCK_GUIDANCE['vlab:resistor'] = { description: 'Models an electrical resistance with Ohm’s law and dissipates electrical energy.', behavior: 'The terminal voltage is v_p−v_n. Current flows p to n as I=(v_p−v_n)/R. R must be strictly positive.', example: 'With R=100 Ω and a 10 V terminal voltage, current is 0.1 A and dissipation is 1 W.' };
 
 const robot: Record<string, [string, string]> = {
@@ -89,24 +92,25 @@ for (const [id, formula, example] of [
   ['TAN', 'tan(u)', 'angle_unit=degrees and u=45 produce approximately 1.'],
   ['COT', '1/tan(u)', 'angle_unit=degrees and u=45 produce approximately 1.'],
   ['SEC', '1/cos(u)', 'angle_unit=degrees and u=60 produce approximately 2.'],
+  ['COSEC', '1/sin(u)', 'angle_unit=degrees and u=30 produce approximately 2.'],
 ] as const) add(id, `Computes ${formula} on a numeric scalar. When angle_unit is degrees, converts input to radians first. Singularities follow JavaScript floating-point arithmetic.`, example);
-for (const [id, formula, example] of [
-  ['ASIN', 'asin(u)', 'u=0.5 with angle_unit=degrees produces approximately 30.'],
-  ['ACOS', 'acos(u)', 'u=0.5 with angle_unit=degrees produces approximately 60.'],
-  ['ATAN', 'atan(u)', 'u=1 with angle_unit=degrees produces 45.'],
-  ['ACOT', 'atan(1/u)', 'u=1 with angle_unit=degrees produces 45.'],
-  ['ASEC', 'acos(1/u)', 'u=2 with angle_unit=degrees produces approximately 60.'],
-  ['ACOSEC', 'asin(1/u)', 'u=2 with angle_unit=degrees produces approximately 30.'],
-] as const) add(id, `Computes ${formula} on a numeric scalar. The result is radians unless angle_unit is degrees. Out-of-domain values follow the underlying JavaScript Math function.`, example);
-for (const [id, formula, example] of [
+for (const [id, formula, example, domain] of [
+  ['ASIN', 'asin(u)', 'u=0.5 with angle_unit=degrees produces approximately 30.', 'The domain is [-1, 1].'],
+  ['ACOS', 'acos(u)', 'u=0.5 with angle_unit=degrees produces approximately 60.', 'The domain is [-1, 1].'],
+  ['ATAN', 'atan(u)', 'u=1 with angle_unit=degrees produces 45.', ''],
+  ['ACOT', 'atan(1/u)', 'u=1 with angle_unit=degrees produces 45.', ''],
+  ['ASEC', 'acos(1/u)', 'u=2 with angle_unit=degrees produces approximately 60.', 'The domain is |u| >= 1.'],
+  ['ACOSEC', 'asin(1/u)', 'u=2 with angle_unit=degrees produces approximately 30.', 'The domain is |u| >= 1.'],
+] as const) add(id, `Computes ${formula} on a numeric scalar. The result is radians unless angle_unit is degrees.${domain ? ` ${domain} An input outside the domain gives NaN and raises the warning MATH_DOMAIN_ERROR (once per block); the run continues. Limit the input to the domain, for example with a Saturation block.` : ' It is defined for every real input, so it raises no domain diagnostic.'}`, example);
+for (const [id, formula, example, hdomain] of [
   ['SINH', 'sinh(u)', 'u=0 produces 0.'], ['COSH', 'cosh(u)', 'u=0 produces 1.'],
   ['TANH', 'tanh(u)', 'u=0 produces 0.'], ['COTH', '1/tanh(u)', 'u=1 produces approximately 1.313.'],
   ['SECH', '1/cosh(u)', 'u=0 produces 1.'], ['COSECH', '1/sinh(u)', 'u=1 produces approximately 0.851.'],
-  ['ASINH', 'asinh(u)', 'u=0 produces 0.'], ['ACOSH', 'acosh(u)', 'u=1 produces 0.'],
-  ['ATANH', 'atanh(u)', 'u=0 produces 0.'], ['ACOTH', 'atanh(1/u)', 'u=2 produces approximately 0.5493.'],
-  ['ASECH', 'acosh(1/u)', 'u=1 produces 0.'],
-] as const) add(id, `Computes ${formula} on Number(input), using JavaScript hyperbolic functions. These blocks have no angle-unit conversion or editable parameters.`, `Numerical example: ${example}`);
-add('ACOSECH', 'The current implementation computes reciprocal sine, 1/sin(u), rather than inverse hyperbolic cosecant. It has no declared editable parameters; default input interpretation is radians.', 'Input π/2 produces 1. This documents the implemented behavior and the naming discrepancy.');
+  ['ASINH', 'asinh(u)', 'u=0 produces 0.'], ['ACOSH', 'acosh(u)', 'u=1 produces 0.', 'The domain is u >= 1.'],
+  ['ATANH', 'atanh(u)', 'u=0 produces 0.', 'The domain is [-1, 1].'], ['ACOTH', 'atanh(1/u)', 'u=2 produces approximately 0.5493.', 'The domain is |u| >= 1.'],
+  ['ASECH', 'acosh(1/u)', 'u=1 produces 0.', 'The domain is 0 < u <= 1.'],
+] as ReadonlyArray<readonly [string, string, string, string?]>) add(id, `Computes ${formula} on Number(input), using JavaScript hyperbolic functions. These blocks have no angle-unit conversion or editable parameters.${hdomain ? ` ${hdomain} An input outside the domain gives NaN and raises the warning MATH_DOMAIN_ERROR (once per block); the run continues.` : ''}`, `Numerical example: ${example}`);
+add('ACOSECH', 'Computes the inverse hyperbolic cosecant asinh(1/u) (MATLAB acsch), not the reciprocal sine 1/sin(u). It is defined for every real nonzero input and raises no domain diagnostic; u=0 gives 1/u = Inf and an Inf output. It has no declared editable parameters and no angle-unit conversion.', 'Input 2 produces approximately 0.4812.');
 add('THREE_PHASE_PWM', 'Compares three normalized phase references with an accumulated sawtooth phase; Saddle/SVPWM methods subtract the midpoint of the largest and smallest reference before comparison.', 'At t=0, references [0,0,0] normalize to 0.5 and all three gates output 1.');
 add('SIX_STEP_COMMUTATION', 'Thresholds three Hall inputs at 0.5, decodes their three-bit code and selects six high/low gate commands; invalid codes 000 and 111 disable every gate.', 'Hall [1,0,1] produces [AH,AL,BH,BL,CH,CL]=[1,0,0,1,0,0].');
 add('SENSORLESS_SIX_STEP', 'Detects sign changes of the floating phase voltage relative to the three-phase average; advances a six-step sequence and estimates speed from twice the zero-crossing interval. Threshold and Vdc are currently unused.', 'Initial step 1 produces phase commands [1,-1,0]; a floating-phase sign change advances to step 2.');
@@ -126,16 +130,22 @@ add('INVERSE_CLARKE', 'Reconstructs three balanced phase values: a=α, b=−α/2
 add('CURRENT_CONTROLLER_DQ', 'First scales the requested current vector to iMax, then integrates separate d/q errors and returns two PI control voltages. dt is clamped to at least 1e-6.', 'References [3,4] with iMax=2.5 are limited to [1.5,2] before feedback subtraction.');
 add('DOE_MODEL', 'Evaluates a schemaVersion=1 deployed DOE model when present, otherwise legacy RSM equations, GMDH layers or nearest-level Taguchi effects. Invalid configuration returns NaN, an error and lastFault diagnostics.', 'A legacy RSM equation X1*2 with inputNames=[X1] and X1=3 predicts 6.');
 add('SPEED_CONTROLLER', 'Integrates speed error, computes Kp*error+Ki*integral and clamps the current reference to ±maxIq; the integral continues to accumulate under saturation.', 'With default maxIq=10 and a large positive speed error, Iq* is clamped to 10.');
-add('FLUX_REFERENCE', 'Emits Number(value) constantly. The mode parameter currently does not implement speed-dependent field weakening.', 'Set value=2 to emit d-axis reference 2 at every time step.');
+add('FLUX_REFERENCE', 'constant mode emits value at every step. field_weakening emits value while |speed| is at or below base_speed and value*base_speed/|speed| above it (constant-power region); base_speed must be above zero.', 'With value=2, base_speed=100 and field_weakening, speed 200 gives 1; in constant mode the reference is 2.');
 add('ROTOR_POSITION_ESTIMATOR', 'Hall_sensor mode decodes voltage sectors into angles; other modes estimate back-EMF from voltage minus Rs*current minus Ls*current derivative, derive angle and smooth speed. Speed is limited to ±500.', 'Hall_sensor with phase voltages [1,0,1] selects code 5 and angle π/3.');
 add('SECTOR_SELECTOR', 'Converts angle radians to degrees, applies (degrees+360)%360 and divides into nominal 60-degree sectors numbered from 1.', 'Input π/3 returns sector 2; input 0 returns sector 1.');
 add('SWITCHING_TIME_CALCULATOR', 'Uses Vref, sector angle, Vdc and Ts inputs to calculate T1=Ts√3Vref/Vdc sin(π/3−θs), T2=Ts√3Vref/Vdc sinθs and T0=Ts−T1−T2; each result is independently clamped to zero.', 'Vref=0 with Ts=0.0001 yields [T1,T2,T0]=[0,0,0.0001].');
 add('SVPWM_GATE_GENERATOR', 'Folds time within Ts around Ts/2 and compares it with sector-dependent thresholds made from T0/4,T1/2,T2/2 to generate three phase gates.', 'With sector=1,T1=T2=0,T0=Ts, all gates turn on when folded time exceeds Ts/4.');
 add('ZERO_SEQUENCE_INJECTION', 'Subtracts the midpoint of the largest and smallest phase reference from all three phases.', 'Input [1,0,-0.5] has midpoint 0.25 and produces [0.75,-0.25,-0.75].');
-add('SATURATION', 'Clamps a numeric input between lowerLimit and upperLimit; NaN is propagated.', 'With default limits -1 and 1, input 3 produces 1.');
-add('DEADZONE', 'Returns zero inside [lowerLimit,upperLimit]; outside, subtracts the nearest bound from the input. NaN is propagated.', 'Default bounds ±0.5 give input 2 an output of 1.5.');
-add('RATE_LIMITER', 'Clamps the change from previousOutput using risingSlewRate and fallingSlewRate times Number(sampleTime)||1. Inherited sample time therefore uses dt=1 in this execute function.', 'With defaults and previous output 0, an input 5 produces output 1.');
-add('RELAY', 'Turns on for u>=switchOn, stays on while u>switchOff and turns off at or below switchOff.', 'With defaults, inputs 1,0.5,0 produce outputs true,true,false.');
+add('SATURATION', 'Clamps a numeric input between lowerLimit and upperLimit; NaN is propagated. A lowerLimit above the upperLimit is the error LIMITS_INVALID and a NaN limit is PARAMETER_NOT_FINITE; a model with either error is not simulated.', 'With default limits -1 and 1, input 3 produces 1.');
+add('DEADZONE', 'Returns zero inside [lowerLimit,upperLimit]; outside, subtracts the nearest bound from the input. NaN is propagated. A lowerLimit above the upperLimit is the error LIMITS_INVALID and a NaN limit is PARAMETER_NOT_FINITE; a model with either error is not simulated.', 'Default bounds ±0.5 give input 2 an output of 1.5.');
+add('RATE_LIMITER', 'Clamps the change from the previous output using risingSlewRate and fallingSlewRate (units per second) times the time elapsed since the previous output. With an explicit sampleTime the block updates at its sample hits; inherited sample time uses the elapsed solver time. A risingSlewRate below the fallingSlewRate is the error LIMITS_INVALID and a NaN slew rate is PARAMETER_NOT_FINITE.', 'With defaults (1 and -1 per second), a step from 0 to 10 reaches about 1 after 1 second.');
+add('TRANSFER_FUNCTION', 'Continuous transfer function G(s) = num(s)/den(s), converted to state space for simulation. The numerator and denominator are coefficient lists in descending powers of s. It must be proper: a numerator order above the denominator order is the error TF_IMPROPER, a leading denominator coefficient of 0 is TF_DENOMINATOR_LEADING_ZERO, and an empty or non-finite coefficient is PARAMETER_NOT_FINITE. A model with such an error is not simulated.');
+add('DISCRETE_TRANSFER_FUNCTION', 'Discrete transfer function H(z) = num(z)/den(z) evaluated at its sample hits. It needs a sample time greater than 0 (a sample time of 0 is DISCRETE_BLOCK_CONTINUOUS_SAMPLE_TIME). The same coefficient rules as the continuous block apply: TF_IMPROPER, TF_DENOMINATOR_LEADING_ZERO and PARAMETER_NOT_FINITE.');
+add('ZERO_POLE_GAIN', 'System in zero-pole-gain form H(s) = K·Π(s-zi)/Π(s-pi). When zeros and poles are given as lists, more zeros than poles is the error TF_IMPROPER (the block must be causal), and a non-finite zero, pole or gain is PARAMETER_NOT_FINITE.');
+add('STATE_SPACE', 'Linear time-invariant system in state space: dx/dt = Ax + Bu, y = Cx + Du (continuous) or x(k+1) = Ax(k) + Bu(k) (representation discrete, which needs a sample time greater than 0). A must be square n by n, B must have n rows, C n columns, D as many rows as C and as many columns as B; otherwise the error STATE_SPACE_DIMENSION_MISMATCH is raised and the model is not simulated. A State Space with representation continuous and a sample time of 0 or less has continuous states and cannot run with the Discrete solver.');
+add('PID_BASIC', 'PID controller on its Error input with P, PI, PD or PID selected by mode; the mode is honoured both in continuous time (sampleTime <= 0, integrated by the solver) and in discrete time (sampleTime > 0, with the chosen method). The output is clamped to [min, max] with clamping anti-windup. Enable (default 1) and Reset (default 0) are control inputs: left unconnected they use those defaults without a warning, Enable below 0.5 outputs 0 and holds the state, and Reset above 0.5 outputs 0 and clears the state. Errors: min above max is LIMITS_INVALID, a mode with a derivative term (PD or PID) and a filter coefficient N that is not finite and greater than 0 is PID_FILTER_COEFFICIENT_INVALID, and a non-finite Kp, Ki or Kd or a NaN limit is PARAMETER_NOT_FINITE.');
+add('PID_CONTROLLER', 'PID controller with Ref and Feedback inputs, setpoint weights beta (proportional) and gamma (derivative), and the outputs Control, Error, P, I and D. The mode (P, PI, PD or PID) is honoured both in continuous time (sampleTime <= 0, integrated by the solver) and in discrete time (sampleTime > 0, with the chosen method). The output is clamped to [min, max] with clamping anti-windup. Enable (default 1) and Reset (default 0) are control inputs: left unconnected they use those defaults without a warning, Enable below 0.5 outputs 0 and holds the state, and Reset above 0.5 clears the outputs and state. Errors: min above max is LIMITS_INVALID, a mode with a derivative term (PD or PID) and a filter coefficient N that is not finite and greater than 0 is PID_FILTER_COEFFICIENT_INVALID, and a non-finite Kp, Ki or Kd or a NaN limit is PARAMETER_NOT_FINITE.');
+add('RELAY', 'Turns on for u>=switchOn, stays on while u>switchOff and turns off at or below switchOff.', 'With defaults, inputs 1,0.5,0 produce outputs 1,1,0 (onValue and offValue set the on and off output values).');
 add('WHITE_NOISE', 'Generates Gaussian samples using Box–Muller and scales by sqrt(variance), then adds mean; it uses Math.random and is not deterministically seeded.', 'Mean 2 and variance 4 produce samples centered on 2 with standard deviation 2.');
 add('BAND_LIMITED_NOISE', 'Generates Gaussian noise and applies a first-order low-pass recursion with τ=1/(2πfc), dt=max(1e-6,t-lastTime) and α=dt/(τ+dt).', 'Set fc=100 and connect y to Scope; observe a filtered random signal with state carried between steps.');
 add('HIGH_PASS_FILTER', 'For positive sampleTime, uses y=α(y_prev+u−u_prev) with α=τ/(τ+sampleTime). Continuous mode outputs state.y+u with derivative −2πfc*(state.y+u).', 'A constant step initially appears at the output and decays toward zero.');
@@ -163,13 +173,14 @@ const elementaryExamples: Record<string, string> = {
   JKFlipFlop: 'With RST=0 and J=K=1, each rising clock edge toggles Q.',
   Register: 'With default bitWidth=8, Data=257, EN=1 and a rising CLK edge store 1.',
   Counter: 'With maxValue=2 and EN=1, rising edges count 1,2,0; RST clears the count.',
-  Clock: 'At default freq=1 Hz, the output is 1 at t=0 and 0 at t=0.5 seconds.',
+  Clock: 'Outputs the simulation time, like the Simulink Clock block: 0 at t=0, 0.5 at t=0.5 seconds.',
   WaveformGen: 'Default sine settings produce 0 at t=0 and 1 at t=0.25 seconds.',
   Step: 'Default settings output 0 before t=1 second and 1 starting at t=1.',
   Sum: 'Set signs to +-; inputs 5 and 2 produce 3.',
+  SUM_JUNCTION: 'Older type name of the Sum block with the same behaviour: set signs to +-; inputs 5 and 2 produce 3.',
   MUX: 'Inputs 2 and 5 produce the vector [2,5], preserving input ordering.',
   GAIN: 'Set gain=3; input [1,2] produces [3,6].',
-  SWITCH: 'Default criteria > and threshold 0 select u1=5 for ctrl=1, otherwise u2=2.',
+  SWITCH: 'Default criteria >= and threshold 0 select u1=5 for ctrl=1, otherwise u2=2.',
   SIN: 'angle_unit=degrees with input 90 produces 1.',
   INTEGRATOR_DISCRETE: 'For backward_euler, constant u=2 over an elapsed dt=0.1 adds 0.2 to the stored integral.',
   INTEGRATOR: 'Set initialCondition=0 and constant input 1; with limits disabled the continuous output is y=t.',
@@ -222,19 +233,19 @@ const elementaryExamples: Record<string, string> = {
   ROBOT_VACUUM_TOPOLOGY_RETURN: 'Supply current room and the dock room using the fixed connectivity graph. Inspect the ordered door-hop sequence and use it as targets for the local path planner.',
   ROBOT_VACUUM_THETA_STAR: 'Supply a free-space grid, start and goal. Inspect the path around occupied cells and line-of-sight shortcuts; increase inflation to keep the route farther from walls.',
   ROBOT_VACUUM_DIGITAL_TWIN: 'Run the integrated twin with default geometry and motor parameters. Inspect true pose, estimated pose, battery and coverage together as the mission advances through cleaning and docking states.',
-  ROBOT_VACUUM_MOTOR: 'Drive a wheel voltage command and inspect wheel speed, current and encoder counts. Reverse voltage to examine direction while keeping motor_R,motor_L,motor_K and inertia consistent.',
+  ROBOT_VACUUM_MOTOR: 'Drive a wheel voltage command (in V, saturated at +-V_bat by the H-bridge) and inspect wheel speed, current and encoder counts. Reverse voltage to examine direction while keeping motor_R,motor_L,motor_K and inertia consistent.',
   ROBOT_VACUUM_DYNAMICS: 'Apply equal left/right wheel speeds and observe forward motion with near-zero yaw rate. Apply unequal speeds and inspect the resulting heading change.',
   ROBOT_VACUUM_ENVIRONMENT: 'Drive pose around the fixed room map. Inspect the collision flag and LiDAR ranges as the robot approaches an obstacle; compare the displayed map with the detected geometry.',
   ROBOT_VACUUM_ODOMETRY: 'Increase both encoder counts equally. Compare forward displacement with one wheel circumference per encoder_cpr and inspect near-zero heading change.',
   ROBOT_VACUUM_FUSION: 'Connect odometry increments, gyro/reference signals and true pose from the same twin. Compare corrected pose against raw dead reckoning when odometry drifts.',
-  ROBOT_VACUUM_SLAM: 'Supply scan ranges and changing pose. Inspect occupancy updates and pose corrections when the robot revisits previously observed geometry.',
+  ROBOT_VACUUM_SLAM: 'Supply scan ranges and changing pose. Inspect occupancy updates and pose corrections when the robot revisits previously observed geometry. Occupancy grid (D18): the grid is updated once per major step (Simulink discrete-update semantics), not at every solver stage, so the fixed-step and adaptive solvers produce the same map.',
   ROBOT_VACUUM_NAV: 'Run with a valid room grid and pose estimate. Reduce battery during cleaning and inspect the mission transition into return/docking behavior along with coverage statistics.',
   ROBOT_VACUUM_KINEMATICS: 'Set linear speed target 0 and a nonzero angular target. The inverse differential-drive relation gives opposing left/right wheel references for rotation in place.',
   ROBOT_VACUUM_WHEEL_CONTROL: 'Provide equal positive wheel-speed references with zero measured speeds. Inspect positive PI voltage commands and their clipping to the configured battery-voltage limits.',
   ROBOT_VACUUM_ENCODER: 'Supply wheel speeds and inspect quantized incremental encoder counts. Compare the default noisy result with noise_std reduced to zero.',
   ROBOT_VACUUM_LIDAR: 'Connect pose [x,y,theta] from the twin. Inspect the eight range beams and their angles as a wall comes within lidar_max_range.',
   ROBOT_VACUUM_LOCALIZATION: 'Connect true/reference and dead-reckoning pose from the same simulation. Inspect estimated pose and covariance while varying filter gain and odometry error.',
-  ROBOT_VACUUM_MAPPING: 'Supply range scans and pose estimates. Compare occupancy, obstacle and free-space grid outputs before and after the same wall is scanned repeatedly.',
+  ROBOT_VACUUM_MAPPING: 'Supply range scans and pose estimates. Compare occupancy, obstacle and free-space grid outputs before and after the same wall is scanned repeatedly. Occupancy grid (D18): the grid is updated once per major step (Simulink discrete-update semantics), not at every solver stage, so the fixed-step and adaptive solvers produce the same map.',
   ROBOT_VACUUM_COVERAGE: 'Supply the room grid and estimated pose. Follow the generated sweep waypoints and inspect coverage progression as the robot visits successive cells.',
   ROBOT_VACUUM_GLOBAL_PLANNER: 'Supply a grid containing an obstacle between start and goal. Inspect the collision-free route and the next waypoint selected for the local controller.',
   ROBOT_VACUUM_OBSTACLE_AVOIDANCE: 'Supply a forward waypoint and then introduce short front-range returns. Inspect reductions in commanded forward speed and changes in local steering.',
@@ -323,3 +334,109 @@ VLAB_RUNTIME_RELATIONS.ma_moisture_sensor='output=moistAirState(p,T,phi).massFra
 VLAB_RUNTIME_RELATIONS.ma_thermo_sensor='output=moistAirState(p,T,phi).rho';
 VLAB_RUNTIME_RELATIONS.ma_flow_source='mass_flow=rate*ctrl (unwired ctrl=1)';
 BLOCK_GUIDANCE['xbridges:MPC_CONTROLLER'].equation='J = Σ ((predicted_y − reference)ᵀ Q (predicted_y − reference) + uᵀ R u), with u_min ≤ u ≤ u_max';
+
+// Lookup tables (WP-03): Simulink parameter names.
+const LUT_COMMON = {
+  InterpMethod: "Interpolation inside the table: 'Linear point-slope' or 'Linear Lagrange' (same linear result), 'Flat' (value at the lower breakpoint), 'Nearest' (nearest breakpoint, ties go up). Cubic spline and Akima spline are not supported yet and give a block error.",
+  ExtrapMethod: "Behaviour outside the breakpoints: 'Clip' holds the edge value, 'Linear' extends the edge cell. Flat and Nearest require 'Clip'."
+};
+BLOCK_GUIDANCE['xbridges:LOOKUP_1D'] = {
+  description: 'Approximates a one-dimensional function y = f(u1) from a table sampled at strictly increasing breakpoints.',
+  behavior: 'Finds the interval of u1 in the breakpoints and interpolates the table. Invalid breakpoints, a table of the wrong size or a non-finite input give a block error and output 0.',
+  example: 'Breakpoints [0 1 2 4], table [0 10 15 40], input 3 -> 27.5 (linear); input 5 -> 52.5 with Linear extrapolation, 40 with Clip.',
+  parameters: {
+    Table: 'Output values, one per breakpoint (vector, or MATLAB text such as [0 10 15 40]).',
+    BreakpointsForDimension1: 'Strictly increasing, finite breakpoints of the input u1 (at least two).',
+    ...LUT_COMMON
+  }
+};
+BLOCK_GUIDANCE['xbridges:LOOKUP_2D'] = {
+  description: 'Approximates y = f(u1, u2) by bilinear interpolation of a table; u1 selects rows and u2 selects columns.',
+  behavior: 'Table rows follow BreakpointsForDimension1 and columns follow BreakpointsForDimension2. A size mismatch or invalid breakpoints give a block error.',
+  example: 'Default table [4 5 6; 16 19 20; 10 18 23] on rows [1 2 3], columns [4 5 6]: u1 = 1.5, u2 = 5.5 -> (5+6+19+20)/4 = 12.5.',
+  parameters: {
+    Table: 'Matrix of output values (rows x columns), or MATLAB text such as [4 5 6;16 19 20;10 18 23].',
+    BreakpointsForDimension1: 'Strictly increasing breakpoints of u1 (one per table row).',
+    BreakpointsForDimension2: 'Strictly increasing breakpoints of u2 (one per table column).',
+    ...LUT_COMMON
+  }
+};
+BLOCK_GUIDANCE['xbridges:LOOKUP_ND'] = {
+  description: 'Approximates y = f(u1..un) for n = 1 to 4 table dimensions by multilinear interpolation.',
+  behavior: 'One input port per dimension. The table is nested arrays whose sizes equal the breakpoint lengths; n outside 1..4 gives a block error.',
+  example: 'n = 3, table f(x,y,z) = x + 10y + 100z on breakpoints [0 1], [0 1 2], [0 5]: input (0.5, 1.5, 2) -> 0.5 + 15 + 200 = 215.5.',
+  parameters: {
+    NumberOfTableDimensions: 'Number of table dimensions, an integer from 1 to 4; sets the number of inputs u1..un.',
+    Table: 'n-dimensional table as nested arrays (first index = dimension 1).',
+    BreakpointsForDimension1: 'Strictly increasing breakpoints of u1.',
+    BreakpointsForDimension2: 'Strictly increasing breakpoints of u2 (n >= 2).',
+    BreakpointsForDimension3: 'Strictly increasing breakpoints of u3 (n >= 3).',
+    BreakpointsForDimension4: 'Strictly increasing breakpoints of u4 (n = 4).',
+    ...LUT_COMMON
+  }
+};
+BLOCK_GUIDANCE['xbridges:PRELOOKUP'] = {
+  description: 'Finds the zero-based breakpoint index k and the interval fraction f of the input, to be shared by several Interpolation Using Prelookup blocks.',
+  behavior: 'k satisfies bp[k] <= u < bp[k+1] and f = (u - bp[k]) / (bp[k+1] - bp[k]). Clip limits f to [0, 1]; Linear lets f leave [0, 1] outside the breakpoints. The bus output option is not supported until bus signals exist.',
+  example: 'Breakpoints [10 20 30 40], input 25 -> k = 1, f = 0.5; input 40 -> k = 2, f = 1 (k = 3, f = 0 with UseLastBreakpoint on).',
+  parameters: {
+    BreakpointsData: 'Strictly increasing, finite breakpoints (at least two).',
+    ExtrapMethod: "'Clip' limits the fraction to [0, 1]; 'Linear' extrapolates it beyond the end breakpoints.",
+    UseLastBreakpoint: "'on' returns index N-1 with fraction 0 at the last breakpoint; 'off' returns index N-2 with fraction 1.",
+    OutputSelection: "'Index and fraction' gives k and f; 'Index only' gives k; 'Index and fraction as bus' is not supported yet."
+  }
+};
+BLOCK_GUIDANCE['xbridges:INTERP_PRELOOKUP'] = {
+  description: 'Interpolates an n-D table at the zero-based indices and fractions produced by Prelookup blocks.',
+  behavior: 'Inputs are ordered k1, f1, k2, f2, ... Each k must be an integer inside the table dimension; interpolation and extrapolation follow InterpMethod and ExtrapMethod.',
+  example: 'Table [1 2; 3 4], k1 = 0, f1 = 0.5, k2 = 0, f2 = 0.5 -> 2.5.',
+  parameters: {
+    NumberOfTableDimensions: 'Number of table dimensions, an integer from 1 to 4; sets the (k, f) input pairs.',
+    Table: 'n-dimensional table as nested arrays (first index = dimension 1).',
+    ...LUT_COMMON
+  }
+};
+
+// Bus signals (WP-04): Simulink parameter names.
+BLOCK_GUIDANCE['xbridges:BUS_CREATOR'] = {
+  description: 'Combines its inputs into one bus signal with named elements; an input that is itself a bus becomes a nested sub-bus.',
+  behavior: 'Input k becomes element k, in port order. The number of names must equal Inputs and names must be unique, otherwise the block reports an error and outputs an empty bus.',
+  example: 'Inputs 3, SignalNames "Trq, Spd, Pwr" with inputs 10, 20, 30 -> bus {Trq: 10, Spd: 20, Pwr: 30}.',
+  parameters: {
+    Inputs: 'Number of input ports (integer, at least 1); default 2.',
+    SignalNames: 'Comma-separated element names, one per input (whitespace is trimmed). Empty means signal1, signal2, ... signalN.'
+  }
+};
+BLOCK_GUIDANCE['xbridges:BUS_SELECTOR'] = {
+  description: 'Selects elements of an incoming bus by name; dot paths reach into nested buses.',
+  behavior: 'One output per path in OutputSignals, or a single bus output when OutputAsBus is on. A missing path or a non-bus input gives a block error naming the cause and outputs 0.',
+  example: 'Bus {Trq: 10, Fuel: {Mass: 0.5, Vol: 0.1}} with OutputSignals "Fuel.Vol,Trq" -> out1 = 0.1, out2 = 10; with OutputAsBus on -> bus {Vol: 0.1, Trq: 10}.',
+  parameters: {
+    OutputSignals: 'Comma-separated element paths to select, such as Trq,Fuel.Vol; default signal1,signal2.',
+    OutputAsBus: "'off' gives one output port per selected path; 'on' gives one bus output whose elements are named by the last path segment."
+  }
+};
+
+Object.assign(BLOCK_GUIDANCE, POWERTRAIN_GUIDANCE);
+
+/**
+ * Documented differences from Simulink, one paragraph each (verification decisions D9, D12, D15-D19, D26, D27). They are attached to
+ * the blocks they change, so the block reference tells the whole story; the ledger entries hold the reasoning. A difference
+ * that is a defect is never recorded here: it goes to the verification ledger as a finding.
+ */
+const SIMULINK_DIFFERENCES: Record<string, string> = {
+  INTEGRATOR_CONTINUOUS: 'Embedded path (D9): every block in tick k sees the start-of-tick time t_k, and a continuous state publishes its value at t_k and is updated to t_(k+1) after all outputs, which is the Simulink output-then-update order.',
+  RATE_LIMITER: 'Initial condition (D12): ADIA adds an explicit initialCondition (default 0) that Simulink lacks; it is the output before the first sample. With a discrete sample time the first output is the input clamped from that initial value by one sample of each slew rate; with an inherited (continuous) sample time the first output is the initial condition itself, because no time has elapsed yet.',
+  RELAY: 'Zero crossings (D15): the fixed-step solvers (Euler, Heun, fixed Bogacki-Shampine, RK4, ODE5, ode14x) do not locate zero crossings, as Simulink with zero-crossing detection off for fixed-step simulation (its default); the relay mode then changes at a major step, the output grid stays k times the step, and a batch run equals the canvas step. Adaptive ODE23, ODE45 and TR-BDF2 keep event location. Current behaviour, provisional until the Simulink comparison (XBV-419): a crossing function that only touches zero and returns is not treated as an event, and batch and canvas both hold the mode.',
+  DEADZONE: 'Zero crossings (D15): a dead zone that a signal only touches tangentially (the input equals a limit and returns) is currently not located as an event by the adaptive solvers and the input passes through the touch region unchanged. This is the current ADIA behaviour and is provisional, pending the Simulink comparison (XBV-420).',
+  MatrixDiag: 'Diagonal blocks (D17): they follow MATLAB diag, so the input shape decides (a vector builds a diagonal matrix, a matrix gives its diagonal). Simulink has separate blocks for the two directions and no diagMode option, and neither does ADIA now.',
+  Diag: 'Diagonal blocks (D17): they follow MATLAB diag, so the input shape decides (a vector builds a diagonal matrix, a matrix gives its diagonal).',
+  DiagExtract: 'Diagonal blocks (D17): they follow MATLAB diag, so the input shape decides (a vector builds a diagonal matrix, a matrix gives its diagonal).',
+  ExtractDiag: 'Diagonal blocks (D17): they follow MATLAB diag, so the input shape decides (a vector builds a diagonal matrix, a matrix gives its diagonal).',
+  DISCRETE_TRANSFER_FUNCTION: 'Realisation (D26): the block is realised as the controllable-canonical state space, with the state in the signal\'s type.',
+};
+for (const [typeId, text] of Object.entries(SIMULINK_DIFFERENCES)) {
+  const entry = BLOCK_GUIDANCE[`xbridges:${typeId}`];
+  if (!entry) throw new Error(`SIMULINK_DIFFERENCES has no BLOCK_GUIDANCE entry for ${typeId}`);
+  entry.behavior = entry.behavior ? `${entry.behavior} ${text}` : text;
+}

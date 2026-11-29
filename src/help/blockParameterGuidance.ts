@@ -2,6 +2,9 @@
 const meanings: Record<string, string> = {
   lidar_max_range: 'Maximum raycast range used when reporting a lidar obstacle distance.',
   lidar_noise_std: 'Standard deviation of noise added to simulated lidar ranges.',
+  robot_radius: 'Robot body radius in metres; the planner inflates the obstacles by it so that the path keeps that clearance from walls. It must be a finite number >= 0.',
+  slip_noise: 'Peak-to-peak random wheel slip, relative to the travelled distance, drawn from the block seed; 0 gives ideal dead reckoning.',
+  dropout_rate: 'Probability, between 0 and 1, that a lidar beam misses its target and reports the maximum range instead of the measured distance (seeded).',
   wheel_radius: 'Wheel radius used to convert wheel rotation to linear robot travel.',
   wheel_separation: 'Distance between wheels in the differential-drive heading calculation.',
   encoder_cpr: 'Encoder count scale for converting wheel rotation to measured encoder counts.',
@@ -28,7 +31,6 @@ const meanings: Record<string, string> = {
   finalValue: 'Output at and after the configured step time.',
   signs: 'Input sign pattern for Sum: + adds and - subtracts the corresponding input.',
   axis: 'Matrix concatenation axis selecting row or column concatenation in the implemented helper.',
-  diagMode: 'Declared diagonal mode metadata; consult the block behavior for which extraction/construction is actually implemented.',
   dim: 'Dimension of the square identity matrix to produce.',
   rowStart: 'First row index selected from the input matrix.', rowEnd: 'End row bound selected from the input matrix; follow the block slice convention.',
   colStart: 'First column index selected from the input matrix.', colEnd: 'End column bound selected from the input matrix; follow the block slice convention.',
@@ -89,7 +91,7 @@ const meanings: Record<string, string> = {
   externalReset: 'Reset selection controlling when external reset restores the integration state.',
   risingSlewRate: 'Maximum permitted positive rate of output change.',
   fallingSlewRate: 'Maximum permitted negative rate of output change.',
-  switchOn: 'Relay input threshold that sets the output on.', switchOff: 'Relay input threshold that sets the output off.',
+  switchOn: 'Relay input threshold that sets the output on.', switchOff: 'Relay input threshold that sets the output off.', onValue: 'Relay output value while the relay is on (Simulink Output when on).', offValue: 'Relay output value while the relay is off (Simulink Output when off).',
   initialState: 'Declared relay initial state; check the documented factory state initialization behavior.',
   tau: 'Time constant of the derivative block’s smoothing state.',
   A: 'State-transition/system matrix for the selected state-space representation.',
@@ -121,6 +123,7 @@ const meanings: Record<string, string> = {
   Rr: 'Rotor resistance used by the induction-machine equations.', Lr: 'Rotor inductance used by the induction-machine equations.',
   Lm: 'Mutual/magnetizing inductance linking stator and rotor flux.', J: 'Rotor inertia used in angular acceleration from torque imbalance.',
   v_f_ratio: 'Voltage-to-frequency scaling for the scalar motor command.',
+  base_speed: 'Base speed above which the FLUX_REFERENCE field-weakening mode scales the reference by base_speed/|speed|.',
   boost: 'Added low-frequency voltage boost in scalar control.', rated_f: 'Declared rated frequency in the scalar-controller settings.',
   Kp_speed: 'Proportional gain of the speed loop.', Ki_speed: 'Integral gain of the speed loop.',
   Kp_curr: 'Proportional gain of the current loop.', Ki_curr: 'Integral gain of the current loop.',
@@ -165,7 +168,7 @@ const meanings: Record<string, string> = {
   d: 'Fourth breakpoint of a trapezoidal membership function.', sigma: 'Gaussian membership-function spread.',
   operator: 'Fuzzy antecedent combination operator.', implication: 'Rule implication method for applying firing strength to the consequent.',
   numAntecedents: 'Number of antecedent input ports constructed for the rule.',
-  andMethod: 'Fuzzy AND combination method.', orMethod: 'Declared fuzzy OR method; check the implemented rule evaluation path.',
+  andMethod: 'Fuzzy AND combination method.', orMethod: 'Fuzzy OR (s-norm): max or probor (a + b - ab), applied to the antecedents of rules whose operator is OR. Rule aggregation is always max.',
   defuzzMethod: 'Method used to convert aggregate membership into a scalar result.',
   defuzzResolution: 'Number of sampled points used in output-universe aggregation/defuzzification.',
   inputMFs: 'Membership-function definitions for each input universe.', outputMFs: 'Membership-function definitions for the output universe.',
@@ -198,6 +201,16 @@ const meanings: Record<string, string> = {
 };
 
 export function getXBlockParameterDescription(typeId: string, name: string): string | undefined {
+  if (name === 'seed') return 'Seed of the block\'s pseudo-random generator: a finite number. The same seed reproduces the same random sequence in every run; when it is left empty a fixed default seed (23341) is used. A seed that is not finite is a block error.';
+  if (name === 'output_type' && typeId === 'Constant') return 'Output data type: auto (inherit), float64, float32, boolean, or int8, uint8, int16, uint16, int32, uint32. In simulation an integer type rounds to nearest and saturates; code generation reports a non-integer or out-of-range value (XB_CONSTANT_VALUE_NOT_REPRESENTABLE, XB_CONSTANT_VALUE_OUT_OF_RANGE).';
+  if (['numerator', 'denominator'].includes(name) && ['TRANSFER_FUNCTION', 'DISCRETE_TRANSFER_FUNCTION', 'ZERO_POLE_GAIN'].includes(typeId)) return `${name === 'numerator' ? 'Numerator' : 'Denominator'} coefficients in descending powers of ${typeId === 'DISCRETE_TRANSFER_FUNCTION' ? 'z' : 's'}. They must be finite and the numerator order must not exceed the denominator order (TF_IMPROPER); the leading denominator coefficient must not be 0 (TF_DENOMINATOR_LEADING_ZERO).`;
+  if (['lowerLimit', 'upperLimit'].includes(name) && ['SATURATION', 'DEADZONE'].includes(typeId)) return `${name === 'lowerLimit' ? 'Lower' : 'Upper'} boundary of the ${typeId === 'SATURATION' ? 'saturation range' : 'dead zone'}. The lower limit must not exceed the upper limit (LIMITS_INVALID).`;
+  if (['risingSlewRate', 'fallingSlewRate'].includes(name) && typeId === 'RATE_LIMITER') return `${name === 'risingSlewRate' ? 'Maximum rise' : 'Maximum fall (a negative number)'} of the output in units per second, applied to the time elapsed since the previous output. The rising rate must not be below the falling rate (LIMITS_INVALID).`;
+  if (['min', 'max'].includes(name) && ['PID_BASIC', 'PID_CONTROLLER'].includes(typeId)) return `${name === 'min' ? 'Lower' : 'Upper'} clamp on the controller output. min must not exceed max (LIMITS_INVALID).`;
+  if (name === 'N' && ['PID_BASIC', 'PID_CONTROLLER'].includes(typeId)) return 'Derivative-filter coefficient. It must be finite and greater than 0 when the mode has a derivative term, PD or PID (PID_FILTER_COEFFICIENT_INVALID).';
+  if (name === 'mode' && ['PID_BASIC', 'PID_CONTROLLER'].includes(typeId)) return 'P, PI, PD or PID: the terms that are active. Honoured in continuous time (sampleTime <= 0) and in discrete time (sampleTime > 0).';
+  if (['A', 'B', 'C', 'D'].includes(name) && typeId === 'STATE_SPACE') return `Matrix ${name} of the state-space model. A is n by n, B has n rows, C has n columns, and D has as many rows as C and as many columns as B (STATE_SPACE_DIMENSION_MISMATCH otherwise).`;
+  if (name === 'sample_time' && typeId === 'INTEGRATOR_DISCRETE') return 'Sample time Ts of the integrator in seconds; it must be greater than 0 (0 is DISCRETE_BLOCK_CONTINUOUS_SAMPLE_TIME). The block updates at the hits n·Ts and holds its output between them.';
   if (name === 'D' && typeId === 'MPC_CONTROLLER') return 'Stored feedthrough matrix; the current prediction solver uses A, B and C and does not apply D.';
   if (name === 'angle_unit' && ['ASIN','ACOS','ATAN','ACOT','ASEC','ACOSEC'].includes(typeId)) return 'Output angle convention: radians or degrees. Input is dimensionless.';
   if (name === 'delay' && typeId === 'DISCRETE_IMPULSE') return 'Sample index at which the impulse fires, not seconds.';
@@ -211,12 +224,12 @@ export function getXBlockParameterDescription(typeId: string, name: string): str
   if (name === 'type' && typeId === 'FUZZY_INFERENCE_SYSTEM') return 'Select Mamdani aggregation or the implemented Sugeno consequent calculation.';
   if (name === 'mode' && typeId === 'CLARKE_TRANSFORM') return 'Select amplitude-invariant or the alternate power-normalized Clarke transform.';
   if (name === 'mode' && typeId === 'CFD_DEM_SURROGATE_LEARNER') return 'Training updates coefficients from observed outputs; other modes evaluate the stored surrogate.';
-  if (name === 'mode' && typeId === 'FLUX_REFERENCE') return 'Flux-reference mode metadata; the current factory forwards its configured reference value.';
+  if (name === 'mode' && typeId === 'FLUX_REFERENCE') return 'constant emits value; field_weakening reduces it to value*base_speed/|speed| once |speed| exceeds base_speed.';
   if (name === 'mode' && typeId === 'NUMERIC_REPRESENTATION') return 'Select fixed_point or floating_point representation; unsupported modes report a conversion error.';
   if (name === 'mode') return 'Select the implemented controller combination such as PI, PD or PID.';
   if (name === 'method' && ['THREE_PHASE_PWM'].includes(typeId)) return 'Select SPWM or the implemented Saddle/SVPWM common-mode injection branch.';
   if (name === 'method' && typeId === 'ROTOR_POSITION_ESTIMATOR') return 'Declared estimator method; the actual factory uses its documented back-EMF/flux estimation equations.';
-  if (name === 'method' && typeId === 'INTEGRATOR_DISCRETE') return 'Declared integration method; consult the implementation’s actual elapsed-time update.';
+  if (name === 'method' && typeId === 'INTEGRATOR_DISCRETE') return 'forward_euler Ts/(z-1), backward_euler Ts*z/(z-1) or tustin Ts/2*(z+1)/(z-1); the block updates only at its sample_time hits and holds its output between them.';
   if (name === 'method' && typeId === 'FUZZY_DEFUZZIFY') return 'Defuzzification method interpreting the supplied membership data.';
   if (name === 'method') return 'Integration/filter discretization method: forward_euler, backward_euler or the implemented trapezoidal branch.';
   return meanings[name];

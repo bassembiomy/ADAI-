@@ -4,6 +4,8 @@ export interface XbridgesEngineSnapshot {
   time: number;
   blockStates: Record<string, any>;
   signalValues?: Record<string, any>;
+  /** Discrete blocks' sample-hit grid (absent in older snapshots). */
+  sampleGrid?: Record<string, { hitIndex: number; nextTick: number }>;
 }
 
 export type XbridgesWorkerTaskType = 'step' | 'batch' | 'compile' | 'cancel' | 'reset';
@@ -21,6 +23,8 @@ export interface XbridgesWorkerRequest {
   batchSize?: number;
   paramUpdates?: Record<string, Record<string, any>>;
   inportOverrides?: Record<string, any>;
+  /** The step reaches the stop time: compute and log the outputs once at the final time (Simulink logs t_stop). */
+  finalOutputs?: boolean;
 }
 
 export interface XbridgesWorkerResponse {

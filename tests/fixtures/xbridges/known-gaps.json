@@ -1,0 +1,10 @@
+{
+ "_readme": "Ratchet lists for src/engine/xbridges/verification/xbCatalog.test.ts. Owned by the controller. A list may only shrink: remove a block when its gap is fixed (and update the ledger finding). A new block never joins a list.",
+ "XBV-012 blocks without equation text": [],
+ "XBV-013 blocks with a port without a unit": [],
+ "XBV-014 blocks with a port type outside XSignalType": [],
+ "XBV-006 capability entries without a factory": [],
+ "XBV-006 factories without a capability entry": [],
+ "XBV-007 types only on the canvas palette": [],
+ "XBV-007 types only on the help palette": []
+}

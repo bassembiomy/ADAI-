@@ -1,3 +1,4 @@
+import { cStateIndexSymbol, limitCIdentifierLength } from './smCIdentifierPolicy';
 import { execFileSync } from 'child_process';
 import { existsSync, readdirSync, statSync, writeFileSync } from 'fs';
 import { join, relative, resolve } from 'path';
@@ -242,7 +243,16 @@ const xbTraceLayout = (state: SemanticState): XBTraceLayout => {
       );
     }
   }
-  return { signalFields, fixedValidityFields, fixedRealFields, slotFields, errorFields };
+  // The product shortens every member name longer than 63 characters (smCIdentifierPolicy); use the same function.
+  const limited = (map: Map<string, string>): Map<string, string> =>
+    new Map([...map].map(([key, value]) => [key, limitCIdentifierLength(value)]));
+  return {
+    signalFields: limited(signalFields),
+    fixedValidityFields: limited(fixedValidityFields),
+    fixedRealFields: limited(fixedRealFields),
+    slotFields: limited(slotFields),
+    errorFields: limited(errorFields),
+  };
 };
 
 const xbStateMembers = (ir: SemanticModel): Map<string, string> => {
@@ -255,7 +265,7 @@ const xbStateMembers = (ir: SemanticModel): Map<string, string> => {
       let suffix = 2;
       while (names.has(name)) name = `${preferred}_${suffix++}`;
       names.add(name);
-      return [state.id, name];
+      return [state.id, limitCIdentifierLength(name)];
     }));
 };
 
@@ -434,10 +444,10 @@ const cString = (value: string): string =>
     .replaceAll('\n', '\\n')}"`;
 
 const stateIndex = (state: SemanticState): string =>
-  `${state.enumName}_IDX`;
+  cStateIndexSymbol(state.enumName);
 
 const layerMacro = (layer: SemanticLayer): string =>
-  `SM_LYR_${toCIdentifier(layer.id).toUpperCase()}_IDX`;
+  limitCIdentifierLength(`SM_LYR_${toCIdentifier(layer.id).toUpperCase()}_IDX`);
 
 const orderedChannels = (ir: SemanticModel): string[] =>
   [...new Set(ir.ioMappings.map((mapping) => mapping.channelId))]
@@ -916,8 +926,16 @@ const parseXBTraceValue = (
   kind: string,
   encodedValues: string,
 ): XBridgesTraceValue => {
+  // printf("%.17g") writes the IEEE specials as inf / -inf / nan (nan with a sign for negative NaN), which Number() rejects.
+  const decodeNumber = (value: string): number => {
+    const lower = value.toLowerCase();
+    if (lower === 'inf' || lower === '+inf') return Infinity;
+    if (lower === '-inf') return -Infinity;
+    if (lower === 'nan' || lower === '-nan' || lower === '+nan') return Number.NaN;
+    return Number(value);
+  };
   const values = encodedValues === '' ? [] : encodedValues.split(',').map((value) =>
-    kind === 'b' ? value === '1' : Number(value));
+    kind === 'b' ? value === '1' : decodeNumber(value));
   if (shape === 's') return values[0] ?? (kind === 'b' ? false : 0);
   if (shape.startsWith('v')) return values;
   const match = /^m(\d+)x(\d+)$/.exec(shape);
