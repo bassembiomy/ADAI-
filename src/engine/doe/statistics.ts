@@ -444,6 +444,21 @@ export function fitGMDH(input: DOEInputDataset & GMDHOptions, options: GMDHOptio
   const maxLayers = options.maxLayers || input.maxLayers || 6;
   const validationSplit = options.validationSplit || input.validationSplit || 0.3;
 
+  const failure = (code: string, message: string): DOEModelResult => ({
+    modelType: 'GMDH',
+    factorNames,
+    responseName,
+    diagnostics: [...norm.diagnostics, { code, severity: 'error', message }]
+  });
+
+  if (k < 2) {
+    return failure('INSUFFICIENT_FACTORS', `GMDH needs at least 2 factors (each neuron has 2 inputs); received ${k}.`);
+  }
+  const minRows = polynomialOrder === 3 ? 10 : 6;
+  if (n < minRows) {
+    return failure('GMDH_INSUFFICIENT_DATA', `GMDH order ${polynomialOrder} needs at least ${minRows} rows for the ${minRows} neuron coefficients; received ${n}.`);
+  }
+
   const engine = new GMDHEngine({
     algorithm: 'MIA',
     polynomialOrder,
@@ -452,16 +467,28 @@ export function fitGMDH(input: DOEInputDataset & GMDHOptions, options: GMDHOptio
     validationSplit
   });
 
-  engine.train(data, headers);
+  const nonFinite = (detail: string) => failure('NON_FINITE_FIT', `GMDH fit produced non-finite values (${detail}); no model is deployed.`);
+
+  let Y_pred: number[];
+  let eq: string;
+  try {
+    engine.train(data, headers);
+    Y_pred = data.map(r => engine.predict(r.slice(0, k)));
+    eq = engine.getEquation ? engine.getEquation() : 'GMDH Neural Model';
+  } catch (err: any) {
+    return nonFinite(String(err?.message || err));
+  }
 
   const Y = data.map(r => r[k]);
-  const Y_pred = data.map(r => {
-    try {
-      return engine.predict(r.slice(0, k));
-    } catch {
-      return 0;
-    }
-  });
+  if (!engine.layers || engine.layers.length === 0 || engine.layers.some(l => l.length === 0)) {
+    return nonFinite('empty network layer');
+  }
+  if (engine.layers.some(l => l.some(nr => !Array.isArray(nr.coeffs) || !nr.coeffs.every(c => Number.isFinite(c))))) {
+    return nonFinite('non-finite neuron coefficient');
+  }
+  if (!Y_pred.every(Number.isFinite)) {
+    return nonFinite('non-finite prediction');
+  }
 
   const meanY = Y.reduce((a, b) => a + b, 0) / n;
   let SSE = 0, SST = 0;
@@ -471,8 +498,11 @@ export function fitGMDH(input: DOEInputDataset & GMDHOptions, options: GMDHOptio
   }
   const R2 = SST === 0 ? 1 : 1 - SSE / SST;
   const rmse = Math.sqrt(SSE / n);
+  if (!Number.isFinite(R2) || !Number.isFinite(rmse)) {
+    return nonFinite('non-finite metric');
+  }
 
-  const layers = (engine.layers || []).map(layer =>
+  const layers = engine.layers.map(layer =>
     layer.map(neuron => ({
       inputs: [neuron.inputs[0], neuron.inputs[1]] as [number, number],
       coeffs: [...neuron.coeffs]
@@ -495,7 +525,6 @@ export function fitGMDH(input: DOEInputDataset & GMDHOptions, options: GMDHOptio
     }
   };
 
-  const eq = engine.getEquation ? engine.getEquation() : 'GMDH Neural Model';
 
   return {
     modelType: 'GMDH',
@@ -565,24 +594,39 @@ export function fitTaguchi(
     };
   });
 
-  const snRatios = trials.map(t => {
+  // SNR per trial; undefined whenever the formula is undefined or not finite (no epsilon, no substituted variance).
+  const snRatios: (number | undefined)[] = trials.map(t => {
     const count = t.count;
     const y = t.responses;
+    let v: number | undefined;
     if (objective === 'larger') {
-      const sumSqInv = y.reduce((acc, val) => acc + 1 / (val * val + 1e-12), 0);
-      return -10 * Math.log10(sumSqInv / count);
+      if (y.some(val => val === 0)) return undefined;
+      const sumSqInv = y.reduce((acc, val) => acc + 1 / (val * val), 0);
+      v = -10 * Math.log10(sumSqInv / count);
     } else if (objective === 'smaller') {
       const sumSq = y.reduce((acc, val) => acc + val * val, 0);
-      return -10 * Math.log10(sumSq / count);
+      if (sumSq === 0) return undefined;
+      v = -10 * Math.log10(sumSq / count);
     } else if (objective === 'target') {
       const sumSqDev = y.reduce((acc, val) => acc + Math.pow(val - targetValue, 2), 0);
-      return -10 * Math.log10((sumSqDev / count) + 1e-12);
+      if (sumSqDev === 0) return undefined;
+      v = -10 * Math.log10(sumSqDev / count);
     } else {
-      // 'nominal'
-      if (t.variance === 0) return 10 * Math.log10(Math.pow(t.mean, 2) / 1e-6);
-      return 10 * Math.log10(Math.pow(t.mean, 2) / t.variance);
+      // 'nominal': needs replicates (s^2 > 0) and a non-zero mean
+      if (count < 2 || t.variance === 0 || t.mean === 0) return undefined;
+      v = 10 * Math.log10(Math.pow(t.mean, 2) / t.variance);
     }
+    return Number.isFinite(v) ? v : undefined;
   });
+  const snrUndefinedWarning: DOEDiagnostic[] = snRatios.some(v => v === undefined)
+    ? [{
+        code: 'SNR_UNDEFINED',
+        severity: 'warning',
+        message: `The signal-to-noise ratio is undefined for ${snRatios.filter(v => v === undefined).length} trial(s) under objective "${objective}" (no replicate variance, zero mean, zero response or zero deviation). Affected level SNRs are not stored.`
+      }]
+    : [];
+  const meanOfDefined = (vals: (number | undefined)[]): number | undefined =>
+    vals.length > 0 && vals.every(v => v !== undefined) ? (vals as number[]).reduce((a, b) => a + b, 0) / vals.length : undefined;
 
   const factorLevels = factorNames.map((fName, factorIdx) => {
     const levels = Array.from(new Set(trials.map(t => t.factors[factorIdx]))).sort((a, b) => a - b);
@@ -591,10 +635,13 @@ export function fitTaguchi(
         .map((t, i) => (t.factors[factorIdx] === lvl ? i : -1))
         .filter(idx => idx !== -1);
       const levelMeanY = matchingTrialsIndices.reduce((acc, idx) => acc + trials[idx].mean, 0) / matchingTrialsIndices.length;
-      const meanSN = matchingTrialsIndices.reduce((acc, idx) => acc + snRatios[idx], 0) / matchingTrialsIndices.length;
+      const meanSN = meanOfDefined(matchingTrialsIndices.map(idx => snRatios[idx]));
       return { level: lvl, meanY: levelMeanY, snr: meanSN };
     });
-    const deltaSN = Math.max(...means.map(m => m.snr)) - Math.min(...means.map(m => m.snr));
+    const snDefined = means.every(m => m.snr !== undefined);
+    const deltaSN = snDefined
+      ? Math.max(...means.map(m => m.snr as number)) - Math.min(...means.map(m => m.snr as number))
+      : undefined;
     const deltaY = Math.max(...means.map(m => m.meanY)) - Math.min(...means.map(m => m.meanY));
     return {
       factorName: fName,
@@ -606,7 +653,7 @@ export function fitTaguchi(
   });
 
   const grandMeanY = trials.reduce((a, t) => a + t.mean, 0) / trials.length;
-  const grandMeanSN = snRatios.reduce((a, b) => a + b, 0) / snRatios.length;
+  const grandMeanSN = meanOfDefined(snRatios);
 
   const Y_all = data.map(r => r[k]);
   const fits = data.map(row => {
@@ -656,7 +703,7 @@ export function fitTaguchi(
     factorNames,
     responseName,
     equation: `Taguchi Model (R² = ${(R2 * 100).toFixed(2)}%, Objective: ${objective})`,
-    diagnostics: [...norm.diagnostics],
+    diagnostics: [...norm.diagnostics, ...snrUndefinedWarning],
     deployment,
     predictions: fits,
     residuals: Y_all.map((y, i) => y - fits[i]),

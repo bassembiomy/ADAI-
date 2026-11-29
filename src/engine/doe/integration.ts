@@ -16,6 +16,14 @@ export function validateDOEModelResult(
 ): DOEDiagnostic[] {
   const diagnostics: DOEDiagnostic[] = [];
 
+  if (!result || typeof result !== 'object') {
+    return [{
+      code: 'MISSING_MODEL_PAYLOAD',
+      severity: 'error',
+      message: 'DOE model payload is missing or not an object.'
+    }];
+  }
+
   const modelType = ((result as any).modelType || (result as any).type) as DOEModelType;
   if (!modelType || !['RSM', 'GMDH', 'Taguchi'].includes(modelType)) {
     diagnostics.push({
@@ -92,7 +100,22 @@ export function validateDOEModelResult(
             message: 'RSM intercept is not a finite number.'
           });
         }
-        for (const term of deployment.rsm.terms || []) {
+        if (!Array.isArray(deployment.rsm.terms)) {
+          diagnostics.push({
+            code: 'MISSING_RSM_PAYLOAD',
+            severity: 'error',
+            message: 'RSM model is missing the rsm.terms array.'
+          });
+        }
+        for (const term of Array.isArray(deployment.rsm.terms) ? deployment.rsm.terms : []) {
+          if (!term || typeof term !== 'object') {
+            diagnostics.push({
+              code: 'MALFORMED_TERM_PAYLOAD',
+              severity: 'error',
+              message: 'RSM term is not an object.'
+            });
+            continue;
+          }
           if (!Number.isFinite(term.coeff)) {
             diagnostics.push({
               code: 'NON_FINITE_COEFFICIENT',
@@ -143,6 +166,15 @@ export function validateDOEModelResult(
           message: 'GMDH model is missing layers payload.'
         });
       } else {
+        const polyOrder = deployment.gmdh.polyOrder as unknown;
+        const orderOk = polyOrder === 2 || polyOrder === 3;
+        if (!orderOk) {
+          diagnostics.push({
+            code: 'INVALID_POLY_ORDER',
+            severity: 'error',
+            message: `GMDH polyOrder must be the number 2 or 3, received ${String(polyOrder)}.`
+          });
+        }
         let prevWidth = factorCount;
         for (let l = 0; l < deployment.gmdh.layers.length; l++) {
           const layer = deployment.gmdh.layers[l];
@@ -173,8 +205,19 @@ export function validateDOEModelResult(
                 }
               }
             }
-            for (const c of neuron.coeffs || []) {
-              if (!Number.isFinite(c)) {
+            const coeffs = neuron ? neuron.coeffs : undefined;
+            if (orderOk) {
+              const expected = polyOrder === 3 ? 10 : 6;
+              if (!Array.isArray(coeffs) || coeffs.length !== expected) {
+                diagnostics.push({
+                  code: 'INVALID_COEFFICIENT_COUNT',
+                  severity: 'error',
+                  message: `GMDH layer ${l} neuron ${n} must have exactly ${expected} coefficients for polyOrder ${polyOrder}.`
+                });
+              }
+            }
+            for (const c of Array.isArray(coeffs) ? coeffs : []) {
+              if (typeof c !== 'number' || !Number.isFinite(c)) {
                 diagnostics.push({
                   code: 'NON_FINITE_COEFFICIENT',
                   severity: 'error',
@@ -208,7 +251,19 @@ export function validateDOEModelResult(
             message: `Taguchi factor level count (${deployment.taguchi.factorLevels?.length ?? 0}) does not match factor count (${factorCount}).`
           });
         } else {
+          const order: unknown[] = Array.isArray(deployment.factorOrder) ? deployment.factorOrder : factorNames;
+          deployment.taguchi.factorLevels.forEach((fl, idx) => {
+            if (!fl || fl.factorName !== order[idx]) {
+              diagnostics.push({
+                code: 'FACTOR_NAME_MISMATCH',
+                severity: 'error',
+                factor: fl?.factorName,
+                message: `Taguchi factorLevels[${idx}] is named "${fl?.factorName}" but the factor at that position is "${String(order[idx])}".`
+              });
+            }
+          });
           for (const fl of deployment.taguchi.factorLevels) {
+            if (!fl) continue;
             if (!fl.levels || !Array.isArray(fl.levels) || fl.levels.length === 0) {
               diagnostics.push({
                 code: 'EMPTY_FACTOR_LEVELS',
@@ -217,13 +272,34 @@ export function validateDOEModelResult(
                 message: `Taguchi factor "${fl.factorName}" has no level response data.`
               });
             } else {
+              const seenLevels = new Set<number>();
               for (const lvl of fl.levels) {
-                if (!Number.isFinite(lvl.level) || !Number.isFinite(lvl.meanY)) {
+                if (lvl && Number.isFinite(lvl.level)) {
+                  if (seenLevels.has(lvl.level)) {
+                    diagnostics.push({
+                      code: 'DUPLICATE_FACTOR_LEVEL',
+                      severity: 'error',
+                      factor: fl.factorName,
+                      message: `Taguchi factor "${fl.factorName}" has duplicate level value ${lvl.level}.`
+                    });
+                  }
+                  seenLevels.add(lvl.level);
+                }
+                const snr = lvl ? (lvl as any).snr : undefined;
+                if (snr !== undefined && snr !== null && (typeof snr !== 'number' || !Number.isFinite(snr))) {
                   diagnostics.push({
                     code: 'NON_FINITE_LEVEL_STATISTIC',
                     severity: 'error',
                     factor: fl.factorName,
-                    message: `Taguchi factor "${fl.factorName}" level has non-finite values (level=${lvl.level}, meanY=${lvl.meanY}).`
+                    message: `Taguchi factor "${fl.factorName}" level has a non-finite snr (${snr}).`
+                  });
+                }
+                if (!lvl || !Number.isFinite(lvl.level) || !Number.isFinite(lvl.meanY)) {
+                  diagnostics.push({
+                    code: 'NON_FINITE_LEVEL_STATISTIC',
+                    severity: 'error',
+                    factor: fl.factorName,
+                    message: `Taguchi factor "${fl.factorName}" level has non-finite values (level=${lvl?.level}, meanY=${lvl?.meanY}).`
                   });
                 }
               }
@@ -240,17 +316,39 @@ export function validateDOEModelResult(
 /**
  * Extracts or builds a DOEDeploymentModel from DOEModelResult or DOEDeploymentModel.
  */
-function resolveDeploymentModel(
+export function resolveDOEDeploymentModel(
   input: DOEModelResult | DOEDeploymentModel
-): DOEDeploymentModel | null {
+): { deployment: DOEDeploymentModel } | { diagnostics: DOEDiagnostic[] } {
+  const built = buildDeploymentModel(input);
+  if (!built) {
+    return {
+      diagnostics: [
+        {
+          code: 'MISSING_DEPLOYMENT_MODEL',
+          severity: 'error',
+          message: 'DOE result does not have a structured DOEDeploymentModel.'
+        }
+      ]
+    };
+  }
+  if ('diagnostics' in built) return built;
+  const diagnostics = validateDOEModelResult(built.deployment);
+  if (diagnostics.some(d => d.severity === 'error')) return { diagnostics };
+  return built;
+}
+
+function buildDeploymentModel(
+  input: DOEModelResult | DOEDeploymentModel
+): { deployment: DOEDeploymentModel } | { diagnostics: DOEDiagnostic[] } | null {
+  if (!input || typeof input !== 'object') return null;
   if ('schemaVersion' in input && input.schemaVersion === 1) {
-    return input;
+    return { deployment: input };
   }
   if ('deployment' in input && input.deployment) {
-    return input.deployment;
+    return { deployment: input.deployment };
   }
   if ('canonicalResult' in (input as any) && (input as any).canonicalResult?.deployment) {
-    return (input as any).canonicalResult.deployment;
+    return { deployment: (input as any).canonicalResult.deployment };
   }
   // Synthesize deployment from legacy result if possible
   const raw = input as any;
@@ -274,53 +372,78 @@ function resolveDeploymentModel(
     const beta = raw.Beta || raw.details?.Beta || raw.details?.physicalCoefficients;
     if (Array.isArray(beta) && beta.length > 0) {
       const k = factorOrder.length || 1;
+      const expected = 1 + 2 * k + (k * (k - 1)) / 2;
+      if (beta.length !== expected) {
+        return {
+          diagnostics: [{
+            code: 'INVALID_COEFFICIENT_COUNT',
+            severity: 'error',
+            message: `Legacy RSM Beta has ${beta.length} entries; ${expected} expected for ${k} factors (1 + 2k + k(k-1)/2).`
+          }]
+        };
+      }
+      const nm = (i: number) => factorOrder[i] || `X${i + 1}`;
       const terms: any[] = [];
       for (let i = 0; i < k; i++) {
-        if (beta[i + 1] !== undefined) {
-          terms.push({ name: factorOrder[i] || `X${i + 1}`, factors: [i], powers: [1], coeff: beta[i + 1] });
-        }
+        terms.push({ name: nm(i), factors: [i], powers: [1], coeff: beta[i + 1] });
       }
       for (let i = 0; i < k; i++) {
-        if (beta[k + 1 + i] !== undefined) {
-          terms.push({ name: `${factorOrder[i] || `X${i + 1}`}²`, factors: [i], powers: [2], coeff: beta[k + 1 + i] });
-        }
+        terms.push({ name: `${nm(i)}²`, factors: [i], powers: [2], coeff: beta[k + 1 + i] });
       }
       let cIdx = 2 * k + 1;
       for (let i = 0; i < k; i++) {
         for (let j = i + 1; j < k; j++) {
-          if (beta[cIdx] !== undefined) {
-            terms.push({ name: `${factorOrder[i] || `X${i + 1}`}·${factorOrder[j] || `X${j + 1}`}`, factors: [i, j], powers: [1, 1], coeff: beta[cIdx] });
-            cIdx++;
-          }
+          terms.push({ name: `${nm(i)}·${nm(j)}`, factors: [i, j], powers: [1, 1], coeff: beta[cIdx] });
+          cIdx++;
         }
       }
-      return {
+      return { deployment: {
         schemaVersion: 1,
         modelType: 'RSM',
         factorOrder,
         responseName,
         trainingRowCount,
         metrics: legacyMetrics,
-        rsm: { intercept: beta[0] || 0, terms }
-      };
+        rsm: { intercept: beta[0], terms }
+      } };
     }
   } else if (mType === 'GMDH') {
     const gmdhModel = raw.model || raw.details?.model;
     if (gmdhModel && Array.isArray(gmdhModel.layers)) {
-      return {
+      const layers = gmdhModel.layers.map((layer: any) =>
+        Array.isArray(layer) ? layer.map((n: any) => ({ inputs: n?.inputs, coeffs: n?.coeffs })) : layer
+      );
+      let polyOrder: unknown = gmdhModel.config?.polynomialOrder ?? gmdhModel.polynomialOrder ?? gmdhModel.polyOrder;
+      if (polyOrder === undefined || polyOrder === null) {
+        const lens = new Set<number>();
+        for (const layer of layers) {
+          if (Array.isArray(layer)) for (const n of layer) lens.add(Array.isArray(n?.coeffs) ? n.coeffs.length : -1);
+        }
+        polyOrder = lens.size === 1 && lens.has(6) ? 2 : lens.size === 1 && lens.has(10) ? 3 : undefined;
+      }
+      if (polyOrder !== 2 && polyOrder !== 3) {
+        return {
+          diagnostics: [{
+            code: 'INVALID_POLY_ORDER',
+            severity: 'error',
+            message: `Legacy GMDH model has no usable polynomial order (${String(polyOrder)}).`
+          }]
+        };
+      }
+      return { deployment: {
         schemaVersion: 1,
         modelType: 'GMDH',
         factorOrder,
         responseName,
         trainingRowCount,
         metrics: legacyMetrics,
-        gmdh: { polyOrder: gmdhModel.polynomialOrder || 2, layers: gmdhModel.layers }
-      };
+        gmdh: { polyOrder, layers }
+      } };
     }
   } else if (mType === 'Taguchi') {
     const factorLevels = raw.factorLevels || raw.details?.factorLevels;
     if (Array.isArray(factorLevels)) {
-      return {
+      return { deployment: {
         schemaVersion: 1,
         modelType: 'Taguchi',
         factorOrder,
@@ -328,17 +451,17 @@ function resolveDeploymentModel(
         trainingRowCount,
         metrics: legacyMetrics,
         taguchi: {
-          grandMean: raw.grandMean ?? raw.details?.grandMeanY ?? 0,
+          grandMean: raw.grandMean ?? raw.details?.grandMeanY,
           factorLevels: factorLevels.map((fl: any) => ({
             factorName: fl.factor || fl.factorName,
             levels: (fl.means || []).map((m: any) => ({
               level: m.level,
               meanY: m.meanY,
-              snr: m.meanSN ?? m.snr ?? 0
+              snr: m.meanSN ?? m.snr
             }))
           }))
         }
-      };
+      } };
     }
   }
   return null;
@@ -359,19 +482,11 @@ export function createXBridgesDOEBlock(
     return { success: false, diagnostics };
   }
 
-  const deployment = resolveDeploymentModel(result);
-  if (!deployment) {
-    return {
-      success: false,
-      diagnostics: [
-        {
-          code: 'MISSING_DEPLOYMENT_MODEL',
-          severity: 'error',
-          message: 'DOE result does not have a structured DOEDeploymentModel.'
-        }
-      ]
-    };
+  const resolved = resolveDOEDeploymentModel(result);
+  if ('diagnostics' in resolved) {
+    return { success: false, diagnostics: resolved.diagnostics };
   }
+  const deployment = resolved.deployment;
 
   const factorOrder = deployment.factorOrder;
   const responseName = deployment.responseName;
@@ -443,19 +558,11 @@ export function createVLabDOEBlock(
     return { success: false, diagnostics };
   }
 
-  const deployment = resolveDeploymentModel(result);
-  if (!deployment) {
-    return {
-      success: false,
-      diagnostics: [
-        {
-          code: 'MISSING_DEPLOYMENT_MODEL',
-          severity: 'error',
-          message: 'DOE result does not have a structured DOEDeploymentModel.'
-        }
-      ]
-    };
+  const resolved = resolveDOEDeploymentModel(result);
+  if ('diagnostics' in resolved) {
+    return { success: false, diagnostics: resolved.diagnostics };
   }
+  const deployment = resolved.deployment;
 
   const factorOrder = deployment.factorOrder;
   const responseName = deployment.responseName;
