@@ -1,3 +1,4 @@
+import * as math from 'mathjs';
 import type {
   DOEModelResult,
   DOEDeploymentModel,
@@ -467,7 +468,110 @@ function buildDeploymentModel(
   return null;
 }
 
+
+// ---- Stored deployment payload on a block parameter (DOE-R04 / R05) ----------------------------------------------------
+
+export type DeploymentParamResolution =
+  | { status: 'absent' }
+  | { status: 'ok'; deployment: any }
+  | { status: 'invalid'; diagnostic: DOEDiagnostic };
+
+/**
+ * Classifies a block's `deploymentModel` parameter (raw value, `{ value }` wrapper, or JSON string).
+ * `absent`: nothing stored (the legacy equation path may be used). `ok`: an object (any schemaVersion; the evaluator
+ * decides). `invalid`: something is stored but is not an object or JSON of one (never fall back to the equation).
+ */
+export function resolveDeploymentParam(raw: unknown): DeploymentParamResolution {
+  let v: unknown = raw;
+  while (v && typeof v === 'object' && !Array.isArray(v) && 'value' in (v as object)) v = (v as { value: unknown }).value;
+  if (v === undefined || v === null || v === '') return { status: 'absent' };
+  const invalid = (why: string): DeploymentParamResolution => ({
+    status: 'invalid',
+    diagnostic: { code: 'INVALID_DEPLOYMENT_PAYLOAD', severity: 'error', message: `Stored DOE deployment payload cannot be used: ${why}.` }
+  });
+  if (typeof v === 'string') {
+    let parsed: unknown;
+    try { parsed = JSON.parse(v); } catch { return invalid('it is not valid JSON'); }
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return { status: 'ok', deployment: parsed };
+    return invalid('it is not a JSON object');
+  }
+  if (typeof v === 'object' && !Array.isArray(v)) return { status: 'ok', deployment: v };
+  return invalid('it is not an object');
+}
+
+export type DOELaplaceResult =
+  | { ok: true; coefficients: number[] }
+  | { ok: false; noSource?: boolean; diagnostic: DOEDiagnostic };
+
+const unwrapValue = (raw: any): any => {
+  let v = raw;
+  while (v && typeof v === 'object' && !Array.isArray(v) && 'value' in v) v = v.value;
+  return v;
+};
+
+/**
+ * Ascending polynomial c0..c_maxDegree of an RSM DOE block in its first factor, every other factor at 0.
+ * With a deployment the coefficients are exact; without one the legacy equation is evaluated (strictly).
+ * `doeParams` is the DOE_MODEL parameter object (wrapped or plain values).
+ */
+export function deriveDOELaplacePolynomial(doeParams: any, maxDegree: number): DOELaplaceResult {
+  const fail = (message: string, noSource = false): DOELaplaceResult => ({
+    ok: false, ...(noSource ? { noSource: true } : {}),
+    diagnostic: { code: 'DOE_LAPLACE_SYNC_FAILED', severity: 'error', message: `LAPLACE_TRANSFORM could not take the polynomial from the DOE model: ${message}` }
+  });
+  if (!Number.isInteger(maxDegree) || maxDegree < 0) return fail(`maxDegree ${String(maxDegree)} is not an integer >= 0.`);
+  const params = doeParams || {};
+
+  let dep = resolveDeploymentParam(params.deploymentModel);
+  if (dep.status === 'absent' && params.params) dep = resolveDeploymentParam(params.params.deploymentModel);
+  if (dep.status === 'invalid') return fail(dep.diagnostic.message);
+  if (dep.status === 'ok') {
+    const d = dep.deployment;
+    if (d.schemaVersion !== 1 || d.modelType !== 'RSM') return fail('the deployment is not a schemaVersion 1 RSM model.');
+    const errs = validateDOEModelResult(d).filter(x => x.severity === 'error');
+    if (errs.length > 0) return fail(errs.map(e => e.message).join('; '));
+    const coefficients = new Array(maxDegree + 1).fill(0);
+    coefficients[0] = d.rsm.intercept;
+    for (const t of d.rsm.terms) {
+      if (!t.factors.every((f: number) => f === 0)) continue;
+      const p = t.powers.reduce((a: number, b: number) => a + b, 0);
+      if (p > maxDegree) return fail(`term "${t.name}" has degree ${p}, above maxDegree ${maxDegree}.`);
+      coefficients[p] += t.coeff;
+    }
+    return { ok: true, coefficients };
+  }
+
+  // Legacy block without a deployment: evaluate the equation text.
+  const equationStr = unwrapValue(params.equation);
+  if (typeof equationStr !== 'string' || equationStr.trim() === '') return fail('the block has no model payload and no equation.', true);
+  const inputNamesRaw = unwrapValue(params.inputNames);
+  const inputNames: string[] = Array.isArray(inputNamesRaw) && inputNamesRaw.length > 0 ? inputNamesRaw : ['X1'];
+  const factorName = inputNames[0] || 'X1';
+  let normalized = equationStr.replace(/·/g, '*').replace(/²/g, '^2').replace(/³/g, '^3').replace(/⁴/g, '^4');
+  if (normalized.includes('=')) normalized = normalized.split('=')[1].trim();
+  const values: number[] = [];
+  for (let i = 0; i <= maxDegree; i++) {
+    const scope: Record<string, number> = {};
+    inputNames.forEach(f => { scope[f] = 0; });
+    scope[factorName] = i;
+    let val: unknown;
+    try { val = math.evaluate(normalized, scope); } catch (e: any) { return fail(`the equation cannot be evaluated (${e?.message || e}).`); }
+    if (typeof val !== 'number' || !Number.isFinite(val)) return fail(`the equation gives a non-finite value at ${factorName} = ${i}.`);
+    values.push(val);
+  }
+  const V: number[][] = [];
+  for (let i = 0; i <= maxDegree; i++) V.push(Array.from({ length: maxDegree + 1 }, (_, j) => Math.pow(i, j)));
+  let coefficients: number[];
+  try {
+    const sol = math.lusolve(V, values) as any;
+    coefficients = sol.map((row: any) => Array.isArray(row) ? row[0] : row).map((c: number) => Math.abs(c) < 1e-9 ? 0 : c);
+  } catch (e: any) { return fail(`the polynomial fit failed (${e?.message || e}).`); }
+  if (!coefficients.every(Number.isFinite)) return fail('the polynomial fit gave non-finite coefficients.');
+  return { ok: true, coefficients };
+}
+
 let xbExportSeq = 0;
+let vlabExportSeq = 0;
 
 /**
  * Creates an X-Bridges block from a canonical DOE result.
@@ -486,7 +590,8 @@ export function createXBridgesDOEBlock(
   if ('diagnostics' in resolved) {
     return { success: false, diagnostics: resolved.diagnostics };
   }
-  const deployment = resolved.deployment;
+  // The block owns a copy: later changes to the DOE result never reach it (DOE-R18).
+  const deployment = structuredClone(resolved.deployment);
 
   const factorOrder = deployment.factorOrder;
   const responseName = deployment.responseName;
@@ -562,11 +667,13 @@ export function createVLabDOEBlock(
   if ('diagnostics' in resolved) {
     return { success: false, diagnostics: resolved.diagnostics };
   }
-  const deployment = resolved.deployment;
+  // The block owns a copy: later changes to the DOE result never reach it (DOE-R18).
+  const deployment = structuredClone(resolved.deployment);
 
   const factorOrder = deployment.factorOrder;
   const responseName = deployment.responseName;
-  const id = nodeId || `doe_vlab_${Date.now()}`;
+  const seq = ++vlabExportSeq;
+  const id = nodeId || `doe_vlab_${Date.now()}_${seq}`;
   const modelType = deployment.modelType;
   const equation = ('equation' in result && result.equation) ? result.equation : `${responseName} = f_${modelType}(${factorOrder.join(', ')})`;
 
@@ -598,7 +705,7 @@ export function createVLabDOEBlock(
   return {
     id,
     type: 'doe_custom',
-    position: { x: 400, y: 300 },
+    position: { x: 400 + ((seq - 1) % 8) * 40, y: 300 + ((seq - 1) % 8) * 40 },
     data: {
       id,
       name: `${modelType} Model`,

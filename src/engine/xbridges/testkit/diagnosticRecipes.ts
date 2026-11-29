@@ -110,6 +110,13 @@ const nanThen = (block: BlockSpec, value: number, outPort: string): ModelSpec =>
   };
 };
 
+/** DOE_MODEL (legacy equation) -> Laplace Transform 'doe' port; the transform's input u comes from a constant. */
+const doeLaplace = (equation: string, factor: string): [ModelSpec] => [{
+  blocks: [konst('k', 1), konst('k2', 1), { id: 'm', type: 'DOE_MODEL', params: { modelType: 'RSM', equation, inputNames: [factor] } },
+    { id: 'l', type: 'LAPLACE_TRANSFORM', params: { mappingType: 'denominator', maxDegree: 3 } }, term('t')],
+  wires: ['k.out -> m.in1', 'm.out -> l.doe', 'k2.out -> l.u', 'l.y -> t.u'],
+}];
+
 const doeFault = (note: string, params: Record<string, unknown>, value: unknown = 1, viaAsin = false): DiagnosticRecipe => ({
   note,
   provoke: () => live(viaAsin ? nanThen({ id: 'm', type: 'DOE_MODEL', params: { inputNames: ['X1'], ...params } }, value as number, 'out') : doeChain(params, value)),
@@ -182,6 +189,11 @@ export const DIAGNOSTIC_RECIPES: Record<string, DiagnosticRecipe> = {
     'Vector Divide with denominator 0: BlockDefinitions.ts:273 (VectorDiv, line 2290); clean denominator 2',
     [{ blocks: [konst('n', 1), konst('d', 0), { id: 'v', type: 'VectorDiv' }, term('t')], wires: ['n.out -> v.in1', 'd.out -> v.in2', 'v.out -> t.u'] }],
     [{ blocks: [konst('n', 1), konst('d', 2), { id: 'v', type: 'VectorDiv' }, term('t')], wires: ['n.out -> v.in1', 'd.out -> v.in2', 'v.out -> t.u'] }],
+  ),
+  DOE_LAPLACE_SYNC_FAILED: liveRecipe(
+    'DOE_MODEL (no deployment) whose equation names a factor "Speed (rpm)" that cannot be parsed, wired to the DOE port of a Laplace Transform: XbridgesEngine.ts constructor pre-sync, re-emitted at compile; clean uses a parsable equation',
+    doeLaplace('Y = 1 + 2·Speed (rpm)', 'Speed (rpm)'),
+    doeLaplace('Y = 1 + 2*X1', 'X1'),
   ),
   EXECUTION_EXCEPTION: doeFault(
     'DOE_MODEL Taguchi with a null level entry (file-only value, not enterable in the UI) throws inside execute; the code is only stored in nextState.lastFault (BlockDefinitions.ts:3350), the engine reports BLOCK_RUNTIME_FAULT',

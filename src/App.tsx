@@ -1,3 +1,4 @@
+import { toLegacyCompatibleResult } from './engine/doe/legacyCompatible';
 import React, { useState, useRef, useEffect, useCallback, useMemo, MouseEvent, KeyboardEvent, ChangeEvent, Profiler, startTransition, lazy, Suspense } from 'react';
 import { recordRenderCommit, resetProjectLoadTelemetry } from './features/sysml/performance/renderTelemetry';
 import { projectExternalEndpoints, projectExternalEndpointSignature, projectSimSources, buildSimEndpoints } from './engine/trmSim/simEndpoints';
@@ -4624,20 +4625,7 @@ const ADIA = () => {
       return;
     }
     const Y = data.map(r => r[headers.length - 1]);
-    const legacyCompatible = {
-      ...res,
-      canonicalResult: res,
-      type: 'RSM',
-      Beta: res.details?.Beta,
-      Beta_coded: res.details?.Beta_coded,
-      R2: res.rSquared,
-      R2Adj: res.adjustedRSquared,
-      F: res.fStatistic,
-      P: res.pValue,
-      fits: res.details?.predicted,
-      residuals: res.details?.residuals,
-      actuals: Y
-    };
+    const legacyCompatible = toLegacyCompatibleResult(res, Y);
     setResults(legacyCompatible);
     setActiveModel('RSM');
     addError('info', `RSM Calculated: R² = ${((res.rSquared ?? 0) * 100).toFixed(2)}%`);
@@ -4654,17 +4642,7 @@ const ADIA = () => {
       return;
     }
     const Y = data.map(r => r[headers.length - 1]);
-    const legacyCompatible = {
-      ...res,
-      canonicalResult: res,
-      type: 'GMDH',
-      model: res.details?.model,
-      R2: res.rSquared,
-      R2Adj: res.adjustedRSquared,
-      fits: res.details?.predicted,
-      residuals: res.details?.residuals,
-      actuals: Y
-    };
+    const legacyCompatible = toLegacyCompatibleResult(res, Y);
     setResults(legacyCompatible);
     setActiveModel('GMDH');
     addError('info', `GMDH Trained: R² = ${((res.rSquared ?? 0) * 100).toFixed(2)}%`);
@@ -4686,20 +4664,7 @@ const ADIA = () => {
       return;
     }
     const Y = data.map(r => r[headers.length - 1]);
-    const legacyCompatible = {
-      ...res,
-      canonicalResult: res,
-      type: 'Taguchi',
-      snRatios: res.details?.snRatios,
-      factorLevels: res.details?.factorLevels,
-      objective: taguchiConfig.objective,
-      targetValue: taguchiConfig.targetValue,
-      R2: res.rSquared,
-      grandMean: res.details?.grandMeanY,
-      fits: res.details?.predicted,
-      residuals: res.details?.residuals,
-      actuals: Y
-    };
+    const legacyCompatible = toLegacyCompatibleResult(res, Y, { objective: taguchiConfig.objective, targetValue: taguchiConfig.targetValue });
     setResults(legacyCompatible);
     setActiveModel('Taguchi');
     addError('info', `Taguchi Analysis Completed. R² = ${((res.rSquared ?? 0) * 100).toFixed(2)}%`);

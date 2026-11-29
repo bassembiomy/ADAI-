@@ -25,7 +25,8 @@ import {
   Hash, TrendingUp, Monitor, Download, LogIn, LogOut, ChevronLeft, Zap, Settings, ZapOff, Cpu, Wind, Filter, Eye,
   GraduationCap, ArrowRightCircle, ArrowLeftCircle, Cloud, CheckCircle2, AlertCircle, FileText
 } from 'lucide-react';
-import { XBRIDGES_CATEGORIES, BLOCK_LIBRARY, getPolynomialCoefficients, trimLeadingZeros } from '../../engine/xbridges/BlockDefinitions';
+import { deriveDOELaplacePolynomial } from '../../engine/doe/integration';
+import { XBRIDGES_CATEGORIES, BLOCK_LIBRARY, trimLeadingZeros } from '../../engine/xbridges/BlockDefinitions';
 import type { XBMappingV1 } from '../../utils/stateMachine/xbModel';
 import {
   reconcileXBBoundaryMappings,
@@ -2321,14 +2322,16 @@ export const XbridgesWorkspace: React.FC<{
             const mappingType = node.data.params?.mappingType || 'denominator';
             const maxDegree = Number(node.data.params?.maxDegree) || 3;
             
-            if (equationStr && (
+            if ((equationStr || sourceNode.data.params?.deploymentModel) && (
               node.data.params?.equation !== equationStr || 
               node.data.params?.lastFactor !== factorName || 
               node.data.params?.lastMaxDegree !== maxDegree || 
               node.data.params?.lastMappingType !== mappingType
             )) {
-              const coeffs = getPolynomialCoefficients(equationStr, factorName, inputNames, maxDegree);
-              const poly = trimLeadingZeros([...coeffs].reverse());
+              const derived = deriveDOELaplacePolynomial(sourceNode.data.params, maxDegree);
+              // On failure the LAPLACE parameters stay as they are (the engine reports DOE_LAPLACE_SYNC_FAILED at compile).
+              if (!derived.ok) return node;
+              const poly = trimLeadingZeros([...derived.coefficients].reverse());
               
               const newParams = { ...node.data.params };
               if (mappingType === 'denominator') {

@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import Plot from './PlotlyRenderer';
 import { tDistCritical } from '../../engine/doe/statistics';
 import type { DOEModelResult } from '../../engine/doe/types';
-import { evaluateDOEModelDetailed } from '../../engine/doe/modelEvaluator';
+import { createSurfaceZEvaluator } from '../../engine/doe/doeWorker';
 import { getSharedDOEWorkerClient } from '../../services/doeWorkerClient';
 
 export type PlotType =
@@ -281,15 +281,21 @@ export function preparePlotlyDataAndLayout({
 
     const traces: any[] = [];
     const layoutAxes: any = {};
-    const grandMean = isSN
-      ? (results.details?.grandMeanSN ?? results.grandMeanSN ?? 0)
+    const grandMeanRaw = isSN
+      ? (results.details?.grandMeanSN ?? results.grandMeanSN)
       : (results.details?.grandMeanY ?? results.grandMeanY ?? 0);
+    const grandMean: number | undefined =
+      typeof grandMeanRaw === 'number' && Number.isFinite(grandMeanRaw) ? grandMeanRaw : undefined;
 
     factorLevels.forEach((fl: any, idx: number) => {
       const factorName = fl.factorName || fl.factor;
       const sortedMeans = [...fl.means].sort((a: any, b: any) => a.level - b.level);
       const x = sortedMeans.map((m: any) => `L${m.level}`);
-      const y = sortedMeans.map((m: any) => isSN ? (m.snr ?? m.meanSN ?? 0) : m.meanY);
+      const y = sortedMeans.map((m: any) => {
+        if (!isSN) return m.meanY;
+        const v = m.snr ?? m.meanSN;
+        return typeof v === 'number' && Number.isFinite(v) ? v : null;
+      });
 
       traces.push({
         x,
@@ -339,7 +345,7 @@ export function preparePlotlyDataAndLayout({
           zeroline: false
         },
         ...layoutAxes,
-        shapes: [
+        shapes: grandMean === undefined ? [] : [
           {
             type: 'line',
             x0: 0,
@@ -351,7 +357,7 @@ export function preparePlotlyDataAndLayout({
             line: { color: '#666', width: 1.5, dash: 'dash' }
           }
         ],
-        annotations: [
+        annotations: grandMean === undefined ? [] : [
           {
             xref: 'paper',
             yref: 'y',
@@ -409,61 +415,15 @@ export function preparePlotlyDataAndLayout({
     };
   }
 
-  const k = headers.length - 1;
   const zGrid: number[][] = surfaceGrid?.zGrid ? [...surfaceGrid.zGrid] : [];
-  const beta = results?.details?.physicalCoefficients || results?.details?.Beta || results?.Beta;
 
   if (!surfaceGrid?.zGrid) {
+    const evalZ = createSurfaceZEvaluator(results, data, headers, factors, holdValues);
     for (let j = 0; j < yRange.length; j++) {
       const rowZ: number[] = [];
-      for (let i = 0; i < xRange.length; i++) {
-      const currentFactors = [...holdValues];
-      while (currentFactors.length < k) currentFactors.push(0);
-      currentFactors[idxX] = xRange[i];
-      currentFactors[idxY] = yRange[j];
-
-      let z = NaN;
-      if (resolvedModelType === 'RSM' && beta) {
-        let val = beta[0];
-        for (let f = 0; f < k; f++) val += (beta[f + 1] || 0) * currentFactors[f];
-        for (let f = 0; f < k; f++) val += (beta[k + 1 + f] || 0) * currentFactors[f] * currentFactors[f];
-        let idx = 2 * k + 1;
-        for (let f = 0; f < k; f++) {
-          for (let g = f + 1; g < k; g++) {
-            val += (beta[idx] || 0) * currentFactors[f] * currentFactors[g];
-            idx++;
-          }
-        }
-        z = val;
-      } else if (resolvedModelType === 'GMDH') {
-        if (gmdhModel && typeof gmdhModel.predict === 'function') {
-          try {
-            const pred = gmdhModel.predict(currentFactors.slice(0, k));
-            z = Number.isFinite(pred) ? pred : NaN;
-          } catch {
-            z = NaN;
-          }
-        } else if (gmdhDeployment) {
-          const evalRes = evaluateDOEModelDetailed(gmdhDeployment, currentFactors.slice(0, k));
-          z = evalRes.success && Number.isFinite(evalRes.value) ? evalRes.value : NaN;
-        }
-      } else if (resolvedModelType === 'Taguchi') {
-        const factorLevels = results?.details?.factorLevels || results?.factorLevels || [];
-        const grandMean = results?.details?.grandMeanY ?? results?.grandMean ?? 0;
-        let val = grandMean;
-        factorLevels.forEach((fl: any, fIdx: number) => {
-          const curVal = currentFactors[fIdx];
-          if (fl.means && fl.means.length > 0) {
-            const sorted = [...fl.means].sort((a: any, b: any) => Math.abs(a.level - curVal) - Math.abs(b.level - curVal));
-            if (sorted[0]) val += (sorted[0].meanY - grandMean);
-          }
-        });
-        z = val;
-      }
-      rowZ.push(Number.isFinite(z) ? z : NaN);
+      for (let i = 0; i < xRange.length; i++) rowZ.push(evalZ(xRange[i], yRange[j]));
+      zGrid.push(rowZ);
     }
-    zGrid.push(rowZ);
-  }
   }
 
   const hasFiniteZ = zGrid.some(row => row.some(val => Number.isFinite(val)));

@@ -39,6 +39,7 @@ const EXPECTED: Record<string, 'error' | 'warning' | 'info'> = {
   DIMENSION_MISMATCH: 'error',
   DISCRETE_BLOCK_CONTINUOUS_SAMPLE_TIME: 'error',
   DIVIDE_BY_ZERO: 'warning',
+  DOE_LAPLACE_SYNC_FAILED: 'error',
   EXECUTION_EXCEPTION: 'error',
   FIXED_STEP_INVALID: 'error',
   FRAME_INCONSISTENCY: 'warning',

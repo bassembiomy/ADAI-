@@ -14,6 +14,7 @@ import {
   evaluateDOEModelDetailed,
   evaluateLegacyDOEEquationDetailed
 } from '../doe/modelEvaluator';
+import { resolveDeploymentParam } from '../doe/integration';
 import { MpcSolver } from './MpcSolver';
 import {
   xbConvertScalar,
@@ -285,7 +286,7 @@ const divideByZeroDiagnostic = (divisors: any[]): { diagnostic?: BlockDiagnostic
     : {};
 
 /** DOE_MODEL faults that are typed error diagnostics (XBV-034); the evaluator's other codes stay inside the block fault. */
-const DOE_TYPED_FAULT_CODES = new Set(['EXECUTION_EXCEPTION', 'INVALID_GMDH_LAYERS', 'INVALID_TAGUCHI_LEVELS', 'NO_MODEL_CONFIGURED', 'NON_FINITE_INPUT']);
+const DOE_TYPED_FAULT_CODES = new Set(['EXECUTION_EXCEPTION', 'INVALID_GMDH_LAYERS', 'INVALID_TAGUCHI_LEVELS', 'NO_MODEL_CONFIGURED', 'NON_FINITE_INPUT', 'INVALID_DEPLOYMENT_PAYLOAD']);
 const doeFaultDiagnostic = (d: any): { diagnostic?: BlockDiagnostic } =>
   d && typeof d.code === 'string' && DOE_TYPED_FAULT_CODES.has(d.code)
     ? { diagnostic: { code: d.code, severity: 'error', message: String(d.message ?? d.code) } }
@@ -3787,15 +3788,8 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
       ? params.modelType.value : (params.modelType || 'RSM');
 
     // Resolve the canonical deployment payload ({label,value} wrapper and/or JSON string both accepted).
-    const resolveDeployment = (raw: any): any => {
-      let d = raw;
-      if (typeof d === 'object' && d !== null && 'value' in d) d = d.value;
-      if (typeof d === 'string') {
-        try { d = JSON.parse(d); } catch { d = null; }
-      }
-      return d;
-    };
-    const factoryDeployment = resolveDeployment(params.deploymentModel);
+    const factoryResolved = resolveDeploymentParam(params.deploymentModel);
+    const factoryDeployment = factoryResolved.status === 'ok' ? factoryResolved.deployment : null;
     // Port order is the canonical factorOrder; never let stale inputNames desync ports from the model.
     const portNames: string[] = (factoryDeployment && factoryDeployment.schemaVersion === 1
       && Array.isArray(factoryDeployment.factorOrder) && factoryDeployment.factorOrder.length > 0
@@ -3811,11 +3805,20 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
         try {
           const rawInputs = ins.map(Number);
 
-          // 1. Prefer canonical DOEDeploymentModel if available
-          const deployment = resolveDeployment(p.deploymentModel || (p.params && p.params.deploymentModel));
+          // 1. Prefer canonical DOEDeploymentModel if available. A stored payload that cannot be used never falls back to
+          // the (rounded) display equation; only a block without any payload takes the legacy path.
+          let dp = resolveDeploymentParam(p.deploymentModel);
+          if (dp.status === 'absent' && p.params) dp = resolveDeploymentParam(p.params.deploymentModel);
 
-          if (deployment && deployment.schemaVersion === 1) {
-            const res = evaluateDOEModelDetailed(deployment, rawInputs);
+          if (dp.status === 'invalid') {
+            return {
+              outputs: [NaN],
+              error: dp.diagnostic.message, ...doeFaultDiagnostic(dp.diagnostic),
+              nextState: { ...(state || {}), lastFault: dp.diagnostic }
+            };
+          }
+          if (dp.status === 'ok') {
+            const res = evaluateDOEModelDetailed(dp.deployment, rawInputs);
             if (!res.success) {
               return {
                 outputs: [NaN],
@@ -3897,7 +3900,7 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
                 grandMean: Number(grandMean),
                 factorLevels: factorLevels.map((f: any, i: number) => ({
                   factorName: f?.factorName || f?.factor || inputNamesArr[i] || `X${i + 1}`,
-                  levels: (f?.means || f?.levels || []).map((m: any) => ({ level: m.level, meanY: m.meanY, snr: m.meanSN ?? m.snr ?? 0 }))
+                  levels: (f?.means || f?.levels || []).map((m: any) => ({ level: m.level, meanY: m.meanY, snr: m.meanSN ?? m.snr }))
                 }))
               }
             };

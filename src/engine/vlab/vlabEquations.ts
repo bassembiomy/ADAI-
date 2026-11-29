@@ -1,4 +1,5 @@
 import { EquationContext } from './types';
+import { resolveDeploymentParam } from '../doe/integration';
 import { numericParam, stringParam, vectorParam, unwrapParam, parseNumeric, VLabParamError } from './vlabParams';
 import { scalarInput, vectorInput } from './vlabVectorPorts';
 import { historyAt, movingAverageSpec } from './vlabHistory';
@@ -2451,14 +2452,7 @@ export const blockEquations: Record<string, BlockEquationFactory> = {
   // A net label only names the net its single port is wired to: it has no through variable, hence no residual.
   conn_label: () => [],
   doe_custom: ({ across, branch, params, nodeId, ctx, ports, portLabels }) => {
-    let deployment: any = unwrapParam(params?.deploymentModel);
-    if (typeof deployment === 'string') {
-      try {
-        deployment = JSON.parse(deployment);
-      } catch {
-        deployment = null;
-      }
-    }
+    const deploymentParam = resolveDeploymentParam(params?.deploymentModel);
 
     // Inputs are selected by port id (in1..inN, in factorOrder order), never by position in `across`: `across` carries one entry
     // per declared port INCLUDING the output `out`, in the node's port order, so a positional read would hand the model N+1
@@ -2476,7 +2470,13 @@ export const blockEquations: Record<string, BlockEquationFactory> = {
     };
 
     let y = NaN;
-    if (deployment && deployment.schemaVersion === 1) {
+    if (deploymentParam.status === 'invalid') {
+      // A stored payload that cannot be used never falls back to the rounded display equation.
+      if (params) params._runtimeDiagnostic = deploymentParam.diagnostic;
+      if (ctx?.parameters && nodeId) ctx.parameters[`${nodeId}_fault`] = deploymentParam.diagnostic;
+      y = NaN;
+    } else if (deploymentParam.status === 'ok') {
+      const deployment = deploymentParam.deployment;
       const nFactors = Array.isArray(deployment.factorOrder) ? deployment.factorOrder.length : doeInputIds.length;
       const res = evaluateDOEModelDetailed(deployment, doeInputs(nFactors));
       if (!res.success) {

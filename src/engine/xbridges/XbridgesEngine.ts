@@ -1,6 +1,7 @@
 // src/engine/xbridges/XbridgesEngine.ts
 import { XModel, XBlock, ModelDiagnostic, SolverOptions, BlockEvalContext } from './types';
-import { BLOCK_LIBRARY, nextEventTimeOf, resetTwinRunState, getPolynomialCoefficients, trimLeadingZeros, effectivePortUnit } from './BlockDefinitions';
+import { deriveDOELaplacePolynomial } from '../doe/integration';
+import { BLOCK_LIBRARY, nextEventTimeOf, resetTwinRunState, trimLeadingZeros, effectivePortUnit } from './BlockDefinitions';
 import { VectorUtils } from './VectorUtils';
 import { runModelChecks, getBlockSampleTime, evaluateBlockParameters, parameterKindsOf, describeParameterProblem } from './modelChecks';
 import { evaluateParameter } from './parameterEvaluation';
@@ -106,6 +107,8 @@ export class XbridgesEngine {
     this.signalValues.set(`${blockId}.${portId}`, value);
   }
 
+  private laplaceSyncFailures: { blockId: string; message: string }[] = [];
+
   constructor(model: XModel) {
     this.model = model;
 
@@ -130,15 +133,12 @@ export class XbridgesEngine {
           // Only polynomial (RSM) models have a meaningful s-domain polynomial; GMDH/Taguchi equations are placeholders.
           const srcModelType = sourceBlock?.params?.modelType?.value || sourceBlock?.params?.modelType || 'RSM';
           if (sourceBlock && sourceBlock.type === 'DOE_MODEL' && srcModelType === 'RSM') {
-            const equationStr = sourceBlock.params?.equation?.value || sourceBlock.params?.equation || '';
-            const inputNames = sourceBlock.params?.inputNames?.value || sourceBlock.params?.inputNames || ['X1'];
-            const factorName = inputNames[0] || 'X1';
             const mappingType = b.params.mappingType || 'denominator';
             const maxDegree = b.params.maxDegree !== undefined ? Number(b.params.maxDegree) : 3;
-            
-            if (equationStr) {
-              const coeffs = getPolynomialCoefficients(equationStr, factorName, inputNames, maxDegree);
-              const poly = trimLeadingZeros([...coeffs].reverse());
+            const derived = deriveDOELaplacePolynomial(sourceBlock.params, maxDegree);
+            if (derived.ok) {
+              const equationStr = sourceBlock.params?.equation?.value || sourceBlock.params?.equation || '';
+              const poly = trimLeadingZeros([...derived.coefficients].reverse());
               if (mappingType === 'denominator') {
                 b.params.denominator = poly;
                 b.params.numerator = [1];
@@ -146,7 +146,10 @@ export class XbridgesEngine {
                 b.params.numerator = poly;
                 b.params.denominator = b.params.defaultDenominator || [1, 1];
               }
-              b.params.equation = equationStr;
+              if (equationStr) b.params.equation = equationStr;
+            } else if (!derived.noSource) {
+              // The LAPLACE parameters stay as they are; compile() reports it (the constructor's diagnostics are reset there).
+              this.laplaceSyncFailures.push({ blockId: b.id, message: derived.diagnostic.message });
             }
           }
         }
@@ -491,6 +494,9 @@ export class XbridgesEngine {
     resetTwinRunState(); // run-level state held outside the blocks starts from its initial value (XBV-188)
     this.diagnostics = [];
     this.fatal = false;
+    for (const f of this.laplaceSyncFailures) {
+      this.diagnostics.push({ severity: 'error', code: 'DOE_LAPLACE_SYNC_FAILED', message: f.message, blockIds: [f.blockId] });
+    }
     this.flatten();
     this.resolveParameters();
     this.buildInputIndex();

@@ -14,7 +14,7 @@ import { Solvers } from '../Solvers';
 import { buildModel, runModel, type ModelSpec } from '../testkit';
 import { evaluateDOEModelDetailed, evaluateLegacyDOEEquationDetailed } from '../../doe/modelEvaluator';
 import { fitRSM, fitGMDH, fitTaguchi, normalizeInputDataset } from '../../doe/statistics';
-import { createVLabDOEBlock, createXBridgesDOEBlock, validateDOEModelResult } from '../../doe/integration';
+import { createVLabDOEBlock, createXBridgesDOEBlock, validateDOEModelResult, resolveDeploymentParam, deriveDOELaplacePolynomial } from '../../doe/integration';
 
 const codes = (d: { code: string }[]) => d.map((x) => x.code);
 
@@ -730,6 +730,9 @@ describe('4. DOE diagnostic codes: one recipe per emitted code, each asserts cod
     ['INVALID_EQUATION_STRING', () => legacy('', ['a'], [1])],
     ['SECURITY_VALIDATION_FAILED', () => legacy('y = process', ['a'], [1])],
     ['EQUATION_PARSE_ERROR', () => legacy('y = 2 +* ', ['a'], [1])],
+    // integration.ts (WP-C): the stored deployment parameter of a block and the LAPLACE pre-sync
+    ['INVALID_DEPLOYMENT_PAYLOAD', () => { const r = resolveDeploymentParam('{corrupt'); return r.status === 'invalid' ? [r.diagnostic] : []; }],
+    ['DOE_LAPLACE_SYNC_FAILED', () => { const r = deriveDOELaplacePolynomial({ equation: 'Y = 1 + 2*Speed (rpm)', inputNames: ['Speed (rpm)'] }, 3); return r.ok ? [] : [r.diagnostic]; }],
   ];
 
   for (const [code, run, severity = 'error'] of recipes) {
@@ -771,7 +774,8 @@ describe('4. DOE diagnostic codes: one recipe per emitted code, each asserts cod
     expect([...found].filter((c) => !covered.has(c)).sort()).toEqual([]);
     expect([...covered].filter((c) => !found.has(c)).sort()).toEqual([]);
     // 49 distinct codes (41 + INVALID_POLY_ORDER, INVALID_COEFFICIENT_COUNT, FACTOR_NAME_MISMATCH, DUPLICATE_FACTOR_LEVEL + 4 new in statistics.ts); statistics.ts 13.
-    expect(found.size).toBe(49);
+    // WP-C adds INVALID_DEPLOYMENT_PAYLOAD and DOE_LAPLACE_SYNC_FAILED (integration.ts): 51.
+    expect(found.size).toBe(51);
     expect(byFile.get('statistics.ts')!.size).toBe(14);
   });
   it('severity: the codes the sources give severity warning are exactly ZERO_VARIANCE_RESPONSE, INSUFFICIENT_DEGREES_OF_FREEDOM, SATURATED_DESIGN_UNESTIMABLE_INFERENCE, SNR_UNDEFINED; the rest are error', () => {
