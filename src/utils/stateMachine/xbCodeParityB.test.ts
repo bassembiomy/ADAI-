@@ -165,6 +165,12 @@ const scenariosFor = (type: string): Scenario[] => {
   if (scalarIn) out.push({ name: 'const0.7', spec: drive([K]), probes });
   if (scalarIn) out.push({ name: 'sine', spec: drive([WA]), probes });
   if (scalarIn && ins.length >= 2) out.push({ name: 'sine+sine2', spec: drive([WA, WB, K]), probes });
+  // the block's default (inherited) sample time: a different code path in the generator (e.g. RATE_LIMITER's first-tick guard on
+  // sim_time), which a strict float32 compile must also accept (XBV-434 verifier, 2026-11-28)
+  if (scalarIn && Object.keys(params).some((k) => k === 'sampleTime' || k === 'sample_time')) {
+    const d = drive([WA]);
+    out.push({ name: 'sine, inherited sample time', spec: { ...d, blocks: [{ id: 'b', type, params: {} }, ...d.blocks.slice(1)] }, probes });
+  }
   if (type === 'Sum' || type === 'SUM_JUNCTION') {
     const d = drive([WA, WB]);
     out.push({ name: 'sine+sine2 signs +-', spec: { ...d, blocks: [{ id: 'b', type, params: { ...params, signs: '+-' } }, ...d.blocks.slice(1)] }, probes });
