@@ -84,11 +84,10 @@ async function runTriple(spec: ModelSpec, probe: string, precision: Precision, c
 const SINE = { type: 'WaveformGen', params: { type: 'Sine', amp: 1.3, freq: 0.37, phase: 0.2 } };
 const GAINS = { Kp: 1.37, Ki: 0.731, Kd: 0.0913, N: 10, sampleTime: DT, min: -1e9, max: 1e9 };
 const BLOCKS = ['PID_BASIC', 'PID_CONTROLLER'] as const;
-// The canvas refuses 'trapezoidal' (PARAMETER_OPTION_INVALID: forward_euler, backward_euler, tustin) and the PID_CONTROLLER validator too;
-// the embedded PID_BASIC accepts it (as tustin-like), so it is compared interpreter = C only.
-const methodsOf = (type: (typeof BLOCKS)[number]): string[] => (type === 'PID_BASIC'
-  ? ['forward_euler', 'backward_euler', 'trapezoidal', 'tustin'] : ['forward_euler', 'backward_euler', 'tustin']);
-const CASES = BLOCKS.flatMap((type) => methodsOf(type).map((method) => ({ type, method })));
+// The canvas refuses 'trapezoidal' (PARAMETER_OPTION_INVALID: forward_euler, backward_euler, tustin) and the embedded builder refuses
+// it for both PID_CONTROLLER and PID_BASIC (XBV-448), so 'trapezoidal' has no parity case; see the XBV-448 refusal block below.
+const METHODS = ['forward_euler', 'backward_euler', 'tustin'];
+const CASES = BLOCKS.flatMap((type) => METHODS.map((method) => ({ type, method })));
 
 const pidSpec = (type: (typeof BLOCKS)[number], method: string): ModelSpec => type === 'PID_BASIC'
   ? {
@@ -119,6 +118,35 @@ describe('XBV-442 PID with Kd != 0: interpreter = C = canvas', () => {
       const ulps = t.interpreter.map((v, k) => ulpDistance(v, t.c[k], 'float32'));
       expect(Math.max(...ulps)).toBe(0);
     }, 120_000);
+  }
+});
+
+// ------------------------------------------------------------------ XBV-448 trapezoidal refused like the canvas and PID_CONTROLLER
+describe('XBV-448 PID method trapezoidal is refused by the embedded builder (PID_BASIC as PID_CONTROLLER)', () => {
+  const refusalOf = (b: ParityBuild) => b.diagnostics.filter((d) => d.severity === 'error' && d.code === 'XB_PARAMETER_INVALID');
+  for (const precision of ['float64', 'float32'] as Precision[]) {
+    it(`PID_BASIC trapezoidal ${precision}: XB_PARAMETER_INVALID error, model not built`, () => {
+      const b = buildTyped(pidSpec('PID_BASIC', 'trapezoidal'), { solver: 'discrete', dt: DT }, precision);
+      expect(b.ok).toBe(false);
+      expect(b.ir).toBeUndefined();
+      expect(refusalOf(b).map((d) => d.message)).toEqual([
+        "PID_BASIC 'p': method 'trapezoidal' is not one of the allowed values: forward_euler, backward_euler, tustin.",
+      ]);
+    });
+  }
+  it('PID_BASIC trapezoidal refusal message is the PID_CONTROLLER message with the block name swapped', () => {
+    const basic = refusalOf(buildTyped(pidSpec('PID_BASIC', 'trapezoidal'), { solver: 'discrete', dt: DT }, 'float64'));
+    const ctrl = refusalOf(buildTyped(pidSpec('PID_CONTROLLER', 'trapezoidal'), { solver: 'discrete', dt: DT }, 'float64'));
+    expect(ctrl.map((d) => d.code)).toEqual(basic.map((d) => d.code));
+    expect(basic[0]?.message).toBe(ctrl[0]?.message?.replace("PID_CONTROLLER 'p'", "PID_BASIC 'p'"));
+  });
+  for (const method of ['forward_euler', 'backward_euler', 'tustin']) {
+    it(`PID_BASIC ${method} still builds`, () => {
+      const b = buildTyped(pidSpec('PID_BASIC', method), { solver: 'discrete', dt: DT }, 'float64');
+      expect(b.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+      expect(b.ok).toBe(true);
+      expect(b.ir).toBeDefined();
+    });
   }
 });
 
