@@ -132,6 +132,15 @@ describe('WP-B DOE-R11 surface worker evaluates the canonical deployment, holds 
     g.yRange.forEach((y, j) => g.xRange.forEach((x, i) => expect(Math.abs(g.zGrid[j][i] - (1 + 2 * x + 3 * y + 4 * x * x + 5 * y * y + 6 * x * y))).toBeLessThan(1e-9)));
   });
 
+  it('DOE-R11 a refused GMDH payload (10-coefficient neuron under polynomialOrder 2) with a callable predict gives an all-NaN grid, not the live predict value', () => {
+    const legacy = {
+      modelType: 'GMDH', factorNames: ['a', 'b'], responseName: 'y',
+      model: { config: { polynomialOrder: 2 }, layers: [[{ inputs: [0, 1], coeffs: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] }]], predict: () => 42 },
+    };
+    const data = [[0, 0, 1], [2, 3, 2], [1, 1, 3], [2, 0, 4], [0, 3, 5], [1, 2, 6]];
+    expect(surface(legacy, [], 'GMDH', data, ['a', 'b', 'y']).zGrid.flat().every(Number.isNaN)).toBe(true);
+  });
+
   it('DOE-R11 Taguchi without factor levels or deployment gives an all-NaN grid (not grandMean 0)', () => {
     expect(surface({ modelType: 'Taguchi' }, [0, 0], 'Taguchi', rows2.map(r => [r[0], r[1], r[2]]), headers2).zGrid.flat().every(Number.isNaN)).toBe(true);
   });

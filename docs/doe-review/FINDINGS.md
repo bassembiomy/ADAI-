@@ -14,8 +14,9 @@ The reproduction tests are in `scratch/doe-review/*.review.test.ts(x)`. That fol
 |---|---|
 | 1. Review sweep (Sonnet) | done: 22 findings; 40 of 54 reproduction tests fail as expected |
 | 2. Verdicts and acceptance tests (Opus advisor) | done: 20 findings kept (4 downgraded, 1 upgraded), R21/R22 cosmetic, 1 new (R23); 3 acceptance files, 94 tests: 73 fail as required, 21 pass (parity and other regressions) |
-| 3. Fixes (Sonnet), split into work packages | WP-A round 2: the 7 defects fixed; one required change left (remove the GMDH coefficient-sum NUMERICAL_OVERFLOW rule from the validator, see Log); WP-B, WP-C, WP-D pending |
-| 4. Verification (Opus tester) | WP-A: FAIL, round 1; FAIL, round 2 on one item only (2026-11-29) |
+| 3. Fixes (Sonnet), split into work packages | WP-A done. WP-B, WP-C, WP-D done (WIP commits 1d1bfd1, 58b22c1). Open: one WP-B fix (live-predict fallback condition, see Log) |
+| 4. Verification (Opus tester) | WP-A: PASS (db88872). WP-B: FAIL on one item. WP-C: PASS. WP-D: PASS (2026-11-29) |
+| Deferred | R15, R16, R20, R21, R22, R23: see "Deferred findings" |
 
 ## Findings and verdicts
 
@@ -174,6 +175,19 @@ Acceptance: `npx vitest run src/engine/doe/doeExportReview.acceptance.test.ts -t
 
 The scratch reproductions also turn green, except W08 (R21, deferred) and the scratch R16 test (deferred).
 
+## Deferred findings
+
+These are not fixed in WP-A to WP-D. Each one is deferred for the reason given.
+
+| ID | Reason it is deferred |
+|---|---|
+| DOE-R15 | Low. Renaming `RANK_DEFICIENT` to `RANK_DEFICIENT_DESIGN` breaks the xbEngineB recipe table, and near-collinear data is already caught. Align the spec text or rename in a later pass. Adding a condition number is WP-E. |
+| DOE-R16 | Low, partly rejected. RMSE with n is a valid definition. R2 = 1 for SST = 0, t-critical 1.96 for df <= 0 and the unused GMDH `validationSplit` are real but low. WP-E. |
+| DOE-R20 | Low. The `DOEManager` fallback export path is dead in the App. Remove it or route it through `planDOEExportIntoWorkspace` when it is next touched. |
+| DOE-R21 | Cosmetic. Request ids are unique per client, so a cancelled id is never reused. The Set leak is a few bytes per cancel. |
+| DOE-R22 | Cosmetic. Fix the spec text to `in1..inN`; the code is consistent. |
+| DOE-R23 | A missing feature, not a wrong number: the UI says the Pareto chart needs a coefficient table. WP-E: SE from MSE * diag((X'X)^-1) in coded units, with its own acceptance test. |
+
 ## Checked and correct
 
 - RSM design matrix, coded-to-physical back-transform, and rank handling for n<p, near-collinear data and a duplicated column.
@@ -220,4 +234,52 @@ The scratch reproductions also turn green, except W08 (R21, deferred) and the sc
     - A `means` getter that throws propagates from `resolveDOEDeploymentModel` (not reachable from JSON).
     - Non-string headers (`[1,2,3]`, `[null,'b','y']`) are accepted as factor names, and the validator accepts a numeric `factorOrder`.
     - The evaluator accepts numeric strings such as `'0x10'` (= 16).
+- 2026-11-29: WP-B, WP-C and WP-D verified by the Opus tester. Results: **WP-B FAIL on one item; WP-C PASS; WP-D PASS.**
+  - Ruling on the two red WP-C tests (V-Lab R12 "GMDH neuron with 2 coefficients" and R14/R12 "RSM term without factors"):
+    - The executor's diagnosis is right. `doe_custom` returns NaN and publishes the fault (INVALID_COEFFICIENT_COUNT or MALFORMED_TERM_PAYLOAD). The solver then throws its typed, recoverable `NonFiniteResidualError` (F-045, DAEAssembler.ts:1834), which names block `d` (doe_custom) and the fault code.
+    - The correct invariant is: the run never yields a number for the model. The two tests now assert exactly that through a helper, `expectVLabFault`:
+      - No value is returned.
+      - The error is a `NonFiniteResidualError` and not a `BlockEquationError`. A `BlockEquationError` was the old TypeError crash for a term without factors.
+      - The diagnostic carries `blockId` `d`, `blockType` `doe_custom` and `faultCode` = the code, and the message names the block and the code.
+    - Nothing else in the file changed. The file passes 33 of 33.
+  - Ruling on the WP-B fallback (`createSurfaceZEvaluator` uses a live `predict` when no deployment resolves):
+    - The fallback is acceptable in principle. It never takes precedence over a deployment: a deployment and `predict` returning 999 gave the deployment value, and an invalid explicit deployment gave NaN, not 999. It returns NaN when `predict` throws or returns a non-finite value, null or a string.
+    - **Defect (WP-B):** the fallback also runs when `resolveDOEDeploymentModel` *refused* a payload that exists. Probe: GMDH `model.layers` with a 10-coefficient neuron, `config.polynomialOrder: 2` and a `predict` that returns 42. The resolver returns INVALID_COEFFICIENT_COUNT, and the surface still plots 42. That is a model the validator and both exporters refuse.
+    - Fix: take `livePredict` only when the resolver's diagnostics are exactly `[MISSING_DEPLOYMENT_MODEL]`, that is, when there is no payload at all. For any other diagnostic, return `() => NaN`. The two PlotlyPlots tests that need the fallback (mocks without layers) resolve to MISSING_DEPLOYMENT_MODEL, so they stay green. Add one acceptance test for the refused-payload case (z all NaN).
+  - Audit of WP-B against the brief: R06, R07, R08, R10 plot and R11 conform.
+    - R06: a progress message never settles or deletes the request.
+    - R07: `predict` is non-enumerable, and the `computeSurface` payload is stripped of functions.
+    - R08: `legacyCompatible.ts` maps `predictions`, `residuals`, `physicalCoefficients`, `codedCoefficients`, `snRatios`, `factorLevels` and `grandMeanY`, all of which exist. The `details?.residuals`, `details?.predicted` and `details?.Beta` strings are gone from App.tsx.
+    - R10 plot: an undefined level SNR is drawn as null, and there is no grand-mean line when `grandMeanSN` is undefined.
+    - R11: the worker and the PlotlyPlots main-thread path share one evaluator, with deployment-first resolution and no `|| 0`. An unplotted factor is held at its data midpoint when its hold value is non-finite or missing: probe c in [2, 6] gave 4.
+    - Nit: `stripFunctions` turns typed arrays and Dates into plain objects. This is harmless because the worker reads only the deployment.
+  - Audit of WP-C: conforms. Details:
+    - R04: `resolveDeploymentParam` gives absent, ok or invalid, and is used by `DOE_MODEL` and `doe_custom`. An invalid or ok payload never reaches the equation. INVALID_DEPLOYMENT_PAYLOAD is in `DOE_TYPED_FAULT_CODES`. The legacy Taguchi branch uses `snr: m.meanSN ?? m.snr`.
+    - R05: `deriveDOELaplacePolynomial` is exact from the deployment and needs no factor names, so a name such as "Speed (rpm)" gives [4.2, 2.5, -0.75, 0]. Degree above maxDegree fails. The legacy path fails on a throw or a non-finite value.
+    - The engine stores pre-sync failures and `compile()` re-emits them as `{error, DOE_LAPLACE_SYNC_FAILED, blockIds:[lap]}`. On failure, the canvas effect leaves the LAPLACE parameters unchanged and does not loop.
+    - The `noSource` skip is sound. It is set only when there is no deployment at either level and no string equation, which is exactly the old `if (equationStr)` skip.
+    - R17: the V-Lab id is `doe_vlab_<ms>_<seq>`, with a staggered position.
+    - R18: both factories `structuredClone` the deployment.
+    - xbEngineB recipes: INVALID_DEPLOYMENT_PAYLOAD (`resolveDeploymentParam('{corrupt')`) and DOE_LAPLACE_SYNC_FAILED (the "Speed (rpm)" legacy equation) each produce their code. The count goes 49 -> 51.
+    - xbDiagnostics: `EXPECTED.DOE_LAPLACE_SYNC_FAILED = 'error'`. The live recipe in `diagnosticRecipes.ts` raises it at compile, and its clean variant does not.
+  - Audit of WP-D: conforms. The handlers are plain functions, so they read the current render state. In both handlers, `saved = saveCurrentFileState(workspaceFiles, activeFileId)` writes the live canvas into the active file, and then the plan is taken from `saved`. Then:
+    1. Target is the active file: `setWorkspaceFiles(plan.files)` and `setVlabNodes` / `setGlobalXBridgesNodes(plan.targetFile.data...)`. Both are plain values from one plan, and no updater or later set overwrites them.
+    2. Target is open in another tab: `setWorkspaceFiles(plan.files)` (the active file is saved and the target holds the node), then `setActiveFileId`, `setDiagramModeState`, `loadStateForFile(plan.targetFile)` (the canvas shows the node) and `activeTab: null`. No `switchActiveFile` re-saves stale files. `setDiagramModeState` does not run `syncTabWithMode`, which runs only from the user mode switch.
+    3. Target is only in the files list: same as case 2. `plan.openTabIds` adds the target.
+    4. No target: the plan appends a new file that holds exactly the node (R19), and the steps are the same as case 2.
 
+    There are no calls to `openFileInTab` or `switchActiveFile` in either handler.
+  - Adversarial probes (`scratch/doe-review/zz_verify_bcd.test.ts`, local):
+    1. Stored payload corrupt in 11 ways through both engines. The 11 cases are: invalid JSON, `'null'`, `'[]'`, `'42'`, `'{}'`, `rsm` missing, intercept null, schemaVersion 2, GMDH without `gmdh`, a raw object with `terms: 'x'`, and the payload only in `params.params`.
+       - X-Bridges gives y NaN and an error-level BLOCK_RUNTIME_FAULT; INVALID_DEPLOYMENT_PAYLOAD is also a typed error for the JSON cases.
+       - V-Lab throws `NonFiniteResidualError` with the specific fault code.
+       - `deploymentModel.value = ''` counts as absent by the brief, so it runs the legacy (rounded) equation (8.7). Nit: this is reachable only by clearing the field.
+    2. LAPLACE with a GMDH or Taguchi source: skipped, with no diagnostic and the parameters unchanged. RSM with 3 factors is exact.
+       - Nit: a GMDH block with no `modelType` parameter (hand-edited file) defaults to 'RSM' and gives DOE_LAPLACE_SYNC_FAILED instead of being ignored. This is strict, not lenient. Better: take the model type from the resolved deployment when one exists.
+       - Follow-up, not blocking (pre-existing, legacy path only): with no deployment, an equation of degree > maxDegree or a non-polynomial equation is interpolated silently. For example, `Y = X1^4` with maxDegree 3 gives [0, 6, -11, 6]. Fix: evaluate at one extra point (x = maxDegree + 1) and fail with DOE_LAPLACE_SYNC_FAILED if the polynomial does not reproduce it.
+    3. Exporting twice into the same file de-duplicates the id (`_2`, `data.id` too) and offsets the position by 40. The inputs are frozen and not mutated.
+    4. No file of the mode: a new "Main V-Lab" file is created holding 1 node and is added to the tabs. An empty workspace and a target with `data: null` are both handled.
+  - Gate: `npx vitest run src/engine/doe src/components/doe src/services src/engine/vlab src/engine/xbridges src/components/xbridges src/components/vlab` gives 362 files, 9947 passed, 0 failed, 14 expected fail and 69 skipped. No load timeouts occurred in this run. `npx tsc --noEmit` is clean. The four acceptance files (WP-A, WP-A round 2, WP-B, WP-C/D) pass 169 of 169.
+
+
+- 2026-11-29 (controller): WP-B round 2 - `createSurfaceZEvaluator` uses the live `predict` only when the resolver reports exactly `MISSING_DEPLOYMENT_MODEL`; any refused payload gives an all-NaN grid. New acceptance test added; `src/services src/engine/doe src/components/doe` 1504/1504, `tsc` clean. Opus gate before the fix: 362 files, 9947 passed, 0 failed. Status: WP-A, WP-B, WP-C, WP-D complete. Open follow-ups (non-blocking, from the Opus audit): legacy LAPLACE path with no deployment interpolates a degree above maxDegree without a warning; a GMDH block without a `modelType` param defaults to RSM in the Laplace sync.

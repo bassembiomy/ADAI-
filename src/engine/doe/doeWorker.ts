@@ -24,13 +24,16 @@ export function createSurfaceZEvaluator(
 ): (x: number, y: number) => number {
   const k = headers.length - 1;
   let deployment: any = results?.deployment ?? results?.canonicalResult?.deployment ?? null;
+  // The live predict is allowed only when there is no payload at all (resolver gives exactly MISSING_DEPLOYMENT_MODEL).
+  let noPayload = false;
   if (!deployment && results && typeof results === 'object') {
     const resolved = resolveDOEDeploymentModel(results);
     if ('deployment' in resolved) deployment = resolved.deployment;
+    else noPayload = resolved.diagnostics.length === 1 && resolved.diagnostics[0].code === 'MISSING_DEPLOYMENT_MODEL';
   }
-  // A live GMDH model with a callable predict (main-thread results only) is used when no deployment exists.
+  // A live GMDH model with a callable predict (main-thread results only) is used when no payload exists.
   const livePredict: ((x: number[]) => number) | null =
-    !deployment && typeof (results?.details?.model ?? results?.model)?.predict === 'function'
+    !deployment && noPayload && typeof (results?.details?.model ?? results?.model)?.predict === 'function'
       ? (results.details?.model ?? results.model).predict.bind(results.details?.model ?? results.model)
       : null;
   if (!deployment && !livePredict) return () => NaN;
