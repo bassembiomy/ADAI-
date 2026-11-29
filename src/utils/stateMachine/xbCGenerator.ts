@@ -2781,7 +2781,7 @@ const renderPIDComputation = (
         `            ${d} = (${d} + (${n}) * ${e} * (${dt})) / ${denPlus1};`,
       ] : [
       `            ${derivative} = 2.0 * (${kd}) * (${n}) * (${e} - ${d}) / ${denPlus2};`,
-      `            ${d} = ${e};`,
+      `            ${d} = (${d} * ${denMinus2} + 2.0 * (${n}) * ${e} * (${dt})) / ${denPlus2};`,
       ];
   return [
     `        const double ${e} = ${errorExpression};`,
@@ -2820,6 +2820,8 @@ const renderPIDComputation = (
     `        (void)${pTerm};`,
     `        (void)${iTerm};`,
     `        (void)${dTerm};`,
+    // The backward Euler integral reads e, not the previous error: last_e is still stored (XBV-443, -Wunused-but-set-variable).
+    `        (void)${lastE};`,
   ];
 };
 
@@ -4125,7 +4127,7 @@ const renderDiscreteStateUpdates = (
     const noiseUpdates = [
       ...renderStateSlotAssignment(state, rngSlot, `${prefix}_nextRng`, layout, member, `${opCId}_rng_state_update`, layout.errorFields.get(operation.id), operation),
       ...renderStateSlotAssignment(state, spareSlot, `${prefix}_nextSpare`, layout, member, `${opCId}_spare_normal_update`, layout.errorFields.get(operation.id), operation),
-      ...renderStateSlotAssignment(state, hasSpareSlot, `${prefix}_nextHasSpare`, layout, member, `${opCId}_has_spare_normal_update`, layout.errorFields.get(operation.id), operation),
+      ...renderStateSlotAssignment(state, hasSpareSlot, `(${prefix}_nextHasSpare != 0.0)`, layout, member, `${opCId}_has_spare_normal_update`, layout.errorFields.get(operation.id), operation),
     ];
     
     if (operation.type === 'BAND_LIMITED_NOISE' && filterSlot !== undefined) {
