@@ -933,7 +933,10 @@ const stateBoundaryForNode = (
     const xSignal: XBSemanticSignal = exposedX ?? {
       ...fallback,
       id: `${node.id}:x$hidden`,
-      numericType: { kind: 'float64' },
+      // D26 rules 1 and 2: a float32 STATE_SPACE / DTF computes in float32 including its hidden state; any other output type keeps float64.
+      numericType: (fallback.numericType.kind === 'float32' || (fallback.numericType.kind === 'float' && fallback.numericType.precision === 'float32'))
+        ? { kind: 'float32' } as XBNumericType
+        : { kind: 'float64' },
       shape: { kind: 'vector' as const, length: nStates },
       elementCount: nStates,
       dimensions: [nStates],

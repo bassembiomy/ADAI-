@@ -389,3 +389,59 @@ export const xbMapValue = (
     fault: faults[0]?.fault ?? null,
   };
 };
+
+// ---------------------------------------------------------------------------------------------------------------------
+// XBV-434 / D20 / D26: per-operation float32 arithmetic (Simulink 'single' / Embedded Coder).
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** The type an operation computes in: float32 when the block's float output is float32 (D26 rule 1), else float64. */
+export type XBComputeType = 'float32' | 'float64';
+
+/** Compute type of a numeric type: float32 stays float32; everything else (float64, float16, fixed, boolean) is double. */
+export const xbComputeTypeOf = (type: XBNumericType | undefined): XBComputeType => {
+  if (type === undefined || type.kind === 'fixed' || type.kind === 'boolean') return 'float64';
+  const precision = type.kind === 'float' ? type.precision : type.kind;
+  return precision === 'float32' ? 'float32' : 'float64';
+};
+
+export interface XBArith {
+  readonly computeType: XBComputeType;
+  /** Rounds a derived constant once to the compute type (D26 rule 6). Identity for float64. */
+  readonly round: (value: number) => number;
+  /** float32: Math.fround(Math.fround(a) op Math.fround(b)); float64: the plain operator. */
+  readonly add: (a: number, b: number) => number;
+  readonly sub: (a: number, b: number) => number;
+  readonly mul: (a: number, b: number) => number;
+  readonly div: (a: number, b: number) => number;
+  readonly neg: (a: number) => number;
+  /** libm: float32 gives Math.fround(fn(Math.fround(x))) (D23); float64 gives fn itself. */
+  readonly fn: (fn: (x: number) => number) => (x: number) => number;
+}
+
+const f32 = Math.fround;
+
+const ARITH_FLOAT32: XBArith = {
+  computeType: 'float32',
+  round: (value) => f32(value),
+  add: (a, b) => f32(f32(a) + f32(b)),
+  sub: (a, b) => f32(f32(a) - f32(b)),
+  mul: (a, b) => f32(f32(a) * f32(b)),
+  div: (a, b) => f32(f32(a) / f32(b)),
+  neg: (a) => f32(-f32(a)),
+  fn: (fn) => (x) => f32(fn(f32(x))),
+};
+
+const ARITH_FLOAT64: XBArith = {
+  computeType: 'float64',
+  round: (value) => value,
+  add: (a, b) => a + b,
+  sub: (a, b) => a - b,
+  mul: (a, b) => a * b,
+  div: (a, b) => a / b,
+  neg: (a) => -a,
+  fn: (fn) => fn,
+};
+
+/** The arithmetic of a compute type: per-operation rounding for float32, plain operators for float64. */
+export const xbArith = (computeType: XBComputeType): XBArith =>
+  computeType === 'float32' ? ARITH_FLOAT32 : ARITH_FLOAT64;

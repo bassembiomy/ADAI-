@@ -3328,9 +3328,9 @@ describe('X-Bridges generated numeric helpers', { timeout: 60_000 }, () => {
     const cCode = artifacts.files.map((f) => f.content).join('\n');
 
     // Should contain non-zero coefficient 0.5 and 1.0 in update and output equations
-    expect(cCode).toContain('(xb_row == 0U ? 0.5 : 0.0)');
-    expect(cCode).toContain('(xb_row == 0U ? 1.0 : 0.0)');
-    expect(cCode).toContain('(1.0) * (double)(instance->xb_controller.state_dtf_1_x_state)');
+    expect(cCode).toContain('(xb_row == 0U ? 0.5f : 0.0f)');
+    expect(cCode).toContain('(xb_row == 0U ? 1.0f : 0.0f)');
+    expect(cCode).toContain('(1.0f) * ((float)(instance->xb_controller.state_dtf_1_x_state))');
     expect(cCode).not.toContain('(xb_row == 0U ? 0.0 : 0.0)');
   });
 
@@ -3378,15 +3378,15 @@ describe('X-Bridges generated numeric helpers', { timeout: 60_000 }, () => {
     const cCode = artifacts.files.map((f) => f.content).join('\n');
 
     // Check state update contains both inputs u[0] and u[1] with coefficients 1 and 2
-    expect(cCode).toContain('(xb_row == 0U ? 1.0 : 0.0)');
-    expect(cCode).toContain('(xb_row == 0U ? 2.0 : 0.0)');
+    expect(cCode).toContain('(xb_row == 0U ? 1.0f : 0.0f)');
+    expect(cCode).toContain('(xb_row == 0U ? 2.0f : 0.0f)');
     expect(cCode).toContain('instance->xb_controller.ss_1_u[0U]');
     expect(cCode).toContain('instance->xb_controller.ss_1_u[1U]');
 
     // Check vector output y writes element 0 (C=1.0) and element 1 (C=0.5)
     expect(cCode).toContain('instance->xb_controller.ss_1_y[0U] =');
     expect(cCode).toContain('instance->xb_controller.ss_1_y[1U] =');
-    expect(cCode).toContain('(0.5) * (double)(instance->xb_controller.state_ss_1_x_state)');
+    expect(cCode).toContain('(0.5f) * ((float)(instance->xb_controller.state_ss_1_x_state))');
   });
 
   it('registers Clock and WaveformGen as C99 codegen capable blocks in XB_CAPABILITIES', () => {
