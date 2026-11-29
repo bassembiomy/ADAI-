@@ -14,8 +14,8 @@ The reproduction tests are in `scratch/doe-review/*.review.test.ts(x)`. That fol
 |---|---|
 | 1. Review sweep (Sonnet) | done: 22 findings; 40 of 54 reproduction tests fail as expected |
 | 2. Verdicts and acceptance tests (Opus advisor) | done: 20 findings kept (4 downgraded, 1 upgraded), R21/R22 cosmetic, 1 new (R23); 3 acceptance files, 94 tests: 73 fail as required, 21 pass (parity and other regressions) |
-| 3. Fixes (Sonnet), split into work packages | WP-A implemented; returned with 7 defects (see Log); WP-B, WP-C, WP-D pending |
-| 4. Verification (Opus tester) | WP-A: FAIL, round 1 (2026-11-29) |
+| 3. Fixes (Sonnet), split into work packages | WP-A round 2: the 7 defects fixed; one required change left (remove the GMDH coefficient-sum NUMERICAL_OVERFLOW rule from the validator, see Log); WP-B, WP-C, WP-D pending |
+| 4. Verification (Opus tester) | WP-A: FAIL, round 1; FAIL, round 2 on one item only (2026-11-29) |
 
 ## Findings and verdicts
 
@@ -197,3 +197,27 @@ The scratch reproductions also turn green, except W08 (R21, deferred) and the sc
   6. Legacy Taguchi synthesis throws in `resolveDOEDeploymentModel` and both factories when `factorLevels` holds `null` or `means` is not an array.
   7. A Symbol input throws (`Number(raw)` runs before the type guard).
   Nits, not blocking: the deployment keeps an `snr: undefined` key (absent after JSON); `fitTaguchi` with overflowing responses returns a deployment that the validator refuses, without an error (for WP-E).
+- 2026-11-29: WP-A round 2 verified by the Opus tester: **FAIL on one item** (everything else passes).
+  - The 7 round-1 defects are fixed. `doeReview.round2.acceptance.test.ts` is the round-1 scratch test plus the ruling below: 74 of 75 pass. Results:
+    1. Taguchi `levels` that is a number, object or string gives EMPTY_FACTOR_LEVELS in both the validator and the evaluator.
+    2. GMDH inputs `['0','1']` and `[0.5, 1]` give INVALID_NEURON_INPUT in both.
+    3. A non-nearest level with `meanY` NaN gives NON_FINITE_LEVEL_STATISTIC in both.
+    4. `fitGMDH`, `fitTaguchi` and `fitRSM` with null, undefined, number or non-array headers give INVALID_HEADERS and do not throw.
+    5. `fitGMDH` with `polynomialOrder` 4 or `'3'` gives INVALID_POLY_ORDER, with no deployment.
+    6. Legacy Taguchi with a `null` factorLevels entry or non-array `means` gives typed diagnostics in `resolveDOEDeploymentModel` and both factories.
+    7. A Symbol input gives NON_NUMERIC_INPUT.
+  - Ruling on the executor's extra validator rule (integration.ts, GMDH neuron: NUMERICAL_OVERFLOW when `sum(|coeffs|)` is not finite): **rejected; remove it.**
+    - Overflow depends on the inputs. The brief keeps NUMERICAL_OVERFLOW as the evaluator's code for a non-finite result. The invariant is "validator refuses => evaluator refuses", not the converse for overflow.
+    - The rule refuses valid models. Coefficients `[0,0,0,1e308,1e308,0]` evaluate to 2e306 at inputs (0.1, 0.1), but the rule refuses the payload and so blocks the export.
+    - It does not guarantee anything either: `[0,0,0,1e308,0,0]` passes it and still overflows at (1e10, 1), which is the xbEngineB recipe.
+    - It has no counterpart for RSM or Taguchi.
+  - The round-2 test now asserts the correct invariant:
+    - If the validator accepts a payload, the evaluator succeeds or returns NUMERICAL_OVERFLOW (value NaN, no throw).
+    - A new test, "overflow is a runtime diagnostic, not a validator rule", requires that the validator accepts that payload, that (0.1, 0.1) evaluates to 2e306, that (1, 2) gives a typed NUMERICAL_OVERFLOW, and that `createXBridgesDOEBlock` does not refuse it.
+    - That test is red until the rule is removed. With the rule removed in a scratch copy, `src/engine/doe` and xbEngineB give 470 of 470.
+  - Gate (doe, components/doe, doeWorkerClient, vlab, xbridges/verification, BlockDefinitions, ec06_doe; the WP-B/C/D acceptance files excluded): 146 files, 7497 passed, 1 failed (the new red test above), 14 expected fail, 69 skipped. `tsc --noEmit` is clean.
+  - Fresh probes found nothing blocking. They covered fitRSM headers, legacy Taguchi synthesis (18 cases) and Taguchi level checks (17 payloads x 3 inputs: duplicates including 0 / -0, strings, null, sparse arrays, -Infinity, grandMean string or null, frozen objects). Nits, not blocking:
+    - A `means` getter that throws propagates from `resolveDOEDeploymentModel` (not reachable from JSON).
+    - Non-string headers (`[1,2,3]`, `[null,'b','y']`) are accepted as factor names, and the validator accepts a numeric `factorOrder`.
+    - The evaluator accepts numeric strings such as `'0x10'` (= 16).
+

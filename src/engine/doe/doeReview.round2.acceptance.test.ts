@@ -55,7 +55,7 @@ describe('adversarial', () => {
     if (v.ok && e.ok && errs(v.v).length === 0 && !e.v.success) expect(e.v.diagnostic?.code, 'validator accepted but evaluator refused').toBe('NUMERICAL_OVERFLOW');
   });
   it('overflow is a runtime diagnostic, not a validator rule: finite GMDH coefficients [0,0,0,1e308,1e308,0]', () => {
-    const p = { ...base, modelType: 'GMDH', factorOrder: ['a','b'], gmdh: { polyOrder: 2, layers: [[{ inputs: [0, 1], coeffs: [0, 0, 0, 1e308, 1e308, 0] }]] } };
+    const p: any = { ...base, modelType: 'GMDH', factorOrder: ['a','b'], gmdh: { polyOrder: 2, layers: [[{ inputs: [0, 1], coeffs: [0, 0, 0, 1e308, 1e308, 0] }]] } };
     // The payload is structurally valid: every coefficient is finite and the count is right.
     expect(errs(validateDOEModelResult(p))).toEqual([]);
     // Small inputs evaluate: 0.01e308 * a^2 + 0.01e308 * b^2 = 2e306.
