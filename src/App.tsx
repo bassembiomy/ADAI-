@@ -15,6 +15,7 @@ import * as math from 'mathjs';
 import Plot from './components/doe/PlotlyRenderer';
 import { PlotlyPlots } from './components/doe/PlotlyPlots';
 import { createVLabDOEBlock, createXBridgesDOEBlock } from './engine/doe/integration';
+import { planDOEExportIntoWorkspace } from './engine/doe/workspaceExport';
 import { fitRSM, fitGMDH, fitTaguchi } from './engine/doe/statistics';
 import DOMPurify from 'dompurify';
 import { v4 as uuidv4 } from 'uuid';
@@ -5988,101 +5989,19 @@ const ADIA = () => {
       newNode = exportRes;
     }
 
-    const getTargetFileForMode = (mode: DiagramMode) => {
-      const activeFile = workspaceFiles.find(f => f.id === activeFileId);
-      if (activeFile && activeFile.type === mode) {
-        return { id: activeFile.id, isNew: false, name: activeFile.name };
-      }
-      const openTabFile = workspaceFiles.find(f => openTabIds.includes(f.id) && f.type === mode);
-      if (openTabFile) {
-        return { id: openTabFile.id, isNew: false, name: openTabFile.name };
-      }
-      const existingFile = workspaceFiles.find(f => f.type === mode);
-      if (existingFile) {
-        return { id: existingFile.id, isNew: false, name: existingFile.name };
-      }
-      const defaultNames: Record<string, string> = {
-        xbridges: 'Main X-Bridges',
-        vlab: 'Main V-Lab'
-      };
-      const name = defaultNames[mode] || `Main ${mode}`;
-      const newId = `file_${Date.now()}`;
-      return { id: newId, isNew: true, name };
-    };
-
-    const target = getTargetFileForMode('vlab');
-
-    if (target.isNew) {
-      const newFile: WorkspaceFile = {
-        id: target.id,
-        name: target.name,
-        type: 'vlab',
-        data: {
-          vlabNodes: [newNode],
-          vlabEdges: []
-        }
-      };
-
-      setWorkspaceFiles(prev => {
-        let updatedFiles = prev;
-        if (activeFileId) {
-          updatedFiles = saveCurrentFileState(prev, activeFileId);
-        }
-        return [...updatedFiles, newFile];
-      });
-
-      setOpenTabIds(prev => {
-        if (prev.includes(target.id)) return prev;
-        return [...prev, target.id];
-      });
-
-      setActiveFileId(target.id);
-      setDiagramModeState('vlab');
-      loadStateForFile(newFile);
+    const saved = activeFileId ? saveCurrentFileState(workspaceFiles, activeFileId) : workspaceFiles;
+    const plan = planDOEExportIntoWorkspace({
+      files: saved, activeFileId, openTabIds, mode: 'vlab', node: newNode, newFileId: `file_${Date.now()}`
+    });
+    setWorkspaceFiles(plan.files as WorkspaceFile[]);
+    setOpenTabIds(plan.openTabIds);
+    if (plan.targetFile.id === activeFileId) {
+      setVlabNodes(plan.targetFile.data.vlabNodes);
     } else {
-      // Repeated exports must not stack on one spot or reuse an id: offset the new block and de-duplicate its id against
-      // the nodes already in the target diagram (the active diagram's live nodes when it is the target).
-      const existingNodes: any[] = activeFileId === target.id
-        ? vlabNodes
-        : (workspaceFiles.find(f => f.id === target.id)?.data?.vlabNodes || []);
-      if (existingNodes.length > 0 && newNode && typeof newNode === 'object') {
-        const taken = new Set(existingNodes.map((n: any) => n.id));
-        let uniqueId = newNode.id;
-        for (let k = 2; taken.has(uniqueId); k++) uniqueId = `${newNode.id}_${k}`;
-        const offset = existingNodes.filter((n: any) => n?.data?.type === 'doe_custom').length * 40;
-        newNode = {
-          ...newNode,
-          id: uniqueId,
-          position: { x: (newNode.position?.x ?? 400) + offset, y: (newNode.position?.y ?? 300) + offset },
-          data: newNode.data ? { ...newNode.data, id: uniqueId } : newNode.data
-        };
-      }
-      setWorkspaceFiles(prev => {
-        let updated = prev;
-        if (activeFileId) {
-          updated = saveCurrentFileState(prev, activeFileId);
-        }
-        return updated.map(f => {
-          if (f.id === target.id) {
-            const currentData = f.data || { vlabNodes: [], vlabEdges: [] };
-            const currentNodes = currentData.vlabNodes || [];
-            return {
-              ...f,
-              data: {
-                ...currentData,
-                vlabNodes: [...currentNodes, newNode]
-              }
-            };
-          }
-          return f;
-        });
-      });
-
-      if (activeFileId === target.id) {
-        setVlabNodes(prev => [...prev, newNode]);
-      }
-
-      openFileInTab(target.id);
+      setActiveFileId(plan.targetFile.id);
+      setDiagramModeState('vlab');
+      loadStateForFile(plan.targetFile as WorkspaceFile);
+      setDiagramWorkspace(previous => ({ ...previous, activeTab: null }));
     }
 
     toggleWindow('doe');
@@ -6118,85 +6037,20 @@ const ADIA = () => {
       ));
       addError('info', `Exported ${activeModel} model to state sub-workspace.`);
     } else {
-      // 2. Otherwise, find or create the target xbridges file
-      const getTargetFileForMode = (mode: DiagramMode) => {
-        const activeFile = workspaceFiles.find(f => f.id === activeFileId);
-        if (activeFile && activeFile.type === mode) {
-          return { id: activeFile.id, isNew: false, name: activeFile.name };
-        }
-        const openTabFile = workspaceFiles.find(f => openTabIds.includes(f.id) && f.type === mode);
-        if (openTabFile) {
-          return { id: openTabFile.id, isNew: false, name: openTabFile.name };
-        }
-        const existingFile = workspaceFiles.find(f => f.type === mode);
-        if (existingFile) {
-          return { id: existingFile.id, isNew: false, name: existingFile.name };
-        }
-        const defaultNames: Record<string, string> = {
-          xbridges: 'Main X-Bridges',
-          vlab: 'Main V-Lab'
-        };
-        const name = defaultNames[mode] || `Main ${mode}`;
-        const newId = `file_${Date.now()}`;
-        return { id: newId, isNew: true, name };
-      };
-
-      const target = getTargetFileForMode('xbridges');
-
-      if (target.isNew) {
-        const newFile: WorkspaceFile = {
-          id: target.id,
-          name: target.name,
-          type: 'xbridges',
-          data: {
-            globalXBridgesNodes: [...(globalXBridgesNodes || []), newNode],
-            globalXBridgesEdges: []
-          }
-        };
-
-        setWorkspaceFiles(prev => {
-          let updatedFiles = prev;
-          if (activeFileId) {
-            updatedFiles = saveCurrentFileState(prev, activeFileId);
-          }
-          return [...updatedFiles, newFile];
-        });
-
-        setOpenTabIds(prev => {
-          if (prev.includes(target.id)) return prev;
-          return [...prev, target.id];
-        });
-
-        setActiveFileId(target.id);
-        setDiagramModeState('xbridges');
-        loadStateForFile(newFile);
+      // 2. Otherwise, plan the export into the target xbridges file
+      const saved = activeFileId ? saveCurrentFileState(workspaceFiles, activeFileId) : workspaceFiles;
+      const plan = planDOEExportIntoWorkspace({
+        files: saved, activeFileId, openTabIds, mode: 'xbridges', node: newNode, newFileId: `file_${Date.now()}`
+      });
+      setWorkspaceFiles(plan.files as WorkspaceFile[]);
+      setOpenTabIds(plan.openTabIds);
+      if (plan.targetFile.id === activeFileId) {
+        setGlobalXBridgesNodes(plan.targetFile.data.globalXBridgesNodes);
       } else {
-        setWorkspaceFiles(prev => {
-          let updated = prev;
-          if (activeFileId) {
-            updated = saveCurrentFileState(prev, activeFileId);
-          }
-          return updated.map(f => {
-            if (f.id === target.id) {
-              const currentData = f.data || { globalXBridgesNodes: [], globalXBridgesEdges: [] };
-              const currentNodes = currentData.globalXBridgesNodes || [];
-              return {
-                ...f,
-                data: {
-                  ...currentData,
-                  globalXBridgesNodes: [...currentNodes, newNode]
-                }
-              };
-            }
-            return f;
-          });
-        });
-
-        if (activeFileId === target.id) {
-          setGlobalXBridgesNodes(prev => [...prev, newNode]);
-        }
-
-        openFileInTab(target.id);
+        setActiveFileId(plan.targetFile.id);
+        setDiagramModeState('xbridges');
+        loadStateForFile(plan.targetFile as WorkspaceFile);
+        setDiagramWorkspace(previous => ({ ...previous, activeTab: null }));
       }
       addError('info', `Exported ${activeModel} model to X-Bridges workspace.`);
     }
