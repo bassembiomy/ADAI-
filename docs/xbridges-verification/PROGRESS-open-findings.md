@@ -71,6 +71,12 @@ The branch holds acceptance tests that fail **on purpose** until the fix lands. 
 - **XBV-440 fixed and merged** (verifier PASS; errors <= 5.3e-8; test tolerances tightened to 1e-6). The verifier found
   **XBV-441 (S2, older):** blocks behind a loop run in model order; acceptance `xbDownstreamOrder.test.ts` (4 red).
 - **XBV-441 fixed and merged** (`32ddb759`, Kahn order on feedthrough edges for the downstream blocks; 8/8).
+- **XBV-434 integration** on branch `worktree-agent-a13002582a09dbd9c`: A2 + A3 merged, groupings aligned (RATE_LIMITER
+  constant, STATE_SPACE / DTF one chain and float32 hidden state), Kalman / EKF float32 algebra, D23 addendum (sinh / acosh
+  2 ULP, reciprocal blocks x2). Verifier FAIL on one regression (float32 RATE_LIMITER strict compile with the inherited
+  sample time); the controller's new inherited-sample-time scenario also exposed an LPF / HPF / PID interpreter-vs-C
+  difference in mixed-rate models. Final fix round dispatched (Sonnet). New pre-existing findings filed: XBV-442 (S2,
+  PID_BASIC forward Euler with Kd), XBV-443 (S3), XBV-444 (S4), XBV-445 (S4).
 
 ---
 

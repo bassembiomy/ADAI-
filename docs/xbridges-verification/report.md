@@ -5,11 +5,11 @@ Generated from `docs/xbridges-verification/ledger.json` by `scripts/xbridges-ver
 ## Summary
 
 - Work packages: 28 done of 29; 0 in progress; 0 to do.
-- Findings: 3 open, 250 closed, merged or superseded (WP-21 fixed them, one commit per finding).
+- Findings: 7 open, 250 closed, merged or superseded (WP-21 fixed them, one commit per finding).
   - S1 (wrong number in simulation or generated C): 0 open
-  - S2 (crash, stop, freeze or silent no-op): 1 open
-  - S3 (diagnostic, UI or convention deviation): 2 open
-  - S4 (documentation): 0 open
+  - S2 (crash, stop, freeze or silent no-op): 2 open
+  - S3 (diagnostic, UI or convention deviation): 3 open
+  - S4 (documentation): 2 open
 - Decisions recorded: 26; open: 1 (D20).
 
 ## Open decisions
@@ -68,18 +68,27 @@ Generated from `docs/xbridges-verification/ledger.json` by `scripts/xbridges-ver
 
 ## Open findings by severity
 
-### S2 - crash, stop, freeze or silent no-op (1)
+### S2 - crash, stop, freeze or silent no-op (2)
 
 | Id | Gate | Plan ref | Summary |
 | --- | --- | --- | --- |
 | XBV-434 | V7 | 7.1 code parity | Float32 signals are computed in double and rounded once per signal / state write, in both the interpreter and the generated C (e.g. const double v = (double)a + (double)b + (double)c; out = (float)v). Simulink 'single' and Embedded Coder compute in float and round every operation: Sum +++ of 16777216, 1, 1 gives 16777218 here and 16777216 in Simulink; also multi-operation blocks (Product, matrix products, filters, PID, integrator x + dt u) and libm (sinf vs (float)sin). On a single-precision FPU (Cortex-M4F) the double arithmetic is emulated in software. Needs a decision: follow Simulink (engine + generator change) or document as a deliberate profile. Found by the WP-17b verifier. Note: VectorPow float32 C already computes in float (powf) while the interpreter computes pow in double and rounds (<= 1 ULP apart); whichever way this is decided, VectorPow must be aligned. |
+| XBV-442 | V6 | 7.1 code parity | PID_BASIC forward_euler with Kd != 0: the embedded interpreter differs from the canvas engine and the generated C, which agree. Kp 1.37, Ki 0.731, Kd 0.0913, N 10, dt 0.05: u at tick 2 interpreter 14727.50, canvas 19404.60, C 19404.60. Same on automative and in float64; the parity suites miss it because the PID_BASIC default Kd is 0. Found by the XBV-434 verifier (2026-11-28). |
 
-### S3 - diagnostic, UI or convention deviation (2)
+### S3 - diagnostic, UI or convention deviation (3)
 
 | Id | Gate | Plan ref | Summary |
 | --- | --- | --- | --- |
 | XBV-419 | V5 | 4.5 solvers | RELAY (switchOn 0.25, switchOff 0) on u = (t-1)^2, which touches switchOff at t = 1 without crossing it: batch ode23 / ode45 / ode23tb never switch the relay off (integral off by 0.5 against an oracle that switches at u <= switchOff), while live switches off because t = 1 is a grid point. Simulink zero-crossing detection also locates only sign changes, so the batch result may be the Simulink one: decide against a Simulink golden (WP-15); live and batch must agree either way. Found by the E10 verifier, same before and after E10. WP-15 deferred (no MATLAB): open pending a Simulink golden. The help now states the tangent-touch behaviour as current, provisional behaviour, and the xbMutationGaps mutant-15 test pins the current behaviour and must be revisited when this is decided. |
 | XBV-420 | V5 | 4.5 solvers | DEADZONE [-1, 0] of u = (t-1)^2 (tangent touch of the upper limit at t = 1) under batch ode23tb at default tolerances errs by 2.55e-4 (ode23 / ode45 exact); confirm the oracle with a Simulink golden (WP-15). Found by the E10 verifier, same before and after E10. WP-15 deferred (no MATLAB): open pending a Simulink golden. The help now states the tangent-touch behaviour as current, provisional behaviour, and the xbMutationGaps mutant-15 test pins the current behaviour and must be revisited when this is decided. |
+| XBV-443 | V7 | 7.1 code parity | PID_BASIC backward_euler: the generated C does not compile under the strict flags (xb_pid_b_last_e set but not used, -Werror=unused-but-set-variable). Same on automative. Found by the XBV-434 verifier (2026-11-28). |
+
+### S4 - documentation (2)
+
+| Id | Gate | Plan ref | Summary |
+| --- | --- | --- | --- |
+| XBV-444 | V7 | 7.1 code parity | KALMAN_FILTER Gauss-Jordan pivot test differs between the interpreter (maxVal < 1e-6) and the generated C (maxVal <= max(1e-6, 1e-9 * row_scale)), in float64 and float32; it matters only for a near-singular S or rows above about 1e3 in scale. Found by the XBV-434 verifier (2026-11-28). |
+| XBV-445 | V7 | 7.1 code parity | EXTENDED_KALMAN_FILTER float32 in the interpreter: the matrix algebra is per-operation float32 (XBV-434) but the model expressions and the Jacobian are still evaluated in double. EKF has codegen false, so there is no C side; decide whether D26 covers interpreter-only blocks. Found by the XBV-434 integration round (2026-11-28). |
 
 ## Closed, merged or superseded findings
 

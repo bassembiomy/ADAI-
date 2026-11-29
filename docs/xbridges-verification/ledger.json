@@ -3031,6 +3031,38 @@
    "status": "fixed",
    "summary": "Blocks downstream of an algebraic loop run in model order, not dependency order: loop P = 10 + 0.5 P, then d1 = 2 P and d2 = 3 d1 with d2 declared before d1 gives d2 = 0 on a single evaluation (expected 120) and a one-evaluation lag in a run; with P = 2 (10 + t) the integral of d2 is 34.45 instead of 36.54 at t = 0.3 (5.7 %), no diagnostic. Simulink sorts every block by its direct-feedthrough dependencies. Found by the XBV-440 verifier; identical before and after XBV-440. Acceptance: src/engine/xbridges/verification/xbDownstreamOrder.test.ts (4 red: the d2-first cases).",
    "fix": "2026-11-28 (32ddb759, reviewed by the Opus controller): compile() orders downstreamBlocks with Kahn's algorithm on the feedthrough edges (the same edges as phase 2 and XBV-440), lowest model index first among ready blocks, original order kept if incomplete; executionOrder follows. xbDownstreamOrder 8/8 (4 red before); xbLoopFeedForward, xbEngine (order-independence), xbEngineB green; full test:xbridges 5594 passed, the only failures the XBV-434 targets."
+  },
+  {
+   "id": "XBV-442",
+   "plan_ref": "7.1 code parity",
+   "severity": "S2",
+   "gate": "V6",
+   "status": "open",
+   "summary": "PID_BASIC forward_euler with Kd != 0: the embedded interpreter differs from the canvas engine and the generated C, which agree. Kp 1.37, Ki 0.731, Kd 0.0913, N 10, dt 0.05: u at tick 2 interpreter 14727.50, canvas 19404.60, C 19404.60. Same on automative and in float64; the parity suites miss it because the PID_BASIC default Kd is 0. Found by the XBV-434 verifier (2026-11-28)."
+  },
+  {
+   "id": "XBV-443",
+   "plan_ref": "7.1 code parity",
+   "severity": "S3",
+   "gate": "V7",
+   "status": "open",
+   "summary": "PID_BASIC backward_euler: the generated C does not compile under the strict flags (xb_pid_b_last_e set but not used, -Werror=unused-but-set-variable). Same on automative. Found by the XBV-434 verifier (2026-11-28)."
+  },
+  {
+   "id": "XBV-444",
+   "plan_ref": "7.1 code parity",
+   "severity": "S4",
+   "gate": "V7",
+   "status": "open",
+   "summary": "KALMAN_FILTER Gauss-Jordan pivot test differs between the interpreter (maxVal < 1e-6) and the generated C (maxVal <= max(1e-6, 1e-9 * row_scale)), in float64 and float32; it matters only for a near-singular S or rows above about 1e3 in scale. Found by the XBV-434 verifier (2026-11-28)."
+  },
+  {
+   "id": "XBV-445",
+   "plan_ref": "7.1 code parity",
+   "severity": "S4",
+   "gate": "V7",
+   "status": "open",
+   "summary": "EXTENDED_KALMAN_FILTER float32 in the interpreter: the matrix algebra is per-operation float32 (XBV-434) but the model expressions and the Jacobian are still evaluated in double. EKF has codegen false, so there is no C side; decide whether D26 covers interpreter-only blocks. Found by the XBV-434 integration round (2026-11-28)."
   }
  ],
  "blocks": {
