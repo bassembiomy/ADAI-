@@ -79,6 +79,9 @@ The branch holds acceptance tests that fail **on purpose** until the fix lands. 
 - **XBV-434 FIXED and merged** (final `a60d6234`, verifier PASS). The final round also fixed XBV-446 (S2, older: discrete
   blocks re-evaluated in forced continuous passes, float64 too). `automative` has 0 deliberate failures again. New minor
   XBV-447 (noise blocks, clang strict). Next: XBV-442 / 443 (PID_BASIC), then XBV-444 / 445 / 447, then WP-M4 close-out.
+- **2026-11-29:** float32 help merged (`3ddb7966`); D27 closes XBV-445; XBV-442 / 443 / 444 / 447 fixed and merged (verifier
+  PASS; PID_BASIC derivative filter now Simulink's on both embedded sides); D28 recorded; XBV-448 (S4, 'trapezoidal' accepted
+  only by the embedded PID_BASIC) filed. Next: XBV-448, then WP-M4 close-out.
 
 ---
 

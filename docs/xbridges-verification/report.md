@@ -5,12 +5,12 @@ Generated from `docs/xbridges-verification/ledger.json` by `scripts/xbridges-ver
 ## Summary
 
 - Work packages: 28 done of 29; 0 in progress; 0 to do.
-- Findings: 6 open, 253 closed, merged or superseded (WP-21 fixed them, one commit per finding).
+- Findings: 3 open, 257 closed, merged or superseded (WP-21 fixed them, one commit per finding).
   - S1 (wrong number in simulation or generated C): 0 open
-  - S2 (crash, stop, freeze or silent no-op): 1 open
-  - S3 (diagnostic, UI or convention deviation): 3 open
-  - S4 (documentation): 2 open
-- Decisions recorded: 27; open: 0.
+  - S2 (crash, stop, freeze or silent no-op): 0 open
+  - S3 (diagnostic, UI or convention deviation): 2 open
+  - S4 (documentation): 1 open
+- Decisions recorded: 28; open: 0.
 
 ## Work packages
 
@@ -64,26 +64,18 @@ Generated from `docs/xbridges-verification/ledger.json` by `scripts/xbridges-ver
 
 ## Open findings by severity
 
-### S2 - crash, stop, freeze or silent no-op (1)
-
-| Id | Gate | Plan ref | Summary |
-| --- | --- | --- | --- |
-| XBV-442 | V6 | 7.1 code parity | PID_BASIC forward_euler with Kd != 0: the embedded interpreter differs from the canvas engine and the generated C, which agree. Kp 1.37, Ki 0.731, Kd 0.0913, N 10, dt 0.05: u at tick 2 interpreter 14727.50, canvas 19404.60, C 19404.60. Same on automative and in float64; the parity suites miss it because the PID_BASIC default Kd is 0. Found by the XBV-434 verifier (2026-11-28). |
-
-### S3 - diagnostic, UI or convention deviation (3)
+### S3 - diagnostic, UI or convention deviation (2)
 
 | Id | Gate | Plan ref | Summary |
 | --- | --- | --- | --- |
 | XBV-419 | V5 | 4.5 solvers | RELAY (switchOn 0.25, switchOff 0) on u = (t-1)^2, which touches switchOff at t = 1 without crossing it: batch ode23 / ode45 / ode23tb never switch the relay off (integral off by 0.5 against an oracle that switches at u <= switchOff), while live switches off because t = 1 is a grid point. Simulink zero-crossing detection also locates only sign changes, so the batch result may be the Simulink one: decide against a Simulink golden (WP-15); live and batch must agree either way. Found by the E10 verifier, same before and after E10. WP-15 deferred (no MATLAB): open pending a Simulink golden. The help now states the tangent-touch behaviour as current, provisional behaviour, and the xbMutationGaps mutant-15 test pins the current behaviour and must be revisited when this is decided. |
 | XBV-420 | V5 | 4.5 solvers | DEADZONE [-1, 0] of u = (t-1)^2 (tangent touch of the upper limit at t = 1) under batch ode23tb at default tolerances errs by 2.55e-4 (ode23 / ode45 exact); confirm the oracle with a Simulink golden (WP-15). Found by the E10 verifier, same before and after E10. WP-15 deferred (no MATLAB): open pending a Simulink golden. The help now states the tangent-touch behaviour as current, provisional behaviour, and the xbMutationGaps mutant-15 test pins the current behaviour and must be revisited when this is decided. |
-| XBV-443 | V7 | 7.1 code parity | PID_BASIC backward_euler: the generated C does not compile under the strict flags (xb_pid_b_last_e set but not used, -Werror=unused-but-set-variable). Same on automative. Found by the XBV-434 verifier (2026-11-28). |
 
-### S4 - documentation (2)
+### S4 - documentation (1)
 
 | Id | Gate | Plan ref | Summary |
 | --- | --- | --- | --- |
-| XBV-444 | V7 | 7.1 code parity | KALMAN_FILTER Gauss-Jordan pivot test differs between the interpreter (maxVal < 1e-6) and the generated C (maxVal <= max(1e-6, 1e-9 * row_scale)), in float64 and float32; it matters only for a near-singular S or rows above about 1e3 in scale. Found by the XBV-434 verifier (2026-11-28). |
-| XBV-447 | V7 | 7.1 code parity | WHITE_NOISE and BAND_LIMITED_NOISE generated C fails the clang strict compile (-Wfloat-conversion, double to bool); gcc is clean; same before XBV-434. Found by the XBV-434 verifier. |
+| XBV-448 | V6 | 7.1 code parity | PID method 'trapezoidal' is inconsistent: the canvas refuses it for PID_BASIC and PID_CONTROLLER (PARAMETER_OPTION_INVALID) and the embedded builder refuses it for PID_CONTROLLER, but the embedded builder accepts it for PID_BASIC, where the interpreter and the C run it as tustin. Found by the XBV-442 verifier (2026-11-29). |
 
 ## Closed, merged or superseded findings
 
@@ -338,8 +330,12 @@ Generated from `docs/xbridges-verification/ledger.json` by `scripts/xbridges-ver
 - XBV-439 (fixed): Found by the WP-B3 verifier (2026-11-24), present before WP-B3: y = y + 1e-12 (y^2 + 1) has no real root, yet the engine accepts y = 3e-12 with no error. Measured 2026-11-25: algMaxPasses 0 or 1 -> AL
 - XBV-440 (fixed): Found by the WP-439b verifier (2026-11-26), present in the engine before XBV-439: two algebraic loops in one cycle set joined by a feed-forward path that lies outside cycleBlocks (Lx -> sat -> gj -> s
 - XBV-441 (fixed): Blocks downstream of an algebraic loop run in model order, not dependency order: loop P = 10 + 0.5 P, then d1 = 2 P and d2 = 3 d1 with d2 declared before d1 gives d2 = 0 on a single evaluation (expect
+- XBV-442 (fixed): PID_BASIC forward_euler with Kd != 0: the embedded interpreter differs from the canvas engine and the generated C, which agree. Kp 1.37, Ki 0.731, Kd 0.0913, N 10, dt 0.05: u at tick 2 interpreter 147
+- XBV-443 (fixed): PID_BASIC backward_euler: the generated C does not compile under the strict flags (xb_pid_b_last_e set but not used, -Werror=unused-but-set-variable). Same on automative. Found by the XBV-434 verifier
+- XBV-444 (fixed): KALMAN_FILTER Gauss-Jordan pivot test differs between the interpreter (maxVal < 1e-6) and the generated C (maxVal <= max(1e-6, 1e-9 * row_scale)), in float64 and float32; it matters only for a near-si
 - XBV-445 (fixed): EXTENDED_KALMAN_FILTER float32 in the interpreter: the matrix algebra is per-operation float32 (XBV-434) but the model expressions and the Jacobian are still evaluated in double. EKF has codegen false
 - XBV-446 (fixed): Embedded interpreter, float64 and float32: in a model with any continuous state, updateContinuousState's forced direct passes re-evaluated blocks with discrete state (LPF, HPF, PID, MOVING_AVERAGE, DT
+- XBV-447 (fixed): WHITE_NOISE and BAND_LIMITED_NOISE generated C fails the clang strict compile (-Wfloat-conversion, double to bool); gcc is clean; same before XBV-434. Found by the XBV-434 verifier.
 
 ## Decisions
 
@@ -370,6 +366,7 @@ Generated from `docs/xbridges-verification/ledger.json` by `scripts/xbridges-ver
 - **D25** (2026-11-26, XBV-439: what may leave the Gauss-Seidel warm-up passes): No point leaves the warm-up passes without either a contraction proof or the main solver's solution test. (1) The rate is measured PER numeric loop value: q_i = change_i / prevChange_i; a value with change_i > 0 and no earlier movement is unknown. (2) Fast path (pass >= 2): every moving value has q_i <= 0.5 on the last two passes and change_i q_i / (1 - q_i) <= algTol. Rule c (pass >= 1): the same on the last pass. At q = 0.5 the estimate equals the last step, so the bound is at least the observed step. (3) A candidate without such a proof gets up to 3 more sweeps (MAX_DEFERRALS; cannot accept anything by itself, halves the cost on algebraicLoops), then residual + Newton correction within algTol (acceptedSolution, one Jacobian; counts as evaluations, not iterations); failure -> NLEQ-ERR from the pre-sweep values. (4) An exact fixed point (no value moved in a sweep) is accepted; the extra F(z) evaluation is skipped when no cycle block is sampled (the sweep already evaluated F at z; held outputs exist only for sampled blocks). Amendments during the WP: the plan's "two q agree within a factor 2" rule was dropped (7x cost, not needed once the rate is per value); the max-norm rate was replaced by the per-value rate after the verifier's FAIL. Limits: loops with no numeric outputs (vector loops) are not verified, as before. Cost: about +9 % test time on algebraicLoops + wp31_evReference, measured back to back by the verifier.
 - **D26** (2026-11-28, XBV-434 float32 compute rules (implements D20)): (1) When a block's output is float32 every operation of that block runs in float32 (inputs of another type converted to float32 first); a float64 output is unchanged. (2) Filters and state-space blocks (LOW_PASS_FILTER, HIGH_PASS_FILTER, MOVING_AVERAGE, STATE_SPACE, DISCRETE_TRANSFER_FUNCTION) use single accumulators for single signals (Simulink 'Inherit via internal rule'); to be confirmed by the Discrete Transfer Fcn golden (WP-M0 / M3), else a documented difference. (3) Left-to-right order in input-port order; reductions in index order. (4) Generated C requires FLT_EVAL_METHOD == 0 (#error otherwise) and #pragma STDC FP_CONTRACT OFF; the parity harness compiles with -ffp-contract=off. (5) libm per D23: interpreter = C within 1 float32 ULP (tanh 2, sqrt exact); the interpreter keeps Math.fn with Math.fround on argument and result. The canvas engine (XbridgesEngine) stays double and is out of scope. (6) Derived constants of a block (filter alpha, discretised coefficients, dt/2) are computed in double from the block parameters and rounded once to float32 (Simulink casts a block parameter to the signal type); the per-tick arithmetic on signals and states then runs in float32.
 - **D27** (2026-11-29, XBV-445 EXTENDED_KALMAN_FILTER float32 scope): EXTENDED_KALMAN_FILTER (codegen false, interpreter only) computes its matrix algebra in float32 per operation for a float32 output (XBV-434), while its user-written model and measurement expressions and their Jacobian are evaluated by the expression engine in double and rounded once when stored. This is a documented difference, not a defect: there is no generated C to match, and the expression engine has no float32 mode. Reversible if the EKF gains code generation.
+- **D28** (2026-11-29, XBV-444 Kalman near-singular innovation covariance): The embedded interpreter and the generated C treat the innovation covariance S as singular when the largest pivot is <= max(1e-6, 1e-9 * row scale) or not finite, and fault the step; the canvas engine (math.inv, no threshold) still computes a very large inverse. This differs only for a near-singular S and is a documented canvas / embedded difference, not a defect.
 
 ## Deferred items (notes for follow-up WPs)
 

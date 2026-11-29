@@ -166,6 +166,12 @@
    "date": "2026-11-29",
    "topic": "XBV-445 EXTENDED_KALMAN_FILTER float32 scope",
    "decision": "EXTENDED_KALMAN_FILTER (codegen false, interpreter only) computes its matrix algebra in float32 per operation for a float32 output (XBV-434), while its user-written model and measurement expressions and their Jacobian are evaluated by the expression engine in double and rounded once when stored. This is a documented difference, not a defect: there is no generated C to match, and the expression engine has no float32 mode. Reversible if the EKF gains code generation."
+  },
+  {
+   "id": "D28",
+   "date": "2026-11-29",
+   "topic": "XBV-444 Kalman near-singular innovation covariance",
+   "decision": "The embedded interpreter and the generated C treat the innovation covariance S as singular when the largest pivot is <= max(1e-6, 1e-9 * row scale) or not finite, and fault the step; the canvas engine (math.inv, no threshold) still computes a very large inverse. This differs only for a near-singular S and is a documented canvas / embedded difference, not a defect."
   }
  ],
  "wps": [
@@ -3044,24 +3050,27 @@
    "plan_ref": "7.1 code parity",
    "severity": "S2",
    "gate": "V6",
-   "status": "open",
-   "summary": "PID_BASIC forward_euler with Kd != 0: the embedded interpreter differs from the canvas engine and the generated C, which agree. Kp 1.37, Ki 0.731, Kd 0.0913, N 10, dt 0.05: u at tick 2 interpreter 14727.50, canvas 19404.60, C 19404.60. Same on automative and in float64; the parity suites miss it because the PID_BASIC default Kd is 0. Found by the XBV-434 verifier (2026-11-28)."
+   "status": "fixed",
+   "summary": "PID_BASIC forward_euler with Kd != 0: the embedded interpreter differs from the canvas engine and the generated C, which agree. Kp 1.37, Ki 0.731, Kd 0.0913, N 10, dt 0.05: u at tick 2 interpreter 14727.50, canvas 19404.60, C 19404.60. Same on automative and in float64; the parity suites miss it because the PID_BASIC default Kd is 0. Found by the XBV-434 verifier (2026-11-28).",
+   "fix": "2026-11-29 (3d12eb14 acceptance, 10f07c48 fix, Opus verifier PASS): the interpreter's PID_BASIC keeps the derivative filter state d as the canvas does (D = Kd N (e - d), d+ = d + N dt (e - d); backward / tustin with their divisors), which is Simulink's discrete PID derivative filter; the C tustin had the same defect and was fixed too. Interpreter = C at 0 ULP (float64, float32) and = canvas within 3.5e-12 relative over 200 ticks for forward, backward and tustin (before: up to 16x off)."
   },
   {
    "id": "XBV-443",
    "plan_ref": "7.1 code parity",
    "severity": "S3",
    "gate": "V7",
-   "status": "open",
-   "summary": "PID_BASIC backward_euler: the generated C does not compile under the strict flags (xb_pid_b_last_e set but not used, -Werror=unused-but-set-variable). Same on automative. Found by the XBV-434 verifier (2026-11-28)."
+   "status": "fixed",
+   "summary": "PID_BASIC backward_euler: the generated C does not compile under the strict flags (xb_pid_b_last_e set but not used, -Werror=unused-but-set-variable). Same on automative. Found by the XBV-434 verifier (2026-11-28).",
+   "fix": "2026-11-29 (10f07c48): (void)last_e; in the PID_BASIC backward-Euler C; strict compile clean under gcc and clang for every PID_BASIC / PID_CONTROLLER method, float64 and float32."
   },
   {
    "id": "XBV-444",
    "plan_ref": "7.1 code parity",
    "severity": "S4",
    "gate": "V7",
-   "status": "open",
-   "summary": "KALMAN_FILTER Gauss-Jordan pivot test differs between the interpreter (maxVal < 1e-6) and the generated C (maxVal <= max(1e-6, 1e-9 * row_scale)), in float64 and float32; it matters only for a near-singular S or rows above about 1e3 in scale. Found by the XBV-434 verifier (2026-11-28)."
+   "status": "fixed",
+   "summary": "KALMAN_FILTER Gauss-Jordan pivot test differs between the interpreter (maxVal < 1e-6) and the generated C (maxVal <= max(1e-6, 1e-9 * row_scale)), in float64 and float32; it matters only for a near-singular S or rows above about 1e3 in scale. Found by the XBV-434 verifier (2026-11-28).",
+   "fix": "2026-11-29 (10f07c48): a shared pivotIsSingular() with the C rule max(1e-6, 1e-9 row_scale), NaN / inf singular, in both interpreter paths; near-singular 3x3 S now bit-equal between interpreter and C (before 6.1e10 vs 0); non-degenerate Kalman results unchanged. Canvas difference documented as D28."
   },
   {
    "id": "XBV-445",
@@ -3086,8 +3095,17 @@
    "plan_ref": "7.1 code parity",
    "severity": "S4",
    "gate": "V7",
+   "status": "fixed",
+   "summary": "WHITE_NOISE and BAND_LIMITED_NOISE generated C fails the clang strict compile (-Wfloat-conversion, double to bool); gcc is clean; same before XBV-434. Found by the XBV-434 verifier.",
+   "fix": "2026-11-29 (10f07c48): has_spare_normal assigned from (x != 0.0); WHITE_NOISE / BAND_LIMITED_NOISE clean under clang -Wfloat-conversion -Werror, float64 and float32."
+  },
+  {
+   "id": "XBV-448",
+   "plan_ref": "7.1 code parity",
+   "severity": "S4",
+   "gate": "V6",
    "status": "open",
-   "summary": "WHITE_NOISE and BAND_LIMITED_NOISE generated C fails the clang strict compile (-Wfloat-conversion, double to bool); gcc is clean; same before XBV-434. Found by the XBV-434 verifier."
+   "summary": "PID method 'trapezoidal' is inconsistent: the canvas refuses it for PID_BASIC and PID_CONTROLLER (PARAMETER_OPTION_INVALID) and the embedded builder refuses it for PID_CONTROLLER, but the embedded builder accepts it for PID_BASIC, where the interpreter and the C run it as tustin. Found by the XBV-442 verifier (2026-11-29)."
   }
  ],
  "blocks": {
