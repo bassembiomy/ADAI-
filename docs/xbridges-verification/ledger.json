@@ -160,6 +160,12 @@
    "date": "2026-11-28",
    "topic": "XBV-434 float32 compute rules (implements D20)",
    "decision": "(1) When a block's output is float32 every operation of that block runs in float32 (inputs of another type converted to float32 first); a float64 output is unchanged. (2) Filters and state-space blocks (LOW_PASS_FILTER, HIGH_PASS_FILTER, MOVING_AVERAGE, STATE_SPACE, DISCRETE_TRANSFER_FUNCTION) use single accumulators for single signals (Simulink 'Inherit via internal rule'); to be confirmed by the Discrete Transfer Fcn golden (WP-M0 / M3), else a documented difference. (3) Left-to-right order in input-port order; reductions in index order. (4) Generated C requires FLT_EVAL_METHOD == 0 (#error otherwise) and #pragma STDC FP_CONTRACT OFF; the parity harness compiles with -ffp-contract=off. (5) libm per D23: interpreter = C within 1 float32 ULP (tanh 2, sqrt exact); the interpreter keeps Math.fn with Math.fround on argument and result. The canvas engine (XbridgesEngine) stays double and is out of scope. (6) Derived constants of a block (filter alpha, discretised coefficients, dt/2) are computed in double from the block parameters and rounded once to float32 (Simulink casts a block parameter to the signal type); the per-tick arithmetic on signals and states then runs in float32."
+  },
+  {
+   "id": "D27",
+   "date": "2026-11-29",
+   "topic": "XBV-445 EXTENDED_KALMAN_FILTER float32 scope",
+   "decision": "EXTENDED_KALMAN_FILTER (codegen false, interpreter only) computes its matrix algebra in float32 per operation for a float32 output (XBV-434), while its user-written model and measurement expressions and their Jacobian are evaluated by the expression engine in double and rounded once when stored. This is a documented difference, not a defect: there is no generated C to match, and the expression engine has no float32 mode. Reversible if the EKF gains code generation."
   }
  ],
  "wps": [
@@ -3062,8 +3068,9 @@
    "plan_ref": "7.1 code parity",
    "severity": "S4",
    "gate": "V7",
-   "status": "open",
-   "summary": "EXTENDED_KALMAN_FILTER float32 in the interpreter: the matrix algebra is per-operation float32 (XBV-434) but the model expressions and the Jacobian are still evaluated in double. EKF has codegen false, so there is no C side; decide whether D26 covers interpreter-only blocks. Found by the XBV-434 integration round (2026-11-28)."
+   "status": "fixed",
+   "summary": "EXTENDED_KALMAN_FILTER float32 in the interpreter: the matrix algebra is per-operation float32 (XBV-434) but the model expressions and the Jacobian are still evaluated in double. EKF has codegen false, so there is no C side; decide whether D26 covers interpreter-only blocks. Found by the XBV-434 integration round (2026-11-28).",
+   "fix": "Closed by decision D27 (2026-11-29): documented difference, no code change."
   },
   {
    "id": "XBV-446",
