@@ -39,8 +39,7 @@ The full `test:xbridges` takes about 8–20 minutes. The two host-compile suites
 
 ## Merge rule
 
-The branch holds acceptance tests that fail **on purpose** until the fix lands. Today: the 20 in
-`src/utils/stateMachine/xbFloat32Ops.test.ts` (XBV-434, after WP-A1b). Everything else is green (full `test:xbridges` after `95fbb387`:
+The branch holds acceptance tests that fail **on purpose** until the fix lands. Today: none (XBV-434 merged 2026-11-29). Everything else is green (full `test:xbridges` after `95fbb387`:
 5543 passed, 8 failed, 56 skipped). Do not merge the branch into `automative` until these pass.
 
 
@@ -77,6 +76,9 @@ The branch holds acceptance tests that fail **on purpose** until the fix lands. 
   sample time); the controller's new inherited-sample-time scenario also exposed an LPF / HPF / PID interpreter-vs-C
   difference in mixed-rate models. Final fix round dispatched (Sonnet). New pre-existing findings filed: XBV-442 (S2,
   PID_BASIC forward Euler with Kd), XBV-443 (S3), XBV-444 (S4), XBV-445 (S4).
+- **XBV-434 FIXED and merged** (final `a60d6234`, verifier PASS). The final round also fixed XBV-446 (S2, older: discrete
+  blocks re-evaluated in forced continuous passes, float64 too). `automative` has 0 deliberate failures again. New minor
+  XBV-447 (noise blocks, clang strict). Next: XBV-442 / 443 (PID_BASIC), then XBV-444 / 445 / 447, then WP-M4 close-out.
 
 ---
 

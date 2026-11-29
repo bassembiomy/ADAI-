@@ -123,7 +123,7 @@
    "id": "D20",
    "date": "2026-11-24",
    "topic": "XBV-434 float32 semantics",
-   "decision": "OPEN - decided in principle, implementation not started (scope: 1-2 days). The user chose option A: follow Simulink 'single' and Embedded Coder, so a float32 signal rounds after EVERY operation instead of once per signal / state write (Sum 16777216 + 1 + 1 must give 16777216, not 16777218), in the interpreter and the generated C alike, with float libm (sinf, powf, expf, logf) against (float)sin, and VectorPow's C aligned (its C already uses powf while the interpreter rounds a double pow). Why it is not done in this pass: the generated C carries every value as `double` (SM_XB_ConvertFloat32 wraps a double result at each write), so per-operation rounding needs float temporaries and float prototypes in the generator, not a local edit; and the interpreter would need every multi-operation block (Sum, Product, matrix products, filters, PID, the integrator's x + dt*u) to round between its arithmetic steps, which is 231 execute functions to audit against Simulink. Doing it half-way would leave the interpreter and the generated C disagreeing, which is worse than the current single, documented profile. The acceptance to write first: Sum 16777216 + 1 + 1 = 16777216; float accumulation in Product, MatrixMultiply, the filters and the integrator; sinf against (float)sin; and the same cases through the generated C and its compile-and-run harness."
+   "decision": "IMPLEMENTED 2026-11-29 (XBV-434, see D26). OPEN - decided in principle, implementation not started (scope: 1-2 days). The user chose option A: follow Simulink 'single' and Embedded Coder, so a float32 signal rounds after EVERY operation instead of once per signal / state write (Sum 16777216 + 1 + 1 must give 16777216, not 16777218), in the interpreter and the generated C alike, with float libm (sinf, powf, expf, logf) against (float)sin, and VectorPow's C aligned (its C already uses powf while the interpreter rounds a double pow). Why it is not done in this pass: the generated C carries every value as `double` (SM_XB_ConvertFloat32 wraps a double result at each write), so per-operation rounding needs float temporaries and float prototypes in the generator, not a local edit; and the interpreter would need every multi-operation block (Sum, Product, matrix products, filters, PID, the integrator's x + dt*u) to round between its arithmetic steps, which is 231 execute functions to audit against Simulink. Doing it half-way would leave the interpreter and the generated C disagreeing, which is worse than the current single, documented profile. The acceptance to write first: Sum 16777216 + 1 + 1 = 16777216; float accumulation in Product, MatrixMultiply, the filters and the integrator; sinf against (float)sin; and the same cases through the generated C and its compile-and-run harness."
   },
   {
    "id": "D21",
@@ -141,7 +141,7 @@
    "id": "D23",
    "date": "2026-11-24",
    "topic": "XBV-434 float32 libm contract: interpreter = C at <= 1 ULP, sqrt exact",
-   "decision": "Measured, not assumed (32768 float32 arguments per function, gcc 12 -O2, glibc 2.36 builtins so no FMA contraction): fround(Math.fn(x)) differs from the C float function on 326/32768 arguments for sinf, 532 cosf, 24 expf, 110 logf, 2654 powf, 1214 atanf, 2480 asinf and 8756 tanhf (tanh by up to 2 ULP), always by at most 1 float32 ULP; sqrtf is exact on every argument. Therefore the float32 libm contract is interpreter = generated C at <= 1 float32 ULP for sin/cos/exp/log/pow/atan/asin/tanh, and 0 ULP for sqrt. A 0-ULP libm contract would need a float-libm shim that reproduces glibc bit for bit (a table or a port of its algorithms); that is explicitly NOT taken here. Math.pow is not an oracle for powf. Pinned in xbFloat32Ops.test.ts (SIN at x = -1.807373046875, where sinf and (float)sin differ by one ULP)."
+   "decision": "Measured, not assumed (32768 float32 arguments per function, gcc 12 -O2, glibc 2.36 builtins so no FMA contraction): fround(Math.fn(x)) differs from the C float function on 326/32768 arguments for sinf, 532 cosf, 24 expf, 110 logf, 2654 powf, 1214 atanf, 2480 asinf and 8756 tanhf (tanh by up to 2 ULP), always by at most 1 float32 ULP; sqrtf is exact on every argument. Therefore the float32 libm contract is interpreter = generated C at <= 1 float32 ULP for sin/cos/exp/log/pow/atan/asin/tanh, and 0 ULP for sqrt. A 0-ULP libm contract would need a float-libm shim that reproduces glibc bit for bit (a table or a port of its algorithms); that is explicitly NOT taken here. Math.pow is not an oracle for powf. Pinned in xbFloat32Ops.test.ts (SIN at x = -1.807373046875, where sinf and (float)sin differ by one ULP). ADDENDUM 2026-11-28 (XBV-434 integration, verifier measured 150-200k arguments): sinh 2 ULP (18 % differ), acosh 2 ULP (8 %); tan, asinh, atanh, acos, cosh 1 ULP; a reciprocal libm block (C 1.0f / fn(x), interpreter f(1 / f(fn(x)))) may reach twice its function bound (COSECH measured 2)."
   },
   {
    "id": "D24",
@@ -2965,9 +2965,10 @@
    "plan_ref": "7.1 code parity",
    "severity": "S2",
    "gate": "V7",
-   "status": "open",
+   "status": "fixed",
    "summary": "Float32 signals are computed in double and rounded once per signal / state write, in both the interpreter and the generated C (e.g. const double v = (double)a + (double)b + (double)c; out = (float)v). Simulink 'single' and Embedded Coder compute in float and round every operation: Sum +++ of 16777216, 1, 1 gives 16777218 here and 16777216 in Simulink; also multi-operation blocks (Product, matrix products, filters, PID, integrator x + dt u) and libm (sinf vs (float)sin). On a single-precision FPU (Cortex-M4F) the double arithmetic is emulated in software. Needs a decision: follow Simulink (engine + generator change) or document as a deliberate profile. Found by the WP-17b verifier. Note: VectorPow float32 C already computes in float (powf) while the interpreter computes pow in double and rounds (<= 1 ULP apart); whichever way this is decided, VectorPow must be aligned.",
-   "decision": "D20"
+   "decision": "D20",
+   "fix": "2026-11-28/29 (WP-A1b 903b5576, DTF oracle d68844e4, A3 interpreter 6493ab49, A2 generator f26698cb, integration 3be455c9/eeeef7dd, D23 addendum 010c5d53, inherited-sample-time acceptance a35ecad1, final a60d6234; Opus verifier FAIL twice then PASS): float32 computes and rounds after every operation in xbInterpreter and xbCGenerator with one documented grouping per block (D26), float libm (*f) within the D23 bounds, derived constants rounded once, STATE_SPACE / DTF one chain with float32 hidden state, Kalman / EKF float32 matrix algebra, FLT_EVAL_METHOD guard and FP_CONTRACT OFF, -ffp-contract=off in the parity flags. xbFloat32Ops and xbCodeParityB (699) green; float64 generated C and interpreter identical for 490 models except RATE_LIMITER's inherited-sample-time guard text (sim_time == 0 instead of == 0.0, same semantics); .text -2.5 %. Canvas engine unchanged (double)."
   },
   {
    "id": "XBV-435",
@@ -3063,6 +3064,23 @@
    "gate": "V7",
    "status": "open",
    "summary": "EXTENDED_KALMAN_FILTER float32 in the interpreter: the matrix algebra is per-operation float32 (XBV-434) but the model expressions and the Jacobian are still evaluated in double. EKF has codegen false, so there is no C side; decide whether D26 covers interpreter-only blocks. Found by the XBV-434 integration round (2026-11-28)."
+  },
+  {
+   "id": "XBV-446",
+   "plan_ref": "7.1 code parity",
+   "severity": "S2",
+   "gate": "V6",
+   "status": "fixed",
+   "summary": "Embedded interpreter, float64 and float32: in a model with any continuous state, updateContinuousState's forced direct passes re-evaluated blocks with discrete state (LPF, HPF, PID, MOVING_AVERAGE, DTF, STATE_SPACE) after their discrete update, so their output ran one update ahead of the generated C and the canvas (LPF at sampleTime 0.1 next to an Integrator: 0.6868 vs 0.6039 at tick 1). Found by the XBV-434 inherited-sample-time acceptance (2026-11-29).",
+   "fix": "a60d6234: forced passes skip blocks whose state is updated discretely (updatesDiscreteState), including rk4 minor stages, so a discrete block holds its output as in Simulink; interpreter = C at 0 ULP and = canvas within 2.6e-13 on the mixed-rate probes; models without continuous state unchanged (490 hashes identical)."
+  },
+  {
+   "id": "XBV-447",
+   "plan_ref": "7.1 code parity",
+   "severity": "S4",
+   "gate": "V7",
+   "status": "open",
+   "summary": "WHITE_NOISE and BAND_LIMITED_NOISE generated C fails the clang strict compile (-Wfloat-conversion, double to bool); gcc is clean; same before XBV-434. Found by the XBV-434 verifier."
   }
  ],
  "blocks": {
