@@ -71,17 +71,28 @@ const diagnostic = (
   severity: 'error',
 });
 
+/**
+ * Canvas PID_CONTROLLER and PID_BASIC: 'trapezoidal' is not an allowed method (forward_euler, backward_euler, tustin).
+ * Returns the refusal message, or undefined when the method is allowed.
+ */
+const pidTrapezoidalRefusal = (node: XBNodeV1): string | undefined => {
+  const method = String(node.parameters.method ?? '').toLowerCase().replace(/[_\s-]/g, '');
+  return method === 'trapezoidal'
+    ? "method 'trapezoidal' is not one of the allowed values: forward_euler, backward_euler, tustin."
+    : undefined;
+};
+
 const pidParametersOrDiagnostic = (
   node: XBNodeV1,
   solver: XBSolverConfig,
   diagnostics: ModelDiagnostic[],
 ): XBPidParameters | undefined => {
   try {
-    // Canvas PID_CONTROLLER: 'trapezoidal' is not an allowed method (forward_euler, backward_euler, tustin) and a
+    // Canvas PID_CONTROLLER: 'trapezoidal' is refused (see pidTrapezoidalRefusal) and a
     // sampleTime of 0 means continuous time, executed here on the solver step grid (like an inherited sample time).
-    const method = String(node.parameters.method ?? '').toLowerCase().replace(/[_\s-]/g, '');
-    if (method === 'trapezoidal') {
-      throw new Error("method 'trapezoidal' is not one of the allowed values: forward_euler, backward_euler, tustin.");
+    const refusal = pidTrapezoidalRefusal(node);
+    if (refusal !== undefined) {
+      throw new Error(refusal);
     }
     const parameters = node.parameters.sampleTime === 0
       ? { ...node.parameters, sampleTime: -1 }
@@ -1700,6 +1711,13 @@ export const buildXBSemanticModel = (
         clonedParams.sampleTime = input.model.solver.stepSeconds;
         // The raw sample time was inherited/continuous: the first output is the initial condition (D12).
         clonedParams.sampleTimeInherited = true;
+      }
+    }
+
+    if (node.type === 'PID_BASIC') {
+      const refusal = pidTrapezoidalRefusal(node);
+      if (refusal !== undefined) {
+        diagnostics.push(diagnostic('XB_PARAMETER_INVALID', `PID_BASIC '${node.id}': ${refusal}`, node.id));
       }
     }
 
