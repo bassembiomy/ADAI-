@@ -13,36 +13,166 @@ The reproduction tests are in `scratch/doe-review/*.review.test.ts(x)`. That fol
 | Step | State |
 |---|---|
 | 1. Review sweep (Sonnet) | done: 22 findings; 40 of 54 reproduction tests fail as expected |
-| 2. Verdicts and acceptance tests (Opus advisor) | pending. The first attempt stopped on an API rate limit and was relaunched. |
+| 2. Verdicts and acceptance tests (Opus advisor) | done: 20 findings kept (4 downgraded, 1 upgraded), R21/R22 cosmetic, 1 new (R23); 3 acceptance files, 94 tests: 73 fail as required, 21 pass (parity and other regressions) |
 | 3. Fixes (Sonnet), split into work packages | pending |
 | 4. Verification (Opus tester) | pending |
 
-## Findings (from the sweep, before verdicts)
+## Findings and verdicts
 
-| ID | Sev | Finding | Status |
-|---|---|---|---|
-| DOE-R01 | high | `App.tsx:6008-6240`: when the target X-Bridges or V-Lab file exists but is not active, the exported node is lost. `openFileInTab` calls `switchActiveFile` with stale `workspaceFiles`, which overwrites the update that appended the node. The "Exported" toast still shows. | confirmed (React model) |
-| DOE-R02 | high | GMDH neuron coefficient count, finiteness and `polyOrder` are not validated. The evaluator uses `coeffs[c] \|\| 0` and `polyOrder \|\| 2`. | confirmed |
-| DOE-R03 | high | Legacy-result synthesis (`integration.ts:243-345`) has five defects: `beta[0]\|\|0`; null or NaN coefficients pass; `cIdx` drift drops terms; it reads `polynomialOrder` instead of `config.polynomialOrder`, so an order-3 model exports as order 2; Taguchi uses `grandMean ?? 0`. The synthesized payload is never validated. | confirmed |
-| DOE-R04 | high | An invalid deployment, or one whose `schemaVersion` is not 1, makes `DOE_MODEL` and `doe_custom` fall back silently to the `toFixed(4)` display equation. | confirmed |
-| DOE-R05 | high | The LAPLACE pre-sync builds its polynomial from the rounded display equation (3.5e-4 off). A factor name with parentheses gives an all-zero polynomial with no diagnostic. | confirmed |
-| DOE-R06 | medium | `doeWorkerClient.ts:65`: a progress message resolves the promise with `undefined` when no `onProgress` callback is given, so the surface result is dropped. | confirmed |
-| DOE-R07 | medium | `PlotlyPlots` posts results that contain a GMDH `predict` function to the worker. This raises `DataCloneError`, which is swallowed. | confirmed |
-| DOE-R08 | medium | `App.tsx:4627-4701` `legacyCompatible` overwrites `residuals` with undefined (also `fits` and `Beta`), so the residual plot is empty. | confirmed |
-| DOE-R09 | medium | GMDH with one factor gives an empty network and no diagnostic. An underdetermined GMDH fit gets no degrees-of-freedom diagnostic. On solver failure the fit uses `return 0` or fills with zeros. | confirmed |
-| DOE-R10 | medium | Taguchi SNR substitutes s²=1e-6 (about 80 dB) and stores -Infinity. The validator does not check `snr`. | confirmed |
-| DOE-R11 | medium | The surface worker has a second lenient evaluator: `beta\|\|0`, `grandMean??0`, and hold values padded with 0. | confirmed |
-| DOE-R12 | medium | A stored deployment model is not re-validated on load; `deserializeDOEDeploymentModel` is unused. | confirmed |
-| DOE-R13 | medium | Validator gaps: RSM without `terms` passes; Taguchi `snr`, duplicate levels and name mismatch are not checked; `null` input throws. | confirmed |
-| DOE-R14 | low-med | Evaluator: a power of 0 becomes 1; a term without `factors` throws `TypeError`; the empty string is accepted as 0. | confirmed |
-| DOE-R15 | low | The diagnostic code `RANK_DEFICIENT` does not match the spec's `RANK_DEFICIENT_DESIGN`, and no condition number is computed. | confirmed |
-| DOE-R16 | low | Metrics: R2=1 when SST=0; RMSE uses n; t-critical is 1.96 for df<=0; GMDH ignores `validationSplit`. | confirmed (code reading) |
-| DOE-R17 | low-med | The V-Lab export id uses `Date.now()` with no sequence, and its position is fixed. The X-Bridges export does not de-duplicate ids. | confirmed |
-| DOE-R18 | low | The X-Bridges node stores the model twice, and only the param copy runs. The deployment object is shared by reference. | confirmed |
-| DOE-R19 | low | The new-file X-Bridges path copies the global X-Bridges nodes into the new file. | suspected |
-| DOE-R20 | low | The `DOEManager` fallback export path is dead code and would diverge from the App handlers. | confirmed (code reading) |
-| DOE-R21 | low | `cancelledRequestIds` leaks, and the fallback path cannot be cancelled. | suspected |
-| DOE-R22 | low | The spec names ports `in_1..in_k`; the implementation uses `in1..inN`. | cosmetic |
+| ID | Sev | Finding | Sweep status | Advisor verdict (Opus) |
+|---|---|---|---|---|
+| DOE-R01 | high | `App.tsx:6008-6240`: when the target X-Bridges or V-Lab file exists but is not active, the exported node is lost. `openFileInTab` calls `switchActiveFile` with stale `workspaceFiles`, which overwrites the update that appended the node. The "Exported" toast still shows. | confirmed (React model) | CONFIRMED high. Read App.tsx 6080-6120 / 6190-6230 with 5813-5835 and 5955-5962: the handler queues `setWorkspaceFiles(prev => append)`, then `openFileInTab` -> `switchActiveFile` runs with the render-time `workspaceFiles`, queues `setWorkspaceFiles(updatedFiles)` (a value, applied after the updater, so it replaces it) and `loadStateForFile(stale target)`. The node is lost from the file and from the canvas. Same for a target that is only open in a tab. No App component test exists in the repo; acceptance is a pure helper plus a structural check of the handlers. |
+| DOE-R02 | high | GMDH neuron coefficient count, finiteness and `polyOrder` are not validated. The evaluator uses `coeffs[c] \|\| 0` and `polyOrder \|\| 2`. | confirmed | CONFIRMED high (runtime evaluator, spec section 1). |
+| DOE-R03 | high | Legacy-result synthesis (`integration.ts:243-345`) has five defects: `beta[0]\|\|0`; null or NaN coefficients pass; `cIdx` drift drops terms; it reads `polynomialOrder` instead of `config.polynomialOrder`, so an order-3 model exports as order 2; Taguchi uses `grandMean ?? 0`. The synthesized payload is never validated. | confirmed | CONFIRMED, DOWNGRADE to medium. Reach is legacy only: App and DOEManager export `results.canonicalResult \|\| results`, which carries `deployment`, and `fitGMDH` writes `gmdh.polyOrder = polynomialOrder`; the order-3 parity test passes. Synthesis runs only for results saved before the canonical deployment existed. |
+| DOE-R04 | high | An invalid deployment, or one whose `schemaVersion` is not 1, makes `DOE_MODEL` and `doe_custom` fall back silently to the `toFixed(4)` display equation. | confirmed | CONFIRMED high. |
+| DOE-R05 | high | The LAPLACE pre-sync builds its polynomial from the rounded display equation (3.5e-4 off). A factor name with parentheses gives an all-zero polynomial with no diagnostic. | confirmed | CONFIRMED high (the all-zero case silently gives G(s) = 1/1; the rounding gives about 5e-5 absolute coefficient error). |
+| DOE-R06 | medium | `doeWorkerClient.ts:65`: a progress message resolves the promise with `undefined` when no `onProgress` callback is given, so the surface result is dropped. | confirmed | CONFIRMED medium. Effect in the App: the worker grid is dropped and PlotlyPlots falls back to its main-thread evaluator (R11). |
+| DOE-R07 | medium | `PlotlyPlots` posts results that contain a GMDH `predict` function to the worker. This raises `DataCloneError`, which is swallowed. | confirmed | CONFIRMED, DOWNGRADE to low. Reachable only through the DOEManager fallback path (client.fitGMDH), which the App never uses (it passes calculateGMDH); App results hold a GMDHEngine whose methods are on the prototype and clone fine. Fixed anyway in WP-B (test ready, small). |
+| DOE-R08 | medium | `App.tsx:4627-4701` `legacyCompatible` overwrites `residuals` with undefined (also `fits` and `Beta`), so the residual plot is empty. | confirmed | CONFIRMED medium (`details.Beta`, `details.predicted`, `details.residuals` do not exist; the residual plot always shows "No residuals calculated."). |
+| DOE-R09 | medium | GMDH with one factor gives an empty network and no diagnostic. An underdetermined GMDH fit gets no degrees-of-freedom diagnostic. On solver failure the fit uses `return 0` or fills with zeros. | confirmed | CONFIRMED medium. Additional evidence: finite data whose squares overflow (1e160) makes `fitGMDH` throw a TypeError in `getEquation` (empty layer after NaN criteria). |
+| DOE-R10 | medium | Taguchi SNR substitutes s²=1e-6 (about 80 dB) and stores -Infinity. The validator does not check `snr`. | confirmed | CONFIRMED medium. Also: larger-is-better adds 1e-12 to y^2 (y = 0 gives about -117 dB), target adds 1e-12 (zero deviation gives 120 dB), smaller-is-better with all zeros gives +Infinity; PlotlyPlots draws a missing SNR as 0 dB. |
+| DOE-R11 | medium | The surface worker has a second lenient evaluator: `beta\|\|0`, `grandMean??0`, and hold values padded with 0. | confirmed | CONFIRMED medium. Extended: PlotlyPlots.preparePlotlyDataAndLayout (main-thread fallback) has a third copy with the same `beta \|\| 0`, `grandMean ?? 0` and 0-padded hold values; spec section 5 says unplotted factors are held at their midpoint. |
+| DOE-R12 | medium | A stored deployment model is not re-validated on load; `deserializeDOEDeploymentModel` is unused. | confirmed | CONFIRMED medium. Resolved by the WP-A evaluator rules (every evaluation re-checks the payload), no separate load hook needed. |
+| DOE-R13 | medium | Validator gaps: RSM without `terms` passes; Taguchi `snr`, duplicate levels and name mismatch are not checked; `null` input throws. | confirmed | CONFIRMED medium. |
+| DOE-R14 | low-med | Evaluator: a power of 0 becomes 1; a term without `factors` throws `TypeError`; the empty string is accepted as 0. | confirmed | CONFIRMED, UPGRADE to medium: in V-Lab a stored term without `factors` makes `simulateStep` throw BlockEquationError (in X-Bridges it becomes EXECUTION_EXCEPTION). |
+| DOE-R15 | low | The diagnostic code `RANK_DEFICIENT` does not match the spec's `RANK_DEFICIENT_DESIGN`, and no condition number is computed. | confirmed | CONFIRMED low, DEFERRED. Renaming the code breaks the xbEngineB recipe table; near-collinear data is already caught (scratch R15 passes). Align the spec or rename in a later pass. |
+| DOE-R16 | low | Metrics: R2=1 when SST=0; RMSE uses n; t-critical is 1.96 for df<=0; GMDH ignores `validationSplit`. | confirmed (code reading) | PARTLY REJECTED, low, DEFERRED. RMSE with n is a legitimate definition (root mean square of the residuals), not a defect. R2 = 1 for SST = 0, t-critical 1.96 for df <= 0 and the unused `validationSplit` are real but low. |
+| DOE-R17 | low-med | The V-Lab export id uses `Date.now()` with no sequence, and its position is fixed. The X-Bridges export does not de-duplicate ids. | confirmed | CONFIRMED low, included in WP-C/WP-D (cheap). |
+| DOE-R18 | low | The X-Bridges node stores the model twice, and only the param copy runs. The deployment object is shared by reference. | confirmed | CONFIRMED low, included (copy only). The double storage in the X-Bridges node stays: both copies are equal at creation and no screen edits the JSON. |
+| DOE-R19 | low | The new-file X-Bridges path copies the global X-Bridges nodes into the new file. | suspected | PLAUSIBLE low, fixed by the WP-D helper (a new file holds exactly the exported node). |
+| DOE-R20 | low | The `DOEManager` fallback export path is dead code and would diverge from the App handlers. | confirmed (code reading) | CONFIRMED low, DEFERRED (dead in the App). |
+| DOE-R21 | low | `cancelledRequestIds` leaks, and the fallback path cannot be cancelled. | suspected | DOWNGRADE to cosmetic, DEFERRED: request ids are unique per client, so a cancelled id is never reused; the Set leak is a few bytes per cancel. |
+| DOE-R22 | low | The spec names ports `in_1..in_k`; the implementation uses `in1..inN`. | cosmetic | CONFIRMED cosmetic, DEFERRED (fix the spec text to `in1..inN`). |
+| DOE-R23 | medium (gap) | NEW (advisor). The Pareto plot can never render: `fitRSM` produces no `coeffTable` (no SE or t of the coefficients), so PlotlyPlots always shows "Pareto chart requires coefficient table with t-statistics." Spec section 5 requires the Pareto of \|t_i\| = \|beta_i / SE(beta_i)\|. | - | NEW, DEFERRED to WP-E: a missing feature reported honestly in the UI, not a wrong number; needs SE from MSE * diag((X'X)^-1) in coded units with its own acceptance test. |
+
+## Work-package plan (advisor, 2026-11-29)
+
+Scope: every confirmed high and medium finding, plus the cheap lows R07, R17, R18, R19. Deferred: R15, R16, R20, R21, R22, R23 (WP-E).
+Rules for the executor: do not change an expected value in any existing test. An existing fixture may be changed only where it is itself an invalid payload under the new rules (listed below). Every new diagnostic code must be a `code: '...'` literal next to its severity, in the style of `modelEvaluator.ts`.
+
+Acceptance files (in the repo, tagged with the finding id):
+
+| File | WP | Tests | Fail now | Pass now (regressions) |
+|---|---|---|---|---|
+| `src/engine/doe/doeReview.acceptance.test.ts` | WP-A | 44 | 38 | 6 |
+| `src/services/doeWorkerClient.review.acceptance.test.ts` | WP-B | 17 | 13 | 4 |
+| `src/engine/doe/doeExportReview.acceptance.test.ts` | WP-C (`-t "WP-C"`) and WP-D (`-t "WP-D"`) | 33 | 22 | 11 (8 parity, 3 others) |
+
+Order: WP-A first, because WP-B and WP-C build on the strict evaluator and on `resolveDOEDeploymentModel`. WP-D is independent.
+
+### WP-A: engine, validator, evaluator, legacy synthesis, fitters (R02, R03, R09, R10, R12, R13, R14)
+
+Acceptance: `npx vitest run src/engine/doe/doeReview.acceptance.test.ts` (all 44 tests pass).
+
+1. `evaluateDOEModelDetailed` (modelEvaluator.ts). Keep every existing code and check order (the xbEngineB recipes depend on them). Add:
+   - Inputs: a string that is empty or only blanks gives `NON_NUMERIC_INPUT`.
+   - RSM, for each term, in this order:
+     - `factors` or `powers` is not an array, or their lengths differ: `MALFORMED_TERM_PAYLOAD`.
+     - A factor index that is not an integer in [0, k): `INVALID_FACTOR_INDEX`.
+     - A power that is not an integer >= 1: `INVALID_TERM_POWER`. There is no `\|\| 1`.
+     - `coeff` that is not a finite number: `NON_FINITE_COEFFICIENT`.
+     - The existing `NUMERICAL_OVERFLOW` stays for a non-finite result.
+   - GMDH:
+     - `polyOrder` must be the number 2 or 3; otherwise `INVALID_POLY_ORDER`. There is no `\|\| 2`.
+     - Per neuron, after the existing structure and input-index checks: `coeffs` must be an array of exactly 6 (order 2) or 10 (order 3) entries, otherwise `INVALID_COEFFICIENT_COUNT`. Every entry must be `typeof number` and finite, otherwise `NON_FINITE_COEFFICIENT`. There is no `\|\| 0`.
+   - Taguchi, after the existing count check:
+     - `factorLevels[i].factorName !== factorOrder[i]`: `FACTOR_NAME_MISMATCH`.
+     - A `level` that is not finite: `NON_FINITE_LEVEL_STATISTIC`.
+     - Two equal `level` values in one factor: `DUPLICATE_FACTOR_LEVEL`.
+     - `snr` is not used by the evaluator and is not checked there.
+   - All failures return `{ value: NaN, success: false, diagnostic }`. The evaluator never throws.
+2. `validateDOEModelResult` (integration.ts):
+   - `null` or a non-object gives `[{ code: 'MISSING_MODEL_PAYLOAD', severity: 'error' }]` and does not throw. `deserializeDOEDeploymentModel('null')` then throws `Deserialization error: ...`.
+   - RSM: a missing or non-array `rsm.terms` gives `MISSING_RSM_PAYLOAD`.
+   - GMDH: `INVALID_POLY_ORDER` and `INVALID_COEFFICIENT_COUNT` as in the evaluator. A null coefficient is already `NON_FINITE_COEFFICIENT`.
+   - Taguchi: `FACTOR_NAME_MISMATCH` and `DUPLICATE_FACTOR_LEVEL`. An `snr` that is a number but not finite gives `NON_FINITE_LEVEL_STATISTIC`. An `snr` that is `undefined` or `null` is absent and accepted (JSON stores non-finite numbers as null).
+   - Invariant (tested): every payload the validator refuses for a field the evaluator uses, the evaluator refuses too.
+3. Legacy synthesis: export `resolveDOEDeploymentModel(input): { deployment } | { diagnostics }`. It replaces the private `resolveDeploymentModel` and is used by both factories and by WP-B. The synthesized deployment is always run through `validateDOEModelResult`; on any error both factories return `{ success: false, diagnostics }`.
+   - RSM: Beta must have exactly `1 + 2k + k(k-1)/2` entries, otherwise `INVALID_COEFFICIENT_COUNT`. No `beta[0] \|\| 0`. Interaction indices advance unconditionally. A null, NaN or undefined entry is carried into the payload, so the validator reports `NON_FINITE_COEFFICIENT`.
+   - GMDH: `polyOrder = model.config?.polynomialOrder ?? model.polynomialOrder ?? model.polyOrder`. If none of these is present, infer 2 when every neuron has 6 coefficients and 3 when every neuron has 10; otherwise give `INVALID_POLY_ORDER`. Layers are copied as `{ inputs, coeffs }` only.
+   - Taguchi: `grandMean = raw.grandMean ?? raw.details?.grandMeanY`, with no `?? 0`, so a missing value gives `NON_FINITE_COEFFICIENT`. `snr = m.meanSN ?? m.snr`, with no `?? 0`, so a missing value leaves `snr` undefined.
+4. `fitGMDH` (statistics.ts): the function never throws.
+   - k < 2: error `INSUFFICIENT_FACTORS`.
+   - n < 6 (order 2) or n < 10 (order 3): error `GMDH_INSUFFICIENT_DATA`.
+   - Any non-finite coefficient, prediction or metric, an empty layer, or an exception from the GMDH engine: error `NON_FINITE_FIT`.
+   - On every one of these errors: no `deployment`, no `predictions`.
+   - Remove `catch { return 0 }`.
+   - In `gmdh_core/combi.ts`, `solveLeastSquares` returns an array of NaN instead of zeros when both solves fail. Its only callers are `GMDHEngine` and an unused import in App.tsx.
+5. `fitTaguchi`: no epsilon and no 1e-6 variance. A trial SNR is `undefined` whenever its formula is undefined or not finite:
+   - Nominal-is-best with a single response (s² undefined), s² = 0, or mean 0.
+   - Larger-is-better with any y = 0.
+   - Smaller-is-better with all y = 0.
+   - Target with zero deviation.
+
+   A level `snr` is the mean of its trials' SNRs only when all of them are defined; otherwise it is absent, both in `details.factorLevels[].means` and in the deployment. `grandMeanSN` and `delta` are undefined if any SNR they use is undefined. One warning `SNR_UNDEFINED` is emitted per fit. Predictions and `meanY` are unchanged.
+6. Existing tests to update (approved fixture changes only):
+   - `src/engine/doe/xbridgesIntegration.test.ts`: the `gmdh(2)` fixture keeps the first 6 coefficients of each neuron when `polyOrder === 2`.
+   - The same file, in the legacy-synthesis fixtures: GMDH gets `layers: [[{ inputs: [0, 1], coeffs: [1, 0, 0, 0, 0, 0] }]]`, and Taguchi gets `grandMean: 1.5` and a second factor level for `B`.
+   - `src/engine/xbridges/verification/xbEngineB.test.ts`, section 4: add one recipe per new code in `src/engine/doe`. Raise `found.size` from 41 to the new count and the `statistics.ts` count from 9 to 13. Add `SNR_UNDEFINED` to the warning set. Log one line in `docs/xbridges-verification/PROGRESS-open-findings.md`, because this changes an X-Bridges verification suite.
+
+### WP-B: worker client, surface worker, PlotlyPlots fallback, App result mapping (R06, R07, R08, R10 plot, R11)
+
+Acceptance: `npx vitest run src/services/doeWorkerClient.review.acceptance.test.ts` (all 17 tests pass).
+
+1. `doeWorkerClient.ts` `onmessage`:
+   - A message with `progress !== undefined` calls `onProgress` if one is given, and then always returns. It never deletes the pending task and never settles it.
+   - `rehydrateGmdhModel` attaches `predict` with `Object.defineProperty(..., { enumerable: false })` on `details.model` and `model`, so the result stays structured-cloneable and `predict` stays callable.
+   - Before `postMessage`, a `computeSurface` payload has its `results` reduced to cloneable data: functions are dropped.
+2. `evaluateSurfaceGrid` (doeWorker.ts) and the synchronous branch of `preparePlotlyDataAndLayout` (PlotlyPlots.tsx) share one implementation, for example `evaluateSurfaceZ` in doeWorker.ts:
+   - The deployment is `results.deployment ?? results.canonicalResult?.deployment ?? resolveDOEDeploymentModel(results)`. If none is available, the grid is all NaN.
+   - z is `evaluateDOEModelDetailed(...)`, and NaN when that fails. There is no `\|\| 0`, no `grandMean ?? 0` and no raw-layer order-2 loop.
+   - An unplotted factor whose `holdValues[f]` is not a finite number is held at `(min + max) / 2` of data column f (spec section 5).
+3. PlotlyPlots `taguchi_main_sn`: an undefined level SNR is drawn as `null` (a gap), not as 0. Draw no grand-mean SN line when `grandMeanSN` is undefined.
+4. New module `src/engine/doe/legacyCompatible.ts` exports `toLegacyCompatibleResult(res, actuals, extras?)`. It returns `{ ...res, canonicalResult: res, type: res.modelType, R2, R2Adj, F, P, fits: res.predictions, residuals: res.residuals, actuals }`, plus fields per model type:
+   - RSM: `Beta = details.physicalCoefficients` and `Beta_coded = details.codedCoefficients`.
+   - GMDH: `model = details.model`.
+   - Taguchi: `snRatios`, `factorLevels` and `grandMean = details.grandMeanY` from `details`, and `objective` and `targetValue` from `extras`.
+
+   App.tsx `calculateRSM`, `calculateGMDH` and `calculateTaguchi` use it. The strings `res.details?.residuals`, `res.details?.predicted` and `res.details?.Beta` disappear. The module must contain no ALL_CAPS_WITH_UNDERSCORE string literal, because the xbEngineB coverage scan reads `src/engine/doe`.
+
+### WP-C: X-Bridges / V-Lab export, runtime payload handling, LAPLACE pre-sync (R04, R05, R12, R14 V-Lab, R17, R18)
+
+Acceptance: `npx vitest run src/engine/doe/doeExportReview.acceptance.test.ts -t "WP-C"` (all WP-C tests pass, including the 8 parity regressions).
+
+1. integration.ts exports `resolveDeploymentParam(raw)`:
+   - It returns `{ status: 'absent' }` for `undefined`, `null`, `''`, or a `{ value }` wrapper holding one of these.
+   - It returns `{ status: 'ok', deployment }` for an object, or for a string that parses to an object.
+   - It returns `{ status: 'invalid', diagnostic: { code: 'INVALID_DEPLOYMENT_PAYLOAD', severity: 'error' } }` otherwise.
+2. BlockDefinitions `DOE_MODEL.execute` and vlabEquations `doe_custom` use the helper:
+   - `absent`: the legacy paths, unchanged.
+   - `invalid`: NaN, with fault and diagnostic `INVALID_DEPLOYMENT_PAYLOAD`. In X-Bridges this is a typed diagnostic: add the code to `DOE_TYPED_FAULT_CODES`.
+   - `ok`: always `evaluateDOEModelDetailed`, even when `schemaVersion !== 1` (it then gives `UNSUPPORTED_SCHEMA_VERSION`). Never fall back to the equation.
+   - In the legacy Taguchi params branch, `snr: m.meanSN ?? m.snr`, with no `?? 0`.
+3. integration.ts exports `deriveDOELaplacePolynomial(doeParams, maxDegree)`. It returns `{ ok: true, coefficients }`, with the coefficients ascending (c0..c_maxDegree) in the first factor and every other factor at 0, or `{ ok: false, diagnostic: { code: 'DOE_LAPLACE_SYNC_FAILED', severity: 'error' } }`.
+   - With a deployment: it must resolve to `ok`, be an RSM model and pass the validator. Then c0 = intercept, and c_p sums the coefficients of the terms whose `factors` are all 0 with total power p. Terms that involve another factor vanish. Fail if p > maxDegree.
+   - Without a deployment: the legacy equation is evaluated as today, but fail if any evaluation throws or is not finite. There is no `values.push(0)`.
+   - Non-RSM sources stay ignored, as in the existing test "LAPLACE pre-sync ignores GMDH/Taguchi sources".
+4. The XbridgesEngine constructor and the XbridgesWorkspace LAPLACE effect both call `deriveDOELaplacePolynomial`. On failure they leave the LAPLACE parameters unchanged.
+   - The engine records the failure and `compile()` returns `{ severity: 'error', code: 'DOE_LAPLACE_SYNC_FAILED', blockIds: [laplaceId] }`. The constructor's diagnostics are lost at compile, so they must be re-emitted there.
+   - Keep `src/engine/xbridges/verification/xbDiagnostics.test.ts` green: if the code literal appears in `src/engine/xbridges/*.ts`, add `EXPECTED.DOE_LAPLACE_SYNC_FAILED = 'error'` and a recipe in `testkit/diagnosticRecipes.ts`.
+5. `createVLabDOEBlock` gives the default id `doe_vlab_${Date.now()}_${seq}` and a staggered position, as for X-Bridges. Both factories store `structuredClone(deployment)` (also in params), never the caller's object.
+
+### WP-D: App export handlers (R01, R19, R17 in App)
+
+Acceptance: `npx vitest run src/engine/doe/doeExportReview.acceptance.test.ts -t "WP-D"` (all 5 tests pass).
+
+1. New pure module `src/engine/doe/workspaceExport.ts` exports `planDOEExportIntoWorkspace({ files, activeFileId, openTabIds, mode: 'xbridges' | 'vlab', node, newFileId })`. It returns `{ files, targetFile, isNew, openTabIds, node }` and does not mutate its inputs.
+   - Target: the active file of the mode, else a file of the mode that is open in a tab, else the first file of the mode, else a new file.
+   - A new file is `{ id: newFileId, name: 'Main X-Bridges' | 'Main V-Lab', type: mode, data: { globalXBridgesNodes: [node], globalXBridgesEdges: [] } | { vlabNodes: [node], vlabEdges: [] } }`, with exactly one node (R19).
+   - Existing target: the id is de-duplicated against the target's nodes (`id`, then `id_2`, `id_3`, ...; `data.id` too). The position is offset by 40 * (number of `DOE_MODEL` or `doe_custom` nodes already in the target) on x and y.
+   - `openTabIds` always contains the target.
+2. In App.tsx `handleExportToVLab` and `handleExportToXBridges` (the not-state-sub-workspace branch):
+   - `saved = activeFileId ? saveCurrentFileState(workspaceFiles, activeFileId) : workspaceFiles`, then `plan = planDOEExportIntoWorkspace({ files: saved, ... newFileId: \`file_${Date.now()}\` })`.
+   - `setWorkspaceFiles(plan.files)` and `setOpenTabIds(plan.openTabIds)`.
+   - If the target is the active file, set the live nodes from `plan.targetFile.data`. Otherwise call `setActiveFileId`, `setDiagramModeState(mode)`, `loadStateForFile(plan.targetFile)` and clear `diagramWorkspace.activeTab`.
+   - Never call `openFileInTab` or `switchActiveFile` from these handlers.
+
+### Final gate (Opus tester)
+
+- `npx vitest run src/engine/doe src/components/doe src/services/doeWorkerClient.test.ts src/services/doeWorkerClient.review.acceptance.test.ts src/engine/vlab src/engine/xbridges/verification/xbEngineB.test.ts src/engine/xbridges/verification/xbDiagnostics.test.ts src/engine/xbridges/BlockDefinitions.test.ts src/engine/xbridges/powertrain/ec06_doe.test.ts`
+- `npx tsc --noEmit`
+
+The scratch reproductions also turn green, except W08 (R21, deferred) and the scratch R16 test (deferred).
 
 ## Checked and correct
 
@@ -57,3 +187,4 @@ The reproduction tests are in `scratch/doe-review/*.review.test.ts(x)`. That fol
 ## Log
 
 - 2026-11-29: Baseline green (114 tests). Sonnet sweep complete: 22 findings.
+- 2026-11-29: Opus advisor verdicts, plus R23 (new). Acceptance tests are written under `src/` (not yet committed): 94 tests; 73 fail for the reasons in the plan, and 21 regressions pass. Existing suites are green with the acceptance files excluded: 115 DOE tests in 11 files, and 544 tests in 14 files including xbEngineB, xbDiagnostics and BlockDefinitions.
