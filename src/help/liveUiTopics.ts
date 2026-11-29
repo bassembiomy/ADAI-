@@ -1008,6 +1008,420 @@ export const LIVE_UI_FEATURES: HelpFeature[] = [
     "sourcePath": "src/components/sysml/UseCaseWorkspace.tsx",
     "kind": "action",
     "module": "system"
+  },
+  {
+    "id": "live:App:8aa7845712fd",
+    "label": "Close simulation verification",
+    "topicId": "live:App:8aa7845712fd",
+    "sectionId": "use",
+    "sourcePath": "src/App.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/sysml/TraceabilityMatrix:e0511dea904b",
+    "label": "Run all simulation tests",
+    "topicId": "live:components/sysml/TraceabilityMatrix:e0511dea904b",
+    "sectionId": "use",
+    "sourcePath": "src/components/sysml/TraceabilityMatrix.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/sysml/TraceabilityMatrix:bafff0f97516",
+    "label": "Simulate a requirement",
+    "topicId": "live:components/sysml/TraceabilityMatrix:bafff0f97516",
+    "sectionId": "use",
+    "sourcePath": "src/components/sysml/TraceabilityMatrix.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/sysml/VirtualizedTraceabilityGrid:9445de5000d6",
+    "label": "Simulate a requirement",
+    "topicId": "live:components/sysml/VirtualizedTraceabilityGrid:9445de5000d6",
+    "sectionId": "use",
+    "sourcePath": "src/components/sysml/VirtualizedTraceabilityGrid.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/trmSim/RequirementAssignmentsPanel:450f30c1c600",
+    "label": "Unlink a requirement from this element",
+    "topicId": "live:components/trmSim/RequirementAssignmentsPanel:450f30c1c600",
+    "sectionId": "use",
+    "sourcePath": "src/components/trmSim/RequirementAssignmentsPanel.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/trmSim/RequirementAssignmentsPanel:1a8c6ee60a04",
+    "label": "Choose the requirement to link",
+    "topicId": "live:components/trmSim/RequirementAssignmentsPanel:1a8c6ee60a04",
+    "sectionId": "use",
+    "sourcePath": "src/components/trmSim/RequirementAssignmentsPanel.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/trmSim/RequirementAssignmentsPanel:90a3b828479f",
+    "label": "Choose the element to link",
+    "topicId": "live:components/trmSim/RequirementAssignmentsPanel:90a3b828479f",
+    "sectionId": "use",
+    "sourcePath": "src/components/trmSim/RequirementAssignmentsPanel.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/trmSim/RequirementAssignmentsPanel:41821f99b8e0",
+    "label": "Choose the link kind",
+    "topicId": "live:components/trmSim/RequirementAssignmentsPanel:41821f99b8e0",
+    "sectionId": "use",
+    "sourcePath": "src/components/trmSim/RequirementAssignmentsPanel.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/trmSim/RequirementAssignmentsPanel:54d855b4c17e",
+    "label": "Link requirement",
+    "topicId": "live:components/trmSim/RequirementAssignmentsPanel:54d855b4c17e",
+    "sectionId": "use",
+    "sourcePath": "src/components/trmSim/RequirementAssignmentsPanel.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/trmSim/ScenarioEditor:d640f7ce96ce",
+    "label": "Scenario text field",
+    "topicId": "live:components/trmSim/ScenarioEditor:d640f7ce96ce",
+    "sectionId": "use",
+    "sourcePath": "src/components/trmSim/ScenarioEditor.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/trmSim/ScenarioEditor:62effc598d24",
+    "label": "Engine order",
+    "topicId": "live:components/trmSim/ScenarioEditor:62effc598d24",
+    "sectionId": "use",
+    "sourcePath": "src/components/trmSim/ScenarioEditor.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/trmSim/ScenarioEditor:e0619a4eb129",
+    "label": "Scenario signal target",
+    "topicId": "live:components/trmSim/ScenarioEditor:e0619a4eb129",
+    "sectionId": "use",
+    "sourcePath": "src/components/trmSim/ScenarioEditor.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/trmSim/ScenarioEditor:5439474e0ea7",
+    "label": "Remove scenario row",
+    "topicId": "live:components/trmSim/ScenarioEditor:5439474e0ea7",
+    "sectionId": "use",
+    "sourcePath": "src/components/trmSim/ScenarioEditor.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/trmSim/ScenarioEditor:93076449a552",
+    "label": "Scenario stimulus target",
+    "topicId": "live:components/trmSim/ScenarioEditor:93076449a552",
+    "sectionId": "use",
+    "sourcePath": "src/components/trmSim/ScenarioEditor.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/trmSim/ScenarioEditor:937e6c0f3af9",
+    "label": "Scenario stimulus target",
+    "topicId": "live:components/trmSim/ScenarioEditor:937e6c0f3af9",
+    "sectionId": "use",
+    "sourcePath": "src/components/trmSim/ScenarioEditor.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/trmSim/ScenarioEditor:c9043a812051",
+    "label": "Remove scenario row",
+    "topicId": "live:components/trmSim/ScenarioEditor:c9043a812051",
+    "sectionId": "use",
+    "sourcePath": "src/components/trmSim/ScenarioEditor.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/trmSim/ScenarioEditor:e9725a413525",
+    "label": "Coupling source signal",
+    "topicId": "live:components/trmSim/ScenarioEditor:e9725a413525",
+    "sectionId": "use",
+    "sourcePath": "src/components/trmSim/ScenarioEditor.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/trmSim/ScenarioEditor:0eba2ded97aa",
+    "label": "Coupling target",
+    "topicId": "live:components/trmSim/ScenarioEditor:0eba2ded97aa",
+    "sectionId": "use",
+    "sourcePath": "src/components/trmSim/ScenarioEditor.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/trmSim/ScenarioEditor:9bd5a8aabec8",
+    "label": "Remove scenario row",
+    "topicId": "live:components/trmSim/ScenarioEditor:9bd5a8aabec8",
+    "sectionId": "use",
+    "sourcePath": "src/components/trmSim/ScenarioEditor.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/trmSim/ScenarioEditor:d73824f0277b",
+    "label": "Assertion requirement",
+    "topicId": "live:components/trmSim/ScenarioEditor:d73824f0277b",
+    "sectionId": "use",
+    "sourcePath": "src/components/trmSim/ScenarioEditor.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/trmSim/ScenarioEditor:a02077162eee",
+    "label": "Assertion mode",
+    "topicId": "live:components/trmSim/ScenarioEditor:a02077162eee",
+    "sectionId": "use",
+    "sourcePath": "src/components/trmSim/ScenarioEditor.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/trmSim/ScenarioEditor:69cbcae096a2",
+    "label": "Remove scenario row",
+    "topicId": "live:components/trmSim/ScenarioEditor:69cbcae096a2",
+    "sectionId": "use",
+    "sourcePath": "src/components/trmSim/ScenarioEditor.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/trmSim/ScenarioEditor:5b09f9e68589",
+    "label": "Add scenario signal",
+    "topicId": "live:components/trmSim/ScenarioEditor:5b09f9e68589",
+    "sectionId": "use",
+    "sourcePath": "src/components/trmSim/ScenarioEditor.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/trmSim/ScenarioEditor:e57e15218622",
+    "label": "Add scenario stimulus",
+    "topicId": "live:components/trmSim/ScenarioEditor:e57e15218622",
+    "sectionId": "use",
+    "sourcePath": "src/components/trmSim/ScenarioEditor.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/trmSim/ScenarioEditor:1bd228bd743b",
+    "label": "Add scenario coupling",
+    "topicId": "live:components/trmSim/ScenarioEditor:1bd228bd743b",
+    "sectionId": "use",
+    "sourcePath": "src/components/trmSim/ScenarioEditor.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/trmSim/ScenarioEditor:f9637d2bb203",
+    "label": "Add scenario assertion",
+    "topicId": "live:components/trmSim/ScenarioEditor:f9637d2bb203",
+    "sectionId": "use",
+    "sourcePath": "src/components/trmSim/ScenarioEditor.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/trmSim/ScenarioEditor:718d8ebfd967",
+    "label": "Save scenario",
+    "topicId": "live:components/trmSim/ScenarioEditor:718d8ebfd967",
+    "sectionId": "use",
+    "sourcePath": "src/components/trmSim/ScenarioEditor.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/trmSim/ScenarioEditor:044e02219145",
+    "label": "Cancel scenario editing",
+    "topicId": "live:components/trmSim/ScenarioEditor:044e02219145",
+    "sectionId": "use",
+    "sourcePath": "src/components/trmSim/ScenarioEditor.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/trmSim/SimVerificationPanel:d640f7ce96ce",
+    "label": "Criterion text field",
+    "topicId": "live:components/trmSim/SimVerificationPanel:d640f7ce96ce",
+    "sectionId": "use",
+    "sourcePath": "src/components/trmSim/SimVerificationPanel.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/trmSim/SimVerificationPanel:7a6a2cfa23a6",
+    "label": "Unlink element from requirement",
+    "topicId": "live:components/trmSim/SimVerificationPanel:7a6a2cfa23a6",
+    "sectionId": "use",
+    "sourcePath": "src/components/trmSim/SimVerificationPanel.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/trmSim/SimVerificationPanel:48a8221c83b4",
+    "label": "Choose element to link",
+    "topicId": "live:components/trmSim/SimVerificationPanel:48a8221c83b4",
+    "sectionId": "use",
+    "sourcePath": "src/components/trmSim/SimVerificationPanel.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/trmSim/SimVerificationPanel:ffe75a33dd6f",
+    "label": "Choose link kind",
+    "topicId": "live:components/trmSim/SimVerificationPanel:ffe75a33dd6f",
+    "sectionId": "use",
+    "sourcePath": "src/components/trmSim/SimVerificationPanel.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/trmSim/SimVerificationPanel:54d855b4c17e",
+    "label": "Link element to requirement",
+    "topicId": "live:components/trmSim/SimVerificationPanel:54d855b4c17e",
+    "sectionId": "use",
+    "sourcePath": "src/components/trmSim/SimVerificationPanel.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/trmSim/SimVerificationPanel:7f19a2c4b022",
+    "label": "New simulation test case",
+    "topicId": "live:components/trmSim/SimVerificationPanel:7f19a2c4b022",
+    "sectionId": "use",
+    "sourcePath": "src/components/trmSim/SimVerificationPanel.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/trmSim/SimVerificationPanel:395ee6231e45",
+    "label": "Run simulation test",
+    "topicId": "live:components/trmSim/SimVerificationPanel:395ee6231e45",
+    "sectionId": "use",
+    "sourcePath": "src/components/trmSim/SimVerificationPanel.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/trmSim/SimVerificationPanel:5a5974381b36",
+    "label": "Edit criterion",
+    "topicId": "live:components/trmSim/SimVerificationPanel:5a5974381b36",
+    "sectionId": "use",
+    "sourcePath": "src/components/trmSim/SimVerificationPanel.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/trmSim/SimVerificationPanel:9392fe8371af",
+    "label": "Define criterion",
+    "topicId": "live:components/trmSim/SimVerificationPanel:9392fe8371af",
+    "sectionId": "use",
+    "sourcePath": "src/components/trmSim/SimVerificationPanel.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/trmSim/SimVerificationPanel:a0aa172b67b4",
+    "label": "Define or edit scenario",
+    "topicId": "live:components/trmSim/SimVerificationPanel:a0aa172b67b4",
+    "sectionId": "use",
+    "sourcePath": "src/components/trmSim/SimVerificationPanel.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/trmSim/SimVerificationPanel:ca9b0fdd617c",
+    "label": "Observed signal",
+    "topicId": "live:components/trmSim/SimVerificationPanel:ca9b0fdd617c",
+    "sectionId": "use",
+    "sourcePath": "src/components/trmSim/SimVerificationPanel.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/trmSim/SimVerificationPanel:fc9bec1010d5",
+    "label": "Criterion check",
+    "topicId": "live:components/trmSim/SimVerificationPanel:fc9bec1010d5",
+    "sectionId": "use",
+    "sourcePath": "src/components/trmSim/SimVerificationPanel.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/trmSim/SimVerificationPanel:dfa0623c0d1f",
+    "label": "Stimulus target",
+    "topicId": "live:components/trmSim/SimVerificationPanel:dfa0623c0d1f",
+    "sectionId": "use",
+    "sourcePath": "src/components/trmSim/SimVerificationPanel.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/trmSim/SimVerificationPanel:c2d9619cf26c",
+    "label": "Stimulus profile",
+    "topicId": "live:components/trmSim/SimVerificationPanel:c2d9619cf26c",
+    "sectionId": "use",
+    "sourcePath": "src/components/trmSim/SimVerificationPanel.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/trmSim/SimVerificationPanel:c94dd7ec1f1d",
+    "label": "Remove stimulus from the criterion",
+    "topicId": "live:components/trmSim/SimVerificationPanel:c94dd7ec1f1d",
+    "sectionId": "use",
+    "sourcePath": "src/components/trmSim/SimVerificationPanel.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/trmSim/SimVerificationPanel:de6e00fd936a",
+    "label": "Add stimulus to the criterion",
+    "topicId": "live:components/trmSim/SimVerificationPanel:de6e00fd936a",
+    "sectionId": "use",
+    "sourcePath": "src/components/trmSim/SimVerificationPanel.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/trmSim/SimVerificationPanel:f87e80e1c7b2",
+    "label": "Save criterion",
+    "topicId": "live:components/trmSim/SimVerificationPanel:f87e80e1c7b2",
+    "sectionId": "use",
+    "sourcePath": "src/components/trmSim/SimVerificationPanel.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/trmSim/SimVerificationPanel:a54f57ba5dfc",
+    "label": "Cancel criterion editing",
+    "topicId": "live:components/trmSim/SimVerificationPanel:a54f57ba5dfc",
+    "sectionId": "use",
+    "sourcePath": "src/components/trmSim/SimVerificationPanel.tsx",
+    "kind": "action",
+    "module": "system"
   }
 ];
 export const LIVE_UI_TOPICS: Record<string,HelpTopic> = {
@@ -3137,6 +3551,880 @@ export const LIVE_UI_TOPICS: Record<string,HelpTopic> = {
     ],
     "sources": [
       "src/components/sysml/UseCaseWorkspace.tsx"
+    ]
+  },
+  "live:App:8aa7845712fd": {
+    "title": "Close simulation verification",
+    "category": "Workspace Controls",
+    "description": "Close the Simulate panel opened from a requirement row. Closing does not delete linked elements, criteria, scenarios or recorded evidence.",
+    "content": "Close the Simulate panel opened from a requirement row. Closing does not delete linked elements, criteria, scenarios or recorded evidence.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Close simulation verification",
+        "body": "Close the Simulate panel opened from a requirement row. Closing does not delete linked elements, criteria, scenarios or recorded evidence.",
+        "sources": [
+          "src/App.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/App.tsx"
+    ]
+  },
+  "live:components/sysml/TraceabilityMatrix:e0511dea904b": {
+    "title": "Run all simulation tests",
+    "category": "Workspace Controls",
+    "description": "Run every simulation verification case that has a criterion or scenario, for all requirements listed in the matrix. Each run is recorded as evidence on its case and the matrix shows the resulting status; cases without a criterion or scenario are not run. Evidence goes stale when the requirement, the criterion or the simulated model changes.",
+    "content": "Run every simulation verification case that has a criterion or scenario, for all requirements listed in the matrix. Each run is recorded as evidence on its case and the matrix shows the resulting status; cases without a criterion or scenario are not run. Evidence goes stale when the requirement, the criterion or the simulated model changes.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Run all simulation tests",
+        "body": "Run every simulation verification case that has a criterion or scenario, for all requirements listed in the matrix. Each run is recorded as evidence on its case and the matrix shows the resulting status; cases without a criterion or scenario are not run. Evidence goes stale when the requirement, the criterion or the simulated model changes.",
+        "sources": [
+          "src/components/sysml/TraceabilityMatrix.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/sysml/TraceabilityMatrix.tsx"
+    ]
+  },
+  "live:components/sysml/TraceabilityMatrix:bafff0f97516": {
+    "title": "Simulate a requirement",
+    "category": "Workspace Controls",
+    "description": "Open the Simulate panel for this requirement. There you link the requirement to state machine, X-Bridges or V-Lab elements, define acceptance criteria or scenarios on simulation verification cases, and Run them. Opening the panel changes nothing by itself.",
+    "content": "Open the Simulate panel for this requirement. There you link the requirement to state machine, X-Bridges or V-Lab elements, define acceptance criteria or scenarios on simulation verification cases, and Run them. Opening the panel changes nothing by itself.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Simulate a requirement",
+        "body": "Open the Simulate panel for this requirement. There you link the requirement to state machine, X-Bridges or V-Lab elements, define acceptance criteria or scenarios on simulation verification cases, and Run them. Opening the panel changes nothing by itself.",
+        "sources": [
+          "src/components/sysml/TraceabilityMatrix.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/sysml/TraceabilityMatrix.tsx"
+    ]
+  },
+  "live:components/sysml/VirtualizedTraceabilityGrid:9445de5000d6": {
+    "title": "Simulate a requirement",
+    "category": "Workspace Controls",
+    "description": "Open the Simulate panel for this requirement. There you link the requirement to state machine, X-Bridges or V-Lab elements, define acceptance criteria or scenarios on simulation verification cases, and Run them. Opening the panel changes nothing by itself.",
+    "content": "Open the Simulate panel for this requirement. There you link the requirement to state machine, X-Bridges or V-Lab elements, define acceptance criteria or scenarios on simulation verification cases, and Run them. Opening the panel changes nothing by itself.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Simulate a requirement",
+        "body": "Open the Simulate panel for this requirement. There you link the requirement to state machine, X-Bridges or V-Lab elements, define acceptance criteria or scenarios on simulation verification cases, and Run them. Opening the panel changes nothing by itself.",
+        "sources": [
+          "src/components/sysml/VirtualizedTraceabilityGrid.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/sysml/VirtualizedTraceabilityGrid.tsx"
+    ]
+  },
+  "live:components/trmSim/RequirementAssignmentsPanel:450f30c1c600": {
+    "title": "Unlink a requirement from this element",
+    "category": "Workspace Controls",
+    "description": "Remove the satisfy, verify, refine or trace link between the listed requirement and this element. Only the relationship is deleted; the requirement and the element stay. Every change reaches the model as a SysML gateway command; nothing is written until you confirm it here.",
+    "content": "Remove the satisfy, verify, refine or trace link between the listed requirement and this element. Only the relationship is deleted; the requirement and the element stay. Every change reaches the model as a SysML gateway command; nothing is written until you confirm it here.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Unlink a requirement from this element",
+        "body": "Remove the satisfy, verify, refine or trace link between the listed requirement and this element. Only the relationship is deleted; the requirement and the element stay. Every change reaches the model as a SysML gateway command; nothing is written until you confirm it here.",
+        "sources": [
+          "src/components/trmSim/RequirementAssignmentsPanel.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/trmSim/RequirementAssignmentsPanel.tsx"
+    ]
+  },
+  "live:components/trmSim/RequirementAssignmentsPanel:1a8c6ee60a04": {
+    "title": "Choose the requirement to link",
+    "category": "Workspace Controls",
+    "description": "Pick which requirement of the repository to link to this element. The list shows the requirement ID and name.",
+    "content": "Pick which requirement of the repository to link to this element. The list shows the requirement ID and name.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Choose the requirement to link",
+        "body": "Pick which requirement of the repository to link to this element. The list shows the requirement ID and name.",
+        "sources": [
+          "src/components/trmSim/RequirementAssignmentsPanel.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/trmSim/RequirementAssignmentsPanel.tsx"
+    ]
+  },
+  "live:components/trmSim/RequirementAssignmentsPanel:90a3b828479f": {
+    "title": "Choose the element to link",
+    "category": "Workspace Controls",
+    "description": "Pick the variable, state, transition, block, port or parameter of this model to link the requirement to. The list offers only elements that exist in the active model.",
+    "content": "Pick the variable, state, transition, block, port or parameter of this model to link the requirement to. The list offers only elements that exist in the active model.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Choose the element to link",
+        "body": "Pick the variable, state, transition, block, port or parameter of this model to link the requirement to. The list offers only elements that exist in the active model.",
+        "sources": [
+          "src/components/trmSim/RequirementAssignmentsPanel.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/trmSim/RequirementAssignmentsPanel.tsx"
+    ]
+  },
+  "live:components/trmSim/RequirementAssignmentsPanel:41821f99b8e0": {
+    "title": "Choose the link kind",
+    "category": "Workspace Controls",
+    "description": "Choose satisfy, verify, refine or trace for the new link. Use verify when a simulation or test demonstrates the requirement, satisfy when the element implements it.",
+    "content": "Choose satisfy, verify, refine or trace for the new link. Use verify when a simulation or test demonstrates the requirement, satisfy when the element implements it.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Choose the link kind",
+        "body": "Choose satisfy, verify, refine or trace for the new link. Use verify when a simulation or test demonstrates the requirement, satisfy when the element implements it.",
+        "sources": [
+          "src/components/trmSim/RequirementAssignmentsPanel.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/trmSim/RequirementAssignmentsPanel.tsx"
+    ]
+  },
+  "live:components/trmSim/RequirementAssignmentsPanel:54d855b4c17e": {
+    "title": "Link requirement",
+    "category": "Workspace Controls",
+    "description": "Create the chosen link between the selected requirement and element using the chosen kind. The link then appears under Linked requirements here, in the traceability matrix, in generated C trace markers and in the state machine test plan. Every change reaches the model as a SysML gateway command; nothing is written until you confirm it here.",
+    "content": "Create the chosen link between the selected requirement and element using the chosen kind. The link then appears under Linked requirements here, in the traceability matrix, in generated C trace markers and in the state machine test plan. Every change reaches the model as a SysML gateway command; nothing is written until you confirm it here.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Link requirement",
+        "body": "Create the chosen link between the selected requirement and element using the chosen kind. The link then appears under Linked requirements here, in the traceability matrix, in generated C trace markers and in the state machine test plan. Every change reaches the model as a SysML gateway command; nothing is written until you confirm it here.",
+        "sources": [
+          "src/components/trmSim/RequirementAssignmentsPanel.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/trmSim/RequirementAssignmentsPanel.tsx"
+    ]
+  },
+  "live:components/trmSim/ScenarioEditor:d640f7ce96ce": {
+    "title": "Scenario text field",
+    "category": "Workspace Controls",
+    "description": "Enter the value shown by this field label (for example duration, step, alias, condition or time window). Values are validated before the scenario can be saved.",
+    "content": "Enter the value shown by this field label (for example duration, step, alias, condition or time window). Values are validated before the scenario can be saved.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Scenario text field",
+        "body": "Enter the value shown by this field label (for example duration, step, alias, condition or time window). Values are validated before the scenario can be saved.",
+        "sources": [
+          "src/components/trmSim/ScenarioEditor.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/trmSim/ScenarioEditor.tsx"
+    ]
+  },
+  "live:components/trmSim/ScenarioEditor:62effc598d24": {
+    "title": "Engine order",
+    "category": "Workspace Controls",
+    "description": "Choose which engine (state machine, X-Bridges or V-Lab) is stepped at this position in each simulation step.",
+    "content": "Choose which engine (state machine, X-Bridges or V-Lab) is stepped at this position in each simulation step.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Engine order",
+        "body": "Choose which engine (state machine, X-Bridges or V-Lab) is stepped at this position in each simulation step.",
+        "sources": [
+          "src/components/trmSim/ScenarioEditor.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/trmSim/ScenarioEditor.tsx"
+    ]
+  },
+  "live:components/trmSim/ScenarioEditor:e0619a4eb129": {
+    "title": "Scenario signal target",
+    "category": "Workspace Controls",
+    "description": "Choose the model signal this alias observes.",
+    "content": "Choose the model signal this alias observes.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Scenario signal target",
+        "body": "Choose the model signal this alias observes.",
+        "sources": [
+          "src/components/trmSim/ScenarioEditor.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/trmSim/ScenarioEditor.tsx"
+    ]
+  },
+  "live:components/trmSim/ScenarioEditor:5439474e0ea7": {
+    "title": "Remove scenario row",
+    "category": "Workspace Controls",
+    "description": "Remove this signal, stimulus, coupling or assertion row from the scenario draft. It takes effect when you save the scenario.",
+    "content": "Remove this signal, stimulus, coupling or assertion row from the scenario draft. It takes effect when you save the scenario.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Remove scenario row",
+        "body": "Remove this signal, stimulus, coupling or assertion row from the scenario draft. It takes effect when you save the scenario.",
+        "sources": [
+          "src/components/trmSim/ScenarioEditor.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/trmSim/ScenarioEditor.tsx"
+    ]
+  },
+  "live:components/trmSim/ScenarioEditor:93076449a552": {
+    "title": "Scenario stimulus target",
+    "category": "Workspace Controls",
+    "description": "Choose the model input that this stimulus drives.",
+    "content": "Choose the model input that this stimulus drives.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Scenario stimulus target",
+        "body": "Choose the model input that this stimulus drives.",
+        "sources": [
+          "src/components/trmSim/ScenarioEditor.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/trmSim/ScenarioEditor.tsx"
+    ]
+  },
+  "live:components/trmSim/ScenarioEditor:937e6c0f3af9": {
+    "title": "Scenario stimulus target",
+    "category": "Workspace Controls",
+    "description": "Choose the model input that this stimulus drives.",
+    "content": "Choose the model input that this stimulus drives.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Scenario stimulus target",
+        "body": "Choose the model input that this stimulus drives.",
+        "sources": [
+          "src/components/trmSim/ScenarioEditor.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/trmSim/ScenarioEditor.tsx"
+    ]
+  },
+  "live:components/trmSim/ScenarioEditor:c9043a812051": {
+    "title": "Remove scenario row",
+    "category": "Workspace Controls",
+    "description": "Remove this signal, stimulus, coupling or assertion row from the scenario draft. It takes effect when you save the scenario.",
+    "content": "Remove this signal, stimulus, coupling or assertion row from the scenario draft. It takes effect when you save the scenario.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Remove scenario row",
+        "body": "Remove this signal, stimulus, coupling or assertion row from the scenario draft. It takes effect when you save the scenario.",
+        "sources": [
+          "src/components/trmSim/ScenarioEditor.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/trmSim/ScenarioEditor.tsx"
+    ]
+  },
+  "live:components/trmSim/ScenarioEditor:e9725a413525": {
+    "title": "Coupling source signal",
+    "category": "Workspace Controls",
+    "description": "Choose the observed signal that feeds this coupling.",
+    "content": "Choose the observed signal that feeds this coupling.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Coupling source signal",
+        "body": "Choose the observed signal that feeds this coupling.",
+        "sources": [
+          "src/components/trmSim/ScenarioEditor.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/trmSim/ScenarioEditor.tsx"
+    ]
+  },
+  "live:components/trmSim/ScenarioEditor:0eba2ded97aa": {
+    "title": "Coupling target",
+    "category": "Workspace Controls",
+    "description": "Choose the stimulus target that receives the coupled signal.",
+    "content": "Choose the stimulus target that receives the coupled signal.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Coupling target",
+        "body": "Choose the stimulus target that receives the coupled signal.",
+        "sources": [
+          "src/components/trmSim/ScenarioEditor.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/trmSim/ScenarioEditor.tsx"
+    ]
+  },
+  "live:components/trmSim/ScenarioEditor:9bd5a8aabec8": {
+    "title": "Remove scenario row",
+    "category": "Workspace Controls",
+    "description": "Remove this signal, stimulus, coupling or assertion row from the scenario draft. It takes effect when you save the scenario.",
+    "content": "Remove this signal, stimulus, coupling or assertion row from the scenario draft. It takes effect when you save the scenario.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Remove scenario row",
+        "body": "Remove this signal, stimulus, coupling or assertion row from the scenario draft. It takes effect when you save the scenario.",
+        "sources": [
+          "src/components/trmSim/ScenarioEditor.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/trmSim/ScenarioEditor.tsx"
+    ]
+  },
+  "live:components/trmSim/ScenarioEditor:d73824f0277b": {
+    "title": "Assertion requirement",
+    "category": "Workspace Controls",
+    "description": "Choose the requirement that this assertion verifies; its verdict is reported for that requirement.",
+    "content": "Choose the requirement that this assertion verifies; its verdict is reported for that requirement.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Assertion requirement",
+        "body": "Choose the requirement that this assertion verifies; its verdict is reported for that requirement.",
+        "sources": [
+          "src/components/trmSim/ScenarioEditor.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/trmSim/ScenarioEditor.tsx"
+    ]
+  },
+  "live:components/trmSim/ScenarioEditor:a02077162eee": {
+    "title": "Assertion mode",
+    "category": "Workspace Controls",
+    "description": "Choose always, never, eventually or response. Response mode also needs a trigger and a time limit.",
+    "content": "Choose always, never, eventually or response. Response mode also needs a trigger and a time limit.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Assertion mode",
+        "body": "Choose always, never, eventually or response. Response mode also needs a trigger and a time limit.",
+        "sources": [
+          "src/components/trmSim/ScenarioEditor.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/trmSim/ScenarioEditor.tsx"
+    ]
+  },
+  "live:components/trmSim/ScenarioEditor:69cbcae096a2": {
+    "title": "Remove scenario row",
+    "category": "Workspace Controls",
+    "description": "Remove this signal, stimulus, coupling or assertion row from the scenario draft. It takes effect when you save the scenario.",
+    "content": "Remove this signal, stimulus, coupling or assertion row from the scenario draft. It takes effect when you save the scenario.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Remove scenario row",
+        "body": "Remove this signal, stimulus, coupling or assertion row from the scenario draft. It takes effect when you save the scenario.",
+        "sources": [
+          "src/components/trmSim/ScenarioEditor.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/trmSim/ScenarioEditor.tsx"
+    ]
+  },
+  "live:components/trmSim/ScenarioEditor:5b09f9e68589": {
+    "title": "Add scenario signal",
+    "category": "Workspace Controls",
+    "description": "Add a signal row: give it an alias and choose the model signal it observes.",
+    "content": "Add a signal row: give it an alias and choose the model signal it observes.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Add scenario signal",
+        "body": "Add a signal row: give it an alias and choose the model signal it observes.",
+        "sources": [
+          "src/components/trmSim/ScenarioEditor.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/trmSim/ScenarioEditor.tsx"
+    ]
+  },
+  "live:components/trmSim/ScenarioEditor:e57e15218622": {
+    "title": "Add scenario stimulus",
+    "category": "Workspace Controls",
+    "description": "Add an input row: choose its target, profile (constant, step or ramp) and values.",
+    "content": "Add an input row: choose its target, profile (constant, step or ramp) and values.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Add scenario stimulus",
+        "body": "Add an input row: choose its target, profile (constant, step or ramp) and values.",
+        "sources": [
+          "src/components/trmSim/ScenarioEditor.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/trmSim/ScenarioEditor.tsx"
+    ]
+  },
+  "live:components/trmSim/ScenarioEditor:1bd228bd743b": {
+    "title": "Add scenario coupling",
+    "category": "Workspace Controls",
+    "description": "Add a coupling row that feeds an observed signal of one engine into a stimulus target of another during the run.",
+    "content": "Add a coupling row that feeds an observed signal of one engine into a stimulus target of another during the run.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Add scenario coupling",
+        "body": "Add a coupling row that feeds an observed signal of one engine into a stimulus target of another during the run.",
+        "sources": [
+          "src/components/trmSim/ScenarioEditor.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/trmSim/ScenarioEditor.tsx"
+    ]
+  },
+  "live:components/trmSim/ScenarioEditor:f9637d2bb203": {
+    "title": "Add scenario assertion",
+    "category": "Workspace Controls",
+    "description": "Add an assertion tied to a requirement: a condition with a mode (always, never, eventually or response) that is checked during the run.",
+    "content": "Add an assertion tied to a requirement: a condition with a mode (always, never, eventually or response) that is checked during the run.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Add scenario assertion",
+        "body": "Add an assertion tied to a requirement: a condition with a mode (always, never, eventually or response) that is checked during the run.",
+        "sources": [
+          "src/components/trmSim/ScenarioEditor.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/trmSim/ScenarioEditor.tsx"
+    ]
+  },
+  "live:components/trmSim/ScenarioEditor:718d8ebfd967": {
+    "title": "Save scenario",
+    "category": "Workspace Controls",
+    "description": "Store the scenario and the requirements it verifies on the verification case. The button is disabled while validation errors are listed. Saving a changed scenario makes earlier evidence stale. Every change reaches the model as a SysML gateway command; nothing is written until you confirm it here.",
+    "content": "Store the scenario and the requirements it verifies on the verification case. The button is disabled while validation errors are listed. Saving a changed scenario makes earlier evidence stale. Every change reaches the model as a SysML gateway command; nothing is written until you confirm it here.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Save scenario",
+        "body": "Store the scenario and the requirements it verifies on the verification case. The button is disabled while validation errors are listed. Saving a changed scenario makes earlier evidence stale. Every change reaches the model as a SysML gateway command; nothing is written until you confirm it here.",
+        "sources": [
+          "src/components/trmSim/ScenarioEditor.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/trmSim/ScenarioEditor.tsx"
+    ]
+  },
+  "live:components/trmSim/ScenarioEditor:044e02219145": {
+    "title": "Cancel scenario editing",
+    "category": "Workspace Controls",
+    "description": "Close the scenario editor and discard the unsaved draft. The saved scenario, if any, is unchanged.",
+    "content": "Close the scenario editor and discard the unsaved draft. The saved scenario, if any, is unchanged.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Cancel scenario editing",
+        "body": "Close the scenario editor and discard the unsaved draft. The saved scenario, if any, is unchanged.",
+        "sources": [
+          "src/components/trmSim/ScenarioEditor.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/trmSim/ScenarioEditor.tsx"
+    ]
+  },
+  "live:components/trmSim/SimVerificationPanel:d640f7ce96ce": {
+    "title": "Criterion text field",
+    "category": "Workspace Controls",
+    "description": "Enter the value shown by this field label (for example a limit, time, tolerance, duration or step). Values are validated when you save the criterion.",
+    "content": "Enter the value shown by this field label (for example a limit, time, tolerance, duration or step). Values are validated when you save the criterion.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Criterion text field",
+        "body": "Enter the value shown by this field label (for example a limit, time, tolerance, duration or step). Values are validated when you save the criterion.",
+        "sources": [
+          "src/components/trmSim/SimVerificationPanel.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/trmSim/SimVerificationPanel.tsx"
+    ]
+  },
+  "live:components/trmSim/SimVerificationPanel:7a6a2cfa23a6": {
+    "title": "Unlink element from requirement",
+    "category": "Workspace Controls",
+    "description": "Remove the link between this requirement and the listed element. Only the relationship is deleted. Every change reaches the model as a SysML gateway command; nothing is written until you confirm it here.",
+    "content": "Remove the link between this requirement and the listed element. Only the relationship is deleted. Every change reaches the model as a SysML gateway command; nothing is written until you confirm it here.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Unlink element from requirement",
+        "body": "Remove the link between this requirement and the listed element. Only the relationship is deleted. Every change reaches the model as a SysML gateway command; nothing is written until you confirm it here.",
+        "sources": [
+          "src/components/trmSim/SimVerificationPanel.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/trmSim/SimVerificationPanel.tsx"
+    ]
+  },
+  "live:components/trmSim/SimVerificationPanel:48a8221c83b4": {
+    "title": "Choose element to link",
+    "category": "Workspace Controls",
+    "description": "Pick the state machine, X-Bridges or V-Lab element that this requirement should be linked to.",
+    "content": "Pick the state machine, X-Bridges or V-Lab element that this requirement should be linked to.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Choose element to link",
+        "body": "Pick the state machine, X-Bridges or V-Lab element that this requirement should be linked to.",
+        "sources": [
+          "src/components/trmSim/SimVerificationPanel.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/trmSim/SimVerificationPanel.tsx"
+    ]
+  },
+  "live:components/trmSim/SimVerificationPanel:ffe75a33dd6f": {
+    "title": "Choose link kind",
+    "category": "Workspace Controls",
+    "description": "Choose satisfy, verify, refine or trace for the new link.",
+    "content": "Choose satisfy, verify, refine or trace for the new link.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Choose link kind",
+        "body": "Choose satisfy, verify, refine or trace for the new link.",
+        "sources": [
+          "src/components/trmSim/SimVerificationPanel.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/trmSim/SimVerificationPanel.tsx"
+    ]
+  },
+  "live:components/trmSim/SimVerificationPanel:54d855b4c17e": {
+    "title": "Link element to requirement",
+    "category": "Workspace Controls",
+    "description": "Create the chosen link between the picked element and this requirement. Every change reaches the model as a SysML gateway command; nothing is written until you confirm it here.",
+    "content": "Create the chosen link between the picked element and this requirement. Every change reaches the model as a SysML gateway command; nothing is written until you confirm it here.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Link element to requirement",
+        "body": "Create the chosen link between the picked element and this requirement. Every change reaches the model as a SysML gateway command; nothing is written until you confirm it here.",
+        "sources": [
+          "src/components/trmSim/SimVerificationPanel.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/trmSim/SimVerificationPanel.tsx"
+    ]
+  },
+  "live:components/trmSim/SimVerificationPanel:7f19a2c4b022": {
+    "title": "New simulation test case",
+    "category": "Workspace Controls",
+    "description": "Create a verification case with method simulation that verifies this requirement. Define a criterion or scenario on it, then Run it.",
+    "content": "Create a verification case with method simulation that verifies this requirement. Define a criterion or scenario on it, then Run it.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "New simulation test case",
+        "body": "Create a verification case with method simulation that verifies this requirement. Define a criterion or scenario on it, then Run it.",
+        "sources": [
+          "src/components/trmSim/SimVerificationPanel.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/trmSim/SimVerificationPanel.tsx"
+    ]
+  },
+  "live:components/trmSim/SimVerificationPanel:395ee6231e45": {
+    "title": "Run simulation test",
+    "category": "Workspace Controls",
+    "description": "Run the case headlessly against the linked model. A criterion shows pass, or fail with the first violation (time, value and reason); a scenario shows passed, failed, inconclusive and not-tested counts per requirement. The run is recorded as evidence, which goes stale when the requirement, criterion or model changes.",
+    "content": "Run the case headlessly against the linked model. A criterion shows pass, or fail with the first violation (time, value and reason); a scenario shows passed, failed, inconclusive and not-tested counts per requirement. The run is recorded as evidence, which goes stale when the requirement, criterion or model changes.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Run simulation test",
+        "body": "Run the case headlessly against the linked model. A criterion shows pass, or fail with the first violation (time, value and reason); a scenario shows passed, failed, inconclusive and not-tested counts per requirement. The run is recorded as evidence, which goes stale when the requirement, criterion or model changes.",
+        "sources": [
+          "src/components/trmSim/SimVerificationPanel.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/trmSim/SimVerificationPanel.tsx"
+    ]
+  },
+  "live:components/trmSim/SimVerificationPanel:5a5974381b36": {
+    "title": "Edit criterion",
+    "category": "Workspace Controls",
+    "description": "Open the saved acceptance criterion for editing.",
+    "content": "Open the saved acceptance criterion for editing.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Edit criterion",
+        "body": "Open the saved acceptance criterion for editing.",
+        "sources": [
+          "src/components/trmSim/SimVerificationPanel.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/trmSim/SimVerificationPanel.tsx"
+    ]
+  },
+  "live:components/trmSim/SimVerificationPanel:9392fe8371af": {
+    "title": "Define criterion",
+    "category": "Workspace Controls",
+    "description": "Start a new acceptance criterion (stimuli, observed signal, check, duration and step) for this case. Defining a new one replaces the saved criterion only after you save it.",
+    "content": "Start a new acceptance criterion (stimuli, observed signal, check, duration and step) for this case. Defining a new one replaces the saved criterion only after you save it.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Define criterion",
+        "body": "Start a new acceptance criterion (stimuli, observed signal, check, duration and step) for this case. Defining a new one replaces the saved criterion only after you save it.",
+        "sources": [
+          "src/components/trmSim/SimVerificationPanel.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/trmSim/SimVerificationPanel.tsx"
+    ]
+  },
+  "live:components/trmSim/SimVerificationPanel:a0aa172b67b4": {
+    "title": "Define or edit scenario",
+    "category": "Workspace Controls",
+    "description": "Open the scenario editor to define a multi-engine scenario for this case: signals, stimuli, couplings and assertions against requirements.",
+    "content": "Open the scenario editor to define a multi-engine scenario for this case: signals, stimuli, couplings and assertions against requirements.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Define or edit scenario",
+        "body": "Open the scenario editor to define a multi-engine scenario for this case: signals, stimuli, couplings and assertions against requirements.",
+        "sources": [
+          "src/components/trmSim/SimVerificationPanel.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/trmSim/SimVerificationPanel.tsx"
+    ]
+  },
+  "live:components/trmSim/SimVerificationPanel:ca9b0fdd617c": {
+    "title": "Observed signal",
+    "category": "Workspace Controls",
+    "description": "Choose the model signal the criterion evaluates during the run.",
+    "content": "Choose the model signal the criterion evaluates during the run.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Observed signal",
+        "body": "Choose the model signal the criterion evaluates during the run.",
+        "sources": [
+          "src/components/trmSim/SimVerificationPanel.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/trmSim/SimVerificationPanel.tsx"
+    ]
+  },
+  "live:components/trmSim/SimVerificationPanel:fc9bec1010d5": {
+    "title": "Criterion check",
+    "category": "Workspace Controls",
+    "description": "Choose the check applied to the observed signal: <= or >= against a limit, within a band, reaches a value, or settles within a tolerance. The run reports pass, or fail with the first violation.",
+    "content": "Choose the check applied to the observed signal: <= or >= against a limit, within a band, reaches a value, or settles within a tolerance. The run reports pass, or fail with the first violation.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Criterion check",
+        "body": "Choose the check applied to the observed signal: <= or >= against a limit, within a band, reaches a value, or settles within a tolerance. The run reports pass, or fail with the first violation.",
+        "sources": [
+          "src/components/trmSim/SimVerificationPanel.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/trmSim/SimVerificationPanel.tsx"
+    ]
+  },
+  "live:components/trmSim/SimVerificationPanel:dfa0623c0d1f": {
+    "title": "Stimulus target",
+    "category": "Workspace Controls",
+    "description": "Choose the model input that the stimulus drives during the simulation run.",
+    "content": "Choose the model input that the stimulus drives during the simulation run.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Stimulus target",
+        "body": "Choose the model input that the stimulus drives during the simulation run.",
+        "sources": [
+          "src/components/trmSim/SimVerificationPanel.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/trmSim/SimVerificationPanel.tsx"
+    ]
+  },
+  "live:components/trmSim/SimVerificationPanel:c2d9619cf26c": {
+    "title": "Stimulus profile",
+    "category": "Workspace Controls",
+    "description": "Choose how this input changes in time: constant holds one value, step switches value at a time, ramp changes linearly between two times.",
+    "content": "Choose how this input changes in time: constant holds one value, step switches value at a time, ramp changes linearly between two times.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Stimulus profile",
+        "body": "Choose how this input changes in time: constant holds one value, step switches value at a time, ramp changes linearly between two times.",
+        "sources": [
+          "src/components/trmSim/SimVerificationPanel.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/trmSim/SimVerificationPanel.tsx"
+    ]
+  },
+  "live:components/trmSim/SimVerificationPanel:c94dd7ec1f1d": {
+    "title": "Remove stimulus from the criterion",
+    "category": "Workspace Controls",
+    "description": "Remove this input row from the criterion draft. It takes effect when you save the criterion.",
+    "content": "Remove this input row from the criterion draft. It takes effect when you save the criterion.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Remove stimulus from the criterion",
+        "body": "Remove this input row from the criterion draft. It takes effect when you save the criterion.",
+        "sources": [
+          "src/components/trmSim/SimVerificationPanel.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/trmSim/SimVerificationPanel.tsx"
+    ]
+  },
+  "live:components/trmSim/SimVerificationPanel:de6e00fd936a": {
+    "title": "Add stimulus to the criterion",
+    "category": "Workspace Controls",
+    "description": "Add an input row to the criterion: choose its target, its profile (constant, step or ramp) and its values. Stimuli drive the simulated model during the run.",
+    "content": "Add an input row to the criterion: choose its target, its profile (constant, step or ramp) and its values. Stimuli drive the simulated model during the run.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Add stimulus to the criterion",
+        "body": "Add an input row to the criterion: choose its target, its profile (constant, step or ramp) and its values. Stimuli drive the simulated model during the run.",
+        "sources": [
+          "src/components/trmSim/SimVerificationPanel.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/trmSim/SimVerificationPanel.tsx"
+    ]
+  },
+  "live:components/trmSim/SimVerificationPanel:f87e80e1c7b2": {
+    "title": "Save criterion",
+    "category": "Workspace Controls",
+    "description": "Validate the acceptance criterion (stimuli, observed signal, check, duration and step) and store it on the verification case. If validation fails the messages are listed and nothing is saved. Saving a changed criterion makes earlier evidence stale until you run it again. Every change reaches the model as a SysML gateway command; nothing is written until you confirm it here.",
+    "content": "Validate the acceptance criterion (stimuli, observed signal, check, duration and step) and store it on the verification case. If validation fails the messages are listed and nothing is saved. Saving a changed criterion makes earlier evidence stale until you run it again. Every change reaches the model as a SysML gateway command; nothing is written until you confirm it here.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Save criterion",
+        "body": "Validate the acceptance criterion (stimuli, observed signal, check, duration and step) and store it on the verification case. If validation fails the messages are listed and nothing is saved. Saving a changed criterion makes earlier evidence stale until you run it again. Every change reaches the model as a SysML gateway command; nothing is written until you confirm it here.",
+        "sources": [
+          "src/components/trmSim/SimVerificationPanel.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/trmSim/SimVerificationPanel.tsx"
+    ]
+  },
+  "live:components/trmSim/SimVerificationPanel:a54f57ba5dfc": {
+    "title": "Cancel criterion editing",
+    "category": "Workspace Controls",
+    "description": "Close the criterion editor and discard the unsaved draft and its validation messages. The saved criterion, if any, is unchanged.",
+    "content": "Close the criterion editor and discard the unsaved draft and its validation messages. The saved criterion, if any, is unchanged.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Cancel criterion editing",
+        "body": "Close the criterion editor and discard the unsaved draft and its validation messages. The saved criterion, if any, is unchanged.",
+        "sources": [
+          "src/components/trmSim/SimVerificationPanel.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/trmSim/SimVerificationPanel.tsx"
     ]
   }
 };

@@ -1,6 +1,6 @@
 {
   "files": 103,
-  "fingerprint": "e72162c7c9ad5ebf98ccc16eacc883346e0f33b44f9521681c0de528d00b03d3",
+  "fingerprint": "37ee45828b81976514340be8d8e8a23ff7c3cfa8e18526b08e64a9e95ccf285e",
   "items": [
     {
       "source": "src/App.tsx",
@@ -16,12 +16,12 @@
         "onExecuteSysmlCommand": "{props.onExecuteSysmlCommand}",
         "onCommandResult": "{props.onCommandResult}"
       },
-      "id": "ui:modelExplorer/ModelTreeRow:d6ca5f847c12",
+      "feature": "ui:modelExplorer/ModelTreeRow:d6ca5f847c12",
       "status": "documented",
-      "reason": "Additional source handler reviewed against its component implementation (2026-10-19 release review).",
       "featureIds": [
         "ui:modelExplorer/ModelTreeRow:d6ca5f847c12"
-      ]
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/App.tsx",
@@ -2795,12 +2795,12 @@
         "onExecuteSysmlCommand": "{handleExecuteSysmlCommand}",
         "onCommandResult": "{handleExplorerCommand}"
       },
-      "id": "ui:modelExplorer/ModelTreeRow:d6ca5f847c12",
+      "feature": "ui:modelExplorer/ModelTreeRow:d6ca5f847c12",
       "status": "documented",
-      "reason": "Additional source handler reviewed against its component implementation (2026-10-19 release review).",
       "featureIds": [
         "ui:modelExplorer/ModelTreeRow:d6ca5f847c12"
-      ]
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/App.tsx",
@@ -3022,9 +3022,10 @@
       "handlers": {
         "onRepositoryChange": "{handleSimVerificationRepositoryChange}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "id": "live:App:9c302c907356",
+      "status": "excluded",
+      "reason": "RequirementAssignmentsPanel callback wiring delegates events into the rendered child component. Its rendered controls are audited separately; this call site is not another standalone UI action.",
+      "featureIds": []
     },
     {
       "source": "src/App.tsx",
@@ -3136,9 +3137,10 @@
       "handlers": {
         "onRepositoryChange": "{handleSimVerificationRepositoryChange}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "id": "live:App:9c302c907356",
+      "status": "excluded",
+      "reason": "RequirementAssignmentsPanel callback wiring delegates events into the rendered child component. Its rendered controls are audited separately; this call site is not another standalone UI action.",
+      "featureIds": []
     },
     {
       "source": "src/App.tsx",
@@ -4333,9 +4335,10 @@
       "handlers": {
         "onRepositoryChange": "{handleSimVerificationRepositoryChange}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "id": "live:App:9c302c907356",
+      "status": "excluded",
+      "reason": "RequirementAssignmentsPanel callback wiring delegates events into the rendered child component. Its rendered controls are audited separately; this call site is not another standalone UI action.",
+      "featureIds": []
     },
     {
       "source": "src/App.tsx",
@@ -5398,12 +5401,12 @@
       "handlers": {
         "onChange": "{(updatedConn) => {\n                      const plan = buildConnectorUpdateCommand(canonicalSysmlRepository, selectedConnector.id, updatedConn);\n                      if (!plan.ok) {\n                        plan.diagnostics.forEach(d => addError(d.severity, d.message, 'SysML', d.elementId));\n                        return;\n                      }\n                      if (!plan.command) return;\n                      const result = handleExecuteSysmlCommand(plan.command);\n                      if (!result.committed) result.diagnostics.forEach(d => addError(d.severity, d.message, 'SysML', d.elementId));\n                    }}"
       },
-      "id": "sysml:relationship:Connector",
+      "feature": "sysml:relationship:Connector",
       "status": "documented",
-      "reason": "Additional source handler reviewed against its component implementation (2026-10-19 release review).",
       "featureIds": [
         "sysml:relationship:Connector"
-      ]
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/App.tsx",
@@ -6502,9 +6505,10 @@
         "onRunAllSimulations": "{handleRunAllSimulations}",
         "onNavigate": "{(elementId) => {\n                setSelectedIds([elementId]);\n                if (blocks.some(block => block.id === elementId && block.stereotype === 'requirement')) setDiagramMode('requirements');\n                else if (blocks.some(block => block.id === elementId)) setDiagramMode('bdd');\n                else if (parts.some(part => part.id === elementId) || connectors.some(connector => connector.id === elementId)) setDiagramMode('ibd');\n              }}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "id": "live:App:7238313455df",
+      "status": "excluded",
+      "reason": "CanonicalTraceabilityMatrix callback wiring delegates events into the rendered child component. Its rendered controls are audited separately; this call site is not another standalone UI action.",
+      "featureIds": []
     },
     {
       "source": "src/App.tsx",
@@ -6514,9 +6518,12 @@
       "handlers": {
         "onClick": "{() => setSimVerificationRequirementId(null)}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "feature": "live:App:8aa7845712fd",
+      "status": "documented",
+      "featureIds": [
+        "live:App:8aa7845712fd"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/App.tsx",
@@ -6526,9 +6533,10 @@
       "handlers": {
         "onRepositoryChange": "{handleSimVerificationRepositoryChange}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "id": "live:App:0b7d405dadfb",
+      "status": "excluded",
+      "reason": "SimVerificationPanel callback wiring delegates events into the rendered child component. Its rendered controls are audited separately; this call site is not another standalone UI action.",
+      "featureIds": []
     },
     {
       "source": "src/App.tsx",
@@ -17246,9 +17254,12 @@
       "handlers": {
         "onClick": "{onRunAllSimulations}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "feature": "live:components/sysml/TraceabilityMatrix:e0511dea904b",
+      "status": "documented",
+      "featureIds": [
+        "live:components/sysml/TraceabilityMatrix:e0511dea904b"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/sysml/TraceabilityMatrix.tsx",
@@ -17364,9 +17375,10 @@
         "onNavigate": "{onNavigate}",
         "onSimulate": "{onSimulate}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "id": "live:components/sysml/TraceabilityMatrix:71c6e671374d",
+      "status": "excluded",
+      "reason": "VirtualizedTraceabilityGrid callback wiring delegates events into the rendered child component. Its rendered controls are audited separately; this call site is not another standalone UI action.",
+      "featureIds": []
     },
     {
       "source": "src/components/sysml/TraceabilityMatrix.tsx",
@@ -17407,9 +17419,12 @@
       "handlers": {
         "onClick": "{() => onSimulate(row.requirement.id)}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "feature": "live:components/sysml/TraceabilityMatrix:bafff0f97516",
+      "status": "documented",
+      "featureIds": [
+        "live:components/sysml/TraceabilityMatrix:bafff0f97516"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/sysml/TraceabilityMatrix.tsx",
@@ -18152,12 +18167,12 @@
         "onChange": "{event => setDescriptionDraft({ id: selectedUseCase.id, value: event.target.value })}",
         "onBlur": "{commitDescription}"
       },
-      "id": "sysml:element:UseCase",
+      "feature": "sysml:element:UseCase",
       "status": "documented",
-      "reason": "Additional source handler reviewed against its component implementation (2026-10-19 release review).",
       "featureIds": [
         "sysml:element:UseCase"
-      ]
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/sysml/UseCaseWorkspace.tsx",
@@ -18167,12 +18182,12 @@
       "handlers": {
         "onChange": "{event => execute({ type: 'updateElement', elementId: selectedSubject.id, patch: { realizedByBlockId: event.target.value || undefined } }, 'The subject Block was rejected.')}"
       },
-      "id": "behavior:element:usecase:subject",
+      "feature": "behavior:element:usecase:subject",
       "status": "documented",
-      "reason": "Additional source handler reviewed against its component implementation (2026-10-19 release review).",
       "featureIds": [
         "behavior:element:usecase:subject"
-      ]
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/sysml/UseCaseWorkspace.tsx",
@@ -18278,9 +18293,12 @@
         "onDoubleClick": "{e => e.stopPropagation()}",
         "onKeyDown": "{e => e.stopPropagation()}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "feature": "live:components/sysml/VirtualizedTraceabilityGrid:9445de5000d6",
+      "status": "documented",
+      "featureIds": [
+        "live:components/sysml/VirtualizedTraceabilityGrid:9445de5000d6"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/sysml/VirtualizedTraceabilityGrid.tsx",
@@ -18515,9 +18533,12 @@
       "handlers": {
         "onClick": "{() => unlink(l.id)}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "feature": "live:components/trmSim/RequirementAssignmentsPanel:450f30c1c600",
+      "status": "documented",
+      "featureIds": [
+        "live:components/trmSim/RequirementAssignmentsPanel:450f30c1c600"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/trmSim/RequirementAssignmentsPanel.tsx",
@@ -18527,9 +18548,12 @@
       "handlers": {
         "onChange": "{e => setRequirementKey(e.target.value)}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "feature": "live:components/trmSim/RequirementAssignmentsPanel:1a8c6ee60a04",
+      "status": "documented",
+      "featureIds": [
+        "live:components/trmSim/RequirementAssignmentsPanel:1a8c6ee60a04"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/trmSim/RequirementAssignmentsPanel.tsx",
@@ -18539,9 +18563,12 @@
       "handlers": {
         "onChange": "{e => setTargetKey(e.target.value)}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "feature": "live:components/trmSim/RequirementAssignmentsPanel:90a3b828479f",
+      "status": "documented",
+      "featureIds": [
+        "live:components/trmSim/RequirementAssignmentsPanel:90a3b828479f"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/trmSim/RequirementAssignmentsPanel.tsx",
@@ -18551,9 +18578,12 @@
       "handlers": {
         "onChange": "{e => setKind(e.target.value as LinkKind)}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "feature": "live:components/trmSim/RequirementAssignmentsPanel:41821f99b8e0",
+      "status": "documented",
+      "featureIds": [
+        "live:components/trmSim/RequirementAssignmentsPanel:41821f99b8e0"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/trmSim/RequirementAssignmentsPanel.tsx",
@@ -18563,9 +18593,12 @@
       "handlers": {
         "onClick": "{link}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "feature": "live:components/trmSim/RequirementAssignmentsPanel:54d855b4c17e",
+      "status": "documented",
+      "featureIds": [
+        "live:components/trmSim/RequirementAssignmentsPanel:54d855b4c17e"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/trmSim/ScenarioEditor.tsx",
@@ -18575,9 +18608,12 @@
       "handlers": {
         "onChange": "{e => onChange(e.target.value)}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "feature": "live:components/trmSim/ScenarioEditor:d640f7ce96ce",
+      "status": "documented",
+      "featureIds": [
+        "live:components/trmSim/ScenarioEditor:d640f7ce96ce"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/trmSim/ScenarioEditor.tsx",
@@ -18587,9 +18623,10 @@
       "handlers": {
         "onChange": "{v => set({ duration: v })}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "id": "live:components/trmSim/ScenarioEditor:c9ca34acd7a6",
+      "status": "excluded",
+      "reason": "Txt callback wiring delegates events into the rendered child component. Its rendered controls are audited separately; this call site is not another standalone UI action.",
+      "featureIds": []
     },
     {
       "source": "src/components/trmSim/ScenarioEditor.tsx",
@@ -18599,9 +18636,10 @@
       "handlers": {
         "onChange": "{v => set({ step: v })}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "id": "live:components/trmSim/ScenarioEditor:23189c6627a3",
+      "status": "excluded",
+      "reason": "Txt callback wiring delegates events into the rendered child component. Its rendered controls are audited separately; this call site is not another standalone UI action.",
+      "featureIds": []
     },
     {
       "source": "src/components/trmSim/ScenarioEditor.tsx",
@@ -18611,9 +18649,12 @@
       "handlers": {
         "onChange": "{ev => set({ order: draft.order.map((x, j) => (j === i ? ev.target.value as SimEngine : x)) })}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "feature": "live:components/trmSim/ScenarioEditor:62effc598d24",
+      "status": "documented",
+      "featureIds": [
+        "live:components/trmSim/ScenarioEditor:62effc598d24"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/trmSim/ScenarioEditor.tsx",
@@ -18623,9 +18664,10 @@
       "handlers": {
         "onChange": "{v => upd('signals', i, { alias: v })}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "id": "live:components/trmSim/ScenarioEditor:91b5f17eb06f",
+      "status": "excluded",
+      "reason": "Txt callback wiring delegates events into the rendered child component. Its rendered controls are audited separately; this call site is not another standalone UI action.",
+      "featureIds": []
     },
     {
       "source": "src/components/trmSim/ScenarioEditor.tsx",
@@ -18635,9 +18677,12 @@
       "handlers": {
         "onChange": "{e => upd('signals', i, { target: e.target.value })}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "feature": "live:components/trmSim/ScenarioEditor:e0619a4eb129",
+      "status": "documented",
+      "featureIds": [
+        "live:components/trmSim/ScenarioEditor:e0619a4eb129"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/trmSim/ScenarioEditor.tsx",
@@ -18647,9 +18692,12 @@
       "handlers": {
         "onClick": "{() => del('signals', i)}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "feature": "live:components/trmSim/ScenarioEditor:5439474e0ea7",
+      "status": "documented",
+      "featureIds": [
+        "live:components/trmSim/ScenarioEditor:5439474e0ea7"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/trmSim/ScenarioEditor.tsx",
@@ -18659,9 +18707,12 @@
       "handlers": {
         "onChange": "{e => upd('stimuli', i, { target: e.target.value })}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "feature": "live:components/trmSim/ScenarioEditor:93076449a552",
+      "status": "documented",
+      "featureIds": [
+        "live:components/trmSim/ScenarioEditor:93076449a552"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/trmSim/ScenarioEditor.tsx",
@@ -18671,9 +18722,12 @@
       "handlers": {
         "onChange": "{e => upd('stimuli', i, { kind: e.target.value as ProfileKind })}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "feature": "live:components/trmSim/ScenarioEditor:937e6c0f3af9",
+      "status": "documented",
+      "featureIds": [
+        "live:components/trmSim/ScenarioEditor:937e6c0f3af9"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/trmSim/ScenarioEditor.tsx",
@@ -18683,9 +18737,10 @@
       "handlers": {
         "onChange": "{v => upd('stimuli', i, { [keys[j]]: v })}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "id": "live:components/trmSim/ScenarioEditor:2c3e845762b5",
+      "status": "excluded",
+      "reason": "Txt callback wiring delegates events into the rendered child component. Its rendered controls are audited separately; this call site is not another standalone UI action.",
+      "featureIds": []
     },
     {
       "source": "src/components/trmSim/ScenarioEditor.tsx",
@@ -18695,9 +18750,12 @@
       "handlers": {
         "onClick": "{() => del('stimuli', i)}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "feature": "live:components/trmSim/ScenarioEditor:c9043a812051",
+      "status": "documented",
+      "featureIds": [
+        "live:components/trmSim/ScenarioEditor:c9043a812051"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/trmSim/ScenarioEditor.tsx",
@@ -18707,9 +18765,12 @@
       "handlers": {
         "onChange": "{e => upd('couplings', i, { from: e.target.value })}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "feature": "live:components/trmSim/ScenarioEditor:e9725a413525",
+      "status": "documented",
+      "featureIds": [
+        "live:components/trmSim/ScenarioEditor:e9725a413525"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/trmSim/ScenarioEditor.tsx",
@@ -18719,9 +18780,12 @@
       "handlers": {
         "onChange": "{e => upd('couplings', i, { to: e.target.value })}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "feature": "live:components/trmSim/ScenarioEditor:0eba2ded97aa",
+      "status": "documented",
+      "featureIds": [
+        "live:components/trmSim/ScenarioEditor:0eba2ded97aa"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/trmSim/ScenarioEditor.tsx",
@@ -18731,9 +18795,12 @@
       "handlers": {
         "onClick": "{() => del('couplings', i)}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "feature": "live:components/trmSim/ScenarioEditor:9bd5a8aabec8",
+      "status": "documented",
+      "featureIds": [
+        "live:components/trmSim/ScenarioEditor:9bd5a8aabec8"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/trmSim/ScenarioEditor.tsx",
@@ -18743,9 +18810,12 @@
       "handlers": {
         "onChange": "{e => upd('assertions', i, { requirementId: e.target.value })}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "feature": "live:components/trmSim/ScenarioEditor:d73824f0277b",
+      "status": "documented",
+      "featureIds": [
+        "live:components/trmSim/ScenarioEditor:d73824f0277b"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/trmSim/ScenarioEditor.tsx",
@@ -18755,9 +18825,10 @@
       "handlers": {
         "onChange": "{v => upd('assertions', i, { condition: v })}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "id": "live:components/trmSim/ScenarioEditor:4a706ab93b8e",
+      "status": "excluded",
+      "reason": "Txt callback wiring delegates events into the rendered child component. Its rendered controls are audited separately; this call site is not another standalone UI action.",
+      "featureIds": []
     },
     {
       "source": "src/components/trmSim/ScenarioEditor.tsx",
@@ -18767,9 +18838,12 @@
       "handlers": {
         "onChange": "{e => upd('assertions', i, { mode: e.target.value as Mode })}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "feature": "live:components/trmSim/ScenarioEditor:a02077162eee",
+      "status": "documented",
+      "featureIds": [
+        "live:components/trmSim/ScenarioEditor:a02077162eee"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/trmSim/ScenarioEditor.tsx",
@@ -18779,9 +18853,10 @@
       "handlers": {
         "onChange": "{v => upd('assertions', i, { trigger: v })}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "id": "live:components/trmSim/ScenarioEditor:4e1ebbb7bb25",
+      "status": "excluded",
+      "reason": "Txt callback wiring delegates events into the rendered child component. Its rendered controls are audited separately; this call site is not another standalone UI action.",
+      "featureIds": []
     },
     {
       "source": "src/components/trmSim/ScenarioEditor.tsx",
@@ -18791,9 +18866,10 @@
       "handlers": {
         "onChange": "{v => upd('assertions', i, { within: v })}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "id": "live:components/trmSim/ScenarioEditor:36918f3d2441",
+      "status": "excluded",
+      "reason": "Txt callback wiring delegates events into the rendered child component. Its rendered controls are audited separately; this call site is not another standalone UI action.",
+      "featureIds": []
     },
     {
       "source": "src/components/trmSim/ScenarioEditor.tsx",
@@ -18803,9 +18879,10 @@
       "handlers": {
         "onChange": "{v => upd('assertions', i, { w0: v })}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "id": "live:components/trmSim/ScenarioEditor:eacdc905cb63",
+      "status": "excluded",
+      "reason": "Txt callback wiring delegates events into the rendered child component. Its rendered controls are audited separately; this call site is not another standalone UI action.",
+      "featureIds": []
     },
     {
       "source": "src/components/trmSim/ScenarioEditor.tsx",
@@ -18815,9 +18892,10 @@
       "handlers": {
         "onChange": "{v => upd('assertions', i, { w1: v })}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "id": "live:components/trmSim/ScenarioEditor:4f3e95585827",
+      "status": "excluded",
+      "reason": "Txt callback wiring delegates events into the rendered child component. Its rendered controls are audited separately; this call site is not another standalone UI action.",
+      "featureIds": []
     },
     {
       "source": "src/components/trmSim/ScenarioEditor.tsx",
@@ -18827,9 +18905,12 @@
       "handlers": {
         "onClick": "{() => del('assertions', i)}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "feature": "live:components/trmSim/ScenarioEditor:69cbcae096a2",
+      "status": "documented",
+      "featureIds": [
+        "live:components/trmSim/ScenarioEditor:69cbcae096a2"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/trmSim/ScenarioEditor.tsx",
@@ -18839,9 +18920,12 @@
       "handlers": {
         "onClick": "{() => setDraft(p => ({ ...p, signals: [...p.signals, { alias: '', target: '' }] }))}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "feature": "live:components/trmSim/ScenarioEditor:5b09f9e68589",
+      "status": "documented",
+      "featureIds": [
+        "live:components/trmSim/ScenarioEditor:5b09f9e68589"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/trmSim/ScenarioEditor.tsx",
@@ -18851,9 +18935,12 @@
       "handlers": {
         "onClick": "{() => setDraft(p => ({ ...p, stimuli: [...p.stimuli, { target: '', kind: 'constant', a: '', b: '', c: '' }] }))}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "feature": "live:components/trmSim/ScenarioEditor:e57e15218622",
+      "status": "documented",
+      "featureIds": [
+        "live:components/trmSim/ScenarioEditor:e57e15218622"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/trmSim/ScenarioEditor.tsx",
@@ -18863,9 +18950,12 @@
       "handlers": {
         "onClick": "{() => setDraft(p => ({ ...p, couplings: [...p.couplings, { from: '', to: '' }] }))}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "feature": "live:components/trmSim/ScenarioEditor:1bd228bd743b",
+      "status": "documented",
+      "featureIds": [
+        "live:components/trmSim/ScenarioEditor:1bd228bd743b"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/trmSim/ScenarioEditor.tsx",
@@ -18875,9 +18965,12 @@
       "handlers": {
         "onClick": "{() => setDraft(p => ({\n          ...p, assertions: [...p.assertions, { id: nextAssertionId(), requirementId, condition: '', mode: 'always', w0: '', w1: '', trigger: '', within: '' }],\n        }))}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "feature": "live:components/trmSim/ScenarioEditor:f9637d2bb203",
+      "status": "documented",
+      "featureIds": [
+        "live:components/trmSim/ScenarioEditor:f9637d2bb203"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/trmSim/ScenarioEditor.tsx",
@@ -18887,9 +18980,12 @@
       "handlers": {
         "onClick": "{() => onSave(scenario, verifies)}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "feature": "live:components/trmSim/ScenarioEditor:718d8ebfd967",
+      "status": "documented",
+      "featureIds": [
+        "live:components/trmSim/ScenarioEditor:718d8ebfd967"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/trmSim/ScenarioEditor.tsx",
@@ -18899,9 +18995,12 @@
       "handlers": {
         "onClick": "{onCancel}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "feature": "live:components/trmSim/ScenarioEditor:044e02219145",
+      "status": "documented",
+      "featureIds": [
+        "live:components/trmSim/ScenarioEditor:044e02219145"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/trmSim/SimVerificationPanel.tsx",
@@ -18911,9 +19010,12 @@
       "handlers": {
         "onChange": "{e => onChange(e.target.value)}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "feature": "live:components/trmSim/SimVerificationPanel:d640f7ce96ce",
+      "status": "documented",
+      "featureIds": [
+        "live:components/trmSim/SimVerificationPanel:d640f7ce96ce"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/trmSim/SimVerificationPanel.tsx",
@@ -18923,9 +19025,12 @@
       "handlers": {
         "onClick": "{() => commit(r => { delete r.relationships[l.relationshipId]; })}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "feature": "live:components/trmSim/SimVerificationPanel:7a6a2cfa23a6",
+      "status": "documented",
+      "featureIds": [
+        "live:components/trmSim/SimVerificationPanel:7a6a2cfa23a6"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/trmSim/SimVerificationPanel.tsx",
@@ -18935,9 +19040,12 @@
       "handlers": {
         "onChange": "{e => setLinkTarget(e.target.value)}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "feature": "live:components/trmSim/SimVerificationPanel:48a8221c83b4",
+      "status": "documented",
+      "featureIds": [
+        "live:components/trmSim/SimVerificationPanel:48a8221c83b4"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/trmSim/SimVerificationPanel.tsx",
@@ -18947,9 +19055,12 @@
       "handlers": {
         "onChange": "{e => setLinkKind(e.target.value as typeof linkKind)}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "feature": "live:components/trmSim/SimVerificationPanel:ffe75a33dd6f",
+      "status": "documented",
+      "featureIds": [
+        "live:components/trmSim/SimVerificationPanel:ffe75a33dd6f"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/trmSim/SimVerificationPanel.tsx",
@@ -18959,9 +19070,12 @@
       "handlers": {
         "onClick": "{link}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "feature": "live:components/trmSim/SimVerificationPanel:54d855b4c17e",
+      "status": "documented",
+      "featureIds": [
+        "live:components/trmSim/SimVerificationPanel:54d855b4c17e"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/trmSim/SimVerificationPanel.tsx",
@@ -18971,9 +19085,12 @@
       "handlers": {
         "onClick": "{() => onRepositoryChange(createSimulationCase(repository, requirementId, { id: makeId() }))}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "feature": "live:components/trmSim/SimVerificationPanel:7f19a2c4b022",
+      "status": "documented",
+      "featureIds": [
+        "live:components/trmSim/SimVerificationPanel:7f19a2c4b022"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/trmSim/SimVerificationPanel.tsx",
@@ -18983,9 +19100,12 @@
       "handlers": {
         "onClick": "{() => run(vc)}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "feature": "live:components/trmSim/SimVerificationPanel:395ee6231e45",
+      "status": "documented",
+      "featureIds": [
+        "live:components/trmSim/SimVerificationPanel:395ee6231e45"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/trmSim/SimVerificationPanel.tsx",
@@ -18995,9 +19115,12 @@
       "handlers": {
         "onClick": "{() => openEditor(vc, true)}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "feature": "live:components/trmSim/SimVerificationPanel:5a5974381b36",
+      "status": "documented",
+      "featureIds": [
+        "live:components/trmSim/SimVerificationPanel:5a5974381b36"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/trmSim/SimVerificationPanel.tsx",
@@ -19007,9 +19130,12 @@
       "handlers": {
         "onClick": "{() => openEditor(vc, false)}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "feature": "live:components/trmSim/SimVerificationPanel:9392fe8371af",
+      "status": "documented",
+      "featureIds": [
+        "live:components/trmSim/SimVerificationPanel:9392fe8371af"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/trmSim/SimVerificationPanel.tsx",
@@ -19019,9 +19145,12 @@
       "handlers": {
         "onClick": "{() => setScenarioEditing(vc.id)}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "feature": "live:components/trmSim/SimVerificationPanel:a0aa172b67b4",
+      "status": "documented",
+      "featureIds": [
+        "live:components/trmSim/SimVerificationPanel:a0aa172b67b4"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/trmSim/SimVerificationPanel.tsx",
@@ -19032,9 +19161,10 @@
         "onSave": "{(sc, verifies) => saveScenario(vc, sc, verifies)}",
         "onCancel": "{() => setScenarioEditing(null)}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "id": "live:components/trmSim/SimVerificationPanel:dc439576832f",
+      "status": "excluded",
+      "reason": "ScenarioEditor callback wiring delegates events into the rendered child component. Its rendered controls are audited separately; this call site is not another standalone UI action.",
+      "featureIds": []
     },
     {
       "source": "src/components/trmSim/SimVerificationPanel.tsx",
@@ -19044,9 +19174,12 @@
       "handlers": {
         "onChange": "{e => setD({ observe: e.target.value })}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "feature": "live:components/trmSim/SimVerificationPanel:ca9b0fdd617c",
+      "status": "documented",
+      "featureIds": [
+        "live:components/trmSim/SimVerificationPanel:ca9b0fdd617c"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/trmSim/SimVerificationPanel.tsx",
@@ -19056,9 +19189,12 @@
       "handlers": {
         "onChange": "{e => setD({ check: e.target.value as CheckKind })}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "feature": "live:components/trmSim/SimVerificationPanel:fc9bec1010d5",
+      "status": "documented",
+      "featureIds": [
+        "live:components/trmSim/SimVerificationPanel:fc9bec1010d5"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/trmSim/SimVerificationPanel.tsx",
@@ -19068,9 +19204,10 @@
       "handlers": {
         "onChange": "{v => setD({ value: v })}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "id": "live:components/trmSim/SimVerificationPanel:b4d1493db8db",
+      "status": "excluded",
+      "reason": "Num callback wiring delegates events into the rendered child component. Its rendered controls are audited separately; this call site is not another standalone UI action.",
+      "featureIds": []
     },
     {
       "source": "src/components/trmSim/SimVerificationPanel.tsx",
@@ -19080,9 +19217,10 @@
       "handlers": {
         "onChange": "{v => setD({ by: v })}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "id": "live:components/trmSim/SimVerificationPanel:7736739e64b4",
+      "status": "excluded",
+      "reason": "Num callback wiring delegates events into the rendered child component. Its rendered controls are audited separately; this call site is not another standalone UI action.",
+      "featureIds": []
     },
     {
       "source": "src/components/trmSim/SimVerificationPanel.tsx",
@@ -19092,9 +19230,10 @@
       "handlers": {
         "onChange": "{v => setD({ w0: v })}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "id": "live:components/trmSim/SimVerificationPanel:7cd6e3bf7d8d",
+      "status": "excluded",
+      "reason": "Num callback wiring delegates events into the rendered child component. Its rendered controls are audited separately; this call site is not another standalone UI action.",
+      "featureIds": []
     },
     {
       "source": "src/components/trmSim/SimVerificationPanel.tsx",
@@ -19104,9 +19243,10 @@
       "handlers": {
         "onChange": "{v => setD({ w1: v })}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "id": "live:components/trmSim/SimVerificationPanel:4506c030340e",
+      "status": "excluded",
+      "reason": "Num callback wiring delegates events into the rendered child component. Its rendered controls are audited separately; this call site is not another standalone UI action.",
+      "featureIds": []
     },
     {
       "source": "src/components/trmSim/SimVerificationPanel.tsx",
@@ -19116,9 +19256,10 @@
       "handlers": {
         "onChange": "{v => setD({ tolerance: v })}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "id": "live:components/trmSim/SimVerificationPanel:7f8ba4b8114c",
+      "status": "excluded",
+      "reason": "Num callback wiring delegates events into the rendered child component. Its rendered controls are audited separately; this call site is not another standalone UI action.",
+      "featureIds": []
     },
     {
       "source": "src/components/trmSim/SimVerificationPanel.tsx",
@@ -19128,9 +19269,10 @@
       "handlers": {
         "onChange": "{v => setD({ duration: v })}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "id": "live:components/trmSim/SimVerificationPanel:33b95fcde638",
+      "status": "excluded",
+      "reason": "Num callback wiring delegates events into the rendered child component. Its rendered controls are audited separately; this call site is not another standalone UI action.",
+      "featureIds": []
     },
     {
       "source": "src/components/trmSim/SimVerificationPanel.tsx",
@@ -19140,9 +19282,10 @@
       "handlers": {
         "onChange": "{v => setD({ step: v })}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "id": "live:components/trmSim/SimVerificationPanel:81b94d4f720e",
+      "status": "excluded",
+      "reason": "Num callback wiring delegates events into the rendered child component. Its rendered controls are audited separately; this call site is not another standalone UI action.",
+      "featureIds": []
     },
     {
       "source": "src/components/trmSim/SimVerificationPanel.tsx",
@@ -19152,9 +19295,12 @@
       "handlers": {
         "onChange": "{e => setStim(i, { target: e.target.value })}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "feature": "live:components/trmSim/SimVerificationPanel:dfa0623c0d1f",
+      "status": "documented",
+      "featureIds": [
+        "live:components/trmSim/SimVerificationPanel:dfa0623c0d1f"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/trmSim/SimVerificationPanel.tsx",
@@ -19164,9 +19310,12 @@
       "handlers": {
         "onChange": "{e => setStim(i, { kind: e.target.value as ProfileKind })}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "feature": "live:components/trmSim/SimVerificationPanel:c2d9619cf26c",
+      "status": "documented",
+      "featureIds": [
+        "live:components/trmSim/SimVerificationPanel:c2d9619cf26c"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/trmSim/SimVerificationPanel.tsx",
@@ -19176,9 +19325,10 @@
       "handlers": {
         "onChange": "{v => setStim(i, { [keys[j]]: v })}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "id": "live:components/trmSim/SimVerificationPanel:1800fc9b22a2",
+      "status": "excluded",
+      "reason": "Num callback wiring delegates events into the rendered child component. Its rendered controls are audited separately; this call site is not another standalone UI action.",
+      "featureIds": []
     },
     {
       "source": "src/components/trmSim/SimVerificationPanel.tsx",
@@ -19188,9 +19338,12 @@
       "handlers": {
         "onClick": "{() => setDraft(prev => ({ ...prev, stimuli: prev.stimuli.filter((_, j) => j !== i) }))}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "feature": "live:components/trmSim/SimVerificationPanel:c94dd7ec1f1d",
+      "status": "documented",
+      "featureIds": [
+        "live:components/trmSim/SimVerificationPanel:c94dd7ec1f1d"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/trmSim/SimVerificationPanel.tsx",
@@ -19200,9 +19353,12 @@
       "handlers": {
         "onClick": "{() => setDraft(prev => ({ ...prev, stimuli: [...prev.stimuli, { target: '', kind: 'constant', a: '', b: '', c: '' }] }))}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "feature": "live:components/trmSim/SimVerificationPanel:de6e00fd936a",
+      "status": "documented",
+      "featureIds": [
+        "live:components/trmSim/SimVerificationPanel:de6e00fd936a"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/trmSim/SimVerificationPanel.tsx",
@@ -19212,9 +19368,12 @@
       "handlers": {
         "onClick": "{() => save(vc)}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "feature": "live:components/trmSim/SimVerificationPanel:f87e80e1c7b2",
+      "status": "documented",
+      "featureIds": [
+        "live:components/trmSim/SimVerificationPanel:f87e80e1c7b2"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/trmSim/SimVerificationPanel.tsx",
@@ -19224,9 +19383,12 @@
       "handlers": {
         "onClick": "{() => { setEditing(null); setErrors([]); }}"
       },
-      "status": "unreviewed",
-      "featureIds": [],
-      "reason": "New or changed handler has no direct reviewed binding or matching reviewed source signature."
+      "feature": "live:components/trmSim/SimVerificationPanel:a54f57ba5dfc",
+      "status": "documented",
+      "featureIds": [
+        "live:components/trmSim/SimVerificationPanel:a54f57ba5dfc"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/components/ui/EngineeringPrimitives.tsx",
@@ -23042,8 +23204,7 @@
     }
   ],
   "statusCounts": {
-    "documented": 1333,
-    "excluded": 136,
-    "unreviewed": 70
+    "documented": 1379,
+    "excluded": 160
   }
 }
