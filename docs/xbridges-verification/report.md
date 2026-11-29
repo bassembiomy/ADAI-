@@ -5,11 +5,11 @@ Generated from `docs/xbridges-verification/ledger.json` by `scripts/xbridges-ver
 ## Summary
 
 - Work packages: 28 done of 29; 0 in progress; 0 to do.
-- Findings: 3 open, 257 closed, merged or superseded (WP-21 fixed them, one commit per finding).
+- Findings: 2 open, 258 closed, merged or superseded (WP-21 fixed them, one commit per finding).
   - S1 (wrong number in simulation or generated C): 0 open
   - S2 (crash, stop, freeze or silent no-op): 0 open
   - S3 (diagnostic, UI or convention deviation): 2 open
-  - S4 (documentation): 1 open
+  - S4 (documentation): 0 open
 - Decisions recorded: 28; open: 0.
 
 ## Work packages
@@ -70,12 +70,6 @@ Generated from `docs/xbridges-verification/ledger.json` by `scripts/xbridges-ver
 | --- | --- | --- | --- |
 | XBV-419 | V5 | 4.5 solvers | RELAY (switchOn 0.25, switchOff 0) on u = (t-1)^2, which touches switchOff at t = 1 without crossing it: batch ode23 / ode45 / ode23tb never switch the relay off (integral off by 0.5 against an oracle that switches at u <= switchOff), while live switches off because t = 1 is a grid point. Simulink zero-crossing detection also locates only sign changes, so the batch result may be the Simulink one: decide against a Simulink golden (WP-15); live and batch must agree either way. Found by the E10 verifier, same before and after E10. WP-15 deferred (no MATLAB): open pending a Simulink golden. The help now states the tangent-touch behaviour as current, provisional behaviour, and the xbMutationGaps mutant-15 test pins the current behaviour and must be revisited when this is decided. |
 | XBV-420 | V5 | 4.5 solvers | DEADZONE [-1, 0] of u = (t-1)^2 (tangent touch of the upper limit at t = 1) under batch ode23tb at default tolerances errs by 2.55e-4 (ode23 / ode45 exact); confirm the oracle with a Simulink golden (WP-15). Found by the E10 verifier, same before and after E10. WP-15 deferred (no MATLAB): open pending a Simulink golden. The help now states the tangent-touch behaviour as current, provisional behaviour, and the xbMutationGaps mutant-15 test pins the current behaviour and must be revisited when this is decided. |
-
-### S4 - documentation (1)
-
-| Id | Gate | Plan ref | Summary |
-| --- | --- | --- | --- |
-| XBV-448 | V6 | 7.1 code parity | PID method 'trapezoidal' is inconsistent: the canvas refuses it for PID_BASIC and PID_CONTROLLER (PARAMETER_OPTION_INVALID) and the embedded builder refuses it for PID_CONTROLLER, but the embedded builder accepts it for PID_BASIC, where the interpreter and the C run it as tustin. Found by the XBV-442 verifier (2026-11-29). |
 
 ## Closed, merged or superseded findings
 
@@ -336,6 +330,7 @@ Generated from `docs/xbridges-verification/ledger.json` by `scripts/xbridges-ver
 - XBV-445 (fixed): EXTENDED_KALMAN_FILTER float32 in the interpreter: the matrix algebra is per-operation float32 (XBV-434) but the model expressions and the Jacobian are still evaluated in double. EKF has codegen false
 - XBV-446 (fixed): Embedded interpreter, float64 and float32: in a model with any continuous state, updateContinuousState's forced direct passes re-evaluated blocks with discrete state (LPF, HPF, PID, MOVING_AVERAGE, DT
 - XBV-447 (fixed): WHITE_NOISE and BAND_LIMITED_NOISE generated C fails the clang strict compile (-Wfloat-conversion, double to bool); gcc is clean; same before XBV-434. Found by the XBV-434 verifier.
+- XBV-448 (fixed): PID method 'trapezoidal' is inconsistent: the canvas refuses it for PID_BASIC and PID_CONTROLLER (PARAMETER_OPTION_INVALID) and the embedded builder refuses it for PID_CONTROLLER, but the embedded bui
 
 ## Decisions
 

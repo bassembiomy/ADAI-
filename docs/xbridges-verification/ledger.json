@@ -3104,8 +3104,9 @@
    "plan_ref": "7.1 code parity",
    "severity": "S4",
    "gate": "V6",
-   "status": "open",
-   "summary": "PID method 'trapezoidal' is inconsistent: the canvas refuses it for PID_BASIC and PID_CONTROLLER (PARAMETER_OPTION_INVALID) and the embedded builder refuses it for PID_CONTROLLER, but the embedded builder accepts it for PID_BASIC, where the interpreter and the C run it as tustin. Found by the XBV-442 verifier (2026-11-29)."
+   "status": "fixed",
+   "summary": "PID method 'trapezoidal' is inconsistent: the canvas refuses it for PID_BASIC and PID_CONTROLLER (PARAMETER_OPTION_INVALID) and the embedded builder refuses it for PID_CONTROLLER, but the embedded builder accepts it for PID_BASIC, where the interpreter and the C run it as tustin. Found by the XBV-442 verifier (2026-11-29).",
+   "fix": "2026-11-29 (reviewed by the Opus controller): xbSemanticBuilder pidTrapezoidalRefusal() is the single rule for PID_CONTROLLER and PID_BASIC; PID_BASIC 'trapezoidal' now gives XB_PARAMETER_INVALID and no model, as PID_CONTROLLER and the canvas; forward_euler / backward_euler / tustin still build. Interpreter / C tustin mapping for 'trapezoidal' left in place (unreachable from the builder)."
   }
  ],
  "blocks": {

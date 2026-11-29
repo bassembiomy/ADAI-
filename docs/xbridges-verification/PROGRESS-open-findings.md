@@ -10,8 +10,8 @@ updates are committed and pushed together with the work they describe. Detailed 
 
 - **Branch:** work now continues on `automative` (the user's session branch); `arena/87db4611-adai` and PR #25 are
   merged into it. Acceptance commits may be pushed red; everything else only when green.
-- **Last updated:** 2026-11-28. PR #25 (XBV-439) reviewed and merged; D26 recorded; XBV-434 WP-A1b, XBV-440 and WP-M0
-  dispatched in parallel.
+- **Last updated:** 2026-11-29. Everything except the MATLAB-dependent items (XBV-419, XBV-420, WP-15) is done; see
+  the log below and REMAINING-WORK.md.
 
 ## How to run the work (roles — the user's standing instruction)
 
@@ -82,6 +82,11 @@ The branch holds acceptance tests that fail **on purpose** until the fix lands. 
 - **2026-11-29:** float32 help merged (`3ddb7966`); D27 closes XBV-445; XBV-442 / 443 / 444 / 447 fixed and merged (verifier
   PASS; PID_BASIC derivative filter now Simulink's on both embedded sides); D28 recorded; XBV-448 (S4, 'trapezoidal' accepted
   only by the embedded PID_BASIC) filed. Next: XBV-448, then WP-M4 close-out.
+- **2026-11-29 close-out (WP-M4 without MATLAB):** XBV-448 fixed and merged (`10ab9034`). Open findings: XBV-419 and
+  XBV-420 only, both waiting for the MATLAB goldens (WP-15 `waiting_matlab`). REMAINING-WORK.md rewritten: the only
+  steps left are WP-M1 (the user's MATLAB run), WP-M2 and WP-M3 (plan Part 3).
+  Final gates on `10ab9034`: `test:xbridges` 5670 passed, 0 failed, 60 skipped; `test:help` 114/114; `help:coverage`
+  exit 0; `tsc` only the 2 known `xlsx` errors.
 
 ---
 
