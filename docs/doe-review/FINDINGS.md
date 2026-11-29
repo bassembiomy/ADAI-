@@ -14,8 +14,8 @@ The reproduction tests are in `scratch/doe-review/*.review.test.ts(x)`. That fol
 |---|---|
 | 1. Review sweep (Sonnet) | done: 22 findings; 40 of 54 reproduction tests fail as expected |
 | 2. Verdicts and acceptance tests (Opus advisor) | done: 20 findings kept (4 downgraded, 1 upgraded), R21/R22 cosmetic, 1 new (R23); 3 acceptance files, 94 tests: 73 fail as required, 21 pass (parity and other regressions) |
-| 3. Fixes (Sonnet), split into work packages | pending |
-| 4. Verification (Opus tester) | pending |
+| 3. Fixes (Sonnet), split into work packages | WP-A implemented; returned with 7 defects (see Log); WP-B, WP-C, WP-D pending |
+| 4. Verification (Opus tester) | WP-A: FAIL, round 1 (2026-11-29) |
 
 ## Findings and verdicts
 
@@ -188,3 +188,12 @@ The scratch reproductions also turn green, except W08 (R21, deferred) and the sc
 
 - 2026-11-29: Baseline green (114 tests). Sonnet sweep complete: 22 findings.
 - 2026-11-29: Opus advisor verdicts, plus R23 (new). Acceptance tests are written under `src/` (not yet committed): 94 tests; 73 fail for the reasons in the plan, and 21 regressions pass. Existing suites are green with the acceptance files excluded: 115 DOE tests in 11 files, and 544 tests in 14 files including xbEngineB, xbDiagnostics and BlockDefinitions.
+- 2026-11-29: WP-A verified by the Opus tester: **FAIL** (returned to the executor). Acceptance 44/44 after one test-helper fix: `gmdhModel(layers, polyOrder = 2)` turned an explicit `undefined` into 2, so the "polyOrder missing" case now deletes the key (and asserts it is gone); no other test changed. Gate (doe, components/doe, doeWorkerClient, vlab, xbridges/verification, BlockDefinitions, ec06_doe; the WP-B/C/D acceptance files excluded): 145 files, 7422 passed, 0 failed; `tsc --noEmit` clean. The executor's extra fixture change in `integration.test.ts` (legacy RSM Beta padded to 6 entries for k=2) is legitimate: 3 entries is invalid under the exact-length rule and no expected value changed. The 8 xbEngineB recipes each produce their code (41 -> 49, statistics.ts 9 -> 13, SNR_UNDEFINED the only new warning). Adversarial cases found gaps in the brief's guarantees:
+  1. The evaluator throws `levels is not iterable` when a Taguchi `levels` is a non-array object or number (the validator gives EMPTY_FACTOR_LEVELS).
+  2. Invariant: GMDH neuron inputs `['0','1']` evaluate (value 2) though the validator refuses INVALID_NEURON_INPUT; `[0.5, 1]` gives NUMERICAL_OVERFLOW instead. The evaluator needs `Number.isInteger`.
+  3. Invariant: a Taguchi level with `meanY` NaN that is not the nearest level evaluates, though the validator refuses it.
+  4. `fitGMDH` / `fitTaguchi` throw on `null`, `undefined` or non-array `headers` (`input.headers.slice` in the invalid-dataset branch).
+  5. `fitGMDH` with `polynomialOrder` 4 or `'3'` returns no error and a deployment the validator refuses (INVALID_POLY_ORDER).
+  6. Legacy Taguchi synthesis throws in `resolveDOEDeploymentModel` and both factories when `factorLevels` holds `null` or `means` is not an array.
+  7. A Symbol input throws (`Number(raw)` runs before the type guard).
+  Nits, not blocking: the deployment keeps an `snr: undefined` key (absent after JSON); `fitTaguchi` with overflowing responses returns a deployment that the validator refuses, without an error (for WP-E).

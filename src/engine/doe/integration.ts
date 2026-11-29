@@ -225,6 +225,14 @@ export function validateDOEModelResult(
                 });
               }
             }
+            if (Array.isArray(coeffs) && coeffs.every((c: unknown) => typeof c === 'number' && Number.isFinite(c))
+              && !Number.isFinite((coeffs as number[]).reduce((a, c) => a + Math.abs(c), 0))) {
+              diagnostics.push({
+                code: 'NUMERICAL_OVERFLOW',
+                severity: 'error',
+                message: `GMDH layer ${l} neuron ${n} coefficient magnitudes overflow when summed; the neuron cannot be evaluated.`
+              });
+            }
           }
           prevWidth = layer.length;
         }
@@ -453,11 +461,11 @@ function buildDeploymentModel(
         taguchi: {
           grandMean: raw.grandMean ?? raw.details?.grandMeanY,
           factorLevels: factorLevels.map((fl: any) => ({
-            factorName: fl.factor || fl.factorName,
-            levels: (fl.means || []).map((m: any) => ({
-              level: m.level,
-              meanY: m.meanY,
-              snr: m.meanSN ?? m.snr
+            factorName: fl?.factor ?? fl?.factorName,
+            levels: (Array.isArray(fl?.means) ? fl.means : []).map((m: any) => ({
+              level: m?.level,
+              meanY: m?.meanY,
+              snr: m?.meanSN ?? m?.snr
             }))
           }))
         }

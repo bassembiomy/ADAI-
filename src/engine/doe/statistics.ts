@@ -168,8 +168,9 @@ function solveOLS(Z: number[][], Y: number[]): { beta: number[]; singular: boole
 export function fitRSM(input: DOEInputDataset): DOEModelResult {
   const norm = normalizeInputDataset(input);
   if (!norm.valid) {
-    const factorNames = input.headers ? input.headers.slice(0, -1) : [];
-    const responseName = input.headers && input.headers.length > 0 ? input.headers[input.headers.length - 1] : 'Response';
+    const hdrs = Array.isArray(input?.headers) ? input.headers : [];
+    const factorNames = hdrs.slice(0, -1);
+    const responseName = hdrs.length > 0 ? hdrs[hdrs.length - 1] : 'Response';
     return {
       modelType: 'RSM',
       factorNames,
@@ -424,8 +425,9 @@ export function fitRSM(input: DOEInputDataset): DOEModelResult {
 export function fitGMDH(input: DOEInputDataset & GMDHOptions, options: GMDHOptions = {}): DOEModelResult {
   const norm = normalizeInputDataset(input);
   if (!norm.valid) {
-    const factorNames = input.headers ? input.headers.slice(0, -1) : [];
-    const responseName = input.headers && input.headers.length > 0 ? input.headers[input.headers.length - 1] : 'Response';
+    const hdrs = Array.isArray(input?.headers) ? input.headers : [];
+    const factorNames = hdrs.slice(0, -1);
+    const responseName = hdrs.length > 0 ? hdrs[hdrs.length - 1] : 'Response';
     return {
       modelType: 'GMDH',
       factorNames,
@@ -456,6 +458,13 @@ export function fitGMDH(input: DOEInputDataset & GMDHOptions, options: GMDHOptio
       code: 'INSUFFICIENT_FACTORS',
       severity: 'error',
       message: `GMDH needs at least 2 factors (each neuron has 2 inputs); received ${k}.`
+    });
+  }
+  if (polynomialOrder !== 2 && polynomialOrder !== 3) {
+    return failure({
+      code: 'INVALID_POLY_ORDER',
+      severity: 'error',
+      message: `GMDH polynomialOrder must be the number 2 or 3; received ${String(polynomialOrder)}.`
     });
   }
   const minRows = polynomialOrder === 3 ? 10 : 6;
@@ -564,8 +573,9 @@ export function fitTaguchi(
 ): DOEModelResult {
   const norm = normalizeInputDataset(input);
   if (!norm.valid) {
-    const factorNames = input.headers ? input.headers.slice(0, -1) : [];
-    const responseName = input.headers && input.headers.length > 0 ? input.headers[input.headers.length - 1] : 'Response';
+    const hdrs = Array.isArray(input?.headers) ? input.headers : [];
+    const factorNames = hdrs.slice(0, -1);
+    const responseName = hdrs.length > 0 ? hdrs[hdrs.length - 1] : 'Response';
     return {
       modelType: 'Taguchi',
       factorNames,

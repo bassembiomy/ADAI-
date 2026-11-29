@@ -723,6 +723,7 @@ describe('4. DOE diagnostic codes: one recipe per emitted code, each asserts cod
     // fitGMDH / fitTaguchi
     ['INSUFFICIENT_FACTORS', () => fitGMDH({ headers: ['a', 'y'], data: [[1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 7]] }).diagnostics ?? []],
     ['GMDH_INSUFFICIENT_DATA', () => fitGMDH({ headers: ['a', 'b', 'y'], data: [[0, 0, 1], [1, 0, 2], [0, 1, 3]] }).diagnostics ?? []],
+    ['INVALID_POLY_ORDER', () => fitGMDH({ headers: ['a', 'b', 'y'], data: Array.from({ length: 12 }, (_, i) => [i, (i * 7) % 5, i]), polynomialOrder: 4 } as any).diagnostics ?? []],
     ['NON_FINITE_FIT', () => fitGMDH({ headers: ['a', 'b', 'y'], data: Array.from({ length: 12 }, (_, i) => [1e160 * (1 + i), 1e160 * (1 + ((i * 7) % 5)), i]) }).diagnostics ?? []],
     ['SNR_UNDEFINED', () => fitTaguchi({ headers: ['a', 'y'], data: [[1, 1], [2, 2]], objective: 'nominal' }).diagnostics ?? [], 'warning'],
     // evaluateLegacyDOEEquationDetailed
@@ -771,7 +772,7 @@ describe('4. DOE diagnostic codes: one recipe per emitted code, each asserts cod
     expect([...covered].filter((c) => !found.has(c)).sort()).toEqual([]);
     // 49 distinct codes (41 + INVALID_POLY_ORDER, INVALID_COEFFICIENT_COUNT, FACTOR_NAME_MISMATCH, DUPLICATE_FACTOR_LEVEL + 4 new in statistics.ts); statistics.ts 13.
     expect(found.size).toBe(49);
-    expect(byFile.get('statistics.ts')!.size).toBe(13);
+    expect(byFile.get('statistics.ts')!.size).toBe(14);
   });
   it('severity: the codes the sources give severity warning are exactly ZERO_VARIANCE_RESPONSE, INSUFFICIENT_DEGREES_OF_FREEDOM, SATURATED_DESIGN_UNESTIMABLE_INFERENCE, SNR_UNDEFINED; the rest are error', () => {
     const warn = new Set<string>();

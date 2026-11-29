@@ -70,7 +70,6 @@ export function evaluateDOEModelDetailed(
   const cleanIns: number[] = [];
   for (let i = 0; i < factorCount; i++) {
     const raw = inputs[i];
-    const n = Number(raw);
     if (typeof raw !== 'number' && typeof raw !== 'string') {
       return {
         value: NaN,
@@ -79,10 +78,11 @@ export function evaluateDOEModelDetailed(
           code: 'NON_NUMERIC_INPUT',
           severity: 'error',
           factor: m.factorOrder[i],
-          message: `Input for factor "${m.factorOrder[i]}" (port ${i + 1}) is not a number: ${raw}.`
+          message: `Input for factor "${m.factorOrder[i]}" (port ${i + 1}) is not a number: ${String(raw)}.`
         }
       };
     }
+    const n = Number(raw);
     if (typeof raw === 'string' && (raw as string).trim() === '') {
       return {
         value: NaN,
@@ -255,7 +255,7 @@ export function evaluateDOEModelDetailed(
 
         const idxA = neuron.inputs[0];
         const idxB = neuron.inputs[1];
-        if (idxA < 0 || idxA >= currentVals.length || idxB < 0 || idxB >= currentVals.length) {
+        if (!Number.isInteger(idxA) || !Number.isInteger(idxB) || idxA < 0 || idxA >= currentVals.length || idxB < 0 || idxB >= currentVals.length) {
           return {
             value: NaN,
             success: false,
@@ -382,7 +382,7 @@ export function evaluateDOEModelDetailed(
     for (let i = 0; i < m.taguchi.factorLevels.length; i++) {
       const factorDef = m.taguchi.factorLevels[i];
       const val = cleanIns[i];
-      const levels = factorDef.levels || [];
+      const levels = Array.isArray(factorDef.levels) ? factorDef.levels : [];
       if (levels.length === 0) {
         return {
           value: NaN,
@@ -397,7 +397,7 @@ export function evaluateDOEModelDetailed(
       }
       const levelVals: number[] = [];
       for (const lv of levels) {
-        if (!lv || typeof lv.level !== 'number' || !Number.isFinite(lv.level)) {
+        if (!lv || typeof lv.level !== 'number' || !Number.isFinite(lv.level) || typeof lv.meanY !== 'number' || !Number.isFinite(lv.meanY)) {
           return {
             value: NaN,
             success: false,
