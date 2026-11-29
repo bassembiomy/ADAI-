@@ -420,7 +420,7 @@ BLOCK_GUIDANCE['xbridges:BUS_SELECTOR'] = {
 Object.assign(BLOCK_GUIDANCE, POWERTRAIN_GUIDANCE);
 
 /**
- * Documented differences from Simulink, one paragraph each (verification decisions D9, D12, D15-D19). They are attached to
+ * Documented differences from Simulink, one paragraph each (verification decisions D9, D12, D15-D19, D26, D27). They are attached to
  * the blocks they change, so the block reference tells the whole story; the ledger entries hold the reasoning. A difference
  * that is a defect is never recorded here: it goes to the verification ledger as a finding.
  */
@@ -433,6 +433,7 @@ const SIMULINK_DIFFERENCES: Record<string, string> = {
   Diag: 'Diagonal blocks (D17): they follow MATLAB diag, so the input shape decides (a vector builds a diagonal matrix, a matrix gives its diagonal).',
   DiagExtract: 'Diagonal blocks (D17): they follow MATLAB diag, so the input shape decides (a vector builds a diagonal matrix, a matrix gives its diagonal).',
   ExtractDiag: 'Diagonal blocks (D17): they follow MATLAB diag, so the input shape decides (a vector builds a diagonal matrix, a matrix gives its diagonal).',
+  DISCRETE_TRANSFER_FUNCTION: 'Realisation (D26): the block is realised as the controllable-canonical state space, with the state in the signal\'s type.',
 };
 for (const [typeId, text] of Object.entries(SIMULINK_DIFFERENCES)) {
   const entry = BLOCK_GUIDANCE[`xbridges:${typeId}`];
