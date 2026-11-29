@@ -269,3 +269,4 @@ Follow its "Order" table. Each step's brief, its files and its acceptance are in
 - **2026-11-24 `55ed35a5`.** The tested changes were merged into `automative`, and the plan was written.
 - **2026-11-24 `32c9d606`, `3dff1cba`, `aa527663`.** XBV-417 review fixes (XBV-438). Full suite: 5493 passed,
   0 failed.
+- 2026-11-29: DOE review WP-A (executor): xbEngineB section 4 updated for new DOE codes (INVALID_POLY_ORDER, INVALID_COEFFICIENT_COUNT, FACTOR_NAME_MISMATCH, DUPLICATE_FACTOR_LEVEL, INSUFFICIENT_FACTORS, GMDH_INSUFFICIENT_DATA, NON_FINITE_FIT, SNR_UNDEFINED): distinct codes 41 -> 49, statistics.ts 9 -> 13, SNR_UNDEFINED added to the warning set, 8 recipes added.

@@ -444,19 +444,27 @@ export function fitGMDH(input: DOEInputDataset & GMDHOptions, options: GMDHOptio
   const maxLayers = options.maxLayers || input.maxLayers || 6;
   const validationSplit = options.validationSplit || input.validationSplit || 0.3;
 
-  const failure = (code: string, message: string): DOEModelResult => ({
+  const failure = (diagnostic: DOEDiagnostic): DOEModelResult => ({
     modelType: 'GMDH',
     factorNames,
     responseName,
-    diagnostics: [...norm.diagnostics, { code, severity: 'error', message }]
+    diagnostics: [...norm.diagnostics, diagnostic]
   });
 
   if (k < 2) {
-    return failure('INSUFFICIENT_FACTORS', `GMDH needs at least 2 factors (each neuron has 2 inputs); received ${k}.`);
+    return failure({
+      code: 'INSUFFICIENT_FACTORS',
+      severity: 'error',
+      message: `GMDH needs at least 2 factors (each neuron has 2 inputs); received ${k}.`
+    });
   }
   const minRows = polynomialOrder === 3 ? 10 : 6;
   if (n < minRows) {
-    return failure('GMDH_INSUFFICIENT_DATA', `GMDH order ${polynomialOrder} needs at least ${minRows} rows for the ${minRows} neuron coefficients; received ${n}.`);
+    return failure({
+      code: 'GMDH_INSUFFICIENT_DATA',
+      severity: 'error',
+      message: `GMDH order ${polynomialOrder} needs at least ${minRows} rows for the ${minRows} neuron coefficients; received ${n}.`
+    });
   }
 
   const engine = new GMDHEngine({
@@ -467,7 +475,11 @@ export function fitGMDH(input: DOEInputDataset & GMDHOptions, options: GMDHOptio
     validationSplit
   });
 
-  const nonFinite = (detail: string) => failure('NON_FINITE_FIT', `GMDH fit produced non-finite values (${detail}); no model is deployed.`);
+  const nonFinite = (detail: string) => failure({
+    code: 'NON_FINITE_FIT',
+    severity: 'error',
+    message: `GMDH fit produced non-finite values (${detail}); no model is deployed.`
+  });
 
   let Y_pred: number[];
   let eq: string;

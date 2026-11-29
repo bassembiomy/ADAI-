@@ -13,7 +13,7 @@ import { XbridgesEngine } from '../XbridgesEngine';
 import { Solvers } from '../Solvers';
 import { buildModel, runModel, type ModelSpec } from '../testkit';
 import { evaluateDOEModelDetailed, evaluateLegacyDOEEquationDetailed } from '../../doe/modelEvaluator';
-import { fitRSM, normalizeInputDataset } from '../../doe/statistics';
+import { fitRSM, fitGMDH, fitTaguchi, normalizeInputDataset } from '../../doe/statistics';
 import { createVLabDOEBlock, createXBridgesDOEBlock, validateDOEModelResult } from '../../doe/integration';
 
 const codes = (d: { code: string }[]) => d.map((x) => x.code);
@@ -673,6 +673,10 @@ describe('4. DOE diagnostic codes: one recipe per emitted code, each asserts cod
     ['FACTOR_LEVEL_COUNT_MISMATCH', () => validate(taguchi([okTag[0]]))],
     ['EMPTY_FACTOR_LEVELS', () => validate(taguchi([lv('a', []), okTag[1]]))],
     ['NON_FINITE_LEVEL_STATISTIC', () => validate(taguchi([lv('a', [{ level: 0, meanY: Number.NaN, snr: 0 }]), okTag[1]]))],
+    ['INVALID_POLY_ORDER', () => validate(gmdh([[okNeuron]], { gmdh: { polyOrder: 5, layers: [[okNeuron]] } }))],
+    ['INVALID_COEFFICIENT_COUNT', () => validate(gmdh([[{ inputs: [0, 1], coeffs: [1, 2] }]]))],
+    ['FACTOR_NAME_MISMATCH', () => validate(taguchi([lv('WRONG', [{ level: 0, meanY: 9, snr: 0 }]), okTag[1]]))],
+    ['DUPLICATE_FACTOR_LEVEL', () => validate(taguchi([lv('a', [{ level: 0, meanY: 9 }, { level: 0, meanY: 8 }]), okTag[1]]))],
     ['MISSING_DEPLOYMENT_MODEL', () => (createXBridgesDOEBlock(legacyNoDeployment as never) as { diagnostics?: Diag[] }).diagnostics ?? []],
     ['MISSING_DEPLOYMENT_MODEL', () => (createVLabDOEBlock(legacyNoDeployment as never) as { diagnostics?: Diag[] }).diagnostics ?? []],
     // evaluateDOEModelDetailed
@@ -698,6 +702,10 @@ describe('4. DOE diagnostic codes: one recipe per emitted code, each asserts cod
     ['EMPTY_FACTOR_LEVELS', () => evalModel(taguchi([lv('a', []), okTag[1]]))],
     ['NON_FINITE_LEVEL_STATISTIC', () => evalModel(taguchi([lv('a', [{ level: 0, meanY: Number.NaN, snr: 0 }]), okTag[1]]))],
     ['UNSUPPORTED_MODEL_TYPE', () => evalModel(rsm({ modelType: 'Foo' }))],
+    ['INVALID_POLY_ORDER', () => evalModel(gmdh([[okNeuron]], { gmdh: { polyOrder: 5, layers: [[okNeuron]] } }))],
+    ['INVALID_COEFFICIENT_COUNT', () => evalModel(gmdh([[{ inputs: [0, 1], coeffs: [1, 2] }]]))],
+    ['FACTOR_NAME_MISMATCH', () => evalModel(taguchi([lv('WRONG', [{ level: 0, meanY: 9, snr: 0 }]), okTag[1]]))],
+    ['DUPLICATE_FACTOR_LEVEL', () => evalModel(taguchi([lv('a', [{ level: 0, meanY: 9 }, { level: 0, meanY: 8 }]), okTag[1]]))],
     // statistics.ts: normalizeInputDataset (reached through fitRSM) and fitRSM
     ['INVALID_HEADERS', () => stat({ headers: ['y'], data: [[1]] })],
     ['DUPLICATE_HEADER', () => stat({ headers: ['a', 'a', 'y'], data: [[1, 2, 3]] })],
@@ -712,6 +720,11 @@ describe('4. DOE diagnostic codes: one recipe per emitted code, each asserts cod
     ['RANK_DEFICIENT', () => stat({ headers: ['a', 'y'], data: [[1, 1], [1, 2], [1, 3], [1, 4]] })],
     // 3 rows = 3 terms: residual df 0
     ['SATURATED_DESIGN_UNESTIMABLE_INFERENCE', () => stat({ headers: ['a', 'y'], data: [[-1, 1], [0, 3], [1, 2]] }), 'warning'],
+    // fitGMDH / fitTaguchi
+    ['INSUFFICIENT_FACTORS', () => fitGMDH({ headers: ['a', 'y'], data: [[1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 7]] }).diagnostics ?? []],
+    ['GMDH_INSUFFICIENT_DATA', () => fitGMDH({ headers: ['a', 'b', 'y'], data: [[0, 0, 1], [1, 0, 2], [0, 1, 3]] }).diagnostics ?? []],
+    ['NON_FINITE_FIT', () => fitGMDH({ headers: ['a', 'b', 'y'], data: Array.from({ length: 12 }, (_, i) => [1e160 * (1 + i), 1e160 * (1 + ((i * 7) % 5)), i]) }).diagnostics ?? []],
+    ['SNR_UNDEFINED', () => fitTaguchi({ headers: ['a', 'y'], data: [[1, 1], [2, 2]], objective: 'nominal' }).diagnostics ?? [], 'warning'],
     // evaluateLegacyDOEEquationDetailed
     ['INVALID_EQUATION_STRING', () => legacy('', ['a'], [1])],
     ['SECURITY_VALIDATION_FAILED', () => legacy('y = process', ['a'], [1])],
@@ -756,11 +769,11 @@ describe('4. DOE diagnostic codes: one recipe per emitted code, each asserts cod
     const covered = new Set(recipes.map(([c]) => c));
     expect([...found].filter((c) => !covered.has(c)).sort()).toEqual([]);
     expect([...covered].filter((c) => !found.has(c)).sort()).toEqual([]);
-    // 41 distinct codes: integration.ts 20, modelEvaluator.ts 22 (with NON_FINITE_INPUT, INVALID_FACTOR_INDEX shared, etc.), statistics.ts 9; union 41.
-    expect(found.size).toBe(41);
-    expect(byFile.get('statistics.ts')!.size).toBe(9);
+    // 49 distinct codes (41 + INVALID_POLY_ORDER, INVALID_COEFFICIENT_COUNT, FACTOR_NAME_MISMATCH, DUPLICATE_FACTOR_LEVEL + 4 new in statistics.ts); statistics.ts 13.
+    expect(found.size).toBe(49);
+    expect(byFile.get('statistics.ts')!.size).toBe(13);
   });
-  it('severity: the codes the sources give severity warning are exactly ZERO_VARIANCE_RESPONSE, INSUFFICIENT_DEGREES_OF_FREEDOM, SATURATED_DESIGN_UNESTIMABLE_INFERENCE; the rest are error', () => {
+  it('severity: the codes the sources give severity warning are exactly ZERO_VARIANCE_RESPONSE, INSUFFICIENT_DEGREES_OF_FREEDOM, SATURATED_DESIGN_UNESTIMABLE_INFERENCE, SNR_UNDEFINED; the rest are error', () => {
     const warn = new Set<string>();
     for (const f of doeSources) {
       const src = readFileSync(join(doeDir, f), 'utf8');
@@ -769,7 +782,7 @@ describe('4. DOE diagnostic codes: one recipe per emitted code, each asserts cod
         if (m[2] === 'warning') warn.add(m[1]);
       }
     }
-    expect([...warn].sort()).toEqual(['INSUFFICIENT_DEGREES_OF_FREEDOM', 'SATURATED_DESIGN_UNESTIMABLE_INFERENCE', 'ZERO_VARIANCE_RESPONSE']);
+    expect([...warn].sort()).toEqual(['INSUFFICIENT_DEGREES_OF_FREEDOM', 'SATURATED_DESIGN_UNESTIMABLE_INFERENCE', 'SNR_UNDEFINED', 'ZERO_VARIANCE_RESPONSE']);
     for (const [code, , sev = 'error'] of recipes) expect(sev === 'warning', code).toBe(warn.has(code));
   });
 });

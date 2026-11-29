@@ -67,6 +67,9 @@ describe('WP-A DOE-R02 evaluator: GMDH coefficients and polyOrder are validated,
     'DOE-R02 polyOrder %s is refused (INVALID_POLY_ORDER), not evaluated as order 2',
     (_label, order) => {
       const m = gmdhModel([[{ inputs: [0, 1], coeffs: [1, 0, 0, 0, 0, 0, 5, 5, 5, 5] }]], order);
+      // The helper's default (polyOrder = 2) replaces an explicit undefined, so the 'missing' case removes the key.
+      if (order === undefined) delete m.gmdh.polyOrder;
+      expect('polyOrder' in m.gmdh).toBe(order !== undefined);
       expect(evalCode(m, [2, 2])).toBe('INVALID_POLY_ORDER');
       expect(errCodes(validateDOEModelResult(m))).toContain('INVALID_POLY_ORDER');
     },

@@ -83,7 +83,7 @@ export function evaluateDOEModelDetailed(
         }
       };
     }
-    if (typeof raw === 'string' && raw.trim() === '') {
+    if (typeof raw === 'string' && (raw as string).trim() === '') {
       return {
         value: NaN,
         success: false,

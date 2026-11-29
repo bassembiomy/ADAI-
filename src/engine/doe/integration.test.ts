@@ -426,7 +426,7 @@ describe('DOE Canonical Model and Integration Factories', () => {
       const legacyRSM: any = {
         type: 'RSM',
         headers: ['Speed', 'Feed', 'Roughness'],
-        Beta: [10.0, 1.5, -0.8],
+        Beta: [10.0, 1.5, -0.8, 0, 0, 0],
         r2: 0.92,
         r2_adj: 0.90,
         rmse: 0.25

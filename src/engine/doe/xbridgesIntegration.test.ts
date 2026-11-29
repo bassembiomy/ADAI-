@@ -27,18 +27,21 @@ const rsm = base('RSM', ['x1', 'x2'], {
   }
 });
 
-const gmdh = (polyOrder: 2 | 3) => base('GMDH', ['a', 'b', 'c'], {
-  gmdh: {
-    polyOrder,
-    layers: [
-      [
-        { inputs: [0, 1], coeffs: [0.1, 0.9, -0.4, 0.03, 0.02, 0.07, 0.011, -0.013, 0.005, 0.008] },
-        { inputs: [1, 2], coeffs: [-0.2, 0.3, 0.6, -0.04, 0.05, 0.09, 0.012, 0.014, -0.006, 0.007] }
-      ],
-      [{ inputs: [0, 1], coeffs: [0.5, 1.1, 0.7, 0.01, -0.02, 0.03, 0.004, 0.002, -0.003, 0.006] }]
-    ]
-  }
-});
+const gmdh = (polyOrder: 2 | 3) => {
+  const cut = (c: number[]) => (polyOrder === 2 ? c.slice(0, 6) : c);
+  return base('GMDH', ['a', 'b', 'c'], {
+    gmdh: {
+      polyOrder,
+      layers: [
+        [
+          { inputs: [0, 1], coeffs: cut([0.1, 0.9, -0.4, 0.03, 0.02, 0.07, 0.011, -0.013, 0.005, 0.008]) },
+          { inputs: [1, 2], coeffs: cut([-0.2, 0.3, 0.6, -0.04, 0.05, 0.09, 0.012, 0.014, -0.006, 0.007]) }
+        ],
+        [{ inputs: [0, 1], coeffs: cut([0.5, 1.1, 0.7, 0.01, -0.02, 0.03, 0.004, 0.002, -0.003, 0.006]) }]
+      ]
+    }
+  });
+};
 
 const taguchi = base('Taguchi', ['v', 't'], {
   taguchi: {
@@ -237,10 +240,14 @@ describe('DOE -> X-Bridges integration', () => {
     const legacy = (modelType: string, extra: any): any => {
       const common = { modelType, factorNames: ['A', 'B'], responseName: 'Y', diagnostics: [] };
       if (modelType === 'RSM') return { ...common, Beta: [1, 2, 3, 0, 0, 0], ...extra };
-      if (modelType === 'GMDH') return { ...common, model: { polynomialOrder: 2, layers: [] }, ...extra };
+      if (modelType === 'GMDH') return { ...common, model: { polynomialOrder: 2, layers: [[{ inputs: [0, 1], coeffs: [1, 0, 0, 0, 0, 0] }]] }, ...extra };
       return {
         ...common,
-        factorLevels: [{ factor: 'A', means: [{ level: 1, meanY: 1, meanSN: 1 }, { level: 2, meanY: 2, meanSN: 2 }] }],
+        grandMean: 1.5,
+        factorLevels: [
+          { factor: 'A', means: [{ level: 1, meanY: 1, meanSN: 1 }, { level: 2, meanY: 2, meanSN: 2 }] },
+          { factor: 'B', means: [{ level: 1, meanY: 1, meanSN: 1 }, { level: 2, meanY: 2, meanSN: 2 }] }
+        ],
         ...extra
       };
     };
