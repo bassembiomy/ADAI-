@@ -1683,14 +1683,16 @@ const pidValues = (
       derivative = A.mul(kd, dFiltered);
       nextD = dFiltered;
     } else if (methodLower.includes('forward')) {
-      derivative = A.mul(A.mul(kd, n), A.sub(error, previousE));
-      nextD = error;
+      // Canvas PID_BASIC (XBV-442): the filter state d is the filtered error, D = Kd N (e - d), d+ = d + N (e - d) dt.
+      derivative = A.mul(A.mul(kd, n), A.sub(error, previousD));
+      nextD = A.add(previousD, A.mul(A.mul(n, A.sub(error, previousD)), dt));
     } else if (methodLower.includes('backward')) {
-      derivative = A.div(A.mul(A.mul(kd, n), A.sub(error, previousE)), onePlus);
-      nextD = error;
+      derivative = A.div(A.mul(A.mul(kd, n), A.sub(error, previousD)), onePlus);
+      nextD = A.div(A.add(previousD, A.mul(A.mul(n, error), dt)), onePlus);
     } else {
-      derivative = A.div(A.mul(A.mul(A.mul(2, kd), n), A.sub(error, previousE)), twoPlus);
-      nextD = error;
+      const twoMinus = A.round(2 - n * dt);
+      derivative = A.div(A.mul(A.mul(A.mul(2, kd), n), A.sub(error, previousD)), twoPlus);
+      nextD = A.div(A.add(A.mul(previousD, twoMinus), A.mul(A.mul(A.mul(2, n), error), dt)), twoPlus);
     }
   }
   const unlimited = A.add(A.add(A.mul(kp, error), nextI), derivative);

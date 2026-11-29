@@ -9,6 +9,21 @@ export type MatrixResult = MatrixInverseResult;
 
 export const PIVOT_THRESHOLD_F32 = 1e-6;
 
+/**
+ * Gauss-Jordan pivot test shared with the generated C (renderCMatrixInverseGaussJordan, XBV-444): the matrix is singular when
+ * maxVal <= max(threshold, 1e-9 * row_scale), row_scale = largest |a[i][c]| of row i over the n matrix columns (before the row swap),
+ * or when maxVal is NaN or infinite. The canvas uses math.inv without a pivot threshold, so the C rule is the reference.
+ */
+function pivotIsSingular(aug: readonly (readonly number[])[], i: number, n: number, maxVal: number, threshold: number): boolean {
+  let rowScale = 0;
+  for (let c = 0; c < n; c++) {
+    const abs = Math.abs(aug[i][c]);
+    if (abs > rowScale) rowScale = abs;
+  }
+  const effective = threshold > 1e-9 * rowScale ? threshold : 1e-9 * rowScale;
+  return maxVal <= effective || Number.isNaN(maxVal) || !Number.isFinite(maxVal);
+}
+
 export function matrixMultiply(
   a: readonly (readonly number[])[],
   b: readonly (readonly number[])[],
@@ -122,7 +137,7 @@ export function matrixInverseGaussJordan(
       }
     }
 
-    if (maxVal < threshold) {
+    if (pivotIsSingular(aug, i, n, maxVal, threshold)) {
       return {
         matrix: Array.from({ length: n }, () => Array.from({ length: n }, () => 0)),
         fault: true,
@@ -288,7 +303,7 @@ export function matrixInverseGaussJordanArith(
       const val = Math.abs(aug[r][i]);
       if (val > maxVal) { maxVal = val; maxRow = r; }
     }
-    if (maxVal < threshold) {
+    if (pivotIsSingular(aug, i, n, maxVal, threshold)) {
       return { matrix: Array.from({ length: n }, () => Array.from({ length: n }, () => 0)), fault: true };
     }
     if (maxRow !== i) {
