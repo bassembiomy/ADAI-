@@ -650,7 +650,7 @@ const rateStepExpression = (
   const constant = derivedConstant(rate * dtNumber, legacy);
   if (constant === legacy) return legacy;
   return operation.parameters.sampleTimeInherited === true
-    ? `((instance->${member}.sim_time == 0.0) ? 0.0 : ${constant})`
+    ? `((instance->${member}.sim_time == 0) ? 0.0 : ${constant})`
     : constant;
 };
 
@@ -2981,7 +2981,7 @@ const renderStateOutputsInner = (
       const dtValue = cNumber(Number.isFinite(parsedDt) && parsedDt > 0 ? parsedDt : (state.xBridges?.solver?.stepSeconds ?? 0.01));
         // D12: with an inherited/continuous sample time the first output is the initial condition (no time elapsed).
         const dt = operation.parameters.sampleTimeInherited === true
-          ? `((instance->${member}.sim_time == 0.0) ? 0.0 : ${dtValue})`
+          ? `((instance->${member}.sim_time == 0) ? 0.0 : ${dtValue})`
           : dtValue;
 
       const count = outputSignal.elementCount;
@@ -4468,7 +4468,7 @@ const renderDiscreteStateUpdates = (
         const dtValue = cNumber(Number.isFinite(parsedDt) && parsedDt > 0 ? parsedDt : (state.xBridges?.solver?.stepSeconds ?? 0.01));
         // D12: with an inherited/continuous sample time the first output is the initial condition (no time elapsed).
         const dt = operation.parameters.sampleTimeInherited === true
-          ? `((instance->${member}.sim_time == 0.0) ? 0.0 : ${dtValue})`
+          ? `((instance->${member}.sim_time == 0) ? 0.0 : ${dtValue})`
           : dtValue;
         const risingStep = rateStepExpression(operation, member, Number(scalarParameter(operation, ['risingSlewRate', 'risingLimit'], 1)), rising, dt,
           Number.isFinite(parsedDt) && parsedDt > 0 ? parsedDt : (state.xBridges?.solver?.stepSeconds ?? 0.01));

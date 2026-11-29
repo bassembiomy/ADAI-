@@ -79,8 +79,9 @@ const defaultValue = (type: XBNumericType): XBScalar =>
  *   RATE_LIMITER                    up = const(rising * dt), dn = const(falling * dt);  delta = u - prev;
  *                                   delta > up: y = prev + up;  delta < dn: y = prev + dn;  else y = u
  *   STATE_SPACE / DISCRETE_TRANSFER_FUNCTION (the builder's controllable-canonical A, B, C, D, themselves rounded as operands)
- *                                   y_r = (sum_c C[r][c] * x_c, c ascending, acc from 0) + (sum_c D[r][c] * u_c, same);
- *                                   x'_r = (sum_c A[r][c] * x_c) + (sum_c B[r][c] * u_c)
+ *                                   ONE left-to-right chain per output / state row, starting with its first term (no leading 0):
+ *                                   y_r = ((C[r][0]*x_0 + C[r][1]*x_1 + ...) + D[r][0]*u_0) + D[r][1]*u_1 + ...  (C*x terms, then D*u terms);
+ *                                   x'_r = the same chain over the A*x terms, then the B*u terms (no separately rounded partial sums)
  *   PID_CONTROLLER (canvas ports r, y; forward Euler shown, backward / tustin below)
  *                                   e = r - y;  ed = (gamma * r) - y;  P = Kp * ((beta * r) - y)
  *                                   I' = I + ((Ki * e) * dt)     (output term I, the previous integral)
@@ -105,8 +106,13 @@ const defaultValue = (type: XBNumericType): XBScalar =>
  * Not converted here (reported):
  * WHITE_NOISE / BAND_LIMITED_NOISE, WaveformGen (stimulus, stays double), continuous (solver-staged) derivatives.
  */
-/** One left-to-right accumulation from 0 in the compute type (D26 rule 2): s = 0; s = s + t0; s = s + t1; ... (0 + t0 is exact). */
-const chainSum = (A: XBArith, terms: readonly number[]): number => terms.reduce((sum, term) => A.add(sum, term), 0);
+/**
+ * One left-to-right accumulation in the compute type (D26 rule 2): s = t0; s = s + t1; s = s + t2; ... It starts with the first
+ * term, like the C (no leading 0, so a sum of -0 terms is -0 on both sides); an empty sum is 0.
+ */
+const chainSum = (A: XBArith, terms: readonly number[]): number => (terms.length === 0
+  ? 0
+  : terms.slice(1).reduce((sum, term) => A.add(sum, term), terms[0]));
 
 /**
  * XBV-434 / D26 rule 1: the arithmetic of an operation. When the operation's float output is float32 every operation
@@ -2515,6 +2521,26 @@ const statefulUpdate = (
 const XB_MODE_HELD_INPUT_TYPES: ReadonlySet<string> = new Set(['SWITCH', 'SATURATION', 'DEADZONE']);
 const XB_MODE_HELD_TYPES: ReadonlySet<string> = new Set(['Step', 'RELAY']);
 
+/** True when statefulUpdate advances the block's own state in the discrete update (not the solver stages). */
+const updatesDiscreteState = (runtime: XBRuntime, operation: XBSemanticOperation): boolean => {
+  const solverStages = runtime.ir.solver.kind !== 'discrete';
+  switch (operation.type) {
+    case 'LOW_PASS_FILTER':
+    case 'HIGH_PASS_FILTER':
+      return !isContinuousFilter(operation);
+    case 'PID_BASIC':
+    case 'PID_CONTROLLER':
+      return !(solverStages && isContinuousPid(operation));
+    case 'STATE_SPACE':
+      return !(solverStages && isContinuousStateSpace(operation));
+    case 'MOVING_AVERAGE':
+    case 'DISCRETE_TRANSFER_FUNCTION':
+      return true;
+    default:
+      return false;
+  }
+};
+
 const executeDirectOperations = (
   runtime: XBRuntime,
   faults: XBNumericFault[],
@@ -2543,6 +2569,10 @@ const executeDirectOperations = (
     ) continue;
     if (runtime.operationFaults[operation.id]?.active) continue;
     if (!forceEvaluation && !scheduledThisSubstep(runtime, operation)) continue;
+    // The forced passes of the solver stages run after the discrete state update: re-evaluating a discrete-state block now would
+    // read the state of the NEXT sample (one update ahead of the C, which computes the output once per substep). Its output is held
+    // during the minor stages (Simulink: a discrete block does not run at minor time steps).
+    if (forceEvaluation && updatesDiscreteState(runtime, operation)) continue;
     // The Kalman update advances its state: it is never repeated by forced re-evaluations of the direct pass.
     if (forceEvaluation && operation.type === 'KALMAN_FILTER') continue;
     if ((operation.type === 'Inport' || operation.type === 'Outport')
@@ -2690,6 +2720,11 @@ const writeContinuousStage = (
     const values = slot.base.map((value, valueIndex) =>
       Number(value) + scale * Number(derivatives[index][valueIndex]));
     if (slot.signalId === null) {
+      // C: the stage writes the state field in its own type, `state = (float)(base + scale * k)`; the stage derivative reads that rounded state.
+      if (slot.tau !== undefined) {
+        runtime.stateSlots[slot.slotId] = values.map((value) => convertValue(value, slot.numericType, faults, slot.operation));
+        return;
+      }
       // Minor stage of a continuous filter: the stage state is read by the output pass and the derivative.
       runtime.stateSlots[slot.slotId] = values;
       return;
