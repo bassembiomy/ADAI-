@@ -1,7 +1,7 @@
 {
   "formatVersion": "1.0.0",
-  "manifestHash": "3de5bec429ffcb32800d7c5e855e8e18fadaddaab841a8a3e72b3042d0f1109f",
-  "updatedAt": 1791404254513,
+  "manifestHash": "850ea6aafc8c0b0bfb4ad14606c7d1a6d3a0e37da67a9d7969ad582fbc1d7406",
+  "updatedAt": 1795984064276,
   "patterns": {
     "pat_three_phase_inverter_bridge_61924689c8269959": {
       "id": "pat_three_phase_inverter_bridge_61924689c8269959",
@@ -10,7 +10,7 @@
       "lifecycle": "verified",
       "contentHash": "61924689c82699595eafcd99c6e8d3ef3fecf39bb7bdf4b3a6d10505e9c65b8b",
       "qualityScore": 0.98,
-      "filePath": "patterns\\pat_three_phase_inverter_bridge_61924689c8269959.json"
+      "filePath": "patterns/pat_three_phase_inverter_bridge_61924689c8269959.json"
     },
     "pat_closed_loop_pid_control_loop_c0f60b5fe3df56ec": {
       "id": "pat_closed_loop_pid_control_loop_c0f60b5fe3df56ec",
@@ -19,7 +19,7 @@
       "lifecycle": "verified",
       "contentHash": "c0f60b5fe3df56eca92011bc0cd66590dda743eb57c491b6ff55be15cb40a528",
       "qualityScore": 0.95,
-      "filePath": "patterns\\pat_closed_loop_pid_control_loop_c0f60b5fe3df56ec.json"
+      "filePath": "patterns/pat_closed_loop_pid_control_loop_c0f60b5fe3df56ec.json"
     },
     "pat_signal_filtering_and_conditioning_28fadfb40cd91660": {
       "id": "pat_signal_filtering_and_conditioning_28fadfb40cd91660",
@@ -28,7 +28,7 @@
       "lifecycle": "verified",
       "contentHash": "28fadfb40cd9166001c281ddcfa33cbedd4a2c3cb423613b7a1cd1b6a81ab73a",
       "qualityScore": 0.96,
-      "filePath": "patterns\\pat_signal_filtering_and_conditioning_28fadfb40cd91660.json"
+      "filePath": "patterns/pat_signal_filtering_and_conditioning_28fadfb40cd91660.json"
     }
   }
 }

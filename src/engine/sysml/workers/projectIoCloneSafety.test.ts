@@ -38,7 +38,7 @@ describe('saving a project whose X-Bridges nodes hold live block objects', () =>
     expect(saved).toEqual(JSON.parse(JSON.stringify(payload)));
     expect(saved.globalXBridgesNodes[0].data.execute).toBeUndefined();
     expect(saved.globalXBridgesNodes[0].data.outputs[0].id).toBe('out');
-    expect(saved.globalXBridgesNodes[0].data.params).toEqual({ value: 5 });
+    expect(saved.globalXBridgesNodes[0].data.params).toEqual({ value: 5, output_type: 'auto' });
     // the caller's live objects are left untouched
     expect(typeof (payload.globalXBridgesNodes[0].data as any).execute).toBe('function');
   });
