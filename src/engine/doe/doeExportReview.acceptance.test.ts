@@ -22,6 +22,7 @@ import { XbridgesEngine } from '../xbridges/XbridgesEngine';
 import { Solvers } from '../xbridges/Solvers';
 import { VLabPhysicsEngine } from '../vlab/vlabPhysics';
 import { blockEquations } from '../vlab/vlabEquations';
+import { NonFiniteResidualError, BlockEquationError } from '../vlab/vlabResidualDiagnostics';
 
 // ---- shared fixtures ------------------------------------------------------------------------------------------------
 const rows: number[][] = [];
@@ -157,11 +158,29 @@ describe('WP-C DOE-R04 stored deployment that cannot be used gives NaN and a dia
 describe('WP-C DOE-R12 a stored node with a malformed payload does not simulate to a number', () => {
   const corrupted = (coeffs: any[]) => ({ schemaVersion: 1, modelType: 'GMDH', factorOrder: ['a', 'b'], responseName: 'y', trainingRowCount: 3, metrics: {}, gmdh: { polyOrder: 2, layers: [[{ inputs: [0, 1], coeffs }]] } });
 
-  it('DOE-R12 V-Lab: a reopened node whose GMDH neuron has 2 coefficients gives a non-finite output (was 7 = 1 + 2*3)', () => {
+  // V-Lab invariant (ruling, Opus tester 2026-11-29): the run never yields a fabricated number. A doe_custom block that
+  // cannot evaluate returns NaN and publishes its fault; the solver then raises its typed, recoverable
+  // NonFiniteResidualError (F-045), never a BlockEquationError (an equation that threw) and never a value.
+  const expectVLabFault = (node: any, inputs: number[], code: string) => {
+    let y: number | undefined;
+    let err: unknown;
+    try { y = runVLab(node, inputs); } catch (e) { err = e; }
+    expect(y).toBeUndefined();
+    expect(err).toBeInstanceOf(NonFiniteResidualError);
+    expect(err).not.toBeInstanceOf(BlockEquationError);
+    const d = (err as NonFiniteResidualError).diagnostics.find(x => x.blockId === node.id);
+    expect(d).toBeDefined();
+    expect(d!.blockType).toBe('doe_custom');
+    expect(d!.faultCode).toBe(code);
+    expect((err as Error).message).toContain(`Block "${node.id}"`);
+    expect((err as Error).message).toContain(code);
+  };
+
+  it('DOE-R12 V-Lab: a reopened node whose GMDH neuron has 2 coefficients never simulates to a number (was 7 = 1 + 2*3): typed NonFiniteResidualError naming block d and INVALID_COEFFICIENT_COUNT', () => {
     const stored: any = JSON.parse(JSON.stringify(createVLabDOEBlock(corrupted([1, 2, 3, 4, 5, 6]) as any, 'd')));
     stored.data.deploymentModel = corrupted([1, 2]);
     stored.data.params.deploymentModel.value = JSON.stringify(corrupted([1, 2]));
-    expect(Number.isFinite(runVLab(stored, [3, 4]))).toBe(false);
+    expectVLabFault(stored, [3, 4], 'INVALID_COEFFICIENT_COUNT');
   });
 
   it('DOE-R12 X-Bridges: the same stored payload gives a non-finite output', () => {
@@ -170,13 +189,11 @@ describe('WP-C DOE-R12 a stored node with a malformed payload does not simulate 
     expect(Number.isFinite(runXB(stored.data, [3, 4]))).toBe(false);
   });
 
-  it('DOE-R14/R12 V-Lab: a stored RSM term without factors does not throw out of simulateStep; output non-finite', () => {
+  it('DOE-R14/R12 V-Lab: a stored RSM term without factors is not an equation crash (no BlockEquationError / TypeError) and never a number: typed NonFiniteResidualError with MALFORMED_TERM_PAYLOAD', () => {
     const good = { schemaVersion: 1, modelType: 'RSM', factorOrder: ['a'], responseName: 'y', trainingRowCount: 1, metrics: {}, rsm: { intercept: 0, terms: [{ name: 't', factors: [0], powers: [1], coeff: 1 }] } };
     const node: any = createVLabDOEBlock(good as any, 'd');
     node.data.params.deploymentModel.value = JSON.stringify({ ...good, rsm: { intercept: 0, terms: [{ name: 't', coeff: 1 }] } });
-    let y = 0;
-    expect(() => { y = runVLab(node, [1]); }).not.toThrow();
-    expect(Number.isFinite(y)).toBe(false);
+    expectVLabFault(node, [1], 'MALFORMED_TERM_PAYLOAD');
   });
 });
 

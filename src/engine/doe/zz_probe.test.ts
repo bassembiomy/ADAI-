@@ -1,0 +1,25 @@
+import { it } from 'vitest';
+import { appendFileSync } from 'node:fs';
+import { resolveDOEDeploymentModel } from './integration';
+import { createSurfaceZEvaluator } from './doeWorker';
+const OUT = '/tmp/claude-0/-home-user-ADAI-/291250d9-277e-5ed7-ba06-61902722803e/scratchpad/probe.txt';
+const log = (...a: any[]) => appendFileSync(OUT, a.map(x => typeof x === 'string' ? x : JSON.stringify(x)).join(' ') + '\n');
+it('probe', () => {
+  const mk = (extra: any) => ({ modelType: 'GMDH', factorNames: ['a','b'], responseName: 'y', ...extra });
+  const p = { predict: (x: number[]) => 1 + x[0] };
+  log('nolayers', resolveDOEDeploymentModel(mk({ model: p }) as any));
+  const bad = { layers: [[{ inputs: [0,1], coeffs: [1,0,0,0,0,0,0,0,0,0] }]], config: { polynomialOrder: 2 }, predict: (x: number[]) => 42 };
+  log('badlayers', resolveDOEDeploymentModel(mk({ model: bad }) as any));
+  const ev = createSurfaceZEvaluator(mk({ model: bad }), [[0,0,1],[1,1,2]], ['a','b','y'], {x:0,y:1}, [NaN, NaN]);
+  log('z of refused model =', ev(0.5, 0.5));
+  const dep = { schemaVersion: 1, modelType: 'RSM', factorOrder: ['a','b'], responseName: 'y', trainingRowCount: 2, metrics: {}, rsm: { intercept: 1, terms: [{ name: 'a', factors: [0], powers: [1], coeff: 2 }] } };
+  const ev2 = createSurfaceZEvaluator({ deployment: dep, model: { predict: () => 999 } }, [[0,0,1],[1,1,2]], ['a','b','y'], {x:0,y:1}, []);
+  log('dep precedence =', ev2(1, 0));
+  const ev3 = createSurfaceZEvaluator({ deployment: { ...dep, rsm: { intercept: NaN, terms: [] } }, model: { predict: () => 999 } }, [[0,0,1],[1,1,2]], ['a','b','y'], {x:0,y:1}, []);
+  log('invalid dep, predict present =', ev3(1, 0));
+  const dep3 = { schemaVersion: 1, modelType: 'RSM', factorOrder: ['a','b','c'], responseName: 'y', trainingRowCount: 2, metrics: {}, rsm: { intercept: 0, terms: [{ name: 'c', factors: [2], powers: [1], coeff: 1 }] } };
+  log('midpoint hold c=', createSurfaceZEvaluator({ deployment: dep3 }, [[0,0,2,1],[1,1,6,2]], ['a','b','c','y'], {x:0,y:1}, [0, 0, NaN])(0, 0));
+  log('short holdValues c=', createSurfaceZEvaluator({ deployment: dep3 }, [[0,0,2,1],[1,1,6,2]], ['a','b','c','y'], {x:0,y:1}, [0, 0])(0, 0));
+  log('null predict-> =', createSurfaceZEvaluator(mk({ model: { predict: () => null } }), [[0,0,1]], ['a','b','y'], {x:0,y:1}, [])(0, 0));
+  log('string predict-> =', createSurfaceZEvaluator(mk({ model: { predict: () => '5' } }), [[0,0,1]], ['a','b','y'], {x:0,y:1}, [])(0, 0));
+});
