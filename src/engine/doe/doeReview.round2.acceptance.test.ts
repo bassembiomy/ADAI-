@@ -50,7 +50,26 @@ describe('adversarial', () => {
     if (e.ok && !e.v.success) expect(Number.isNaN(e.v.value)).toBe(true);
     // invariant: validator refuses => evaluator refuses (evaluator does not use snr)
     if (v.ok && e.ok && errs(v.v).length > 0 && !label.includes('snr') ) log(label + ' INV', { vRefuses: true, eRefuses: !e.v.success });
-    if (v.ok && e.ok && errs(v.v).length === 0) expect(e.v.success, 'validator accepted but evaluator refused').toBe(true);
+    // Invariant (Opus ruling, round 2): the validator is structural. If it accepts, the evaluator succeeds, except for
+    // NUMERICAL_OVERFLOW, which depends on the inputs and is reported by the evaluator alone (typed, value NaN, no throw).
+    if (v.ok && e.ok && errs(v.v).length === 0 && !e.v.success) expect(e.v.diagnostic?.code, 'validator accepted but evaluator refused').toBe('NUMERICAL_OVERFLOW');
+  });
+  it('overflow is a runtime diagnostic, not a validator rule: finite GMDH coefficients [0,0,0,1e308,1e308,0]', () => {
+    const p = { ...base, modelType: 'GMDH', factorOrder: ['a','b'], gmdh: { polyOrder: 2, layers: [[{ inputs: [0, 1], coeffs: [0, 0, 0, 1e308, 1e308, 0] }]] } };
+    // The payload is structurally valid: every coefficient is finite and the count is right.
+    expect(errs(validateDOEModelResult(p))).toEqual([]);
+    // Small inputs evaluate: 0.01e308 * a^2 + 0.01e308 * b^2 = 2e306.
+    const small = evaluateDOEModelDetailed(p, [0.1, 0.1]);
+    expect(small.success).toBe(true);
+    expect(small.value).toBeCloseTo(2e306, -300);
+    // Large inputs overflow at runtime: typed diagnostic, NaN, no throw.
+    const big = evaluateDOEModelDetailed(p, [1, 2]);
+    expect(big.success).toBe(false);
+    expect(Number.isNaN(big.value)).toBe(true);
+    expect(big.diagnostic?.code).toBe('NUMERICAL_OVERFLOW');
+    expect(big.diagnostic?.severity).toBe('error');
+    // The export factory must not refuse a valid model.
+    expect((createXBridgesDOEBlock(p, 'n') as any).success).not.toBe(false);
   });
   it.each([['NaN', NaN], ['Inf', Infinity], ['-Inf', -Infinity], ['huge', 1e308], ['null', null], ['obj', {}], ['arr', [1]], ['bool', true], ['bigint', 1n], ['symbol', Symbol('s')], ['" 1 "', ' 1 '], ['"0x10"', '0x10']])('input %s', (label, x) => {
     const m = { ...base, modelType: 'RSM', factorOrder: ['a'], rsm: { intercept: 1, terms: [{ name: 't', factors: [0], powers: [2], coeff: 1 }] } };
