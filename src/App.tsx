@@ -583,7 +583,7 @@ class Plant {
 };
 
 const HierarchyTree: React.FC<any> = (props) => (
-  <AppModelExplorer
+  <AppModelExplorer data-help-feature="ui:modelExplorer/ModelTreeRow:d6ca5f847c12"
     diagramMode={props.diagramMode}
     states={props.states}
     layers={props.layers}
@@ -15301,7 +15301,7 @@ const ADIA = () => {
               </div>
               {!isHierarchyCollapsed && (
                 <Profiler id="explorer" onRender={(_, phase, actualDuration) => recordRenderCommit('explorer', phase, actualDuration)}>
-                  <HierarchyTree
+                  <HierarchyTree data-help-feature="ui:modelExplorer/ModelTreeRow:d6ca5f847c12"
                     states={states}
                     layers={layers}
                     transitions={transitions}
@@ -17745,7 +17745,7 @@ const ADIA = () => {
                 </>
               ) : selectedConnector ? (
                 <>
-                  {editedConnector && <IbdConnectorEditor
+                  {editedConnector && <IbdConnectorEditor data-help-feature="sysml:relationship:Connector"
                     connector={editedConnector}
                     availablePorts={[
                       ...((blocksById.get(currentLayerId)?.ports ?? []).map(port => ({
@@ -18800,7 +18800,7 @@ const ADIA = () => {
             </div>
             {simVerificationRequirementId && canonicalSysmlRepository.requirements[simVerificationRequirementId] && (
               <div className="max-h-[50%] overflow-auto border-t border-[var(--border-default)]">
-                <button type="button" aria-label="Close simulation verification" onClick={() => setSimVerificationRequirementId(null)} className="float-right m-2 rounded border border-neutral-700 px-2 py-0.5 text-xs text-neutral-300">Close</button>
+                <button data-help-feature="live:App:8aa7845712fd" type="button" aria-label="Close simulation verification" onClick={() => setSimVerificationRequirementId(null)} className="float-right m-2 rounded border border-neutral-700 px-2 py-0.5 text-xs text-neutral-300">Close</button>
                 <SimVerificationPanel
                   repository={canonicalSysmlRepository}
                   requirementId={simVerificationRequirementId}

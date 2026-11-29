@@ -8,6 +8,61 @@ import { LIVE_UI_FEATURES, LIVE_UI_TOPICS } from '../../src/help/liveUiTopics';
 const report=JSON.parse(readFileSync('docs/help/2026-10-06-live-ui-reconciliation.json','utf8'));
 if (!report.items.some((item:any)=>item.status==='unreviewed')) throw new Error('No new sites require review; preserve the existing review manifest.');
 const additions:any[]=[...LIVE_UI_FEATURES], topics:Record<string,any>={...LIVE_UI_TOPICS}, reviews:any[]=JSON.parse(readFileSync('docs/help/audit/live-ui-additional-review.json','utf8'));
+
+/** Simulation-verification controls (TRM simulation loop): label/body reviewed against RequirementAssignmentsPanel, SimVerificationPanel, ScenarioEditor and the traceability matrix. */
+function simulationControlHelp(source:string,h:string):[string,string]|undefined {
+  const keep='Every change reaches the model as a SysML gateway command; nothing is written until you confirm it here.';
+  if(source==='src/App.tsx'&&/setSimVerificationRequirementId\(null\)/.test(h)) return ['Close simulation verification','Close the Simulate panel opened from a requirement row. Closing does not delete linked elements, criteria, scenarios or recorded evidence.'];
+  if(source.endsWith('/sysml/TraceabilityMatrix.tsx')&&/onRunAllSimulations/.test(h)) return ['Run all simulation tests','Run every simulation verification case that has a criterion or scenario, for all requirements listed in the matrix. Each run is recorded as evidence on its case and the matrix shows the resulting status; cases without a criterion or scenario are not run. Evidence goes stale when the requirement, the criterion or the simulated model changes.'];
+  if(/\/sysml\/(TraceabilityMatrix|VirtualizedTraceabilityGrid)\.tsx$/.test(source)&&/onSimulate/.test(h)) return ['Simulate a requirement','Open the Simulate panel for this requirement. There you link the requirement to state machine, X-Bridges or V-Lab elements, define acceptance criteria or scenarios on simulation verification cases, and Run them. Opening the panel changes nothing by itself.'];
+  if(source.endsWith('/sysml/TraceabilityMatrix.tsx')&&/onNavigate/.test(h)) return ['Select a requirement row','Click a requirement ID or name in the traceability matrix to select that requirement in the model. Selecting does not change the requirement or its links.'];
+  if(source.endsWith('/trmSim/RequirementAssignmentsPanel.tsx')) {
+    if(/unlink/.test(h)) return ['Unlink a requirement from this element','Remove the satisfy, verify, refine or trace link between the listed requirement and this element. Only the relationship is deleted; the requirement and the element stay. '+keep];
+    if(/setRequirementKey/.test(h)) return ['Choose the requirement to link','Pick which requirement of the repository to link to this element. The list shows the requirement ID and name.'];
+    if(/setTargetKey/.test(h)) return ['Choose the element to link','Pick the variable, state, transition, block, port or parameter of this model to link the requirement to. The list offers only elements that exist in the active model.'];
+    if(/setKind/.test(h)) return ['Choose the link kind','Choose satisfy, verify, refine or trace for the new link. Use verify when a simulation or test demonstrates the requirement, satisfy when the element implements it.'];
+    return ['Link requirement','Create the chosen link between the selected requirement and element using the chosen kind. The link then appears under Linked requirements here, in the traceability matrix, in generated C trace markers and in the state machine test plan. '+keep];
+  }
+  if(source.endsWith('/trmSim/SimVerificationPanel.tsx')) {
+    if(/setEditing\(null\)/.test(h)) return ['Cancel criterion editing','Close the criterion editor and discard the unsaved draft and its validation messages. The saved criterion, if any, is unchanged.'];
+    if(/save\(vc\)/.test(h)) return ['Save criterion','Validate the acceptance criterion (stimuli, observed signal, check, duration and step) and store it on the verification case. If validation fails the messages are listed and nothing is saved. Saving a changed criterion makes earlier evidence stale until you run it again. '+keep];
+    if(/stimuli:\s*\[\.\.\.prev\.stimuli/.test(h)) return ['Add stimulus to the criterion','Add an input row to the criterion: choose its target, its profile (constant, step or ramp) and its values. Stimuli drive the simulated model during the run.'];
+    if(/prev\.stimuli\.filter/.test(h)) return ['Remove stimulus from the criterion','Remove this input row from the criterion draft. It takes effect when you save the criterion.'];
+    if(/ProfileKind/.test(h)) return ['Stimulus profile','Choose how this input changes in time: constant holds one value, step switches value at a time, ramp changes linearly between two times.'];
+    if(/setStim/.test(h)) return ['Stimulus target','Choose the model input that the stimulus drives during the simulation run.'];
+    if(/CheckKind/.test(h)) return ['Criterion check','Choose the check applied to the observed signal: <= or >= against a limit, within a band, reaches a value, or settles within a tolerance. The run reports pass, or fail with the first violation.'];
+    if(/draft\.observe|observe:/.test(h)) return ['Observed signal','Choose the model signal the criterion evaluates during the run.'];
+    if(/onChange:\{?\s*e\s*=>\s*onChange/.test(h)||/onChange\(e\.target\.value\)/.test(h)) return ['Criterion text field','Enter the value shown by this field label (for example a limit, time, tolerance, duration or step). Values are validated when you save the criterion.'];
+    if(/unlink|delete r\.relationships/.test(h)) return ['Unlink element from requirement','Remove the link between this requirement and the listed element. Only the relationship is deleted. '+keep];
+    if(/setLinkTarget/.test(h)) return ['Choose element to link','Pick the state machine, X-Bridges or V-Lab element that this requirement should be linked to.'];
+    if(/setLinkKind/.test(h)) return ['Choose link kind','Choose satisfy, verify, refine or trace for the new link.'];
+    if(/onClick:\{link\}/.test(h)||/\{link\}/.test(h)) return ['Link element to requirement','Create the chosen link between the picked element and this requirement. '+keep];
+    if(/createSimulationCase/.test(h)) return ['New simulation test case','Create a verification case with method simulation that verifies this requirement. Define a criterion or scenario on it, then Run it.'];
+    if(/run\(vc\)/.test(h)) return ['Run simulation test','Run the case headlessly against the linked model. A criterion shows pass, or fail with the first violation (time, value and reason); a scenario shows passed, failed, inconclusive and not-tested counts per requirement. The run is recorded as evidence, which goes stale when the requirement, criterion or model changes.'];
+    if(/openEditor\(vc,\s*true\)/.test(h)) return ['Edit criterion','Open the saved acceptance criterion for editing.'];
+    if(/openEditor\(vc,\s*false\)/.test(h)) return ['Define criterion','Start a new acceptance criterion (stimuli, observed signal, check, duration and step) for this case. Defining a new one replaces the saved criterion only after you save it.'];
+    if(/setScenarioEditing/.test(h)) return ['Define or edit scenario','Open the scenario editor to define a multi-engine scenario for this case: signals, stimuli, couplings and assertions against requirements.'];
+  }
+  if(source.endsWith('/trmSim/ScenarioEditor.tsx')) {
+    if(/onSave/.test(h)) return ['Save scenario','Store the scenario and the requirements it verifies on the verification case. The button is disabled while validation errors are listed. Saving a changed scenario makes earlier evidence stale. '+keep];
+    if(/onCancel/.test(h)) return ['Cancel scenario editing','Close the scenario editor and discard the unsaved draft. The saved scenario, if any, is unchanged.'];
+    if(/del\(/.test(h)) return ['Remove scenario row','Remove this signal, stimulus, coupling or assertion row from the scenario draft. It takes effect when you save the scenario.'];
+    if(/signals:\s*\[\.\.\.p\.signals/.test(h)) return ['Add scenario signal','Add a signal row: give it an alias and choose the model signal it observes.'];
+    if(/stimuli:\s*\[\.\.\.p\.stimuli/.test(h)) return ['Add scenario stimulus','Add an input row: choose its target, profile (constant, step or ramp) and values.'];
+    if(/couplings:\s*\[\.\.\.p\.couplings/.test(h)) return ['Add scenario coupling','Add a coupling row that feeds an observed signal of one engine into a stimulus target of another during the run.'];
+    if(/assertions:\s*\[\.\.\.p\.assertions/.test(h)) return ['Add scenario assertion','Add an assertion tied to a requirement: a condition with a mode (always, never, eventually or response) that is checked during the run.'];
+    if(/order:/.test(h)) return ['Engine order','Choose which engine (state machine, X-Bridges or V-Lab) is stepped at this position in each simulation step.'];
+    if(/'signals'/.test(h)) return ['Scenario signal target','Choose the model signal this alias observes.'];
+    if(/'stimuli'.*target|target.*'stimuli'/.test(h)) return ['Scenario stimulus target','Choose the model input that this stimulus drives.'];
+    if(/'stimuli'.*ProfileKind|ProfileKind/.test(h)) return ['Scenario stimulus profile','Choose how this input changes in time: constant, step or ramp.'];
+    if(/from:/.test(h)) return ['Coupling source signal','Choose the observed signal that feeds this coupling.'];
+    if(/to:/.test(h)) return ['Coupling target','Choose the stimulus target that receives the coupled signal.'];
+    if(/requirementId:/.test(h)) return ['Assertion requirement','Choose the requirement that this assertion verifies; its verdict is reported for that requirement.'];
+    if(/Mode/.test(h)) return ['Assertion mode','Choose always, never, eventually or response. Response mode also needs a trigger and a time limit.'];
+    if(/onChange\(e\.target\.value\)/.test(h)) return ['Scenario text field','Enter the value shown by this field label (for example duration, step, alias, condition or time window). Values are validated before the scenario can be saved.'];
+  }
+  return undefined;
+}
 for(const item of report.items.filter((item:any)=>item.status==='unreviewed')) {
   const h=Object.values(item.handlers).join(' '), source=item.source, tag=item.tag;
   const id=item.feature ?? 'live:'+source.replace(/^src\//,'').replace(/\.tsx$/,'')+':'+createHash('sha256').update(item.signature).digest('hex').slice(0,12);
@@ -51,7 +106,7 @@ for(const item of report.items.filter((item:any)=>item.status==='unreviewed')) {
     label='Redefine inherited feature';body='Press Enter/Space on the inherited feature control to request redefinition in the current Block. This creates/updates the owned feature through the provided command path rather than directly editing the ancestor’s definition. Review semantic diagnostics and effective inherited/owned features after the command.';
   } else if(source.includes('/plantuml/')) {
     label='Drop PlantUML palette item';body='Drag a supported PlantUML palette item onto the canvas. The drop handler reads its ADIA kind and local drop coordinates, then passes them to the workspace insertion callback. Inspect the resulting diagram/source; this is not a full-fidelity import of every SysML semantic feature.';
-  } else if(source.includes('/modelExplorer/')||source.includes('/sysml/VirtualizedTraceabilityGrid')) {
+  } else if((source.includes('/modelExplorer/')||source.includes('/sysml/VirtualizedTraceabilityGrid'))&&!/onSimulate/.test(h)) {
     label='Tree or matrix keyboard and scrolling';body='Scroll to inspect virtualized rows. Focus the tree/grid for its implemented keyboard navigation; F2 starts rename only for a writable focused row. Rename does not change semantic identity. Expansion, selection and scrolling affect visible presentations; use explicit supported commands to move, delete or create semantic elements.';
   } else if(source.includes('/xbridges/XbridgesScopeWindow')) {
     label='Scope plot gestures';body='Use the Scope plot pointer/wheel gestures to inspect its retained trace and configured cursor/zoom interaction. Mouse release/leave ends dragging. Plot manipulation changes the display, not the collected samples or solver state. Close the dialog through its close controls without assuming simulation stopped.';
@@ -59,6 +114,8 @@ for(const item of report.items.filter((item:any)=>item.status==='unreviewed')) {
     label='Scroll block properties';body='Drag/scroll the properties panel to inspect the selected block’s parameter fields. Pointer release/leave ends the drag. Navigation does not commit a new block parameter; use the relevant field editor and read the component reference for its numerical meaning.';
   } else if(source.includes('/xbridges/XbridgesWorkspace')&&/onDragStart/.test(h)) {
     label='Drag X-Bridges library block';body='Drag the selected library entry onto the X-Bridges canvas. The type ID is carried by the drag operation; the workspace drop handler inserts the block at the drop location. Configure its parameters and connect compatible ports before running. Palette-only types without factories cannot be inserted normally.';
+  } else if(simulationControlHelp(source,h)) {
+    [label,body]=simulationControlHelp(source,h)!;
   } else if(/onClose|setShowConfirmClear\(false\)|setImportValidationError\(null\)|setShowCodegenDialog\(false\)|setDeleteConfirmState\(null\)|setSysmlDeleteConfirm\(null\)|setRequirementConnectionPicker\(null\)|setPackageDiagramChooser\(null\)|setDiagramTargetChooser\(null\)|revertDrop|dismissErrorDialog/.test(h)) {
     label='Close or cancel dialog';body='Click the outer backdrop or use the close/cancel control to dismiss this dialog. Clicking its inner surface does not dismiss it. Canceling a pending chooser/deletion does not perform that proposed operation; a reverted pending drop restores its prior arrangement. Closing a preview is separate from exporting or saving its content.';
   } else if(source==='src/App.tsx'&&/handleRotaryMouseDown/.test(h)) {

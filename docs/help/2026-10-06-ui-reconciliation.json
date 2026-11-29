@@ -2,17 +2,17 @@
   "sourceSnapshot": "docs/help/audit/2026-10-06-ui-candidates.json",
   "scope": "Snapshot reconciliation. Snapshot line numbers locate evidence, never stable feature identity. Unresolved sites remain visible.",
   "statusCounts": {
-    "documented": 372,
+    "documented": 370,
     "excluded": 44,
     "mapped": 843,
-    "obsolete": 18
+    "obsolete": 20
   },
   "modules": [
     {
       "sourcePath": "src/App.tsx",
       "candidates": 412,
-      "mapped": 376,
-      "excluded": 36,
+      "mapped": 370,
+      "excluded": 42,
       "unresolved": 0
     },
     {
