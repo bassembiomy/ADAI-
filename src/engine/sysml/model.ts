@@ -254,7 +254,7 @@ export interface ConnectorUsage { id: string; kind: 'assembly' | 'delegation' | 
   /** Present on a parametric binding; `sourcePortId`/`targetPortId` then hold the property ids. */
   sourceEnd?: ParametricEnd | ConnectorEnd; targetEnd?: ParametricEnd | ConnectorEnd; itemFlowId?: string; sourceParameterId?: string; targetParameterId?: string; itemProperty?: string; itemMultiplicity?: Multiplicity; itemUnit?: string; }
 /** A PDF or Word file attached to a requirement. The file is copied next to the project (`relPath` is relative to the project folder). */
-export interface RequirementAttachment { id: string; name: string; relPath: string; kind: 'pdf' | 'docx' | 'doc'; sizeBytes: number; }
+export interface RequirementAttachment { id: string; name: string; kind: 'pdf' | 'docx' | 'doc'; sizeBytes: number; /** Exactly one of relPath (copied into the project) or absPath (file referenced in place, unsaved project). */ relPath?: string; absPath?: string; }
 export interface RequirementDefinition extends NamedElement { kind: 'requirement'; requirementId: string; text: string; status: 'draft' | 'approved' | 'implemented' | 'verified' | 'failed' | 'stale' | 'retired'; version: string; baselineId?: string; source?: string; rationale?: string; owner?: string; risk?: 'low' | 'medium' | 'high' | 'critical'; priority?: 'low' | 'medium' | 'high' | 'critical'; copiedFromId?: string; attachments?: RequirementAttachment[]; }
 export interface VerificationCase extends NamedElement {
   kind: 'verificationCase'; method: string; verifiesRequirementIds: string[];

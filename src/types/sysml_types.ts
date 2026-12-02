@@ -63,7 +63,7 @@ export interface BlockData {
   ibdY?: number;
   ibdWidth?: number;
   ibdHeight?: number;
-  attachedFiles?: { id: string; name: string; relPath: string; kind: 'pdf' | 'docx' | 'doc'; sizeBytes: number }[];
+  attachedFiles?: { id: string; name: string; relPath?: string; absPath?: string; kind: 'pdf' | 'docx' | 'doc'; sizeBytes: number }[];
   assignedTo?: string;
   layerId?: string; // Which requirements layer this block belongs to ('root' or a block id)
   namespace?: string[];

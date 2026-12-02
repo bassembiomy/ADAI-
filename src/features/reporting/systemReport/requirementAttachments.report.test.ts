@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildSystemReport } from './buildSystemReport';
-import { attachmentFileUrl, isValidAttachmentRelPath } from './attachmentLinks';
+import { attachmentFileUrl, attachmentHref, isValidAttachmentRelPath } from './attachmentLinks';
 import { richReportInput } from './systemReport.fixture';
 
 const attachment = { id: 'a1', name: 'Range study <v2>.pdf', relPath: 'attachments/REQ-001/Range_study.pdf', kind: 'pdf' as const, sizeBytes: 10 };
@@ -36,6 +36,31 @@ describe('requirement attachments in the system report', () => {
     const html = reportWith('/p/m.adia');
     const other = /<div class="req-spec" id="req-req_top">[\s\S]*?<div class="req-spec-nav">/.exec(html)![0];
     expect(other).not.toContain('Attachments:');
+  });
+});
+
+describe('absPath attachments in the report', () => {
+  function withAbs(absPaths: string[], projectFilePath: string | null = null) {
+    const input = richReportInput();
+    input.repository.requirements.req_range = { ...input.repository.requirements.req_range, attachments: absPaths.map((absPath, i) => ({ id: `x${i}`, name: `Doc${i}.pdf`, absPath, kind: 'pdf' as const, sizeBytes: 1 })) };
+    return specOf(buildSystemReport({ ...input, projectFilePath }));
+  }
+  it('links a POSIX absPath without a saved project', () => {
+    const spec = withAbs(['/home/u/My Docs/a.pdf']);
+    expect(spec).toContain('href="file:///home/u/My%20Docs/a.pdf"');
+    expect(spec).toContain('data-abs="/home/u/My Docs/a.pdf"');
+    expect(spec).not.toContain('data-rel');
+  });
+  it('links a Windows absPath', () => {
+    expect(attachmentHref(null, { absPath: 'C:\\Docs\\a b.pdf' })).toBe('file:///C:/Docs/a%20b.pdf');
+    expect(withAbs(['C:\\Docs\\a b.pdf'])).toContain('href="file:///C:/Docs/a%20b.pdf"');
+  });
+  it('shows invalid absPaths as plain names', () => {
+    const spec = withAbs(['../x.pdf', '/x.exe']);
+    expect(spec).toContain('Doc0.pdf');
+    expect(spec).toContain('Doc1.pdf');
+    expect(spec).not.toContain('file://');
+    expect(spec).not.toContain('<a class="req-attachment"');
   });
 });
 

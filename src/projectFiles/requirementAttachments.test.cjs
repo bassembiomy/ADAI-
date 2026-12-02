@@ -49,5 +49,37 @@ const url = A.attachmentFileUrl(proj, 'attachments/REQ-1/spec.pdf');
 assert.ok(/^file:\/\/\//.test(url) && url.endsWith('/attachments/REQ-1/spec.pdf'), url);
 assert.strictEqual(A.attachmentFileUrl(proj, '../x.pdf'), null);
 assert.strictEqual(A.sanitizeFileName('../../a b.pdf'), 'a_b.pdf');
+// unsaved project: reference in place, copy nothing
+{
+  const r = A.pickAttachment({ projectFilePath: '', reqId: 'REQ-9', sourcePath: pdf });
+  assert.strictEqual(r.absPath, path.resolve(pdf));
+  assert.strictEqual(r.relPath, undefined);
+  assert.strictEqual(r.kind, 'pdf');
+  assert.ok(!fs.existsSync(path.join(dir, 'attachments')));
+  assert.throws(() => A.pickAttachment({ projectFilePath: null, reqId: 'R', sourcePath: fake }), /does not match/);
+  assert.throws(() => A.pickAttachment({ projectFilePath: null, reqId: 'R', sourcePath: exe }), /Only PDF/);
+  const saved = A.pickAttachment({ projectFilePath: proj, reqId: 'REQ-9', sourcePath: pdf });
+  assert.ok(saved.relPath.startsWith('attachments/REQ-9/') && saved.absPath === undefined);
+  assert.ok(fs.existsSync(A.resolveAttachment(proj, saved.relPath)));
+  // open targets
+  assert.strictEqual(A.resolveOpenTarget({ absPath: pdf }), path.resolve(pdf));
+  assert.strictEqual(A.resolveOpenTarget({ projectFilePath: proj, relPath: saved.relPath }), A.resolveAttachment(proj, saved.relPath));
+  assert.strictEqual(A.resolveOpenTarget({ absPath: 'rel/spec.pdf' }), null);
+  assert.strictEqual(A.resolveOpenTarget({ absPath: exe }), null);
+  assert.strictEqual(A.resolveOpenTarget({ absPath: path.join(dir, 'missing.pdf') }), null);
+  assert.strictEqual(A.resolveOpenTarget({ absPath: fake }), null);
+  assert.strictEqual(A.resolveOpenTarget({}), null);
+  const abs = A.sanitizeAttachments([
+    { id: '1', name: 'a.pdf', absPath: pdf, kind: 'pdf', sizeBytes: 3 },
+    { id: '2', name: 'b.pdf', absPath: 'rel/x.pdf' },
+    { id: '3', name: 'c.exe', absPath: path.join(dir, 'c.exe') },
+  ]);
+  assert.deepStrictEqual(abs.map(k => k.id), ['1']);
+  assert.strictEqual(abs[0].absPath, pdf);
+}
 fs.rmSync(dir, { recursive: true, force: true });
+// network (UNC) paths are never opened or kept
+assert.strictEqual(A.resolveOpenTarget({ absPath: '\\\\evil\\share\\a.pdf' }), null);
+assert.strictEqual(A.resolveOpenTarget({ absPath: '//evil/share/a.pdf' }), null);
+assert.deepStrictEqual(A.sanitizeAttachments([{ id: 'u', name: 'a.pdf', absPath: '\\\\evil\\share\\a.pdf' }]), []);
 console.log('requirementAttachments tests passed');

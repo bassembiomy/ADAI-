@@ -20,7 +20,7 @@ import { buildScenarioEntries } from '../scenariosSection';
 import { ReportNumbering, notModelled, sectionId } from './numbering';
 import { SYSTEM_REPORT_CSS } from './reportStyles';
 import { renderRtmSection } from './rtmSection';
-import { attachmentFileUrl } from './attachmentLinks';
+import { attachmentHref } from './attachmentLinks';
 
 export interface SystemReportInput {
   projectName: string; author: string; engineVersion: string; generatedAt: Date;
@@ -365,8 +365,9 @@ export function buildSystemReport(input: SystemReportInput): string {
 <div class="req-spec-facts">${facts.map(([k, v]) => `<span><em>${k}:</em> ${v}</span>`).join('')}</div>
 ${req?.rationale ? `<div class="req-spec-rationale"><em>Rationale:</em> ${esc(req.rationale)}</div>` : ''}
 ${req?.attachments?.length ? `<div class="req-spec-attachments"><em>Attachments:</em> ${req.attachments.map(a => {
-      const url = attachmentFileUrl(input.projectFilePath, a.relPath);
-      return url ? `<a class="req-attachment" href="${esc(url)}" data-rel="${esc(a.relPath)}" target="_blank" rel="noopener">${esc(a.name)}</a>` : `<span class="req-attachment">${esc(a.name)}</span>`;
+      const url = attachmentHref(input.projectFilePath, a);
+      const data = a.absPath !== undefined ? `data-abs="${esc(a.absPath)}"` : `data-rel="${esc(a.relPath ?? '')}"`;
+      return url ? `<a class="req-attachment" href="${esc(url)}" ${data} target="_blank" rel="noopener">${esc(a.name)}</a>` : `<span class="req-attachment">${esc(a.name)}</span>`;
     }).join(', ')}</div>` : ''}
 <table class="req-spec-rel">${relRows || '<tr><td class="muted">No relationships.</td></tr>'}</table>
 <div class="req-spec-nav">${diagrams.length ? `Shown on: ${diagrams.map(d => `<a href="#${d.anchor}">${esc(d.name)}</a>`).join(', ')} &middot; ` : ''}<a href="#${sectionId('3.2')}">Requirement table</a> &middot; <a href="#${sectionId('8')}">Traceability matrix</a></div>

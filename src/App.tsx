@@ -4506,10 +4506,10 @@ const GlobalReportPreviewModal = ({
                 const doc = e.currentTarget.contentDocument;
                 if (!doc) return;
                 doc.addEventListener('click', (ev) => {
-                  const link = (ev.target as Element | null)?.closest?.('a.req-attachment[data-rel]');
+                  const link = (ev.target as Element | null)?.closest?.('a.req-attachment[data-rel], a.req-attachment[data-abs]');
                   if (!link) return;
                   ev.preventDefault();
-                  void (window as any).electronAPI?.invoke?.('requirement-attachment-open', { projectPath: reportData.projectFilePath, relPath: link.getAttribute('data-rel') });
+                  void (window as any).electronAPI?.invoke?.('requirement-attachment-open', { projectPath: reportData.projectFilePath, relPath: link.getAttribute('data-rel') ?? undefined, absPath: link.getAttribute('data-abs') ?? undefined });
                 });
               }}
               sandbox="allow-scripts allow-same-origin allow-popups allow-modals"
@@ -17232,26 +17232,25 @@ const ADIA = () => {
                             <div className="mt-1 space-y-1">
                               {(selectedBlock.attachedFiles ?? []).map((file) => (
                                 <div key={file.id} className="flex items-center gap-2 bg-[#1a1a1a] border border-[#333] rounded px-2 py-1 text-xs text-[#e0e0e0]">
-                                  <span className="flex-1 truncate" title={file.relPath}>{file.name}</span>
+                                  <span className="flex-1 truncate" title={file.relPath ?? file.absPath}>{file.name}</span>
                                   <button type="button" className="text-[#f97316] hover:underline" onClick={async () => {
                                     const api = (window as any).electronAPI;
-                                    const res = await api?.invoke?.('requirement-attachment-open', { projectPath: activeProjectPath, relPath: file.relPath });
+                                    const res = await api?.invoke?.('requirement-attachment-open', { projectPath: activeProjectPath, relPath: file.relPath, absPath: file.absPath });
                                     if (res && !res.ok) addError('error', res.error || 'Could not open the attachment', 'requirement attachment');
                                   }}>Open</button>
                                   <button type="button" className="text-red-400 hover:underline" onClick={() => updateBlock(selectedBlock.id, { attachedFiles: (selectedBlock.attachedFiles ?? []).filter(f => f.id !== file.id) })}>Remove</button>
                                 </div>
                               ))}
                               <button type="button" data-help-feature="app-block-attach-file" data-help-source="src/App.tsx"
-                                disabled={!activeProjectPath}
-                                title={activeProjectPath ? 'Copy a PDF or Word file next to the project and link it to this requirement' : 'Save the project first'}
-                                className="w-full h-8 bg-[#1a1a1a] border border-[#333] rounded text-xs text-[#e0e0e0] hover:bg-[#252525] disabled:opacity-50"
+                                title={activeProjectPath ? 'Copy a PDF or Word file next to the project and link it to this requirement' : 'Link a PDF or Word file to this requirement'}
+                                className="w-full h-8 bg-[#1a1a1a] border border-[#333] rounded text-xs text-[#e0e0e0] hover:bg-[#252525]"
                                 onClick={async () => {
                                   const api = (window as any).electronAPI;
                                   if (!api?.invoke) { addError('warning', 'Attaching files needs the desktop app', 'requirement attachment'); return; }
-                                  const res = await api.invoke('requirement-attachment-pick', { projectPath: activeProjectPath, reqId: selectedBlock.reqId || selectedBlock.id });
+                                  const res = await api.invoke('requirement-attachment-pick', { projectPath: activeProjectPath ?? null, reqId: selectedBlock.reqId || selectedBlock.id });
                                   if (res?.ok) updateBlock(selectedBlock.id, { attachedFiles: [...(selectedBlock.attachedFiles ?? []), res.attachment] });
                                   else if (res && !res.canceled) addError('error', res.error || 'Could not attach the file', 'requirement attachment');
-                                }}>{activeProjectPath ? 'Attach PDF / Word…' : 'Save the project to attach files'}</button>
+                                }}>Attach PDF / Word…</button>
                             </div>
                           </div>
                           <div><Label>Baseline ID</Label><Input data-help-feature="app-block-baselineId" data-help-source="src/App.tsx" value={selectedBlock.baselineId || ''} onChange={(e) => updateBlock(selectedBlock.id, { baselineId: e.target.value || undefined })} className="mt-1" /></div>

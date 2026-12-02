@@ -386,24 +386,23 @@ ipcMain.handle('pattern-store-list', async (_event, filter) => {
 // Requirement attachments (PDF / Word copied next to the project)
 ipcMain.handle('requirement-attachment-pick', async (event, { projectPath, reqId } = {}) => {
   try {
-    if (typeof projectPath !== 'string' || !projectPath) return { ok: false, error: 'Save the project first' };
     const { canceled, filePaths } = await dialog.showOpenDialog({
       title: 'Attach a PDF or Word file',
       filters: [{ name: 'PDF / Word', extensions: ['pdf', 'docx', 'doc'] }],
       properties: ['openFile'],
     });
     if (canceled || !filePaths.length) return { ok: false, canceled: true };
-    const attachment = requirementAttachments.copyIntoProject({ projectFilePath: projectPath, reqId: String(reqId ?? ''), sourcePath: filePaths[0] });
+    const attachment = requirementAttachments.pickAttachment({ projectFilePath: typeof projectPath === 'string' ? projectPath : '', reqId: String(reqId ?? ''), sourcePath: filePaths[0] });
     return { ok: true, attachment };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : 'Could not attach the file' };
   }
 });
 
-ipcMain.handle('requirement-attachment-open', async (event, { projectPath, relPath } = {}) => {
+ipcMain.handle('requirement-attachment-open', async (event, { projectPath, relPath, absPath } = {}) => {
   const { shell } = require('electron');
-  const full = requirementAttachments.resolveAttachment(projectPath, relPath);
-  if (!full || !fs.existsSync(full)) return { ok: false, error: 'The attached file was not found next to the project' };
+  const full = requirementAttachments.resolveOpenTarget({ projectFilePath: projectPath, relPath, absPath });
+  if (!full || !fs.existsSync(full)) return { ok: false, error: 'The attached file was not found' };
   const error = await shell.openPath(full);
   return error ? { ok: false, error } : { ok: true };
 });

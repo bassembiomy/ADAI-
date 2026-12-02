@@ -62,15 +62,28 @@ function resolveAttachment(projectFilePath, relPath) {
   return isInside(path.join(projectDir, ATTACHMENTS_DIR), full) ? full : null;
 }
 
+/** Absolute on this platform, or a POSIX / Windows drive path stored by another platform. */
+function isAbsoluteAnyPlatform(p) {
+  return path.isAbsolute(p) || /^\/(?!\/)/.test(p) || /^[A-Za-z]:[\\/]/.test(p);
+}
+
 /** Keeps only well-formed attachments (used when a project is loaded). */
 function sanitizeAttachments(list) {
   if (!Array.isArray(list)) return [];
   const out = [];
   for (const a of list) {
     if (!a || typeof a !== 'object') continue;
-    const kind = kindOfName(a.relPath);
-    if (!kind || !validateRelPath(a.relPath) || typeof a.name !== 'string' || typeof a.id !== 'string') continue;
-    out.push({ id: a.id, name: a.name.slice(0, 200), relPath: a.relPath.replace(/\\/g, '/'), kind, sizeBytes: Number(a.sizeBytes) || 0 });
+    if (typeof a.name !== 'string' || typeof a.id !== 'string') continue;
+    const base = { id: a.id, name: a.name.slice(0, 200), sizeBytes: Number(a.sizeBytes) || 0 };
+    if (typeof a.relPath === 'string' && a.relPath) {
+      const kind = kindOfName(a.relPath);
+      if (!kind || !validateRelPath(a.relPath)) continue;
+      out.push({ ...base, relPath: a.relPath.replace(/\\/g, '/'), kind });
+    } else if (typeof a.absPath === 'string' && a.absPath) {
+      const kind = kindOfName(a.absPath);
+      if (!kind || /^[\\/]{2}/.test(a.absPath) || a.absPath.length > 1000 || a.absPath.includes('\0') || !isAbsoluteAnyPlatform(a.absPath)) continue;
+      out.push({ ...base, absPath: a.absPath, kind });
+    }
   }
   return out;
 }
@@ -78,15 +91,7 @@ function sanitizeAttachments(list) {
 /** Checks a picked file and copies it to <projectDir>/attachments/<reqId>/<name>. Returns the metadata. */
 function copyIntoProject({ projectFilePath, reqId, sourcePath }) {
   if (typeof projectFilePath !== 'string' || !projectFilePath) throw new Error('Save the project first');
-  const kind = kindOfName(sourcePath);
-  if (!kind) throw new Error('Only PDF and Word (.docx, .doc) files can be attached');
-  const stat = fs.statSync(sourcePath);
-  if (!stat.isFile()) throw new Error('Not a file');
-  if (stat.size > MAX_ATTACHMENT_BYTES) throw new Error('File is larger than 25 MB');
-  const fd = fs.openSync(sourcePath, 'r');
-  const head = Buffer.alloc(8);
-  try { fs.readSync(fd, head, 0, 8, 0); } finally { fs.closeSync(fd); }
-  if (!magicMatches(kind, head)) throw new Error('The file content does not match its extension');
+  const { kind, size } = inspectSource(sourcePath);
   const projectDir = path.dirname(path.resolve(projectFilePath));
   const id = crypto.randomUUID();
   const cleanName = sanitizeFileName(path.basename(sourcePath));
@@ -96,7 +101,40 @@ function copyIntoProject({ projectFilePath, reqId, sourcePath }) {
   if (!isInside(path.join(projectDir, ATTACHMENTS_DIR), target)) throw new Error('Invalid attachment location');
   fs.mkdirSync(folder, { recursive: true });
   fs.copyFileSync(sourcePath, target);
-  return { id, name: path.basename(sourcePath), relPath: `${ATTACHMENTS_DIR}/${safeSegment(reqId, 'req')}/${targetName}`, kind, sizeBytes: stat.size };
+  return { id, name: path.basename(sourcePath), relPath: `${ATTACHMENTS_DIR}/${safeSegment(reqId, 'req')}/${targetName}`, kind, sizeBytes: size };
+}
+
+/** Validates a picked file (extension, regular file, size, magic bytes). Returns { kind, size }. */
+function inspectSource(sourcePath) {
+  const kind = kindOfName(sourcePath);
+  if (!kind) throw new Error('Only PDF and Word (.docx, .doc) files can be attached');
+  const stat = fs.statSync(sourcePath);
+  if (!stat.isFile()) throw new Error('Not a file');
+  if (stat.size > MAX_ATTACHMENT_BYTES) throw new Error('File is larger than 25 MB');
+  const fd = fs.openSync(sourcePath, 'r');
+  const head = Buffer.alloc(8);
+  try { fs.readSync(fd, head, 0, 8, 0); } finally { fs.closeSync(fd); }
+  if (!magicMatches(kind, head)) throw new Error('The file content does not match its extension');
+  return { kind, size: stat.size };
+}
+
+/** Saved project: copy into the project folder (relPath). Unsaved project: reference the file in place (absPath). */
+function pickAttachment({ projectFilePath, reqId, sourcePath }) {
+  if (typeof projectFilePath === 'string' && projectFilePath) return copyIntoProject({ projectFilePath, reqId, sourcePath });
+  const { kind, size } = inspectSource(sourcePath);
+  return { id: crypto.randomUUID(), name: path.basename(sourcePath), kind, sizeBytes: size, absPath: path.resolve(sourcePath) };
+}
+
+/** Absolute path to open for an attachment ({ relPath } inside the project or a validated { absPath }), else null. */
+function resolveOpenTarget({ projectFilePath, relPath, absPath } = {}) {
+  if (typeof relPath === 'string' && relPath) return resolveAttachment(projectFilePath, relPath);
+  if (typeof absPath !== 'string' || !absPath || absPath.includes('\0') || !path.isAbsolute(absPath)) return null;
+  // UNC / network paths (\\server\share, //server/share) are refused: touching them can leak Windows credentials.
+  if (/^[\\/]{2}/.test(absPath)) return null;
+  try {
+    inspectSource(absPath);
+    return path.resolve(absPath);
+  } catch { return null; }
 }
 
 /** file:// URI of an attachment for the report. Null when the path is invalid. */
@@ -109,5 +147,5 @@ function attachmentFileUrl(projectFilePath, relPath) {
 
 module.exports = {
   MAX_ATTACHMENT_BYTES, ATTACHMENTS_DIR, kindOfName, magicMatches, sanitizeFileName, validateRelPath,
-  resolveAttachment, sanitizeAttachments, copyIntoProject, attachmentFileUrl,
+  resolveAttachment, sanitizeAttachments, copyIntoProject, pickAttachment, resolveOpenTarget, attachmentFileUrl,
 };
