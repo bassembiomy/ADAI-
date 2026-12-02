@@ -72,7 +72,7 @@
     "test:hil:runtime": "node src/security/hilRuntime.test.cjs && node scripts/verify_hil_runtime.cjs"
   },
   "engines": {
-    "node": ">=20.0.0",
+    "node": ">=22.19.0",
     "npm": ">=10.0.0"
   },
   "overrides": {
