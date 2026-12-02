@@ -187,17 +187,18 @@ describe('legacy App SysML labels', () => {
     fireEvent.click(screen.getByRole('button'));
     expect(openExactDiagramById).toHaveBeenCalledWith(uuid(0), { preserveReturnStack: true });
   });
-  it('exports legacy requirement links with display names and metaclasses', () => {
+  it('exports legacy requirement links with display names and metaclasses', async () => {
     const requirement = { id: 'requirement', name: 'Safety', stereotype: 'requirement' };
     const unnamed = { id: uuid(0), name: ' ', stereotype: 'block' };
     const jsonToSheet = vi.fn();
+    const XLSX = { utils: { json_to_sheet: jsonToSheet, book_new: vi.fn(), book_append_sheet: vi.fn() }, writeFile: vi.fn() };
     const callback = evaluateNode(node => ts.isVariableDeclaration(node) && node.name.getText(sourceFile) === 'exportExcel', {
       orderedReqs: [{ req: requirement, level: 0 }], blocks: [requirement, unnamed], parts: [],
       relationships: [{ id: 'rel', sourceId: requirement.id, targetId: uuid(0), type: 'trace' }],
       sysmlObjectLabel,
-      XLSX: { utils: { json_to_sheet: jsonToSheet, book_new: vi.fn(), book_append_sheet: vi.fn() }, writeFile: vi.fn() },
+      XLSX, loadXlsx: async () => XLSX,
     });
-    callback();
+    await callback();
     expect(jsonToSheet.mock.calls[0][0][0].Links).toBe('[trace] Block');
     expect(JSON.stringify(jsonToSheet.mock.calls[0][0])).not.toContain(uuid(0));
   });
