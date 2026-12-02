@@ -253,7 +253,9 @@ export interface ParametricEnd { propertyId: string; parameterId?: string; }
 export interface ConnectorUsage { id: string; kind: 'assembly' | 'delegation' | 'binding'; ownerId: string; sourcePortId: string; targetPortId: string;
   /** Present on a parametric binding; `sourcePortId`/`targetPortId` then hold the property ids. */
   sourceEnd?: ParametricEnd | ConnectorEnd; targetEnd?: ParametricEnd | ConnectorEnd; itemFlowId?: string; sourceParameterId?: string; targetParameterId?: string; itemProperty?: string; itemMultiplicity?: Multiplicity; itemUnit?: string; }
-export interface RequirementDefinition extends NamedElement { kind: 'requirement'; requirementId: string; text: string; status: 'draft' | 'approved' | 'implemented' | 'verified' | 'failed' | 'stale' | 'retired'; version: string; baselineId?: string; source?: string; rationale?: string; owner?: string; risk?: 'low' | 'medium' | 'high' | 'critical'; priority?: 'low' | 'medium' | 'high' | 'critical'; copiedFromId?: string; }
+/** A PDF or Word file attached to a requirement. The file is copied next to the project (`relPath` is relative to the project folder). */
+export interface RequirementAttachment { id: string; name: string; relPath: string; kind: 'pdf' | 'docx' | 'doc'; sizeBytes: number; }
+export interface RequirementDefinition extends NamedElement { kind: 'requirement'; requirementId: string; text: string; status: 'draft' | 'approved' | 'implemented' | 'verified' | 'failed' | 'stale' | 'retired'; version: string; baselineId?: string; source?: string; rationale?: string; owner?: string; risk?: 'low' | 'medium' | 'high' | 'critical'; priority?: 'low' | 'medium' | 'high' | 'critical'; copiedFromId?: string; attachments?: RequirementAttachment[]; }
 export interface VerificationCase extends NamedElement {
   kind: 'verificationCase'; method: string; verifiesRequirementIds: string[];
   /** The Activity or Interaction that is this test case's procedure (additive). */

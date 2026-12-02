@@ -641,6 +641,7 @@ export function projectLegacyDiagram(
       assignedTo: req.owner,
       source: req.source,
       rationale: req.rationale,
+      attachedFiles: req.attachments,
       version: req.version,
       baselineId: req.baselineId,
       x: coords.x ?? 0,
