@@ -31,14 +31,27 @@ describe('requirement edits from the property panel', () => {
   it('does not write keys a requirement does not have', () => {
     const state = stateWith(requirement('r1'));
     const command = buildBlockPropertyUpdateCommand(state.repository, 'r1', {
-      verificationMethod: 'Test', attachedFiles: [{ name: 'a.pdf', content: 'x' }], layerId: 'root', text: 'kept',
+      verificationMethod: 'Test', layerId: 'root', text: 'kept',
     });
     expect(command).toEqual({ type: 'updateElement', elementId: 'r1', patch: { text: 'kept' } });
     const result = executeSysmlCommand(state, command as never);
     expect(result.committed).toBe(true);
     const stored = result.repository.requirements.r1 as unknown as Record<string, unknown>;
-    for (const stray of ['verificationMethod', 'attachedFiles', 'layerId']) expect(stored).not.toHaveProperty(stray);
+    for (const stray of ['verificationMethod', 'layerId']) expect(stored).not.toHaveProperty(stray);
     expect(stored.text).toBe('kept');
+  });
+
+  it('stores the files attached in the properties panel as the requirement attachments', () => {
+    const state = stateWith(requirement('r1'));
+    const files = [{ id: 'a1', name: 'spec.pdf', relPath: 'attachments/REQ-1/spec.pdf', kind: 'pdf', sizeBytes: 5 }];
+    const command = buildBlockPropertyUpdateCommand(state.repository, 'r1', { attachedFiles: files });
+    expect(command).toEqual({ type: 'updateElement', elementId: 'r1', patch: { attachments: files } });
+    const result = executeSysmlCommand(state, command as never);
+    expect(result.committed).toBe(true);
+    expect(result.repository.requirements.r1.attachments).toEqual(files);
+    expect(result.repository.requirements.r1).not.toHaveProperty('attachedFiles');
+    // the canvas/properties projection reads them back
+    expect(result.view.blocks.find(block => block.id === 'r1')).toMatchObject({ attachedFiles: files });
   });
 
   it('stores a verification case method as method', () => {

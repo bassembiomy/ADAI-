@@ -13,6 +13,7 @@ export interface Requirement extends SemanticElement {
   rationale?: string;
   owner?: string;
   copiedFromId?: string;
+  attachments?: { id: string; name: string; relPath: string; kind: 'pdf' | 'docx' | 'doc'; sizeBytes: number }[];
   derivedFromIds?: string[];
   masterId?: string;
 }

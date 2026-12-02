@@ -128,7 +128,9 @@ table.req-table a { text-decoration:none; color:inherit; }
 .req-spec-text { margin:4px 0 6px; padding:5px 8px; background:var(--band); border-radius:2px; }
 .req-spec-facts { display:flex; flex-wrap:wrap; gap:4px 16px; font-size:9pt; }
 .req-spec-facts em, .req-spec-rationale em { color:var(--muted); font-style:normal; }
-.req-spec-rationale { font-size:9pt; margin-top:4px; }
+.req-spec-rationale, .req-spec-attachments { font-size:9pt; margin-top:4px; }
+.req-spec-attachments em { color:var(--muted); font-style:normal; }
+.req-spec-attachments a.req-attachment { color:#c2410c; text-decoration:underline; }
 table.req-spec-rel { border-collapse:collapse; margin:6px 0 4px; font-size:9pt; width:100%; }
 table.req-spec-rel th { text-align:left; color:var(--muted); font-weight:600; width:34mm; padding:2px 8px 2px 0; vertical-align:top; }
 table.req-spec-rel td { padding:2px 0; }

@@ -20,6 +20,7 @@ import { buildScenarioEntries } from '../scenariosSection';
 import { ReportNumbering, notModelled, sectionId } from './numbering';
 import { SYSTEM_REPORT_CSS } from './reportStyles';
 import { renderRtmSection } from './rtmSection';
+import { attachmentFileUrl } from './attachmentLinks';
 
 export interface SystemReportInput {
   projectName: string; author: string; engineVersion: string; generatedAt: Date;
@@ -30,6 +31,8 @@ export interface SystemReportInput {
   extraSections?: { id: string; title: string; html: string }[];   // App-supplied (SM analysis, scenarios, HMI, prototype)
   /** Per-diagram presentations saved by the editor; requirement diagrams are drawn from them as the user drew them. */
   diagramPresentations?: Record<string, DiagramPresentation>;
+  /** Saved project file; requirement attachments (PDF/Word next to it) are linked from the report when it is known. */
+  projectFilePath?: string | null;
 }
 
 interface ReqRow { elementId: string; id: string; name: string; status: string; priority: string; owner: string; text: string; level: number }
@@ -361,6 +364,10 @@ export function buildSystemReport(input: SystemReportInput): string {
 <div class="req-spec-text">${r.text ? esc(r.text) : '<span class="muted">No requirement text.</span>'}</div>
 <div class="req-spec-facts">${facts.map(([k, v]) => `<span><em>${k}:</em> ${v}</span>`).join('')}</div>
 ${req?.rationale ? `<div class="req-spec-rationale"><em>Rationale:</em> ${esc(req.rationale)}</div>` : ''}
+${req?.attachments?.length ? `<div class="req-spec-attachments"><em>Attachments:</em> ${req.attachments.map(a => {
+      const url = attachmentFileUrl(input.projectFilePath, a.relPath);
+      return url ? `<a class="req-attachment" href="${esc(url)}" data-rel="${esc(a.relPath)}" target="_blank" rel="noopener">${esc(a.name)}</a>` : `<span class="req-attachment">${esc(a.name)}</span>`;
+    }).join(', ')}</div>` : ''}
 <table class="req-spec-rel">${relRows || '<tr><td class="muted">No relationships.</td></tr>'}</table>
 <div class="req-spec-nav">${diagrams.length ? `Shown on: ${diagrams.map(d => `<a href="#${d.anchor}">${esc(d.name)}</a>`).join(', ')} &middot; ` : ''}<a href="#${sectionId('3.2')}">Requirement table</a> &middot; <a href="#${sectionId('8')}">Traceability matrix</a></div>
 </div>`;
