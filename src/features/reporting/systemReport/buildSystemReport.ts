@@ -7,8 +7,9 @@ import type { BlockData, ConnectorData, PartData, RelationshipData } from '../..
 import type { Layer, StateData } from '../../../types/sm_types';
 import { hasSysmlReference, resolveSysmlReferenceLabel, sysmlObjectLabel, friendlySysmlKind } from '../../sysml/sysmlDisplayLabel';
 import { escapeHtml } from '../reportDiagramModel';
+import { parseRequirementReferences, renderRequirementText } from '../requirementReferences';
 import {
-  renderBddDiagram, renderIbdDiagram, renderRequirementsDiagram, renderStateMachineDiagrams,
+  renderBddDiagram, renderIbdDiagram, renderRequirementLayerDiagram, renderRequirementsDiagram, renderStateMachineDiagrams,
 } from '../reportDiagrams';
 import {
   renderActivityDiagrams, renderPackageDiagrams, renderParametricDiagrams, renderSequenceDiagrams, renderUseCaseDiagrams,
@@ -20,6 +21,7 @@ import { buildScenarioEntries } from '../scenariosSection';
 import { ReportNumbering, notModelled, sectionId } from './numbering';
 import { SYSTEM_REPORT_CSS } from './reportStyles';
 import { renderRtmSection } from './rtmSection';
+import { attachmentHref } from './attachmentLinks';
 
 export interface SystemReportInput {
   projectName: string; author: string; engineVersion: string; generatedAt: Date;
@@ -30,6 +32,8 @@ export interface SystemReportInput {
   extraSections?: { id: string; title: string; html: string }[];   // App-supplied (SM analysis, scenarios, HMI, prototype)
   /** Per-diagram presentations saved by the editor; requirement diagrams are drawn from them as the user drew them. */
   diagramPresentations?: Record<string, DiagramPresentation>;
+  /** Saved project file; requirement attachments (PDF/Word next to it) are linked from the report when it is known. */
+  projectFilePath?: string | null;
 }
 
 interface ReqRow { elementId: string; id: string; name: string; status: string; priority: string; owner: string; text: string; level: number }
@@ -74,13 +78,16 @@ function here(){return cur();}
 function refresh(){var b=btn('back'),f=btn('forward');if(b){b.disabled=!back.length;b.title=back.length?'Back to: '+back[back.length-1].label:'Back';}if(f){f.disabled=!fwd.length;f.title=fwd.length?'Forward to: '+fwd[fwd.length-1].label:'Forward';}}
 function highlight(el){if(hlTimer){clearTimeout(hlTimer);hlTimer=null;}var old=document.querySelectorAll('.nav-target');for(var i=0;i<old.length;i++)old[i].classList.remove('nav-target');if(!el||!el.classList)return;el.classList.add('nav-target');hlTimer=setTimeout(function(){el.classList.remove('nav-target');hlTimer=null;},1800);}
 function goTo(el){var top=el.getBoundingClientRect().top+window.scrollY-barH()-8;window.scrollTo(window.scrollX,Math.max(0,top));highlight(el);}
-function follow(id){var el=document.getElementById(id);if(!el)return false;back.push(here());fwd.length=0;goTo(el);refresh();return true;}
+function follow(id){var el=document.getElementById(id);if(!el)return false;clearRet();back.push(here());fwd.length=0;goTo(el);refresh();return true;}
 function go(from,to){if(!from.length)return;to.push(here());var p=from.pop();window.scrollTo(p.x,p.y);refresh();}
-function doBack(){go(back,fwd);}
-function doFwd(){go(fwd,back);}
+function clearRet(){var o=document.querySelectorAll('.req-return');for(var i=0;i<o.length;i++)o[i].parentNode.removeChild(o[i]);}
+function doBack(){clearRet();go(back,fwd);}
+function doFwd(){clearRet();go(fwd,back);}
 document.addEventListener('click',function(e){
 if(e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;
 var t=e.target;if(!t||!t.closest)return;
+var rb=t.closest('.req-return');
+if(rb){e.preventDefault();doBack();return;}
 var nb=t.closest('[data-nav]');
 if(nb&&bar&&bar.contains(nb)){if(nb.disabled)return;var k=nb.getAttribute('data-nav');
 if(k==='back')doBack();else if(k==='forward')doFwd();else if(k==='contents')follow('contents');else if(k==='top'){back.push(here());fwd.length=0;window.scrollTo(0,0);refresh();}
@@ -91,6 +98,8 @@ if(h.charAt(0)!=='#'||h.length<2)return;
 var id=h.slice(1);try{id=decodeURIComponent(id);}catch(_){}
 if(!document.getElementById(id))return;
 e.preventDefault();follow(id);
+if(a.classList&&a.classList.contains('req-ref')){var src=a.closest('.req-spec'),dst=document.getElementById(id),spec=dst&&dst.closest('.req-spec');
+if(src&&spec){var hd=src.querySelector('.req-spec-head'),b=document.createElement('button');b.type='button';b.className='req-return';b.textContent='\u21a9 Back to '+((hd&&hd.textContent)||'').replace(/\\s+/g,' ').trim();spec.appendChild(b);}}
 });
 document.addEventListener('keydown',function(e){
 if(!e.altKey||e.ctrlKey||e.metaKey||e.shiftKey)return;
@@ -286,11 +295,43 @@ export function buildSystemReport(input: SystemReportInput): string {
   /** In-document link of a model element: requirement specification, internal structure section or the block table. */
   const elementHref = (id: string): string | undefined => {
     if (reqElementIds.has(id)) return `#${reqAnchor(id)}`;
+    const connector = repo.connectors[id];
+    if (connector) return connector.ownerId && connector.ownerId !== id ? elementHref(connector.ownerId) : undefined;
     const node = ibdByBlock.get(id);
     if (node) return `#${sectionId(node.number)}`;
     return bddElementIds.has(id) ? `#${sectionId('5.1')}` : undefined;
   };
+  // Connector name: "<part path>.<port> -> <part path>.<port>", made unique when two connectors would read alike.
+  const portNames = new Map<string, string>();
+  for (const d of Object.values(repo.definitions)) for (const port of ((d as any).ports ?? []) as { id: string; name?: string }[]) if (port.name) portNames.set(port.id, port.name);
+  const endName = (end: any, fallbackPortId: string): string => {
+    const parts = ((end?.path ?? []) as string[]).map(u => repo.usages[u]?.name || u);
+    const portId = end?.portId || fallbackPortId;
+    const port = portId ? portNames.get(portId) ?? portId : '';
+    return [...parts, port].filter(Boolean).join('.');
+  };
+  const connectorBaseName = (c: any): string => `${endName(c.sourceEnd, c.sourcePortId)} \u2192 ${endName(c.targetEnd, c.targetPortId)}`;
+  // Connectors with the same ends are told apart by their own name, else their kind, else an ordinal.
+  const connectorNames = new Map<string, string>();
+  {
+    const groups = new Map<string, any[]>();
+    for (const c of Object.values(repo.connectors)) groups.set(connectorBaseName(c), [...(groups.get(connectorBaseName(c)) ?? []), c]);
+    for (const [base, members] of groups) {
+      if (members.length < 2) { connectorNames.set(members[0].id, base); continue; }
+      const suffixOf = (c: any) => String(c.name ?? '').trim() || String(c.kind ?? '');
+      const sameSuffix = new Map<string, number>();
+      for (const c of members) sameSuffix.set(suffixOf(c), (sameSuffix.get(suffixOf(c)) ?? 0) + 1);
+      const seenSuffix = new Map<string, number>();
+      for (const c of members) {
+        const sfx = suffixOf(c);
+        const k = (seenSuffix.get(sfx) ?? 0) + 1; seenSuffix.set(sfx, k);
+        connectorNames.set(c.id, `${base} (${sfx}${(sameSuffix.get(sfx) ?? 0) > 1 ? ` #${k}` : ''})`);
+      }
+    }
+  }
+  const connectorName = (id: string): string => connectorNames.get(id) ?? connectorBaseName(repo.connectors[id]);
   const elementName = (id: string): string => {
+    if (repo.connectors[id]) return connectorName(id);
     const b = blocksById.get(id);
     if (b) return b.stereotype === 'requirement' ? `${b.reqId ? `${b.reqId} ` : ''}${sysmlObjectLabel(b, 'Requirement')}` : sysmlObjectLabel(b, 'Element');
     const r = repo.requirements[id];
@@ -304,6 +345,14 @@ export function buildSystemReport(input: SystemReportInput): string {
   /** Requirement diagram subsections each element is shown on. */
   const shownOn = new Map<string, { anchor: string; name: string }[]>();
   let reqRowsRendered = false;
+  /** Filled once the requirement rows exist: Id -> row, and requirement -> requirements whose text references it. */
+  const reqRowById = new Map<string, ReqRow>();
+  const referencedBy = new Map<string, string[]>();
+  const reqText = (r: ReqRow): string => renderRequirementText(r.text, refId => {
+    const t = reqRowById.get(refId);
+    if (!t) return undefined;
+    return { href: `#${reqAnchor(t.elementId)}`, label: `${t.id} ${t.name}`.trim(), self: t.elementId === r.elementId };
+  }, esc);
 
   // Relationships and owned requirements indexed once, so the specifications stay linear in the model size.
   const relsByEnd = new Map<string, RelationshipData[]>();
@@ -344,6 +393,7 @@ export function buildSystemReport(input: SystemReportInput): string {
       ['Traced from', ends(rel => rel.type === 'trace' && rel.targetId === id ? rel.sourceId : undefined)],
       ['Traces to', ends(rel => rel.type === 'trace' && rel.sourceId === id ? rel.targetId : undefined)],
       ['Copied from', ends(rel => rel.type === 'copy' && rel.sourceId === id ? rel.targetId : undefined)],
+      ['Referenced by', referencedBy.get(id) ?? []],
     ];
     const ownerPkg = owner && repo.packages[owner] ? sysmlObjectLabel(repo.packages[owner], 'Package') : undefined;
     const req = repo.requirements[id];
@@ -358,9 +408,14 @@ export function buildSystemReport(input: SystemReportInput): string {
     const diagrams = shownOn.get(id) ?? [];
     return `<div class="req-spec" id="${reqAnchor(id)}">
 <div class="req-spec-head"><code>${esc(r.id)}</code> <strong>${esc(r.name)}</strong></div>
-<div class="req-spec-text">${r.text ? esc(r.text) : '<span class="muted">No requirement text.</span>'}</div>
+<div class="req-spec-text">${r.text ? reqText(r) : '<span class="muted">No requirement text.</span>'}</div>
 <div class="req-spec-facts">${facts.map(([k, v]) => `<span><em>${k}:</em> ${v}</span>`).join('')}</div>
 ${req?.rationale ? `<div class="req-spec-rationale"><em>Rationale:</em> ${esc(req.rationale)}</div>` : ''}
+${req?.attachments?.length ? `<div class="req-spec-attachments"><em>Attachments:</em> ${req.attachments.map(a => {
+      const url = attachmentHref(input.projectFilePath, a);
+      const data = a.absPath !== undefined ? `data-abs="${esc(a.absPath)}"` : `data-rel="${esc(a.relPath ?? '')}"`;
+      return url ? `<a class="req-attachment" href="${esc(url)}" ${data} target="_blank" rel="noopener">${esc(a.name)}</a>` : `<span class="req-attachment">${esc(a.name)}</span>`;
+    }).join(', ')}</div>` : ''}
 <table class="req-spec-rel">${relRows || '<tr><td class="muted">No relationships.</td></tr>'}</table>
 <div class="req-spec-nav">${diagrams.length ? `Shown on: ${diagrams.map(d => `<a href="#${d.anchor}">${esc(d.name)}</a>`).join(', ')} &middot; ` : ''}<a href="#${sectionId('3.2')}">Requirement table</a> &middot; <a href="#${sectionId('8')}">Traceability matrix</a></div>
 </div>`;
@@ -508,7 +563,14 @@ ${req?.rationale ? `<div class="req-spec-rationale"><em>Rationale:</em> ${esc(re
     if (reqRows.length === 0) body.push(notModelled());
     else {
       reqRowsRendered = true;
-      body.push('<p>Requirements are presented as in the model: first the requirement diagrams as drawn, then the requirement table (nested by containment and derivation), then one specification per requirement with every relationship it takes part in. Select a requirement in a diagram or a table to open its specification; the specification links back to the diagrams that show it and to the elements that satisfy, verify, refine or trace it.</p>');
+      for (const r of reqRows) if (r.id && !reqRowById.has(r.id)) reqRowById.set(r.id, r);
+      for (const r of reqRows) {
+        for (const refId of parseRequirementReferences(r.text)) {
+          const t = reqRowById.get(refId);
+          if (t && t.elementId !== r.elementId) referencedBy.set(t.elementId, [...new Set([...(referencedBy.get(t.elementId) ?? []), r.elementId])]);
+        }
+      }
+      body.push('<p>Requirements are presented as in the model: first the requirement diagrams as drawn; then, package by package in the order of the model tree, the requirement table (nested by containment), one specification per requirement with every relationship it takes part in, then the requirements on their own (3.4: a generated diagram of the requirements and their links, then a table) and the requirements with the elements assigned to them (3.5: a generated diagram, then a table grouped by element). A <code>[[Id]]</code> in a requirement text is a link to the referenced requirement. Select a requirement in a diagram or a table to open its specification; the specification links back to the diagrams that show it and to the elements that satisfy, verify, refine or trace it.</p>');
 
       // 3.1 Diagrams: one figure per Requirement diagram of the model, as drawn in the editor.
       body.push(num.heading(3, '3.1', 'Requirement diagrams'));
@@ -528,23 +590,221 @@ ${req?.rationale ? `<div class="req-spec-rationale"><em>Rationale:</em> ${esc(re
         body.push(num.numberFigures(renderRequirementsDiagram({ blocks: h.blocks, relationships: h.relationships })));
       } else body.push('<p class="muted">The model has no requirement diagram.</p>');
 
-      // 3.2 Table, Cameo "Requirement Table" layout.
-      body.push(num.heading(3, '3.2', 'Requirement table'));
-      body.push(num.table({
-        caption: 'Requirements (indented by containment / derivation)',
-        className: 'req-table',
-        head: ['#', 'Id', 'Name', 'Text', 'Status', 'Priority', 'Assigned to'],
-        rows: reqRows.map((r, i) => [
-          String(i + 1),
-          `<a href="#${reqAnchor(r.elementId)}"><code>${esc(r.id)}</code></a>`,
-          `<div style="padding-left:${r.level * 14}px">${r.level > 0 ? '&#8627; ' : ''}<a href="#${reqAnchor(r.elementId)}"><strong>${esc(r.name)}</strong></a></div>`,
-          r.text ? esc(r.text) : dash, statusBadge(r.status), esc(r.priority), esc(r.owner),
-        ]),
-      }));
+      // The package outline shared by 3.2 - 3.5: the packages that contain requirements, ordered like the model tree.
+      const reqRowByElement = new Map(reqRows.map(r => [r.elementId, r]));
+      const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+      const containmentSource = new Map<string, string>();
+      for (const [kind, from, to] of [
+        ...h.relationships.map(r => [r.type, r.sourceId, r.targetId] as const),
+        ...Object.values(repo.relationships).map(r => [r.kind, r.sourceId, r.targetId] as const),
+      ]) {
+        if ((kind === 'requirementContainment' || kind === 'composition') && from !== to && reqRowByElement.has(from) && reqRowByElement.has(to) && !containmentSource.has(to)) containmentSource.set(to, from);
+      }
+      /** Parent of a requirement: the requirement that contains it (containment source, else owner), if any. */
+      const reqParentOf = (id: string): string | undefined => {
+        const src = containmentSource.get(id);
+        if (src) return src;
+        const owner = repo.requirements[id]?.ownerId;
+        return owner && owner !== id && reqRowByElement.has(owner) ? owner : undefined;
+      };
+      const packageOfReq = (id: string): string => {
+        let cur = id;
+        for (let guard = 0; guard < 200; guard++) { const up = reqParentOf(cur); if (!up) break; cur = up; }
+        const owner = repo.requirements[cur]?.ownerId;
+        return owner && owner !== 'model' && repo.packages[owner] ? owner : '';
+      };
+      const rowsByPkg = new Map<string, ReqRow[]>();
+      for (const r of reqRows) { const k = packageOfReq(r.elementId); rowsByPkg.set(k, [...(rowsByPkg.get(k) ?? []), r]); }
+      /** Requirements of one package in model-tree order (name, numbers as numbers), contained ones nested under their owner. */
+      const orderRows = (rows: ReqRow[]): ReqRow[] => {
+        const inSet = new Set(rows.map(r => r.elementId));
+        const kids = new Map<string, ReqRow[]>(); const roots: ReqRow[] = [];
+        for (const r of rows) {
+          const up = reqParentOf(r.elementId);
+          if (up && inSet.has(up)) kids.set(up, [...(kids.get(up) ?? []), r]); else roots.push(r);
+        }
+        const byName = (a: ReqRow, b: ReqRow) => collator.compare(a.name, b.name) || a.elementId.localeCompare(b.elementId);
+        const out: ReqRow[] = []; const seenRow = new Set<string>();
+        const walk = (r: ReqRow, level: number): void => {
+          if (seenRow.has(r.elementId)) return;
+          seenRow.add(r.elementId); out.push({ ...r, level });
+          for (const c of (kids.get(r.elementId) ?? []).sort(byName)) walk(c, level + 1);
+        };
+        roots.sort(byName).forEach(r => walk(r, 0));
+        rows.filter(r => !seenRow.has(r.elementId)).sort(byName).forEach(r => walk(r, 0));
+        return out;
+      };
+      interface OutlineNode { pkgId: string; title: string; depth: number; path: string; rows: ReqRow[] }
+      const outlineNodes: OutlineNode[] = [];
+      {
+        const pkgSet = new Set<string>();
+        for (const k of rowsByPkg.keys()) for (let cur: string | undefined = k, g = 0; cur && cur !== 'model' && repo.packages[cur] && g < 50; cur = repo.packages[cur].ownerId, g++) pkgSet.add(cur);
+        const childrenOf = new Map<string, string[]>();
+        for (const id of pkgSet) {
+          const owner = repo.packages[id].ownerId;
+          const parentKey = owner && owner !== 'model' && pkgSet.has(owner) ? owner : '';
+          childrenOf.set(parentKey, [...(childrenOf.get(parentKey) ?? []), id]);
+        }
+        const nameOfPkg = (id: string) => sysmlObjectLabel(repo.packages[id], 'Package');
+        const sortedKids = (key: string) => (childrenOf.get(key) ?? []).sort((x, y) => collator.compare(nameOfPkg(x), nameOfPkg(y)) || x.localeCompare(y));
+        const visit = (id: string, depth: number, path: string): void => {
+          outlineNodes.push({ pkgId: id, title: nameOfPkg(id), depth, path, rows: orderRows(rowsByPkg.get(id) ?? []) });
+          sortedKids(id).forEach((c, i) => visit(c, depth + 1, `${path}.${i + 1}`));
+        };
+        const tops = sortedKids('');
+        tops.forEach((id, i) => visit(id, 0, String(i + 1)));
+        if (rowsByPkg.has('')) outlineNodes.push({ pkgId: '', title: 'Requirements outside packages', depth: 0, path: String(tops.length + 1), rows: orderRows(rowsByPkg.get('')!) });
+      }
+      const pkgHeading = (base: string, node: OutlineNode) => num.heading(4 + node.depth, `${base}.${node.path}`, node.title);
 
-      // 3.3 Specifications: everything one requirement takes part in, linked both ways.
+      // 3.2 Table, Cameo "Requirement Table" layout, one table per package.
+      body.push(num.heading(3, '3.2', 'Requirement table'));
+      for (const node of outlineNodes) {
+        body.push(pkgHeading('3.2', node));
+        if (node.rows.length === 0) continue;
+        body.push(num.table({
+          caption: `Requirements (indented by containment) · ${node.title}`,
+          className: 'req-table',
+          head: ['#', 'Id', 'Name', 'Text', 'Status', 'Priority', 'Assigned to'],
+          rows: node.rows.map((r, i) => [
+            String(i + 1),
+            `<a href="#${reqAnchor(r.elementId)}"><code>${esc(r.id)}</code></a>`,
+            `<div style="padding-left:${r.level * 14}px">${r.level > 0 ? '&#8627; ' : ''}<a href="#${reqAnchor(r.elementId)}"><strong>${esc(r.name)}</strong></a></div>`,
+            r.text ? reqText(r) : dash, statusBadge(r.status), esc(r.priority), esc(r.owner),
+          ]),
+        }));
+      }
+
+      // 3.3 Specifications: everything one requirement takes part in, linked both ways, under their package.
       body.push(num.heading(3, '3.3', 'Requirement specifications'));
-      body.push(reqRows.map(r => renderRequirementSpec(r)).join('\n'));
+      for (const node of outlineNodes) {
+        body.push(pkgHeading('3.3', node));
+        if (node.rows.length > 0) body.push(node.rows.map(r => renderRequirementSpec(r)).join('\n'));
+      }
+
+      // 3.4 Requirements only: generated diagram of the requirements and their mutual links, then a flat table.
+      const reqLinks = (r: ReqRow): [string, string] => [
+        `<a href="#${reqAnchor(r.elementId)}"><code>${esc(r.id)}</code></a>`,
+        `<a href="#${reqAnchor(r.elementId)}"><strong>${esc(r.name)}</strong></a>`,
+      ];
+      const canonicalKind = (k: string): string => (k === 'derive' ? 'deriveReqt' : k === 'composition' || k === 'requirementContainment' ? 'contains' : k === 'allocation' ? 'allocate' : k);
+      const REQ_TO_REQ = new Set(['contains', 'deriveReqt', 'copy', 'trace', 'refine']);
+      const reqEdges: { sourceId: string; targetId: string; keyword: string }[] = [];
+      const reqEdgeSeen = new Set<string>();
+      const addReqEdge = (kind: string, sourceId: string, targetId: string) => {
+        const keyword = canonicalKind(kind);
+        if (!REQ_TO_REQ.has(keyword) || sourceId === targetId || !reqRowByElement.has(sourceId) || !reqRowByElement.has(targetId)) return;
+        const key = `${sourceId}|${targetId}|${keyword}`;
+        if (reqEdgeSeen.has(key)) return;
+        reqEdgeSeen.add(key);
+        reqEdges.push({ sourceId, targetId, keyword });
+      };
+      for (const rel of h.relationships) addReqEdge(rel.type, rel.sourceId, rel.targetId);
+      for (const rel of Object.values(repo.relationships)) addReqEdge(rel.kind, rel.sourceId, rel.targetId);
+      for (const r of reqRows) {
+        const ownerId = repo.requirements[r.elementId]?.ownerId;
+        if (ownerId) addReqEdge('requirementContainment', ownerId, r.elementId);
+      }
+      const reqNode = (r: ReqRow) => ({ id: r.elementId, lines: [r.id || 'REQ', r.name], isRequirement: true, href: `#${reqAnchor(r.elementId)}` });
+
+      // 3.4 Requirements only: per package, generated views of the requirements and their mutual links, then a flat table.
+      body.push(num.heading(3, '3.4', 'Requirements only'));
+      outlineNodes.forEach(node => {
+        body.push(pkgHeading('3.4', node));
+        if (node.rows.length === 0) return;
+        const grp = { title: node.title, leaf: node.title, rows: node.rows };
+        const inPkg = new Set(grp.rows.map(r => r.elementId));
+        body.push(num.numberFigures(renderRequirementLayerDiagram({
+          caption: `Requirements only · ${grp.leaf}`, nodes: grp.rows.map(reqNode),
+          edges: reqEdges.filter(e => inPkg.has(e.sourceId) && inPkg.has(e.targetId)),
+        })));
+        body.push(num.table({
+          caption: `Requirements without their relationships · ${grp.leaf}`,
+          className: 'req-only',
+          head: ['Id', 'Name', 'Text'],
+          rows: grp.rows.map(r => [...reqLinks(r), r.text ? reqText(r) : dash]),
+        }));
+      });
+
+      // 3.5 Requirements and assigned elements: every element that satisfies, verifies, refines, traces or is allocated to a requirement.
+      body.push(num.heading(3, '3.5', 'Requirements and assigned elements'));
+      const ASSIGN = new Set(['satisfy', 'refine', 'trace', 'allocate', 'verify']);
+      const REPO_KIND_KEYWORD: Record<string, string> = { verificationCase: 'testCase' };
+      const elementOrder: string[] = [];
+      const elementKind = new Map<string, string>();
+      const registerElement = (id: string, kind: string) => {
+        if (elementKind.has(id) || reqRowByElement.has(id)) return;
+        elementOrder.push(id); elementKind.set(id, REPO_KIND_KEYWORD[kind] ?? (kind || 'element'));
+      };
+      for (const b of h.blocks) if (b.stereotype !== 'requirement') registerElement(b.id, b.stereotype || 'block');
+      for (const d of Object.values(repo.definitions)) registerElement(d.id, d.kind);
+      for (const v of Object.values(repo.verificationCases)) registerElement(v.id, 'testCase');
+      for (const u of Object.values(repo.useCases)) registerElement(u.id, 'useCase');
+      for (const a of Object.values(repo.actors)) registerElement(a.id, 'actor');
+      for (const c of Object.values(repo.connectors)) registerElement(c.id, 'connector');
+      const kindsByElement = new Map<string, Map<string, Set<string>>>();
+      const addLink = (rawKind: string, a: string, b: string) => {
+        const kind = canonicalKind(rawKind);
+        if (!ASSIGN.has(kind)) return;
+        for (const [elId, reqId] of [[a, b], [b, a]]) {
+          if (!reqRowByElement.has(reqId) || reqRowByElement.has(elId)) continue;
+          if (!elementKind.has(elId)) {
+            if (!hasSysmlReference(repo, elId)) continue;
+            registerElement(elId, 'element');
+          }
+          const perReq = kindsByElement.get(elId) ?? new Map<string, Set<string>>();
+          perReq.set(reqId, new Set([...(perReq.get(reqId) ?? []), kind]));
+          kindsByElement.set(elId, perReq);
+        }
+      };
+      for (const rel of h.relationships) addLink(rel.type, rel.sourceId, rel.targetId);
+      for (const rel of Object.values(repo.relationships)) addLink(rel.kind, rel.sourceId, rel.targetId);
+      for (const v of Object.values(repo.verificationCases)) for (const reqId of v.verifiesRequirementIds ?? []) addLink('verify', v.id, reqId);
+
+      outlineNodes.forEach(node => {
+        body.push(pkgHeading('3.5', node));
+        if (node.rows.length === 0) return;
+        const grp = { title: node.title, leaf: node.title, rows: node.rows };
+        const inPkg = new Set(grp.rows.map(r => r.elementId));
+        const assigned = new Set<string>();
+        const layerRows: { cells: string[]; className?: string }[] = [];
+        const layerNodes = new Map<string, { id: string; lines: string[]; isRequirement: boolean; href?: string }>();
+        const layerEdges: { sourceId: string; targetId: string; keyword: string }[] = [];
+        for (const elId of elementOrder) {
+          const perReq = kindsByElement.get(elId);
+          if (!perReq || ![...perReq.keys()].some(r => inPkg.has(r))) continue;
+          const href = elementHref(elId);
+          const name = elementName(elId);
+          const kind = elementKind.get(elId)!;
+          layerRows.push({
+            cells: [`&laquo;${esc(kind)}&raquo; ${href ? `<a href="${href}"><strong>${esc(name)}</strong></a>` : `<strong>${esc(name)}</strong>`}`, '', '', ''],
+            className: 'req-group',
+          });
+          layerNodes.set(elId, { id: elId, lines: [`«${kind}»`, name], isRequirement: false, ...(href ? { href } : {}) });
+          for (const r of grp.rows) {
+            const kinds = perReq.get(r.elementId);
+            if (!kinds) continue;
+            assigned.add(r.elementId);
+            layerRows.push({ cells: [`<code>${esc(r.id)}</code>`, reqLinks(r)[1], r.text ? reqText(r) : dash, [...kinds].map(k => `&laquo;${esc(k)}&raquo;`).join(', ')] });
+            layerNodes.set(r.elementId, reqNode(r));
+            for (const k of kinds) layerEdges.push({ sourceId: elId, targetId: r.elementId, keyword: k });
+          }
+        }
+        if (layerNodes.size > 0) {
+          body.push(num.numberFigures(renderRequirementLayerDiagram({ caption: `Requirements and assigned elements · ${grp.leaf}`, nodes: [...layerNodes.values()], edges: layerEdges, tiers: true })));
+        }
+        const unassigned = grp.rows.filter(r => !assigned.has(r.elementId));
+        if (unassigned.length > 0) {
+          layerRows.push({ cells: ['Not assigned to any element', '', '', ''], className: 'req-group req-group-none' });
+          for (const r of unassigned) layerRows.push({ cells: [`<code>${esc(r.id)}</code>`, reqLinks(r)[1], r.text ? reqText(r) : dash, dash] });
+        }
+        body.push(num.table({
+          caption: `Requirements grouped by the element they are assigned to · ${grp.leaf}`,
+          className: 'req-by-element',
+          head: ['Id', 'Name', 'Text', 'Link'],
+          rows: layerRows,
+        }));
+      });
     }
   }
 

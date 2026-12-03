@@ -160,6 +160,7 @@ import { renderStateMachineAnalysisHtml } from './features/reporting/systemRepor
 import { TraceabilityMatrix as CanonicalTraceabilityMatrix } from './components/sysml/TraceabilityMatrix';
 import { BlockPropertiesEditor } from './components/sysml/BlockPropertiesEditor';
 import { SysmlPropertyPanel } from './components/sysml/SysmlPropertyPanel';
+import { RequirementReferencePicker } from './components/sysml/RequirementReferencePicker';
 import { sysmlCommandToEditorCommand } from './components/sysml/sysmlCommandAdapter';
 import { migrateV3ToV4 } from './engine/sysml/persistence/migrateV3ToV4';
 import { createEmptyRepositoryV4 } from './engine/sysml/domain';
@@ -4344,7 +4345,7 @@ const GlobalReportPreviewModal = ({
 }: {
   isOpen: boolean;
   onClose: () => void;
-  reportData: { html: string, projectName: string } | null
+  reportData: { html: string, projectName: string, projectFilePath?: string | null } | null
 }) => {
   const [layout, setLayout] = useState<'1-col' | '2-col'>('1-col');
 
@@ -4501,6 +4502,17 @@ const GlobalReportPreviewModal = ({
               srcDoc={reportData.html}
               title="Report Preview"
               className="w-full flex-1 border-0 h-full bg-white"
+              onLoad={(e) => {
+                // PDF/Word attachment links open through the main process (never in the preview window).
+                const doc = e.currentTarget.contentDocument;
+                if (!doc) return;
+                doc.addEventListener('click', (ev) => {
+                  const link = (ev.target as Element | null)?.closest?.('a.req-attachment[data-rel], a.req-attachment[data-abs]');
+                  if (!link) return;
+                  ev.preventDefault();
+                  void (window as any).electronAPI?.invoke?.('requirement-attachment-open', { projectPath: reportData.projectFilePath, relPath: link.getAttribute('data-rel') ?? undefined, absPath: link.getAttribute('data-abs') ?? undefined });
+                });
+              }}
               sandbox="allow-scripts allow-same-origin allow-popups allow-modals"
             />
           </div>
@@ -4703,7 +4715,7 @@ const ADIA = () => {
   const errorDismissButtonRef = useRef<HTMLButtonElement | null>(null);
   const [showReportDialog, setShowReportDialog] = useState(false);
   const [showGlobalReportPreview, setShowGlobalReportPreview] = useState(false);
-  const [globalReportData, setGlobalReportData] = useState<{ html: string, projectName: string } | null>(null);
+  const [globalReportData, setGlobalReportData] = useState<{ html: string, projectName: string, projectFilePath?: string | null } | null>(null);
 
   // Window Management State
   const [managedWindows, setManagedWindows] = useState<Record<ManagedWindowId, ManagedWindowState>>({
@@ -12478,6 +12490,7 @@ const ADIA = () => {
 
     const html = buildSystemReport({
       projectName,
+      projectFilePath: activeProjectPath,
       author,
       engineVersion: VERSION,
       generatedAt: new Date(),
@@ -12494,7 +12507,7 @@ const ADIA = () => {
       extraSections,
       diagramPresentations: sysmlDiagramPresentations,
     });
-    setGlobalReportData({ html, projectName });
+    setGlobalReportData({ html, projectName, projectFilePath: activeProjectPath });
     setShowGlobalReportPreview(true);
     setShowReportDialog(false);
     addError('info', 'Report preview ready');
@@ -13630,7 +13643,7 @@ const ADIA = () => {
                   {/* Attached PDFs Indicator */}
                   {block.attachedFiles && block.attachedFiles.length > 0 && (
                     <g transform={`translate(${displayWidth - 35}, -40)`}>
-                      <title>{`${block.attachedFiles.length} PDF(s) attached`}</title>
+                      <title>{`${block.attachedFiles.length} file(s) attached`}</title>
                       <rect x="0" y="0" width="8" height="10" rx="1" fill="none" stroke="#f97316" strokeWidth={1} />
                       <line x1="2" y1="3" x2="6" y2="3" stroke="#f97316" strokeWidth={1} />
                       <line x1="2" y1="5" x2="6" y2="5" stroke="#f97316" strokeWidth={1} />
@@ -17202,6 +17215,12 @@ const ADIA = () => {
                             </select>
                           </div>
                           <div><Label>Description</Label><textarea data-help-feature="app-block-description" data-help-source="src/App.tsx" value={selectedBlock.description || ''} onChange={(e) => updateBlock(selectedBlock.id, { description: e.target.value })} className="w-full h-20 min-h-[4rem] bg-[#1a1a1a] border border-[#333] rounded text-sm font-mono text-[#e0e0e0] p-2 mt-1 resize-y focus:outline-none focus:ring-1 focus:ring-[#f97316]" /></div>
+                          <RequirementReferencePicker
+                            requirements={blocks.filter(b => b.stereotype === 'requirement').map(b => ({ id: b.id, requirementId: b.reqId || '', name: b.name }))}
+                            currentId={selectedBlock.id}
+                            text={selectedBlock.description || ''}
+                            onChange={(text) => updateBlock(selectedBlock.id, { description: text })}
+                          />
                           <div>
                             <Label>Risk</Label>
                             <select data-help-feature="app-block-risk" data-help-source="src/App.tsx" value={selectedBlock.risk || ''} onChange={(e) => updateBlock(selectedBlock.id, { risk: e.target.value })} className="w-full h-8 bg-[#0a0a0a] border border-[#333] rounded px-2 text-sm text-[#e0e0e0] mt-1">
@@ -17215,6 +17234,32 @@ const ADIA = () => {
                           <div><Label>Source</Label><Input data-help-feature="app-block-source" data-help-source="src/App.tsx" value={selectedBlock.source || ''} onChange={(e) => updateBlock(selectedBlock.id, { source: e.target.value })} className="mt-1" /></div>
                           <div><Label>Version</Label><Input data-help-feature="app-block-version" data-help-source="src/App.tsx" value={selectedBlock.version || '1.0'} onChange={(e) => updateBlock(selectedBlock.id, { version: e.target.value })} className="mt-1" /></div>
                           <div><Label>Rationale</Label><textarea data-help-feature="app-block-rationale" data-help-source="src/App.tsx" value={selectedBlock.rationale || ''} onChange={(e) => updateBlock(selectedBlock.id, { rationale: e.target.value })} className="w-full h-16 bg-[#1a1a1a] border border-[#333] rounded text-sm text-[#e0e0e0] p-2 mt-1" /></div>
+                          <div data-testid="requirement-attachments">
+                            <Label>Attachments (PDF / Word)</Label>
+                            <div className="mt-1 space-y-1">
+                              {(selectedBlock.attachedFiles ?? []).map((file) => (
+                                <div key={file.id} className="flex items-center gap-2 bg-[#1a1a1a] border border-[#333] rounded px-2 py-1 text-xs text-[#e0e0e0]">
+                                  <span className="flex-1 truncate" title={file.relPath ?? file.absPath}>{file.name}</span>
+                                  <button type="button" className="text-[#f97316] hover:underline" onClick={async () => {
+                                    const api = (window as any).electronAPI;
+                                    const res = await api?.invoke?.('requirement-attachment-open', { projectPath: activeProjectPath, relPath: file.relPath, absPath: file.absPath });
+                                    if (res && !res.ok) addError('error', res.error || 'Could not open the attachment', 'requirement attachment');
+                                  }}>Open</button>
+                                  <button type="button" className="text-red-400 hover:underline" onClick={() => updateBlock(selectedBlock.id, { attachedFiles: (selectedBlock.attachedFiles ?? []).filter(f => f.id !== file.id) })}>Remove</button>
+                                </div>
+                              ))}
+                              <button type="button" data-help-feature="app-block-attach-file" data-help-source="src/App.tsx"
+                                title={activeProjectPath ? 'Copy a PDF or Word file next to the project and link it to this requirement' : 'Link a PDF or Word file to this requirement'}
+                                className="w-full h-8 bg-[#1a1a1a] border border-[#333] rounded text-xs text-[#e0e0e0] hover:bg-[#252525]"
+                                onClick={async () => {
+                                  const api = (window as any).electronAPI;
+                                  if (!api?.invoke) { addError('warning', 'Attaching files needs the desktop app', 'requirement attachment'); return; }
+                                  const res = await api.invoke('requirement-attachment-pick', { projectPath: activeProjectPath ?? null, reqId: selectedBlock.reqId || selectedBlock.id });
+                                  if (res?.ok) updateBlock(selectedBlock.id, { attachedFiles: [...(selectedBlock.attachedFiles ?? []), res.attachment] });
+                                  else if (res && !res.canceled) addError('error', res.error || 'Could not attach the file', 'requirement attachment');
+                                }}>Attach PDF / Word…</button>
+                            </div>
+                          </div>
                           <div><Label>Baseline ID</Label><Input data-help-feature="app-block-baselineId" data-help-source="src/App.tsx" value={selectedBlock.baselineId || ''} onChange={(e) => updateBlock(selectedBlock.id, { baselineId: e.target.value || undefined })} className="mt-1" /></div>
                         </>
                       )}

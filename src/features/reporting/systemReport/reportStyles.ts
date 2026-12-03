@@ -121,6 +121,10 @@ figure.report-figure a.req-node:hover rect { stroke:var(--accent); stroke-width:
 .req-swatch { display:inline-block !important; width:22px; height:11px; margin:0 4px 0 0 !important; vertical-align:middle; background:#fff7ed; border:1.2px solid #c2410c; }
 table.req-table td:nth-child(1) { width:2.4em; color:var(--muted); text-align:right; }
 table.req-table a { text-decoration:none; color:inherit; }
+table.req-table td:nth-child(2), table.req-only td:nth-child(1), table.req-by-element td:nth-child(1),
+table.req-table td:nth-child(2) code, table.req-only td:nth-child(1) code, table.req-by-element td:nth-child(1) code { white-space:nowrap; word-break:keep-all; overflow-wrap:normal; }
+table.req-table td:nth-child(n+5), table.req-table th:nth-child(n+5) { white-space:nowrap; word-break:normal; }
+table.req-table td:nth-child(3) { min-width:9em; }
 .req-spec { border:1px solid var(--rule); border-left:4px solid #c2410c; padding:8px 12px; margin:10px 0; background:#fff; break-inside:avoid; page-break-inside:avoid; scroll-margin-top:12px; }
 .req-spec:target { box-shadow:0 0 0 3px rgba(249,115,22,.35); }
 .req-spec-head { font-size:11pt; color:var(--navy); }
@@ -128,7 +132,9 @@ table.req-table a { text-decoration:none; color:inherit; }
 .req-spec-text { margin:4px 0 6px; padding:5px 8px; background:var(--band); border-radius:2px; }
 .req-spec-facts { display:flex; flex-wrap:wrap; gap:4px 16px; font-size:9pt; }
 .req-spec-facts em, .req-spec-rationale em { color:var(--muted); font-style:normal; }
-.req-spec-rationale { font-size:9pt; margin-top:4px; }
+.req-spec-rationale, .req-spec-attachments { font-size:9pt; margin-top:4px; }
+.req-spec-attachments em { color:var(--muted); font-style:normal; }
+.req-spec-attachments a.req-attachment { color:#c2410c; text-decoration:underline; }
 table.req-spec-rel { border-collapse:collapse; margin:6px 0 4px; font-size:9pt; width:100%; }
 table.req-spec-rel th { text-align:left; color:var(--muted); font-weight:600; width:34mm; padding:2px 8px 2px 0; vertical-align:top; }
 table.req-spec-rel td { padding:2px 0; }
@@ -177,4 +183,12 @@ figure.report-figure.fig-full svg { max-width:none !important; }
 @keyframes nav-flash { from { background-color:rgba(249,115,22,.35); } to { background-color:transparent; } }
 .nav-target { animation:nav-flash 1.8s ease-out; }
 @media print { .report-nav { display:none; } }
+a.req-ref { text-decoration:none; border-bottom:1px dotted var(--accent); white-space:nowrap; }
+.req-ref-missing { color:#b91c1c; opacity:.8; }
+.req-ref-self { font-weight:600; }
+.req-return { margin-top:6px; padding:2px 8px; font-size:9pt; cursor:pointer; border:1px solid var(--rule); border-radius:3px; background:var(--band); color:var(--navy); }
+.req-return:hover { border-color:var(--accent); }
+@media print { .req-return { display:none; } }
+table.req-by-block tr.req-group td { font-weight:700; background:var(--band); }
+table.req-by-block tr.req-group-none td { color:var(--muted); }
 `;
