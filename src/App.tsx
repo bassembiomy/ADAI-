@@ -160,6 +160,7 @@ import { renderStateMachineAnalysisHtml } from './features/reporting/systemRepor
 import { TraceabilityMatrix as CanonicalTraceabilityMatrix } from './components/sysml/TraceabilityMatrix';
 import { BlockPropertiesEditor } from './components/sysml/BlockPropertiesEditor';
 import { SysmlPropertyPanel } from './components/sysml/SysmlPropertyPanel';
+import { RequirementReferencePicker } from './components/sysml/RequirementReferencePicker';
 import { sysmlCommandToEditorCommand } from './components/sysml/sysmlCommandAdapter';
 import { migrateV3ToV4 } from './engine/sysml/persistence/migrateV3ToV4';
 import { createEmptyRepositoryV4 } from './engine/sysml/domain';
@@ -17214,6 +17215,12 @@ const ADIA = () => {
                             </select>
                           </div>
                           <div><Label>Description</Label><textarea data-help-feature="app-block-description" data-help-source="src/App.tsx" value={selectedBlock.description || ''} onChange={(e) => updateBlock(selectedBlock.id, { description: e.target.value })} className="w-full h-20 min-h-[4rem] bg-[#1a1a1a] border border-[#333] rounded text-sm font-mono text-[#e0e0e0] p-2 mt-1 resize-y focus:outline-none focus:ring-1 focus:ring-[#f97316]" /></div>
+                          <RequirementReferencePicker
+                            requirements={blocks.filter(b => b.stereotype === 'requirement').map(b => ({ id: b.id, requirementId: b.reqId || '', name: b.name }))}
+                            currentId={selectedBlock.id}
+                            text={selectedBlock.description || ''}
+                            onChange={(text) => updateBlock(selectedBlock.id, { description: text })}
+                          />
                           <div>
                             <Label>Risk</Label>
                             <select data-help-feature="app-block-risk" data-help-source="src/App.tsx" value={selectedBlock.risk || ''} onChange={(e) => updateBlock(selectedBlock.id, { risk: e.target.value })} className="w-full h-8 bg-[#0a0a0a] border border-[#333] rounded px-2 text-sm text-[#e0e0e0] mt-1">
