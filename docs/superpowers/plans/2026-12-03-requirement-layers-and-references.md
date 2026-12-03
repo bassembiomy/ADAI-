@@ -1,0 +1,34 @@
+# Requirement layers and requirement references in the System Report
+
+User request (2026-12-03): (1) a requirements layer on its own, and another layer of requirements grouped by the
+blocks they are assigned to, for easier reading; (2) a requirement can reference another requirement in its text;
+in the report the reference is a link that opens the other requirement, with a way back to the original one.
+
+Roles: Opus plans, writes the acceptance tests and verifies; Sonnet / Haiku execute.
+
+## Design
+
+- Reference syntax in requirement text: `[[<Requirement Id>]]` (the requirement's Id field, e.g. `[[REQ-002]]`).
+  Shared helper `src/features/reporting/requirementReferences.ts`:
+  `parseRequirementReferences(text)` and `insertRequirementReference(text, id, at?)`.
+- Report section 3 (`src/features/reporting/systemReport/buildSystemReport.ts`), existing numbers kept:
+  - 3.4 **Requirements only** — flat table (`req-only`): Id, Name, Text. No relationships, no status.
+  - 3.5 **Requirements by block** — one table (`req-by-block`): a group row (`tr.req-group`) per block that has a
+    satisfy / refine / trace / allocate / verify relationship with a requirement (from the hierarchy and the
+    repository, deduplicated), followed by its requirements (Id, Name, Text, `«kind»`); a last group
+    (`tr.req-group.req-group-none`, "Not assigned to any block") lists the rest. A block is a non-requirement
+    hierarchy block (not a value type, interface, …) or a repository definition of kind `block`.
+  - In every requirement text (3.2, 3.3, 3.4, 3.5) `[[Id]]` becomes `<a class="req-ref" href="#req-…">Id Name</a>`;
+    unknown Id → `span.req-ref-missing`; own Id → `span.req-ref-self`.
+  - Specification gets a "Referenced by" row (static, works on paper).
+  - Report script: following a `.req-ref` adds a `button.req-return` ("Back to <Id Name>") to the target
+    specification; it returns to the exact place and is removed afterwards.
+- App: `src/components/sysml/RequirementReferencePicker.tsx` under the requirement Description field inserts
+  `[[Id]]` of another requirement.
+
+## Work packages
+
+| WP | Executor | Scope | Acceptance |
+|----|----------|-------|------------|
+| WP1 | Sonnet | helper + report (3.4, 3.5, refs, Referenced by, return button, styles) | `requirementReferences.test.ts`, `requirementLayers.test.ts`, `requirementReferenceNavigation.test.ts` + existing `systemReport/*.test.ts` |
+| WP2 | Haiku | picker component + App wiring | `RequirementReferencePicker.test.tsx`, `tsc` |
