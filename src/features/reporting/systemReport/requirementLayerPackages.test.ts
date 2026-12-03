@@ -144,9 +144,15 @@ function nodeOverlaps(g: FigureGeometry): string[] {
 
 const segs = (pts: Pt[]) => pts.slice(1).map((p, i) => [pts[i], p] as const);
 
+/** `edge-rl<n>-<source>-<target>-<kind>` (generated layer diagrams): source and kind of a drawn edge. */
+const edgeEnds = (id: string) => { const m = /edge-rl\d+-([^-]+)-([^-]+)-(\w+)$/.exec(id); return m ? { source: m[1], target: m[2], kind: m[3] } : undefined; };
+/** Two «contains» lines of the same owner may share a trunk (one tree, organisation-chart style). */
+const sameTrunk = (a: string, b: string) => { const x = edgeEnds(a); const y = edgeEnds(b); return !!x && !!y && x.kind === 'contains' && y.kind === 'contains' && x.source === y.source; };
+
 function edgeOverlaps(g: FigureGeometry): string[] {
   const out: string[] = [];
   for (let i = 0; i < g.edges.length; i++) for (let j = i + 1; j < g.edges.length; j++) {
+    if (sameTrunk(g.edges[i].id, g.edges[j].id)) continue;
     let hit = false;
     for (const [a, b] of segs(g.edges[i].points)) {
       for (const [c, d] of segs(g.edges[j].points)) {
@@ -315,6 +321,22 @@ describe('requirement layers on a large model: reading order inside each view', 
         expect(a.hi <= b.lo || b.hi <= a.lo, `${caption(f)}: children of ${a.o} and ${b.o} interleave`).toBe(true);
       }
     }
+  });
+
+  it('3.4 draws an owner\'s «contains» lines as one tree: they all leave the owner from one point (a shared trunk, no comb of parallel lines)', () => {
+    let owners = 0;
+    for (const s of only) for (const f of figuresOf(s.body)) {
+      const g = parseFigure(f);
+      const starts = new Map<string, Set<string>>();
+      for (const e of g.edges) {
+        const ends = edgeEnds(e.id);
+        if (!ends || ends.kind !== 'contains' || e.points.length < 2) continue;
+        const p = e.points[0];
+        starts.set(ends.source, new Set([...(starts.get(ends.source) ?? []), `${Math.round(p.x)},${Math.round(p.y)}`]));
+      }
+      for (const [owner, pts] of starts) { owners++; expect(pts.size, `${caption(f)}: «contains» lines of ${owner} start at ${[...pts].join(' | ')}`).toBe(1); }
+    }
+    expect(owners).toBeGreaterThan(10);
   });
 
   it('shows no internal ids in the visible text (connectors with the same ends are told apart without ids)', () => {

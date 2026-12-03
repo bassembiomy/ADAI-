@@ -30,12 +30,18 @@ function nodeOverlaps(g: FigureGeometry): string[] {
   return out;
 }
 
+/** `edge-rl<n>-<source>-<target>-<kind>` (generated layer diagrams): source and kind of a drawn edge. */
+const edgeEnds = (id: string) => { const m = /edge-rl\d+-([^-]+)-([^-]+)-(\w+)$/.exec(id); return m ? { source: m[1], target: m[2], kind: m[3] } : undefined; };
+/** Two «contains» lines of the same owner may share a trunk (one tree, organisation-chart style). */
+const sameTrunk = (a: string, b: string) => { const x = edgeEnds(a); const y = edgeEnds(b); return !!x && !!y && x.kind === 'contains' && y.kind === 'contains' && x.source === y.source; };
+
 /** Two different connections drawn on top of each other: collinear horizontal / vertical runs sharing more than 6px. */
 function edgeOverlaps(g: FigureGeometry): string[] {
   const segs = (pts: Pt[]) => pts.slice(1).map((p, i) => [pts[i], p] as const);
   const out: string[] = [];
   for (let i = 0; i < g.edges.length; i++) {
     for (let j = i + 1; j < g.edges.length; j++) {
+      if (sameTrunk(g.edges[i].id, g.edges[j].id)) continue;
       let hit = false;
       for (const [a, b] of segs(g.edges[i].points)) {
         for (const [c, d] of segs(g.edges[j].points)) {
