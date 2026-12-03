@@ -1267,10 +1267,50 @@ export function renderRequirementLayerDiagram(source: { caption: string; nodes: 
     keyed.forEach((k, i) => { row[i] = k.it; });
     reindex(row);
   };
-  for (let iter = 0; iter < 6; iter++) {
-    for (let r = 1; r <= maxRank; r++) sortRow(rows[r], nbrUp);
-    for (let r = maxRank - 1; r >= 0; r--) sortRow(rows[r], nbrDown);
+  // Fewest line crossings between neighbouring tiers: barycentre sweeps, then swaps of neighbours, from a few starts.
+  const crossingsBetween = (r: number): number => {
+    const links: [number, number][] = [];
+    for (const it of rows[r]) for (const n of nbrDown.get(it.key) ?? []) links.push([pos.get(it.key)!, pos.get(n.key)!]);
+    let c = 0;
+    for (let i = 0; i < links.length; i++) for (let j = i + 1; j < links.length; j++) {
+      if ((links[i][0] - links[j][0]) * (links[i][1] - links[j][1]) < 0) c++;
+    }
+    return c;
+  };
+  const totalCrossings = () => { let c = 0; for (let r = 0; r < maxRank; r++) c += crossingsBetween(r); return c; };
+  const baseRows = rows.map(row => [...row]);
+  let bestRows: Item[][] | undefined; let bestCross = Infinity;
+  let seed = 7;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  const trials = source.nodes.length <= 40 ? 300 : source.nodes.length <= 120 ? 12 : 1;
+  for (let trial = 0; trial < trials; trial++) {
+    rows.forEach((row, r) => {
+      row.splice(0, row.length, ...baseRows[r]);
+      if (trial > 0) for (let i = row.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [row[i], row[j]] = [row[j], row[i]]; }
+      reindex(row);
+    });
+    for (let iter = 0; iter < 6; iter++) {
+      for (let r = 1; r <= maxRank; r++) sortRow(rows[r], nbrUp);
+      for (let r = maxRank - 1; r >= 0; r--) sortRow(rows[r], nbrDown);
+    }
+    let improved = true;
+    for (let pass = 0; improved && pass < 20; pass++) {
+      improved = false;
+      for (let r = 0; r <= maxRank; r++) {
+        for (let i = 0; i + 1 < rows[r].length; i++) {
+          const before = (r > 0 ? crossingsBetween(r - 1) : 0) + (r < maxRank ? crossingsBetween(r) : 0);
+          [rows[r][i], rows[r][i + 1]] = [rows[r][i + 1], rows[r][i]]; reindex(rows[r]);
+          const after = (r > 0 ? crossingsBetween(r - 1) : 0) + (r < maxRank ? crossingsBetween(r) : 0);
+          if (after < before) improved = true;
+          else { [rows[r][i], rows[r][i + 1]] = [rows[r][i + 1], rows[r][i]]; reindex(rows[r]); }
+        }
+      }
+    }
+    const c = totalCrossings();
+    if (c < bestCross) { bestCross = c; bestRows = rows.map(row => [...row]); }
+    if (c === 0) break;
   }
+  rows.forEach((row, r) => { row.splice(0, row.length, ...bestRows![r]); reindex(row); });
   const GAP = 32;
   const rowWidth = (row: Item[]) => row.reduce((a, it) => a + it.w, 0) + GAP * Math.max(0, row.length - 1);
   const totalW = Math.max(...rows.map(rowWidth));
@@ -1314,7 +1354,7 @@ export function renderRequirementLayerDiagram(source: { caption: string; nodes: 
   const laneCount: number[] = Array(Math.max(maxRank, 0)).fill(0);
   const labelGap: number[] = [];
   const labelX: number[] = [];
-  const runs: { ei: number; g: number; lo: number; hi: number }[] = [];
+  const runs: { ei: number; g: number; lo: number; hi: number; xa: number; xb: number }[] = [];
   chains.forEach((chain, ei) => {
     const a = rank.get(es[ei].upper)!;
     let best = -1; let bestLen = -1;
@@ -1329,17 +1369,37 @@ export function renderRequirementLayerDiagram(source: { caption: string; nodes: 
       let lo = Math.min(xs[ei][i], xs[ei][i + 1]); let hi = Math.max(xs[ei][i], xs[ei][i + 1]);
       if (i === best) { const w = labelWidth(es[ei].keyword); lo = Math.min(lo, labelX[ei] - w / 2); hi = Math.max(hi, labelX[ei] + w / 2); }
       else if (xs[ei][i] === xs[ei][i + 1]) continue;
-      runs.push({ ei, g: a + i, lo, hi });
+      runs.push({ ei, g: a + i, lo, hi, xa: xs[ei][i], xb: xs[ei][i + 1] });
     }
   });
+  const within = (x: number, p: number, q: number) => x > Math.min(p, q) + 1 && x < Math.max(p, q) - 1;
+  // Crossings made when `a` takes the lane above `b`: b's drop through a's lane, a's rise-out through b's lane.
+  const costAbove = (a: { xa: number; xb: number }, b: { xa: number; xb: number }) =>
+    (within(b.xa, a.xa, a.xb) ? 1 : 0) + (within(a.xb, b.xa, b.xb) ? 1 : 0);
   for (let g = 0; g < maxRank; g++) {
-    const last: number[] = [];
-    for (const run of runs.filter(r => r.g === g).sort((a, b) => a.lo - b.lo)) {
-      let k = last.findIndex(right => right + 8 <= run.lo);
-      if (k < 0) { k = last.length; last.push(run.hi); } else last[k] = run.hi;
+    const gr = runs.filter(r => r.g === g);
+    const overlaps = (a: typeof gr[number], b: typeof gr[number]) => a.lo - 8 < b.hi && b.lo - 8 < a.hi;
+    const preds = new Map<typeof gr[number], Set<typeof gr[number]>>(gr.map(r => [r, new Set()]));
+    for (let i = 0; i < gr.length; i++) for (let j = i + 1; j < gr.length; j++) {
+      if (!overlaps(gr[i], gr[j])) continue;
+      const ij = costAbove(gr[i], gr[j]); const ji = costAbove(gr[j], gr[i]);
+      if (ij < ji) preds.get(gr[j])!.add(gr[i]);
+      else if (ji < ij) preds.get(gr[i])!.add(gr[j]);
+    }
+    const order: typeof gr = []; const left = new Set(gr);
+    while (left.size) {
+      const ready = [...left].filter(r => [...preds.get(r)!].every(p => !left.has(p)));
+      const pick = (ready.length ? ready : [...left]).sort((x, y) => x.lo - y.lo)[0];
+      order.push(pick); left.delete(pick);
+    }
+    const lanes: typeof gr[] = []; const laneOf = new Map<typeof gr[number], number>();
+    for (const run of order) {
+      let k = Math.max(-1, ...[...preds.get(run)!].filter(p => laneOf.has(p)).map(p => laneOf.get(p)!)) + 1;
+      while ((lanes[k] ?? []).some(o => overlaps(o, run))) k++;
+      (lanes[k] ??= []).push(run); laneOf.set(run, k);
       lane.set(`${run.ei}:${g}`, k);
     }
-    laneCount[g] = last.length;
+    laneCount[g] = lanes.length;
   }
 
   // 7. Vertical positions.

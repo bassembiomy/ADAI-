@@ -41,3 +41,10 @@ Roles: Opus plans, writes the acceptance tests and verifies; Sonnet / Haiku exec
   each with its kind keyword) before the table; the table (`req-by-element`) groups by any such element, and the
   last group is "Not assigned to any element". Requirement-to-requirement and derive links are not on it.
 - WP3 (Sonnet): acceptance `requirementLayers.test.ts` (updated) + all reporting tests.
+
+## Iteration 3 (user, 2026-12-03): layout quality
+
+Acceptance `requirementLayerLayout.test.ts` (example + 12-requirement model): no box overlaps (≥4px gap), no line
+through a box, no collinear line overlaps, no label over a box or label, nothing cut off, 3.4 top-down by
+containment/derivation, 3.5 elements tier above requirements tier, zero crossings in the example model and at most
+edges/4 in the larger one (result: 0 in all four). WP3 (Sonnet) verified by Opus: 264 tests pass, diagrams inspected.
