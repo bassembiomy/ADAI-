@@ -1,0 +1,282 @@
+/**
+ * Acceptance (Opus): on a model the size of the user's (≈180 requirements in nested packages, 40 blocks, connectors
+ * satisfying interface requirements) the requirement layers are split by requirement package, and every figure is
+ * readable on an A4 page: no figure wider than 1100 or taller than 1500 diagram units (≥ 70 % scale on the page),
+ * with no overlapping boxes, lines or labels. Connectors are named by their ends, not «element» Assembly.
+ */
+import { describe, expect, it } from 'vitest';
+import { createEmptyRepository } from '../../../engine/sysml/model';
+import { buildTraceabilityMatrix, computeCoverageMetrics } from '../../../engine/sysml/rtm';
+import type { BlockData } from '../../../types/sysml_types';
+import { buildSystemReport, type SystemReportInput } from './buildSystemReport';
+import { edgeNodeCollisions, figuresOf, labelCollisions, outsideViewBox, parseFigure, type FigureGeometry } from '../figureGeometry.testutil';
+import { boxesIntersect, type Pt } from '../reportSvgGeometry';
+
+const MAX_W = 1100;
+const MAX_H = 1500;
+
+// ---------------------------------------------------------------------------------------------------------------
+// Model
+// ---------------------------------------------------------------------------------------------------------------
+const LEAVES: [string, string, string, number][] = [
+  // [package id, parent group, leaf name, requirement count]
+  ['p0101', 'g01', '01.01 Cooking Functions', 25],
+  ['p0102', 'g01', '01.02 User Operation', 15],
+  ['p0103', 'g01', '01.03 Performance', 9],
+  ['p0104', 'g01', '01.04 Physical Architecture', 14],
+  ['p0201', 'g02', '02.01 Power Board', 25],
+  ['p0202', 'g02', '02.02 Controller', 7],
+  ['p0203', 'g02', '02.03 Touch Panel Board', 13],
+  ['p0701', 'g07', '07.01 Power Board and Controller', 40],
+  ['p0702', 'g07', '07.02 Door and Handle', 32],
+];
+const GROUPS: Record<string, string> = { g01: '01 System', g02: '02 Hardware', g07: '07 Interface' };
+const BLOCKS = 40;
+
+interface Built { input: SystemReportInput; reqPkg: Map<string, string>; assignments: [string, string][]; containment: [string, string][]; connectorIds: string[] }
+
+function build(): Built {
+  const repo = createEmptyRepository();
+  const R = repo as any;
+  R.revision = 968;
+  for (const [id, name] of Object.entries(GROUPS)) R.packages[id] = { id, kind: 'package', name, namespace: [], ownerId: 'model' };
+  for (const [id, parent, name] of LEAVES) R.packages[id] = { id, kind: 'package', name, namespace: [], ownerId: parent };
+  R.packages.pkg_arch = { id: 'pkg_arch', kind: 'package', name: 'Architecture', namespace: [], ownerId: 'model' };
+
+  const hierarchyBlocks: BlockData[] = [];
+  for (let b = 0; b < BLOCKS; b++) {
+    const id = `blk${b}`;
+    R.definitions[id] = {
+      id, kind: 'block', name: `Component ${b}`, namespace: [], ownerId: 'pkg_arch', isAbstract: false, isLeaf: false,
+      properties: [], operations: [], constraints: [],
+      ports: [{ id: `${id}_in`, name: `in${b}`, direction: 'in' }, { id: `${id}_out`, name: `out${b}`, direction: 'out' }],
+    };
+    hierarchyBlocks.push({ id, name: `Component ${b}`, stereotype: 'block', x: 0, y: 0, width: 160, height: 100, properties: [], operations: [], constraints: [], classes: [], ports: [] } as BlockData);
+  }
+  // A system block with parts, owning the interface connectors.
+  R.definitions.sys = { id: 'sys', kind: 'block', name: 'Product', namespace: [], ownerId: 'pkg_arch', isAbstract: false, isLeaf: false, properties: [], operations: [], constraints: [], ports: [] };
+  for (let b = 0; b < 10; b++) R.usages[`pu${b}`] = { id: `pu${b}`, kind: 'part', name: `unit${b}`, ownerId: 'sys', typeId: `blk${b}`, multiplicity: { lower: 1, upper: 1, ordered: false, unique: true } };
+  const connectorIds: string[] = [];
+  for (let c = 0; c < 20; c++) {
+    const a = c % 10; const b = (c + 3) % 10;
+    const id = `conn${c}`;
+    connectorIds.push(id);
+    R.connectors[id] = {
+      id, kind: c % 3 === 0 ? 'delegation' : 'assembly', ownerId: 'sys',
+      sourcePortId: `blk${a}_out`, targetPortId: `blk${b}_in`,
+      sourceEnd: { path: [`pu${a}`], portId: `blk${a}_out` }, targetEnd: { path: [`pu${b}`], portId: `blk${b}_in` },
+    };
+  }
+
+  const reqPkg = new Map<string, string>();
+  const assignments: [string, string][] = [];
+  const containment: [string, string][] = [];
+  let n = 0; let relN = 0;
+  const rel = (kind: string, s: string, t: string) => { const id = `rel${relN++}`; R.relationships[id] = { id, kind, sourceId: s, targetId: t }; };
+  for (const [pkg, , , count] of LEAVES) {
+    const ids: string[] = [];
+    for (let i = 0; i < count; i++) {
+      const id = `rq${n}`; n++;
+      // Every fifth requirement starts a small containment tree (owner = a requirement), like grouped requirements.
+      const owner = i % 5 !== 0 && ids.length ? ids[i - (i % 5)] : pkg;
+      R.requirements[id] = {
+        id, kind: 'requirement', name: `Requirement ${n} of ${pkg}`, namespace: [], ownerId: owner,
+        requirementId: `REQ-${String(n).padStart(3, '0')}`, text: `Requirement ${n} shall hold.`, status: 'approved', version: '1', priority: 'medium',
+      };
+      if (owner !== pkg) containment.push([owner, id]);
+      reqPkg.set(id, pkg);
+      ids.push(id);
+      if (i % 7 === 3 && i > 0) rel('deriveReqt', id, ids[i - 2]);
+      if (pkg.startsWith('p07')) {
+        const conn = connectorIds[(n * 7) % connectorIds.length];
+        rel('satisfy', conn, id); assignments.push([conn, id]);
+      } else {
+        const b1 = `blk${(n * 3) % BLOCKS}`;
+        rel('satisfy', b1, id); assignments.push([b1, id]);
+        if (i % 4 === 0) { const b2 = `blk${(n * 3 + 11) % BLOCKS}`; rel(i % 8 === 0 ? 'refine' : 'trace', b2, id); assignments.push([b2, id]); }
+      }
+    }
+  }
+  // A few derivations across packages.
+  rel('deriveReqt', 'rq30', 'rq2'); rel('deriveReqt', 'rq120', 'rq60');
+
+  const matrix = buildTraceabilityMatrix(repo);
+  const input: SystemReportInput = {
+    projectName: 'Large', author: 'A', engineVersion: '1', generatedAt: new Date('2026-12-03T00:00:00Z'), repository: repo,
+    hierarchy: { blocks: hierarchyBlocks, parts: [], connectors: [], relationships: [], states: [], layers: [], transitions: [], junctions: [] },
+    diagnostics: { errors: [], removedRelationshipIds: [], removedConnectorIds: [] },
+    traceability: { matrix, metrics: computeCoverageMetrics(matrix), repositoryRevision: repo.revision, diagnostics: [] },
+  };
+  return { input, reqPkg, assignments, containment, connectorIds };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------------------------------------------
+function sectionBody(html: string, id: string): string {
+  const open = new RegExp(`<h([2-6]) id="${id}"`).exec(html);
+  expect(open, `heading ${id}`).not.toBeNull();
+  const level = Number(open![1]);
+  const rest = html.slice(open!.index + 10);
+  const next = new RegExp(`<h[2-${level}] id="`).exec(rest);
+  return next ? rest.slice(0, next.index) : rest;
+}
+
+/** h4 subsections of a section: number, title, body. */
+function subsections(html: string, parent: string): { number: string; title: string; body: string }[] {
+  const body = sectionBody(html, `sec-${parent.replace(/\./g, '-')}`);
+  const out: { number: string; title: string; body: string }[] = [];
+  const re = /<h4 id="[^"]+"[^>]*><span class="sec-no">([^<]+)<\/span> ([^<]*)<\/h4>/g;
+  const heads = [...body.matchAll(re)];
+  heads.forEach((m, i) => out.push({ number: m[1], title: m[2], body: body.slice(m.index! + m[0].length, i + 1 < heads.length ? heads[i + 1].index : undefined) }));
+  return out;
+}
+
+function nodeOverlaps(g: FigureGeometry): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < g.nodes.length; i++) for (let j = i + 1; j < g.nodes.length; j++) {
+    if (boxesIntersect(g.nodes[i], g.nodes[j], -4)) out.push(`${g.nodes[i].id} / ${g.nodes[j].id}`);
+  }
+  return out;
+}
+
+const segs = (pts: Pt[]) => pts.slice(1).map((p, i) => [pts[i], p] as const);
+
+function edgeOverlaps(g: FigureGeometry): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < g.edges.length; i++) for (let j = i + 1; j < g.edges.length; j++) {
+    let hit = false;
+    for (const [a, b] of segs(g.edges[i].points)) {
+      for (const [c, d] of segs(g.edges[j].points)) {
+        const v = Math.abs(a.x - b.x) < 0.5 && Math.abs(c.x - d.x) < 0.5 && Math.abs(a.x - c.x) < 1.5;
+        const h = Math.abs(a.y - b.y) < 0.5 && Math.abs(c.y - d.y) < 0.5 && Math.abs(a.y - c.y) < 1.5;
+        let shared = 0;
+        if (v) shared = Math.min(Math.max(a.y, b.y), Math.max(c.y, d.y)) - Math.max(Math.min(a.y, b.y), Math.min(c.y, d.y));
+        if (h) shared = Math.min(Math.max(a.x, b.x), Math.max(c.x, d.x)) - Math.max(Math.min(a.x, b.x), Math.min(c.x, d.x));
+        if (shared > 6) { hit = true; break; }
+      }
+      if (hit) break;
+    }
+    if (hit) out.push(`${g.edges[i].id} / ${g.edges[j].id}`);
+  }
+  return out;
+}
+
+function crossings(g: FigureGeometry): number {
+  let n = 0;
+  for (let i = 0; i < g.edges.length; i++) for (let j = i + 1; j < g.edges.length; j++) {
+    for (const [a, b] of segs(g.edges[i].points)) for (const [c, d] of segs(g.edges[j].points)) {
+      const h1 = Math.abs(a.y - b.y) < 0.5; const h2 = Math.abs(c.y - d.y) < 0.5;
+      if (h1 === h2) continue;
+      const [p, q, u, v] = h1 ? [a, b, c, d] : [c, d, a, b];
+      if (u.x > Math.min(p.x, q.x) + 1 && u.x < Math.max(p.x, q.x) - 1 && p.y > Math.min(u.y, v.y) + 1 && p.y < Math.max(u.y, v.y) - 1) n++;
+    }
+  }
+  return n;
+}
+
+const nodeIdsOf = (figure: string) => new Set(parseFigure(figure).nodes.map(x => x.id));
+const caption = (f: string) => /aria-label="([^"]*)"/.exec(f)?.[1] ?? '';
+
+// ---------------------------------------------------------------------------------------------------------------
+const model = build();
+const started = Date.now();
+const html = buildSystemReport(model.input);
+const buildMs = Date.now() - started;
+const pathOf = (pkg: string) => { const [, g, name] = LEAVES.find(l => l[0] === pkg)!; return `${GROUPS[g]} / ${name}`; };
+const expectedTitles = LEAVES.map(l => pathOf(l[0]));
+const only = subsections(html, '3.4');
+const assigned = subsections(html, '3.5');
+
+describe('requirement layers on a large model: split by package', () => {
+  it('builds the report in reasonable time', () => {
+    expect(buildMs).toBeLessThan(20_000);
+  });
+
+  it('3.4 has one numbered subsection per requirement package, titled by its package path, in package order', () => {
+    expect(only.map(s => s.title)).toEqual(expectedTitles);
+    expect(only.map(s => s.number)).toEqual(expectedTitles.map((_, i) => `3.4.${i + 1}`));
+    for (const s of only) expect(html, `contents entry ${s.number}`).toMatch(new RegExp(`<a href="#sec-3-4-${s.number.split('.')[2]}">`));
+  });
+
+  it('3.5 has one numbered subsection per requirement package, titled by its package path, in package order', () => {
+    expect(assigned.map(s => s.title)).toEqual(expectedTitles);
+    expect(assigned.map(s => s.number)).toEqual(expectedTitles.map((_, i) => `3.5.${i + 1}`));
+  });
+
+  it('3.4 draws every requirement in its own package subsection and in no other', () => {
+    for (const [i, [pkg]] of LEAVES.entries()) {
+      const drawn = new Set(figuresOf(only[i].body).flatMap(f => [...nodeIdsOf(f)]));
+      for (const [req, p] of model.reqPkg) {
+        if (p === pkg) expect(drawn.has(req), `${req} in ${pkg}`).toBe(true);
+        else expect(drawn.has(req), `${req} (of ${p}) not in ${pkg}`).toBe(false);
+      }
+      expect(only[i].body, `${pkg} table`).toContain('class="data req-only"');
+    }
+  });
+
+  it('3.4 keeps a contained requirement in the same figure as its owner, owner above', () => {
+    for (const [owner, owned] of model.containment) {
+      const s = only[LEAVES.findIndex(l => l[0] === model.reqPkg.get(owner))];
+      const fig = figuresOf(s.body).find(f => nodeIdsOf(f).has(owned));
+      expect(fig, `figure with ${owned}`).toBeDefined();
+      const g = parseFigure(fig!);
+      const a = g.nodes.find(x => x.id === owner); const b = g.nodes.find(x => x.id === owned)!;
+      expect(a, `${owner} drawn with ${owned}`).toBeDefined();
+      expect(a!.y + a!.height, `${owner} above ${owned}`).toBeLessThanOrEqual(b.y);
+    }
+  });
+
+  it('3.5 draws every assignment (element and requirement together) in the requirement\'s package subsection', () => {
+    for (const [element, req] of model.assignments) {
+      const s = assigned[LEAVES.findIndex(l => l[0] === model.reqPkg.get(req))];
+      const together = figuresOf(s.body).some(f => { const ids = nodeIdsOf(f); return ids.has(element) && ids.has(req); });
+      expect(together, `${element} -> ${req}`).toBe(true);
+    }
+  });
+
+  it('3.5 puts the elements on the tier above the requirements in every figure', () => {
+    const reqIds = new Set(model.reqPkg.keys());
+    for (const s of assigned) for (const f of figuresOf(s.body)) {
+      const g = parseFigure(f);
+      const reqs = g.nodes.filter(x => reqIds.has(x.id)); const others = g.nodes.filter(x => !reqIds.has(x.id));
+      if (!reqs.length || !others.length) continue;
+      expect(Math.max(...others.map(x => x.y + x.height)), caption(f)).toBeLessThanOrEqual(Math.min(...reqs.map(x => x.y)));
+    }
+  });
+
+  it('every requirement-layer figure fits an A4 page at 70 % scale or more', () => {
+    const figs = [...only, ...assigned].flatMap(s => figuresOf(s.body));
+    expect(figs.length).toBeGreaterThanOrEqual(LEAVES.length * 2);
+    for (const f of figs) {
+      const { viewBox } = parseFigure(f);
+      expect(viewBox.width, `${caption(f)} width`).toBeLessThanOrEqual(MAX_W);
+      expect(viewBox.height, `${caption(f)} height`).toBeLessThanOrEqual(MAX_H);
+    }
+  });
+
+  it('every requirement-layer figure has no overlapping boxes, lines or labels, nothing cut off, few crossings', () => {
+    for (const s of [...only, ...assigned]) for (const f of figuresOf(s.body)) {
+      const g = parseFigure(f); const c = caption(f);
+      expect(nodeOverlaps(g), `${c}: boxes`).toEqual([]);
+      expect(edgeNodeCollisions(g), `${c}: lines through boxes`).toEqual([]);
+      expect(edgeOverlaps(g), `${c}: lines over lines`).toEqual([]);
+      expect(labelCollisions(g), `${c}: labels`).toEqual([]);
+      expect(outsideViewBox(g), `${c}: cut off`).toEqual([]);
+      expect(crossings(g), `${c}: crossings`).toBeLessThanOrEqual(Math.floor(g.edges.length / 4));
+    }
+  });
+
+  it('names connectors by their ends («connector» unit0.out0 → unit3.in3), never «element» Assembly / Delegation', () => {
+    const sec = sectionBody(html, 'sec-3-5');
+    expect(sec).not.toMatch(/(«|&laquo;)element(»|&raquo;)\s*(<[^>]+>\s*)*(Assembly|Delegation)/);
+    expect(sec).toMatch(/(«|&laquo;)connector(»|&raquo;)/);
+    // conn0 joins unit0.out0 to unit3.in3
+    expect(sec).toMatch(/unit0\.out0\s*(→|&#8594;|&rarr;|-&gt;)\s*unit3\.in3/);
+    for (const s of assigned) {
+      const groupLabels = [...s.body.matchAll(/<tr class="req-group"><td>([\s\S]*?)<\/td>/g)].map(m => m[1].replace(/<[^>]+>/g, '').trim());
+      const connectorLabels = groupLabels.filter(l => /connector/.test(l));
+      expect(new Set(connectorLabels).size, `${s.title}: connector groups are distinguishable`).toBe(connectorLabels.length);
+    }
+  });
+});

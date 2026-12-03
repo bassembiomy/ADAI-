@@ -48,3 +48,11 @@ Acceptance `requirementLayerLayout.test.ts` (example + 12-requirement model): no
 through a box, no collinear line overlaps, no label over a box or label, nothing cut off, 3.4 top-down by
 containment/derivation, 3.5 elements tier above requirements tier, zero crossings in the example model and at most
 edges/4 in the larger one (result: 0 in all four). WP3 (Sonnet) verified by Opus: 264 tests pass, diagrams inspected.
+
+## Iteration 4 (user review of My_Project_Report.html, 2026-12-03): split by package
+
+Review of the user's report (179 requirements, 75 assigned elements): 3.4 was one 16,656-unit-wide figure and 3.5 one
+33,918-unit-wide figure (unreadable at page width, ~21x / ~43x shrink); 31 connector groups were shown as «element»
+Assembly / Delegation. Fix: 3.4.N and 3.5.N per requirement package (package path title, package order), each split
+into views that fit A4 at ≥70 % (≤1100 × 1500 units), connectors shown as «connector» a.port → b.port.
+Acceptance: `requirementLayerPackages.test.ts` (180-requirement model) + all earlier layer tests.
