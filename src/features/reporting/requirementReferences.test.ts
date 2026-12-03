@@ -23,7 +23,7 @@ describe('parseRequirementReferences', () => {
 
 describe('insertRequirementReference', () => {
   it('appends at the end by default, separated by a space', () => {
-    expect(insertRequirementReference('The brake shall act', 'REQ-002')).toEqual({ text: 'The brake shall act [[REQ-002]]', cursor: 32 });
+    expect(insertRequirementReference('The brake shall act', 'REQ-002')).toEqual({ text: 'The brake shall act [[REQ-002]]', cursor: 31 });
   });
 
   it('adds no space to empty text or after whitespace', () => {

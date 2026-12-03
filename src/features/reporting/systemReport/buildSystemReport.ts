@@ -7,6 +7,7 @@ import type { BlockData, ConnectorData, PartData, RelationshipData } from '../..
 import type { Layer, StateData } from '../../../types/sm_types';
 import { hasSysmlReference, resolveSysmlReferenceLabel, sysmlObjectLabel, friendlySysmlKind } from '../../sysml/sysmlDisplayLabel';
 import { escapeHtml } from '../reportDiagramModel';
+import { parseRequirementReferences, renderRequirementText } from '../requirementReferences';
 import {
   renderBddDiagram, renderIbdDiagram, renderRequirementsDiagram, renderStateMachineDiagrams,
 } from '../reportDiagrams';
@@ -77,13 +78,16 @@ function here(){return cur();}
 function refresh(){var b=btn('back'),f=btn('forward');if(b){b.disabled=!back.length;b.title=back.length?'Back to: '+back[back.length-1].label:'Back';}if(f){f.disabled=!fwd.length;f.title=fwd.length?'Forward to: '+fwd[fwd.length-1].label:'Forward';}}
 function highlight(el){if(hlTimer){clearTimeout(hlTimer);hlTimer=null;}var old=document.querySelectorAll('.nav-target');for(var i=0;i<old.length;i++)old[i].classList.remove('nav-target');if(!el||!el.classList)return;el.classList.add('nav-target');hlTimer=setTimeout(function(){el.classList.remove('nav-target');hlTimer=null;},1800);}
 function goTo(el){var top=el.getBoundingClientRect().top+window.scrollY-barH()-8;window.scrollTo(window.scrollX,Math.max(0,top));highlight(el);}
-function follow(id){var el=document.getElementById(id);if(!el)return false;back.push(here());fwd.length=0;goTo(el);refresh();return true;}
+function follow(id){var el=document.getElementById(id);if(!el)return false;clearRet();back.push(here());fwd.length=0;goTo(el);refresh();return true;}
 function go(from,to){if(!from.length)return;to.push(here());var p=from.pop();window.scrollTo(p.x,p.y);refresh();}
-function doBack(){go(back,fwd);}
-function doFwd(){go(fwd,back);}
+function clearRet(){var o=document.querySelectorAll('.req-return');for(var i=0;i<o.length;i++)o[i].parentNode.removeChild(o[i]);}
+function doBack(){clearRet();go(back,fwd);}
+function doFwd(){clearRet();go(fwd,back);}
 document.addEventListener('click',function(e){
 if(e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;
 var t=e.target;if(!t||!t.closest)return;
+var rb=t.closest('.req-return');
+if(rb){e.preventDefault();doBack();return;}
 var nb=t.closest('[data-nav]');
 if(nb&&bar&&bar.contains(nb)){if(nb.disabled)return;var k=nb.getAttribute('data-nav');
 if(k==='back')doBack();else if(k==='forward')doFwd();else if(k==='contents')follow('contents');else if(k==='top'){back.push(here());fwd.length=0;window.scrollTo(0,0);refresh();}
@@ -94,6 +98,8 @@ if(h.charAt(0)!=='#'||h.length<2)return;
 var id=h.slice(1);try{id=decodeURIComponent(id);}catch(_){}
 if(!document.getElementById(id))return;
 e.preventDefault();follow(id);
+if(a.classList&&a.classList.contains('req-ref')){var src=a.closest('.req-spec'),dst=document.getElementById(id),spec=dst&&dst.closest('.req-spec');
+if(src&&spec){var hd=src.querySelector('.req-spec-head'),b=document.createElement('button');b.type='button';b.className='req-return';b.textContent='\u21a9 Back to '+((hd&&hd.textContent)||'').replace(/\\s+/g,' ').trim();spec.appendChild(b);}}
 });
 document.addEventListener('keydown',function(e){
 if(!e.altKey||e.ctrlKey||e.metaKey||e.shiftKey)return;
@@ -307,6 +313,14 @@ export function buildSystemReport(input: SystemReportInput): string {
   /** Requirement diagram subsections each element is shown on. */
   const shownOn = new Map<string, { anchor: string; name: string }[]>();
   let reqRowsRendered = false;
+  /** Filled once the requirement rows exist: Id -> row, and requirement -> requirements whose text references it. */
+  const reqRowById = new Map<string, ReqRow>();
+  const referencedBy = new Map<string, string[]>();
+  const reqText = (r: ReqRow): string => renderRequirementText(r.text, refId => {
+    const t = reqRowById.get(refId);
+    if (!t) return undefined;
+    return { href: `#${reqAnchor(t.elementId)}`, label: `${t.id} ${t.name}`.trim(), self: t.elementId === r.elementId };
+  }, esc);
 
   // Relationships and owned requirements indexed once, so the specifications stay linear in the model size.
   const relsByEnd = new Map<string, RelationshipData[]>();
@@ -347,6 +361,7 @@ export function buildSystemReport(input: SystemReportInput): string {
       ['Traced from', ends(rel => rel.type === 'trace' && rel.targetId === id ? rel.sourceId : undefined)],
       ['Traces to', ends(rel => rel.type === 'trace' && rel.sourceId === id ? rel.targetId : undefined)],
       ['Copied from', ends(rel => rel.type === 'copy' && rel.sourceId === id ? rel.targetId : undefined)],
+      ['Referenced by', referencedBy.get(id) ?? []],
     ];
     const ownerPkg = owner && repo.packages[owner] ? sysmlObjectLabel(repo.packages[owner], 'Package') : undefined;
     const req = repo.requirements[id];
@@ -361,7 +376,7 @@ export function buildSystemReport(input: SystemReportInput): string {
     const diagrams = shownOn.get(id) ?? [];
     return `<div class="req-spec" id="${reqAnchor(id)}">
 <div class="req-spec-head"><code>${esc(r.id)}</code> <strong>${esc(r.name)}</strong></div>
-<div class="req-spec-text">${r.text ? esc(r.text) : '<span class="muted">No requirement text.</span>'}</div>
+<div class="req-spec-text">${r.text ? reqText(r) : '<span class="muted">No requirement text.</span>'}</div>
 <div class="req-spec-facts">${facts.map(([k, v]) => `<span><em>${k}:</em> ${v}</span>`).join('')}</div>
 ${req?.rationale ? `<div class="req-spec-rationale"><em>Rationale:</em> ${esc(req.rationale)}</div>` : ''}
 ${req?.attachments?.length ? `<div class="req-spec-attachments"><em>Attachments:</em> ${req.attachments.map(a => {
@@ -516,7 +531,14 @@ ${req?.attachments?.length ? `<div class="req-spec-attachments"><em>Attachments:
     if (reqRows.length === 0) body.push(notModelled());
     else {
       reqRowsRendered = true;
-      body.push('<p>Requirements are presented as in the model: first the requirement diagrams as drawn, then the requirement table (nested by containment and derivation), then one specification per requirement with every relationship it takes part in. Select a requirement in a diagram or a table to open its specification; the specification links back to the diagrams that show it and to the elements that satisfy, verify, refine or trace it.</p>');
+      for (const r of reqRows) if (r.id && !reqRowById.has(r.id)) reqRowById.set(r.id, r);
+      for (const r of reqRows) {
+        for (const refId of parseRequirementReferences(r.text)) {
+          const t = reqRowById.get(refId);
+          if (t && t.elementId !== r.elementId) referencedBy.set(t.elementId, [...new Set([...(referencedBy.get(t.elementId) ?? []), r.elementId])]);
+        }
+      }
+      body.push('<p>Requirements are presented as in the model: first the requirement diagrams as drawn, then the requirement table (nested by containment and derivation), then one specification per requirement with every relationship it takes part in, then the requirements on their own (3.4) and grouped by the blocks they are assigned to (3.5). A <code>[[Id]]</code> in a requirement text is a link to the referenced requirement. Select a requirement in a diagram or a table to open its specification; the specification links back to the diagrams that show it and to the elements that satisfy, verify, refine or trace it.</p>');
 
       // 3.1 Diagrams: one figure per Requirement diagram of the model, as drawn in the editor.
       body.push(num.heading(3, '3.1', 'Requirement diagrams'));
@@ -546,13 +568,79 @@ ${req?.attachments?.length ? `<div class="req-spec-attachments"><em>Attachments:
           String(i + 1),
           `<a href="#${reqAnchor(r.elementId)}"><code>${esc(r.id)}</code></a>`,
           `<div style="padding-left:${r.level * 14}px">${r.level > 0 ? '&#8627; ' : ''}<a href="#${reqAnchor(r.elementId)}"><strong>${esc(r.name)}</strong></a></div>`,
-          r.text ? esc(r.text) : dash, statusBadge(r.status), esc(r.priority), esc(r.owner),
+          r.text ? reqText(r) : dash, statusBadge(r.status), esc(r.priority), esc(r.owner),
         ]),
       }));
 
       // 3.3 Specifications: everything one requirement takes part in, linked both ways.
       body.push(num.heading(3, '3.3', 'Requirement specifications'));
       body.push(reqRows.map(r => renderRequirementSpec(r)).join('\n'));
+
+      // 3.4 Requirements only: flat, no relationships.
+      const reqLinks = (r: ReqRow): [string, string] => [
+        `<a href="#${reqAnchor(r.elementId)}"><code>${esc(r.id)}</code></a>`,
+        `<a href="#${reqAnchor(r.elementId)}"><strong>${esc(r.name)}</strong></a>`,
+      ];
+      body.push(num.heading(3, '3.4', 'Requirements only'));
+      body.push(num.table({
+        caption: 'Requirements without their relationships',
+        className: 'req-only',
+        head: ['Id', 'Name', 'Text'],
+        rows: reqRows.map(r => [...reqLinks(r), r.text ? reqText(r) : dash]),
+      }));
+
+      // 3.5 Requirements by block: grouped by the blocks they are assigned to.
+      body.push(num.heading(3, '3.5', 'Requirements by block'));
+      const ASSIGN = new Set(['satisfy', 'refine', 'trace', 'allocate', 'verify']);
+      const blockOrder: string[] = [];
+      const blockNames = new Map<string, string>();
+      for (const b of h.blocks) {
+        if (NON_BLOCK_STEREOTYPES.has(b.stereotype)) continue;
+        blockOrder.push(b.id); blockNames.set(b.id, sysmlObjectLabel(b as BlockData, 'Block'));
+      }
+      for (const d of Object.values(repo.definitions)) {
+        if (d.kind !== 'block' || blockNames.has(d.id)) continue;
+        blockOrder.push(d.id); blockNames.set(d.id, sysmlObjectLabel(d, 'Block'));
+      }
+      const reqRowByElement = new Map(reqRows.map(r => [r.elementId, r]));
+      const kindsByBlock = new Map<string, Map<string, Set<string>>>();
+      const addLink = (kind: string, a: string, b: string) => {
+        if (!ASSIGN.has(kind)) return;
+        for (const [blockId, reqId] of [[a, b], [b, a]]) {
+          if (!blockNames.has(blockId) || !reqRowByElement.has(reqId)) continue;
+          const perReq = kindsByBlock.get(blockId) ?? new Map<string, Set<string>>();
+          perReq.set(reqId, new Set([...(perReq.get(reqId) ?? []), kind]));
+          kindsByBlock.set(blockId, perReq);
+        }
+      };
+      for (const rel of h.relationships) addLink(rel.type, rel.sourceId, rel.targetId);
+      for (const rel of Object.values(repo.relationships)) addLink(rel.kind, rel.sourceId, rel.targetId);
+      const assigned = new Set<string>();
+      const layerRows: { cells: string[]; className?: string }[] = [];
+      for (const blockId of blockOrder) {
+        const perReq = kindsByBlock.get(blockId);
+        if (!perReq || perReq.size === 0) continue;
+        const href = elementHref(blockId);
+        const name = esc(blockNames.get(blockId)!);
+        layerRows.push({ cells: [href ? `<a href="${href}"><strong>${name}</strong></a>` : `<strong>${name}</strong>`, '', '', ''], className: 'req-group' });
+        for (const r of reqRows) {
+          const kinds = perReq.get(r.elementId);
+          if (!kinds) continue;
+          assigned.add(r.elementId);
+          layerRows.push({ cells: [`<code>${esc(r.id)}</code>`, reqLinks(r)[1], r.text ? reqText(r) : dash, [...kinds].map(k => `&laquo;${esc(k)}&raquo;`).join(', ')] });
+        }
+      }
+      const unassigned = reqRows.filter(r => !assigned.has(r.elementId));
+      if (unassigned.length > 0) {
+        layerRows.push({ cells: ['Not assigned to any block', '', '', ''], className: 'req-group req-group-none' });
+        for (const r of unassigned) layerRows.push({ cells: [`<code>${esc(r.id)}</code>`, reqLinks(r)[1], r.text ? reqText(r) : dash, dash] });
+      }
+      body.push(num.table({
+        caption: 'Requirements grouped by the block they are assigned to',
+        className: 'req-by-block',
+        head: ['Id', 'Name', 'Text', 'Link'],
+        rows: layerRows,
+      }));
     }
   }
 

@@ -179,4 +179,12 @@ figure.report-figure.fig-full svg { max-width:none !important; }
 @keyframes nav-flash { from { background-color:rgba(249,115,22,.35); } to { background-color:transparent; } }
 .nav-target { animation:nav-flash 1.8s ease-out; }
 @media print { .report-nav { display:none; } }
+a.req-ref { text-decoration:none; border-bottom:1px dotted var(--accent); white-space:nowrap; }
+.req-ref-missing { color:#b91c1c; opacity:.8; }
+.req-ref-self { font-weight:600; }
+.req-return { margin-top:6px; padding:2px 8px; font-size:9pt; cursor:pointer; border:1px solid var(--rule); border-radius:3px; background:var(--band); color:var(--navy); }
+.req-return:hover { border-color:var(--accent); }
+@media print { .req-return { display:none; } }
+table.req-by-block tr.req-group td { font-weight:700; background:var(--band); }
+table.req-by-block tr.req-group-none td { color:var(--muted); }
 `;
