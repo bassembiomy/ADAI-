@@ -56,3 +56,11 @@ Review of the user's report (179 requirements, 75 assigned elements): 3.4 was on
 Assembly / Delegation. Fix: 3.4.N and 3.5.N per requirement package (package path title, package order), each split
 into views that fit A4 at ≥70 % (≤1100 × 1500 units), connectors shown as «connector» a.port → b.port.
 Acceptance: `requirementLayerPackages.test.ts` (180-requirement model) + all earlier layer tests.
+
+## Log
+- WP4 (split by package, page-sized views, connector names) — verified, committed.
+- WP5 (3.5 two bands; 3.4 tree layout; no ids in connector names) — verified, committed.
+- WP6 (wide containment groups stacked under the owner) — verified, committed; render showed a "comb" of lines.
+- WP7 (containment drawn organisation-chart style: one trunk from the owner, bus per row, branches) — verified:
+  278 tests (reporting + picker), large model 77 figures, max 964 × 954, ≤1 crossing, build ≈0.2 s; renders inspected.
+- Open: requirement-to-requirement links to other packages are not drawn in 3.4 (they are in the specifications).

@@ -1241,10 +1241,31 @@ function layoutRequirementLayer(source: LayerSource, opts: { rankOverride?: Map<
     for (const [owner, kids] of childLists) {
       const widths = kids.map(k => sized.get(k)!.width + 32);
       if (widths.reduce((t, w) => t + w, 0) <= wrapBudget) continue;
-      const perRow = Math.max(1, Math.floor((wrapBudget - 18 * kids.length) / Math.max(...widths)));
+      let perRow = Math.max(1, Math.floor((wrapBudget - 36 - 160) / Math.max(...widths)));
+      if (perRow > 1 && perRow % 2 === 1) perRow--;
       wrappedOwners.add(owner);
       stackOf.set(owner, { perRow, colW: Math.max(...widths) });
-      kids.forEach((k, i) => { rowOfChild.set(k, Math.floor(i / perRow)); colOfChild.set(k, i % perRow); });
+      // Rows are filled in order; a requirement derived from a sibling goes to a later row than its supplier.
+      const kidSet = new Set(kids);
+      const suppliers = new Map<string, string[]>();
+      for (const e of es) if (kidSet.has(e.upper) && kidSet.has(e.lower)) suppliers.set(e.lower, [...(suppliers.get(e.lower) ?? []), e.upper]);
+      const remaining = [...kids]; const placedRow = new Map<string, number>(); const ordered: string[] = [];
+      for (let row = 0; remaining.length && row < kids.length * 2 + 2; row++) {
+        const supplierCols = (k: string) => (suppliers.get(k) ?? []).map(u => colOfChild.get(u)!);
+        const eligible = () => remaining.filter(k => (suppliers.get(k) ?? []).every(u => placedRow.has(u) && placedRow.get(u)! < row));
+        for (let c = 0; c < perRow; c++) {
+          const el = eligible();
+          if (!el.length) break;
+          // A derived requirement stands in the column of its supplier, so the line between them stays short and vertical.
+          const pick = el.find(k => supplierCols(k).includes(c)) ?? el.find(k => supplierCols(k).length === 0)
+            ?? (el.some(k => supplierCols(k).some(d => d > c)) ? undefined : el[0]);
+          if (!pick) continue;
+          remaining.splice(remaining.indexOf(pick), 1);
+          placedRow.set(pick, row); rowOfChild.set(pick, row); colOfChild.set(pick, c); ordered.push(pick);
+        }
+      }
+      for (const k of remaining) { rowOfChild.set(k, 1 + Math.max(...[...rowOfChild.values()])); colOfChild.set(k, 0); ordered.push(k); }
+      childLists.set(owner, ordered);
     }
   }
   const preds = new Map<string, { id: string; delta: number }[]>();
@@ -1271,26 +1292,34 @@ function layoutRequirementLayer(source: LayerSource, opts: { rankOverride?: Map<
     const it: Item = { key: n.id, node: n.id, w: sz.width, h: sz.height, x: 0, rank: rank.get(n.id)! };
     rows[it.rank].push(it); itemOfNode.set(n.id, it);
   }
+  // Stacked owners: one shared channel item per stacked row, between the left and the right columns of children.
+  const trunkItem = new Map<string, Item>(); const trunkOwner = new Map<string, string>();
+  const stackLastRank = new Map<string, number>();
+  for (const owner of wrappedOwners) {
+    const kids = childLists.get(owner)!;
+    const last = Math.max(...kids.map(k => rank.get(k)!));
+    stackLastRank.set(owner, last);
+    for (let r = rank.get(owner)! + 1; r <= last; r++) {
+      const t: Item = { key: `t-${owner}-${r}`, w: 36, h: 0, x: 0, rank: r };
+      rows[r].push(t); trunkItem.set(t.key, t); trunkOwner.set(t.key, owner);
+    }
+  }
+  const isGroupEdge = (e: E) => e.keyword === 'contains' && parent.get(e.lower) === e.upper;
   const chains = es.map(e => {
     const chain = [itemOfNode.get(e.upper)!];
     for (let r = rank.get(e.upper)! + 1; r < rank.get(e.lower)!; r++) {
+      const shared = isGroupEdge(e) && wrappedOwners.has(e.upper) ? trunkItem.get(`t-${e.upper}-${r}`) : undefined;
+      if (shared) { chain.push(shared); continue; }
       const d: Item = { key: `d${e.idx}-${r}`, w: 14, h: 0, x: 0, rank: r };
       rows[r].push(d); chain.push(d);
     }
     chain.push(itemOfNode.get(e.lower)!);
     return chain;
   });
-  // Trunks of stacked owners: one fixed slot per line, to the left of the block, deepest line leftmost.
-  const trunkSlot = new Map<string, { owner: string; t: number; total: number }>();
-  for (const owner of wrappedOwners) {
-    const list = es.map((e, ci) => ({ e, ci })).filter(({ e, ci }) => e.keyword === 'contains' && e.upper === owner && parent.get(e.lower) === owner && chains[ci].length > 2)
-      .sort((a, b) => rank.get(b.e.lower)! - rank.get(a.e.lower)! || (childLists.get(owner)!.indexOf(a.e.lower) - childLists.get(owner)!.indexOf(b.e.lower)));
-    list.forEach(({ ci }, t) => chains[ci].forEach((it, i) => { if (i > 0 && i < chains[ci].length - 1) trunkSlot.set(it.key, { owner, t, total: list.length }); }));
-  }
   const nbrUp = new Map<string, Item[]>(); const nbrDown = new Map<string, Item[]>();
   for (const chain of chains) chain.forEach((it, i) => {
-    if (i > 0) nbrUp.set(it.key, [...(nbrUp.get(it.key) ?? []), chain[i - 1]]);
-    if (i < chain.length - 1) nbrDown.set(it.key, [...(nbrDown.get(it.key) ?? []), chain[i + 1]]);
+    if (i > 0 && !(nbrUp.get(it.key) ?? []).includes(chain[i - 1])) nbrUp.set(it.key, [...(nbrUp.get(it.key) ?? []), chain[i - 1]]);
+    if (i < chain.length - 1 && !(nbrDown.get(it.key) ?? []).includes(chain[i + 1])) nbrDown.set(it.key, [...(nbrDown.get(it.key) ?? []), chain[i + 1]]);
   });
   const pos = new Map<string, number>();
   const reindex = (row: Item[]) => row.forEach((it, i) => pos.set(it.key, i));
@@ -1322,6 +1351,7 @@ function layoutRequirementLayer(source: LayerSource, opts: { rankOverride?: Map<
     const lists = new Map<string, string[]>();
     const ROOT = '\u0000root';
     for (const n of source.nodes) { const k = parent.get(n.id) ?? ROOT; lists.set(k, [...(lists.get(k) ?? []), n.id]); }
+    for (const owner of wrappedOwners) lists.set(owner, [...childLists.get(owner)!]);
     const preIndex = new Map<string, number>();
     const applyForest = () => {
       preIndex.clear();
@@ -1336,10 +1366,18 @@ function layoutRequirementLayer(source: LayerSource, opts: { rankOverride?: Map<
       for (const row of rows) for (const it of row) if (it.node) keyOf.set(it.key, preIndex.get(it.node)!);
       chains.forEach((chain, ci) => {
         const first = keyOf.get(chain[0].key)!; const last = keyOf.get(chain[chain.length - 1].key)!;
-        const trunk = es[ci].keyword === 'contains' && parent.get(es[ci].lower) === es[ci].upper;
-        // The lines of a stacked owner run down a trunk at the left of its block, the deepest first.
-        chain.forEach((it, i) => { if (i > 0 && i < chain.length - 1) keyOf.set(it.key, trunk ? first + 0.5 - 0.001 * rank.get(es[ci].lower)! + 1e-6 * last : (first + last) / 2 + 0.001 * i); });
+        chain.forEach((it, i) => { if (i > 0 && i < chain.length - 1 && !trunkOwner.has(it.key)) keyOf.set(it.key, (first + last) / 2 + 0.001 * i); });
+        void ci;
       });
+      // A stacked row's channel sits between its left and right columns.
+      for (const [key, owner] of trunkOwner) {
+        const t = trunkItem.get(key)!; const kids = childLists.get(owner)!; const st = stackOf.get(owner)!;
+        const leftCols = Math.ceil(st.perRow / 2);
+        const inRow = kids.filter(k => rank.get(k) === t.rank);
+        const leftmost = inRow.filter(k => colOfChild.get(k)! < leftCols);
+        const anchor = leftmost.length ? leftmost[leftmost.length - 1] : undefined;
+        keyOf.set(key, anchor ? keyOf.get(anchor)! + 0.5 : (inRow.length ? keyOf.get(inRow[0])! - 0.5 : keyOf.get(owner)! + 0.5));
+      }
       for (const row of rows) { row.sort((x, y) => keyOf.get(x.key)! - keyOf.get(y.key)!); reindex(row); }
     };
     const snapshot = () => new Map([...lists.entries()].map(([k, v]) => [k, [...v]]));
@@ -1418,19 +1456,17 @@ function layoutRequirementLayer(source: LayerSource, opts: { rankOverride?: Map<
     const y = row.map((it, i) => {
       // A box follows the real boxes it is connected to (through the pass-through slots), so stacked rows share one centre.
       const real = (n: Item): Item => { let cur = n; for (let g = 0; g < 200 && cur.node === undefined; g++) { const nx = (nbrs.get(cur.key) ?? [])[0]; if (!nx) break; cur = nx; } return cur; };
-      const slotInfo = trunkSlot.get(it.key);
-      if (slotInfo) {
-        const o = itemOfNode.get(slotInfo.owner)!; const st = stackOf.get(slotInfo.owner)!;
-        const blockLeft = o.x + o.w / 2 - (st.perRow * st.colW - 32) / 2;
-        return blockLeft - 32 - (slotInfo.total - slotInfo.t) * 18 - off[i];
-      }
+      if (it.node !== undefined && wrappedOwners.has(it.node) && nbrs === nbrDown) return it.x - off[i];
+      const tOwner = trunkOwner.get(it.key);
+      if (tOwner) { const o = itemOfNode.get(tOwner)!; return o.x + o.w / 2 - it.w / 2 - off[i]; }
       const owner = it.node !== undefined ? parent.get(it.node) : undefined;
       const stack = owner ? stackOf.get(owner) : undefined;
       if (owner && stack) {
-        // Stacked children: a fixed column grid centred under the owner.
+        // Stacked children: columns left and right of the central channel, right-aligned / left-aligned on a fixed grid.
         const o = itemOfNode.get(owner)!;
-        const slot = o.x + o.w / 2 - (stack.perRow * stack.colW - 32) / 2 + colOfChild.get(it.node!)! * stack.colW + (stack.colW - 32) / 2;
-        return slot - it.w / 2 - off[i];
+        const centre = o.x + o.w / 2; const col = colOfChild.get(it.node!)!; const leftCols = Math.ceil(stack.perRow / 2);
+        if (col < leftCols) return centre - 18 - 32 - (leftCols - 1 - col) * stack.colW - it.w - off[i];
+        return centre + 18 + 32 + (col - leftCols) * stack.colW - off[i];
       }
       const ns = (nbrs.get(it.key) ?? []).map(n => (it.node !== undefined ? real(n) : n));
       return (ns.length ? ns.reduce((t, n) => t + n.x + n.w / 2, 0) / ns.length - it.w / 2 : it.x) - off[i];
@@ -1464,19 +1500,37 @@ function layoutRequirementLayer(source: LayerSource, opts: { rankOverride?: Map<
     return chosen;
   };
   const xs: number[][] = es.map(() => []);
+  const groupIds = new Map<string, number>([...new Set(es.filter(isGroupEdge).map(e => e.upper))].map((o, i) => [o, -(i + 1)]));
+  const groupX = new Map<string, number>();
+  const center = (it: Item) => it.x + it.w / 2;
+  // One trunk per owner: it leaves the owner at its centre and runs straight down through every stacked row's channel.
+  for (const [owner, gid] of groupIds) {
+    const it = itemOfNode.get(owner)!;
+    const gaps: number[] = [];
+    for (let r = it.rank; r < Math.max(it.rank + 1, stackLastRank.get(owner) ?? 0); r++) gaps.push(r);
+    groupX.set(owner, claim(gaps, gid, center(it), it.x + 6, it.x + it.w - 6));
+  }
   chains.forEach((chain, ei) => {
     chain.forEach((it, i) => {
-      if (i > 0 && i < chain.length - 1) xs[ei][i] = claim([it.rank - 1, it.rank], ei, it.x + it.w / 2, it.x + 1, it.x + it.w - 1);
+      if (i > 0 && i < chain.length - 1) {
+        xs[ei][i] = trunkOwner.has(it.key) ? groupX.get(trunkOwner.get(it.key)!)! : claim([it.rank - 1, it.rank], ei, it.x + it.w / 2, it.x + 1, it.x + it.w - 1);
+      }
     });
   });
-  const center = (it: Item) => it.x + it.w / 2;
   for (const n of source.nodes) {
     const it = itemOfNode.get(n.id)!;
-    const outs = chains.map((c, ei) => ({ c, ei })).filter(({ c }) => c[0] === it).sort((a, b) => (xs[a.ei][1] ?? center(a.c[1])) - (xs[b.ei][1] ?? center(b.c[1])));
-    outs.forEach(({ ei }, k) => { xs[ei][0] = claim([it.rank], ei, it.x + 6 + (it.w - 12) * (k + 0.5) / outs.length, it.x + 6, it.x + it.w - 6); });
-    const ins = chains.map((c, ei) => ({ c, ei })).filter(({ c }) => c[c.length - 1] === it)
+    chains.forEach((c, ei) => { if (c[0] === it && isGroupEdge(es[ei])) xs[ei][0] = groupX.get(n.id)!; });
+    const outs = chains.map((c, ei) => ({ c, ei })).filter(({ c, ei }) => c[0] === it && !isGroupEdge(es[ei])).sort((a, b) => (xs[a.ei][1] ?? center(a.c[1])) - (xs[b.ei][1] ?? center(b.c[1])));
+    // Lines of stacked requirements attach on the outer side, away from the trunk and the buses.
+    const stackOwner = parent.get(n.id); const stackInfo = stackOwner ? stackOf.get(stackOwner) : undefined;
+    const outerRight = stackInfo ? colOfChild.get(n.id)! >= Math.ceil(stackInfo.perRow / 2) : false;
+    const sidePref = (k: number, count: number) => (stackInfo ? (outerRight ? it.x + it.w - 6 - 8 * k : it.x + 6 + 8 * k) : it.x + 6 + (it.w - 12) * (k + 0.5) / count);
+    outs.forEach(({ ei }, k) => { xs[ei][0] = claim([it.rank], ei, sidePref(k, outs.length), it.x + 6, it.x + it.w - 6); });
+    // The branch of a containment line drops to the top centre of the contained requirement.
+    chains.forEach((c, ei) => { if (c[c.length - 1] === it && isGroupEdge(es[ei])) xs[ei][c.length - 1] = claim([it.rank - 1], ei, center(it), it.x + 6, it.x + it.w - 6); });
+    const ins = chains.map((c, ei) => ({ c, ei })).filter(({ c, ei }) => c[c.length - 1] === it && !isGroupEdge(es[ei]))
       .sort((a, b) => (xs[a.ei][a.c.length - 2] ?? center(a.c[a.c.length - 2])) - (xs[b.ei][b.c.length - 2] ?? center(b.c[b.c.length - 2])));
-    ins.forEach(({ ei, c }, k) => { xs[ei][c.length - 1] = claim([it.rank - 1], ei, it.x + 6 + (it.w - 12) * (k + 0.5) / ins.length, it.x + 6, it.x + it.w - 6); });
+    ins.forEach(({ ei, c }, k) => { xs[ei][c.length - 1] = claim([it.rank - 1], ei, sidePref(k, ins.length), it.x + 6, it.x + it.w - 6); });
   }
 
   // 6. One lane per horizontal run in the gap between two tiers; the label sits on its connection's longest run.
@@ -1485,22 +1539,31 @@ function layoutRequirementLayer(source: LayerSource, opts: { rankOverride?: Map<
   const laneCount: number[] = Array(Math.max(maxRank, 0)).fill(0);
   const labelGap: number[] = [];
   const labelX: number[] = [];
-  const runs: { ei: number; g: number; lo: number; hi: number; xa: number; xb: number }[] = [];
+  interface Run { ei: number; g: number; lo: number; hi: number; xa: number; xb: number; grp?: string }
+  const runs: Run[] = [];
+  const labelEdgeOf = new Map<string, number>(); // owner -> edge that carries the single «contains» label
+  es.forEach((e, ei) => { if (isGroupEdge(e) && !labelEdgeOf.has(e.upper)) labelEdgeOf.set(e.upper, ei); });
+  const noLabel = (ei: number) => isGroupEdge(es[ei]) && labelEdgeOf.get(es[ei].upper) !== ei;
   chains.forEach((chain, ei) => {
     const a = rank.get(es[ei].upper)!;
+    const group = isGroupEdge(es[ei]);
     let best = -1; let bestLen = -1;
     for (let i = 0; i < chain.length - 1; i++) {
       const len = Math.abs(xs[ei][i + 1] - xs[ei][i]);
       if (len >= bestLen) { best = i; bestLen = len; }
     }
     if (bestLen < 1) best = chain.length - 2;
+    if (group) best = 0;
     labelGap[ei] = a + best;
-    labelX[ei] = (xs[ei][best] + xs[ei][best + 1]) / 2;
+    // The one label of an owner's tree sits beside its trunk, just above the first bus.
+    labelX[ei] = group ? xs[ei][0] + 6 + labelWidth(es[ei].keyword) / 2 : (xs[ei][best] + xs[ei][best + 1]) / 2;
     for (let i = 0; i < chain.length - 1; i++) {
       let lo = Math.min(xs[ei][i], xs[ei][i + 1]); let hi = Math.max(xs[ei][i], xs[ei][i + 1]);
-      if (i === best) { const w = labelWidth(es[ei].keyword); lo = Math.min(lo, labelX[ei] - w / 2); hi = Math.max(hi, labelX[ei] + w / 2); }
+      const busRun = group && (i === 0 || (wrappedOwners.has(es[ei].upper) && i === chain.length - 2));
+      const carriesLabel = i === best && !noLabel(ei);
+      if (carriesLabel) { const w = labelWidth(es[ei].keyword); lo = Math.min(lo, labelX[ei] - w / 2); hi = Math.max(hi, labelX[ei] + w / 2); }
       else if (xs[ei][i] === xs[ei][i + 1]) continue;
-      runs.push({ ei, g: a + i, lo, hi, xa: xs[ei][i], xb: xs[ei][i + 1] });
+      runs.push({ ei, g: a + i, lo, hi, xa: xs[ei][i], xb: xs[ei][i + 1], ...(busRun ? { grp: es[ei].upper } : {}) });
     }
   });
   const within = (x: number, p: number, q: number) => x > Math.min(p, q) + 1 && x < Math.max(p, q) - 1;
@@ -1508,27 +1571,37 @@ function layoutRequirementLayer(source: LayerSource, opts: { rankOverride?: Map<
   const costAbove = (a: { xa: number; xb: number }, b: { xa: number; xb: number }) =>
     (within(b.xa, a.xa, a.xb) ? 1 : 0) + (within(a.xb, b.xa, b.xb) ? 1 : 0);
   for (let g = 0; g < maxRank; g++) {
-    const gr = runs.filter(r => r.g === g);
-    const overlaps = (a: typeof gr[number], b: typeof gr[number]) => a.lo - 8 < b.hi && b.lo - 8 < a.hi;
-    const preds = new Map<typeof gr[number], Set<typeof gr[number]>>(gr.map(r => [r, new Set()]));
+    // The branches of one owner in one gap share one bus (one lane); every other run has its own.
+    interface Sup { members: Run[]; lo: number; hi: number }
+    const sups: Sup[] = []; const byGroup = new Map<string, Sup>();
+    for (const r of runs.filter(x => x.g === g)) {
+      const existing = r.grp ? byGroup.get(r.grp) : undefined;
+      if (existing) { existing.members.push(r); existing.lo = Math.min(existing.lo, r.lo); existing.hi = Math.max(existing.hi, r.hi); continue; }
+      const sup: Sup = { members: [r], lo: r.lo, hi: r.hi };
+      sups.push(sup); if (r.grp) byGroup.set(r.grp, sup);
+    }
+    const gr = sups;
+    const overlaps = (a: Sup, b: Sup) => a.lo - 8 < b.hi && b.lo - 8 < a.hi;
+    const cost = (a: Sup, b: Sup) => a.members.reduce((t, m) => t + b.members.reduce((u, n) => u + costAbove(m, n), 0), 0);
+    const preds = new Map<Sup, Set<Sup>>(gr.map(r => [r, new Set()]));
     for (let i = 0; i < gr.length; i++) for (let j = i + 1; j < gr.length; j++) {
       if (!overlaps(gr[i], gr[j])) continue;
-      const ij = costAbove(gr[i], gr[j]); const ji = costAbove(gr[j], gr[i]);
+      const ij = cost(gr[i], gr[j]); const ji = cost(gr[j], gr[i]);
       if (ij < ji) preds.get(gr[j])!.add(gr[i]);
       else if (ji < ij) preds.get(gr[i])!.add(gr[j]);
     }
-    const order: typeof gr = []; const left = new Set(gr);
+    const order: Sup[] = []; const left = new Set(gr);
     while (left.size) {
       const ready = [...left].filter(r => [...preds.get(r)!].every(p => !left.has(p)));
       const pick = (ready.length ? ready : [...left]).sort((x, y) => x.lo - y.lo)[0];
       order.push(pick); left.delete(pick);
     }
-    const lanes: typeof gr[] = []; const laneOf = new Map<typeof gr[number], number>();
+    const lanes: Sup[][] = []; const laneOf = new Map<Sup, number>();
     for (const run of order) {
       let k = Math.max(-1, ...[...preds.get(run)!].filter(p => laneOf.has(p)).map(p => laneOf.get(p)!)) + 1;
       while ((lanes[k] ?? []).some(o => overlaps(o, run))) k++;
       (lanes[k] ??= []).push(run); laneOf.set(run, k);
-      lane.set(`${run.ei}:${g}`, k);
+      for (const m of run.members) lane.set(`${m.ei}:${g}`, k);
     }
     laneCount[g] = lanes.length;
   }
@@ -1567,8 +1640,8 @@ function layoutRequirementLayer(source: LayerSource, opts: { rankOverride?: Map<
     const lw = labelWidth(e.keyword);
     extent.push({ x: Math.min(...pts.map(p => p.x)), y: Math.min(...pts.map(p => p.y)), width: Math.max(...pts.map(p => p.x)) - Math.min(...pts.map(p => p.x)), height: Math.max(...pts.map(p => p.y)) - Math.min(...pts.map(p => p.y)) },
       { x: labelX[ei] - lw / 2, y: ly - 11, width: lw, height: 14 });
-    const edge: DiagramEdgeInput = { id: `rl${e.idx}-${e.sourceId}-${e.targetId}-${e.keyword}`, sourceId: e.sourceId, targetId: e.targetId, label: `«${e.keyword}»`, kind: kindOf(e.keyword) };
-    return drawStyledEdge(edge, path, { x: labelX[ei], y: ly, anchor: 'middle' });
+    const edge: DiagramEdgeInput = { id: `rl${e.idx}-${e.sourceId}-${e.targetId}-${e.keyword}`, sourceId: e.sourceId, targetId: e.targetId, label: noLabel(ei) ? '' : `«${e.keyword}»`, kind: kindOf(e.keyword) };
+    return drawStyledEdge(edge, path, isGroupEdge(e) ? { x: xs[ei][0] + 6, y: ly, anchor: 'start' } : { x: labelX[ei], y: ly, anchor: 'middle' });
   });
   const nodeEls = placed.map(pos => {
     const node = byId.get(pos.id)!;
