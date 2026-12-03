@@ -78,7 +78,9 @@ function build(): Built {
     for (let i = 0; i < count; i++) {
       const id = `rq${n}`; n++;
       // Every fifth requirement starts a small containment tree (owner = a requirement), like grouped requirements.
-      const owner = i % 5 !== 0 && ids.length ? ids[i - (i % 5)] : pkg;
+      // In 07.02 one group requirement owns 20 requirements: too many for one row under it.
+      const wide = pkg === 'p0702' && i >= 1 && i <= 20;
+      const owner = wide ? ids[0] : (pkg === 'p0702' && i > 20 ? ((i - 21) % 5 !== 0 ? ids[i - ((i - 21) % 5)] : pkg) : (i % 5 !== 0 && ids.length ? ids[i - (i % 5)] : pkg));
       R.requirements[id] = {
         id, kind: 'requirement', name: `Requirement ${n} of ${pkg}`, namespace: [], ownerId: owner,
         requirementId: `REQ-${String(n).padStart(3, '0')}`, text: `Requirement ${n} shall hold.`, status: 'approved', version: '1', priority: 'medium',

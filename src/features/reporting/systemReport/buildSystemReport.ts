@@ -311,15 +311,25 @@ export function buildSystemReport(input: SystemReportInput): string {
     return [...parts, port].filter(Boolean).join('.');
   };
   const connectorBaseName = (c: any): string => `${endName(c.sourceEnd, c.sourcePortId)} \u2192 ${endName(c.targetEnd, c.targetPortId)}`;
-  const connectorNameCount = new Map<string, number>();
-  for (const c of Object.values(repo.connectors)) connectorNameCount.set(connectorBaseName(c), (connectorNameCount.get(connectorBaseName(c)) ?? 0) + 1);
-  const connectorName = (id: string): string => {
-    const c = repo.connectors[id];
-    const base = connectorBaseName(c);
-    if ((connectorNameCount.get(base) ?? 0) < 2) return base;
-    const sameKind = Object.values(repo.connectors).filter(o => connectorBaseName(o) === base && o.kind === c.kind).length;
-    return sameKind < 2 ? `${base} (${c.kind})` : `${base} (${c.kind} ${id})`;
-  };
+  // Connectors with the same ends are told apart by their own name, else their kind, else an ordinal.
+  const connectorNames = new Map<string, string>();
+  {
+    const groups = new Map<string, any[]>();
+    for (const c of Object.values(repo.connectors)) groups.set(connectorBaseName(c), [...(groups.get(connectorBaseName(c)) ?? []), c]);
+    for (const [base, members] of groups) {
+      if (members.length < 2) { connectorNames.set(members[0].id, base); continue; }
+      const suffixOf = (c: any) => String(c.name ?? '').trim() || String(c.kind ?? '');
+      const sameSuffix = new Map<string, number>();
+      for (const c of members) sameSuffix.set(suffixOf(c), (sameSuffix.get(suffixOf(c)) ?? 0) + 1);
+      const seenSuffix = new Map<string, number>();
+      for (const c of members) {
+        const sfx = suffixOf(c);
+        const k = (seenSuffix.get(sfx) ?? 0) + 1; seenSuffix.set(sfx, k);
+        connectorNames.set(c.id, `${base} (${sfx}${(sameSuffix.get(sfx) ?? 0) > 1 ? ` #${k}` : ''})`);
+      }
+    }
+  }
+  const connectorName = (id: string): string => connectorNames.get(id) ?? connectorBaseName(repo.connectors[id]);
   const elementName = (id: string): string => {
     if (repo.connectors[id]) return connectorName(id);
     const b = blocksById.get(id);
