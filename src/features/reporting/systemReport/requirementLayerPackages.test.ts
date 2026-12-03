@@ -280,3 +280,44 @@ describe('requirement layers on a large model: split by package', () => {
     }
   });
 });
+
+describe('requirement layers on a large model: reading order inside each view', () => {
+  const reqIds = new Set(model.reqPkg.keys());
+  const rowsOf = (nodes: { y: number }[]) => new Set(nodes.map(n => Math.round(n.y))).size;
+
+  it('3.5 shows each view as two bands: elements in one row above, requirements in ONE row below (no staggered rows)', () => {
+    for (const s of assigned) for (const f of figuresOf(s.body)) {
+      const g = parseFigure(f);
+      const reqs = g.nodes.filter(x => reqIds.has(x.id));
+      expect(rowsOf(reqs), `${caption(f)}: requirement rows`).toBe(1);
+      const elements = g.nodes.filter(x => !reqIds.has(x.id));
+      // Elements may wrap only when one requirement alone has more elements than fit on one row.
+      expect(rowsOf(elements), `${caption(f)}: element rows`).toBe(1);
+    }
+  });
+
+  it('3.4 keeps every containment tree in its own columns: the requirements contained by different owners do not interleave', () => {
+    const ownerOf = new Map(model.containment.map(([o, c]) => [c, o]));
+    for (const s of only) for (const f of figuresOf(s.body)) {
+      const g = parseFigure(f);
+      const byOwner = new Map<string, { lo: number; hi: number; y: number }[]>();
+      for (const n of g.nodes) {
+        const o = ownerOf.get(n.id);
+        if (!o || !g.nodes.some(x => x.id === o)) continue;
+        byOwner.set(o, [...(byOwner.get(o) ?? []), { lo: n.x, hi: n.x + n.width, y: Math.round(n.y) }]);
+      }
+      const spans = [...byOwner.entries()].map(([o, cs]) => ({ o, ys: new Set(cs.map(c => c.y)), lo: Math.min(...cs.map(c => c.lo)), hi: Math.max(...cs.map(c => c.hi)) }));
+      for (let i = 0; i < spans.length; i++) for (let j = i + 1; j < spans.length; j++) {
+        const a = spans[i]; const b = spans[j];
+        if (![...a.ys].some(y => b.ys.has(y))) continue; // different rows
+        expect(a.hi <= b.lo || b.hi <= a.lo, `${caption(f)}: children of ${a.o} and ${b.o} interleave`).toBe(true);
+      }
+    }
+  });
+
+  it('shows no internal ids in the visible text (connectors with the same ends are told apart without ids)', () => {
+    const visible = html.replace(/<style[\s\S]*?<\/style>/g, ' ').replace(/<script[\s\S]*?<\/script>/g, ' ').replace(/<[^>]+>/g, ' ');
+    expect(visible).not.toMatch(/\bconn\d+\b/);
+    expect(visible).not.toMatch(/\b(pu|rq|rel)\d+\b/);
+  });
+});

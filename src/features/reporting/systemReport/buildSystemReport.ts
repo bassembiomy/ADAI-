@@ -295,11 +295,33 @@ export function buildSystemReport(input: SystemReportInput): string {
   /** In-document link of a model element: requirement specification, internal structure section or the block table. */
   const elementHref = (id: string): string | undefined => {
     if (reqElementIds.has(id)) return `#${reqAnchor(id)}`;
+    const connector = repo.connectors[id];
+    if (connector) return connector.ownerId && connector.ownerId !== id ? elementHref(connector.ownerId) : undefined;
     const node = ibdByBlock.get(id);
     if (node) return `#${sectionId(node.number)}`;
     return bddElementIds.has(id) ? `#${sectionId('5.1')}` : undefined;
   };
+  // Connector name: "<part path>.<port> -> <part path>.<port>", made unique when two connectors would read alike.
+  const portNames = new Map<string, string>();
+  for (const d of Object.values(repo.definitions)) for (const port of ((d as any).ports ?? []) as { id: string; name?: string }[]) if (port.name) portNames.set(port.id, port.name);
+  const endName = (end: any, fallbackPortId: string): string => {
+    const parts = ((end?.path ?? []) as string[]).map(u => repo.usages[u]?.name || u);
+    const portId = end?.portId || fallbackPortId;
+    const port = portId ? portNames.get(portId) ?? portId : '';
+    return [...parts, port].filter(Boolean).join('.');
+  };
+  const connectorBaseName = (c: any): string => `${endName(c.sourceEnd, c.sourcePortId)} \u2192 ${endName(c.targetEnd, c.targetPortId)}`;
+  const connectorNameCount = new Map<string, number>();
+  for (const c of Object.values(repo.connectors)) connectorNameCount.set(connectorBaseName(c), (connectorNameCount.get(connectorBaseName(c)) ?? 0) + 1);
+  const connectorName = (id: string): string => {
+    const c = repo.connectors[id];
+    const base = connectorBaseName(c);
+    if ((connectorNameCount.get(base) ?? 0) < 2) return base;
+    const sameKind = Object.values(repo.connectors).filter(o => connectorBaseName(o) === base && o.kind === c.kind).length;
+    return sameKind < 2 ? `${base} (${c.kind})` : `${base} (${c.kind} ${id})`;
+  };
   const elementName = (id: string): string => {
+    if (repo.connectors[id]) return connectorName(id);
     const b = blocksById.get(id);
     if (b) return b.stereotype === 'requirement' ? `${b.reqId ? `${b.reqId} ` : ''}${sysmlObjectLabel(b, 'Requirement')}` : sysmlObjectLabel(b, 'Element');
     const r = repo.requirements[id];
@@ -601,14 +623,39 @@ ${req?.attachments?.length ? `<div class="req-spec-attachments"><em>Attachments:
         if (ownerId) addReqEdge('requirementContainment', ownerId, r.elementId);
       }
       const reqNode = (r: ReqRow) => ({ id: r.elementId, lines: [r.id || 'REQ', r.name], isRequirement: true, href: `#${reqAnchor(r.elementId)}` });
+
+      // Requirement packages: the first package above a requirement (through owner requirements); the group of every requirement.
+      const packagePath = (pkgId: string): string => {
+        const names: string[] = [];
+        for (let cur: string | undefined = pkgId, guard = 0; cur && cur !== 'model' && repo.packages[cur] && guard < 50; cur = repo.packages[cur].ownerId, guard++) names.unshift(sysmlObjectLabel(repo.packages[cur], 'Package'));
+        return names.join(' / ') || 'Requirements';
+      };
+      const packageOf = (reqId: string): string => {
+        let cur: string | undefined = repo.requirements[reqId]?.ownerId;
+        for (let guard = 0; cur && repo.requirements[cur] && guard < 200; guard++) cur = repo.requirements[cur].ownerId;
+        return cur && repo.packages[cur] ? cur : '';
+      };
+      const groupsByPkg = new Map<string, ReqRow[]>();
+      for (const r of reqRows) groupsByPkg.set(packageOf(r.elementId), [...(groupsByPkg.get(packageOf(r.elementId)) ?? []), r]);
+      const pkgGroups = [...groupsByPkg.entries()].map(([pkgId, rows]) => ({ pkgId, title: packagePath(pkgId), leaf: pkgId ? sysmlObjectLabel(repo.packages[pkgId], 'Package') : 'Requirements', rows }))
+        .sort((x, y) => x.title.localeCompare(y.title, undefined, { numeric: true, sensitivity: 'base' }));
+
+      // 3.4 Requirements only: per package, generated views of the requirements and their mutual links, then a flat table.
       body.push(num.heading(3, '3.4', 'Requirements only'));
-      body.push(num.numberFigures(renderRequirementLayerDiagram({ caption: 'Requirements only', nodes: reqRows.map(reqNode), edges: reqEdges })));
-      body.push(num.table({
-        caption: 'Requirements without their relationships',
-        className: 'req-only',
-        head: ['Id', 'Name', 'Text'],
-        rows: reqRows.map(r => [...reqLinks(r), r.text ? reqText(r) : dash]),
-      }));
+      pkgGroups.forEach((grp, gi) => {
+        body.push(num.heading(4, `3.4.${gi + 1}`, grp.title));
+        const inPkg = new Set(grp.rows.map(r => r.elementId));
+        body.push(num.numberFigures(renderRequirementLayerDiagram({
+          caption: `Requirements only · ${grp.leaf}`, nodes: grp.rows.map(reqNode),
+          edges: reqEdges.filter(e => inPkg.has(e.sourceId) && inPkg.has(e.targetId)),
+        })));
+        body.push(num.table({
+          caption: `Requirements without their relationships · ${grp.leaf}`,
+          className: 'req-only',
+          head: ['Id', 'Name', 'Text'],
+          rows: grp.rows.map(r => [...reqLinks(r), r.text ? reqText(r) : dash]),
+        }));
+      });
 
       // 3.5 Requirements and assigned elements: every element that satisfies, verifies, refines, traces or is allocated to a requirement.
       body.push(num.heading(3, '3.5', 'Requirements and assigned elements'));
@@ -625,6 +672,7 @@ ${req?.attachments?.length ? `<div class="req-spec-attachments"><em>Attachments:
       for (const v of Object.values(repo.verificationCases)) registerElement(v.id, 'testCase');
       for (const u of Object.values(repo.useCases)) registerElement(u.id, 'useCase');
       for (const a of Object.values(repo.actors)) registerElement(a.id, 'actor');
+      for (const c of Object.values(repo.connectors)) registerElement(c.id, 'connector');
       const kindsByElement = new Map<string, Map<string, Set<string>>>();
       const addLink = (rawKind: string, a: string, b: string) => {
         const kind = canonicalKind(rawKind);
@@ -644,44 +692,48 @@ ${req?.attachments?.length ? `<div class="req-spec-attachments"><em>Attachments:
       for (const rel of Object.values(repo.relationships)) addLink(rel.kind, rel.sourceId, rel.targetId);
       for (const v of Object.values(repo.verificationCases)) for (const reqId of v.verifiesRequirementIds ?? []) addLink('verify', v.id, reqId);
 
-      const assigned = new Set<string>();
-      const layerRows: { cells: string[]; className?: string }[] = [];
-      const layerNodes = new Map<string, { id: string; lines: string[]; isRequirement: boolean; href?: string }>();
-      const layerEdges: { sourceId: string; targetId: string; keyword: string }[] = [];
-      for (const elId of elementOrder) {
-        const perReq = kindsByElement.get(elId);
-        if (!perReq || perReq.size === 0) continue;
-        const href = elementHref(elId);
-        const name = elementName(elId);
-        const kind = elementKind.get(elId)!;
-        layerRows.push({
-          cells: [`&laquo;${esc(kind)}&raquo; ${href ? `<a href="${href}"><strong>${esc(name)}</strong></a>` : `<strong>${esc(name)}</strong>`}`, '', '', ''],
-          className: 'req-group',
-        });
-        layerNodes.set(elId, { id: elId, lines: [`«${kind}»`, name], isRequirement: false, ...(href ? { href } : {}) });
-        for (const r of reqRows) {
-          const kinds = perReq.get(r.elementId);
-          if (!kinds) continue;
-          assigned.add(r.elementId);
-          layerRows.push({ cells: [`<code>${esc(r.id)}</code>`, reqLinks(r)[1], r.text ? reqText(r) : dash, [...kinds].map(k => `&laquo;${esc(k)}&raquo;`).join(', ')] });
-          layerNodes.set(r.elementId, reqNode(r));
-          for (const k of kinds) layerEdges.push({ sourceId: elId, targetId: r.elementId, keyword: k });
+      pkgGroups.forEach((grp, gi) => {
+        body.push(num.heading(4, `3.5.${gi + 1}`, grp.title));
+        const inPkg = new Set(grp.rows.map(r => r.elementId));
+        const assigned = new Set<string>();
+        const layerRows: { cells: string[]; className?: string }[] = [];
+        const layerNodes = new Map<string, { id: string; lines: string[]; isRequirement: boolean; href?: string }>();
+        const layerEdges: { sourceId: string; targetId: string; keyword: string }[] = [];
+        for (const elId of elementOrder) {
+          const perReq = kindsByElement.get(elId);
+          if (!perReq || ![...perReq.keys()].some(r => inPkg.has(r))) continue;
+          const href = elementHref(elId);
+          const name = elementName(elId);
+          const kind = elementKind.get(elId)!;
+          layerRows.push({
+            cells: [`&laquo;${esc(kind)}&raquo; ${href ? `<a href="${href}"><strong>${esc(name)}</strong></a>` : `<strong>${esc(name)}</strong>`}`, '', '', ''],
+            className: 'req-group',
+          });
+          layerNodes.set(elId, { id: elId, lines: [`«${kind}»`, name], isRequirement: false, ...(href ? { href } : {}) });
+          for (const r of grp.rows) {
+            const kinds = perReq.get(r.elementId);
+            if (!kinds) continue;
+            assigned.add(r.elementId);
+            layerRows.push({ cells: [`<code>${esc(r.id)}</code>`, reqLinks(r)[1], r.text ? reqText(r) : dash, [...kinds].map(k => `&laquo;${esc(k)}&raquo;`).join(', ')] });
+            layerNodes.set(r.elementId, reqNode(r));
+            for (const k of kinds) layerEdges.push({ sourceId: elId, targetId: r.elementId, keyword: k });
+          }
         }
-      }
-      if (layerNodes.size > 0) {
-        body.push(num.numberFigures(renderRequirementLayerDiagram({ caption: 'Requirements and assigned elements', nodes: [...layerNodes.values()], edges: layerEdges, tiers: true })));
-      }
-      const unassigned = reqRows.filter(r => !assigned.has(r.elementId));
-      if (unassigned.length > 0) {
-        layerRows.push({ cells: ['Not assigned to any element', '', '', ''], className: 'req-group req-group-none' });
-        for (const r of unassigned) layerRows.push({ cells: [`<code>${esc(r.id)}</code>`, reqLinks(r)[1], r.text ? reqText(r) : dash, dash] });
-      }
-      body.push(num.table({
-        caption: 'Requirements grouped by the element they are assigned to',
-        className: 'req-by-element',
-        head: ['Id', 'Name', 'Text', 'Link'],
-        rows: layerRows,
-      }));
+        if (layerNodes.size > 0) {
+          body.push(num.numberFigures(renderRequirementLayerDiagram({ caption: `Requirements and assigned elements · ${grp.leaf}`, nodes: [...layerNodes.values()], edges: layerEdges, tiers: true })));
+        }
+        const unassigned = grp.rows.filter(r => !assigned.has(r.elementId));
+        if (unassigned.length > 0) {
+          layerRows.push({ cells: ['Not assigned to any element', '', '', ''], className: 'req-group req-group-none' });
+          for (const r of unassigned) layerRows.push({ cells: [`<code>${esc(r.id)}</code>`, reqLinks(r)[1], r.text ? reqText(r) : dash, dash] });
+        }
+        body.push(num.table({
+          caption: `Requirements grouped by the element they are assigned to · ${grp.leaf}`,
+          className: 'req-by-element',
+          head: ['Id', 'Name', 'Text', 'Link'],
+          rows: layerRows,
+        }));
+      });
     }
   }
 
