@@ -74,3 +74,5 @@ requirements directly in a parent package go under that package's heading before
 parent = requirementContainment source, else ownerId (as `getRequirementContainmentParents` in sysmlExplorerAdapter).
 Within a package, requirements in model-tree order (name, numeric collator), contained ones nested under their owner.
 Acceptance: `requirementLayerPackages.test.ts` (outline, 3.2 tables per package and order, 3.3 specs per package).
+- WP8 (3.2/3.3/3.4/3.5 nested by the model's package tree, model-tree order) — verified: 283 tests, renders of
+  contents and 3.2 tables inspected; Opus added no-wrap CSS for Id / Priority / Assigned-to columns.

@@ -121,6 +121,10 @@ figure.report-figure a.req-node:hover rect { stroke:var(--accent); stroke-width:
 .req-swatch { display:inline-block !important; width:22px; height:11px; margin:0 4px 0 0 !important; vertical-align:middle; background:#fff7ed; border:1.2px solid #c2410c; }
 table.req-table td:nth-child(1) { width:2.4em; color:var(--muted); text-align:right; }
 table.req-table a { text-decoration:none; color:inherit; }
+table.req-table td:nth-child(2), table.req-only td:nth-child(1), table.req-by-element td:nth-child(1),
+table.req-table td:nth-child(2) code, table.req-only td:nth-child(1) code, table.req-by-element td:nth-child(1) code { white-space:nowrap; word-break:keep-all; overflow-wrap:normal; }
+table.req-table td:nth-child(n+5), table.req-table th:nth-child(n+5) { white-space:nowrap; word-break:normal; }
+table.req-table td:nth-child(3) { min-width:9em; }
 .req-spec { border:1px solid var(--rule); border-left:4px solid #c2410c; padding:8px 12px; margin:10px 0; background:#fff; break-inside:avoid; page-break-inside:avoid; scroll-margin-top:12px; }
 .req-spec:target { box-shadow:0 0 0 3px rgba(249,115,22,.35); }
 .req-spec-head { font-size:11pt; color:var(--navy); }

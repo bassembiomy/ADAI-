@@ -1382,15 +1382,17 @@ function layoutRequirementLayer(source: LayerSource, opts: { rankOverride?: Map<
     };
     const snapshot = () => new Map([...lists.entries()].map(([k, v]) => [k, [...v]]));
     applyForest();
-    let bestLists = snapshot(); let bestC = totalCrossings();
+    const widestRow = () => Math.max(...rows.map(row => row.reduce((t, it) => t + it.w + 32, 0)));
+    let bestLists = snapshot(); let bestC = totalCrossings(); let bestSpan = widestRow();
     let seed = 7;
     const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
     const trialsT = source.nodes.length <= 25 ? 150 : source.nodes.length <= 60 ? 20 : 3;
-    for (let t = 0; t < trialsT && bestC > 0; t++) {
+    for (let t = 0; t < trialsT && (bestC > 0 || bestSpan > LAYER_MAX_W - 150); t++) {
       for (const [k] of lists) { if (wrappedOwners.has(k)) continue; const w = [...bestLists.get(k)!]; for (let i = w.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [w[i], w[j]] = [w[j], w[i]]; } lists.set(k, w); }
       applyForest();
       const c = totalCrossings();
-      if (c < bestC) { bestC = c; bestLists = snapshot(); }
+      const span = widestRow();
+      if (c < bestC || (c === bestC && span < bestSpan)) { bestC = c; bestSpan = span; bestLists = snapshot(); }
     }
     for (const [k, v] of bestLists) lists.set(k, [...v]);
     let improved = true;
@@ -1481,9 +1483,18 @@ function layoutRequirementLayer(source: LayerSource, opts: { rankOverride?: Map<
     let i = 0;
     for (const bl of blocks) for (let k = 0; k < bl.cnt; k++, i++) row[i].x = bl.sum / bl.cnt + off[i];
   };
+  const centred = new Map(rows.flat().map(it => [it.key, it.x]));
+  const extentWidth = () => { const all = rows.flat(); return Math.max(...all.map(it => it.x + it.w)) - Math.min(...all.map(it => it.x)); };
   for (let pass = 0; pass < 5; pass++) {
     if (pass % 2 === 0) for (let r = 1; r <= maxRank; r++) pull(rows[r], nbrUp);
     else for (let r = maxRank - 1; r >= 0; r--) pull(rows[r], nbrDown);
+  }
+  // Parents over children must not make the figure wider than a page when the plain centred rows fit.
+  if (wrappedOwners.size === 0) {
+    const pulled = extentWidth();
+    const saved = new Map(rows.flat().map(it => [it.key, it.x]));
+    for (const it of rows.flat()) it.x = centred.get(it.key)!;
+    if (!(pulled > LAYER_MAX_W - 48 && extentWidth() < pulled)) for (const it of rows.flat()) it.x = saved.get(it.key)!;
   }
 
   // 5. Distinct vertical x per connection in every gap (attach points and pass-through slots).

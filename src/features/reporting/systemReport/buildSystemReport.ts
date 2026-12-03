@@ -570,7 +570,7 @@ ${req?.attachments?.length ? `<div class="req-spec-attachments"><em>Attachments:
           if (t && t.elementId !== r.elementId) referencedBy.set(t.elementId, [...new Set([...(referencedBy.get(t.elementId) ?? []), r.elementId])]);
         }
       }
-      body.push('<p>Requirements are presented as in the model: first the requirement diagrams as drawn, then the requirement table (nested by containment and derivation), then one specification per requirement with every relationship it takes part in, then the requirements on their own (3.4: a generated diagram of the requirements and their links, then a table) and the requirements with the elements assigned to them (3.5: a generated diagram, then a table grouped by element). A <code>[[Id]]</code> in a requirement text is a link to the referenced requirement. Select a requirement in a diagram or a table to open its specification; the specification links back to the diagrams that show it and to the elements that satisfy, verify, refine or trace it.</p>');
+      body.push('<p>Requirements are presented as in the model: first the requirement diagrams as drawn; then, package by package in the order of the model tree, the requirement table (nested by containment), one specification per requirement with every relationship it takes part in, then the requirements on their own (3.4: a generated diagram of the requirements and their links, then a table) and the requirements with the elements assigned to them (3.5: a generated diagram, then a table grouped by element). A <code>[[Id]]</code> in a requirement text is a link to the referenced requirement. Select a requirement in a diagram or a table to open its specification; the specification links back to the diagrams that show it and to the elements that satisfy, verify, refine or trace it.</p>');
 
       // 3.1 Diagrams: one figure per Requirement diagram of the model, as drawn in the editor.
       body.push(num.heading(3, '3.1', 'Requirement diagrams'));
@@ -590,30 +590,103 @@ ${req?.attachments?.length ? `<div class="req-spec-attachments"><em>Attachments:
         body.push(num.numberFigures(renderRequirementsDiagram({ blocks: h.blocks, relationships: h.relationships })));
       } else body.push('<p class="muted">The model has no requirement diagram.</p>');
 
-      // 3.2 Table, Cameo "Requirement Table" layout.
-      body.push(num.heading(3, '3.2', 'Requirement table'));
-      body.push(num.table({
-        caption: 'Requirements (indented by containment / derivation)',
-        className: 'req-table',
-        head: ['#', 'Id', 'Name', 'Text', 'Status', 'Priority', 'Assigned to'],
-        rows: reqRows.map((r, i) => [
-          String(i + 1),
-          `<a href="#${reqAnchor(r.elementId)}"><code>${esc(r.id)}</code></a>`,
-          `<div style="padding-left:${r.level * 14}px">${r.level > 0 ? '&#8627; ' : ''}<a href="#${reqAnchor(r.elementId)}"><strong>${esc(r.name)}</strong></a></div>`,
-          r.text ? reqText(r) : dash, statusBadge(r.status), esc(r.priority), esc(r.owner),
-        ]),
-      }));
+      // The package outline shared by 3.2 - 3.5: the packages that contain requirements, ordered like the model tree.
+      const reqRowByElement = new Map(reqRows.map(r => [r.elementId, r]));
+      const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+      const containmentSource = new Map<string, string>();
+      for (const [kind, from, to] of [
+        ...h.relationships.map(r => [r.type, r.sourceId, r.targetId] as const),
+        ...Object.values(repo.relationships).map(r => [r.kind, r.sourceId, r.targetId] as const),
+      ]) {
+        if ((kind === 'requirementContainment' || kind === 'composition') && from !== to && reqRowByElement.has(from) && reqRowByElement.has(to) && !containmentSource.has(to)) containmentSource.set(to, from);
+      }
+      /** Parent of a requirement: the requirement that contains it (containment source, else owner), if any. */
+      const reqParentOf = (id: string): string | undefined => {
+        const src = containmentSource.get(id);
+        if (src) return src;
+        const owner = repo.requirements[id]?.ownerId;
+        return owner && owner !== id && reqRowByElement.has(owner) ? owner : undefined;
+      };
+      const packageOfReq = (id: string): string => {
+        let cur = id;
+        for (let guard = 0; guard < 200; guard++) { const up = reqParentOf(cur); if (!up) break; cur = up; }
+        const owner = repo.requirements[cur]?.ownerId;
+        return owner && owner !== 'model' && repo.packages[owner] ? owner : '';
+      };
+      const rowsByPkg = new Map<string, ReqRow[]>();
+      for (const r of reqRows) { const k = packageOfReq(r.elementId); rowsByPkg.set(k, [...(rowsByPkg.get(k) ?? []), r]); }
+      /** Requirements of one package in model-tree order (name, numbers as numbers), contained ones nested under their owner. */
+      const orderRows = (rows: ReqRow[]): ReqRow[] => {
+        const inSet = new Set(rows.map(r => r.elementId));
+        const kids = new Map<string, ReqRow[]>(); const roots: ReqRow[] = [];
+        for (const r of rows) {
+          const up = reqParentOf(r.elementId);
+          if (up && inSet.has(up)) kids.set(up, [...(kids.get(up) ?? []), r]); else roots.push(r);
+        }
+        const byName = (a: ReqRow, b: ReqRow) => collator.compare(a.name, b.name) || a.elementId.localeCompare(b.elementId);
+        const out: ReqRow[] = []; const seenRow = new Set<string>();
+        const walk = (r: ReqRow, level: number): void => {
+          if (seenRow.has(r.elementId)) return;
+          seenRow.add(r.elementId); out.push({ ...r, level });
+          for (const c of (kids.get(r.elementId) ?? []).sort(byName)) walk(c, level + 1);
+        };
+        roots.sort(byName).forEach(r => walk(r, 0));
+        rows.filter(r => !seenRow.has(r.elementId)).sort(byName).forEach(r => walk(r, 0));
+        return out;
+      };
+      interface OutlineNode { pkgId: string; title: string; depth: number; path: string; rows: ReqRow[] }
+      const outlineNodes: OutlineNode[] = [];
+      {
+        const pkgSet = new Set<string>();
+        for (const k of rowsByPkg.keys()) for (let cur: string | undefined = k, g = 0; cur && cur !== 'model' && repo.packages[cur] && g < 50; cur = repo.packages[cur].ownerId, g++) pkgSet.add(cur);
+        const childrenOf = new Map<string, string[]>();
+        for (const id of pkgSet) {
+          const owner = repo.packages[id].ownerId;
+          const parentKey = owner && owner !== 'model' && pkgSet.has(owner) ? owner : '';
+          childrenOf.set(parentKey, [...(childrenOf.get(parentKey) ?? []), id]);
+        }
+        const nameOfPkg = (id: string) => sysmlObjectLabel(repo.packages[id], 'Package');
+        const sortedKids = (key: string) => (childrenOf.get(key) ?? []).sort((x, y) => collator.compare(nameOfPkg(x), nameOfPkg(y)) || x.localeCompare(y));
+        const visit = (id: string, depth: number, path: string): void => {
+          outlineNodes.push({ pkgId: id, title: nameOfPkg(id), depth, path, rows: orderRows(rowsByPkg.get(id) ?? []) });
+          sortedKids(id).forEach((c, i) => visit(c, depth + 1, `${path}.${i + 1}`));
+        };
+        const tops = sortedKids('');
+        tops.forEach((id, i) => visit(id, 0, String(i + 1)));
+        if (rowsByPkg.has('')) outlineNodes.push({ pkgId: '', title: 'Requirements outside packages', depth: 0, path: String(tops.length + 1), rows: orderRows(rowsByPkg.get('')!) });
+      }
+      const pkgHeading = (base: string, node: OutlineNode) => num.heading(4 + node.depth, `${base}.${node.path}`, node.title);
 
-      // 3.3 Specifications: everything one requirement takes part in, linked both ways.
+      // 3.2 Table, Cameo "Requirement Table" layout, one table per package.
+      body.push(num.heading(3, '3.2', 'Requirement table'));
+      for (const node of outlineNodes) {
+        body.push(pkgHeading('3.2', node));
+        if (node.rows.length === 0) continue;
+        body.push(num.table({
+          caption: `Requirements (indented by containment) · ${node.title}`,
+          className: 'req-table',
+          head: ['#', 'Id', 'Name', 'Text', 'Status', 'Priority', 'Assigned to'],
+          rows: node.rows.map((r, i) => [
+            String(i + 1),
+            `<a href="#${reqAnchor(r.elementId)}"><code>${esc(r.id)}</code></a>`,
+            `<div style="padding-left:${r.level * 14}px">${r.level > 0 ? '&#8627; ' : ''}<a href="#${reqAnchor(r.elementId)}"><strong>${esc(r.name)}</strong></a></div>`,
+            r.text ? reqText(r) : dash, statusBadge(r.status), esc(r.priority), esc(r.owner),
+          ]),
+        }));
+      }
+
+      // 3.3 Specifications: everything one requirement takes part in, linked both ways, under their package.
       body.push(num.heading(3, '3.3', 'Requirement specifications'));
-      body.push(reqRows.map(r => renderRequirementSpec(r)).join('\n'));
+      for (const node of outlineNodes) {
+        body.push(pkgHeading('3.3', node));
+        if (node.rows.length > 0) body.push(node.rows.map(r => renderRequirementSpec(r)).join('\n'));
+      }
 
       // 3.4 Requirements only: generated diagram of the requirements and their mutual links, then a flat table.
       const reqLinks = (r: ReqRow): [string, string] => [
         `<a href="#${reqAnchor(r.elementId)}"><code>${esc(r.id)}</code></a>`,
         `<a href="#${reqAnchor(r.elementId)}"><strong>${esc(r.name)}</strong></a>`,
       ];
-      const reqRowByElement = new Map(reqRows.map(r => [r.elementId, r]));
       const canonicalKind = (k: string): string => (k === 'derive' ? 'deriveReqt' : k === 'composition' || k === 'requirementContainment' ? 'contains' : k === 'allocation' ? 'allocate' : k);
       const REQ_TO_REQ = new Set(['contains', 'deriveReqt', 'copy', 'trace', 'refine']);
       const reqEdges: { sourceId: string; targetId: string; keyword: string }[] = [];
@@ -634,26 +707,12 @@ ${req?.attachments?.length ? `<div class="req-spec-attachments"><em>Attachments:
       }
       const reqNode = (r: ReqRow) => ({ id: r.elementId, lines: [r.id || 'REQ', r.name], isRequirement: true, href: `#${reqAnchor(r.elementId)}` });
 
-      // Requirement packages: the first package above a requirement (through owner requirements); the group of every requirement.
-      const packagePath = (pkgId: string): string => {
-        const names: string[] = [];
-        for (let cur: string | undefined = pkgId, guard = 0; cur && cur !== 'model' && repo.packages[cur] && guard < 50; cur = repo.packages[cur].ownerId, guard++) names.unshift(sysmlObjectLabel(repo.packages[cur], 'Package'));
-        return names.join(' / ') || 'Requirements';
-      };
-      const packageOf = (reqId: string): string => {
-        let cur: string | undefined = repo.requirements[reqId]?.ownerId;
-        for (let guard = 0; cur && repo.requirements[cur] && guard < 200; guard++) cur = repo.requirements[cur].ownerId;
-        return cur && repo.packages[cur] ? cur : '';
-      };
-      const groupsByPkg = new Map<string, ReqRow[]>();
-      for (const r of reqRows) groupsByPkg.set(packageOf(r.elementId), [...(groupsByPkg.get(packageOf(r.elementId)) ?? []), r]);
-      const pkgGroups = [...groupsByPkg.entries()].map(([pkgId, rows]) => ({ pkgId, title: packagePath(pkgId), leaf: pkgId ? sysmlObjectLabel(repo.packages[pkgId], 'Package') : 'Requirements', rows }))
-        .sort((x, y) => x.title.localeCompare(y.title, undefined, { numeric: true, sensitivity: 'base' }));
-
       // 3.4 Requirements only: per package, generated views of the requirements and their mutual links, then a flat table.
       body.push(num.heading(3, '3.4', 'Requirements only'));
-      pkgGroups.forEach((grp, gi) => {
-        body.push(num.heading(4, `3.4.${gi + 1}`, grp.title));
+      outlineNodes.forEach(node => {
+        body.push(pkgHeading('3.4', node));
+        if (node.rows.length === 0) return;
+        const grp = { title: node.title, leaf: node.title, rows: node.rows };
         const inPkg = new Set(grp.rows.map(r => r.elementId));
         body.push(num.numberFigures(renderRequirementLayerDiagram({
           caption: `Requirements only · ${grp.leaf}`, nodes: grp.rows.map(reqNode),
@@ -702,8 +761,10 @@ ${req?.attachments?.length ? `<div class="req-spec-attachments"><em>Attachments:
       for (const rel of Object.values(repo.relationships)) addLink(rel.kind, rel.sourceId, rel.targetId);
       for (const v of Object.values(repo.verificationCases)) for (const reqId of v.verifiesRequirementIds ?? []) addLink('verify', v.id, reqId);
 
-      pkgGroups.forEach((grp, gi) => {
-        body.push(num.heading(4, `3.5.${gi + 1}`, grp.title));
+      outlineNodes.forEach(node => {
+        body.push(pkgHeading('3.5', node));
+        if (node.rows.length === 0) return;
+        const grp = { title: node.title, leaf: node.title, rows: node.rows };
         const inPkg = new Set(grp.rows.map(r => r.elementId));
         const assigned = new Set<string>();
         const layerRows: { cells: string[]; className?: string }[] = [];
