@@ -9,7 +9,7 @@ import { hasSysmlReference, resolveSysmlReferenceLabel, sysmlObjectLabel, friend
 import { escapeHtml } from '../reportDiagramModel';
 import { parseRequirementReferences, renderRequirementText } from '../requirementReferences';
 import {
-  renderBddDiagram, renderIbdDiagram, renderRequirementsDiagram, renderStateMachineDiagrams,
+  renderBddDiagram, renderIbdDiagram, renderRequirementLayerDiagram, renderRequirementsDiagram, renderStateMachineDiagrams,
 } from '../reportDiagrams';
 import {
   renderActivityDiagrams, renderPackageDiagrams, renderParametricDiagrams, renderSequenceDiagrams, renderUseCaseDiagrams,
@@ -538,7 +538,7 @@ ${req?.attachments?.length ? `<div class="req-spec-attachments"><em>Attachments:
           if (t && t.elementId !== r.elementId) referencedBy.set(t.elementId, [...new Set([...(referencedBy.get(t.elementId) ?? []), r.elementId])]);
         }
       }
-      body.push('<p>Requirements are presented as in the model: first the requirement diagrams as drawn, then the requirement table (nested by containment and derivation), then one specification per requirement with every relationship it takes part in, then the requirements on their own (3.4) and grouped by the blocks they are assigned to (3.5). A <code>[[Id]]</code> in a requirement text is a link to the referenced requirement. Select a requirement in a diagram or a table to open its specification; the specification links back to the diagrams that show it and to the elements that satisfy, verify, refine or trace it.</p>');
+      body.push('<p>Requirements are presented as in the model: first the requirement diagrams as drawn, then the requirement table (nested by containment and derivation), then one specification per requirement with every relationship it takes part in, then the requirements on their own (3.4: a generated diagram of the requirements and their links, then a table) and the requirements with the elements assigned to them (3.5: a generated diagram, then a table grouped by element). A <code>[[Id]]</code> in a requirement text is a link to the referenced requirement. Select a requirement in a diagram or a table to open its specification; the specification links back to the diagrams that show it and to the elements that satisfy, verify, refine or trace it.</p>');
 
       // 3.1 Diagrams: one figure per Requirement diagram of the model, as drawn in the editor.
       body.push(num.heading(3, '3.1', 'Requirement diagrams'));
@@ -576,12 +576,33 @@ ${req?.attachments?.length ? `<div class="req-spec-attachments"><em>Attachments:
       body.push(num.heading(3, '3.3', 'Requirement specifications'));
       body.push(reqRows.map(r => renderRequirementSpec(r)).join('\n'));
 
-      // 3.4 Requirements only: flat, no relationships.
+      // 3.4 Requirements only: generated diagram of the requirements and their mutual links, then a flat table.
       const reqLinks = (r: ReqRow): [string, string] => [
         `<a href="#${reqAnchor(r.elementId)}"><code>${esc(r.id)}</code></a>`,
         `<a href="#${reqAnchor(r.elementId)}"><strong>${esc(r.name)}</strong></a>`,
       ];
+      const reqRowByElement = new Map(reqRows.map(r => [r.elementId, r]));
+      const canonicalKind = (k: string): string => (k === 'derive' ? 'deriveReqt' : k === 'composition' || k === 'requirementContainment' ? 'contains' : k === 'allocation' ? 'allocate' : k);
+      const REQ_TO_REQ = new Set(['contains', 'deriveReqt', 'copy', 'trace', 'refine']);
+      const reqEdges: { sourceId: string; targetId: string; keyword: string }[] = [];
+      const reqEdgeSeen = new Set<string>();
+      const addReqEdge = (kind: string, sourceId: string, targetId: string) => {
+        const keyword = canonicalKind(kind);
+        if (!REQ_TO_REQ.has(keyword) || sourceId === targetId || !reqRowByElement.has(sourceId) || !reqRowByElement.has(targetId)) return;
+        const key = `${sourceId}|${targetId}|${keyword}`;
+        if (reqEdgeSeen.has(key)) return;
+        reqEdgeSeen.add(key);
+        reqEdges.push({ sourceId, targetId, keyword });
+      };
+      for (const rel of h.relationships) addReqEdge(rel.type, rel.sourceId, rel.targetId);
+      for (const rel of Object.values(repo.relationships)) addReqEdge(rel.kind, rel.sourceId, rel.targetId);
+      for (const r of reqRows) {
+        const ownerId = repo.requirements[r.elementId]?.ownerId;
+        if (ownerId) addReqEdge('requirementContainment', ownerId, r.elementId);
+      }
+      const reqNode = (r: ReqRow) => ({ id: r.elementId, lines: [r.id || 'REQ', r.name], isRequirement: true, href: `#${reqAnchor(r.elementId)}` });
       body.push(num.heading(3, '3.4', 'Requirements only'));
+      body.push(num.numberFigures(renderRequirementLayerDiagram({ caption: 'Requirements only', nodes: reqRows.map(reqNode), edges: reqEdges })));
       body.push(num.table({
         caption: 'Requirements without their relationships',
         className: 'req-only',
@@ -589,55 +610,75 @@ ${req?.attachments?.length ? `<div class="req-spec-attachments"><em>Attachments:
         rows: reqRows.map(r => [...reqLinks(r), r.text ? reqText(r) : dash]),
       }));
 
-      // 3.5 Requirements by block: grouped by the blocks they are assigned to.
-      body.push(num.heading(3, '3.5', 'Requirements by block'));
+      // 3.5 Requirements and assigned elements: every element that satisfies, verifies, refines, traces or is allocated to a requirement.
+      body.push(num.heading(3, '3.5', 'Requirements and assigned elements'));
       const ASSIGN = new Set(['satisfy', 'refine', 'trace', 'allocate', 'verify']);
-      const blockOrder: string[] = [];
-      const blockNames = new Map<string, string>();
-      for (const b of h.blocks) {
-        if (NON_BLOCK_STEREOTYPES.has(b.stereotype)) continue;
-        blockOrder.push(b.id); blockNames.set(b.id, sysmlObjectLabel(b as BlockData, 'Block'));
-      }
-      for (const d of Object.values(repo.definitions)) {
-        if (d.kind !== 'block' || blockNames.has(d.id)) continue;
-        blockOrder.push(d.id); blockNames.set(d.id, sysmlObjectLabel(d, 'Block'));
-      }
-      const reqRowByElement = new Map(reqRows.map(r => [r.elementId, r]));
-      const kindsByBlock = new Map<string, Map<string, Set<string>>>();
-      const addLink = (kind: string, a: string, b: string) => {
+      const REPO_KIND_KEYWORD: Record<string, string> = { verificationCase: 'testCase' };
+      const elementOrder: string[] = [];
+      const elementKind = new Map<string, string>();
+      const registerElement = (id: string, kind: string) => {
+        if (elementKind.has(id) || reqRowByElement.has(id)) return;
+        elementOrder.push(id); elementKind.set(id, REPO_KIND_KEYWORD[kind] ?? (kind || 'element'));
+      };
+      for (const b of h.blocks) if (b.stereotype !== 'requirement') registerElement(b.id, b.stereotype || 'block');
+      for (const d of Object.values(repo.definitions)) registerElement(d.id, d.kind);
+      for (const v of Object.values(repo.verificationCases)) registerElement(v.id, 'testCase');
+      for (const u of Object.values(repo.useCases)) registerElement(u.id, 'useCase');
+      for (const a of Object.values(repo.actors)) registerElement(a.id, 'actor');
+      const kindsByElement = new Map<string, Map<string, Set<string>>>();
+      const addLink = (rawKind: string, a: string, b: string) => {
+        const kind = canonicalKind(rawKind);
         if (!ASSIGN.has(kind)) return;
-        for (const [blockId, reqId] of [[a, b], [b, a]]) {
-          if (!blockNames.has(blockId) || !reqRowByElement.has(reqId)) continue;
-          const perReq = kindsByBlock.get(blockId) ?? new Map<string, Set<string>>();
+        for (const [elId, reqId] of [[a, b], [b, a]]) {
+          if (!reqRowByElement.has(reqId) || reqRowByElement.has(elId)) continue;
+          if (!elementKind.has(elId)) {
+            if (!hasSysmlReference(repo, elId)) continue;
+            registerElement(elId, 'element');
+          }
+          const perReq = kindsByElement.get(elId) ?? new Map<string, Set<string>>();
           perReq.set(reqId, new Set([...(perReq.get(reqId) ?? []), kind]));
-          kindsByBlock.set(blockId, perReq);
+          kindsByElement.set(elId, perReq);
         }
       };
       for (const rel of h.relationships) addLink(rel.type, rel.sourceId, rel.targetId);
       for (const rel of Object.values(repo.relationships)) addLink(rel.kind, rel.sourceId, rel.targetId);
+      for (const v of Object.values(repo.verificationCases)) for (const reqId of v.verifiesRequirementIds ?? []) addLink('verify', v.id, reqId);
+
       const assigned = new Set<string>();
       const layerRows: { cells: string[]; className?: string }[] = [];
-      for (const blockId of blockOrder) {
-        const perReq = kindsByBlock.get(blockId);
+      const layerNodes = new Map<string, { id: string; lines: string[]; isRequirement: boolean; href?: string }>();
+      const layerEdges: { sourceId: string; targetId: string; keyword: string }[] = [];
+      for (const elId of elementOrder) {
+        const perReq = kindsByElement.get(elId);
         if (!perReq || perReq.size === 0) continue;
-        const href = elementHref(blockId);
-        const name = esc(blockNames.get(blockId)!);
-        layerRows.push({ cells: [href ? `<a href="${href}"><strong>${name}</strong></a>` : `<strong>${name}</strong>`, '', '', ''], className: 'req-group' });
+        const href = elementHref(elId);
+        const name = elementName(elId);
+        const kind = elementKind.get(elId)!;
+        layerRows.push({
+          cells: [`&laquo;${esc(kind)}&raquo; ${href ? `<a href="${href}"><strong>${esc(name)}</strong></a>` : `<strong>${esc(name)}</strong>`}`, '', '', ''],
+          className: 'req-group',
+        });
+        layerNodes.set(elId, { id: elId, lines: [`«${kind}»`, name], isRequirement: false, ...(href ? { href } : {}) });
         for (const r of reqRows) {
           const kinds = perReq.get(r.elementId);
           if (!kinds) continue;
           assigned.add(r.elementId);
           layerRows.push({ cells: [`<code>${esc(r.id)}</code>`, reqLinks(r)[1], r.text ? reqText(r) : dash, [...kinds].map(k => `&laquo;${esc(k)}&raquo;`).join(', ')] });
+          layerNodes.set(r.elementId, reqNode(r));
+          for (const k of kinds) layerEdges.push({ sourceId: elId, targetId: r.elementId, keyword: k });
         }
+      }
+      if (layerNodes.size > 0) {
+        body.push(num.numberFigures(renderRequirementLayerDiagram({ caption: 'Requirements and assigned elements', nodes: [...layerNodes.values()], edges: layerEdges })));
       }
       const unassigned = reqRows.filter(r => !assigned.has(r.elementId));
       if (unassigned.length > 0) {
-        layerRows.push({ cells: ['Not assigned to any block', '', '', ''], className: 'req-group req-group-none' });
+        layerRows.push({ cells: ['Not assigned to any element', '', '', ''], className: 'req-group req-group-none' });
         for (const r of unassigned) layerRows.push({ cells: [`<code>${esc(r.id)}</code>`, reqLinks(r)[1], r.text ? reqText(r) : dash, dash] });
       }
       body.push(num.table({
-        caption: 'Requirements grouped by the block they are assigned to',
-        className: 'req-by-block',
+        caption: 'Requirements grouped by the element they are assigned to',
+        className: 'req-by-element',
         head: ['Id', 'Name', 'Text', 'Link'],
         rows: layerRows,
       }));

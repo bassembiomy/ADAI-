@@ -1156,3 +1156,53 @@ export function renderHmiDiagram(source: ReportHmiSource): string {
   return wrapFigure(els.join(''),
     `HMI layout (${source.components.length} components)`, boundsOf(placed, 24));
 }
+
+export interface RequirementLayerNode {
+  id: string;
+  /** Text lines of the node, first line in bold (Id or «kind», then the name). */
+  lines: string[];
+  isRequirement: boolean;
+  /** In-document link; the whole node becomes a link. */
+  href?: string;
+}
+export interface RequirementLayerEdge { sourceId: string; targetId: string; /** SysML keyword without guillemets, e.g. `deriveReqt`. */ keyword: string }
+
+/** Generated requirement-layer diagram (requirements only, or requirements with their assigned elements). */
+export function renderRequirementLayerDiagram(source: { caption: string; nodes: readonly RequirementLayerNode[]; edges: readonly RequirementLayerEdge[] }): string {
+  if (source.nodes.length === 0) return renderEmptyFigure('No requirements defined.');
+  const nodeIds = new Set(source.nodes.map(n => n.id));
+  const byId = new Map(source.nodes.map(n => [n.id, n]));
+  const edges: DiagramEdgeInput[] = source.edges
+    .filter(e => nodeIds.has(e.sourceId) && nodeIds.has(e.targetId))
+    .map((e, i) => ({
+      id: `rl${i}-${e.sourceId}-${e.targetId}-${e.keyword}`, sourceId: e.sourceId, targetId: e.targetId,
+      label: `«${e.keyword}»`, kind: e.keyword === 'allocate' ? 'allocation' : e.keyword === 'contains' ? 'requirementContainment' : e.keyword,
+    }));
+  const nameOf = (id: string) => byId.get(id)?.lines.slice(-1)[0] ?? 'Unknown element';
+  const scopeConnections: ScopedConnection[] = edges.map(e => ({ id: e.id, sourceId: e.sourceId, targetId: e.targetId, kind: e.label.replace(/[«»]/g, '') }));
+  const pages = connectionPages([...source.nodes], edges);
+  return pages.map((page, pageIndex) => {
+    const sized = new Map(page.map(n => [n.id, measureNode(n.id, n.lines, n.isRequirement ? 'req' : 'bdd')]));
+    const { edges: pageEdges, placed } = layoutPage(page, sized, edges, undefined, true);
+    const offsets = parallelEdgeOffsets(pageEdges);
+    const inner = [
+      ...pageEdges.map(e => {
+        const src = nodeById(placed, e.sourceId)!;
+        const tgt = nodeById(placed, e.targetId)!;
+        const offset = parallelOffsetFor(offsets, e.id);
+        return drawStyledEdge(e, routeEdgePath(src, tgt, { direction: 'TB', offset, obstacles: placed }), routeEdgeLabelPoint(src, tgt, { offset, obstacles: placed }));
+      }),
+      ...placed.map(pos => {
+        const node = byId.get(pos.id)!;
+        return drawLabeledNode(sized.get(pos.id)!, pos, {
+          stroke: node.isRequirement ? REQ_STROKE : NODE_STROKE,
+          ...(node.href ? { href: node.href, hrefTitle: nameOf(node.id) } : {}),
+        });
+      }),
+    ].join('');
+    const viewNote = pages.length > 1 ? ` · view ${pageIndex + 1} of ${pages.length}` : '';
+    const omitted = omittedForPage(scopeConnections, new Set(page.map(n => n.id)), nodeIds, nameOf);
+    return wrapFigure(inner, `${source.caption}${viewNote} (${page.length} elements, ${pageEdges.length} relationships)`, boundsOf(placed, 24),
+      { drawnNodes: page.length, drawnEdges: pageEdges.length, omitted });
+  }).join('\n');
+}
