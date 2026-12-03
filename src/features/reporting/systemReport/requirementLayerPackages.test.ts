@@ -20,6 +20,9 @@ const MAX_H = 1500;
 // ---------------------------------------------------------------------------------------------------------------
 const LEAVES: [string, string, string, number][] = [
   // [package id, parent group, leaf name, requirement count]
+  // Created first, but "9 …" and "10 …" sort after "07 …" in the model tree (names compared with numbers as numbers).
+  ['p1001', 'g10', '10.1 Extra leaf', 3],
+  ['p0901', 'g09', '9.1 Misc leaf', 3],
   ['p0101', 'g01', '01.01 Cooking Functions', 25],
   ['p0102', 'g01', '01.02 User Operation', 15],
   ['p0103', 'g01', '01.03 Performance', 9],
@@ -30,7 +33,19 @@ const LEAVES: [string, string, string, number][] = [
   ['p0701', 'g07', '07.01 Power Board and Controller', 40],
   ['p0702', 'g07', '07.02 Door and Handle', 32],
 ];
-const GROUPS: Record<string, string> = { g01: '01 System', g02: '02 Hardware', g07: '07 Interface' };
+const GROUPS: Record<string, string> = { g10: '10 Extra', g09: '9 Misc', g01: '01 System', g02: '02 Hardware', g07: '07 Interface' };
+/** Requirements placed directly in a parent package (next to its sub-packages). */
+const DIRECT: [string, number][] = [['g02', 4]];
+const PKG_NAME: Record<string, string> = { ...GROUPS, ...Object.fromEntries(LEAVES.map(l => [l[0], l[2]])) };
+/** The package outline as the model tree shows it, with the section numbers each requirement section must use. */
+const OUTLINE: [string, string, number][] = [
+  // [relative number, package name, heading level]
+  ['1', '01 System', 4], ['1.1', '01.01 Cooking Functions', 5], ['1.2', '01.02 User Operation', 5], ['1.3', '01.03 Performance', 5], ['1.4', '01.04 Physical Architecture', 5],
+  ['2', '02 Hardware', 4], ['2.1', '02.01 Power Board', 5], ['2.2', '02.02 Controller', 5], ['2.3', '02.03 Touch Panel Board', 5],
+  ['3', '07 Interface', 4], ['3.1', '07.01 Power Board and Controller', 5], ['3.2', '07.02 Door and Handle', 5],
+  ['4', '9 Misc', 4], ['4.1', '9.1 Misc leaf', 5],
+  ['5', '10 Extra', 4], ['5.1', '10.1 Extra leaf', 5],
+];
 const BLOCKS = 40;
 
 interface Built { input: SystemReportInput; reqPkg: Map<string, string>; assignments: [string, string][]; containment: [string, string][]; connectorIds: string[] }
@@ -73,7 +88,7 @@ function build(): Built {
   const containment: [string, string][] = [];
   let n = 0; let relN = 0;
   const rel = (kind: string, s: string, t: string) => { const id = `rel${relN++}`; R.relationships[id] = { id, kind, sourceId: s, targetId: t }; };
-  for (const [pkg, , , count] of LEAVES) {
+  for (const [pkg, count] of [...LEAVES.map(l => [l[0], l[3]] as [string, number]), ...DIRECT]) {
     const ids: string[] = [];
     for (let i = 0; i < count; i++) {
       const id = `rq${n}`; n++;
@@ -124,14 +139,13 @@ function sectionBody(html: string, id: string): string {
   return next ? rest.slice(0, next.index) : rest;
 }
 
-/** h4 subsections of a section: number, title, body. */
-function subsections(html: string, parent: string): { number: string; title: string; body: string }[] {
+interface Sub { number: string; title: string; level: number; id: string; body: string }
+/** Every h4-h6 heading inside a section, with the html up to the next heading of any level. */
+function outline(html: string, parent: string): Sub[] {
   const body = sectionBody(html, `sec-${parent.replace(/\./g, '-')}`);
-  const out: { number: string; title: string; body: string }[] = [];
-  const re = /<h4 id="[^"]+"[^>]*><span class="sec-no">([^<]+)<\/span> ([^<]*)<\/h4>/g;
+  const re = /<h([4-6]) id="([^"]+)"[^>]*><span class="sec-no">([^<]+)<\/span> ([^<]*)<\/h[4-6]>/g;
   const heads = [...body.matchAll(re)];
-  heads.forEach((m, i) => out.push({ number: m[1], title: m[2], body: body.slice(m.index! + m[0].length, i + 1 < heads.length ? heads[i + 1].index : undefined) }));
-  return out;
+  return heads.map((m, i) => ({ level: Number(m[1]), id: m[2], number: m[3], title: m[4], body: body.slice(m.index! + m[0].length, i + 1 < heads.length ? heads[i + 1].index : undefined) }));
 }
 
 function nodeOverlaps(g: FigureGeometry): string[] {
@@ -191,41 +205,75 @@ const model = build();
 const started = Date.now();
 const html = buildSystemReport(model.input);
 const buildMs = Date.now() - started;
-const pathOf = (pkg: string) => { const [, g, name] = LEAVES.find(l => l[0] === pkg)!; return `${GROUPS[g]} / ${name}`; };
-const expectedTitles = LEAVES.map(l => pathOf(l[0]));
-const only = subsections(html, '3.4');
-const assigned = subsections(html, '3.5');
+const only = outline(html, '3.4');
+const assigned = outline(html, '3.5');
+const ALL_PKGS = [...LEAVES.map(l => l[0]), ...DIRECT.map(d => d[0])];
+/** The section of a package inside 3.x (the heading titled with the package name). */
+const pkgSection = (subs: Sub[], pkg: string): Sub => {
+  const s = subs.find(x => x.title === PKG_NAME[pkg]);
+  expect(s, `section for ${PKG_NAME[pkg]}`).toBeDefined();
+  return s!;
+};
+const expectOutline = (section: string) => {
+  const subs = outline(html, section);
+  expect(subs.map(x => `${x.number} ${x.title}`)).toEqual(OUTLINE.map(([n, t]) => `${section}.${n} ${t}`));
+  expect(subs.map(x => x.level)).toEqual(OUTLINE.map(o => o[2]));
+  for (const x of subs) expect(html, `contents entry ${x.number}`).toContain(`<a href="#${x.id}">`);
+};
 
 describe('requirement layers on a large model: split by package', () => {
   it('builds the report in reasonable time', () => {
     expect(buildMs).toBeLessThan(20_000);
   });
 
-  it('3.4 has one numbered subsection per requirement package, titled by its package path, in package order', () => {
-    expect(only.map(s => s.title)).toEqual(expectedTitles);
-    expect(only.map(s => s.number)).toEqual(expectedTitles.map((_, i) => `3.4.${i + 1}`));
-    for (const s of only) expect(html, `contents entry ${s.number}`).toMatch(new RegExp(`<a href="#sec-3-4-${s.number.split('.')[2]}">`));
-  });
+  for (const section of ['3.2', '3.3', '3.4', '3.5']) {
+    it(`${section} follows the model's package tree: nested numbered headings, in the model tree's order`, () => expectOutline(section));
+  }
 
-  it('3.5 has one numbered subsection per requirement package, titled by its package path, in package order', () => {
-    expect(assigned.map(s => s.title)).toEqual(expectedTitles);
-    expect(assigned.map(s => s.number)).toEqual(expectedTitles.map((_, i) => `3.5.${i + 1}`));
-  });
-
-  it('3.4 draws every requirement in its own package subsection and in no other', () => {
-    for (const [i, [pkg]] of LEAVES.entries()) {
-      const drawn = new Set(figuresOf(only[i].body).flatMap(f => [...nodeIdsOf(f)]));
+  it('3.4 draws every requirement in its own package section and in no other', () => {
+    for (const pkg of ALL_PKGS) {
+      const sec = pkgSection(only, pkg);
+      const drawn = new Set(figuresOf(sec.body).flatMap(f => [...nodeIdsOf(f)]));
       for (const [req, p] of model.reqPkg) {
         if (p === pkg) expect(drawn.has(req), `${req} in ${pkg}`).toBe(true);
         else expect(drawn.has(req), `${req} (of ${p}) not in ${pkg}`).toBe(false);
       }
-      expect(only[i].body, `${pkg} table`).toContain('class="data req-only"');
+      expect(sec.body, `${pkg} table`).toContain('class="data req-only"');
+    }
+  });
+
+  it('3.2 gives each package its own requirement table with exactly its requirements', () => {
+    const subs = outline(html, '3.2');
+    for (const pkg of ALL_PKGS) {
+      const sec = pkgSection(subs, pkg);
+      expect(sec.body, `${pkg} table`).toContain('class="data req-table"');
+      const linked = new Set([...sec.body.matchAll(/href="#req-([^"]+)"/g)].map(m => m[1]));
+      for (const [req, p] of model.reqPkg) expect(linked.has(req), `${req} (of ${p}) in 3.2 ${PKG_NAME[pkg]}`).toBe(p === pkg);
+    }
+  });
+
+  it('3.2 lists a package\'s requirements in the model tree\'s order (names compared with numbers as numbers), contained ones under their owner', () => {
+    const sec = pkgSection(outline(html, '3.2'), 'p0101');
+    const rows = [...sec.body.matchAll(/<div style="padding-left:(\d+)px">[^<]*<a href="#req-[^"]+"><strong>([^<]+)<\/strong>/g)].map(m => ({ level: Number(m[1]), name: m[2] }));
+    const top = rows.filter(r => r.level === 0).map(r => r.name);
+    expect(top.length).toBe(5);
+    const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+    expect(top).toEqual([...top].sort(collator.compare));
+    expect(top[0]).toBe('Requirement 7 of p0101'); // numeric order: 7 before 12 (plain string order would put 12 first)
+  });
+
+  it('3.3 puts every requirement specification under its own package heading', () => {
+    const subs = outline(html, '3.3');
+    for (const pkg of ALL_PKGS) {
+      const sec = pkgSection(subs, pkg);
+      const specs = new Set([...sec.body.matchAll(/<div class="req-spec" id="req-([^"]+)"/g)].map(m => m[1]));
+      for (const [req, p] of model.reqPkg) expect(specs.has(req), `${req} (of ${p}) in 3.3 ${PKG_NAME[pkg]}`).toBe(p === pkg);
     }
   });
 
   it('3.4 keeps a contained requirement in the same figure as its owner, owner above', () => {
     for (const [owner, owned] of model.containment) {
-      const s = only[LEAVES.findIndex(l => l[0] === model.reqPkg.get(owner))];
+      const s = pkgSection(only, model.reqPkg.get(owner)!);
       const fig = figuresOf(s.body).find(f => nodeIdsOf(f).has(owned));
       expect(fig, `figure with ${owned}`).toBeDefined();
       const g = parseFigure(fig!);
@@ -237,7 +285,7 @@ describe('requirement layers on a large model: split by package', () => {
 
   it('3.5 draws every assignment (element and requirement together) in the requirement\'s package subsection', () => {
     for (const [element, req] of model.assignments) {
-      const s = assigned[LEAVES.findIndex(l => l[0] === model.reqPkg.get(req))];
+      const s = pkgSection(assigned, model.reqPkg.get(req)!);
       const together = figuresOf(s.body).some(f => { const ids = nodeIdsOf(f); return ids.has(element) && ids.has(req); });
       expect(together, `${element} -> ${req}`).toBe(true);
     }

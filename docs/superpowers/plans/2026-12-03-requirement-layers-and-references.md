@@ -64,3 +64,13 @@ Acceptance: `requirementLayerPackages.test.ts` (180-requirement model) + all ear
 - WP7 (containment drawn organisation-chart style: one trunk from the owner, bus per row, branches) — verified:
   278 tests (reporting + picker), large model 77 figures, max 964 × 954, ≤1 crossing, build ≈0.2 s; renders inspected.
 - Open: requirement-to-requirement links to other packages are not drawn in 3.4 (they are in the specifications).
+
+## Iteration 5 (user, 2026-12-03): report follows the model's package tree
+
+3.2, 3.3, 3.4 and 3.5 are all organised like the model explorer: nested numbered headings per package (top package
+h4, sub-package h5, deeper h6), titled with the package name, ordered like the model tree (Intl.Collator numeric,
+sensitivity base, tie by id; see `flattenVisibleTree` in src/features/modelExplorer/modelExplorerProjection.ts);
+requirements directly in a parent package go under that package's heading before its sub-packages; requirement
+parent = requirementContainment source, else ownerId (as `getRequirementContainmentParents` in sysmlExplorerAdapter).
+Within a package, requirements in model-tree order (name, numeric collator), contained ones nested under their owner.
+Acceptance: `requirementLayerPackages.test.ts` (outline, 3.2 tables per package and order, 3.3 specs per package).
