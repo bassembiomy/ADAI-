@@ -1167,42 +1167,225 @@ export interface RequirementLayerNode {
 }
 export interface RequirementLayerEdge { sourceId: string; targetId: string; /** SysML keyword without guillemets, e.g. `deriveReqt`. */ keyword: string }
 
-/** Generated requirement-layer diagram (requirements only, or requirements with their assigned elements). */
-export function renderRequirementLayerDiagram(source: { caption: string; nodes: readonly RequirementLayerNode[]; edges: readonly RequirementLayerEdge[] }): string {
+/**
+ * Generated requirement-layer diagram. Own layered layout (Sugiyama style, one figure): every connection is an
+ * orthogonal route with its own attach point on the box side and its own horizontal lane between two tiers, so no
+ * line runs on top of another, none crosses a box and each label sits on its own lane.
+ * `tiers`: non-requirement elements form the top tier and requirements the bottom tier (3.5).
+ */
+export function renderRequirementLayerDiagram(source: { caption: string; nodes: readonly RequirementLayerNode[]; edges: readonly RequirementLayerEdge[]; tiers?: boolean }): string {
   if (source.nodes.length === 0) return renderEmptyFigure('No requirements defined.');
-  const nodeIds = new Set(source.nodes.map(n => n.id));
   const byId = new Map(source.nodes.map(n => [n.id, n]));
-  const edges: DiagramEdgeInput[] = source.edges
-    .filter(e => nodeIds.has(e.sourceId) && nodeIds.has(e.targetId))
-    .map((e, i) => ({
-      id: `rl${i}-${e.sourceId}-${e.targetId}-${e.keyword}`, sourceId: e.sourceId, targetId: e.targetId,
-      label: `«${e.keyword}»`, kind: e.keyword === 'allocate' ? 'allocation' : e.keyword === 'contains' ? 'requirementContainment' : e.keyword,
-    }));
-  const nameOf = (id: string) => byId.get(id)?.lines.slice(-1)[0] ?? 'Unknown element';
-  const scopeConnections: ScopedConnection[] = edges.map(e => ({ id: e.id, sourceId: e.sourceId, targetId: e.targetId, kind: e.label.replace(/[«»]/g, '') }));
-  const pages = connectionPages([...source.nodes], edges);
-  return pages.map((page, pageIndex) => {
-    const sized = new Map(page.map(n => [n.id, measureNode(n.id, n.lines, n.isRequirement ? 'req' : 'bdd')]));
-    const { edges: pageEdges, placed } = layoutPage(page, sized, edges, undefined, true);
-    const offsets = parallelEdgeOffsets(pageEdges);
-    const inner = [
-      ...pageEdges.map(e => {
-        const src = nodeById(placed, e.sourceId)!;
-        const tgt = nodeById(placed, e.targetId)!;
-        const offset = parallelOffsetFor(offsets, e.id);
-        return drawStyledEdge(e, routeEdgePath(src, tgt, { direction: 'TB', offset, obstacles: placed }), routeEdgeLabelPoint(src, tgt, { offset, obstacles: placed }));
-      }),
-      ...placed.map(pos => {
-        const node = byId.get(pos.id)!;
-        return drawLabeledNode(sized.get(pos.id)!, pos, {
-          stroke: node.isRequirement ? REQ_STROKE : NODE_STROKE,
-          ...(node.href ? { href: node.href, hrefTitle: nameOf(node.id) } : {}),
-        });
-      }),
-    ].join('');
-    const viewNote = pages.length > 1 ? ` · view ${pageIndex + 1} of ${pages.length}` : '';
-    const omitted = omittedForPage(scopeConnections, new Set(page.map(n => n.id)), nodeIds, nameOf);
-    return wrapFigure(inner, `${source.caption}${viewNote} (${page.length} elements, ${pageEdges.length} relationships)`, boundsOf(placed, 24),
-      { drawnNodes: page.length, drawnEdges: pageEdges.length, omitted });
-  }).join('\n');
+  const kindOf = (k: string) => (k === 'contains' ? 'requirementContainment' : k === 'allocate' ? 'allocation' : k);
+
+  // 1. Orient every connection (upper -> lower) without cycles; containment first so the owner is always above.
+  interface E { idx: number; sourceId: string; targetId: string; keyword: string; upper: string; lower: string }
+  const adj = new Map<string, Set<string>>();
+  const hasPath = (from: string, to: string): boolean => {
+    const seen = new Set<string>(); const stack = [from];
+    while (stack.length) {
+      const c = stack.pop()!;
+      if (c === to) return true;
+      if (seen.has(c)) continue;
+      seen.add(c);
+      for (const n of adj.get(c) ?? []) stack.push(n);
+    }
+    return false;
+  };
+  const indexed = source.edges.map((e, idx) => ({ e, idx })).filter(({ e }) => e.sourceId !== e.targetId && byId.has(e.sourceId) && byId.has(e.targetId));
+  const es: E[] = [];
+  for (const { e, idx } of [...indexed.filter(x => x.e.keyword === 'contains'), ...indexed.filter(x => x.e.keyword !== 'contains')]) {
+    let upper: string; let lower: string;
+    if (source.tiers) {
+      const srcReq = byId.get(e.sourceId)!.isRequirement;
+      if (srcReq === byId.get(e.targetId)!.isRequirement) continue;
+      [upper, lower] = srcReq ? [e.targetId, e.sourceId] : [e.sourceId, e.targetId];
+    } else {
+      const r = hierarchyRankEdge({ sourceId: e.sourceId, targetId: e.targetId, kind: kindOf(e.keyword) });
+      upper = r.sourceId; lower = r.targetId;
+      if (hasPath(lower, upper)) [upper, lower] = [lower, upper];
+      adj.set(upper, new Set([...(adj.get(upper) ?? []), lower]));
+    }
+    es.push({ idx, sourceId: e.sourceId, targetId: e.targetId, keyword: e.keyword, upper, lower });
+  }
+  es.sort((a, b) => a.idx - b.idx);
+
+  // 2. Tiers (longest path).
+  const preds = new Map<string, string[]>();
+  for (const e of es) preds.set(e.lower, [...(preds.get(e.lower) ?? []), e.upper]);
+  const rankMemo = new Map<string, number>();
+  const rankOf = (id: string): number => {
+    if (source.tiers) return byId.get(id)!.isRequirement ? 1 : 0;
+    const known = rankMemo.get(id);
+    if (known !== undefined) return known;
+    const r = Math.max(-1, ...(preds.get(id) ?? []).map(rankOf)) + 1;
+    rankMemo.set(id, r);
+    return r;
+  };
+  const rank = new Map(source.nodes.map(n => [n.id, rankOf(n.id)]));
+  const maxRank = Math.max(...rank.values());
+
+  // 3. Boxes, wide enough for one attach point per connection.
+  const up = new Map<string, number>(); const down = new Map<string, number>();
+  for (const e of es) { down.set(e.upper, (down.get(e.upper) ?? 0) + 1); up.set(e.lower, (up.get(e.lower) ?? 0) + 1); }
+  const sized = new Map(source.nodes.map(n => [n.id, measureNode(n.id, n.lines, n.isRequirement ? 'req' : 'bdd',
+    Math.max(72, 14 * Math.max(up.get(n.id) ?? 0, down.get(n.id) ?? 0) + 12))]));
+
+  // 4. Rows with dummy slots for connections that span several tiers.
+  interface Item { key: string; node?: string; w: number; h: number; x: number; rank: number }
+  const rows: Item[][] = Array.from({ length: maxRank + 1 }, () => []);
+  const itemOfNode = new Map<string, Item>();
+  for (const n of source.nodes) {
+    const sz = sized.get(n.id)!;
+    const it: Item = { key: n.id, node: n.id, w: sz.width, h: sz.height, x: 0, rank: rank.get(n.id)! };
+    rows[it.rank].push(it); itemOfNode.set(n.id, it);
+  }
+  const chains = es.map(e => {
+    const chain = [itemOfNode.get(e.upper)!];
+    for (let r = rank.get(e.upper)! + 1; r < rank.get(e.lower)!; r++) {
+      const d: Item = { key: `d${e.idx}-${r}`, w: 24, h: 0, x: 0, rank: r };
+      rows[r].push(d); chain.push(d);
+    }
+    chain.push(itemOfNode.get(e.lower)!);
+    return chain;
+  });
+  const nbrUp = new Map<string, Item[]>(); const nbrDown = new Map<string, Item[]>();
+  for (const chain of chains) chain.forEach((it, i) => {
+    if (i > 0) nbrUp.set(it.key, [...(nbrUp.get(it.key) ?? []), chain[i - 1]]);
+    if (i < chain.length - 1) nbrDown.set(it.key, [...(nbrDown.get(it.key) ?? []), chain[i + 1]]);
+  });
+  const pos = new Map<string, number>();
+  const reindex = (row: Item[]) => row.forEach((it, i) => pos.set(it.key, i));
+  rows.forEach(reindex);
+  const sortRow = (row: Item[], nbrs: Map<string, Item[]>) => {
+    const bary = (it: Item) => {
+      const ns = nbrs.get(it.key) ?? [];
+      return ns.length ? ns.reduce((a, n) => a + pos.get(n.key)!, 0) / ns.length : pos.get(it.key)!;
+    };
+    const keyed = row.map(it => ({ it, b: bary(it), p: pos.get(it.key)! }));
+    keyed.sort((a, b) => a.b - b.b || a.p - b.p);
+    keyed.forEach((k, i) => { row[i] = k.it; });
+    reindex(row);
+  };
+  for (let iter = 0; iter < 6; iter++) {
+    for (let r = 1; r <= maxRank; r++) sortRow(rows[r], nbrUp);
+    for (let r = maxRank - 1; r >= 0; r--) sortRow(rows[r], nbrDown);
+  }
+  const GAP = 32;
+  const rowWidth = (row: Item[]) => row.reduce((a, it) => a + it.w, 0) + GAP * Math.max(0, row.length - 1);
+  const totalW = Math.max(...rows.map(rowWidth));
+  for (const row of rows) {
+    let x = (totalW - rowWidth(row)) / 2;
+    for (const it of row) { it.x = x; x += it.w + GAP; }
+  }
+
+  // 5. Distinct vertical x per connection in every gap (attach points and pass-through slots).
+  const claims = new Map<number, { x: number; e: number }[]>();
+  const claim = (gaps: number[], e: number, pref: number, lo: number, hi: number): number => {
+    const free = (x: number) => gaps.every(g => (claims.get(g) ?? []).every(c => c.e === e || Math.abs(c.x - x) >= 6));
+    let chosen = pref;
+    search: for (let d = 0; d <= Math.max(hi - lo, 0); d++) {
+      for (const x of d === 0 ? [pref] : [pref - d, pref + d]) {
+        if (x >= lo && x <= hi && free(x)) { chosen = x; break search; }
+      }
+    }
+    for (const g of gaps) claims.set(g, [...(claims.get(g) ?? []), { x: chosen, e }]);
+    return chosen;
+  };
+  const xs: number[][] = es.map(() => []);
+  chains.forEach((chain, ei) => {
+    chain.forEach((it, i) => {
+      if (i > 0 && i < chain.length - 1) xs[ei][i] = claim([it.rank - 1, it.rank], ei, it.x + it.w / 2, it.x + 4, it.x + it.w - 4);
+    });
+  });
+  const center = (it: Item) => it.x + it.w / 2;
+  for (const n of source.nodes) {
+    const it = itemOfNode.get(n.id)!;
+    const outs = chains.map((c, ei) => ({ c, ei })).filter(({ c }) => c[0] === it).sort((a, b) => (xs[a.ei][1] ?? center(a.c[1])) - (xs[b.ei][1] ?? center(b.c[1])));
+    outs.forEach(({ ei }, k) => { xs[ei][0] = claim([it.rank], ei, it.x + 6 + (it.w - 12) * (k + 0.5) / outs.length, it.x + 6, it.x + it.w - 6); });
+    const ins = chains.map((c, ei) => ({ c, ei })).filter(({ c }) => c[c.length - 1] === it)
+      .sort((a, b) => (xs[a.ei][a.c.length - 2] ?? center(a.c[a.c.length - 2])) - (xs[b.ei][b.c.length - 2] ?? center(b.c[b.c.length - 2])));
+    ins.forEach(({ ei, c }, k) => { xs[ei][c.length - 1] = claim([it.rank - 1], ei, it.x + 6 + (it.w - 12) * (k + 0.5) / ins.length, it.x + 6, it.x + it.w - 6); });
+  }
+
+  // 6. One lane per horizontal run in the gap between two tiers; the label sits on its connection's longest run.
+  const labelWidth = (k: string) => (k.length + 2) * 5.2 + 8;
+  const lane = new Map<string, number>(); // `${edge}:${gap}` -> lane
+  const laneCount: number[] = Array(Math.max(maxRank, 0)).fill(0);
+  const labelGap: number[] = [];
+  const labelX: number[] = [];
+  const runs: { ei: number; g: number; lo: number; hi: number }[] = [];
+  chains.forEach((chain, ei) => {
+    const a = rank.get(es[ei].upper)!;
+    let best = -1; let bestLen = -1;
+    for (let i = 0; i < chain.length - 1; i++) {
+      const len = Math.abs(xs[ei][i + 1] - xs[ei][i]);
+      if (len >= bestLen) { best = i; bestLen = len; }
+    }
+    if (bestLen < 1) best = chain.length - 2;
+    labelGap[ei] = a + best;
+    labelX[ei] = (xs[ei][best] + xs[ei][best + 1]) / 2;
+    for (let i = 0; i < chain.length - 1; i++) {
+      let lo = Math.min(xs[ei][i], xs[ei][i + 1]); let hi = Math.max(xs[ei][i], xs[ei][i + 1]);
+      if (i === best) { const w = labelWidth(es[ei].keyword); lo = Math.min(lo, labelX[ei] - w / 2); hi = Math.max(hi, labelX[ei] + w / 2); }
+      else if (xs[ei][i] === xs[ei][i + 1]) continue;
+      runs.push({ ei, g: a + i, lo, hi });
+    }
+  });
+  for (let g = 0; g < maxRank; g++) {
+    const last: number[] = [];
+    for (const run of runs.filter(r => r.g === g).sort((a, b) => a.lo - b.lo)) {
+      let k = last.findIndex(right => right + 8 <= run.lo);
+      if (k < 0) { k = last.length; last.push(run.hi); } else last[k] = run.hi;
+      lane.set(`${run.ei}:${g}`, k);
+    }
+    laneCount[g] = last.length;
+  }
+
+  // 7. Vertical positions.
+  const rowH = rows.map(row => Math.max(24, ...row.map(it => it.h)));
+  const rowTop: number[] = [0];
+  const gapH = laneCount.map(c => 22 + Math.max(0, c - 1) * 14 + 18);
+  for (let r = 0; r < maxRank; r++) rowTop.push(rowTop[r] + rowH[r] + gapH[r]);
+  const laneY = (g: number, k: number) => rowTop[g] + rowH[g] + 22 + k * 14;
+  const placed: PositionedNode[] = source.nodes.map(n => {
+    const it = itemOfNode.get(n.id)!;
+    return { id: n.id, x: it.x, y: rowTop[it.rank], width: it.w, height: it.h };
+  });
+
+  // 8. Routes and drawing.
+  const extent: DiagramRect[] = [...placed];
+  const edgeEls = es.map((e, ei) => {
+    const chain = chains[ei];
+    const a = rank.get(e.upper)!;
+    const upperNode = placed.find(p => p.id === e.upper)!;
+    const lowerNode = placed.find(p => p.id === e.lower)!;
+    let pts: { x: number; y: number }[] = [{ x: xs[ei][0], y: upperNode.y + upperNode.height }];
+    for (let i = 0; i < chain.length - 1; i++) {
+      const k = lane.get(`${ei}:${a + i}`);
+      if (k !== undefined && xs[ei][i] !== xs[ei][i + 1]) {
+        const y = laneY(a + i, k);
+        pts.push({ x: xs[ei][i], y }, { x: xs[ei][i + 1], y });
+      }
+    }
+    pts.push({ x: xs[ei][chain.length - 1], y: lowerNode.y });
+    pts = pts.filter((p, i) => i === 0 || p.x !== pts[i - 1].x || p.y !== pts[i - 1].y);
+    if (e.upper !== e.sourceId) pts.reverse();
+    const path = pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
+    const ly = laneY(labelGap[ei], lane.get(`${ei}:${labelGap[ei]}`) ?? 0) - 4;
+    const lw = labelWidth(e.keyword);
+    extent.push({ x: Math.min(...pts.map(p => p.x)), y: Math.min(...pts.map(p => p.y)), width: Math.max(...pts.map(p => p.x)) - Math.min(...pts.map(p => p.x)), height: Math.max(...pts.map(p => p.y)) - Math.min(...pts.map(p => p.y)) },
+      { x: labelX[ei] - lw / 2, y: ly - 11, width: lw, height: 14 });
+    const edge: DiagramEdgeInput = { id: `rl${e.idx}-${e.sourceId}-${e.targetId}-${e.keyword}`, sourceId: e.sourceId, targetId: e.targetId, label: `«${e.keyword}»`, kind: kindOf(e.keyword) };
+    return drawStyledEdge(edge, path, { x: labelX[ei], y: ly, anchor: 'middle' });
+  });
+  const nodeEls = placed.map(pos => {
+    const node = byId.get(pos.id)!;
+    return drawLabeledNode(sized.get(pos.id)!, pos, {
+      stroke: node.isRequirement ? REQ_STROKE : NODE_STROKE,
+      ...(node.href ? { href: node.href, hrefTitle: node.lines[node.lines.length - 1] } : {}),
+    });
+  });
+  return wrapFigure([...edgeEls, ...nodeEls].join(''), `${source.caption} (${source.nodes.length} elements, ${es.length} relationships)`, boundsOf(extent, 24),
+    { drawnNodes: source.nodes.length, drawnEdges: es.length, omitted: [] });
 }

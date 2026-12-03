@@ -669,7 +669,7 @@ ${req?.attachments?.length ? `<div class="req-spec-attachments"><em>Attachments:
         }
       }
       if (layerNodes.size > 0) {
-        body.push(num.numberFigures(renderRequirementLayerDiagram({ caption: 'Requirements and assigned elements', nodes: [...layerNodes.values()], edges: layerEdges })));
+        body.push(num.numberFigures(renderRequirementLayerDiagram({ caption: 'Requirements and assigned elements', nodes: [...layerNodes.values()], edges: layerEdges, tiers: true })));
       }
       const unassigned = reqRows.filter(r => !assigned.has(r.elementId));
       if (unassigned.length > 0) {

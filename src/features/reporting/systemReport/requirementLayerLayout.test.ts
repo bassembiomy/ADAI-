@@ -54,6 +54,26 @@ function edgeOverlaps(g: FigureGeometry): string[] {
   return out;
 }
 
+/** Points where a horizontal run of one connection crosses a vertical run of another. */
+function crossings(g: FigureGeometry): number {
+  const segs = (pts: Pt[]) => pts.slice(1).map((p, i) => [pts[i], p] as const);
+  let n = 0;
+  for (let i = 0; i < g.edges.length; i++) {
+    for (let j = i + 1; j < g.edges.length; j++) {
+      for (const [a, b] of segs(g.edges[i].points)) {
+        for (const [c, d] of segs(g.edges[j].points)) {
+          const h1 = Math.abs(a.y - b.y) < 0.5; const h2 = Math.abs(c.y - d.y) < 0.5;
+          if (h1 === h2) continue;
+          const [p, q, u, v] = h1 ? [a, b, c, d] : [c, d, a, b];
+          const x = u.x; const y = p.y;
+          if (x > Math.min(p.x, q.x) + 1 && x < Math.max(p.x, q.x) - 1 && y > Math.min(u.y, v.y) + 1 && y < Math.max(u.y, v.y) - 1) n++;
+        }
+      }
+    }
+  }
+  return n;
+}
+
 function expectReadable(figure: string, name: string): FigureGeometry {
   const g = parseFigure(figure);
   expect(g.nodes.length, `${name}: nodes`).toBeGreaterThan(0);
@@ -118,6 +138,15 @@ describe.each([
 
   it('3.5 Requirements and assigned elements: no overlaps of boxes, lines or labels; nothing cut off', () => {
     assigned.forEach((f, i) => expectReadable(f, `3.5 view ${i + 1}`));
+  });
+
+  it('keeps line crossings to a minimum (none in the example model, at most one per four lines in the larger one)', () => {
+    const dense = _name !== 'the example model';
+    for (const f of [...only, ...assigned]) {
+      const g = parseFigure(f);
+      const caption = /aria-label="([^"]*)"/.exec(f)?.[1] ?? '';
+      expect(crossings(g), `${caption}: line crossings`).toBeLessThanOrEqual(dense ? Math.floor(g.edges.length / 4) : 0);
+    }
   });
 
   it('3.4 reads top-down: an owning requirement is drawn above the requirements it contains', () => {
