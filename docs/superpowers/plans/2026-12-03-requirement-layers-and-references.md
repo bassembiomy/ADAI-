@@ -32,3 +32,12 @@ Roles: Opus plans, writes the acceptance tests and verifies; Sonnet / Haiku exec
 |----|----------|-------|------------|
 | WP1 | Sonnet | helper + report (3.4, 3.5, refs, Referenced by, return button, styles) | `requirementReferences.test.ts`, `requirementLayers.test.ts`, `requirementReferenceNavigation.test.ts` + existing `systemReport/*.test.ts` |
 | WP2 | Haiku | picker component + App wiring | `RequirementReferencePicker.test.tsx`, `tsc` |
+
+## Iteration 2 (user, 2026-12-03): generated diagrams per layer
+
+- 3.4 Requirements only: a generated diagram (requirements and requirement-to-requirement links only) before the table.
+- 3.5 renamed **Requirements and assigned elements**: a generated diagram of the requirements and every element
+  assigned to them (satisfy / verify / refine / trace / allocate; blocks, activities, test cases, use cases, …,
+  each with its kind keyword) before the table; the table (`req-by-element`) groups by any such element, and the
+  last group is "Not assigned to any element". Requirement-to-requirement and derive links are not on it.
+- WP3 (Sonnet): acceptance `requirementLayers.test.ts` (updated) + all reporting tests.
