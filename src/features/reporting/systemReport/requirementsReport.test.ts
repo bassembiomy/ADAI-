@@ -62,9 +62,12 @@ describe('report scope: requirements report', () => {
     expect(reqHtml).toContain('Electric-Car-REQ-7');
   });
 
-  it('holds only the requirement chapters, the RTM and the appendices', () => {
+  it('holds only the introduction and the requirements: no traceability matrix, no appendices (user, 2026-12-09)', () => {
     const top = headingTitles(reqHtml).filter(t => /^([0-9]+|Appendix [A-Z]) /.test(t));
-    expect(top).toEqual(['1 Introduction', '2 Requirements', '3 Requirements Traceability Matrix', 'Appendix A Diagnostics', 'Appendix B Glossary of SysML notation']);
+    expect(top).toEqual(['1 Introduction', '2 Requirements']);
+    expect(reqHtml).not.toMatch(/Traceability Matrix|Traceability matrix|Glossary of SysML notation|>Diagnostics</);
+    // the report ends with the requirements: the last section is Requirements by block
+    expect(reqHtml.lastIndexOf('class="req-block-group"')).toBeGreaterThan(reqHtml.lastIndexOf('<h3 '));
     for (const t of ['Package structure', 'Use cases', 'Structure', 'Parametrics', 'Behaviour', 'State Machine Analysis']) {
       expect(reqHtml).not.toMatch(new RegExp(`<h2[^>]*><span class="sec-no">[^<]*</span> ${t}</h2>`));
     }
@@ -141,11 +144,11 @@ describe('report scope: requirements report', () => {
     expect(none).not.toContain('<code>REQ-002</code>');
   });
 
-  it('links a specification back to the block groups, the table and the RTM of this report', () => {
+  it('links a specification back to the block groups and the table of this report', () => {
     const spec = /<div class="req-spec" id="req-req_range">[\s\S]*?<div class="req-spec-nav">[\s\S]*?<\/div>/.exec(reqHtml)![0];
     expect(spec).toMatch(/Satisfied by<\/th><td>[\s\S]*?href="#reqblk-blk_veh"/);
     expect(spec).toContain(`href="#${sectionId('2.2')}"`);
-    expect(spec).toContain(`href="#${sectionId('3')}"`);
+    expect(spec).not.toContain('Traceability matrix');
     expect(spec).toContain('Range study.pdf');
   });
 
