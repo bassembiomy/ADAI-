@@ -121,10 +121,16 @@ figure.report-figure a.req-node:hover rect { stroke:var(--accent); stroke-width:
 .req-swatch { display:inline-block !important; width:22px; height:11px; margin:0 4px 0 0 !important; vertical-align:middle; background:#fff7ed; border:1.2px solid #c2410c; }
 table.req-table td:nth-child(1) { width:2.4em; color:var(--muted); text-align:right; }
 table.req-table a { text-decoration:none; color:inherit; }
-table.req-table td:nth-child(2), table.req-only td:nth-child(1), table.req-by-element td:nth-child(1),
-table.req-table td:nth-child(2) code, table.req-only td:nth-child(1) code, table.req-by-element td:nth-child(1) code { white-space:nowrap; word-break:keep-all; overflow-wrap:normal; }
+table.req-table td:nth-child(2), table.req-only td:nth-child(1), table.req-by-element tr:not(.req-group) td:nth-child(1),
+table.req-table td:nth-child(2) code, table.req-only td:nth-child(1) code, table.req-by-element tr:not(.req-group) td:nth-child(1) code { white-space:nowrap; word-break:keep-all; overflow-wrap:normal; }
 table.req-table td:nth-child(n+5), table.req-table th:nth-child(n+5) { white-space:nowrap; word-break:normal; }
 table.req-table td:nth-child(3) { min-width:9em; }
+table.req-by-element { font-size:8.5pt; }
+table.req-by-element th, table.req-by-element td, table.req-by-element tr.req-group td { word-break:normal; overflow-wrap:normal; hyphens:manual; }
+table.req-by-element tr.req-group td { white-space:normal; overflow-wrap:anywhere; }
+table.req-by-element td:nth-child(3) { width:40%; overflow-wrap:break-word; }
+table.req-table th, table.req-only th { word-break:normal; overflow-wrap:normal; }
+table.req-table td:nth-child(3), table.req-only td:nth-child(2) { overflow-wrap:break-word; word-break:normal; }
 table.req-by-block { font-size:8.5pt; }
 table.req-by-block th, table.req-by-block td, table.req-by-block td code, table.req-by-block th code { word-break:normal; overflow-wrap:normal; hyphens:manual; white-space:normal; }
 table.req-by-block td:nth-child(1), table.req-by-block td:nth-child(1) code { white-space:nowrap; }

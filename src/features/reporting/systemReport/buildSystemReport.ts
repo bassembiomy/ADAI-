@@ -846,7 +846,7 @@ ${req?.attachments?.length ? `<div class="req-spec-attachments"><em>Attachments:
         const grp = { title: node.title, leaf: node.title, rows: node.rows };
         const inPkg = new Set(grp.rows.map(r => r.elementId));
         const assigned = new Set<string>();
-        const layerRows: { cells: string[]; className?: string }[] = [];
+        const layerRows: { cells: string[]; className?: string; span?: boolean }[] = [];
         const layerNodes = new Map<string, { id: string; lines: string[]; isRequirement: boolean; href?: string }>();
         const layerEdges: { sourceId: string; targetId: string; keyword: string }[] = [];
         for (const elId of elementOrder) {
@@ -856,15 +856,15 @@ ${req?.attachments?.length ? `<div class="req-spec-attachments"><em>Attachments:
           const name = elementName(elId);
           const kind = elementKind.get(elId)!;
           layerRows.push({
-            cells: [`&laquo;${esc(kind)}&raquo; ${href ? `<a href="${href}"><strong>${esc(name)}</strong></a>` : `<strong>${esc(name)}</strong>`}`, '', '', ''],
-            className: 'req-group',
+            cells: [`&laquo;${esc(kind)}&raquo; ${href ? `<a href="${href}"><strong>${esc(name)}</strong></a>` : `<strong>${esc(name)}</strong>`}`],
+            className: 'req-group', span: true,
           });
           layerNodes.set(elId, { id: elId, lines: [`«${kind}»`, name], isRequirement: false, ...(href ? { href } : {}) });
           for (const r of grp.rows) {
             const kinds = perReq.get(r.elementId);
             if (!kinds) continue;
             assigned.add(r.elementId);
-            layerRows.push({ cells: [`<code>${esc(r.id)}</code>`, reqLinks(r)[1], r.text ? reqText(r) : dash, [...kinds].map(k => `&laquo;${esc(k)}&raquo;`).join(', ')] });
+            layerRows.push({ cells: [`<code>${esc(r.id)}</code>`, reqLinks(r)[1], r.text ? reqText(r) : dash, esc(r.priority), esc(r.owner), [...kinds].map(k => `&laquo;${esc(k)}&raquo;`).join(', ')] });
             layerNodes.set(r.elementId, reqNode(r));
             for (const k of kinds) layerEdges.push({ sourceId: elId, targetId: r.elementId, keyword: k });
           }
@@ -874,13 +874,13 @@ ${req?.attachments?.length ? `<div class="req-spec-attachments"><em>Attachments:
         }
         const unassigned = grp.rows.filter(r => !assigned.has(r.elementId));
         if (unassigned.length > 0) {
-          layerRows.push({ cells: ['Not assigned to any element', '', '', ''], className: 'req-group req-group-none' });
-          for (const r of unassigned) layerRows.push({ cells: [`<code>${esc(r.id)}</code>`, reqLinks(r)[1], r.text ? reqText(r) : dash, dash] });
+          layerRows.push({ cells: ['Not assigned to any element'], className: 'req-group req-group-none', span: true });
+          for (const r of unassigned) layerRows.push({ cells: [`<code>${esc(r.id)}</code>`, reqLinks(r)[1], r.text ? reqText(r) : dash, esc(r.priority), esc(r.owner), dash] });
         }
         body.push(num.table({
           caption: `Requirements grouped by the element they are assigned to · ${grp.leaf}`,
           className: 'req-by-element',
-          head: ['Id', 'Name', 'Text', 'Link'],
+          head: ['Id', 'Name', 'Text', 'Priority', 'Assigned to', 'Link'],
           rows: layerRows,
         }));
       });
