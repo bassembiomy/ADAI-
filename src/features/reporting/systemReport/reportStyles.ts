@@ -123,8 +123,15 @@ table.req-table td:nth-child(1) { width:2.4em; color:var(--muted); text-align:ri
 table.req-table a { text-decoration:none; color:inherit; }
 table.req-table td:nth-child(2), table.req-only td:nth-child(1), table.req-by-element tr:not(.req-group) td:nth-child(1),
 table.req-table td:nth-child(2) code, table.req-only td:nth-child(1) code, table.req-by-element tr:not(.req-group) td:nth-child(1) code { white-space:nowrap; word-break:keep-all; overflow-wrap:normal; }
-table.req-table td:nth-child(n+5), table.req-table th:nth-child(n+5) { white-space:nowrap; word-break:normal; }
-table.req-table td:nth-child(3) { min-width:9em; }
+table.req-table td:nth-child(n+5):nth-child(-n+6), table.req-table th:nth-child(n+5):nth-child(-n+6) { white-space:nowrap; word-break:normal; }
+table.req-table td:nth-child(7), table.req-table th:nth-child(7) { white-space:normal; word-break:normal; overflow-wrap:normal; hyphens:manual; }
+table.req-table td:nth-child(8), table.req-table th:nth-child(8) { white-space:normal; word-break:normal; overflow-wrap:anywhere; hyphens:manual; }
+table.req-table td:nth-child(8) { width:24%; }
+table.req-table td:nth-child(4) { width:40%; }
+table.req-table td:nth-child(3) { min-width:7em; }
+table.req-table { font-size:8pt; }
+table.req-table th, table.req-table td { padding:3px 4px; }
+table.req-table td:nth-child(5), table.req-table td:nth-child(6) { white-space:normal; }
 table.req-by-element { font-size:8.5pt; }
 table.req-by-element th, table.req-by-element td, table.req-by-element tr.req-group td { word-break:normal; overflow-wrap:normal; hyphens:manual; }
 table.req-by-element tr.req-group td { white-space:normal; overflow-wrap:anywhere; }

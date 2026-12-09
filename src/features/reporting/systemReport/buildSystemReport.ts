@@ -369,6 +369,13 @@ export function buildSystemReport(input: SystemReportInput): string {
   for (const rel of h.relationships) {
     for (const end of new Set([rel.sourceId, rel.targetId])) relsByEnd.set(end, [...(relsByEnd.get(end) ?? []), rel]);
   }
+  // Repository relationships (field `kind`) take part in the specifications too, mapped to the legacy `type` names.
+  for (const rel of Object.values(repo.relationships)) {
+    const kind = String(rel.kind);
+    const type = kind === 'requirementContainment' || kind === 'composition' ? 'requirementContainment' : kind === 'deriveReqt' || kind === 'derive' ? 'deriveReqt' : kind === 'allocation' ? 'allocate' : kind;
+    const mapped = { sourceId: rel.sourceId, targetId: rel.targetId, type } as unknown as RelationshipData;
+    for (const end of new Set([rel.sourceId, rel.targetId])) relsByEnd.set(end, [...(relsByEnd.get(end) ?? []), mapped]);
+  }
   const ownedRequirements = new Map<string, string[]>();
   for (const other of reqElementIds) {
     const ownerId = repo.requirements[other]?.ownerId;
@@ -431,7 +438,7 @@ export function buildSystemReport(input: SystemReportInput): string {
 ${req?.rationale ? `<div class="req-spec-rationale"><em>Rationale:</em> ${esc(req.rationale)}</div>` : ''}
 ${req?.attachments?.length ? `<div class="req-spec-attachments"><em>Attachments:</em> ${attachmentLinks(req.attachments)}</div>` : ''}
 <table class="req-spec-rel">${relRows || '<tr><td class="muted">No relationships.</td></tr>'}</table>
-<div class="req-spec-nav">${diagrams.length ? `Shown on: ${diagrams.map(d => `<a href="#${d.anchor}">${esc(d.name)}</a>`).join(', ')} &middot; ` : ''}<a href="#${sectionId(`${R}.2`)}">Requirement table</a> &middot; <a href="#${sectionId(RTM)}">Traceability matrix</a></div>
+<div class="req-spec-nav">${diagrams.length ? `Shown on: ${diagrams.map(d => `<a href="#${d.anchor}">${esc(d.name)}</a>`).join(', ')} &middot; ` : ''}<a href="#${sectionId(`${R}.2`)}">Requirement table</a>${reqScope ? '' : ` &middot; <a href="#${sectionId(RTM)}">Traceability matrix</a>`}</div>
 </div>`;
   }
 
@@ -459,9 +466,9 @@ ${req?.attachments?.length ? `<div class="req-spec-attachments"><em>Attachments:
   {
     body.push(num.heading(2, '1', 'Introduction'));
     body.push(num.heading(3, '1.1', 'Purpose'));
-    body.push(reqScope ? `<p>This document is the requirements report of <strong>${esc(input.projectName)}</strong>. It presents the requirements of the SysML model with their text, priority and assignee, the requirements grouped by the block they are assigned to, their attachments, and the requirements traceability matrix.</p>` : `<p>This document is the system architecture and design report of <strong>${esc(input.projectName)}</strong>. It presents the SysML model as numbered, printable diagrams and tables: package structure, requirements, use cases, block and internal block structure, parametrics, behaviour and the requirements traceability matrix.</p>`);
+    body.push(reqScope ? `<p>This document is the requirements report of <strong>${esc(input.projectName)}</strong>. It presents the requirements of the SysML model with their text, priority and assignee, the requirements grouped by the block they are assigned to, and their attachments.</p>` : `<p>This document is the system architecture and design report of <strong>${esc(input.projectName)}</strong>. It presents the SysML model as numbered, printable diagrams and tables: package structure, requirements, use cases, block and internal block structure, parametrics, behaviour and the requirements traceability matrix.</p>`);
     body.push(num.heading(3, '1.2', 'Scope'));
-    body.push(`<p>The report covers canonical model revision <strong>${esc(String(repo.revision))}</strong> as generated on ${esc(formatDate(input.generatedAt))}. Every diagram reports the connections it could not draw; they are collected in Appendix A.</p>`);
+    body.push(`<p>The report covers canonical model revision <strong>${esc(String(repo.revision))}</strong> as generated on ${esc(formatDate(input.generatedAt))}. ${reqScope ? 'The report ends with the requirements.' : 'Every diagram reports the connections it could not draw; they are collected in Appendix A.'}</p>`);
 
     const count = (n: number) => String(n);
     const defs = Object.values(repo.definitions);
@@ -505,7 +512,7 @@ ${req?.attachments?.length ? `<div class="req-spec-attachments"><em>Attachments:
       const rel = input.diagnostics.removedRelationshipIds?.length ?? 0;
       const conn = input.diagnostics.removedConnectorIds?.length ?? 0;
       const errors = input.diagnostics.errors?.length ?? 0;
-      body.push(`<div class="consistency-summary"><strong>Model consistency:</strong> removed connections: ${rel + conn} (relationships: ${rel}, connectors: ${conn}) &bull; errors: ${errors}${errors || rel + conn ? ' &bull; details in Appendix A' : ''}</div>`);
+      body.push(`<div class="consistency-summary"><strong>Model consistency:</strong> removed connections: ${rel + conn} (relationships: ${rel}, connectors: ${conn}) &bull; errors: ${errors}${(errors || rel + conn) && !reqScope ? ' &bull; details in Appendix A' : ''}</div>`);
     } else {
       body.push('<p class="muted">No consistency diagnostics were supplied for this report.</p>');
     }
@@ -738,6 +745,28 @@ ${req?.attachments?.length ? `<div class="req-spec-attachments"><em>Attachments:
       }
       const pkgHeading = (base: string, node: OutlineNode) => num.heading(4 + node.depth, `${base}.${node.path}`, node.title);
 
+      // Elements assigned to a requirement (satisfy, refine, trace, allocate, verify), for the requirement table.
+      const assignedByReq = new Map<string, Map<string, Set<string>>>();
+      {
+        const addAssigned = (rawKind: string, a: string, b: string) => {
+          const kind = canonicalKind(rawKind);
+          if (!ASSIGN.has(kind)) return;
+          for (const [elId, reqId] of [[a, b], [b, a]]) {
+            if (!reqElementIds.has(reqId) || reqElementIds.has(elId)) continue;
+            const perEl = assignedByReq.get(reqId) ?? new Map<string, Set<string>>();
+            perEl.set(elId, new Set([...(perEl.get(elId) ?? []), kind]));
+            assignedByReq.set(reqId, perEl);
+          }
+        };
+        for (const rel of h.relationships) addAssigned(rel.type, rel.sourceId, rel.targetId);
+        for (const rel of Object.values(repo.relationships)) addAssigned(rel.kind, rel.sourceId, rel.targetId);
+        for (const v of Object.values(repo.verificationCases)) for (const reqId of v.verifiesRequirementIds ?? []) addAssigned('verify', v.id, reqId);
+      }
+      const assignedElementsCell = (reqId: string): string => {
+        const items = [...(assignedByReq.get(reqId) ?? [])].flatMap(([elId, kinds]) => [...kinds].map(k => `&laquo;${esc(k)}&raquo; ${elementLink(elId)}`));
+        return items.length ? items.join('<br/>') : dash;
+      };
+
       // 3.2 Table, Cameo "Requirement Table" layout, one table per package.
       body.push(num.heading(3, `${R}.2`, 'Requirement table'));
       for (const node of outlineNodes) {
@@ -746,12 +775,12 @@ ${req?.attachments?.length ? `<div class="req-spec-attachments"><em>Attachments:
         body.push(num.table({
           caption: `Requirements (indented by containment) · ${node.title}`,
           className: 'req-table',
-          head: ['#', 'Id', 'Name', 'Text', 'Status', 'Priority', 'Assigned to'],
+          head: ['#', 'Id', 'Name', 'Text', 'Status', 'Priority', 'Assigned to', 'Assigned elements'],
           rows: node.rows.map((r, i) => [
             String(i + 1),
             `<a href="#${reqAnchor(r.elementId)}"><code>${esc(r.id)}</code></a>`,
             `<div style="padding-left:${r.level * 14}px">${r.level > 0 ? '&#8627; ' : ''}<a href="#${reqAnchor(r.elementId)}"><strong>${esc(r.name)}</strong></a></div>`,
-            r.text ? reqText(r) : dash, statusBadge(r.status), esc(r.priority), esc(r.owner),
+            r.text ? reqText(r) : dash, statusBadge(r.status), esc(r.priority), esc(r.owner), assignedElementsCell(r.elementId),
           ]),
         }));
       }
@@ -1155,7 +1184,7 @@ ${groupTable('Requirements not assigned to a block', unassigned)}
   }
 
   // ---- 8 RTM ----------------------------------------------------------------
-  {
+  if (!reqScope) {
     body.push(num.heading(2, RTM, 'Requirements Traceability Matrix'));
     body.push(renderRtmSection({
       repository: repo,
@@ -1174,7 +1203,7 @@ ${groupTable('Requirements not assigned to a block', unassigned)}
   });
 
   // ---- Appendix A -----------------------------------------------------------
-  {
+  if (!reqScope) {
     body.push(num.heading(2, 'A', 'Diagnostics', 'appendix-h', 'Appendix A'));
     body.push(num.heading(3, 'A.1', 'Model consistency diagnostics'));
     const errors = input.diagnostics?.errors ?? [];
