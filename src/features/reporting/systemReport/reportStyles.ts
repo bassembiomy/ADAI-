@@ -125,6 +125,11 @@ table.req-table td:nth-child(2), table.req-only td:nth-child(1), table.req-by-el
 table.req-table td:nth-child(2) code, table.req-only td:nth-child(1) code, table.req-by-element td:nth-child(1) code { white-space:nowrap; word-break:keep-all; overflow-wrap:normal; }
 table.req-table td:nth-child(n+5), table.req-table th:nth-child(n+5) { white-space:nowrap; word-break:normal; }
 table.req-table td:nth-child(3) { min-width:9em; }
+table.req-by-block { font-size:8.5pt; }
+table.req-by-block th, table.req-by-block td, table.req-by-block td code, table.req-by-block th code { word-break:normal; overflow-wrap:normal; hyphens:manual; white-space:normal; }
+table.req-by-block td:nth-child(1), table.req-by-block td:nth-child(1) code { white-space:nowrap; }
+table.req-by-block td:nth-child(3) { width:34%; overflow-wrap:break-word; }
+table.req-by-block td:nth-child(4), table.req-by-block td:nth-child(6) { white-space:nowrap; }
 .req-spec { border:1px solid var(--rule); border-left:4px solid #c2410c; padding:8px 12px; margin:10px 0; background:#fff; break-inside:avoid; page-break-inside:avoid; scroll-margin-top:12px; }
 .req-spec:target { box-shadow:0 0 0 3px rgba(249,115,22,.35); }
 .req-spec-head { font-size:11pt; color:var(--navy); }

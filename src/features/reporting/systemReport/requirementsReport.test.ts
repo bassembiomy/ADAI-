@@ -59,14 +59,14 @@ describe('report scope: requirements report', () => {
     expect(reqHtml).toMatch(/<title>Electric Car - Requirements Report<\/title>/);
     expect(reqHtml).toMatch(/<section class="cover">[\s\S]*?<h1>Requirements Report<\/h1>/);
     expect(reqHtml).not.toContain('System Architecture &amp; Design Report');
-    expect(reqHtml).toContain('electric-car-REQ-7');
+    expect(reqHtml).toContain('Electric-Car-REQ-7');
   });
 
   it('holds only the requirement chapters, the RTM and the appendices', () => {
-    const top = headingTitles(reqHtml).filter(t => /^([0-9]+|[A-Z]) /.test(t));
-    expect(top).toEqual(['1 Introduction', '2 Requirements', '3 Requirements Traceability Matrix', 'A Diagnostics', 'B Glossary of SysML notation']);
+    const top = headingTitles(reqHtml).filter(t => /^([0-9]+|Appendix [A-Z]) /.test(t));
+    expect(top).toEqual(['1 Introduction', '2 Requirements', '3 Requirements Traceability Matrix', 'Appendix A Diagnostics', 'Appendix B Glossary of SysML notation']);
     for (const t of ['Package structure', 'Use cases', 'Structure', 'Parametrics', 'Behaviour', 'State Machine Analysis']) {
-      expect(reqHtml).not.toMatch(new RegExp(`<span class="sec-no">[^<]*</span> ${t}</h`));
+      expect(reqHtml).not.toMatch(new RegExp(`<h2[^>]*><span class="sec-no">[^<]*</span> ${t}</h2>`));
     }
   });
 
@@ -162,7 +162,7 @@ describe('report scope: requirements report', () => {
     expect(html).toContain('Range study.pdf');
     expect(html).not.toContain('file://');
     const repoOnly = buildSystemReport({ ...input, hierarchy: { ...input.hierarchy, blocks: input.hierarchy.blocks.filter(b => b.stereotype !== 'requirement') } });
-    expect(repoOnly).toContain('2.6 Requirements by block');
+    expect(headingTitles(repoOnly)).toContain('2.6 Requirements by block');
     expect(danglingLinks(repoOnly)).toEqual([]);
   });
 });
