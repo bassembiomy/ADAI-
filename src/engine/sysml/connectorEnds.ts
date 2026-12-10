@@ -261,8 +261,8 @@ export function validatePortDefinitionTyping(
  * interface compatibility, duplicates and the delegation rules.
  *
  * - assembly and binding may use ends at any depth;
- * - delegation needs one boundary port and one port directly on a part of the
- *   context (path length 1).
+ * - delegation needs a boundary port and a port of a part of the context, at any
+ *   depth (NestedConnectorEnd); two boundary ports are a pass-through.
  */
 export function validatePathConnector(repo: SysmlRepository, connector: ConnectorUsage): SysmlDiagnostic[] {
   const diagnostics: SysmlDiagnostic[] = [];
@@ -281,20 +281,24 @@ export function validatePathConnector(repo: SysmlRepository, connector: Connecto
 
   if (s.key === t.key) diagnostics.push(diag('SELF_CONNECTOR', connector.id, 'targetPortId', 'A connector cannot connect a port to itself'));
 
+  // Two ports on the frame of the same context (pass-through, UML 2.5 §11.8.1): the boundary ports are seen from
+  // inside the context, so opposite directions join (in -> out) whatever the connector kind.
+  const passThrough = s.isBoundary && t.isBoundary && Boolean(s.port && t.port);
   if (connector.kind === 'assembly') {
-    if (s.isBoundary || t.isBoundary) {
+    if ((s.isBoundary || t.isBoundary) && !passThrough) {
       diagnostics.push(diag('INVALID_CONNECTOR_CONTEXT', connector.id, 'ownerId', 'Assembly endpoints must be roles in the connector owning context'));
     }
   } else if (connector.kind === 'delegation') {
     if (!s.port || !t.port) {
       diagnostics.push(diag('INVALID_PART_END_CONNECTOR_KIND', connector.id, 'kind', 'A delegation connects ports; a part can only be an end of an assembly or binding connector'));
-    } else if (!((s.isBoundary && t.depth === 1) || (t.isBoundary && s.depth === 1))) {
-      diagnostics.push(diag('INVALID_DELEGATION_ENDPOINTS', connector.id, 'kind', 'Delegation requires one boundary port and one port directly on an internal part'));
+    } else if (!(s.isBoundary || t.isBoundary)) {
+      // SysML 1.6 §8.3.2.2 NestedConnectorEnd: the inner end may be a port of a nested part (path of any depth).
+      diagnostics.push(diag('INVALID_DELEGATION_ENDPOINTS', connector.id, 'kind', 'Delegation requires one port on the boundary of the context Block'));
     }
   }
 
   if (s.port && t.port && s.effectiveDirection && t.effectiveDirection) {
-    const ok = connector.kind === 'delegation'
+    const ok = connector.kind === 'delegation' && !passThrough
       ? delegationDirectionsCompatible(s.effectiveDirection, t.effectiveDirection)
       : directionsCompatible(s.effectiveDirection, t.effectiveDirection);
     if (!ok) {

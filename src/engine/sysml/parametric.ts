@@ -62,7 +62,7 @@ export function resolveParametricEnd(
 }
 
 /** A bound value must have the same type at both ends, or a subtype at one (SysML 1.6 §10.3.2.3). */
-function typesBindable(repo: SysmlRepository, a: string, b: string): boolean {
+export function typesBindable(repo: SysmlRepository, a: string, b: string): boolean {
   return isSameOrSubtype(repo, a, b) || isSameOrSubtype(repo, b, a);
 }
 

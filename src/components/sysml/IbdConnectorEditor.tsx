@@ -64,7 +64,7 @@ export function IbdConnectorEditor({
   );
 
   const conveyedOptions = Object.values(definitions).filter(
-    d => d.kind === 'valueType' || d.kind === 'interface'
+    d => d.kind === 'valueType' || d.kind === 'interface' || d.kind === 'block' || d.kind === 'signal'
   );
 
   return (

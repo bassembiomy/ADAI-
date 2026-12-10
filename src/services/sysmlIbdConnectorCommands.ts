@@ -102,7 +102,7 @@ export function buildCreatePathIbdConnectorCommand(
   if (!targetSpec.ok) return { ok: false, diagnostics: targetSpec.diagnostics };
   const source = pathEndOf(sourceSpec.spec);
   const target = pathEndOf(targetSpec.spec);
-  if (source.path.length === 0 && target.path.length === 0 && (intent.kind ?? 'assembly') === 'assembly') {
+  if (source.path.length === 0 && target.path.length === 0 && (intent.kind ?? 'assembly') === 'assembly' && !(source.portId && target.portId)) {
     return {
       ok: false,
       diagnostics: [{

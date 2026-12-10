@@ -9,7 +9,7 @@ import type {
 } from './model';
 import type { SysmlDiagnostic } from './validation';
 import { classifyRelationship as classifyRelationshipPolicy } from './policy';
-import { isParametricBinding, validateParametricBinding } from './parametric';
+import { isParametricBinding, typesBindable, validateParametricBinding } from './parametric';
 import { effectiveSupertypeIds } from './services/supertypes';
 import {
   findBlockPropertyWithOwner,
@@ -27,6 +27,7 @@ import {
   delegationDirectionsCompatible,
   directionsCompatible,
   effectivePortDirection,
+  findBlockProperty,
   findPortDefinition,
   isPathConnector,
   resolveConnectorEnd as resolvePathEnd,
@@ -273,18 +274,22 @@ function validateBindingConnectorCandidate(repo: SysmlRepository, connector: Con
     const sourceDef = repo.definitions[sourceBlockId];
     const targetDef = repo.definitions[targetBlockId];
 
-    if (sourceDef?.kind === 'block' && targetDef?.kind === 'block') {
-      const sourceProp = sourceDef.properties.find(p => p.id === connector.sourceParameterId);
-      const targetProp = targetDef.properties.find(p => p.id === connector.targetParameterId);
-
-      if (sourceProp && targetProp && sourceProp.typeId !== targetProp.typeId) {
-        diagnostics.push(diag(
-          'INCOMPATIBLE_BINDING_TYPE',
-          connector.id,
-          'targetParameterId',
-          `Binding connector cannot bind incompatible types ${sourceProp.typeId} and ${targetProp.typeId}`
-        ));
-      }
+    // The bound properties are looked up on the part type including inherited properties (SysML 1.6 §8.3.2.3).
+    const sourceProp = sourceDef?.kind === 'block' ? findBlockProperty(repo, sourceDef.id, connector.sourceParameterId) : undefined;
+    const targetProp = targetDef?.kind === 'block' ? findBlockProperty(repo, targetDef.id, connector.targetParameterId) : undefined;
+    if (sourceDef?.kind === 'block' && !sourceProp) {
+      diagnostics.push(diag('UNKNOWN_BINDING_PROPERTY', connector.id, 'sourceParameterId', `Block ${sourceDef.name} has no property ${connector.sourceParameterId} to bind`));
+    }
+    if (targetDef?.kind === 'block' && !targetProp) {
+      diagnostics.push(diag('UNKNOWN_BINDING_PROPERTY', connector.id, 'targetParameterId', `Block ${targetDef.name} has no property ${connector.targetParameterId} to bind`));
+    }
+    if (sourceProp && targetProp && !typesBindable(repo, sourceProp.typeId, targetProp.typeId)) {
+      diagnostics.push(diag(
+        'INCOMPATIBLE_BINDING_TYPE',
+        connector.id,
+        'targetParameterId',
+        `Binding connector cannot bind incompatible types ${sourceProp.typeId} and ${targetProp.typeId}`
+      ));
     }
   }
 
@@ -361,7 +366,7 @@ function validateItemFlowCandidate(repo: SysmlRepository, connector: ConnectorUs
   if (!connector?.itemFlowId) return [];
   const diagnostics: SysmlDiagnostic[] = [];
   const conveyed = repo.definitions[connector.itemFlowId];
-  if (!conveyed || (conveyed.kind !== 'valueType' && conveyed.kind !== 'interface')) {
+  if (!conveyed || (conveyed.kind !== 'valueType' && conveyed.kind !== 'interface' && conveyed.kind !== 'block' && conveyed.kind !== 'signal')) {
     diagnostics.push(diag('MISSING_ITEM_FLOW_TYPE', connector.id, 'itemFlowId', `Conveyed type ${connector.itemFlowId} does not exist`));
     return diagnostics;
   }

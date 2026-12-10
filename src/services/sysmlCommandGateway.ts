@@ -2191,6 +2191,13 @@ function executeSysmlCommandCore(
       if (isBlockIbdContext && command.diagramId !== intent.ownerBlockId) {
         return reject('OWNER_CONTEXT_MISMATCH', `Part owner '${intent.ownerBlockId}' does not match active IBD context '${command.diagramId}'.`, intent.ownerBlockId);
       }
+      const targetIbd = state.repository.diagrams[command.diagramId];
+      if (targetIbd?.diagramKind === 'ibd') {
+        const ibdContext = targetIbd.contextElementId ?? targetIbd.ownerId;
+        if (ibdContext && ibdContext !== intent.ownerBlockId) {
+          return reject('OWNER_CONTEXT_MISMATCH', `Feature owner '${intent.ownerBlockId}' does not match the context Block '${ibdContext}' of IBD '${command.diagramId}'.`, intent.ownerBlockId);
+        }
+      }
       const isKnownDiagram =
         ['bdd', 'requirements', 'ibd', 'rtm', 'package'].includes(command.diagramId) ||
         Boolean(state.repository.diagrams[command.diagramId]) ||
@@ -3458,6 +3465,10 @@ function executeSysmlCommandCore(
     }
     const ownerVerdict = validateDiagramOwner(state.repository, diagram.diagramKind, ownerId);
     if (ownerVerdict) return reject('INVALID_DIAGRAM_OWNER', ownerVerdict.message, ownerId);
+    // SysML 1.6 §8.3.1.2: the context of an IBD is a Block.
+    if (diagram.diagramKind === 'ibd' && diagram.contextElementId && state.repository.definitions[diagram.contextElementId]?.kind !== 'block') {
+      return reject('INVALID_DIAGRAM_CONTEXT', `An Internal Block Diagram's context must be a Block; '${diagram.contextElementId}' is not.`, diagram.contextElementId);
+    }
     // Stage-first atomicity (Finding 1 review fix): stage the diagram and its
     // presentation as pure values. Store and patch history stay untouched
     // until staged validation below passes.
