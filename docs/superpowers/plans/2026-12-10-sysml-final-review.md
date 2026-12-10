@@ -44,3 +44,42 @@ Acceptance command: `npx vitest run src/engine/sysml/review`
 | Fixes | open | |
 | Regression | open | |
 | Verification | open | |
+
+## Triage
+
+Each red case was read against the spec clause it cites and against the code. "Fix" means the tool is changed to follow SysML 1.6 / Cameo, with the acceptance case as its test. "Gap" means ADIA does not have the feature; it is recorded, not invented.
+
+### Requirements (86 cases, 15 red)
+
+| Id | Defect | Decision | Where |
+|----|--------|----------|-------|
+| R1 | Four endpoint tables disagree; verify/refine from any NamedElement and satisfy from a Package are rejected (§16.3.2) | Fix: one table used by connectionPolicy, policy, validation, requirements | `connectionPolicy.ts:46`, `policy.ts:233`, `validation.ts:330`, `requirements.ts` validDirection |
+| R2 | «copy» does not set `copiedFromId` or keep the copy's text read-only (§16.3.2.2) | Fix | `requirements.ts:162`, gateway updateElement |
+| R3 | Duplicate requirement Id not reported by repository validation | Fix | `validation.ts:89` |
+| R4 | Changing requirement text does not mark linked relations suspect | Fix: call `markSuspectLinks` | gateway updateElement |
+| R5 | createElement skips the ownership check that move uses | Fix | gateway `gateCreateElement` |
+| R6 | `toRequirementPatch` rules not applied by updateElement | Fix | `requirementUpdateRules.ts` |
+| R7 | Requirements diagram scope adds unpresented endpoints | Fix, after checking the user's diagrams keep their content | `requirementsDiagramScope.ts:41` |
+
+### Package and cross-cutting (92 cases, 11 red)
+
+| Id | Defect | Decision | Where |
+|----|--------|----------|-------|
+| P1 | createElement never derives `namespace` from the owner, so qualified names are wrong and Block / Requirement names are treated as globally unique (137 of 147 definitions in MR_PLD have an empty namespace) | Fix: derive on create; recompute on load (derived data, not model content) | gateway createElement; `validation.ts:88` |
+| P2 | Two packages with the same name in one namespace are not reported (UML §7.4.3 distinguishable members) | Fix | `validation.ts:88` |
+| P3 | Package import of itself, an ancestor or a descendant, and element import of an owned element, are accepted | Fix | `packagePolicy.ts:20-46` |
+
+### IBD (85 cases, 11 red)
+
+| Id | Defect | Decision | Where |
+|----|--------|----------|-------|
+| I1 | createDiagram does not check that an IBD's context element is a Block (§8.3.1.2) | Fix | gateway createDiagram |
+| I2 | createOwnedFeature on a real IBD id does not check owner = context Block | Fix | gateway `isBlockIbdContext` |
+| I3 | A Block composing itself with lower bound ≥ 1 is not reported (infinite composite) | Fix: diagnostic | `validation.ts:162` |
+| I4 | BDD composition and part property are separate elements (a part property is the composite end, UML §11.5) | Fix with the structure group | gateway createElement / createOwnedFeature |
+| I5 | Delegation to a port of a nested part is rejected (§8.3.2.2 NestedConnectorEnd; Cameo allows) | Fix | `connectorEnds.ts:291` |
+| I6 | Frame-port ↔ frame-port pass-through connector rejected (Cameo allows) | Fix | `sysmlIbdConnectorCommands.ts:105`, `connectorEnds.ts:285` |
+| I7 | Binding to a property the part type does not have is accepted | Fix | `ibd.ts:276` |
+| I8 | Binding with value properties — value properties are not IBD symbols | Gap (no parametric/value-property symbols on the IBD canvas) | — |
+| I9 | Item flow conveying a Block or Signal rejected (§9.3.2.9) | Fix, incl. the connector editor's list | `ibd.ts:364`, `IbdConnectorEditor.tsx:66` |
+| I10 | Item flow vs. InterfaceBlock flow properties not checked | Gap (no FlowProperty on InterfaceBlock, `SYSML_V1_6_GAP_ANALYSIS.md:24`) | — |
