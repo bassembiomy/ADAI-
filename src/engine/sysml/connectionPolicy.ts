@@ -1,5 +1,6 @@
 import type { BlockData, PartData } from '../../types/sysml_types';
 import type { SysmlEntity, SysmlUsage } from './model';
+import { isRequirementRelationKind, requirementRelationEndsLegal } from './requirementEndpoints';
 import { sysmlObjectLabel } from '../../features/sysml/sysmlDisplayLabel';
 
 export type SysmlEndpointFamily =
@@ -39,13 +40,6 @@ export interface ConnectionPolicyInput {
 const BLOCK_FAMILY = new Set<SysmlEndpointFamily>(['block', 'interfaceBlock']);
 const CLASSIFIER_FAMILY = new Set<SysmlEndpointFamily>(['block', 'interfaceBlock', 'interface', 'valueType', 'enumeration']);
 const ASSOCIATION_FAMILY = new Set<SysmlEndpointFamily>(['block', 'interfaceBlock', 'interface', 'valueType', 'enumeration', 'property', 'signal', 'constraintBlock']);
-/**
- * SysML 1.6 §16.3.2.7: the client of «satisfy» is any named design element, not
- * only Blocks. Requirements, unresolved endpoints and Packages are excluded.
- */
-const SATISFY_SOURCE_FAMILY = new Set<SysmlEndpointFamily>(['block', 'interfaceBlock', 'interface', 'part', 'port', 'property', 'state', 'useCase', 'activity', 'interaction', 'operation', 'simulationTarget']);
-/** «verify» clients are test cases or the behaviours/operations that realise them. */
-const VERIFY_SOURCE_FAMILY = new Set<SysmlEndpointFamily>(['verificationCase', 'state', 'activity', 'interaction', 'operation', 'simulationTarget']);
 const SAME_FAMILY_GENERALIZATION = new Set<SysmlEndpointFamily>(['interface', 'valueType', 'enumeration', 'signal', 'constraintBlock']);
 const REQUIREMENT_KINDS = new Set(['requirementContainment', 'deriveReqt', 'copy', 'satisfy', 'verify', 'refine', 'trace']);
 const USE_CASE_KINDS = new Set(['useCaseAssociation', 'include', 'extend', 'useCaseGeneralization', 'useCaseSatisfy', 'useCaseRefine', 'useCaseTrace']);
@@ -124,29 +118,20 @@ export function evaluateSysmlConnection(input: ConnectionPolicyInput): Connectio
     if (source.family === 'unknown' && !target.id) return reject(normalized, 'MISSING_RELATIONSHIP_ENDPOINT', 'The target endpoint is missing.', 'Choose a resolved model element.');
     return { allowed: true, diagnostics: [] };
   }
-  if (kind === 'requirementContainment' || kind === 'deriveReqt' || kind === 'copy') {
-    if (source.family !== 'requirement' || target.family !== 'requirement') return reject(normalized, 'INVALID_REQUIREMENT_RELATION_DIRECTION', `${kind} requires Requirement to Requirement endpoints.`, 'Connect the appropriate Requirement endpoints.');
-    return { allowed: true, diagnostics: [] };
-  }
-  if (kind === 'satisfy') {
-    if (!SATISFY_SOURCE_FAMILY.has(source.family) || target.family !== 'requirement') {
-      const correctiveAction = (source.family === 'requirement' && target.family === 'state')
-        ? 'Connect the State to the Requirement, not the Requirement to the State.'
-        : 'Connect the design element, Part, or State to a Requirement.';
-      return reject(normalized, 'INVALID_SATISFY_DIRECTION', 'Satisfy requires a design element (Block, Part, Port, Property, State, Use Case, Interaction or behaviour) to a Requirement.', correctiveAction);
+  if (isRequirementRelationKind(kind)) {
+    const ends = { source: { isRequirement: source.family === 'requirement', known: source.family !== 'unknown' || kind === 'refine' || kind === 'trace' }, target: { isRequirement: target.family === 'requirement', known: target.family !== 'unknown' || kind === 'refine' || kind === 'trace' } };
+    if (!requirementRelationEndsLegal(kind, ends.source, ends.target)) {
+      if (kind === 'satisfy') {
+        const correctiveAction = (source.family === 'requirement' && target.family === 'state')
+          ? 'Connect the State to the Requirement, not the Requirement to the State.'
+          : 'Connect the design element, Part, or State to a Requirement.';
+        return reject(normalized, 'INVALID_SATISFY_DIRECTION', 'Satisfy requires a named element (Block, Package, Part, Port, Property, State, Use Case, Interaction or behaviour) to a Requirement.', correctiveAction);
+      }
+      if (kind === 'verify') return reject(normalized, 'INVALID_VERIFY_DIRECTION', 'Verify requires a named element (Test Case, behaviour, Block, ...) as client and a Requirement as supplier.', 'Connect the verifying element to the Requirement it verifies.');
+      if (kind === 'refine') return reject(normalized, 'INVALID_REFINE_DIRECTION', 'Refine requires a Requirement at one end.', 'Connect a model element and a Requirement.');
+      if (kind === 'trace') return reject(normalized, 'INVALID_TRACE_ENDPOINTS', 'Trace requires at least one Requirement endpoint.', 'Connect one endpoint to a Requirement.');
+      return reject(normalized, 'INVALID_REQUIREMENT_RELATION_DIRECTION', `${kind} requires Requirement to Requirement endpoints.`, 'Connect the appropriate Requirement endpoints.');
     }
-    return { allowed: true, diagnostics: [] };
-  }
-  if (kind === 'verify') {
-    if (!VERIFY_SOURCE_FAMILY.has(source.family) || target.family !== 'requirement') return reject(normalized, 'INVALID_VERIFY_DIRECTION', 'Verify requires a Verification Case, behaviour or State to a Requirement.', 'Connect a Verification Case or State to the Requirement it verifies.');
-    return { allowed: true, diagnostics: [] };
-  }
-  if (kind === 'refine') {
-    if (target.family !== 'requirement' || (input.diagram === 'rtm' && source.family === 'requirement')) return reject(normalized, 'INVALID_REFINE_DIRECTION', 'Refine requires a target Requirement endpoint; RTM refinement must originate from a model element.', 'Connect a model element to the Requirement it refines.');
-    return { allowed: true, diagnostics: [] };
-  }
-  if (kind === 'trace') {
-    if (source.family !== 'requirement' && target.family !== 'requirement') return reject(normalized, 'INVALID_TRACE_ENDPOINTS', 'Trace requires at least one Requirement endpoint.', 'Connect one endpoint to a Requirement.');
     return { allowed: true, diagnostics: [] };
   }
   if (kind === 'binding') {

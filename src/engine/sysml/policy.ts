@@ -5,6 +5,7 @@ import type {
   SysmlRelationship,
 } from './model';
 import type { SysmlDiagnostic } from './validation';
+import { isRequirementRelationKind, requirementRelationEndsLegal } from './requirementEndpoints';
 import { classifyCanonicalEndpoint, evaluateSysmlConnection, type ConnectionEndpoint } from './connectionPolicy';
 import { validateElementImport, validatePackageImport, validatePackageMerge } from './capabilities/packagePolicy';
 import { resolveRepositoryEndpoint, resolveSemanticEndpoint, type SemanticEndpointContext } from './semanticEndpointIndex';
@@ -218,34 +219,10 @@ function elementExists(repo: SysmlRepository, id: string, context?: SemanticEndp
 }
 
 function requirementDirectionValid(repo: SysmlRepository, relationship: SysmlRelationship, context?: SemanticEndpointContext): { valid: boolean; code: string } {
-  const sourceReq = Boolean(repo.requirements[relationship.sourceId]);
-  const targetReq = Boolean(repo.requirements[relationship.targetId]);
-  switch (relationship.kind) {
-    case 'requirementContainment':
-      return sourceReq && targetReq
-        ? { valid: true, code: '' }
-        : { valid: false, code: 'INVALID_REQUIREMENT_CONTAINMENT_ENDPOINT' };
-    case 'deriveReqt':
-    case 'copy':
-      return sourceReq && targetReq
-        ? { valid: true, code: '' }
-        : { valid: false, code: 'INVALID_REQUIREMENT_RELATION_DIRECTION' };
-    case 'satisfy':
-    case 'refine':
-      return !sourceReq && targetReq
-        ? { valid: true, code: '' }
-        : { valid: false, code: 'INVALID_REQUIREMENT_RELATION_DIRECTION' };
-    case 'verify':
-      return (Boolean(repo.verificationCases[relationship.sourceId]) || resolveRepositoryEndpoint(repo, relationship.sourceId)?.family === 'interaction' || ['simulationTarget', 'state'].includes(context?.externalEndpoints?.get(relationship.sourceId)?.family ?? '')) && targetReq
-        ? { valid: true, code: '' }
-        : { valid: false, code: 'INVALID_REQUIREMENT_RELATION_DIRECTION' };
-    case 'trace':
-      return sourceReq || targetReq
-        ? { valid: true, code: '' }
-        : { valid: false, code: 'INVALID_REQUIREMENT_RELATION_DIRECTION' };
-    default:
-      return { valid: true, code: '' };
-  }
+  if (!isRequirementRelationKind(relationship.kind)) return { valid: true, code: '' };
+  const end = (id: string) => ({ isRequirement: Boolean(repo.requirements[id]), known: resolveSemanticEndpoint(repo, id, context) !== undefined });
+  if (requirementRelationEndsLegal(relationship.kind, end(relationship.sourceId), end(relationship.targetId))) return { valid: true, code: '' };
+  return { valid: false, code: relationship.kind === 'requirementContainment' ? 'INVALID_REQUIREMENT_CONTAINMENT_ENDPOINT' : 'INVALID_REQUIREMENT_RELATION_DIRECTION' };
 }
 
 function canonicalConnectionEndpoint(repo: SysmlRepository, id: string, context?: SemanticEndpointContext): ConnectionEndpoint {

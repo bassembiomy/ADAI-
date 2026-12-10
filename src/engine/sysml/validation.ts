@@ -1,5 +1,6 @@
 import { qualifiedName, type BlockDefinition, type SysmlRelationship, type SysmlRepository } from './model';
 import { validateRequirementContainment } from './requirements';
+import { isRequirementRelationKind, requirementRelationEndsLegal } from './requirementEndpoints';
 import { classifyRelationship, parsePolicyDiagnostic } from './policy';
 import {
   validateUseCaseElement,
@@ -92,6 +93,20 @@ export function validateSysmlRepository(repo: SysmlRepository, context?: Semanti
     if (previous && previous !== element.id) {
       error('DUPLICATE_QUALIFIED_NAME', element.id, 'name', `Qualified name ${name} is also used by ${previous}`);
     } else names.set(name, element.id);
+  }
+
+  // Tool policy (Cameo warns): a Requirement Id identifies the requirement to people, so it should be unique.
+  const requirementIds = new Map<string, string>();
+  for (const requirement of Object.values(repo.requirements)) {
+    const normalized = requirement.requirementId?.trim().toLocaleUpperCase();
+    if (!normalized) continue;
+    const previous = requirementIds.get(normalized);
+    if (previous) {
+      diagnostics.push({
+        code: 'DUPLICATE_REQUIREMENT_ID', severity: 'warning', elementId: requirement.id, propertyPath: 'requirementId',
+        message: `Requirement Id ${requirement.requirementId} is also used by ${previous}`,
+      });
+    } else requirementIds.set(normalized, requirement.id);
   }
 
   const ownerIds = new Set([...Object.keys(repo.definitions), ...Object.keys(repo.usages), ...all.map(e => e.id)]);
@@ -317,22 +332,19 @@ function checkRelationshipDirection(
   const sourceRequirement = Boolean(repo.requirements[relationship.sourceId]);
   const targetRequirement = Boolean(repo.requirements[relationship.targetId]);
   switch (relationship.kind) {
-    case 'deriveReqt':
-    case 'copy': return sourceRequirement && targetRequirement
-      ? { valid: true, reason: '' }
-      : { valid: false, reason: `${relationship.kind} requires Requirement to Requirement endpoints.` };
     case 'composition': return !sourceRequirement && !targetRequirement
       ? { valid: true, reason: '' }
       : { valid: false, reason: 'Composition must not involve Requirement endpoints.' };
-    case 'satisfy': return !sourceRequirement && targetRequirement
-      ? { valid: true, reason: '' }
-      : { valid: false, reason: 'Satisfy requires a non-Requirement source and a Requirement target.' };
-    case 'verify': return (Boolean(repo.verificationCases[relationship.sourceId]) || resolveRepositoryEndpoint(repo, relationship.sourceId)?.family === 'interaction' || ['simulationTarget', 'state'].includes(context?.externalEndpoints?.get(relationship.sourceId)?.family ?? '')) && targetRequirement
-      ? { valid: true, reason: '' }
-      : { valid: false, reason: 'Verify requires a Verification Case, Interaction or simulation target source and a Requirement target.' };
-    case 'refine': return !sourceRequirement && targetRequirement
-      ? { valid: true, reason: '' }
-      : { valid: false, reason: 'Refine requires a non-Requirement source and a Requirement target.' };
+    case 'deriveReqt':
+    case 'copy':
+    case 'satisfy':
+    case 'verify':
+    case 'refine': {
+      const end = (id: string, isRequirement: boolean) => ({ isRequirement, known: resolveSemanticEndpoint(repo, id, context) !== undefined });
+      return requirementRelationEndsLegal(relationship.kind, end(relationship.sourceId, sourceRequirement), end(relationship.targetId, targetRequirement))
+        ? { valid: true, reason: '' }
+        : { valid: false, reason: `${relationship.kind} has endpoints that are not legal for SysML 1.6 §16 (see requirementEndpoints).` };
+    }
     default: return { valid: true, reason: '' };
   }
 }

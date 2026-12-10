@@ -51,8 +51,8 @@ import {
   type MutationHistory,
 } from '../engine/sysml/mutations';
 import { validateSysmlRepository, type SysmlDiagnostic } from '../engine/sysml/validation';
-import { gateRequirementStatusUpdate } from './requirementUpdateRules';
-import { createModelBaseline, cloneProtectedBaselineAsWorkingCopy, clearSuspectLink, synchronizeRequirementCopy } from '../engine/sysml/requirements';
+import { gateRequirementStatusUpdate, toRequirementPatch } from './requirementUpdateRules';
+import { createModelBaseline, cloneProtectedBaselineAsWorkingCopy, clearSuspectLink, synchronizeRequirementCopy, markSuspectLinks } from '../engine/sysml/requirements';
 import { validateScopedSysmlRepository } from '../engine/sysml/validation/dependencyScope';
 import { activityNestedIds, findInActivity } from '../engine/sysml/activity';
 import { interactionNestedIds, planOperationRenames } from '../engine/sysml/interaction';
@@ -1008,6 +1008,30 @@ function enrichedRelationshipRejection(
   });
 }
 
+/**
+ * The ownership policy that gates moveElements also gates creation: the new element is staged into the
+ * repository and judged by its metaclass against its owner.
+ */
+function gateCreateOwnership(repo: SysmlRepository, element: SysmlElement): SysmlDiagnostic | null {
+  const ownerId = (element as { ownerId?: string }).ownerId;
+  if (!ownerId || ownerId === 'model') return null;
+  const collection = getCollectionFromElement(element);
+  if (!collection) return null;
+  const staged = { ...repo, [collection]: { ...((repo as any)[collection] ?? {}), [element.id]: element } } as SysmlRepository;
+  const targetOwner = resolveSemanticElement(repo, ownerId) ?? null;
+  if (!targetOwner) return null;
+  const metaclass = moveSourceMetaclass(staged, element.id);
+  if (!metaclass) return null;
+  const decision = evaluateOwnership(targetOwner, metaclass);
+  if (decision.allowed) return null;
+  return {
+    code: 'DISALLOWED_OWNERSHIP',
+    severity: 'error',
+    elementId: element.id,
+    message: `Target '${ownerId}' cannot contain element '${element.id}'${decision.message ? `: ${decision.message}` : ''}`,
+  };
+}
+
 function gateCreateElement(repo: SysmlRepository, element: SysmlElement, context?: SemanticEndpointContext): SysmlDiagnostic[] | null {
   // Format 5: parts and ports are Block properties/ports; a session never holds PartUsage/PortUsage records.
   if ('kind' in element && (element.kind === 'part' || element.kind === 'port')) {
@@ -1043,6 +1067,8 @@ function gateCreateElement(repo: SysmlRepository, element: SysmlElement, context
     }
     return null;
   }
+  const ownership = gateCreateOwnership(repo, element);
+  if (ownership) return [ownership];
   if (isBlockElement(element) && element.kind === 'block') {
     const verdict = validateCanonicalBlockDefinition(repo, element);
     if (!verdict.valid) {
@@ -1066,6 +1092,16 @@ function gateUpdateElement(
         message: 'Direct modification of ownerId via updateElement is not allowed. Use the explicit moveElements command to change ownership.',
       }];
     }
+  }
+  const copyRequirement = repo.requirements[elementId];
+  const copyMaster = copyRequirement?.copiedFromId ? repo.requirements[copyRequirement.copiedFromId] : undefined;
+  if (copyMaster && typeof patch.text === 'string' && patch.text !== copyMaster.text) {
+    return [{
+      code: 'COPY_REQUIREMENT_TEXT_READ_ONLY',
+      severity: 'error' as const,
+      elementId,
+      message: `The text of ${elementId} is a read-only copy of ${copyMaster.id} (SysML 1.6 §16.3.2.2); edit the master requirement instead.`,
+    }];
   }
   const statusRejection = gateRequirementStatusUpdate(repo, elementId, patch);
   if (statusRejection) return statusRejection;
@@ -2488,6 +2524,20 @@ function executeSysmlCommandCore(
     const inverseOps: import('../engine/sysml/patches').PatchOperation[] = [
       { op: 'remove', collection, id: command.element.id, oldValue: command.element },
     ];
+    // SysML 1.6 §16.3.2.2: the client of a «copy» is a read-only copy of the master's text.
+    const copyRelation = command.element as { kind?: string; sourceId?: string; targetId?: string };
+    let copiedRequirement: { before: RequirementDefinition; after: RequirementDefinition } | undefined;
+    if (copyRelation.kind === 'copy' && copyRelation.sourceId && copyRelation.targetId) {
+      const copyReq = state.repository.requirements[copyRelation.sourceId];
+      const masterReq = state.repository.requirements[copyRelation.targetId];
+      if (copyReq && masterReq) {
+        const after = { ...copyReq, copiedFromId: masterReq.id, text: masterReq.text };
+        nextRepo.requirements = { ...nextRepo.requirements, [after.id]: after };
+        copiedRequirement = { before: copyReq, after };
+        forwardOps.push({ op: 'replace', collection: 'requirements', id: after.id, oldValue: copyReq, value: after });
+        inverseOps.unshift({ op: 'replace', collection: 'requirements', id: after.id, oldValue: after, value: copyReq });
+      }
+    }
     if (command.presentation) {
       forwardOps.push({ op: 'add', collection: 'coordinates', id: command.element.id, value: command.presentation });
       inverseOps.push({ op: 'remove', collection: 'coordinates', id: command.element.id, oldValue: command.presentation });
@@ -2523,6 +2573,7 @@ function executeSysmlCommandCore(
     // exactly one history entry.
     seedBaselineErrors(nextRepo, stagedValidation.diagnostics, endpointContext);
     upsertEntity(store, collection, command.element as any);
+    if (copiedRequirement) upsertEntity(store, 'requirements', copiedRequirement.after as any);
     if (command.presentation) {
       store.coordinates.set(command.element.id, { ...command.presentation });
     }
@@ -2593,7 +2644,11 @@ function executeSysmlCommandCore(
     }
 
     const collection = getCollectionForId(store, command.elementId) ?? getCollectionFromElement(existing);
-    const updateGate = gateUpdateElement(state.repository, command.elementId, command.patch, endpointContext);
+    // A requirement stores only the fields of a RequirementDefinition (no operations, attributes, ...).
+    const updatePatch = state.repository.requirements[command.elementId]
+      ? toRequirementPatch(command.patch as Record<string, unknown>)
+      : command.patch;
+    const updateGate = gateUpdateElement(state.repository, command.elementId, updatePatch, endpointContext);
     if (updateGate) {
       const view = getView(state.repository, coordinates, diagramPresentations);
       return {
@@ -2614,7 +2669,7 @@ function executeSysmlCommandCore(
     // Stage-first atomicity (Finding 1 review fix): the merged element is
     // staged into a pure repository value first; the store stays untouched
     // until staged validation passes.
-    const nextElement = { ...existing, ...command.patch } as SysmlEntity;
+    const nextElement = { ...existing, ...updatePatch } as SysmlEntity;
 
     const nextRepo: SysmlRepository = {
       ...state.repository,
@@ -2634,6 +2689,25 @@ function executeSysmlCommandCore(
         },
       ],
     };
+
+    // Changing a requirement's text marks the relations that reference it suspect (Cameo suspect links).
+    const suspectChanges: Array<{ collection: 'relationships' | 'requirements'; before: SysmlEntity; after: SysmlEntity }> = [];
+    const existingRequirement = state.repository.requirements[command.elementId];
+    if (existingRequirement && typeof (updatePatch as { text?: unknown }).text === 'string'
+      && (updatePatch as { text: string }).text !== existingRequirement.text) {
+      const marked = markSuspectLinks(nextRepo, [command.elementId]);
+      for (const relationship of Object.values(marked.relationships)) {
+        const before = nextRepo.relationships[relationship.id];
+        if (before && relationship.suspect && !before.suspect) suspectChanges.push({ collection: 'relationships', before: before as SysmlEntity, after: relationship as SysmlEntity });
+      }
+      for (const requirement of Object.values(marked.requirements)) {
+        const before = nextRepo.requirements[requirement.id];
+        if (before && requirement.status !== before.status) suspectChanges.push({ collection: 'requirements', before: before as SysmlEntity, after: requirement as SysmlEntity });
+      }
+      for (const change of suspectChanges) {
+        (nextRepo as any)[change.collection] = { ...(nextRepo as any)[change.collection], [(change.after as any).id]: change.after };
+      }
+    }
 
     // Renaming an operation of a Block rewrites the calls that name it, in the
     // same atomic step, so no message is left calling an operation that is gone.
@@ -2692,7 +2766,8 @@ function executeSysmlCommandCore(
     // Single atomic transaction: store projection, persistence records, and
     // exactly one history entry.
     seedBaselineErrors(nextRepo, stagedValidation.diagnostics, endpointContext);
-    upsertEntity(store, collection, nextElement);
+    upsertEntity(store, collection, (nextRepo as any)[collection][command.elementId] ?? nextElement);
+    for (const change of suspectChanges) if (change.collection !== collection || (change.after as any).id !== command.elementId) upsertEntity(store, change.collection, change.after as any);
     for (const { after } of rewrittenInteractions) upsertEntity(store, 'definitions', after);
     for (const id of renamedIds) {
       for (const namespaced of NAMESPACED_COLLECTIONS) {
@@ -2707,8 +2782,10 @@ function executeSysmlCommandCore(
         { op: 'replace', collection, id: command.elementId, oldValue: existing, value: nextElement },
         ...rewrittenInteractions.map(({ before, after }) => ({ op: 'replace' as const, collection: 'definitions' as const, id: before.id, oldValue: before, value: after })),
         ...renameOps,
+        ...suspectChanges.map(c => ({ op: 'replace' as const, collection: c.collection, id: (c.after as any).id, oldValue: c.before, value: c.after })),
       ],
       inverse: [
+        ...suspectChanges.slice().reverse().map(c => ({ op: 'replace' as const, collection: c.collection, id: (c.after as any).id, oldValue: c.after, value: c.before })),
         ...renameInverseOps,
         ...rewrittenInteractions.slice().reverse().map(({ before, after }) => ({ op: 'replace' as const, collection: 'definitions' as const, id: before.id, oldValue: after, value: before })),
         { op: 'replace', collection, id: command.elementId, oldValue: nextElement, value: existing },
