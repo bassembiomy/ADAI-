@@ -101,7 +101,7 @@ function connect(state: SysmlGatewayState, intent: CreateIbdConnectorIntent): Ou
 }
 
 function createIbd(state: SysmlGatewayState, blockId: string): string {
-  const plan = planBlockIbd(state.repository, state.diagramPresentations ?? {}, blockId);
+  const plan = planBlockIbd(state.repository, (state.diagramPresentations ?? {}) as Parameters<typeof planBlockIbd>[1], blockId);
   if (!plan.ok) throw new Error(plan.reason);
   ok(state, plan.command);
   return plan.diagramId;
