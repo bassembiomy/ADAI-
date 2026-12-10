@@ -95,7 +95,15 @@ Brief:
 
 | WP | Status | Notes |
 |----|--------|-------|
-| Acceptance | written | unit red (module missing), conformance green (32/32), e2e red |
-| WP1 | open | |
-| WP2 | open | |
-| WP3 | open | |
+| Acceptance | done | 58 unit (drill-down + conformance over 4 projects), 11 e2e |
+| WP1 | done (Sonnet), verified | `diagramDrillDown.ts`; executor found a test bug (gateway results not merged into the test state) — fixed by the planner |
+| WP2 | done (Sonnet), verified | `App.tsx`; planner fixed model-tree double-click while inside an IBD (+ e2e), sweep test limited to BDDs listed in the tree, parity test 652 now expects the real Block-owned IBD |
+| WP3 | done (Haiku runs, Opus check) | vitest 313 files / 2741 tests pass before and after. SysML e2e (`sysml-*.spec.ts`, `model-explorer-sysml.spec.ts`): before 46 pass / 45 fail, after 58 pass / 34 fail; **0 new failures**, 11 fixed, 34 fail on both (pre-existing, e.g. tests that look for a removed "SysML BDD" toolbar button) |
+
+Manual check (Opus, running app): TRUCK_v2 BDD → `power train` IBD → part `mcm` → `IBD - MCM` → breadcrumb back to
+`power train` → part `cpc` → `IBD - CPC` (no parts: frame, 4 boundary ports, empty-state hint). MR_PLD covered by e2e.
+
+## Open follow-ups (not in scope)
+
+- 34 pre-existing e2e failures in other SysML specs (stale selectors / older flows); they fail identically before this work.
+- A large IBD opens at scale 1 from the top-left; a "fit frame to view" on entry would help on big frames (MCM 2500×2280).
