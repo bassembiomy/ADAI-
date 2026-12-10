@@ -82,7 +82,7 @@
     "extract-zip": "npm:@electron-internal/extract-zip@^1.0.5",
     "tar": "^8.0.5",
     "jspdf": {
-      "dompurify": "^3.4.16"
+      "dompurify": "^3.5.1"
     },
     "undici": "^8.14.0",
     "zod": "^4.6.7",
@@ -115,7 +115,7 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "docx": "^9.7.1",
-    "dompurify": "^3.4.16",
+    "dompurify": "^3.5.1",
     "electron-squirrel-startup": "^1.0.1",
     "gsap": "^3.12.5",
     "html2canvas": "^1.4.1",

@@ -34,6 +34,8 @@ export interface SystemReportInput {
   diagramPresentations?: Record<string, DiagramPresentation>;
   /** Saved project file; requirement attachments (PDF/Word next to it) are linked from the report when it is known. */
   projectFilePath?: string | null;
+  /** `full` (default) is the whole system report; `requirements` holds the requirements, their block view, the RTM and the appendices. */
+  scope?: 'full' | 'requirements';
 }
 
 interface ReqRow { elementId: string; id: string; name: string; status: string; priority: string; owner: string; text: string; level: number }
@@ -261,7 +263,11 @@ export function buildSystemReport(input: SystemReportInput): string {
   const partsById = new Map(h.parts.map(p => [p.id, p as PartData]));
   const stateById = new Map(h.states.map(s => [s.id, s as StateData]));
   const revision = input.revision ?? String(repo.revision);
-  const docId = `${slug(input.projectName)}-SAD-${slug(revision)}`;
+  const reqScope = input.scope === 'requirements';
+  const docId = reqScope ? `${slug(input.projectName)}-REQ-${slug(revision)}` : `${slug(input.projectName)}-SAD-${slug(revision)}`;
+  /** Chapter numbers that move with the scope: the requirements chapter and the traceability matrix. */
+  const R = reqScope ? '2' : '3';
+  const RTM = reqScope ? '3' : '8';
 
   const ibdNodes = planIbd(h, '5.2');
   const ibdByBlock = new Map(ibdNodes.map(n => [n.block.id, n]));
@@ -292,11 +298,15 @@ export function buildSystemReport(input: SystemReportInput): string {
     ...Object.keys(repo.requirements),
   ]);
   const bddElementIds = new Set(h.blocks.filter(b => b.stereotype !== 'requirement').map(b => b.id));
+  /** Requirements report: blocks that have a group in "Requirements by block" (filled once the requirement rows exist). */
+  const reqBlockGroups = new Set<string>();
+  const blockAnchor = (id: string): string => `reqblk-${id.replace(/[^A-Za-z0-9_-]/g, ch => `_${ch.charCodeAt(0).toString(16)}`)}`;
   /** In-document link of a model element: requirement specification, internal structure section or the block table. */
   const elementHref = (id: string): string | undefined => {
     if (reqElementIds.has(id)) return `#${reqAnchor(id)}`;
     const connector = repo.connectors[id];
     if (connector) return connector.ownerId && connector.ownerId !== id ? elementHref(connector.ownerId) : undefined;
+    if (reqScope) return reqBlockGroups.has(id) ? `#${blockAnchor(id)}` : undefined;
     const node = ibdByBlock.get(id);
     if (node) return `#${sectionId(node.number)}`;
     return bddElementIds.has(id) ? `#${sectionId('5.1')}` : undefined;
@@ -359,6 +369,13 @@ export function buildSystemReport(input: SystemReportInput): string {
   for (const rel of h.relationships) {
     for (const end of new Set([rel.sourceId, rel.targetId])) relsByEnd.set(end, [...(relsByEnd.get(end) ?? []), rel]);
   }
+  // Repository relationships (field `kind`) take part in the specifications too, mapped to the legacy `type` names.
+  for (const rel of Object.values(repo.relationships)) {
+    const kind = String(rel.kind);
+    const type = kind === 'requirementContainment' || kind === 'composition' ? 'requirementContainment' : kind === 'deriveReqt' || kind === 'derive' ? 'deriveReqt' : kind === 'allocation' ? 'allocate' : kind;
+    const mapped = { sourceId: rel.sourceId, targetId: rel.targetId, type } as unknown as RelationshipData;
+    for (const end of new Set([rel.sourceId, rel.targetId])) relsByEnd.set(end, [...(relsByEnd.get(end) ?? []), mapped]);
+  }
   const ownedRequirements = new Map<string, string[]>();
   for (const other of reqElementIds) {
     const ownerId = repo.requirements[other]?.ownerId;
@@ -367,6 +384,14 @@ export function buildSystemReport(input: SystemReportInput): string {
   const verifiersByRequirement = new Map<string, string[]>();
   for (const vc of Object.values(repo.verificationCases)) {
     for (const reqId of vc.verifiesRequirementIds ?? []) verifiersByRequirement.set(reqId, [...(verifiersByRequirement.get(reqId) ?? []), vc.id]);
+  }
+
+  function attachmentLinks(attachments: NonNullable<SysmlRepository['requirements'][string]['attachments']>): string {
+    return attachments.map(a => {
+      const url = attachmentHref(input.projectFilePath, a);
+      const data = a.absPath !== undefined ? `data-abs="${esc(a.absPath)}"` : `data-rel="${esc(a.relPath ?? '')}"`;
+      return url ? `<a class="req-attachment" href="${esc(url)}" ${data} target="_blank" rel="noopener">${esc(a.name)}</a>` : `<span class="req-attachment">${esc(a.name)}</span>`;
+    }).join(', ');
   }
 
   function renderRequirementSpec(r: ReqRow): string {
@@ -411,13 +436,9 @@ export function buildSystemReport(input: SystemReportInput): string {
 <div class="req-spec-text">${r.text ? reqText(r) : '<span class="muted">No requirement text.</span>'}</div>
 <div class="req-spec-facts">${facts.map(([k, v]) => `<span><em>${k}:</em> ${v}</span>`).join('')}</div>
 ${req?.rationale ? `<div class="req-spec-rationale"><em>Rationale:</em> ${esc(req.rationale)}</div>` : ''}
-${req?.attachments?.length ? `<div class="req-spec-attachments"><em>Attachments:</em> ${req.attachments.map(a => {
-      const url = attachmentHref(input.projectFilePath, a);
-      const data = a.absPath !== undefined ? `data-abs="${esc(a.absPath)}"` : `data-rel="${esc(a.relPath ?? '')}"`;
-      return url ? `<a class="req-attachment" href="${esc(url)}" ${data} target="_blank" rel="noopener">${esc(a.name)}</a>` : `<span class="req-attachment">${esc(a.name)}</span>`;
-    }).join(', ')}</div>` : ''}
+${req?.attachments?.length ? `<div class="req-spec-attachments"><em>Attachments:</em> ${attachmentLinks(req.attachments)}</div>` : ''}
 <table class="req-spec-rel">${relRows || '<tr><td class="muted">No relationships.</td></tr>'}</table>
-<div class="req-spec-nav">${diagrams.length ? `Shown on: ${diagrams.map(d => `<a href="#${d.anchor}">${esc(d.name)}</a>`).join(', ')} &middot; ` : ''}<a href="#${sectionId('3.2')}">Requirement table</a> &middot; <a href="#${sectionId('8')}">Traceability matrix</a></div>
+<div class="req-spec-nav">${diagrams.length ? `Shown on: ${diagrams.map(d => `<a href="#${d.anchor}">${esc(d.name)}</a>`).join(', ')} &middot; ` : ''}<a href="#${sectionId(`${R}.2`)}">Requirement table</a>${reqScope ? '' : ` &middot; <a href="#${sectionId(RTM)}">Traceability matrix</a>`}</div>
 </div>`;
   }
 
@@ -445,9 +466,9 @@ ${req?.attachments?.length ? `<div class="req-spec-attachments"><em>Attachments:
   {
     body.push(num.heading(2, '1', 'Introduction'));
     body.push(num.heading(3, '1.1', 'Purpose'));
-    body.push(`<p>This document is the system architecture and design report of <strong>${esc(input.projectName)}</strong>. It presents the SysML model as numbered, printable diagrams and tables: package structure, requirements, use cases, block and internal block structure, parametrics, behaviour and the requirements traceability matrix.</p>`);
+    body.push(reqScope ? `<p>This document is the requirements report of <strong>${esc(input.projectName)}</strong>. It presents the requirements of the SysML model with their text, priority and assignee, the requirements grouped by the block they are assigned to, and their attachments.</p>` : `<p>This document is the system architecture and design report of <strong>${esc(input.projectName)}</strong>. It presents the SysML model as numbered, printable diagrams and tables: package structure, requirements, use cases, block and internal block structure, parametrics, behaviour and the requirements traceability matrix.</p>`);
     body.push(num.heading(3, '1.2', 'Scope'));
-    body.push(`<p>The report covers canonical model revision <strong>${esc(String(repo.revision))}</strong> as generated on ${esc(formatDate(input.generatedAt))}. Every diagram reports the connections it could not draw; they are collected in Appendix A.</p>`);
+    body.push(`<p>The report covers canonical model revision <strong>${esc(String(repo.revision))}</strong> as generated on ${esc(formatDate(input.generatedAt))}. ${reqScope ? 'The report ends with the requirements.' : 'Every diagram reports the connections it could not draw; they are collected in Appendix A.'}</p>`);
 
     const count = (n: number) => String(n);
     const defs = Object.values(repo.definitions);
@@ -491,14 +512,14 @@ ${req?.attachments?.length ? `<div class="req-spec-attachments"><em>Attachments:
       const rel = input.diagnostics.removedRelationshipIds?.length ?? 0;
       const conn = input.diagnostics.removedConnectorIds?.length ?? 0;
       const errors = input.diagnostics.errors?.length ?? 0;
-      body.push(`<div class="consistency-summary"><strong>Model consistency:</strong> removed connections: ${rel + conn} (relationships: ${rel}, connectors: ${conn}) &bull; errors: ${errors}${errors || rel + conn ? ' &bull; details in Appendix A' : ''}</div>`);
+      body.push(`<div class="consistency-summary"><strong>Model consistency:</strong> removed connections: ${rel + conn} (relationships: ${rel}, connectors: ${conn}) &bull; errors: ${errors}${(errors || rel + conn) && !reqScope ? ' &bull; details in Appendix A' : ''}</div>`);
     } else {
       body.push('<p class="muted">No consistency diagnostics were supplied for this report.</p>');
     }
   }
 
   // ---- 2 Package structure --------------------------------------------------
-  {
+  if (!reqScope) {
     body.push(num.heading(2, '2', 'Package structure'));
     const figures = renderPackageDiagrams(repo);
     if (figures.length === 0) body.push(notModelled());
@@ -521,9 +542,9 @@ ${req?.attachments?.length ? `<div class="req-spec-attachments"><em>Attachments:
     }
   }
 
-  // ---- 3 Requirements -------------------------------------------------------
+  // ---- 3 Requirements (2 in the requirements report) ------------------------
   {
-    body.push(num.heading(2, '3', 'Requirements'));
+    body.push(num.heading(2, R, 'Requirements'));
     const reqBlocks = h.blocks.filter(b => b.stereotype === 'requirement') as BlockData[];
     let reqRows: ReqRow[] = [];
     if (reqBlocks.length > 0) {
@@ -570,17 +591,84 @@ ${req?.attachments?.length ? `<div class="req-spec-attachments"><em>Attachments:
           if (t && t.elementId !== r.elementId) referencedBy.set(t.elementId, [...new Set([...(referencedBy.get(t.elementId) ?? []), r.elementId])]);
         }
       }
-      body.push('<p>Requirements are presented as in the model: first the requirement diagrams as drawn; then, package by package in the order of the model tree, the requirement table (nested by containment), one specification per requirement with every relationship it takes part in, then the requirements on their own (3.4: a generated diagram of the requirements and their links, then a table) and the requirements with the elements assigned to them (3.5: a generated diagram, then a table grouped by element). A <code>[[Id]]</code> in a requirement text is a link to the referenced requirement. Select a requirement in a diagram or a table to open its specification; the specification links back to the diagrams that show it and to the elements that satisfy, verify, refine or trace it.</p>');
+      body.push(`<p>Requirements are presented as in the model: first the requirement diagrams as drawn; then, package by package in the order of the model tree, the requirement table (nested by containment), one specification per requirement with every relationship it takes part in, then the requirements on their own (${R}.4: a generated diagram of the requirements and their links, then a table) and the requirements with the elements assigned to them (${R}.5: a generated diagram, then a table grouped by element). A <code>[[Id]]</code> in a requirement text is a link to the referenced requirement. Select a requirement in a diagram or a table to open its specification; the specification links back to the diagrams that show it and to the elements that satisfy, verify, refine or trace it.${reqScope ? ` Section ${R}.6 Requirements by block groups the requirements by the block they are assigned to, following the block hierarchy.` : ''}</p>`);
+
+      const canonicalKind = (k: string): string => (k === 'derive' ? 'deriveReqt' : k === 'composition' || k === 'requirementContainment' ? 'contains' : k === 'allocation' ? 'allocate' : k);
+      const ASSIGN = new Set(['satisfy', 'refine', 'trace', 'allocate', 'verify']);
+
+      // Requirements report: the blocks that carry requirements, in their part hierarchy (planned early: diagrams and specifications link to the groups).
+      interface BlockGroup { id: string; name: string; number: string; depth: number; parent?: BlockGroup; ancestors: BlockGroup[]; children: string[] }
+      const blockGroups: BlockGroup[] = [];
+      const blockReqKinds = new Map<string, Map<string, Set<string>>>();
+      const assignedReqIds = new Set<string>();
+      if (reqScope) {
+        const reqIdSet = new Set(reqRows.map(r => r.elementId));
+        const blockName = new Map<string, string>();
+        for (const b of h.blocks) if (b.stereotype !== 'requirement') blockName.set(b.id, sysmlObjectLabel(b, 'Block'));
+        for (const d of Object.values(repo.definitions)) if (d.kind === 'block' && !blockName.has(d.id)) blockName.set(d.id, sysmlObjectLabel(d, 'Block'));
+        const addAssignment = (rawKind: string, a: string, b: string) => {
+          const kind = canonicalKind(rawKind);
+          if (!ASSIGN.has(kind)) return;
+          for (const [blk, rq] of [[a, b], [b, a]]) {
+            if (!blockName.has(blk) || !reqIdSet.has(rq)) continue;
+            const perReq = blockReqKinds.get(blk) ?? new Map<string, Set<string>>();
+            perReq.set(rq, new Set([...(perReq.get(rq) ?? []), kind]));
+            blockReqKinds.set(blk, perReq);
+            assignedReqIds.add(rq);
+          }
+        };
+        for (const rel of h.relationships) addAssignment(rel.type, rel.sourceId, rel.targetId);
+        for (const rel of Object.values(repo.relationships)) addAssignment(rel.kind, rel.sourceId, rel.targetId);
+        const childBlocks = new Map<string, string[]>();
+        const addChildBlock = (parentId: string | null | undefined, childId: string | null | undefined) => {
+          if (!parentId || !childId || parentId === childId || !blockName.has(parentId) || !blockName.has(childId)) return;
+          if (!(childBlocks.get(parentId) ?? []).includes(childId)) childBlocks.set(parentId, [...(childBlocks.get(parentId) ?? []), childId]);
+        };
+        for (const part of h.parts) addChildBlock(part.blockId, part.typeId);
+        if (childBlocks.size === 0) for (const u of Object.values(repo.usages)) if (u.kind === 'part') addChildBlock(u.ownerId, u.typeId);
+        const shownCache = new Map<string, boolean>();
+        const isShown = (id: string): boolean => {
+          if (!shownCache.has(id)) {
+            const seenIds = new Set<string>(); const stack = [id]; let found = false;
+            while (stack.length > 0 && !found) {
+              const cur = stack.pop()!;
+              if (seenIds.has(cur)) continue;
+              seenIds.add(cur);
+              if (blockReqKinds.has(cur)) found = true;
+              else stack.push(...(childBlocks.get(cur) ?? []));
+            }
+            shownCache.set(id, found);
+          }
+          return shownCache.get(id)!;
+        };
+        const shownBlocks = [...blockName.keys()].filter(isShown);
+        const hasShownParent = new Set<string>();
+        for (const id of shownBlocks) for (const c of childBlocks.get(id) ?? []) if (isShown(c)) hasShownParent.add(c);
+        const visitedBlocks = new Set<string>();
+        const visitBlock = (id: string, number: string, parent?: BlockGroup): void => {
+          visitedBlocks.add(id);
+          const group: BlockGroup = {
+            id, name: blockName.get(id)!, number, depth: parent ? parent.depth + 1 : 0, parent, ancestors: parent ? [...parent.ancestors, parent] : [],
+            children: (childBlocks.get(id) ?? []).filter(isShown),
+          };
+          blockGroups.push(group); reqBlockGroups.add(id);
+          let k = 0;
+          for (const c of group.children) if (!visitedBlocks.has(c)) visitBlock(c, `${number}.${++k}`, group);
+        };
+        let top = 0;
+        shownBlocks.filter(id => !hasShownParent.has(id)).forEach(id => { if (!visitedBlocks.has(id)) visitBlock(id, `${R}.6.${++top}`); });
+        shownBlocks.forEach(id => { if (!visitedBlocks.has(id)) visitBlock(id, `${R}.6.${++top}`); }); // only reachable through a cycle
+      }
 
       // 3.1 Diagrams: one figure per Requirement diagram of the model, as drawn in the editor.
-      body.push(num.heading(3, '3.1', 'Requirement diagrams'));
+      body.push(num.heading(3, `${R}.1`, 'Requirement diagrams'));
       const views = renderRequirementDiagramViews({
         repository: repo, blocks: h.blocks, relationships: h.relationships, presentations: input.diagramPresentations, hrefFor: elementHref,
       });
       body.push(REQUIREMENT_LEGEND);
       if (views.length > 0) {
         views.forEach((view, i) => {
-          const number = `3.1.${i + 1}`;
+          const number = `${R}.1.${i + 1}`;
           body.push(num.heading(4, number, view.name));
           body.push(`<p class="path-line">Diagram frame: <strong>${esc(view.frameLabel)}</strong></p>`);
           body.push(num.numberFigures(view.html));
@@ -657,28 +745,50 @@ ${req?.attachments?.length ? `<div class="req-spec-attachments"><em>Attachments:
       }
       const pkgHeading = (base: string, node: OutlineNode) => num.heading(4 + node.depth, `${base}.${node.path}`, node.title);
 
+      // Elements assigned to a requirement (satisfy, refine, trace, allocate, verify), for the requirement table.
+      const assignedByReq = new Map<string, Map<string, Set<string>>>();
+      {
+        const addAssigned = (rawKind: string, a: string, b: string) => {
+          const kind = canonicalKind(rawKind);
+          if (!ASSIGN.has(kind)) return;
+          for (const [elId, reqId] of [[a, b], [b, a]]) {
+            if (!reqElementIds.has(reqId) || reqElementIds.has(elId)) continue;
+            const perEl = assignedByReq.get(reqId) ?? new Map<string, Set<string>>();
+            perEl.set(elId, new Set([...(perEl.get(elId) ?? []), kind]));
+            assignedByReq.set(reqId, perEl);
+          }
+        };
+        for (const rel of h.relationships) addAssigned(rel.type, rel.sourceId, rel.targetId);
+        for (const rel of Object.values(repo.relationships)) addAssigned(rel.kind, rel.sourceId, rel.targetId);
+        for (const v of Object.values(repo.verificationCases)) for (const reqId of v.verifiesRequirementIds ?? []) addAssigned('verify', v.id, reqId);
+      }
+      const assignedElementsCell = (reqId: string): string => {
+        const items = [...(assignedByReq.get(reqId) ?? [])].flatMap(([elId, kinds]) => [...kinds].map(k => `&laquo;${esc(k)}&raquo; ${elementLink(elId)}`));
+        return items.length ? items.join('<br/>') : dash;
+      };
+
       // 3.2 Table, Cameo "Requirement Table" layout, one table per package.
-      body.push(num.heading(3, '3.2', 'Requirement table'));
+      body.push(num.heading(3, `${R}.2`, 'Requirement table'));
       for (const node of outlineNodes) {
-        body.push(pkgHeading('3.2', node));
+        body.push(pkgHeading(`${R}.2`, node));
         if (node.rows.length === 0) continue;
         body.push(num.table({
           caption: `Requirements (indented by containment) · ${node.title}`,
           className: 'req-table',
-          head: ['#', 'Id', 'Name', 'Text', 'Status', 'Priority', 'Assigned to'],
+          head: ['#', 'Id', 'Name', 'Text', 'Status', 'Priority', 'Assigned to', 'Assigned elements'],
           rows: node.rows.map((r, i) => [
             String(i + 1),
             `<a href="#${reqAnchor(r.elementId)}"><code>${esc(r.id)}</code></a>`,
             `<div style="padding-left:${r.level * 14}px">${r.level > 0 ? '&#8627; ' : ''}<a href="#${reqAnchor(r.elementId)}"><strong>${esc(r.name)}</strong></a></div>`,
-            r.text ? reqText(r) : dash, statusBadge(r.status), esc(r.priority), esc(r.owner),
+            r.text ? reqText(r) : dash, statusBadge(r.status), esc(r.priority), esc(r.owner), assignedElementsCell(r.elementId),
           ]),
         }));
       }
 
       // 3.3 Specifications: everything one requirement takes part in, linked both ways, under their package.
-      body.push(num.heading(3, '3.3', 'Requirement specifications'));
+      body.push(num.heading(3, `${R}.3`, 'Requirement specifications'));
       for (const node of outlineNodes) {
-        body.push(pkgHeading('3.3', node));
+        body.push(pkgHeading(`${R}.3`, node));
         if (node.rows.length > 0) body.push(node.rows.map(r => renderRequirementSpec(r)).join('\n'));
       }
 
@@ -687,7 +797,6 @@ ${req?.attachments?.length ? `<div class="req-spec-attachments"><em>Attachments:
         `<a href="#${reqAnchor(r.elementId)}"><code>${esc(r.id)}</code></a>`,
         `<a href="#${reqAnchor(r.elementId)}"><strong>${esc(r.name)}</strong></a>`,
       ];
-      const canonicalKind = (k: string): string => (k === 'derive' ? 'deriveReqt' : k === 'composition' || k === 'requirementContainment' ? 'contains' : k === 'allocation' ? 'allocate' : k);
       const REQ_TO_REQ = new Set(['contains', 'deriveReqt', 'copy', 'trace', 'refine']);
       const reqEdges: { sourceId: string; targetId: string; keyword: string }[] = [];
       const reqEdgeSeen = new Set<string>();
@@ -708,9 +817,9 @@ ${req?.attachments?.length ? `<div class="req-spec-attachments"><em>Attachments:
       const reqNode = (r: ReqRow) => ({ id: r.elementId, lines: [r.id || 'REQ', r.name], isRequirement: true, href: `#${reqAnchor(r.elementId)}` });
 
       // 3.4 Requirements only: per package, generated views of the requirements and their mutual links, then a flat table.
-      body.push(num.heading(3, '3.4', 'Requirements only'));
+      body.push(num.heading(3, `${R}.4`, 'Requirements only'));
       outlineNodes.forEach(node => {
-        body.push(pkgHeading('3.4', node));
+        body.push(pkgHeading(`${R}.4`, node));
         if (node.rows.length === 0) return;
         const grp = { title: node.title, leaf: node.title, rows: node.rows };
         const inPkg = new Set(grp.rows.map(r => r.elementId));
@@ -727,8 +836,7 @@ ${req?.attachments?.length ? `<div class="req-spec-attachments"><em>Attachments:
       });
 
       // 3.5 Requirements and assigned elements: every element that satisfies, verifies, refines, traces or is allocated to a requirement.
-      body.push(num.heading(3, '3.5', 'Requirements and assigned elements'));
-      const ASSIGN = new Set(['satisfy', 'refine', 'trace', 'allocate', 'verify']);
+      body.push(num.heading(3, `${R}.5`, 'Requirements and assigned elements'));
       const REPO_KIND_KEYWORD: Record<string, string> = { verificationCase: 'testCase' };
       const elementOrder: string[] = [];
       const elementKind = new Map<string, string>();
@@ -762,12 +870,12 @@ ${req?.attachments?.length ? `<div class="req-spec-attachments"><em>Attachments:
       for (const v of Object.values(repo.verificationCases)) for (const reqId of v.verifiesRequirementIds ?? []) addLink('verify', v.id, reqId);
 
       outlineNodes.forEach(node => {
-        body.push(pkgHeading('3.5', node));
+        body.push(pkgHeading(`${R}.5`, node));
         if (node.rows.length === 0) return;
         const grp = { title: node.title, leaf: node.title, rows: node.rows };
         const inPkg = new Set(grp.rows.map(r => r.elementId));
         const assigned = new Set<string>();
-        const layerRows: { cells: string[]; className?: string }[] = [];
+        const layerRows: { cells: string[]; className?: string; span?: boolean }[] = [];
         const layerNodes = new Map<string, { id: string; lines: string[]; isRequirement: boolean; href?: string }>();
         const layerEdges: { sourceId: string; targetId: string; keyword: string }[] = [];
         for (const elId of elementOrder) {
@@ -777,15 +885,15 @@ ${req?.attachments?.length ? `<div class="req-spec-attachments"><em>Attachments:
           const name = elementName(elId);
           const kind = elementKind.get(elId)!;
           layerRows.push({
-            cells: [`&laquo;${esc(kind)}&raquo; ${href ? `<a href="${href}"><strong>${esc(name)}</strong></a>` : `<strong>${esc(name)}</strong>`}`, '', '', ''],
-            className: 'req-group',
+            cells: [`&laquo;${esc(kind)}&raquo; ${href ? `<a href="${href}"><strong>${esc(name)}</strong></a>` : `<strong>${esc(name)}</strong>`}`],
+            className: 'req-group', span: true,
           });
           layerNodes.set(elId, { id: elId, lines: [`«${kind}»`, name], isRequirement: false, ...(href ? { href } : {}) });
           for (const r of grp.rows) {
             const kinds = perReq.get(r.elementId);
             if (!kinds) continue;
             assigned.add(r.elementId);
-            layerRows.push({ cells: [`<code>${esc(r.id)}</code>`, reqLinks(r)[1], r.text ? reqText(r) : dash, [...kinds].map(k => `&laquo;${esc(k)}&raquo;`).join(', ')] });
+            layerRows.push({ cells: [`<code>${esc(r.id)}</code>`, reqLinks(r)[1], r.text ? reqText(r) : dash, esc(r.priority), esc(r.owner), [...kinds].map(k => `&laquo;${esc(k)}&raquo;`).join(', ')] });
             layerNodes.set(r.elementId, reqNode(r));
             for (const k of kinds) layerEdges.push({ sourceId: elId, targetId: r.elementId, keyword: k });
           }
@@ -795,21 +903,72 @@ ${req?.attachments?.length ? `<div class="req-spec-attachments"><em>Attachments:
         }
         const unassigned = grp.rows.filter(r => !assigned.has(r.elementId));
         if (unassigned.length > 0) {
-          layerRows.push({ cells: ['Not assigned to any element', '', '', ''], className: 'req-group req-group-none' });
-          for (const r of unassigned) layerRows.push({ cells: [`<code>${esc(r.id)}</code>`, reqLinks(r)[1], r.text ? reqText(r) : dash, dash] });
+          layerRows.push({ cells: ['Not assigned to any element'], className: 'req-group req-group-none', span: true });
+          for (const r of unassigned) layerRows.push({ cells: [`<code>${esc(r.id)}</code>`, reqLinks(r)[1], r.text ? reqText(r) : dash, esc(r.priority), esc(r.owner), dash] });
         }
         body.push(num.table({
           caption: `Requirements grouped by the element they are assigned to · ${grp.leaf}`,
           className: 'req-by-element',
-          head: ['Id', 'Name', 'Text', 'Link'],
+          head: ['Id', 'Name', 'Text', 'Priority', 'Assigned to', 'Link'],
           rows: layerRows,
         }));
       });
+
+      // 2.6 Requirements by block (requirements report): each block with the requirements assigned to it, following the block hierarchy.
+      if (reqScope) {
+        body.push(num.heading(3, `${R}.6`, 'Requirements by block'));
+        body.push('<p>One subsection per block that carries requirements, nested like the part hierarchy of the model. Each lists the requirements assigned to the block (satisfy, refine, trace, allocate, verify) with their text, priority and assignee, the requirement containment and the attachments. Blocks without a requirement on or below them are left out.</p>');
+        const outlineIndex = new Map<string, ReqRow>();
+        for (const node of outlineNodes) for (const r of node.rows) if (!outlineIndex.has(r.elementId)) outlineIndex.set(r.elementId, r);
+        const outlinePos = new Map([...outlineIndex.keys()].map((id, i) => [id, i] as const));
+        const reqChildren = new Map<string, string[]>();
+        for (const r of reqRows) { const up = reqParentOf(r.elementId); if (up) reqChildren.set(up, [...(reqChildren.get(up) ?? []), r.elementId]); }
+        const reqLink = (id: string): string => { const t = reqRowByElement.get(id)!; return `<a href="#${reqAnchor(id)}">${esc(`${t.id} ${t.name}`.trim())}</a>`; };
+        const groupTable = (caption: string, reqIds: string[], kindsOf?: Map<string, Set<string>>): string => { const inTable = new Set(reqIds); return num.table({
+          caption,
+          className: 'req-by-block',
+          head: ['Id', 'Name', 'Text', 'Priority', 'Assigned to', 'Link', 'Parent requirement', 'Child requirements', 'Attachments'],
+          rows: reqIds.map(id => {
+            const r = outlineIndex.get(id) ?? reqRowByElement.get(id)!;
+            const up = reqParentOf(id);
+            let level = 0;
+            for (let cur = up, guard = 0; cur && inTable.has(cur) && guard < 200; cur = reqParentOf(cur), guard++) level++;
+            const kids = reqChildren.get(id) ?? [];
+            const attachments = repo.requirements[id]?.attachments;
+            return [
+              `<a href="#${reqAnchor(id)}"><code>${esc(r.id)}</code></a>`,
+              `<div style="padding-left:${level * 14}px">${level > 0 ? '&#8627; ' : ''}<a href="#${reqAnchor(id)}"><strong>${esc(r.name)}</strong></a></div>`,
+              r.text ? reqText(r) : dash, esc(r.priority), esc(r.owner),
+              kindsOf?.get(id) ? [...kindsOf.get(id)!].map(k => `&laquo;${esc(k)}&raquo;`).join(', ') : dash,
+              up ? reqLink(up) : dash,
+              kids.length ? kids.map(reqLink).join(', ') : dash,
+              attachments?.length ? attachmentLinks(attachments) : dash,
+            ];
+          }),
+        }); };
+        const inOutlineOrder = (ids: Iterable<string>): string[] => [...ids].sort((a, b) => (outlinePos.get(a) ?? 0) - (outlinePos.get(b) ?? 0));
+        for (const g of blockGroups) {
+          const link = (id: string, name: string) => `<a href="#${blockAnchor(id)}">${esc(name)}</a>`;
+          const direct = inOutlineOrder(blockReqKinds.get(g.id)?.keys() ?? []);
+          body.push(`<section class="req-block-group" id="${blockAnchor(g.id)}">
+${num.heading(Math.min(6, 4 + g.depth), g.number, g.name)}
+<p class="path-line">Block path: ${[...g.ancestors.map(a => link(a.id, a.name)), `<strong>${esc(g.name)}</strong>`].join(SEP)}</p>
+${g.parent ? `<p class="path-line">Parent block: ${link(g.parent.id, g.parent.name)}</p>\n` : ''}${g.children.length ? `<p class="path-line">Child blocks: ${g.children.map(c => link(c, blockGroups.find(x => x.id === c)!.name)).join(', ')}</p>\n` : ''}${direct.length ? groupTable(`Requirements assigned to ${g.name}`, direct, blockReqKinds.get(g.id)) : '<p class="muted">No requirements are assigned to this block directly.</p>'}
+</section>`);
+        }
+        const unassigned = inOutlineOrder(reqRows.map(r => r.elementId).filter(id => !assignedReqIds.has(id)));
+        if (unassigned.length > 0) {
+          body.push(`<section class="req-block-group" id="reqblk-none">
+${num.heading(4, `${R}.6.${blockGroups.filter(g => !g.parent).length + 1}`, 'Requirements not assigned to a block')}
+${groupTable('Requirements not assigned to a block', unassigned)}
+</section>`);
+        }
+      }
     }
   }
 
   // ---- 4 Use cases ----------------------------------------------------------
-  {
+  if (!reqScope) {
     body.push(num.heading(2, '4', 'Use cases'));
     const figures = renderUseCaseDiagrams(repo);
     const useCases = Object.values(repo.useCases);
@@ -847,7 +1006,7 @@ ${req?.attachments?.length ? `<div class="req-spec-attachments"><em>Attachments:
   }
 
   // ---- 5 Structure ----------------------------------------------------------
-  {
+  if (!reqScope) {
     body.push(num.heading(2, '5', 'Structure'));
     body.push(num.heading(3, '5.1', 'Block definition diagram'));
     const bddBlocks = h.blocks.filter(b => b.stereotype !== 'requirement') as BlockData[];
@@ -935,14 +1094,14 @@ ${req?.attachments?.length ? `<div class="req-spec-attachments"><em>Attachments:
   }
 
   // ---- 6 Parametrics --------------------------------------------------------
-  {
+  if (!reqScope) {
     body.push(num.heading(2, '6', 'Parametrics'));
     const figures = renderParametricDiagrams(repo);
     body.push(figures.length === 0 ? notModelled() : num.numberFigures(figures.join('\n')));
   }
 
   // ---- 7 Behaviour ----------------------------------------------------------
-  {
+  if (!reqScope) {
     body.push(num.heading(2, '7', 'Behaviour'));
     body.push(num.heading(3, '7.1', 'Activities'));
     const activities = renderActivityDiagrams(repo);
@@ -1025,8 +1184,8 @@ ${req?.attachments?.length ? `<div class="req-spec-attachments"><em>Attachments:
   }
 
   // ---- 8 RTM ----------------------------------------------------------------
-  {
-    body.push(num.heading(2, '8', 'Requirements Traceability Matrix'));
+  if (!reqScope) {
+    body.push(num.heading(2, RTM, 'Requirements Traceability Matrix'));
     body.push(renderRtmSection({
       repository: repo,
       matrix: input.traceability.matrix,
@@ -1034,17 +1193,17 @@ ${req?.attachments?.length ? `<div class="req-spec-attachments"><em>Attachments:
       modelHash: input.traceability.modelHash,
       repositoryRevision: input.traceability.repositoryRevision,
       requirementHref: id => (reqElementIds.has(id) && reqRowsRendered ? `#${reqAnchor(id)}` : undefined),
-    }, num, '8'));
+    }, num, RTM));
   }
 
   // ---- 9.. App-supplied sections -------------------------------------------
-  (input.extraSections ?? []).forEach((extra, i) => {
+  (reqScope ? [] : input.extraSections ?? []).forEach((extra, i) => {
     const number = String(9 + i);
     body.push(`<section class="extra" data-extra="${esc(extra.id)}">${num.heading(2, number, extra.title)}${num.numberSubheadings(extra.html, number)}</section>`);
   });
 
   // ---- Appendix A -----------------------------------------------------------
-  {
+  if (!reqScope) {
     body.push(num.heading(2, 'A', 'Diagnostics', 'appendix-h', 'Appendix A'));
     body.push(num.heading(3, 'A.1', 'Model consistency diagnostics'));
     const errors = input.diagnostics?.errors ?? [];
@@ -1124,7 +1283,7 @@ ${req?.attachments?.length ? `<div class="req-spec-attachments"><em>Attachments:
 
   const cover = `<section class="cover">
 <div class="kicker">${esc(input.projectName)}</div>
-<h1>System Architecture &amp; Design Report</h1>
+<h1>${reqScope ? 'Requirements Report' : 'System Architecture &amp; Design Report'}</h1>
 <div class="subtitle">${esc(input.projectName)}</div>
 <table class="meta">
 <tr><th>Document ID</th><td>${esc(docId)}</td></tr>
@@ -1146,7 +1305,7 @@ ${num.listOfTables()}
 </section>`;
 
   return `<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/><title>${esc(input.projectName)} - System Architecture &amp; Design Report</title><style>${SYSTEM_REPORT_CSS}</style></head>
+<html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/><title>${esc(input.projectName)} - ${reqScope ? 'Requirements Report' : 'System Architecture &amp; Design Report'}</title><style>${SYSTEM_REPORT_CSS}</style></head>
 <body><nav class="report-nav" aria-label="Report navigation"><button type="button" data-nav="back" title="Back" disabled>&#8592; Back</button><button type="button" data-nav="forward" title="Forward" disabled>Forward &#8594;</button><button type="button" data-nav="contents" title="Go to the table of contents">Contents</button><button type="button" data-nav="top" title="Go to the top of the report">Top</button></nav><div class="report">
 ${cover}
 ${front}

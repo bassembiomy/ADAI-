@@ -184,6 +184,7 @@ import { resolveBlockDoubleClickAction, resolveExplicitBlockNavigation } from '.
 import { analyzeMutation } from './engine/sysml/mutations';
 import { loadRepository, serializeRepository, serializeSysmlProjectState, type V5UpgradeReport } from './engine/sysml/persistence';
 import { SysmlUpgradeReportDialog } from './components/sysml/SysmlUpgradeReportDialog';
+import { ReportDialog, type ReportScope } from './components/reporting/ReportDialog';
 import { createEmptyRepository, parseMultiplicity, type SysmlRelationship, type SysmlRepository, type ConnectorUsage, type ModelDiagramDefinition } from './engine/sysml/model';
 import { evaluateSysmlOperationGate } from './engine/sysml/evidence';
 import { buildTraceabilityMatrix, computeCoverageMetrics } from './engine/sysml/rtm';
@@ -3405,38 +3406,6 @@ const EmojiPicker = ({
           </div>
         </div>
       )}
-    </div>
-  );
-};
-
-const ReportDialog = ({
-  onClose,
-  onGenerate
-}: {
-  onClose: () => void;
-  onGenerate: (projectName: string, author: string) => void;
-}) => {
-  const [projectName, setProjectName] = useState('My Project');
-  const [author, setAuthor] = useState('Author');
-
-  return (
-    <div data-help-feature="live:App:345b43c4fed5" className="fixed inset-0 bg-black bg-opacity-60 flex items-center justify-center z-50" onMouseDown={onClose}>
-      <div className="bg-[#1a1a1a] border border-[#f97316] rounded-lg w-[400px] flex flex-col" onMouseDown={e => e.stopPropagation()}>
-        <div className="h-12 flex items-center px-5 border-b border-[#222]">
-          <h2 className="text-lg font-bold text-[#f97316]">Generate Report</h2>
-        </div>
-        <div className="p-5 space-y-4">
-          <div>
-            <Label>Project Name</Label>
-            <Input data-help-feature="app-project-name" data-help-source="src/App.tsx" value={projectName} onChange={e => setProjectName(e.target.value)} className="w-full mt-1" />
-          </div>
-          <div>
-            <Label>Author</Label>
-            <Input data-help-feature="app-report-author" data-help-source="src/App.tsx" value={author} onChange={e => setAuthor(e.target.value)} className="w-full mt-1" />
-          </div>
-          <Button data-help-feature="app-report-generate" data-help-source="src/App.tsx" onClick={() => onGenerate(projectName, author)} className="w-full bg-[#f97316] text-[#0a0a0a] font-bold">Generate Report</Button>
-        </div>
-      </div>
     </div>
   );
 };
@@ -11602,7 +11571,7 @@ const ADIA = () => {
     await handleOpenProjectDialog();
   }, [handleOpenProjectDialog]);
 
-  const handleGenerateReport = useCallback((projectName: string = 'My Project', author: string = 'Engineer') => {
+  const handleGenerateReport = useCallback((projectName: string = 'My Project', author: string = 'Engineer', scope: ReportScope = 'full') => {
     const sysmlGate = evaluateSysmlOperationGate(canonicalSysmlRepository, 'report');
     if (!sysmlGate.allowed) {
       sysmlGate.diagnostics.filter(item => item.severity === 'error').forEach(item => addError('error', `${item.code}: ${item.message}`, 'SysML'));
@@ -12504,8 +12473,9 @@ const ADIA = () => {
         repositoryRevision: traceabilitySnapshot.repositoryRevision,
         diagnostics: traceabilitySnapshot.diagnostics.map(item => ({ code: item.code, message: item.message })),
       },
-      extraSections,
+      extraSections: scope === 'requirements' ? [] : extraSections,
       diagramPresentations: sysmlDiagramPresentations,
+      scope,
     });
     setGlobalReportData({ html, projectName, projectFilePath: activeProjectPath });
     setShowGlobalReportPreview(true);
