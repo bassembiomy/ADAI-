@@ -133,7 +133,7 @@ describe('UseCaseWorkspace', () => {
 
     expect(screen.queryByTestId('extend-prompt')).toBeNull();
     expect(Object.values(latest.repository.extensionPoints).map(ep => ep.name)).toEqual(['engine failure']);
-    expect(Object.values(latest.repository.relationships)[0]).toMatchObject({ kind: 'extend', sourceId: 'divert', targetId: 'fly', name: 'engine out' });
+    expect(Object.values(latest.repository.relationships)[0]).toMatchObject({ kind: 'extend', sourceId: 'divert', targetId: 'fly', condition: 'engine out' });
     const text = container.textContent ?? '';
     expect(text).toContain('«extend»');
     expect(text).toContain('extension point: engine failure');

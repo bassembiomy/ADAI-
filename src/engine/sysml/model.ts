@@ -367,6 +367,8 @@ export interface SysmlRelationship {
   suspect?: boolean;
   lastValidatedRevision?: number;
   extensionPointId?: string;
+  /** UML Extend::condition (a Constraint in UML, its specification text here); never the relationship name. */
+  condition?: string;
   sourceFamily?: string;
   targetFamily?: string;
 }

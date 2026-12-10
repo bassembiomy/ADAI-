@@ -529,6 +529,23 @@ export function loadRepository(input: string | unknown, context?: SemanticEndpoi
       message: `${derivedNamespaces.length} qualified-name path(s) were recomputed from the ownership chain.`,
     });
   }
+  // Older models stored the «extend» condition as the relationship name; it is Extend::condition.
+  let movedConditions = 0;
+  for (const id in repository.relationships) {
+    const rel = repository.relationships[id];
+    if (rel.kind !== 'extend' || rel.condition !== undefined || !rel.name?.trim()) continue;
+    rememberHash(id);
+    const { name, ...rest } = rel;
+    repository.relationships[id] = { ...rest, condition: name!.trim() };
+    movedConditions++;
+  }
+  if (movedConditions > 0) {
+    migrated = true;
+    diagnostics.push({
+      code: 'EXTEND_CONDITION_MOVED', severity: 'info',
+      message: `${movedConditions} «extend» condition(s) stored as the relationship name were moved to the condition field.`,
+    });
+  }
   let upgradeReport: V5UpgradeReport | undefined;
   let retiredUsageIds: string[] = [];
   let upgradeCreated: string[] = [];

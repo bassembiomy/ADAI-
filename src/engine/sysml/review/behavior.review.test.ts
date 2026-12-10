@@ -19,6 +19,7 @@ import {
   type SysmlGatewayState,
 } from '../../../services/sysmlCommandGateway';
 import { validateSysmlRepository } from '../validation';
+import { loadRepository, serializeRepository } from '../persistence';
 import {
   createEmptyRepository,
   type InteractionDefinition,
@@ -996,5 +997,37 @@ describe('Sequence diagram — Combined fragments (UML 2.5.1 §17.6)', () => {
     applyPlan(state, buildAddFragmentCommand(state.repository, { interactionId: INT, operator: 'alt', messageIds: ['a'], guard: 'ok', id: 'f1' }));
     mustCommit(state, { type: 'undo' });
     expect(JSON.stringify(interactionOf(state))).toBe(before);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Follow-up cases added in verification (G4): undo of the extension-point cascade, legacy «extend» condition
+// ---------------------------------------------------------------------------
+
+describe('Use Case diagram — verification follow-ups (UML 2.5.1 §18.2.2)', () => {
+  it('deleting an extension point cascades its «extend»; one undo restores the point, the «extend» and the use case', () => {
+    const state = useCaseModel();
+    expect(connect(state, { kind: 'extend', sourceId: 'divert', targetId: 'fly', newExtensionPointName: 'emergency', extensionPointNewId: 'epE' }).committed).toBe(true);
+    const before = canon({ rel: state.repository.relationships, ep: state.repository.extensionPoints, fly: state.repository.useCases.fly });
+    const extendId = Object.values(state.repository.relationships).find(r => r.kind === 'extend')!.id;
+    expect(deleteConfirmed(state, ['epE']).committed).toBe(true);
+    expect(state.repository.relationships[extendId]).toBeUndefined();
+    expect(state.repository.useCases.fly.extensionPointIds ?? []).not.toContain('epE');
+    mustCommit(state, { type: 'undo' } as SysmlEditorCommand);
+    expect(canon({ rel: state.repository.relationships, ep: state.repository.extensionPoints, fly: state.repository.useCases.fly })).toBe(before);
+  });
+
+  it('a model saved with the «extend» condition in the name loads with it in condition (nothing is lost)', () => {
+    const state = useCaseModel();
+    expect(connect(state, { kind: 'extend', sourceId: 'divert', targetId: 'fly', newExtensionPointName: 'emergency', extensionPointNewId: 'epE', condition: 'low fuel' } as UseCaseRelationshipInput).committed).toBe(true);
+    const extend = Object.values(state.repository.relationships).find(r => r.kind === 'extend')!;
+    expect(extend.condition).toBe('low fuel');
+    const legacy = JSON.parse(serializeRepository(state.repository));
+    const repo = legacy.repository ?? legacy;
+    const { condition: _c, ...rest } = repo.relationships[extend.id];
+    repo.relationships[extend.id] = { ...rest, name: 'low fuel' };
+    const loaded = loadRepository(JSON.stringify(legacy));
+    expect(loaded.repository.relationships[extend.id].condition).toBe('low fuel');
+    expect(loaded.repository.relationships[extend.id].name ?? '').toBe('');
   });
 });

@@ -571,7 +571,11 @@ export function UseCaseWorkspace({
   const selectedElement = singleId
     ? (repository.actors[singleId] ?? repository.subjects[singleId] ?? repository.useCases[singleId] ?? repository.requirements[singleId] ?? repository.relationships[singleId])
     : undefined;
-  const currentName = (selectedElement as { name?: string } | undefined)?.name ?? '';
+  const isExtendEdge = singleEdge?.relationshipKind === 'extend';
+  // The «extend» inspector edits Extend::condition, not the relationship name.
+  const currentName = isExtendEdge
+    ? ((selectedElement as { condition?: string } | undefined)?.condition ?? '')
+    : (selectedElement as { name?: string } | undefined)?.name ?? '';
   const draftValue = nameDraft && nameDraft.id === singleId ? nameDraft.value : currentName;
   const canRenameNode = Boolean(singleNode && singleNode.kind !== 'requirement');
   const commitName = () => {
@@ -579,7 +583,7 @@ export function UseCaseWorkspace({
     const value = nameDraft.value.trim();
     setNameDraft(null);
     if (value === currentName || (singleNode && !value)) return;
-    execute({ type: 'updateElement', elementId: singleId, patch: { name: value } }, 'The name could not be changed.');
+    execute({ type: 'updateElement', elementId: singleId, patch: isExtendEdge ? { condition: value } : { name: value } }, isExtendEdge ? 'The condition could not be changed.' : 'The name could not be changed.');
   };
 
   const blockChoices = useMemo(

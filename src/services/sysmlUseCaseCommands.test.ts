@@ -188,7 +188,7 @@ describe('Use Case diagram through the command gateway', () => {
     expect(created.result.committed).toBe(true);
     ctx.state = created.state;
     expect(ctx.state.repository.useCases.base.extensionPointIds).toEqual(['ep-new']);
-    expect(ctx.state.repository.relationships['rel-ext']).toMatchObject({ kind: 'extend', extensionPointId: 'ep-new', name: 'engine out' });
+    expect(ctx.state.repository.relationships['rel-ext']).toMatchObject({ kind: 'extend', extensionPointId: 'ep-new', condition: 'engine out' });
 
     const view = buildUseCaseDiagramView(ctx.state.repository, ctx.state.diagramPresentations![DIAGRAM_ID]);
     expect(view.edges[0].noteLines).toEqual(['extension point: engine failure', '[engine out]']);

@@ -20,7 +20,7 @@ import {
   type ConnectionPolicyDiagnostic,
   type SysmlEndpointFamily,
 } from '../../engine/sysml/connectionPolicy';
-import { isUseCaseRelationshipKind } from '../../engine/sysml/useCases';
+import { detectUseCaseCycles, isUseCaseRelationshipKind } from '../../engine/sysml/useCases';
 import { edgeBadgeLabel } from './edgeNotation';
 import { sysmlObjectLabel } from './sysmlDisplayLabel';
 import { rectContainsPoint, type NestingRect } from './packageNestingLayout';
@@ -240,7 +240,7 @@ export function buildUseCaseDiagramView(
       const ep = relationship.extensionPointId ? repo.extensionPoints?.[relationship.extensionPointId] : undefined;
       if (ep) noteLines.push(`extension point: ${sysmlObjectLabel(ep, 'Extension Point')}`);
       else noteLines.push('extension point: (unresolved)');
-      const condition = relationship.name?.trim();
+      const condition = relationship.condition?.trim();
       if (condition) noteLines.push(`[${condition}]`);
     }
 
@@ -402,6 +402,24 @@ export function checkUseCaseConnection(
         correctiveAction: 'Select the existing relationship instead of creating a second one.',
       }],
     };
+  }
+  if (kind === 'include') {
+    // Same rule as the gateway (validateUseCaseElement): an «include» that closes a cycle is not offered.
+    const edges = Object.values(repo.relationships ?? {})
+      .filter(existing => existing.kind === 'include')
+      .map(existing => ({ from: existing.sourceId, to: existing.targetId }));
+    edges.push({ from: sourceId, to: targetId });
+    const cycle = detectUseCaseCycles(edges);
+    if (cycle && cycle.includes(sourceId)) {
+      return {
+        allowed: false,
+        diagnostics: [{
+          code: 'INCLUDE_CYCLE',
+          message: `Include cycle detected: ${cycle.join(' -> ')}`,
+          correctiveAction: 'Refactor the shared behavior into an independent use case.',
+        }],
+      };
+    }
   }
   return decision;
 }

@@ -103,7 +103,7 @@ describe('buildUseCaseDiagramView edge notation', () => {
 
   it('extend runs extension -> base, names the extension point and shows the condition', () => {
     const { repo, presentation } = fixture();
-    addRel(repo, 'e1', 'extend', 'land', 'fly', { extensionPointId: 'ep1', name: 'strong wind' });
+    addRel(repo, 'e1', 'extend', 'land', 'fly', { extensionPointId: 'ep1', condition: 'strong wind' });
     const edge = buildUseCaseDiagramView(repo, presentation).edges[0];
     expect(edge).toMatchObject({ lineStyle: 'dashed', head: 'openArrow', keyword: '«extend»', sourceId: 'land', targetId: 'fly' });
     expect(edge.noteLines).toEqual(['extension point: turbulence', '[strong wind]']);

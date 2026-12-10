@@ -65,7 +65,7 @@ export function buildCreateUseCaseRelationshipCommand(
 
   const target = repository.useCases[input.targetId];
   const condition = input.condition?.trim();
-  if (condition) relationship.name = condition;
+  if (condition) relationship.condition = condition;
 
   const newName = input.newExtensionPointName?.trim();
   if (newName) {

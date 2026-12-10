@@ -293,7 +293,8 @@ export function analyzeMutation(repo: SysmlRepository, command: SysmlCommand): M
     const relationship = repo.relationships[relId];
     if (deleted.has(relationship.id) || deleted.has(relationship.sourceId) || deleted.has(relationship.targetId)
       || goneFeatureIds.has(relationship.sourceId) || goneFeatureIds.has(relationship.targetId)
-      || deletedNested.has(relationship.sourceId) || deletedNested.has(relationship.targetId)) {
+      || deletedNested.has(relationship.sourceId) || deletedNested.has(relationship.targetId)
+      || (relationship.kind === 'extend' && relationship.extensionPointId !== undefined && deleted.has(relationship.extensionPointId))) {
       deleted.add(relationship.id);
       removedRelationshipIdsSet.add(relationship.id);
       if (repo.requirements[relationship.sourceId]) affectedRequirements.add(relationship.sourceId);
@@ -560,6 +561,25 @@ export function applyCommand(
         inverseOps.push({ op: 'replace', collection: 'definitions', id: definition.id, path: [key], oldValue: after, value: before });
       }
       if (updated !== definition) next.definitions[definition.id] = updated;
+    }
+  }
+  // A use case must not keep a deleted subject or extension point (UML UseCase::subject, UseCase::extensionPoint).
+  for (const id in repo.useCases ?? {}) {
+    const useCase = repo.useCases[id];
+    if (!useCase || removed.has(useCase.id)) continue;
+    if (useCase.subjectId && removed.has(useCase.subjectId)) {
+      const before = useCase.subjectId;
+      const { subjectId: _cleared, ...rest } = next.useCases[id] ?? useCase;
+      next.useCases[id] = rest as typeof useCase;
+      forwardOps.push({ op: 'replace', collection: 'useCases', id, path: ['subjectId'], oldValue: before, value: undefined });
+      inverseOps.push({ op: 'replace', collection: 'useCases', id, path: ['subjectId'], oldValue: undefined, value: before });
+    }
+    if (useCase.extensionPointIds?.some(epId => removed.has(epId))) {
+      const before = useCase.extensionPointIds;
+      const after = before.filter(epId => !removed.has(epId));
+      next.useCases[id] = { ...(next.useCases[id] ?? useCase), extensionPointIds: after };
+      forwardOps.push({ op: 'replace', collection: 'useCases', id, path: ['extensionPointIds'], oldValue: before, value: after });
+      inverseOps.push({ op: 'replace', collection: 'useCases', id, path: ['extensionPointIds'], oldValue: after, value: before });
     }
   }
   // An Actor must not keep specializing a deleted Actor.
