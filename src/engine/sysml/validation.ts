@@ -1,4 +1,4 @@
-import { qualifiedName, type BlockDefinition, type SysmlRelationship, type SysmlRepository } from './model';
+import { qualifiedName, namespaceMetaclass, type BlockDefinition, type SysmlRelationship, type SysmlRepository } from './model';
 import { validateRequirementContainment } from './requirements';
 import { isRequirementRelationKind, requirementRelationEndsLegal } from './requirementEndpoints';
 import { classifyRelationship, parsePolicyDiagnostic } from './policy';
@@ -86,13 +86,19 @@ export function validateSysmlRepository(repo: SysmlRepository, context?: Semanti
     }
   }
 
+  // UML 2.5 §7.8.2.4 / §7.8.12: members of one namespace are distinguishable by name only within a metaclass.
   const names = new Map<string, string>();
-  for (const element of [...Object.values(repo.definitions), ...Object.values(repo.requirements)]) {
-    const name = qualifiedName(element.namespace, element.name);
-    const previous = names.get(name);
+  const namedMembers: Array<{ id: string; name: string; kind?: string; namespace: readonly string[] }> = [
+    ...Object.values(repo.definitions), ...Object.values(repo.requirements),
+    ...Object.values(repo.packages).filter(pkg => pkg.id !== 'model'),
+  ];
+  for (const element of namedMembers) {
+    const name = qualifiedName(element.namespace ?? [], element.name);
+    const key = `${namespaceMetaclass(element.kind)}\u0000${name}`;
+    const previous = names.get(key);
     if (previous && previous !== element.id) {
       error('DUPLICATE_QUALIFIED_NAME', element.id, 'name', `Qualified name ${name} is also used by ${previous}`);
-    } else names.set(name, element.id);
+    } else names.set(key, element.id);
   }
 
   // Tool policy (Cameo warns): a Requirement Id identifies the requirement to people, so it should be unique.
@@ -135,6 +141,21 @@ export function validateSysmlRepository(repo: SysmlRepository, context?: Semanti
       }
     }
     for (const port of definition.ports) validateMultiplicity(port.id, port.multiplicity.lower, port.multiplicity.upper, error);
+    // UML §9.9.4 / §7.8.2.4: the features a Block owns are distinguishable by name. (A property that hides an
+    // inherited one is legal, UML §9.2.3.3, and is not a duplicate: only the Block's own features are compared.)
+    const featureNames = new Set<string>();
+    for (const feature of [...definition.properties, ...definition.ports]) {
+      if (feature.name && featureNames.has(feature.name)) {
+        error('DUPLICATE_FEATURE_NAME', feature.id, 'name', `Feature name ${feature.name} is duplicated in ${definition.name}`);
+      }
+      featureNames.add(feature.name);
+    }
+    // UML §11.2 / §9.5.3: a Block that is composed of itself with at least one required part contains itself forever.
+    for (const property of definition.properties) {
+      if (property.kind === 'part' && property.typeId === definition.id && property.multiplicity.lower >= 1) {
+        error('COMPOSITE_SELF_CONTAINMENT', property.id, 'multiplicity', `Block ${definition.name} has a required part of its own type (lower bound ${property.multiplicity.lower}); it would contain itself without end`);
+      }
+    }
     for (const signalId of definition.receptions ?? []) {
       if (repo.definitions[signalId]?.kind !== 'signal') {
         error('MISSING_RECEPTION_SIGNAL', definition.id, 'receptions', `Block ${definition.name} receives a Signal that does not exist`);
@@ -203,6 +224,9 @@ export function validateSysmlRepository(repo: SysmlRepository, context?: Semanti
         .filter(diagnostic => diagnostic.code !== 'INVALID_MULTIPLICITY'));
     }
 
+    if (relationship.kind === 'composition' && relationship.sourceId === relationship.targetId && (relationship.targetMultiplicity?.lower ?? 0) >= 1) {
+      error('COMPOSITE_SELF_CONTAINMENT', relationship.id, 'targetMultiplicity', `Composition ${relationship.id} makes a Block a required part of itself (lower bound ${relationship.targetMultiplicity!.lower})`);
+    }
     if (relationship.sourceMultiplicity) {
       validateMultiplicity(relationship.id, relationship.sourceMultiplicity.lower, relationship.sourceMultiplicity.upper, error);
       if (relationship.kind === 'composition' && (relationship.sourceMultiplicity.upper === '*' || relationship.sourceMultiplicity.upper > 1)) {

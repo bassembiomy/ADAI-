@@ -440,6 +440,19 @@ export function createEmptyRepository(): SysmlRepository {
   };
 }
 
+/**
+ * The UML metaclass a namespace member is distinguished by (UML 2.5 §7.8.2.4 isDistinguishableFrom):
+ * members of different metaclasses may share a name; members of the same one may not.
+ * Block, ConstraintBlock, InterfaceBlock and Requirement are all UML Classes; ValueType and Enumeration are DataTypes.
+ */
+export function namespaceMetaclass(kind: string | undefined): string {
+  switch (kind) {
+    case 'block': case 'constraintBlock': case 'interface': case 'requirement': return 'Class';
+    case 'valueType': case 'enumeration': return 'DataType';
+    default: return kind ?? 'element';
+  }
+}
+
 export function qualifiedName(namespace: readonly string[], name: string): string {
   return [...namespace.filter(Boolean), name].join('::');
 }

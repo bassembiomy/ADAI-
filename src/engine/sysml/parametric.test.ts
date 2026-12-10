@@ -28,7 +28,7 @@ function model(): SysmlRepository {
       { id: 'car.mass', name: 'mass', kind: 'value', typeId: 'real', multiplicity: one },
       { id: 'car.thrust', name: 'thrust', kind: 'value', typeId: 'real', multiplicity: one },
       { id: 'car.label', name: 'label', kind: 'value', typeId: 'text', multiplicity: one },
-      { id: 'car.engine', name: 'engine', kind: 'part', typeId: 'car', multiplicity: one },
+      { id: 'car.engine', name: 'engine', kind: 'part', typeId: 'car', multiplicity: { lower: 0, upper: 1, ordered: false, unique: true } },
     ],
     ports: [], operations: [], constraints: [],
   };

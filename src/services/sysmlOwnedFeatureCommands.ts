@@ -250,6 +250,11 @@ export function isCompatiblePortType(definition: SysmlDefinition | undefined, po
   }
 }
 
+/** A value property is typed by a DataType: a ValueType or an Enumeration (SysML 1.6 §8.3.2.15, Cameo "values"). */
+export function isValuePropertyTypeKind(definition: SysmlDefinition | undefined): boolean {
+  return isValueTypeDefinitionKind(definition) || definition?.kind === 'enumeration';
+}
+
 /** Property type compatibility by semantic kind. */
 export function isCompatiblePropertyType(
   definition: SysmlDefinition | undefined,
@@ -260,7 +265,7 @@ export function isCompatiblePropertyType(
     case 'reference':
       return isBlockDefinitionKind(definition);
     case 'value':
-      return isValueTypeDefinitionKind(definition);
+      return isValuePropertyTypeKind(definition);
     case 'flow':
       return isTypeBearingDefinition(definition);
   }
@@ -463,13 +468,13 @@ export function buildCreateOwnedPropertyCommand(repo: SysmlRepository, intent: C
     };
   }
 
-  if (intent.propertyKind === 'value' && typeDef.kind !== 'valueType') {
+  if (intent.propertyKind === 'value' && !isValuePropertyTypeKind(typeDef)) {
     return {
       ok: false,
       diagnostics: [
         {
           code: 'INVALID_PROPERTY_TYPE',
-          message: `Value property must be typed by a ValueType, but "${typeDef.name}" is a ${typeDef.kind}.`,
+          message: `Value property must be typed by a ValueType or Enumeration, but "${typeDef.name}" is a ${typeDef.kind}.`,
           elementId: resolvedOwnerId,
         },
       ],

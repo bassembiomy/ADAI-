@@ -368,6 +368,40 @@ function carryBaselinesThroughMigration(
   }
   return touched;
 }
+const NAMESPACED = ['packages', 'definitions', 'requirements', 'verificationCases', 'useCases'] as const;
+
+/** Sets every element's `namespace` to the names of its owner chain (Model excluded); returns the ids changed. */
+function deriveNamespaces(repository: SysmlRepository, remember: (id: string) => void): string[] {
+  const owners = (id: string) => repository.packages?.[id] ?? repository.definitions?.[id] ?? repository.requirements?.[id] ?? repository.useCases?.[id];
+  const chain = (ownerId: string | undefined): string[] => {
+    const names: string[] = [];
+    const seen = new Set<string>();
+    let current = ownerId;
+    while (current && current !== 'model' && !seen.has(current)) {
+      seen.add(current);
+      const owner = owners(current);
+      if (!owner) break;
+      names.unshift(owner.name);
+      current = owner.ownerId;
+    }
+    return names;
+  };
+  const changed: string[] = [];
+  for (const collection of NAMESPACED) {
+    const records = (repository as unknown as Record<string, Record<string, { id: string; ownerId?: string; namespace?: string[] }> | undefined>)[collection];
+    if (!records) continue;
+    for (const [key, element] of Object.entries(records)) {
+      if (element.id === 'model') continue;
+      const namespace = chain(element.ownerId);
+      if (JSON.stringify(element.namespace ?? []) === JSON.stringify(namespace)) continue;
+      remember(element.id);
+      records[key] = { ...element, namespace };
+      changed.push(element.id);
+    }
+  }
+  return changed;
+}
+
 export function loadRepository(input: string | unknown, context?: SemanticEndpointContext, options: LoadRepositoryOptions = {}): LoadRepositoryResult {
   const diagnostics: SysmlDiagnostic[] = [];
   const migrationReport = createEmptyInterchangeReport();
@@ -484,6 +518,15 @@ export function loadRepository(input: string | unknown, context?: SemanticEndpoi
     diagnostics.push({
       code: 'VALUE_TYPE_UNITS_LINKED', severity: 'info',
       message: `${linkedUnits.length} value type unit(s) given as text were linked to the matching Unit element.`,
+    });
+  }
+  // `namespace` is derived from the owner chain (UML §7.8.9 qualifiedName), never trusted from the file.
+  const derivedNamespaces = deriveNamespaces(repository, rememberHash);
+  if (derivedNamespaces.length > 0) {
+    migrated = true;
+    diagnostics.push({
+      code: 'NAMESPACES_DERIVED', severity: 'info',
+      message: `${derivedNamespaces.length} qualified-name path(s) were recomputed from the ownership chain.`,
     });
   }
   let upgradeReport: V5UpgradeReport | undefined;

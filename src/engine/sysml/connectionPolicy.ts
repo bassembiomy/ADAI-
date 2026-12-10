@@ -41,6 +41,7 @@ const BLOCK_FAMILY = new Set<SysmlEndpointFamily>(['block', 'interfaceBlock']);
 const CLASSIFIER_FAMILY = new Set<SysmlEndpointFamily>(['block', 'interfaceBlock', 'interface', 'valueType', 'enumeration']);
 const ASSOCIATION_FAMILY = new Set<SysmlEndpointFamily>(['block', 'interfaceBlock', 'interface', 'valueType', 'enumeration', 'property', 'signal', 'constraintBlock']);
 const SAME_FAMILY_GENERALIZATION = new Set<SysmlEndpointFamily>(['interface', 'valueType', 'enumeration', 'signal', 'constraintBlock']);
+const REFLEXIVE_KINDS = new Set(['association', 'composition', 'sharedAggregation']);
 const REQUIREMENT_KINDS = new Set(['requirementContainment', 'deriveReqt', 'copy', 'satisfy', 'verify', 'refine', 'trace']);
 const USE_CASE_KINDS = new Set(['useCaseAssociation', 'include', 'extend', 'useCaseGeneralization', 'useCaseSatisfy', 'useCaseRefine', 'useCaseTrace']);
 
@@ -82,7 +83,8 @@ export function evaluateSysmlConnection(input: ConnectionPolicyInput): Connectio
   const { source, target } = normalized;
   if (!validDiagram(kind, input.diagram)) return reject(normalized, 'INVALID_RELATIONSHIP_DIAGRAM', `This relationship is not valid on the ${input.diagram} diagram.`, 'Choose a relationship supported by the current diagram.');
   if (!source.id || !target.id) return reject(normalized, 'MISSING_RELATIONSHIP_ENDPOINT', 'Both relationship endpoints must be resolved model elements.', 'Choose existing endpoints before creating the relationship.');
-  if (source.id === target.id && kind !== 'transition') return reject(normalized, 'SELF_RELATIONSHIP', 'An endpoint cannot connect to itself.', 'Choose two distinct endpoints.');
+  // UML §11.5.3: an Association (and so a composition or shared aggregation) may have the same classifier at both ends.
+  if (source.id === target.id && kind !== 'transition' && !(REFLEXIVE_KINDS.has(kind) && source.family !== 'property')) return reject(normalized, 'SELF_RELATIONSHIP', 'An endpoint cannot connect to itself.', 'Choose two distinct endpoints.');
 
   if (source.family === 'simulationTarget' || target.family === 'simulationTarget') {
     if (!['satisfy', 'verify', 'refine', 'trace'].includes(kind)) return reject(normalized, 'SIMULATION_TARGET_RELATIONSHIP', 'A simulation target can only be linked to a Requirement by satisfy, verify, refine or trace.', 'Link the simulation target to a Requirement, or choose a model element for this relationship.');

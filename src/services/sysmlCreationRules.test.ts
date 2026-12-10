@@ -195,8 +195,11 @@ describe('canonical SysML creation rules (Task 2 policy gating)', () => {
     const repo = baseRepo();
     expect(validateCanonicalRelationshipCandidate(repo, rel('x', 'association', 'a', 'ghost')).codes)
       .toContain('MISSING_RELATIONSHIP_ENDPOINT');
-    expect(validateCanonicalRelationshipCandidate(repo, rel('x', 'association', 'a', 'a')).codes)
+    expect(validateCanonicalRelationshipCandidate(repo, rel('x', 'dependency', 'a', 'a')).codes)
       .toContain('SELF_RELATIONSHIP');
+    // UML §11.5.3: a reflexive association is legal.
+    expect(validateCanonicalRelationshipCandidate(repo, rel('x', 'association', 'a', 'a')).codes)
+      .not.toContain('SELF_RELATIONSHIP');
     expect(validateCanonicalRelationshipCandidate(repo, rel('x', 'generalization', 'r1', 'a')).codes)
       .toContain('INVALID_GENERALIZATION_ENDPOINTS');
     expect(validateCanonicalRelationshipCandidate(repo, rel('x', 'composition', 'a', 'r1')).codes)

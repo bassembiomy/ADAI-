@@ -467,7 +467,7 @@ describe('versioned SysML persistence and baselines', () => {
           { id: 'motor', name: 'DriveMotor', stereotype: 'block', properties: [], ports: [{ id: 'p_out', name: 'outPort', direction: 'out' }] },
         ],
         parts: [
-          { id: 'part_c', name: 'c1', blockId: 'controller', typeId: 'controller', multiplicity: '1' },
+          { id: 'part_c', name: 'c1', blockId: 'controller', typeId: 'controller', multiplicity: '0..1' },
           { id: 'part_m', name: 'm1', blockId: 'controller', typeId: 'motor', multiplicity: '1' },
         ],
         relationships: [

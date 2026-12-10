@@ -321,6 +321,11 @@ export function classifyRelationship(repo: SysmlRepository, relationshipId: stri
     const primaryCode = decision.diagnostics[0]?.code;
     if (!decision.allowed && primaryCode !== 'UNKNOWN_STEREOTYPE_FAMILY' && relationship.kind === 'generalization') diagnostics.push(`INVALID_GENERALIZATION_ENDPOINTS: Generalization ${relationshipId} has incompatible endpoint families`);
     if (!decision.allowed && primaryCode !== 'UNKNOWN_STEREOTYPE_FAMILY' && relationship.kind === 'composition') diagnostics.push(`INVALID_COMPOSITION_ENDPOINTS: Composition ${relationshipId} must connect Block-family endpoints`);
+    // UML §9.9.7 non_final_parents: an isLeaf Block cannot be the general of a Generalization.
+    if (relationship.kind === 'generalization') {
+      const general = repo.definitions[relationship.targetId];
+      if (general?.kind === 'block' && general.isLeaf) diagnostics.push(`LEAF_SPECIALIZATION: Leaf block ${general.name} cannot be specialized`);
+    }
     diagnostics.sort();
     return { allowed: diagnostics.length === 0, diagram: 'bdd', ownership, diagnostics };
   }

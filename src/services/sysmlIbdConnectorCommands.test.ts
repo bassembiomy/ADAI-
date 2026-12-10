@@ -29,7 +29,7 @@ function createIbdFixture(): SysmlRepository {
   // port that delegates to the motor's 'in' port is itself 'in'.
   repo.definitions.vehicle = {
     ...block('vehicle', [port('busPort', 'in', 'if1'), port('vehAuxPort', 'in', 'if1')]),
-    properties: [partProperty('leftMotor', 'motor'), partProperty('rightMotor', 'motor'), partProperty('subVehicle', 'vehicle')],
+    properties: [partProperty('leftMotor', 'motor'), partProperty('rightMotor', 'motor'), { ...partProperty('subVehicle', 'vehicle'), multiplicity: { lower: 0, upper: 1, ordered: false, unique: true } }],
   };
 
   // Motor Block with 'ctrlPort' and 'pwrPort'

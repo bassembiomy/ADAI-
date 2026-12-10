@@ -5,7 +5,7 @@ import { validateElementImport, validatePackageImport, validatePackageMerge, val
 it('rejects invalid imports and equivalent duplicates without mutation', () => {
   const repo = createEmptyRepository();
   repo.packages.a = { id: 'a', kind: 'package', name: 'A', namespace: [], ownerId: 'model' };
-  repo.definitions.mass = { id: 'mass', kind: 'valueType', name: 'Mass', namespace: [], ownerId: 'a' };
+  repo.definitions.mass = { id: 'mass', kind: 'valueType', name: 'Mass', namespace: [], ownerId: 'model' };
   const before = JSON.stringify(repo);
   expect(validatePackageImport(repo, 'a', 'mass').code).toBe('PACKAGE_IMPORT_TARGET_NOT_PACKAGE');
   expect(validateElementImport(repo, 'a', 'missing').code).toBe('ELEMENT_NOT_FOUND');

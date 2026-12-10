@@ -2,6 +2,7 @@ import type {
   SysmlRepository,
   SysmlDefinition,
   BlockDefinition,
+  PropertyDefinition,
   ValueTypeDefinition,
   InterfaceDefinition,
   PartUsage,
@@ -104,8 +105,9 @@ export { resolveType, type ResolvedTypeOutcome, type TypeResolutionOptions } fro
 import { isTypeNotFound, type TypeNotFoundResult, type CreateNewTypeAction, type TypeCandidate } from '../engine/sysml/commands/commandResult';
 export { isTypeNotFound, type TypeNotFoundResult, type CreateNewTypeAction, type TypeCandidate } from '../engine/sysml/commands/commandResult';
 export * from '../engine/sysml/commands/presentationCommands';
+import { aggregationEndPropertyId } from '../engine/sysml/bdd';
 import type { OwnedFeatureIntent } from './sysmlOwnedFeatureCommands';
-import { createPortDefinitionFromIntent, createPropertyDefinitionFromIntent } from './sysmlOwnedFeatureCommands';
+import { createPortDefinitionFromIntent, createPropertyDefinitionFromIntent, isValuePropertyTypeKind } from './sysmlOwnedFeatureCommands';
 export type { OwnedFeatureIntent } from './sysmlOwnedFeatureCommands';
 export {
   dispatchSysmlCommand,
@@ -1019,7 +1021,14 @@ function gateCreateOwnership(repo: SysmlRepository, element: SysmlElement): Sysm
   if (!collection) return null;
   const staged = { ...repo, [collection]: { ...((repo as any)[collection] ?? {}), [element.id]: element } } as SysmlRepository;
   const targetOwner = resolveSemanticElement(repo, ownerId) ?? null;
-  if (!targetOwner) return null;
+  if (!targetOwner) {
+    return {
+      code: 'OWNER_NOT_FOUND',
+      severity: 'error',
+      elementId: element.id,
+      message: `Owner '${ownerId}' of element '${element.id}' does not exist.`,
+    };
+  }
   const metaclass = moveSourceMetaclass(staged, element.id);
   if (!metaclass) return null;
   const decision = evaluateOwnership(targetOwner, metaclass);
@@ -1263,6 +1272,87 @@ function ownerNamespace(repo: SysmlRepository, ownerId: string | undefined): str
     current = owner.ownerId;
   }
   return names;
+}
+
+
+function lowerCamelCase(name: string): string {
+  const words = name.trim().split(/[^A-Za-z0-9]+/).filter(Boolean);
+  if (words.length === 0) return 'part';
+  const joined = words.map((word, index) => (index === 0 ? word.charAt(0).toLowerCase() + word.slice(1) : word.charAt(0).toUpperCase() + word.slice(1))).join('');
+  return joined || 'part';
+}
+
+/**
+ * The whole Block with the member-end property of a composition / shared aggregation drawn between two Blocks, or
+ * undefined when no property is needed (not an aggregation between Blocks, or the whole already has a property of
+ * that name typed by the part, which then is the end).
+ */
+function planAggregationEndProperty(
+  repo: SysmlRepository, element: SysmlElement,
+): { before: BlockDefinition; after: BlockDefinition } | undefined {
+  if (!isRelationshipElement(element)) return undefined;
+  const relationship = element as SysmlRelationship;
+  if (relationship.kind !== 'composition' && relationship.kind !== 'sharedAggregation') return undefined;
+  const whole = repo.definitions[relationship.sourceId];
+  const part = repo.definitions[relationship.targetId];
+  if (whole?.kind !== 'block' || part?.kind !== 'block') return undefined;
+  const explicitName = relationship.targetRole?.trim();
+  let name = explicitName || lowerCamelCase(part.name);
+  const taken = (candidate: string) => [...whole.properties, ...whole.ports].some(feature => feature.name === candidate);
+  if (whole.properties.some(property => property.name === name && property.typeId === part.id && (property.kind === 'part' || property.kind === 'reference'))) return undefined;
+  if (!explicitName) {
+    const base = name;
+    for (let index = 2; taken(name); index += 1) name = `${base}${index}`;
+  }
+  const id = aggregationEndPropertyId(relationship.id);
+  const idInUse = Object.values(repo.definitions).some(definition => definition.kind === 'block' && definition.properties.some(property => property.id === id));
+  if (idInUse) return undefined;
+  const multiplicity = relationship.targetMultiplicity ?? { lower: 1, upper: 1, ordered: false, unique: true };
+  const property: PropertyDefinition = {
+    id,
+    name,
+    kind: relationship.kind === 'composition' ? 'part' : 'reference',
+    typeId: part.id,
+    multiplicity: { ...multiplicity },
+  };
+  return { before: whole, after: { ...whole, properties: [...whole.properties, property] } };
+}
+
+/** Removes the member-end property that the given deleted relationships created on a surviving whole. */
+function dropAggregationEndProperties(
+  repo: SysmlRepository, nextRepo: SysmlRepository, deletedIds: readonly string[],
+  forwardOps: import('../engine/sysml/patches').PatchOperation[],
+  inverseOps: import('../engine/sysml/patches').PatchOperation[],
+): BlockDefinition[] {
+  const changed = new Map<string, BlockDefinition>();
+  for (const id of deletedIds) {
+    const relationship = repo.relationships[id];
+    if (!relationship || (relationship.kind !== 'composition' && relationship.kind !== 'sharedAggregation')) continue;
+    const wholeId = relationship.sourceId;
+    const whole = changed.get(wholeId) ?? nextRepo.definitions[wholeId];
+    if (whole?.kind !== 'block') continue;
+    const endId = aggregationEndPropertyId(id);
+    if (!whole.properties.some(property => property.id === endId)) continue;
+    changed.set(wholeId, { ...whole, properties: whole.properties.filter(property => property.id !== endId) });
+  }
+  const result: BlockDefinition[] = [];
+  for (const [wholeId, after] of changed) {
+    const before = nextRepo.definitions[wholeId] as BlockDefinition;
+    nextRepo.definitions = { ...nextRepo.definitions, [wholeId]: after };
+    forwardOps.push({ op: 'replace', collection: 'definitions', id: wholeId, oldValue: before, value: after });
+    inverseOps.unshift({ op: 'replace', collection: 'definitions', id: wholeId, oldValue: after, value: before });
+    result.push(after);
+  }
+  return result;
+}
+
+/** `namespace` is derived from the owner chain (UML §7.8.9 qualifiedName), never taken from the caller. */
+function withDerivedNamespace<T extends SysmlElement>(repo: SysmlRepository, element: T): T {
+  const collection = getCollectionFromElement(element);
+  if (!collection || !(['packages', 'definitions', 'requirements', 'verificationCases', 'useCases'] as string[]).includes(collection)) return element;
+  const namespace = ownerNamespace(repo, (element as { ownerId?: string }).ownerId);
+  if (JSON.stringify((element as { namespace?: string[] }).namespace ?? []) === JSON.stringify(namespace)) return element;
+  return { ...element, namespace } as T;
 }
 
 const NAMESPACED_COLLECTIONS = ['definitions', 'packages', 'diagrams', 'requirements', 'verificationCases', 'useCases', 'actors', 'subjects'] as const;
@@ -2215,10 +2305,10 @@ function executeSysmlCommandCore(
           intent.ownerBlockId,
         );
       }
-      if (typeDef && intent.propertyKind === 'value' && typeDef.kind !== 'valueType') {
+      if (typeDef && intent.propertyKind === 'value' && !isValuePropertyTypeKind(typeDef)) {
         return reject(
           'INVALID_PROPERTY_TYPE',
-          `Value property must be typed by a ValueType, but "${typeDef.name}" is a ${typeDef.kind}.`,
+          `Value property must be typed by a ValueType or Enumeration, but "${typeDef.name}" is a ${typeDef.kind}.`,
           intent.ownerBlockId,
         );
       }
@@ -2458,7 +2548,8 @@ function executeSysmlCommandCore(
   }
 
   if (command.type === 'createElement') {
-    const gateDiagnostics = gateCreateElement(state.repository, command.element, endpointContext);
+    const createdElement = withDerivedNamespace(state.repository, command.element);
+    const gateDiagnostics = gateCreateElement(state.repository, createdElement, endpointContext);
     if (gateDiagnostics) {
       const view = getView(state.repository, coordinates, diagramPresentations);
       return {
@@ -2476,7 +2567,7 @@ function executeSysmlCommandCore(
         redoStack: state.redoStack,
       };
     }
-    const collection = getCollectionFromElement(command.element);
+    const collection = getCollectionFromElement(createdElement);
 
     // Stage-first atomicity (Finding 1 review fix, Task-3 createOwnedFeature
     // pattern): build the staged repository and coordinates as pure values.
@@ -2484,48 +2575,48 @@ function executeSysmlCommandCore(
     // validation passes; any error returns committed: false with the original
     // state.
     const nextCoordinates = command.presentation
-      ? { ...coordinates, [command.element.id]: { ...command.presentation } }
+      ? { ...coordinates, [createdElement.id]: { ...command.presentation } }
       : { ...coordinates };
 
     const nextRepo: SysmlRepository = {
       ...state.repository,
       revision: state.repository.revision + 1,
-      packages: collection === 'packages' ? { ...state.repository.packages, [command.element.id]: command.element as any } : (state.repository.packages || {}),
-      diagrams: collection === 'diagrams' ? { ...state.repository.diagrams, [command.element.id]: command.element as any } : (state.repository.diagrams || {}),
-      definitions: collection === 'definitions' ? { ...state.repository.definitions, [command.element.id]: command.element as any } : state.repository.definitions,
-      usages: collection === 'usages' ? { ...state.repository.usages, [command.element.id]: command.element as any } : state.repository.usages,
-      connectors: collection === 'connectors' ? { ...state.repository.connectors, [command.element.id]: command.element as any } : state.repository.connectors,
-      relationships: collection === 'relationships' ? { ...state.repository.relationships, [command.element.id]: command.element as any } : state.repository.relationships,
-      requirements: collection === 'requirements' ? { ...state.repository.requirements, [command.element.id]: command.element as any } : state.repository.requirements,
-      verificationCases: collection === 'verificationCases' ? { ...state.repository.verificationCases, [command.element.id]: command.element as any } : state.repository.verificationCases,
-      evidence: collection === 'evidence' ? { ...state.repository.evidence, [command.element.id]: command.element as any } : state.repository.evidence,
-      baselines: collection === 'baselines' ? { ...state.repository.baselines, [command.element.id]: command.element as any } : state.repository.baselines,
-      artifacts: collection === 'artifacts' ? { ...state.repository.artifacts, [command.element.id]: command.element as any } : state.repository.artifacts,
-      actors: collection === 'actors' ? { ...(state.repository.actors || {}), [command.element.id]: command.element as any } : (state.repository.actors || {}),
-      subjects: collection === 'subjects' ? { ...(state.repository.subjects || {}), [command.element.id]: command.element as any } : (state.repository.subjects || {}),
-      useCases: collection === 'useCases' ? { ...(state.repository.useCases || {}), [command.element.id]: command.element as any } : (state.repository.useCases || {}),
-      extensionPoints: collection === 'extensionPoints' ? { ...(state.repository.extensionPoints || {}), [command.element.id]: command.element as any } : (state.repository.extensionPoints || {}),
-      diagramReferences: collection === 'diagramReferences' ? { ...(state.repository.diagramReferences || {}), [command.element.id]: command.element as any } : (state.repository.diagramReferences || {}),
+      packages: collection === 'packages' ? { ...state.repository.packages, [createdElement.id]: createdElement as any } : (state.repository.packages || {}),
+      diagrams: collection === 'diagrams' ? { ...state.repository.diagrams, [createdElement.id]: createdElement as any } : (state.repository.diagrams || {}),
+      definitions: collection === 'definitions' ? { ...state.repository.definitions, [createdElement.id]: createdElement as any } : state.repository.definitions,
+      usages: collection === 'usages' ? { ...state.repository.usages, [createdElement.id]: createdElement as any } : state.repository.usages,
+      connectors: collection === 'connectors' ? { ...state.repository.connectors, [createdElement.id]: createdElement as any } : state.repository.connectors,
+      relationships: collection === 'relationships' ? { ...state.repository.relationships, [createdElement.id]: createdElement as any } : state.repository.relationships,
+      requirements: collection === 'requirements' ? { ...state.repository.requirements, [createdElement.id]: createdElement as any } : state.repository.requirements,
+      verificationCases: collection === 'verificationCases' ? { ...state.repository.verificationCases, [createdElement.id]: createdElement as any } : state.repository.verificationCases,
+      evidence: collection === 'evidence' ? { ...state.repository.evidence, [createdElement.id]: createdElement as any } : state.repository.evidence,
+      baselines: collection === 'baselines' ? { ...state.repository.baselines, [createdElement.id]: createdElement as any } : state.repository.baselines,
+      artifacts: collection === 'artifacts' ? { ...state.repository.artifacts, [createdElement.id]: createdElement as any } : state.repository.artifacts,
+      actors: collection === 'actors' ? { ...(state.repository.actors || {}), [createdElement.id]: createdElement as any } : (state.repository.actors || {}),
+      subjects: collection === 'subjects' ? { ...(state.repository.subjects || {}), [createdElement.id]: createdElement as any } : (state.repository.subjects || {}),
+      useCases: collection === 'useCases' ? { ...(state.repository.useCases || {}), [createdElement.id]: createdElement as any } : (state.repository.useCases || {}),
+      extensionPoints: collection === 'extensionPoints' ? { ...(state.repository.extensionPoints || {}), [createdElement.id]: createdElement as any } : (state.repository.extensionPoints || {}),
+      diagramReferences: collection === 'diagramReferences' ? { ...(state.repository.diagramReferences || {}), [createdElement.id]: createdElement as any } : (state.repository.diagramReferences || {}),
       auditTrail: [
         ...state.repository.auditTrail,
         {
-          id: `change-${state.repository.revision + 1}-${command.element.id}`,
+          id: `change-${state.repository.revision + 1}-${createdElement.id}`,
           revision: state.repository.revision + 1,
           timestamp: new Date().toISOString(),
           command: 'createElement',
-          elementIds: [command.element.id],
+          elementIds: [createdElement.id],
         },
       ],
     };
 
     const forwardOps: import('../engine/sysml/patches').PatchOperation[] = [
-      { op: 'add', collection, id: command.element.id, value: command.element },
+      { op: 'add', collection, id: createdElement.id, value: createdElement },
     ];
     const inverseOps: import('../engine/sysml/patches').PatchOperation[] = [
-      { op: 'remove', collection, id: command.element.id, oldValue: command.element },
+      { op: 'remove', collection, id: createdElement.id, oldValue: createdElement },
     ];
     // SysML 1.6 §16.3.2.2: the client of a «copy» is a read-only copy of the master's text.
-    const copyRelation = command.element as { kind?: string; sourceId?: string; targetId?: string };
+    const copyRelation = createdElement as { kind?: string; sourceId?: string; targetId?: string };
     let copiedRequirement: { before: RequirementDefinition; after: RequirementDefinition } | undefined;
     if (copyRelation.kind === 'copy' && copyRelation.sourceId && copyRelation.targetId) {
       const copyReq = state.repository.requirements[copyRelation.sourceId];
@@ -2538,16 +2629,27 @@ function executeSysmlCommandCore(
         inverseOps.unshift({ op: 'replace', collection: 'requirements', id: after.id, oldValue: after, value: copyReq });
       }
     }
+    // UML §11.5.3 / SysML §8.3.2.1: a composition (or shared aggregation) between Blocks gives the whole its
+    // member end: a part (reference) property typed by the part. It is created in this same patch, so one undo
+    // removes both; Cameo does the same when the association is drawn on a BDD.
+    let createdEnd: { before: BlockDefinition; after: BlockDefinition } | undefined;
+    const aggregationEnd = planAggregationEndProperty(state.repository, createdElement);
+    if (aggregationEnd) {
+      createdEnd = aggregationEnd;
+      nextRepo.definitions = { ...nextRepo.definitions, [aggregationEnd.after.id]: aggregationEnd.after };
+      forwardOps.push({ op: 'replace', collection: 'definitions', id: aggregationEnd.after.id, oldValue: aggregationEnd.before, value: aggregationEnd.after });
+      inverseOps.unshift({ op: 'replace', collection: 'definitions', id: aggregationEnd.after.id, oldValue: aggregationEnd.after, value: aggregationEnd.before });
+    }
     if (command.presentation) {
-      forwardOps.push({ op: 'add', collection: 'coordinates', id: command.element.id, value: command.presentation });
-      inverseOps.push({ op: 'remove', collection: 'coordinates', id: command.element.id, oldValue: command.presentation });
+      forwardOps.push({ op: 'add', collection: 'coordinates', id: createdElement.id, value: command.presentation });
+      inverseOps.push({ op: 'remove', collection: 'coordinates', id: createdElement.id, oldValue: command.presentation });
     }
     // Full semantic validation runs on the staged state BEFORE any mutation.
     // Any error aborts with the original repository/history/coordinates and
     // untouched store/patchHistory, so a success never carries errors.
     const scopedVal = validateScopedSysmlRepository(nextRepo, {
       commandType: 'createElement',
-      affectedIds: [command.element.id],
+      affectedIds: [createdElement.id],
     }, store, endpointContext);
     const stagedValidation = completeScopedValidation(state.repository, nextRepo, scopedVal, endpointContext);
     const stagedErrors = introducedErrors(state.repository, stagedValidation.diagnostics, endpointContext);
@@ -2572,10 +2674,11 @@ function executeSysmlCommandCore(
     // Single atomic transaction: store projection, persistence records, and
     // exactly one history entry.
     seedBaselineErrors(nextRepo, stagedValidation.diagnostics, endpointContext);
-    upsertEntity(store, collection, command.element as any);
+    upsertEntity(store, collection, createdElement as any);
     if (copiedRequirement) upsertEntity(store, 'requirements', copiedRequirement.after as any);
+    if (createdEnd) upsertEntity(store, 'definitions', createdEnd.after as any);
     if (command.presentation) {
-      store.coordinates.set(command.element.id, { ...command.presentation });
+      store.coordinates.set(createdElement.id, { ...command.presentation });
     }
     const patch = createSysmlPatch({
       revision: nextRepo.revision,
@@ -2967,6 +3070,10 @@ function executeSysmlCommandCore(
 
     const forwardOps = [...(mutationResult.forwardPatch?.forward ?? [])];
     const inverseOps = [...(mutationResult.forwardPatch?.inverse ?? [])];
+    // Cameo: deleting a composition / shared aggregation deletes the member-end property it created on the whole.
+    for (const droppedEnd of dropAggregationEndProperties(state.repository, nextRepo, impact.deletedElementIds, forwardOps, inverseOps)) {
+      upsertEntity(store, 'definitions', droppedEnd as any);
+    }
 
     for (const delId of impact.deletedElementIds) {
       if (coordinates[delId]) {
