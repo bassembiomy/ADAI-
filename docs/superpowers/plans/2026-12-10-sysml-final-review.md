@@ -120,5 +120,5 @@ Gateway edits are shared, so groups run one after another.
 |-------|-------|--------|
 | G1 Requirements | R1–R7 | done (e98b351); R7 held: 140 of 152 requirements diagrams in the user's files rely on related elements being shown, decision asked of the user |
 | G2 Structure and package | P1–P3, S1–S10, I3 | done |
-| G3 IBD | I1, I2, I5, I6, I7, I9 | running |
-| G4 Behavior and ownership on create | B1–B8 (B2 with R5 if G1 does not cover it) | open |
+| G3 IBD | I1, I2, I5, I6, I7, I9 | done |
+| G4 Behavior and ownership on create | B1–B8 (B2 with R5 if G1 does not cover it) | running |
