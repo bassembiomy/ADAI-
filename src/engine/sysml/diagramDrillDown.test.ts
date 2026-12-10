@@ -38,10 +38,18 @@ const repo = mrPld.repository;
 
 interface Bounds { x: number; y: number; width: number; height: number }
 const boundsOf = (state: ReturnType<typeof createSysmlGatewayState>, diagramId: string, id: string): Bounds =>
-  (state.diagramPresentations[diagramId]?.presentations?.[id]?.bounds ?? {}) as Bounds;
+  (state.diagramPresentations?.[diagramId]?.presentations?.[id]?.bounds ?? {}) as Bounds;
 const inside = (inner: Bounds, outer: Bounds) =>
   inner.x >= outer.x && inner.y >= outer.y && inner.x + inner.width <= outer.x + outer.width && inner.y + inner.height <= outer.y + outer.height;
 const overlap = (a: Bounds, b: Bounds) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
+type GatewayState = ReturnType<typeof createSysmlGatewayState>;
+/** The gateway returns the next state; merge it, as the editor does (see gatewayStoreConsistency.test.ts). */
+function run(state: GatewayState, command: unknown) {
+  const result = executeSysmlCommand(state, command as never);
+  if (result.committed) Object.assign(state, result);
+  return result;
+}
 
 function freshState(source = mrPld) {
   return createSysmlGatewayState(
@@ -83,7 +91,7 @@ describe('resolveSymbolDrillDown — Blocks open their IBD', () => {
 
   it('a Block with two IBDs lets the user choose (stable order)', () => {
     const state = freshState();
-    const created = executeSysmlCommand(state, { type: 'createDiagram', diagram: { id: 'ibd_compute_core_alt', kind: 'diagram', name: 'IBD - ComputeCore (power)', diagramKind: 'ibd', ownerId: 'blk_ComputeCore', contextElementId: 'blk_ComputeCore', namespace: [] } } as never);
+    const created = run(state, { type: 'createDiagram', diagram: { id: 'ibd_compute_core_alt', kind: 'diagram', name: 'IBD - ComputeCore (power)', diagramKind: 'ibd', ownerId: 'blk_ComputeCore', contextElementId: 'blk_ComputeCore', namespace: [] } } as never);
     expect(created.committed).toBe(true);
     const decision = resolveSymbolDrillDown(state.repository, { diagramKind: 'bdd', symbolId: 'blk_ComputeCore' });
     expect(decision.kind).toBe('choose');
@@ -140,7 +148,7 @@ describe('resolveSymbolDrillDown — Packages and Requirements open the diagram 
   it('a Requirement owning a diagram opens it; one owning none does nothing', () => {
     expect(resolveSymbolDrillDown(repo, { diagramKind: 'requirements', symbolId: 'req_REQ_ADC_12' }).kind).toBe('none');
     const state = freshState();
-    const created = executeSysmlCommand(state, { type: 'createDiagram', diagram: { id: 'req_adc_detail', kind: 'diagram', name: 'REQ - ADC detail', diagramKind: 'requirements', ownerId: 'req_REQ_ADC_12', namespace: [] } } as never);
+    const created = run(state, { type: 'createDiagram', diagram: { id: 'req_adc_detail', kind: 'diagram', name: 'REQ - ADC detail', diagramKind: 'requirements', ownerId: 'req_REQ_ADC_12', namespace: [] } } as never);
     if (created.committed) {
       expect(resolveSymbolDrillDown(state.repository, { diagramKind: 'requirements', symbolId: 'req_REQ_ADC_12' })).toEqual({ kind: 'open', diagramId: 'req_adc_detail' });
     } else {
@@ -157,7 +165,7 @@ describe('planBlockIbd — creates the IBD Cameo would show for the Block, as on
     expect(plan.ok).toBe(true);
     if (!plan.ok) return;
     expect(plan.command.type).toBe('batch');
-    const result = executeSysmlCommand(state, plan.command as never);
+    const result = run(state, plan.command as never);
     expect(result.committed, JSON.stringify(result.diagnostics)).toBe(true);
 
     const diagram = state.repository.diagrams[plan.diagramId];
@@ -166,7 +174,7 @@ describe('planBlockIbd — creates the IBD Cameo would show for the Block, as on
     const block = state.repository.definitions.blk_EngineConfiguration;
     const partIds = block.kind === 'block' ? block.properties.filter(p => p.kind === 'part' || p.kind === 'reference').map(p => p.id) : [];
     expect(partIds.length).toBeGreaterThan(0);
-    const shown = state.diagramPresentations[plan.diagramId].elementIds;
+    const shown = state.diagramPresentations![plan.diagramId].elementIds;
     expect(shown).toEqual(expect.arrayContaining(['blk_EngineConfiguration', ...partIds]));
 
     const frame = boundsOf(state, plan.diagramId, 'blk_EngineConfiguration');
@@ -179,7 +187,7 @@ describe('planBlockIbd — creates the IBD Cameo would show for the Block, as on
     expect(resolveSymbolDrillDown(state.repository, { diagramKind: 'bdd', symbolId: 'blk_EngineConfiguration' })).toEqual({ kind: 'open', diagramId: plan.diagramId });
 
     // One undo removes the diagram again.
-    const undo = executeSysmlCommand(state, { type: 'undo' } as never);
+    const undo = run(state, { type: 'undo' } as never);
     expect(undo.committed).toBe(true);
     expect(state.repository.diagrams[plan.diagramId]).toBeUndefined();
   });
@@ -191,9 +199,9 @@ describe('planBlockIbd — creates the IBD Cameo would show for the Block, as on
     const plan = planBlockIbd(state.repository, state.diagramPresentations as never, 'blk_OM501LA_EngineSystem');
     expect(plan.ok).toBe(true);
     if (!plan.ok) return;
-    const result = executeSysmlCommand(state, plan.command as never);
+    const result = run(state, plan.command as never);
     expect(result.committed, JSON.stringify(result.diagnostics)).toBe(true);
-    const shown = new Set(state.diagramPresentations[plan.diagramId].elementIds);
+    const shown = new Set(state.diagramPresentations![plan.diagramId].elementIds);
     const owned = Object.values(state.repository.connectors).filter(c => c.ownerId === 'blk_OM501LA_EngineSystem' && c.kind !== 'binding');
     expect(owned.length).toBe(32);
     expect(owned.filter(c => !shown.has(c.id)).map(c => c.id)).toEqual([]);
@@ -213,8 +221,8 @@ describe('planBlockIbd — creates the IBD Cameo would show for the Block, as on
     const plan = planBlockIbd(state.repository, state.diagramPresentations as never, 'blk_SAK_C167CS_LM');
     expect(plan.ok).toBe(true);
     if (!plan.ok) return;
-    expect(executeSysmlCommand(state, plan.command as never).committed).toBe(true);
-    expect(state.diagramPresentations[plan.diagramId].elementIds).toEqual(['blk_SAK_C167CS_LM']);
+    expect(run(state, plan.command as never).committed).toBe(true);
+    expect(state.diagramPresentations![plan.diagramId].elementIds).toEqual(['blk_SAK_C167CS_LM']);
     const frame = boundsOf(state, plan.diagramId, 'blk_SAK_C167CS_LM');
     expect(frame.width).toBeGreaterThanOrEqual(400);
     expect(frame.height).toBeGreaterThanOrEqual(250);
@@ -225,7 +233,7 @@ describe('planBlockIbd — creates the IBD Cameo would show for the Block, as on
     const first = planBlockIbd(state.repository, state.diagramPresentations as never, 'blk_TEMIC_845AW');
     expect(first.ok).toBe(true);
     if (!first.ok) return;
-    expect(executeSysmlCommand(state, first.command as never).committed).toBe(true);
+    expect(run(state, first.command as never).committed).toBe(true);
     const second = planBlockIbd(state.repository, state.diagramPresentations as never, 'blk_TEMIC_845AW');
     expect(second.ok && second.diagramId).not.toBe(first.diagramId);
     expect(planBlockIbd(state.repository, state.diagramPresentations as never, 'pkg_Signals').ok).toBe(false);

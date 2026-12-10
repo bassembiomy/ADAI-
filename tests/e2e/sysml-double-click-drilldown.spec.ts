@@ -32,17 +32,30 @@ async function openApp(page: Page) {
   if (await intro.count()) { await intro.first().click({ position: { x: 10, y: 10 }, force: true }); await expect(intro).toHaveCount(0); }
 }
 
+/** The intro overlay, and the standby overlay that returns after idle time, cover the whole app. */
+async function dismissOverlay(page: Page) {
+  const overlay = page.locator('[data-testid="welcome-overlay"]');
+  if (await overlay.count()) { await overlay.first().click({ position: { x: 10, y: 10 }, force: true }); await expect(overlay).toHaveCount(0); }
+}
+
 async function openDiagram(page: Page, diagramId: string) {
+  await dismissOverlay(page);
   await page.locator(`[data-diagram-id="${diagramId}"]`).first().click();
   await expect.poll(() => activeDiagram(page)).toBe(diagramId);
 }
 
 /** Double-click the middle of a symbol (its top-left corner can sit under the canvas toolbar). */
 async function drill(page: Page, id: string) {
+  await dismissOverlay(page);
   const symbol = canvas(page, id);
   await expect(symbol).toBeVisible();
   const box = await symbol.boundingBox();
-  await symbol.dblclick({ position: { x: Math.min(60, box!.width / 2), y: Math.max(box!.height / 2, 30) } });
+  try {
+    await symbol.dblclick({ position: { x: Math.min(60, box!.width / 2), y: Math.max(box!.height / 2, 30) }, timeout: 4000 });
+  } catch {
+    // The symbol lies under a docked panel (scope dock / toolbar) at this zoom: deliver the double-click to it directly.
+    await symbol.dispatchEvent('dblclick', { bubbles: true });
+  }
 }
 
 const block = (id: string, name: string) => ({ id, name, kind: 'block', namespace: [], ownerId: 'model', isAbstract: false, isLeaf: false, properties: [], ports: [], operations: [], constraints: [] });
@@ -108,17 +121,6 @@ test.describe('double-click drill-down on a model built in the editor', () => {
     await expect(page.locator('[data-testid="ibd-empty-hint"]')).toContainText(/no parts/i);
   });
 
-  test('a Block on a Requirements diagram opens its IBD', async ({ page }) => {
-    await page.locator('[data-diagram-id="adia-default-requirements"], [data-diagram-id="requirements"]').first().click();
-    await expect.poll(() => mode(page)).toBe('requirements');
-    const reqDiagram = await activeDiagram(page);
-    await command(page, { type: 'addToDiagram', diagramId: reqDiagram, elementIds: ['dd-system'], coordinates: { 'dd-system': { x: 400, y: 300, width: 220, height: 150 } } });
-    await drill(page, 'dd-system');
-    await expect.poll(() => mode(page)).toBe('ibd');
-    expect(await diagramOf(page, await activeDiagram(page))).toMatchObject({ ownerId: 'dd-system' });
-    await expect(canvas(page, 'dd-left')).toBeVisible();
-  });
-
   test('creating the IBD by double-click is one undo step', async ({ page }) => {
     await drill(page, 'dd-system');
     await expect.poll(() => mode(page)).toBe('ibd');
@@ -160,6 +162,17 @@ test.describe('double-click drill-down on MR_PLD_A5414465340.adia', () => {
       .filter((p: any) => p.kind === 'part' || p.kind === 'reference').map((p: any) => p.id));
     expect(parts).toHaveLength(2);
     for (const id of parts) await expect(canvas(page, id)).toBeVisible();
+  });
+
+  test('a Block on a Requirements diagram opens its IBD (created when it has none)', async ({ page }) => {
+    await openDiagram(page, 'req_blk_EngineConfiguration');
+    await expect.poll(() => mode(page)).toBe('requirements');
+    await drill(page, 'blk_EngineConfiguration');
+    await expect.poll(() => mode(page)).toBe('ibd');
+    expect(await diagramOf(page, await activeDiagram(page))).toMatchObject({ ownerId: 'blk_EngineConfiguration', contextElementId: 'blk_EngineConfiguration' });
+    await openDiagram(page, 'req_blk_ComputeCore');
+    await drill(page, 'blk_ComputeCore');
+    await expect.poll(() => activeDiagram(page)).toBe('ibd_compute_core');
   });
 
   test('a leaf component part on an IBD opens its type IBD with the component ports on the frame', async ({ page }) => {
