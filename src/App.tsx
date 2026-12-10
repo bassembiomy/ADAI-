@@ -181,6 +181,7 @@ import { validateRequirementContainment } from './engine/sysml/validation';
 import { validateConnector } from './engine/sysml/ibd';
 import { getRequirementsDiagramScope } from './engine/sysml/requirementsDiagramScope';
 import { resolveBlockDoubleClickAction, resolveExplicitBlockNavigation } from './engine/sysml/requirementsDiagramScope';
+import { resolveSymbolDrillDown, planBlockIbd } from './engine/sysml/diagramDrillDown';
 import { analyzeMutation } from './engine/sysml/mutations';
 import { loadRepository, serializeRepository, serializeSysmlProjectState, type V5UpgradeReport } from './engine/sysml/persistence';
 import { SysmlUpgradeReportDialog } from './components/sysml/SysmlUpgradeReportDialog';
@@ -237,7 +238,7 @@ import { RELATIONSHIP_DEFINITIONS, type RequirementRelationshipKind } from './en
 import { elementPresentationColor, isValidPresentationColor, portKindToPresentationRole, semanticPresentationToken } from './engine/sysml/semanticPresentationStyles';
 import { buildCreatePathIbdConnectorCommand } from './services/sysmlIbdConnectorCommands';
 import { pathFromKey } from './engine/sysml/partOccurrences';
-import { DEFAULT_NESTED_PART_DEPTH, MAX_NESTED_PART_DEPTH, isDrawnInIbd, layoutIbdNestedParts } from './features/sysml/ibdNestedParts';
+import { DEFAULT_NESTED_PART_DEPTH, MAX_NESTED_PART_DEPTH, isDrawnInIbd, layoutIbdNestedParts, structuralPropertiesOf } from './features/sysml/ibdNestedParts';
 import { IbdConnectorEndpoint } from './components/sysml/IbdConnectorEndpoint';
 import { resolvePackageDiagramActivation } from './services/sysmlDiagramActivation';
 import { presentationFromBlockGeometry } from './services/blockGeometryPresentation';
@@ -8560,8 +8561,9 @@ const ADIA = () => {
     addError('info', `Entered layer: ${state.name}`);
   }, [states, layers, currentLayerId, addError]);
 
-  const enterBlock = useCallback((blockId: string) => {
-    const block = blocks.find(b => b.id === blockId) ?? (canonicalSysmlRepository.definitions[blockId]?.kind === 'block' ? { id: blockId, name: canonicalSysmlRepository.definitions[blockId].name } : null);
+  const enterBlock = useCallback((blockId: string, options?: { diagramId?: string; repository?: typeof canonicalSysmlRepository }) => {
+    const repo = options?.repository ?? canonicalSysmlRepository;
+    const block = blocks.find(b => b.id === blockId) ?? (repo.definitions[blockId]?.kind === 'block' ? { id: blockId, name: repo.definitions[blockId].name } : null);
     if (!block) return;
 
     const nav = enterBlockContext(
@@ -8571,11 +8573,12 @@ const ADIA = () => {
         contextElementId: diagramMode === 'ibd' ? currentLayerId : undefined,
         returnStack: diagramNavigationStack,
       },
-      canonicalSysmlRepository,
+      repo,
       blockId,
     );
     setDiagramNavigationStack(nav.returnStack);
-    setActiveSysmlDiagramIdState(nav.activeDiagramId);
+    // A drill-down names the exact IBD to show; otherwise the first IBD of the Block (or the legacy pseudo-diagram).
+    setActiveSysmlDiagramIdState(options?.diagramId && repo.diagrams[options.diagramId] ? options.diagramId : nav.activeDiagramId);
 
     setLayerStack(prev => [...prev, currentLayerId]);
     setLayerPath(prev => [...prev, block.name]);
@@ -8585,6 +8588,59 @@ const ADIA = () => {
     setView({ scale: 1, offsetX: 0, offsetY: 0 });
     addError('info', `Entered block: ${block.name}`);
   }, [blocks, currentLayerId, addError, activeSysmlDiagramIdState, activeSysmlDiagramId, diagramMode, diagramNavigationStack, canonicalSysmlRepository, setDiagramMode]);
+
+  /**
+   * Double-click drill-down (Cameo practice): a Block opens its IBD, an IBD part opens the IBD of its type,
+   * a Package / Requirement opens the diagram it owns. The decision is pure (resolveSymbolDrillDown); this
+   * dispatches it with the fresh gateway repository.
+   */
+  const drillDownSymbol = useCallback((symbolId: string, source: 'canvas' | 'tree' = 'canvas'): boolean => {
+    const freshRepo = sysmlGatewayStateRef.current?.repository ?? canonicalSysmlRepository;
+    // A model-tree row names the element itself, never an IBD part path: resolve it as a symbol off any IBD.
+    const onIbdCanvas = source === 'canvas' && diagramMode === 'ibd';
+    const decision = resolveSymbolDrillDown(freshRepo, {
+      diagramKind: source === 'tree' && diagramMode === 'ibd' ? 'bdd' : diagramMode,
+      symbolId,
+      contextElementId: onIbdCanvas ? currentLayerId : undefined,
+    });
+    const enterIbd = (diagramId: string, repository: typeof freshRepo) => {
+      const diagram = repository.diagrams[diagramId];
+      const blockId = diagram?.contextElementId ?? diagram?.ownerId;
+      if (!blockId || repository.definitions[blockId]?.kind !== 'block') return false;
+      enterBlock(blockId, { diagramId, repository });
+      return true;
+    };
+    switch (decision.kind) {
+      case 'open': {
+        const target = freshRepo.diagrams[decision.diagramId];
+        if (target?.diagramKind === 'ibd' && enterIbd(decision.diagramId, freshRepo)) return true;
+        const currentActiveId = activeSysmlDiagramIdState || activeSysmlDiagramId;
+        const pushOrigin = diagramMode !== 'statemachine' && diagramMode !== 'ibd'
+          && Boolean(freshRepo.diagrams[currentActiveId]) && decision.diagramId !== currentActiveId;
+        return openExactDiagramById(decision.diagramId, pushOrigin ? { pushOrigin: true, preserveReturnStack: true } : undefined);
+      }
+      case 'choose':
+        setDiagramTargetChooser({ sourceId: symbolId, diagramIds: decision.diagramIds });
+        return true;
+      case 'createIbd': {
+        const plan = planBlockIbd(freshRepo, (sysmlGatewayStateRef.current?.diagramPresentations ?? sysmlDiagramPresentations) as Parameters<typeof planBlockIbd>[1], decision.blockId);
+        if (!plan.ok) {
+          addError('error', plan.reason, 'SysML', decision.blockId);
+          return true;
+        }
+        const result = handleExecuteSysmlCommand(plan.command as unknown as SysmlEditorCommand);
+        if (!result.committed) {
+          result.diagnostics.forEach(d => addError(d.severity, d.message, 'SysML', d.elementId));
+          return true;
+        }
+        enterBlock(decision.blockId, { diagramId: plan.diagramId, repository: result.repository });
+        return true;
+      }
+      default:
+        // Not a Block / part: keep the previous symbol navigation (e.g. a state or other element with its own diagram).
+        return onIbdCanvas ? false : openCanvasSymbolDiagram(symbolId);
+    }
+  }, [canonicalSysmlRepository, diagramMode, currentLayerId, enterBlock, activeSysmlDiagramIdState, activeSysmlDiagramId, openExactDiagramById, sysmlDiagramPresentations, handleExecuteSysmlCommand, addError, openCanvasSymbolDiagram]);
 
   const handleActivateIbdDiagram = useCallback(() => {
     // 1. If a block is currently selected on the canvas, enter its IBD
@@ -8703,7 +8759,12 @@ const ADIA = () => {
           setDiagramMode(nav.diagramKind as DiagramMode);
         }
       } else {
+        // Back to an intermediate Block layer: show the IBD this layer was entered from.
+        const layerOrigin = diagramNavigationStack[index];
         setDiagramNavigationStack(prev => prev.slice(0, index));
+        if (layerOrigin && canonicalSysmlRepository.diagrams[layerOrigin.diagramId]?.diagramKind === 'ibd') {
+          setActiveSysmlDiagramIdState(layerOrigin.diagramId);
+        }
       }
     }
 
@@ -13460,6 +13521,13 @@ const ADIA = () => {
                 style={{ cursor: 'move', pointerEvents: 'all' }}
               />
               <text x={frame.x + 5} y={frame.y + 15} fill="#666" fontSize={12} fontWeight="bold">{diagramFrameLabel(canonicalSysmlRepository, activeSysmlDiagramId) ?? `ibd [Block] ${block.name}`}</text>
+              {structuralPropertiesOf(canonicalSysmlRepository, block.id).length === 0 && (
+                <g data-testid="ibd-empty-hint" style={{ pointerEvents: 'none' }}>
+                  <text x={frame.x + frame.w / 2} y={frame.y + frame.h / 2} textAnchor="middle" fill="#777" fontSize={13} fontStyle="italic">
+                    {`${block.name} has no parts \u2014 add parts with the Part tool or a composition on a BDD`}
+                  </text>
+                </g>
+              )}
 
               {isSelected && ['nw', 'ne', 'sw', 'se'].map(h => {
                 const hx = h.includes('e') ? frame.x + frame.w : frame.x;
@@ -13573,7 +13641,7 @@ const ADIA = () => {
           }}
           onDoubleClick={(e: MouseEvent<SVGGElement>) => {
             e.stopPropagation();
-            if (openCanvasSymbolDiagram(block.id)) return;
+            if (drillDownSymbol(block.id)) return;
             const decision = resolveBlockDoubleClickAction(diagramMode, block);
             if (decision.action === 'enterBlock' && diagramMode === 'ibd') {
               enterBlock(decision.targetId!);
@@ -13790,7 +13858,7 @@ const ADIA = () => {
         </g>
       );
     });
-  }, [blocks, culledDiagram, sysmlCanvasView, view.scale, parts, selectedIds, pendingBddBlockId, isCreatingTransition, handleBlockMouseDown, diagramMode, currentLayerId, activeSysmlDiagramId, canonicalSysmlRepository, sysmlDiagramPresentations, connectorSource, handlePortClick, handlePortMouseDown, enterBlock, handleResizeMouseDown, interfaceRealizations, transitionSourceId, requirementsDiagramScope, bddFeatureDrag, dropBddFeatureOnBlock, startBddFeatureDrag, openCanvasSymbolDiagram]);
+  }, [blocks, culledDiagram, sysmlCanvasView, view.scale, parts, selectedIds, pendingBddBlockId, isCreatingTransition, handleBlockMouseDown, diagramMode, currentLayerId, activeSysmlDiagramId, canonicalSysmlRepository, sysmlDiagramPresentations, connectorSource, handlePortClick, handlePortMouseDown, enterBlock, handleResizeMouseDown, interfaceRealizations, transitionSourceId, requirementsDiagramScope, bddFeatureDrag, dropBddFeatureOnBlock, startBddFeatureDrag, openCanvasSymbolDiagram, drillDownSymbol]);
 
   const renderRelationships = useCallback((): React.ReactNode => {
     const targetRelationships = diagramMode !== 'package' && culledDiagram ? culledDiagram.visibleRelationships : sysmlCanvasView.relationships;
@@ -14103,7 +14171,7 @@ const ADIA = () => {
           onMouseDown={(e) => (isNested ? handleNestedPartMouseDown(e, part.id) : handlePartMouseDown(e, part.id))}
           onDoubleClick={(event) => {
             event.stopPropagation();
-            if (!isNested) openCanvasSymbolDiagram(part.id);
+            drillDownSymbol(part.id);
           }}
           style={{ cursor: isCreatingConnector ? 'default' : 'move' }}
         >
@@ -14181,7 +14249,7 @@ const ADIA = () => {
         </g>
       );
     });
-  }, [parts, sysmlCanvasView, blocksById, culledDiagram, selectedIds, isCreatingConnector, connectorSource, handlePortClick, handlePartMouseDown, handleNestedPartMouseDown, handlePortMouseDown, diagramMode, currentLayerId, activeSysmlDiagramId, sysmlDiagramPresentations, openCanvasSymbolDiagram]);
+  }, [parts, sysmlCanvasView, blocksById, culledDiagram, selectedIds, isCreatingConnector, connectorSource, handlePortClick, handlePartMouseDown, handleNestedPartMouseDown, handlePortMouseDown, diagramMode, currentLayerId, activeSysmlDiagramId, sysmlDiagramPresentations, openCanvasSymbolDiagram, drillDownSymbol]);
 
   const renderConnectors = useCallback((): React.ReactNode => {
     // Only render connectors in IBD mode
@@ -14643,7 +14711,7 @@ const ADIA = () => {
         openExactDiagramById(id);
       }
     } else if (kind === 'block' || canonicalSysmlRepository.definitions[id]?.kind === 'block') {
-      enterBlock(id);
+      drillDownSymbol(id, 'tree');
     } else {
       // a state with inner states opens its region, as a double-click on the canvas does
       const innerRegion = layers.find(layer => layer.parentStateId === id);
@@ -18681,7 +18749,10 @@ const ADIA = () => {
                       key={id}
                       onClick={() => {
                         setDiagramTargetChooser(null);
-                        openExactDiagramById(id, { pushOrigin: true, preserveReturnStack: true });
+                        const chosen = (sysmlGatewayStateRef.current?.repository ?? canonicalSysmlRepository).diagrams[id];
+                        const chosenBlockId = chosen?.contextElementId ?? chosen?.ownerId;
+                        if (chosen?.diagramKind === 'ibd' && chosenBlockId && canonicalSysmlRepository.definitions[chosenBlockId]?.kind === 'block') enterBlock(chosenBlockId, { diagramId: id });
+                        else openExactDiagramById(id, { pushOrigin: true, preserveReturnStack: true });
                       }}
                       className="w-full justify-start text-left bg-[#1f1f1f] hover:bg-[#2a2a2a] text-white border border-[#333] p-3 h-auto flex flex-col items-start gap-0.5"
                     >

@@ -114,6 +114,16 @@ test.describe('double-click drill-down on a model built in the editor', () => {
     await expect(canvas(page, 'dd-left')).toBeVisible();
   });
 
+  test('double-clicking a Block in the model tree while inside an IBD opens that Block\'s IBD', async ({ page }) => {
+    await drill(page, 'dd-system');
+    await expect.poll(() => mode(page)).toBe('ibd');
+    await dismissOverlay(page);
+    const row = page.locator('[data-node-id][data-semantic-id="dd-leaf"]').first();
+    await expect(row).toBeVisible();
+    await row.dblclick();
+    await expect.poll(async () => (await diagramOf(page, await activeDiagram(page)))?.contextElementId).toBe('dd-leaf');
+  });
+
   test('a leaf Block opens an IBD that says it has no parts instead of a blank canvas', async ({ page }) => {
     await drill(page, 'dd-leaf');
     await expect.poll(() => mode(page)).toBe('ibd');
@@ -190,7 +200,11 @@ test.describe('double-click drill-down on MR_PLD_A5414465340.adia', () => {
     const bdds: string[] = await page.evaluate(() => Object.values((window as any).__sysmlRepository.diagrams)
       .filter((d: any) => d.diagramKind === 'bdd').map((d: any) => d.id));
     const failures: string[] = [];
-    for (const bdd of bdds) {
+    // BDDs the user can open from the model tree (an empty default BDD may not be listed)
+    const listed: string[] = [];
+    for (const bdd of bdds) if (await page.locator(`[data-diagram-id="${bdd}"]`).count()) listed.push(bdd);
+    expect(listed.length).toBeGreaterThanOrEqual(10);
+    for (const bdd of listed) {
       await openDiagram(page, bdd);
       const blockIds: string[] = await page.evaluate(() => {
         const repo = (window as any).__sysmlRepository;
