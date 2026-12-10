@@ -286,12 +286,15 @@ describe('Parts created on the IBD (SysML 1.6 §8.3.1.2, §8.3.2.2)', () => {
     expect(snapshot(state)).toBe(before);
   });
 
-  it('§8.3.1.2 the part property is the same element shown on the BDD as a composite association end (owner ◆— type)', () => {
+  it('§8.3.1.2 the part property is the same element shown on the BDD in the owner block\'s parts compartment (Cameo: no association is created)', () => {
+    // Corrected in triage: Cameo does not create a composite association when a part is
+    // created on an IBD; the BDD shows the same property in the owning block's parts compartment.
     const state = fixture();
     const view = projectLegacyDiagram(state.repository);
-    const shown = view.relationships.some(r => r.type === 'composition' && r.sourceId === 'System' && r.targetId === 'Pump')
-      || view.relationships.some(r => r.type === 'composition' && r.sourceId === 'Pump' && r.targetId === 'System');
-    expect(shown).toBe(true);
+    const system = view.blocks.find(b => b.id === 'System');
+    const pump = system?.properties.find(p => p.id === 'pump');
+    expect(pump).toBeDefined();
+    expect(pump).toMatchObject({ type: 'Pump' });
   });
 
   it('undo after creating a part on the IBD removes the property and its presentation', () => {
