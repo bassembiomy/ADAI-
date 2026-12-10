@@ -76,10 +76,49 @@ Each red case was read against the spec clause it cites and against the code. "F
 | I1 | createDiagram does not check that an IBD's context element is a Block (§8.3.1.2) | Fix | gateway createDiagram |
 | I2 | createOwnedFeature on a real IBD id does not check owner = context Block | Fix | gateway `isBlockIbdContext` |
 | I3 | A Block composing itself with lower bound ≥ 1 is not reported (infinite composite) | Fix: diagnostic | `validation.ts:162` |
-| I4 | BDD composition and part property are separate elements (a part property is the composite end, UML §11.5) | Fix with the structure group | gateway createElement / createOwnedFeature |
+| I4 | The case expected a part created on an IBD to appear as a composition line on the BDD | Test corrected: Cameo creates no association for an IBD part; the BDD shows it in the parts compartment. The BDD→property direction is S1 | — |
 | I5 | Delegation to a port of a nested part is rejected (§8.3.2.2 NestedConnectorEnd; Cameo allows) | Fix | `connectorEnds.ts:291` |
 | I6 | Frame-port ↔ frame-port pass-through connector rejected (Cameo allows) | Fix | `sysmlIbdConnectorCommands.ts:105`, `connectorEnds.ts:285` |
 | I7 | Binding to a property the part type does not have is accepted | Fix | `ibd.ts:276` |
 | I8 | Binding with value properties — value properties are not IBD symbols | Gap (no parametric/value-property symbols on the IBD canvas) | — |
 | I9 | Item flow conveying a Block or Signal rejected (§9.3.2.9) | Fix, incl. the connector editor's list | `ibd.ts:364`, `IbdConnectorEditor.tsx:66` |
 | I10 | Item flow vs. InterfaceBlock flow properties not checked | Gap (no FlowProperty on InterfaceBlock, `SYSML_V1_6_GAP_ANALYSIS.md:24`) | — |
+
+### BDD, inheritance, model tree (125 cases, 15 red)
+
+| Id | Defect | Decision | Where |
+|----|--------|----------|-------|
+| S1 | Drawing a composition / shared aggregation on a BDD creates no part / reference property at the whole end (UML §11.5.3; Cameo creates it, named by the role, with the end multiplicity) | Fix: create the end property with the relationship, reuse a matching existing property, delete it with the association | gateway createElement relationship path |
+| S2 | Reflexive composition (Folder ◆ Folder [0..*]) and reflexive association rejected | Fix (self-composition with lower ≥ 1 is flagged, I3) | `connectionPolicy.ts:91`, `sysmlCreationRules.ts:266` |
+| S3 | An isLeaf Block can be specialized and is offered as a general | Fix in gateway, validator and canvas offering | `connectionPolicy.ts:117`, `policy.ts`, `sysmlCreationRules.ts` |
+| S4 | Value property typed by an Enumeration rejected | Fix | `sysmlOwnedFeatureCommands.ts` isCompatiblePropertyType |
+| S5 | Two features with the same name in one Block: only the BDD validator reports it | Fix: repository validation reports it | `validation.ts`, `bdd.ts:175` |
+| S6 | createElement does not run definition rules (ValueType unit = Block accepted) | Fix | `validation/dependencyScope.ts:238` |
+| S7 | Create with a missing or illegal owner accepted | Same fix as R5 / B2 | gateway `gateCreateElement` |
+| S8 | Namespace not derived on create | Same as P1 | — |
+| S9 | An owned property with an inherited property's name does not hide it | Fix (low) | `bdd.ts:105` |
+| S10 | Duplicate qualified-name check ignores metaclass; NON_NAVIGABLE_ENDS is an error (UML allows it) | Fix (low): distinguishable by metaclass; warning | `dependencyScope.ts`, `bdd.ts` |
+
+### Use case and sequence (109 cases, 11 red)
+
+| Id | Defect | Decision | Where |
+|----|--------|----------|-------|
+| B1 | Deleting a subject leaves `subjectId` dangling | Fix: clear the reference (Cameo) | `policy.ts:528` |
+| B2 | Actor / Interaction with a missing owner, Interaction owned by a Signal or Requirement, accepted | Same fix as R5 / S7 | gateway `:1021` |
+| B3 | Moving a use case into its subject Block refused while create allows it | Fix: Block may own UseCase (Classifier::ownedUseCase) | `ownershipPolicy.ts:77` |
+| B4 | Empty actor / use case name accepted | Fix: diagnostic | `useCases.ts:115` |
+| B5 | «extend» condition stored as the relationship name | Fix: own `condition` field, shown where it is shown now | `sysmlUseCaseCommands.ts:68` |
+| B6 | Deleting an extension point leaves the «extend» and the use case pointing at it | Fix: cascade with confirmation (high) | `policy.ts:529`, `mutations.ts` |
+| B7 | Canvas offers an «include» that closes a cycle | Fix: pre-check uses the gateway rule | `useCaseDiagramView.ts:381` |
+| B8 | Signal sent to a Block with no Receptions is not flagged | Fix as a warning (old models stay loadable) | `interaction.ts:638` |
+
+## Fix groups
+
+Gateway edits are shared, so groups run one after another.
+
+| Group | Items | Status |
+|-------|-------|--------|
+| G1 Requirements | R1–R7 | running |
+| G2 Structure and package | P1–P3, S1–S10, I3 | open |
+| G3 IBD | I1, I2, I5, I6, I7, I9 | open |
+| G4 Behavior and ownership on create | B1–B8 (B2 with R5 if G1 does not cover it) | open |
