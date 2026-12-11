@@ -1,5 +1,5 @@
 import type { ConnectorUsage, ModelDiagramDefinition, SysmlRepository } from './model';
-import { connectorEndOf, findBlockProperty } from './connectorEnds';
+import { connectorEndKey, connectorEndOf, findBlockProperty, resolveConnectorEnd, valuePropertiesOfBlock } from './connectorEnds';
 import { structuralPropertiesOf } from '../../features/sysml/ibdNestedParts';
 
 /**
@@ -112,6 +112,80 @@ function idTaken(repo: SysmlRepository, presentations: DiagramPresentations, id:
     typeof collection === 'object' && collection !== null && !Array.isArray(collection) && id in (collection as Record<string, unknown>));
 }
 
+const VALUE_PROPERTY_WIDTH = 150;
+const VALUE_PROPERTY_HEIGHT = 28;
+const VALUE_PROPERTY_GAP = 6;
+
+export interface ValuePropertySymbol {
+  /** Presentation id: `sysSpeed` for the context, `motor/speed` for a part. */
+  id: string;
+  /** The part path the symbol sits in; empty for the frame. */
+  path: string[];
+  propertyId: string;
+  /** Cameo notation `name : Type`. */
+  label: string;
+}
+
+/** Cameo notation `name : Type`; an untyped value property is just its name. */
+export function valuePropertyLabel(repo: SysmlRepository, property: { name: string; typeId?: string }): string {
+  const typeName = property.typeId ? (repo.definitions[property.typeId]?.name ?? property.typeId) : '';
+  return typeName ? `${property.name} : ${typeName}` : property.name;
+}
+
+/**
+ * The value property symbols an IBD can show inside the frame (`symbolPath` empty: the value properties of the
+ * context Block) or inside the part the path leads to (the value properties of its type), inherited ones included.
+ */
+export function valuePropertySymbolsOf(repo: SysmlRepository, contextId: string, symbolPath: string[]): ValuePropertySymbol[] {
+  let typeId = contextId;
+  for (const segment of symbolPath) {
+    const property = findBlockProperty(repo, typeId, segment);
+    if (!property || (property.kind !== 'part' && property.kind !== 'reference')) return [];
+    typeId = property.typeId;
+  }
+  if (repo.definitions[typeId]?.kind !== 'block') return [];
+  return valuePropertiesOfBlock(repo, typeId).map(property => ({
+    id: connectorEndKey({ path: symbolPath, propertyId: property.id }),
+    path: [...symbolPath],
+    propertyId: property.id,
+    label: valuePropertyLabel(repo, property),
+  }));
+}
+
+export type ShowValuePropertiesPlan =
+  | { ok: true; command: { type: 'addToDiagram'; diagramId: string; elementIds: string[]; coordinates?: Record<string, Bounds> } }
+  | { ok: false; reason: string };
+
+/** "Show value properties" on the frame (empty path) or on a part symbol: presents the ones not yet on the IBD. */
+export function planShowValueProperties(
+  repo: SysmlRepository,
+  diagramPresentations: Record<string, { elementIds?: string[] } | undefined>,
+  diagramId: string,
+  symbolPath: string[],
+): ShowValuePropertiesPlan {
+  const diagram = repo.diagrams[diagramId];
+  const contextId = diagram?.diagramKind === 'ibd' ? (diagram.contextElementId ?? diagram.ownerId) : undefined;
+  if (!contextId || repo.definitions[contextId]?.kind !== 'block') return { ok: false, reason: `'${diagramId}' is not the IBD of a Block.` };
+  if (symbolPath.length > 0) {
+    const part = resolveConnectorEnd(repo, contextId, { path: symbolPath }).resolved;
+    if (!part) return { ok: false, reason: `'${symbolPath.join('/')}' is not a part of ${contextId}.` };
+  }
+  const symbols = valuePropertySymbolsOf(repo, contextId, symbolPath);
+  if (symbols.length === 0) return { ok: false, reason: 'There are no value properties to show.' };
+  const shown = new Set(diagramPresentations[diagramId]?.elementIds ?? []);
+  const missing = symbols.filter(symbol => !shown.has(symbol.id));
+  if (missing.length === 0) return { ok: false, reason: 'All value properties are already shown.' };
+  return { ok: true, command: { type: 'addToDiagram', diagramId, elementIds: missing.map(symbol => symbol.id) } };
+}
+
+/** Presentation ids of the value properties that end a connector. */
+function valuePropertyEndsOf(connector: ConnectorUsage): string[] {
+  return (['source', 'target'] as const)
+    .map(side => connectorEndOf(connector, side))
+    .filter(end => Boolean(end?.propertyId))
+    .map(end => connectorEndKey(end!));
+}
+
 function connectorShown(connector: ConnectorUsage, shownParts: ReadonlySet<string>): boolean {
   const source = connectorEndOf(connector, 'source');
   const target = connectorEndOf(connector, 'target');
@@ -167,8 +241,32 @@ export function planBlockIbd(repo: SysmlRepository, diagramPresentations: Diagra
 
   const shownParts = new Set(parts.map(part => part.id));
   const connectorIds = Object.values(repo.connectors)
-    .filter(connector => connector.ownerId === blockId && connector.kind !== 'binding' && connectorShown(connector, shownParts))
+    .filter(connector => connector.ownerId === blockId && connectorShown(connector, shownParts)
+      && (connector.kind !== 'binding' || valuePropertyEndsOf(connector).length > 0))
     .map(connector => connector.id);
+  // Value properties that end the context's connectors are presented with them (Cameo "Display Parts/Ports").
+  const valueIds = [...new Set(connectorIds.flatMap(id => valuePropertyEndsOf(repo.connectors[id])))];
+  const frame = coordinates[blockId];
+  const frameValues = valueIds.filter(id => !id.includes('/'));
+  frameValues.forEach((id, index) => {
+    coordinates[id] = {
+      x: frame.x + 20 + index * (VALUE_PROPERTY_WIDTH + VALUE_PROPERTY_GAP),
+      y: frame.y + frame.height - VALUE_PROPERTY_HEIGHT - 12,
+      width: VALUE_PROPERTY_WIDTH, height: VALUE_PROPERTY_HEIGHT,
+    };
+  });
+  const perPart = new Map<string, number>();
+  for (const id of valueIds.filter(entry => entry.includes('/'))) {
+    const owner = id.slice(0, id.lastIndexOf('/'));
+    const box = coordinates[owner];
+    const index = perPart.get(owner) ?? 0;
+    perPart.set(owner, index + 1);
+    if (!box) continue;
+    coordinates[id] = {
+      x: box.x + 10, y: box.y + box.height - (index + 1) * (VALUE_PROPERTY_HEIGHT + VALUE_PROPERTY_GAP) - 6,
+      width: Math.min(VALUE_PROPERTY_WIDTH, box.width - 20), height: VALUE_PROPERTY_HEIGHT,
+    };
+  }
 
   return {
     ok: true,
@@ -183,7 +281,7 @@ export function planBlockIbd(repo: SysmlRepository, diagramPresentations: Diagra
             ownerId: blockId, contextElementId: blockId, namespace: [],
           },
         },
-        { type: 'addToDiagram', diagramId, elementIds: [blockId, ...parts.map(part => part.id), ...connectorIds], coordinates },
+        { type: 'addToDiagram', diagramId, elementIds: [blockId, ...parts.map(part => part.id), ...valueIds, ...connectorIds], coordinates },
       ],
     },
   };

@@ -181,7 +181,8 @@ import { validateRequirementContainment } from './engine/sysml/validation';
 import { validateConnector } from './engine/sysml/ibd';
 import { getRequirementsDiagramScope } from './engine/sysml/requirementsDiagramScope';
 import { resolveBlockDoubleClickAction, resolveExplicitBlockNavigation } from './engine/sysml/requirementsDiagramScope';
-import { resolveSymbolDrillDown, planBlockIbd } from './engine/sysml/diagramDrillDown';
+import { resolveSymbolDrillDown, planBlockIbd, planShowValueProperties, valuePropertyLabel } from './engine/sysml/diagramDrillDown';
+import { resolveConnectorEnd, valuePropertiesOfBlock, valuePropertyOfSymbolId } from './engine/sysml/connectorEnds';
 import { analyzeMutation } from './engine/sysml/mutations';
 import { loadRepository, serializeRepository, serializeSysmlProjectState, type V5UpgradeReport } from './engine/sysml/persistence';
 import { SysmlUpgradeReportDialog } from './components/sysml/SysmlUpgradeReportDialog';
@@ -4858,6 +4859,9 @@ const ADIA = () => {
     worldY: number;
   } | null>(null);
 
+  // IBD context menu on the frame / a part symbol ("Show value properties", Cameo "Display Parts/Ports").
+  const [ibdSymbolMenu, setIbdSymbolMenu] = useState<{ x: number; y: number; path: string[] } | null>(null);
+
   // Simulation state
   const [activeStates, setActiveStates] = useState<Record<string, string>>({});
   const [stateTimers, setStateTimers] = useState<Record<string, number>>({});
@@ -5403,6 +5407,52 @@ const ADIA = () => {
     }
     return map;
   }, [parts, sysmlCanvasView.parts]);
+
+  // Value property symbols of the IBD (SysML 1.6 §8.3.2.3): `name : Type` rectangles inside the frame (value
+  // properties of the context Block) or inside a part symbol (value properties of the part's type), for each
+  // presented value-property id (`sysSpeed`, `motor/speed`). Their geometry follows the symbol that contains them.
+  const ibdValueRects = useMemo(() => {
+    const map = new Map<string, { id: string; ownerKey: string; label: string; x: number; y: number; width: number; height: number }>();
+    if (diagramMode !== 'ibd') return map;
+    const presented = sysmlDiagramPresentations[activeSysmlDiagramId]?.elementIds ?? [];
+    const groups = new Map<string, Array<{ id: string; label: string }>>();
+    for (const id of presented) {
+      const found = valuePropertyOfSymbolId(canonicalSysmlRepository, currentLayerId, id);
+      if (!found) continue;
+      const ownerKey = found.end.path.join('/');
+      const label = valuePropertyLabel(canonicalSysmlRepository, found.property);
+      groups.set(ownerKey, [...(groups.get(ownerKey) ?? []), { id, label }]);
+    }
+    const H = 24;
+    groups.forEach((items, ownerKey) => {
+      if (ownerKey === '') {
+        const block = blocksById.get(currentLayerId);
+        const frame = { x: block?.ibdX ?? 50, y: block?.ibdY ?? 50, w: block?.ibdWidth ?? 1200, h: block?.ibdHeight ?? 800 };
+        const W = 150;
+        const perRow = Math.max(1, Math.floor((frame.w - 32) / (W + 8)));
+        const rows = Math.ceil(items.length / perRow);
+        items.forEach((item, index) => {
+          map.set(item.id, {
+            ...item, ownerKey, width: W, height: H,
+            x: frame.x + 16 + (index % perRow) * (W + 8),
+            y: frame.y + frame.h - 10 - (rows - Math.floor(index / perRow)) * (H + 6) + 6,
+          });
+        });
+        return;
+      }
+      const part = partsById.get(ownerKey);
+      if (!part) return;
+      const W = Math.max(60, Math.min(150, part.width - 16));
+      items.forEach((item, index) => {
+        map.set(item.id, {
+          ...item, ownerKey, width: W, height: H,
+          x: part.x + 8,
+          y: part.y + part.height - (items.length - index) * (H + 4) - 4,
+        });
+      });
+    });
+    return map;
+  }, [diagramMode, sysmlDiagramPresentations, activeSysmlDiagramId, canonicalSysmlRepository, currentLayerId, blocksById, partsById]);
 
   const activeDiagramElementIds = useMemo(() => {
     const ids = new Set<string>();
@@ -9785,6 +9835,54 @@ const ADIA = () => {
     }
   }, [canonicalSysmlRepository, currentLayerId, activeSysmlDiagramId, sysmlCanvasView, snapEnabled, handleExecuteSysmlCommand, addError]);
 
+  /** "Show value properties" on the frame (empty path) or on a part symbol (its property path). */
+  const showValuePropertiesOf = useCallback((symbolPath: string[]) => {
+    const plan = planShowValueProperties(canonicalSysmlRepository, sysmlDiagramPresentations, activeSysmlDiagramId, symbolPath);
+    if (!plan.ok) {
+      addError('info', plan.reason, 'SysML');
+      return;
+    }
+    const result = handleExecuteSysmlCommand(plan.command as any);
+    if (!result.committed) result.diagnostics.forEach(d => addError(d.severity, d.message, 'SysML', d.elementId));
+  }, [canonicalSysmlRepository, sysmlDiagramPresentations, activeSysmlDiagramId, handleExecuteSysmlCommand, addError]);
+
+  /** The Value Property tool: a value property of the context Block, presented on the IBD. */
+  const createValueProperty = useCallback(() => {
+    const ownerRes = resolveSysmlCreationOwner(canonicalSysmlRepository, {
+      diagramId: activeSysmlDiagramId,
+      diagramKind: 'ibd',
+      contextElementId: currentLayerId,
+    });
+    if (!ownerRes.ok) {
+      addError('error', ownerRes.diagnostic.message, 'SysML');
+      return;
+    }
+    const owner = canonicalSysmlRepository.definitions[ownerRes.ownerId];
+    const existing = owner?.kind === 'block' ? owner.properties.filter(property => property.kind === 'value').length : 0;
+    const contextBlock = sysmlCanvasView.blocks.find(b => b.id === currentLayerId);
+    const frameX = contextBlock?.ibdX ?? 50;
+    const frameY = contextBlock?.ibdY ?? 50;
+    const frameH = contextBlock?.ibdHeight ?? 800;
+    const plan = buildCreateOwnedPropertyCommand(canonicalSysmlRepository, {
+      ownerBlockId: ownerRes.ownerId,
+      propertyKind: 'value',
+      name: `value${existing + 1}`,
+      diagramId: activeSysmlDiagramId,
+      presentation: { x: frameX + 16, y: frameY + frameH - 34, width: 150, height: 24 },
+    });
+    if (!plan.ok || !plan.command) {
+      plan.diagnostics.forEach(d => addError('error', d.message, 'SysML', d.elementId));
+      return;
+    }
+    const result = handleExecuteSysmlCommand(plan.command);
+    if (result.committed) {
+      setSelectedIds([(plan.command.intent as any).featureId]);
+      addError('info', 'Created value property');
+    } else {
+      result.diagnostics.forEach(d => addError(d.severity, d.message, 'SysML', d.elementId));
+    }
+  }, [canonicalSysmlRepository, activeSysmlDiagramId, currentLayerId, sysmlCanvasView, handleExecuteSysmlCommand, addError]);
+
   const createPart = useCallback((x: number, y: number) => {
     const ownerRes = resolveSysmlCreationOwner(canonicalSysmlRepository, {
       diagramId: activeSysmlDiagramId,
@@ -10228,15 +10326,27 @@ const ADIA = () => {
 
     // A connector end is a property path under the context Block ([] = a boundary port); a nested
     // part drawn inside another part is picked by its path key, so a nested end needs no special case.
-    const endOf = (pickedPartId: string, pickedPortId: string) => ({
-      path: pickedPartId === currentLayerId ? [] : pathFromKey(pickedPartId),
-      ...(pickedPortId ? { portId: pickedPortId } : {}),
-    });
+    // A value property symbol (`sysSpeed`, `motor/speed`) is an end whose role is that value property.
+    const endOf = (pickedPartId: string, pickedPortId: string) => {
+      const valueSymbol = !pickedPortId && ibdValueRects.has(pickedPartId)
+        ? valuePropertyOfSymbolId(canonicalSysmlRepository, currentLayerId, pickedPartId)
+        : undefined;
+      if (valueSymbol) return { path: valueSymbol.end.path, propertyId: valueSymbol.end.propertyId };
+      return {
+        path: pickedPartId === currentLayerId ? [] : pathFromKey(pickedPartId),
+        ...(pickedPortId ? { portId: pickedPortId } : {}),
+      };
+    };
+    const sourceEnd = endOf(activeSource.partId, activeSource.portId);
+    const targetEnd = endOf(partId, portId);
+    // Two value properties are equated by a binding connector (SysML 1.6 §8.3.2.3).
+    const bothValues = 'propertyId' in sourceEnd && 'propertyId' in targetEnd;
     const plan = buildCreatePathIbdConnectorCommand(canonicalSysmlRepository, {
       contextId: currentLayerId,
       diagramId: activeSysmlDiagramId,
-      source: endOf(activeSource.partId, activeSource.portId),
-      target: endOf(partId, portId),
+      source: sourceEnd,
+      target: targetEnd,
+      ...(bothValues ? { kind: 'binding' as const } : {}),
     });
 
     if (!plan.ok || !plan.command) {
@@ -10252,7 +10362,7 @@ const ADIA = () => {
     setIsCreatingConnector(false);
     setConnectorSource(null);
     connectorSourceRef.current = null;
-  }, [currentLayerId, activeSysmlDiagramId, canonicalSysmlRepository, addError, handleExecuteSysmlCommand]);
+  }, [currentLayerId, activeSysmlDiagramId, canonicalSysmlRepository, addError, handleExecuteSysmlCommand, ibdValueRects]);
 
   const handlePortClick = useCallback((e: MouseEvent<SVGRectElement>, partId: string, portId: string) => {
     e.stopPropagation();
@@ -13518,6 +13628,7 @@ const ADIA = () => {
               <rect x={frame.x} y={frame.y} width={frame.w} height={frame.h} fill="none" stroke="#444" strokeWidth={2} strokeDasharray="10,5"
                 onMouseDown={(e) => handleBlockMouseDown(e, block.id)}
                 onClick={(e) => { e.stopPropagation(); setSelectedIds([block.id]); }}
+                onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setIbdSymbolMenu({ x: e.clientX, y: e.clientY, path: [] }); }}
                 style={{ cursor: 'move', pointerEvents: 'all' }}
               />
               <text x={frame.x + 5} y={frame.y + 15} fill="#666" fontSize={12} fontWeight="bold">{diagramFrameLabel(canonicalSysmlRepository, activeSysmlDiagramId) ?? `ibd [Block] ${block.name}`}</text>
@@ -14173,6 +14284,11 @@ const ADIA = () => {
             event.stopPropagation();
             drillDownSymbol(part.id);
           }}
+          onContextMenu={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            setIbdSymbolMenu({ x: event.clientX, y: event.clientY, path: pathFromKey(part.id) });
+          }}
           style={{ cursor: isCreatingConnector ? 'default' : 'move' }}
         >
           {isSelected && (
@@ -14251,6 +14367,31 @@ const ADIA = () => {
     });
   }, [parts, sysmlCanvasView, blocksById, culledDiagram, selectedIds, isCreatingConnector, connectorSource, handlePortClick, handlePartMouseDown, handleNestedPartMouseDown, handlePortMouseDown, diagramMode, currentLayerId, activeSysmlDiagramId, sysmlDiagramPresentations, openCanvasSymbolDiagram, drillDownSymbol]);
 
+  const renderValueProperties = useCallback((): React.ReactNode => {
+    if (diagramMode !== 'ibd' || ibdValueRects.size === 0) return null;
+    return [...ibdValueRects.values()].map(symbol => {
+      const isSelected = selectedIds.includes(symbol.id);
+      const isSource = connectorSource?.partId === symbol.id;
+      return (
+        <g data-help-feature="app-diagram-open" data-help-source="src/App.tsx"
+          key={`value-property:${symbol.id}`}
+          data-semantic-id={symbol.id}
+          data-value-property-path={symbol.id}
+          transform={`translate(${symbol.x}, ${symbol.y})`}
+          onMouseDown={(e) => {
+            e.stopPropagation();
+            if (isCreatingConnector) { selectConnectorEnd(symbol.id, ''); return; }
+            if (e.button === 0) setSelectedIds([symbol.id]);
+          }}
+          style={{ cursor: isCreatingConnector ? 'crosshair' : 'pointer' }}
+        >
+          <rect width={symbol.width} height={symbol.height} fill="var(--sysml-part-fill)" stroke={isSelected || isSource ? '#f97316' : 'var(--sysml-part-stroke)'} strokeWidth={isSelected || isSource ? 2 : 1} />
+          <text x={6} y={symbol.height / 2 + 4} fill="var(--sysml-block-text)" fontSize={11} pointerEvents="none">{symbol.label}</text>
+        </g>
+      );
+    });
+  }, [diagramMode, ibdValueRects, selectedIds, connectorSource, isCreatingConnector, selectConnectorEnd]);
+
   const renderConnectors = useCallback((): React.ReactNode => {
     // Only render connectors in IBD mode
     if (diagramMode !== 'ibd') return null;
@@ -14258,6 +14399,7 @@ const ADIA = () => {
     const targetConnectors = culledDiagram ? culledDiagram.visibleConnectors : sysmlCanvasView.connectors;
     const currentPartIds = new Set(sysmlCanvasView.parts.filter(p => isDrawnInIbd(p, currentLayerId)).map(p => p.id));
     currentPartIds.add(currentLayerId); // Add the context block itself
+    for (const id of ibdValueRects.keys()) currentPartIds.add(id); // value property symbols are ends too
     const isInteracting = isDragging || isPanning;
 
     const visibleConnectors = targetConnectors.filter(c => currentPartIds.has(c.sourcePartId) && currentPartIds.has(c.targetPartId));
@@ -14266,6 +14408,8 @@ const ADIA = () => {
       // Centre of a connector end's part (or of the context frame), used to
       // aim a part-to-part connector at the facing edge.
       const centerOf = (partId: string) => {
+        const valueSymbol = ibdValueRects.get(partId);
+        if (valueSymbol) return { x: valueSymbol.x + valueSymbol.width / 2, y: valueSymbol.y + valueSymbol.height / 2 };
         if (partId === currentLayerId) {
           const ctx = blocksById.get(partId);
           return { x: (ctx?.ibdX ?? 50) + (ctx?.ibdWidth ?? 1200) / 2, y: (ctx?.ibdY ?? 50) + (ctx?.ibdHeight ?? 800) / 2 };
@@ -14274,6 +14418,21 @@ const ADIA = () => {
         return p ? { x: p.x + p.width / 2, y: p.y + p.height / 2 } : { x: 0, y: 0 };
       };
       const getPortPos = (partId: string, portId: string, towardPartId?: string) => {
+        const valueSymbol = ibdValueRects.get(partId);
+        if (valueSymbol) {
+          // The end is a value property symbol: attach to the middle of the edge that faces the other end.
+          const from = { x: valueSymbol.x + valueSymbol.width / 2, y: valueSymbol.y + valueSymbol.height / 2 };
+          const to = centerOf(towardPartId ?? partId);
+          const dx = to.x - from.x, dy = to.y - from.y;
+          if (Math.abs(dx) * valueSymbol.height >= Math.abs(dy) * valueSymbol.width) {
+            return dx >= 0
+              ? { x: valueSymbol.x + valueSymbol.width, y: from.y, side: 'right' as const }
+              : { x: valueSymbol.x, y: from.y, side: 'left' as const };
+          }
+          return dy >= 0
+            ? { x: from.x, y: valueSymbol.y + valueSymbol.height, side: 'bottom' as const }
+            : { x: from.x, y: valueSymbol.y, side: 'top' as const };
+        }
         if (!portId && partId !== currentLayerId) {
           // The end is the part itself: attach to the middle of the edge that faces the other end.
           const part = partsById.get(partId);
@@ -14357,7 +14516,7 @@ const ADIA = () => {
         </g>
       );
     });
-  }, [connectors, parts, sysmlCanvasView, partsById, blocksById, culledDiagram, selectedIds, currentLayerId, diagramMode, isDragging, isPanning, canonicalSysmlRepository]);
+  }, [connectors, parts, sysmlCanvasView, partsById, blocksById, culledDiagram, selectedIds, currentLayerId, diagramMode, isDragging, isPanning, canonicalSysmlRepository, ibdValueRects]);
 
   const renderInterfaceRealizations = useCallback((): React.ReactNode => {
     if (diagramMode !== 'ibd') return null;
@@ -16072,6 +16231,28 @@ const ADIA = () => {
                     >
                       Part
                     </Button>
+                    <Button data-help-feature="app-ibd-add-part" data-help-source="src/App.tsx"
+                      variant="secondary"
+                      size="sm"
+                      title="Add a value property to the context Block and show it on this IBD"
+                      onClick={createValueProperty}
+                      className="h-6 px-2 text-[#e0e0e0] hover:bg-[#222]"
+                    >
+                      Value Property
+                    </Button>
+                    <Button data-help-feature="app-ibd-add-part" data-help-source="src/App.tsx"
+                      variant="secondary"
+                      size="sm"
+                      title="Show the value properties of the selected part (or of the context Block) on this IBD"
+                      onClick={() => {
+                        const selected = selectedIds.length === 1 ? selectedIds[0] : undefined;
+                        const selectedPart = selected ? partsById.get(selected) : undefined;
+                        showValuePropertiesOf(selectedPart ? pathFromKey(selectedPart.id) : []);
+                      }}
+                      className="h-6 px-2 text-[#e0e0e0] hover:bg-[#222]"
+                    >
+                      Show value properties
+                    </Button>
                     <div className="flex gap-0.5">
                       <Button data-help-feature="app-port-add" data-help-source="src/App.tsx" size="sm" onClick={() => handleAddPortToSelected('standard')} className="h-6 px-1 text-[10px] border" style={{ borderColor: semanticPresentationToken('standardPort'), color: semanticPresentationToken('standardPort'), backgroundColor: 'transparent' }} title="Add Standard Port">+Std</Button>
                       <Button data-help-feature="app-port-add" data-help-source="src/App.tsx" size="sm" onClick={() => handleAddPortToSelected('flow')} className="h-6 px-1 text-[10px] border" style={{ borderColor: semanticPresentationToken('flowPort'), color: semanticPresentationToken('flowPort'), backgroundColor: 'transparent' }} title="Add Flow Port">+Flow</Button>
@@ -16424,6 +16605,9 @@ const ADIA = () => {
                             {renderParts()}
                           </g>
                           <g style={{ pointerEvents: 'all' }}>
+                            {renderValueProperties()}
+                          </g>
+                          <g style={{ pointerEvents: 'all' }}>
                             {renderBlocks('ports')}
                           </g>
                         </>
@@ -16656,6 +16840,24 @@ const ADIA = () => {
                       </div>
                     </div>
                   )}
+                </div>
+              )}
+              {ibdSymbolMenu && diagramMode === 'ibd' && (
+                <div
+                  role="menu"
+                  data-testid="ibd-symbol-menu"
+                  className="fixed z-50 min-w-[180px] rounded border border-[#333] bg-[#1a1a1a] py-1 text-xs text-[#e0e0e0] shadow-lg"
+                  style={{ left: ibdSymbolMenu.x, top: ibdSymbolMenu.y }}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onMouseLeave={() => setIbdSymbolMenu(null)}
+                >
+                  <button
+                    role="menuitem"
+                    className="block w-full px-3 py-1.5 text-left hover:bg-[#2a2a2a]"
+                    onClick={() => { const path = ibdSymbolMenu.path; setIbdSymbolMenu(null); showValuePropertiesOf(path); }}
+                  >
+                    Show value properties
+                  </button>
                 </div>
               )}
               {smCanvasContextMenu && (
@@ -17882,6 +18084,21 @@ const ADIA = () => {
                       }),
                     ]}
                     definitions={canonicalSysmlRepository.definitions}
+                    valueProperties={editedConnector.kind === 'binding' ? (() => {
+                      // The value properties each bound end can name: those of the context Block or of the part's type.
+                      const propertiesAt = (end: unknown) => {
+                        const path = end && typeof end === 'object' && Array.isArray((end as { path?: unknown }).path) ? (end as { path: string[] }).path : undefined;
+                        if (!path || (end as { portId?: string }).portId) return [];
+                        const typeId = path.length === 0 ? editedConnector.ownerId : resolveConnectorEnd(canonicalSysmlRepository, editedConnector.ownerId, { path }).resolved?.ownerTypeId;
+                        if (!typeId) return [];
+                        return valuePropertiesOfBlock(canonicalSysmlRepository, typeId).map(property => ({
+                          id: property.id,
+                          name: property.name,
+                          typeName: canonicalSysmlRepository.definitions[property.typeId]?.name ?? property.typeId,
+                        }));
+                      };
+                      return { source: propertiesAt(editedConnector.sourceEnd), target: propertiesAt(editedConnector.targetEnd) };
+                    })() : undefined}
                     diagnostics={canonicalSysmlRepository.connectors[selectedConnector.id] ? validateConnector(canonicalSysmlRepository, selectedConnector.id) : []}
                     onChange={(updatedConn) => {
                       const plan = buildConnectorUpdateCommand(canonicalSysmlRepository, selectedConnector.id, updatedConn);

@@ -167,7 +167,8 @@ function pathConnectorTouches(connector: ConnectorUsage, deleted: ReadonlySet<st
   for (const side of ['source', 'target'] as const) {
     const end = connectorEndOf(connector, side);
     if (!end) continue;
-    if (end.path.some(segment => deleted.has(segment)) || (end.portId && deleted.has(end.portId))) return true;
+    if (end.path.some(segment => deleted.has(segment)) || (end.portId && deleted.has(end.portId))
+      || (end.propertyId && deleted.has(end.propertyId))) return true;
   }
   return false;
 }

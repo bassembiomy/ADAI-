@@ -1,3 +1,4 @@
+import { valuePropertyOfSymbolId } from '../engine/sysml/connectorEnds';
 import type {
   SysmlRepository,
   SysmlDefinition,
@@ -2233,6 +2234,9 @@ function executeSysmlCommandCore(
     const isStructuralFeature =
       intent.featureKind === 'property' && (intent.propertyKind === 'part' || intent.propertyKind === 'reference');
 
+    // A value property made with the IBD's Value Property tool is presented on that IBD under its own id.
+    const isValueFeature = intent.featureKind === 'property' && intent.propertyKind === 'value';
+
     let nextCandidateBlock: BlockDefinition;
 
     // Block created on the fly as the type of an untyped part/reference
@@ -2395,13 +2399,13 @@ function executeSysmlCommandCore(
           },
         };
         // The IBD presents the part under its property id (the depth-1 path key).
-        const nextElementIds = isStructuralFeature && isIbdBlockContext
+        const nextElementIds = (isStructuralFeature || isValueFeature) && isIbdBlockContext
           ? [...new Set([...diagPres.elementIds, featureId])]
           : diagPres.elementIds;
         const nextPresentations = {
           ...diagPres.presentations,
           [owner.id]: updatedOwnerPres,
-          ...(isStructuralFeature && isIbdBlockContext ? {
+          ...((isStructuralFeature || isValueFeature) && isIbdBlockContext ? {
             [featureId]: {
               id: stableDiagramPresentationId(command.diagramId, featureId),
               diagramId: command.diagramId,
@@ -2473,7 +2477,7 @@ function executeSysmlCommandCore(
       store.coordinates.set(featureId, { ...command.presentation });
       if (command.diagramId) {
         store.diagramPresentations.set(command.diagramId, nextDiagramPresentations[command.diagramId]);
-        if (isStructuralFeature && isIbdBlockContext) {
+        if ((isStructuralFeature || isValueFeature) && isIbdBlockContext) {
           store.indexes.diagramId.set(command.diagramId, new Set(nextDiagramPresentations[command.diagramId].elementIds));
         }
       }
@@ -3611,7 +3615,15 @@ function executeSysmlCommandCore(
         : isBlockIbdContext ? 'ibd' : undefined);
     const requestedElementIds: string[] = [];
     const presentedIds = new Set(diagramPresentations[command.diagramId]?.elementIds ?? []);
+    const ibdContextId = diagramKind === 'ibd'
+      ? (isBlockIbdContext ? command.diagramId : (state.repository.diagrams[command.diagramId]?.contextElementId ?? state.repository.diagrams[command.diagramId]?.ownerId))
+      : undefined;
     for (const elementId of command.elementIds) {
+      // A value property symbol of the IBD (`sysSpeed`, `motor/speed`) is presented under its presentation id.
+      if (ibdContextId && valuePropertyOfSymbolId(state.repository, ibdContextId, elementId)) {
+        if (!requestedElementIds.includes(elementId)) requestedElementIds.push(elementId);
+        continue;
+      }
       if (!repositoryHasSemanticId(state.repository, elementId)) {
         return reject('ELEMENT_NOT_FOUND', `Element '${elementId}' does not exist and cannot be presented.`, elementId);
       }

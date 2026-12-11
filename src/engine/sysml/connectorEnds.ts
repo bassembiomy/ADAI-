@@ -1,6 +1,7 @@
 import type { ConnectorUsage, PortDefinition, PropertyDefinition, SysmlRepository } from './model';
 import type { SysmlDiagnostic } from './validation';
 import { effectiveSupertypeIds } from './services/supertypes';
+import { typesBindable } from './parametric';
 
 /**
  * Path-based connector ends (OMG SysML 1.6 §8.3.2.2 «nestedConnectorEnd»).
@@ -19,6 +20,12 @@ import { effectiveSupertypeIds } from './services/supertypes';
 export interface ConnectorEnd {
   path: string[];
   portId?: string;
+  /**
+   * The end's role is a value property (SysML 1.6 §8.3.2.3, UML 2.5.1 §11.8 ConnectableElement): a value property of
+   * the context Block (`path: []`) or of the type of the last path part, inherited ones included.
+   * Mutually exclusive with `portId`.
+   */
+  propertyId?: string;
 }
 
 export type ConnectorSide = 'source' | 'target';
@@ -37,8 +44,12 @@ export function isPathConnector(connector: ConnectorUsage): boolean {
   return Boolean(connectorEndOf(connector, 'source') || connectorEndOf(connector, 'target'));
 }
 
-/** Stable string identity of an end: `a/b/c` for a part, `a/b/c#portId` for a port, `#portId` for a boundary port. */
+/**
+ * Stable string identity of an end: `a/b/c` for a part, `a/b/c#portId` for a port, `#portId` for a boundary port,
+ * `a/b/propertyId` (the presentation id of the value property symbol) for a value property.
+ */
 export function connectorEndKey(end: ConnectorEnd): string {
+  if (end.propertyId) return [...end.path, end.propertyId].join('/');
   return `${end.path.join('/')}${end.portId ? `#${end.portId}` : ''}`;
 }
 
@@ -93,10 +104,45 @@ export function findBlockProperty(repo: SysmlRepository, blockId: string, proper
   return undefined;
 }
 
+/** The value properties of a Block, own first and then inherited through its effective supertypes (nearest first). */
+export function valuePropertiesOfBlock(repo: SysmlRepository, blockId: string): PropertyDefinition[] {
+  const result: PropertyDefinition[] = [];
+  const seenBlocks = new Set<string>();
+  const seenIds = new Set<string>();
+  const visit = (id: string) => {
+    if (seenBlocks.has(id)) return;
+    seenBlocks.add(id);
+    const block = repo.definitions[id];
+    if (!block || block.kind !== 'block') return;
+    for (const property of block.properties) {
+      if (property.kind === 'value' && !seenIds.has(property.id)) { seenIds.add(property.id); result.push(property); }
+    }
+    for (const supertypeId of effectiveSupertypeIds(repo, id)) visit(supertypeId);
+  };
+  visit(blockId);
+  return result;
+}
+
+/**
+ * The value property an IBD symbol id stands for under a context Block: `sysSpeed` (context value property) or
+ * `motor/speed` / `motor/rotor/rpm` (the part path, then the value property of the last part's type).
+ */
+export function valuePropertyOfSymbolId(
+  repo: SysmlRepository,
+  contextId: string,
+  symbolId: string,
+): { end: ConnectorEnd; property: PropertyDefinition; ownerTypeId: string } | undefined {
+  const segments = symbolId.split('/');
+  const propertyId = segments[segments.length - 1];
+  const end: ConnectorEnd = { path: segments.slice(0, -1), propertyId };
+  const resolved = resolveConnectorEnd(repo, contextId, end).resolved;
+  return resolved?.valueProperty ? { end, property: resolved.valueProperty, ownerTypeId: resolved.ownerTypeId } : undefined;
+}
+
 export interface ResolvedConnectorEnd {
   end: ConnectorEnd;
   key: string;
-  /** True for a port on the context Block itself. */
+  /** True for a port on the context Block itself (never for a value property end). */
   isBoundary: boolean;
   /** The properties the path walks through, outermost first. */
   properties: PropertyDefinition[];
@@ -107,6 +153,8 @@ export interface ResolvedConnectorEnd {
   /** The last property of the path (the part this end is or belongs to). */
   part?: PropertyDefinition;
   port?: PortDefinition;
+  /** The value property of a value-property end (own or inherited); undefined for part and port ends. */
+  valueProperty?: PropertyDefinition;
   /** Port direction after its own conjugation; undefined for a part end. */
   effectiveDirection?: PortDirection;
 }
@@ -140,7 +188,10 @@ export function resolveConnectorEnd(
   if (context?.kind !== 'block') {
     return { diagnostics: [diag('ENDPOINT_OUTSIDE_IBD_CONTEXT', connectorId, where, `Context ${contextId} is not a Block`)] };
   }
-  if (end.path.length === 0 && !end.portId) {
+  if (end.propertyId && end.portId) {
+    return { diagnostics: [diag('CONNECTOR_END_PORT_AND_PROPERTY', connectorId, where, `End ${key} names both a port (${end.portId}) and a value property (${end.propertyId}); an end is one or the other`)] };
+  }
+  if (end.path.length === 0 && !end.portId && !end.propertyId) {
     return { diagnostics: [diag('MISSING_CONNECTOR_ENDPOINT', connectorId, where, 'A connector end needs a property path, a port, or both')] };
   }
 
@@ -159,7 +210,15 @@ export function resolveConnectorEnd(
   }
 
   const last = properties[properties.length - 1];
-  const base = { end, key, isBoundary: end.path.length === 0, properties, depth: properties.length, ownerTypeId: typeId, part: last };
+  const base = { end, key, isBoundary: end.path.length === 0 && !end.propertyId, properties, depth: properties.length, ownerTypeId: typeId, part: last };
+  if (end.propertyId) {
+    const valueProperty = repo.definitions[typeId]?.kind === 'block' ? findBlockProperty(repo, typeId, end.propertyId) : undefined;
+    if (!valueProperty || valueProperty.kind !== 'value') {
+      const found = valueProperty ? `a ${valueProperty.kind} property` : 'not a property';
+      return { diagnostics: [diag('UNKNOWN_CONNECTOR_PROPERTY', connectorId, where, `${end.propertyId} is ${found} of ${typeId}; a value-property end needs a value property`)] };
+    }
+    return { resolved: { ...base, valueProperty }, diagnostics: [] };
+  }
   if (!end.portId) return { resolved: base, diagnostics: [] };
 
   if (repo.definitions[typeId]?.kind !== 'block') {
@@ -280,6 +339,13 @@ export function validatePathConnector(repo: SysmlRepository, connector: Connecto
   const t = target.resolved;
 
   if (s.key === t.key) diagnostics.push(diag('SELF_CONNECTOR', connector.id, 'targetPortId', 'A connector cannot connect a port to itself'));
+
+  // Value-property ends (SysML 1.6 §8.3.2.3): a binding equates the two values, so their types must be bindable
+  // (same type or one a subtype of the other). No port direction rules apply to a value property.
+  if (connector.kind === 'binding' && s.valueProperty && t.valueProperty && !typesBindable(repo, s.valueProperty.typeId, t.valueProperty.typeId)) {
+    diagnostics.push(diag('INCOMPATIBLE_BINDING_TYPE', connector.id, 'targetEnd',
+      `Binding connector cannot bind incompatible types ${s.valueProperty.typeId} and ${t.valueProperty.typeId}`));
+  }
 
   // Two ports on the frame of the same context (pass-through, UML 2.5 §11.8.1): the boundary ports are seen from
   // inside the context, so opposite directions join (in -> out) whatever the connector kind.

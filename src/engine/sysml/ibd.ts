@@ -152,6 +152,9 @@ export function createIbdConnector(repo: SysmlRepository, input: CreateIbdConnec
     || diagnostic.code === 'INVALID_DELEGATION_ENDPOINTS'
     || diagnostic.code === 'INVALID_PART_END_CONNECTOR_KIND'
     || diagnostic.code === 'INVALID_CONNECTOR_PATH'
+    || diagnostic.code === 'UNKNOWN_CONNECTOR_PROPERTY'
+    || diagnostic.code === 'CONNECTOR_END_PORT_AND_PROPERTY'
+    || (diagnostic.code === 'INCOMPATIBLE_BINDING_TYPE' && Boolean(connectorEndOf(candidate, 'source')?.propertyId && connectorEndOf(candidate, 'target')?.propertyId))
     || diagnostic.code === 'ENDPOINT_OUTSIDE_IBD_CONTEXT'
     || diagnostic.code === 'DUPLICATE_CONNECTOR'
     || diagnostic.code === 'SELF_CONNECTOR',
