@@ -118,7 +118,7 @@ Gateway edits are shared, so groups run one after another.
 
 | Group | Items | Status |
 |-------|-------|--------|
-| G1 Requirements | R1–R7 | done (e98b351); R7 held: 140 of 152 requirements diagrams in the user's files rely on related elements being shown, decision asked of the user |
+| G1 Requirements | R1–R7 | R1–R6 done (e98b351). R7: the user chose Cameo behaviour (2026-12-11) — a requirements diagram shows only what is placed on it; the 139 diagrams in MR_PLD_A5414465340, TRUCK and TRUCK_v2 that relied on auto-shown related elements get those elements placed with addToDiagram in the app and are saved with the app's Save. Queued after the regression run |
 | G2 Structure and package | P1–P3, S1–S10, I3 | done |
 | G3 IBD | I1, I2, I5, I6, I7, I9 | done |
 | G4 Behavior and ownership on create | B1–B8 (B2 with R5 if G1 does not cover it) | done |
