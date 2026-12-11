@@ -402,7 +402,7 @@ function renderUseCaseFigure(
     if (r.kind === 'extend') {
       const ep = r.extensionPointId ? repo.extensionPoints?.[r.extensionPointId] : undefined;
       notes.push(`extension point: ${ep ? sysmlObjectLabel(ep, 'Extension Point') : '(unresolved)'}`);
-      if (r.name?.trim()) notes.push(`[${r.name.trim()}]`);
+      if (r.condition?.trim()) notes.push(`[${r.condition.trim()}]`);
     }
     const mid = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 };
     const markerEnd = notation.head === 'openArrow' ? 'rf-arrow-open' : notation.head === 'hollowTriangle' ? 'rf-triangle-hollow' : undefined;

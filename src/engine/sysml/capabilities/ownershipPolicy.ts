@@ -84,6 +84,7 @@ export const OWNERSHIP_MATRIX: Record<string, readonly MetaclassKind[]> = {
     'Port',
     'Operation',
     'Reception',
+    'UseCase',
     'Activity',
     'Interaction',
     'Constraint',

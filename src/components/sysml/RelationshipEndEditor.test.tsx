@@ -90,7 +90,7 @@ describe('RelationshipEndEditor', () => {
     const requirement = { id: 'req', name: 'Safety', family: 'requirement' as const };
 
     expect(filterRelationshipKinds(block, requirement, 'rtm')).toContain('satisfy');
-    expect(filterRelationshipKinds(block, requirement, 'rtm')).not.toContain('verify');
+    expect(filterRelationshipKinds(block, requirement, 'rtm')).toContain('verify');
     expect(filterRelationshipKinds(requirement, block, 'rtm')).not.toContain('satisfy');
   });
 

@@ -81,6 +81,14 @@ int ADIA_TestRun(const ADIA_TestCase *cases, size_t count);
 };
 
 export const renderCTestSupportSource = (standard: SMCStandard): string => {
+  // snprintf is C99. The C90 variant uses sprintf with a precision-bounded expression
+  // string and a buffer sized for the worst case (4 doubles of up to 317 chars each
+  // for %f, plus 200 expression chars and the fixed text), so it cannot overflow.
+  const isC90 = standard === 'c90';
+  const bufSize = isC90 ? 2048 : 256;
+  const fmt = isC90 ? 'sprintf' : 'snprintf';
+  const sizeArg = isC90 ? '' : 'sizeof(buf), ';
+  const es = isC90 ? '%.200s' : '%s';
   return `/*
  * ADIA Generated Test Support Implementation
  * Standard: ${standard}
@@ -115,8 +123,8 @@ void ADIA_TestFail(const char *file, unsigned long line, const char *message)
 void ADIA_AssertBool(bool expected, bool actual, const char *expr, const char *file, unsigned long line)
 {
     if (expected != actual) {
-        char buf[256];
-        (void)snprintf(buf, sizeof(buf), "Expected %s to be %s, got %s",
+        char buf[${bufSize}];
+        (void)${fmt}(buf, ${sizeArg}"Expected ${es} to be %s, got %s",
                        expr ? expr : "expression",
                        expected ? "true" : "false",
                        actual ? "true" : "false");
@@ -127,8 +135,8 @@ void ADIA_AssertBool(bool expected, bool actual, const char *expr, const char *f
 void ADIA_AssertU32(uint32_t expected, uint32_t actual, const char *expr, const char *file, unsigned long line)
 {
     if (expected != actual) {
-        char buf[256];
-        (void)snprintf(buf, sizeof(buf), "Expected %s == %lu, got %lu",
+        char buf[${bufSize}];
+        (void)${fmt}(buf, ${sizeArg}"Expected ${es} == %lu, got %lu",
                        expr ? expr : "expression",
                        (unsigned long)expected,
                        (unsigned long)actual);
@@ -140,8 +148,8 @@ void ADIA_AssertDouble(double expected, double actual, double tolerance, const c
 {
     double diff = fabs(expected - actual);
     if (diff > tolerance) {
-        char buf[256];
-        (void)snprintf(buf, sizeof(buf), "Expected %s == %f (+/-%f), got %f (diff: %f)",
+        char buf[${bufSize}];
+        (void)${fmt}(buf, ${sizeArg}"Expected ${es} == %f (+/-%f), got %f (diff: %f)",
                        expr ? expr : "expression",
                        expected,
                        tolerance,

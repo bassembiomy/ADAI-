@@ -89,7 +89,9 @@ describe('canonical IBD semantics', () => {
   it('validates item flow existence, direction, and conveyed type', () => {
     const repo = model();
     repo.connectors.c = { id: 'c', kind: 'assembly', ownerId: 'system', sourcePortId: 'aOut', targetPortId: 'bIn', itemFlowId: 'signal' };
-    expect(validateItemFlow(repo, 'c')).toEqual([]);
+    // The ports' InterfaceBlock has no flow property: SysML 1.6 §9.3.2.9 cannot be checked, which is a warning only.
+    expect(validateItemFlow(repo, 'c').filter(d => d.severity === 'error')).toEqual([]);
+    expect(validateItemFlow(repo, 'c').map(d => [d.code, d.severity])).toEqual([['ITEM_FLOW_NO_MATCHING_FLOW_PROPERTY', 'warning']]);
     repo.connectors.c.itemFlowId = 'missing';
     expect(validateItemFlow(repo, 'c').map(d => d.code)).toContain('MISSING_ITEM_FLOW_TYPE');
   });

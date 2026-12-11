@@ -63,7 +63,7 @@ describe('an Interaction owned by a Use Case', () => {
     expect(interactionId).toBeTruthy();
     const scenario = withScenario();
     const created = interactionOf(scenario.ctx, scenario.interactionId);
-    expect(created).toMatchObject({ kind: 'interaction', ownerId: 'withdraw', name: 'Cash withdrawal', namespace: ['model', 'Withdraw'] });
+    expect(created).toMatchObject({ kind: 'interaction', ownerId: 'withdraw', name: 'Cash withdrawal', namespace: ['Withdraw'] });
   });
 
   it('is still refused under an Actor', () => {

@@ -700,7 +700,12 @@ test.describe('SysML BDD, Package Diagram, and Navigation Parity E2E Gate', () =
     await filterTree(page, 'Beta');
     await page.locator('[data-semantic-id="blk-beta"]').first().dblclick();
     await expect.poll(async () => page.evaluate(() => (window as any).__adiaTestHooks?.getDiagramMode?.())).toBe('ibd');
-    await expect.poll(async () => page.evaluate(() => (window as any).__adiaTestHooks?.getActiveDiagramId?.())).toBe('blk-beta');
+    // Cameo practice: the Block's IBD is a real diagram owned by the Block (created on first open), not a pseudo-diagram.
+    await expect.poll(async () => page.evaluate(() => {
+      const id = (window as any).__adiaTestHooks?.getActiveDiagramId?.();
+      const diagram = (window as any).__sysmlRepository.diagrams[id];
+      return diagram ? `${diagram.diagramKind}:${diagram.ownerId}:${diagram.contextElementId}` : id;
+    })).toBe('ibd:blk-beta:blk-beta');
     expect(await page.evaluate(() => (window as any).__adiaTestHooks?.getNavigationStack?.())).toEqual(
       expect.arrayContaining([expect.objectContaining({ diagramKind: 'bdd' })]),
     );

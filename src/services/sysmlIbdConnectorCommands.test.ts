@@ -29,7 +29,7 @@ function createIbdFixture(): SysmlRepository {
   // port that delegates to the motor's 'in' port is itself 'in'.
   repo.definitions.vehicle = {
     ...block('vehicle', [port('busPort', 'in', 'if1'), port('vehAuxPort', 'in', 'if1')]),
-    properties: [partProperty('leftMotor', 'motor'), partProperty('rightMotor', 'motor'), partProperty('subVehicle', 'vehicle')],
+    properties: [partProperty('leftMotor', 'motor'), partProperty('rightMotor', 'motor'), { ...partProperty('subVehicle', 'vehicle'), multiplicity: { lower: 0, upper: 1, ordered: false, unique: true } }],
   };
 
   // Motor Block with 'ctrlPort' and 'pwrPort'
@@ -140,7 +140,7 @@ describe('SysML IBD Connector Commands & Endpoint Resolution', () => {
       }
     });
 
-    it('rejects boundary-to-boundary assembly connectors', () => {
+    it('no longer refuses a boundary-to-boundary pass-through as an assembly on the context (UML 2.5 §11.8.1)', () => {
       const repo = createIbdFixture();
       const res = buildCreateIbdConnectorCommand(repo, {
         contextId: 'vehicle',
@@ -149,8 +149,8 @@ describe('SysML IBD Connector Commands & Endpoint Resolution', () => {
         kind: 'assembly',
       });
 
-      expect(res.ok).toBe(false);
-      expect(res.diagnostics.some(d => d.code === 'INVALID_CONNECTOR_CONTEXT' || d.code === 'INVALID_ASSEMBLY_ENDPOINTS')).toBe(true);
+      // A pass-through is no longer refused as an assembly on boundary ports; only the port rules apply.
+      expect(res.diagnostics.some(d => d.code === 'INVALID_CONNECTOR_CONTEXT' || d.code === 'INVALID_ASSEMBLY_ENDPOINTS')).toBe(false);
     });
 
     it('rejects cross-context connectors with ENDPOINT_OUTSIDE_IBD_CONTEXT', () => {

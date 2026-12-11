@@ -1,7 +1,7 @@
 import type { ConnectorUsage, SysmlRepository } from './model';
 import { classifyDeletionTarget } from './policy';
 import { connectorEndOf } from './connectorEnds';
-import { findPortOwner, findPropertyOwner, PATH_SEPARATOR, resolveOccurrenceKey } from './partOccurrences';
+import { findInterfaceFlowOwner, findPortOwner, findPropertyOwner, PATH_SEPARATOR, resolveOccurrenceKey } from './partOccurrences';
 import { activityNestedIds, clearCalledBehaviorReferences } from './activity';
 import { clearInteractionReferences, interactionNestedIds, interactionReferencesTo } from './interaction';
 import { getNestedRequirementIds } from './requirements';
@@ -156,6 +156,8 @@ function featureTargets(repo: SysmlRepository, ids: Iterable<string>): Array<{ i
     }
     const property = findPropertyOwner(repo, id);
     if (property) { targets.push({ id, blockId: property.block.id, propertyId: id }); continue; }
+    const flowOwner = findInterfaceFlowOwner(repo, id);
+    if (flowOwner) { targets.push({ id, blockId: flowOwner.id, propertyId: id }); continue; }
     const port = findPortOwner(repo, id);
     if (port) targets.push({ id, blockId: port.block.id, portId: id });
   }
@@ -167,7 +169,8 @@ function pathConnectorTouches(connector: ConnectorUsage, deleted: ReadonlySet<st
   for (const side of ['source', 'target'] as const) {
     const end = connectorEndOf(connector, side);
     if (!end) continue;
-    if (end.path.some(segment => deleted.has(segment)) || (end.portId && deleted.has(end.portId))) return true;
+    if (end.path.some(segment => deleted.has(segment)) || (end.portId && deleted.has(end.portId))
+      || (end.propertyId && deleted.has(end.propertyId))) return true;
   }
   return false;
 }
@@ -293,7 +296,8 @@ export function analyzeMutation(repo: SysmlRepository, command: SysmlCommand): M
     const relationship = repo.relationships[relId];
     if (deleted.has(relationship.id) || deleted.has(relationship.sourceId) || deleted.has(relationship.targetId)
       || goneFeatureIds.has(relationship.sourceId) || goneFeatureIds.has(relationship.targetId)
-      || deletedNested.has(relationship.sourceId) || deletedNested.has(relationship.targetId)) {
+      || deletedNested.has(relationship.sourceId) || deletedNested.has(relationship.targetId)
+      || (relationship.kind === 'extend' && relationship.extensionPointId !== undefined && deleted.has(relationship.extensionPointId))) {
       deleted.add(relationship.id);
       removedRelationshipIdsSet.add(relationship.id);
       if (repo.requirements[relationship.sourceId]) affectedRequirements.add(relationship.sourceId);
@@ -562,6 +566,25 @@ export function applyCommand(
       if (updated !== definition) next.definitions[definition.id] = updated;
     }
   }
+  // A use case must not keep a deleted subject or extension point (UML UseCase::subject, UseCase::extensionPoint).
+  for (const id in repo.useCases ?? {}) {
+    const useCase = repo.useCases[id];
+    if (!useCase || removed.has(useCase.id)) continue;
+    if (useCase.subjectId && removed.has(useCase.subjectId)) {
+      const before = useCase.subjectId;
+      const { subjectId: _cleared, ...rest } = next.useCases[id] ?? useCase;
+      next.useCases[id] = rest as typeof useCase;
+      forwardOps.push({ op: 'replace', collection: 'useCases', id, path: ['subjectId'], oldValue: before, value: undefined });
+      inverseOps.push({ op: 'replace', collection: 'useCases', id, path: ['subjectId'], oldValue: undefined, value: before });
+    }
+    if (useCase.extensionPointIds?.some(epId => removed.has(epId))) {
+      const before = useCase.extensionPointIds;
+      const after = before.filter(epId => !removed.has(epId));
+      next.useCases[id] = { ...(next.useCases[id] ?? useCase), extensionPointIds: after };
+      forwardOps.push({ op: 'replace', collection: 'useCases', id, path: ['extensionPointIds'], oldValue: before, value: after });
+      inverseOps.push({ op: 'replace', collection: 'useCases', id, path: ['extensionPointIds'], oldValue: after, value: before });
+    }
+  }
   // An Actor must not keep specializing a deleted Actor.
   if (hasRemovedActor && repo.actors) {
     for (const id in repo.actors) {
@@ -593,7 +616,7 @@ export function applyCommand(
   if (removedDefinitionIds.size > 0) {
     for (const id in repo.definitions) {
       const definition = repo.definitions[id];
-      if (!definition || definition.kind !== 'block' || removed.has(definition.id) || !definition.properties?.some(property => removedDefinitionIds.has(property.typeId))) continue;
+      if (!definition || (definition.kind !== 'block' && definition.kind !== 'interface') || removed.has(definition.id) || !definition.properties?.some(property => removedDefinitionIds.has(property.typeId))) continue;
       const before = definition.properties;
       const after = before.map(property => removedDefinitionIds.has(property.typeId) ? { ...property, typeId: '' } : property);
       next.definitions[definition.id] = { ...definition, properties: after };
@@ -620,6 +643,17 @@ export function applyCommand(
   }
   for (const blockId of new Set([...removedProperties.keys(), ...removedPorts.keys()])) {
     const block = next.definitions[blockId];
+    if (block?.kind === 'interface') {
+      // A deleted flow property is removed from its InterfaceBlock.
+      const propertyIds = removedProperties.get(blockId);
+      if (!propertyIds) continue;
+      const before = block.properties ?? [];
+      const after = before.filter(property => !propertyIds.has(property.id));
+      next.definitions[blockId] = { ...block, properties: after };
+      forwardOps.push({ op: 'replace', collection: 'definitions', id: blockId, path: ['properties'], oldValue: before, value: after });
+      inverseOps.push({ op: 'replace', collection: 'definitions', id: blockId, path: ['properties'], oldValue: after, value: before });
+      continue;
+    }
     if (block?.kind !== 'block') continue;
     let updated = block;
     const propertyIds = removedProperties.get(blockId);

@@ -159,14 +159,14 @@ describe('path-based connector ends', () => {
     expect(codes(repo, 'c')).toContain('INCOMPATIBLE_INTERFACE');
   });
 
-  it('keeps delegation to boundary <-> direct inner port, and rejects deeper or part ends', () => {
+  it('keeps delegation to boundary <-> inner port (nested ends allowed, SysML 1.6 §8.3.2.2), and rejects part ends and two inner ends', () => {
     const repo = model();
     repo.connectors.ok = connector({ id: 'ok', kind: 'delegation', sourceEnd: { path: [], portId: 'sysIn' }, targetEnd: { path: ['a'], portId: 'leftIn' } });
     expect(validateConnector(repo, 'ok')).toEqual([]);
 
     (repo.definitions.source as BlockDefinition).ports.push(port('deepIn', 'in'));
     repo.connectors.deep = connector({ id: 'deep', kind: 'delegation', sourceEnd: { path: [], portId: 'sysIn' }, targetEnd: { path: ['a', 'inner'], portId: 'deepIn' } });
-    expect(codes(repo, 'deep')).toContain('INVALID_DELEGATION_ENDPOINTS');
+    expect(codes(repo, 'deep')).not.toContain('INVALID_DELEGATION_ENDPOINTS');
 
     repo.connectors.partEnd = connector({ id: 'partEnd', kind: 'delegation', sourceEnd: { path: [], portId: 'sysIn' }, targetEnd: { path: ['a'] } });
     expect(codes(repo, 'partEnd')).toContain('INVALID_PART_END_CONNECTOR_KIND');

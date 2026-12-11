@@ -15,9 +15,10 @@ const warning = (code: string, elementId: string, propertyPath: string, message:
  *  - Unit / QuantityKind (SysML 1.6 §8.3.2.10-11): a Unit has a symbol, and the
  *    Unit / QuantityKind a ValueType or Unit references must exist and agree.
  */
-export function validateDefinitionRules(repo: SysmlRepository): SysmlDiagnostic[] {
+export function validateDefinitionRules(repo: SysmlRepository, only?: ReadonlySet<string>): SysmlDiagnostic[] {
   const diagnostics: SysmlDiagnostic[] = [];
   for (const definition of Object.values(repo.definitions)) {
+    if (only && !only.has(definition.id)) continue;
     if (definition.kind === 'enumeration') {
       const seen = new Set<string>();
       definition.literals.forEach((literal, index) => {

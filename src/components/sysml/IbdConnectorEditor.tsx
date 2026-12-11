@@ -20,6 +20,14 @@ export interface IbdConnectorEditorProps {
   ownerName?: string;
   /** Effective endpoint direction/typing/conjugation details (optional). */
   portDetails?: IbdConnectorPortDetail[];
+  /**
+   * Value properties each end of a binding can be bound to (SysML 1.6 §8.3.2.3): the value properties of the part
+   * (or of the context Block) the end sits on. When given, a binding picks them instead of typing a property id.
+   */
+  valueProperties?: {
+    source: Array<{ id: string; name: string; typeName?: string }>;
+    target: Array<{ id: string; name: string; typeName?: string }>;
+  };
   onChange: (connector: ConnectorUsage) => void;
 }
 
@@ -39,6 +47,7 @@ export function IbdConnectorEditor({
   diagnostics = [],
   ownerName,
   portDetails = [],
+  valueProperties,
   onChange,
 }: IbdConnectorEditorProps) {
   const update = (patch: Partial<ConnectorUsage>) => {
@@ -64,7 +73,7 @@ export function IbdConnectorEditor({
   );
 
   const conveyedOptions = Object.values(definitions).filter(
-    d => d.kind === 'valueType' || d.kind === 'interface'
+    d => d.kind === 'valueType' || d.kind === 'interface' || d.kind === 'block' || d.kind === 'signal'
   );
 
   return (
@@ -154,7 +163,38 @@ export function IbdConnectorEditor({
           </div>
         )}
 
-        {connector.kind === 'binding' && (
+        {connector.kind === 'binding' && valueProperties && (
+          <div className="grid grid-cols-2 gap-2 pt-2 border-t border-gray-700">
+            {(['source', 'target'] as const).map(side => {
+              const end = side === 'source' ? connector.sourceEnd : connector.targetEnd;
+              const current = (end && 'propertyId' in end ? end.propertyId : undefined)
+                ?? (side === 'source' ? connector.sourceParameterId : connector.targetParameterId) ?? '';
+              const path = end && 'path' in end ? end.path : [];
+              return (
+                <label key={side}>
+                  {side === 'source' ? 'Source bound property' : 'Target bound property'}
+                  <select data-help-feature="live:components/sysml/IbdConnectorEditor:20c8f6eb16f3"
+                    aria-label={side === 'source' ? 'Source bound property' : 'Target bound property'}
+                    value={current}
+                    onChange={e => update(side === 'source'
+                      ? { sourceEnd: e.target.value ? { path: [...path], propertyId: e.target.value } : { path: [...path] }, sourceParameterId: undefined }
+                      : { targetEnd: e.target.value ? { path: [...path], propertyId: e.target.value } : { path: [...path] }, targetParameterId: undefined })}
+                    className="w-full rounded border border-gray-700 bg-[var(--surface-sunken)] px-2 py-1 mt-1"
+                  >
+                    <option value="">Select property</option>
+                    {valueProperties[side].map(property => (
+                      <option key={property.id} value={property.id}>
+                        {property.typeName ? `${property.name} : ${property.typeName}` : property.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              );
+            })}
+          </div>
+        )}
+
+        {connector.kind === 'binding' && !valueProperties && (
           <div className="grid grid-cols-2 gap-2 pt-2 border-t border-gray-700">
             <label>
               Source Parameter / Property ID

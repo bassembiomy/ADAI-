@@ -121,6 +121,12 @@ export function validateUseCaseElement(
   // Check Actor
   const actor = repo.actors?.[elementId];
   if (actor) {
+    if (!actor.name?.trim()) {
+      diagnostics.push({
+        code: 'ACTOR_NAME_REQUIRED', severity: 'warning', elementId, propertyPath: 'name',
+        message: `Actor ${elementId} has no name (UML Actor must_have_name)`,
+      });
+    }
     for (const genId of actor.generalizationIds || []) {
       if (!repo.actors?.[genId]) {
         diagnostics.push({
@@ -171,6 +177,12 @@ export function validateUseCaseElement(
   // Check UseCase
   const useCase = repo.useCases?.[elementId];
   if (useCase) {
+    if (!useCase.name?.trim()) {
+      diagnostics.push({
+        code: 'USE_CASE_NAME_REQUIRED', severity: 'warning', elementId, propertyPath: 'name',
+        message: `Use case ${elementId} has no name (UML UseCase must_have_name)`,
+      });
+    }
     if (useCase.subjectId) {
       if (!repo.subjects?.[useCase.subjectId]) {
         diagnostics.push({

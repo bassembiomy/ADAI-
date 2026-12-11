@@ -147,7 +147,7 @@ describe('a nested connector two levels deep validates, renders and survives sav
     expect(drawnIds.has(connector.targetPartId)).toBe(true);
   });
 
-  it('refuses a nested end that does not exist or a delegation that is not directly on a part', () => {
+  it('refuses a nested end that does not exist; a delegation to a nested part port is allowed', () => {
     const repo = model();
     const missing = buildCreatePathIbdConnectorCommand(repo, {
       contextId: 'vehicle', source: { path: ['engine', 'nope'], portId: 'crank-out' }, target: { path: ['pump'], portId: 'pump-in' },
@@ -157,6 +157,6 @@ describe('a nested connector two levels deep validates, renders and survives sav
     const deep = buildCreatePathIbdConnectorCommand(repo, {
       contextId: 'vehicle', kind: 'delegation', source: { path: [], portId: 'boundary' }, target: { path: ['engine', 'crank'], portId: 'crank-out' },
     });
-    expect(deep.diagnostics.map(d => d.code)).toContain('INVALID_DELEGATION_ENDPOINTS');
+    expect(deep.diagnostics.map(d => d.code)).not.toContain('INVALID_DELEGATION_ENDPOINTS');
   });
 });

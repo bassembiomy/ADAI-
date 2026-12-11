@@ -187,6 +187,9 @@ describe('sysmlExplorerAdapter', () => {
       type: 'createElement',
       element: block,
     });
+    // A part typed by its own owner with lower bound 1 would contain itself forever (UML §11.2), so the part is typed by another Block.
+    const controllerType: BlockDefinition = { ...block, id: 'block-2', name: 'Block2' };
+    harness.executeCommand({ type: 'createElement', element: controllerType });
     // Set up a diagram presentation with elementIds
     harness.state.diagramPresentations = {
       'bdd-1': { elementIds: [], presentations: {} },
@@ -198,7 +201,7 @@ describe('sysmlExplorerAdapter', () => {
     expect(labels).toContain('Proxy Port');
     expect(labels).not.toContain('Region');
 
-    const result = adapter.execute({ type: 'createElement', ownerId: 'block-1', elementKind: 'part', name: 'controller', typeId: block.id });
+    const result = adapter.execute({ type: 'createElement', ownerId: 'block-1', elementKind: 'part', name: 'controller', typeId: controllerType.id });
     expect(result.committed).toBe(true);
     expect(harness.state.diagramPresentations?.['bdd-1']?.elementIds).not.toContain(result.selectedIds?.[0]);
   });

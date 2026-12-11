@@ -90,16 +90,15 @@ export function deriveAcceptance(
 
   // 4. Target compilation check:
   const target = activities['target-compilation'];
-  if (options?.requireTargetCompile) {
-    if (!target || target.status !== 'PASS') {
-      if (overallStatus !== 'FAIL') overallStatus = target?.status ?? 'NOT_RUN';
-      accepted = false;
-    }
-  } else {
-    if (target && target.status === 'FAIL') {
+  // CODEGEN_MCU_VERIFICATION_GATE.md (Target Delivery Gate, item 4): missing or unconfigured
+  // target cross-compilation is NOT_RUN and delivery is rejected, so it is always required.
+  if (!target || target.status !== 'PASS') {
+    if (target?.status === 'FAIL') {
       overallStatus = 'FAIL';
-      accepted = false;
+    } else if (overallStatus !== 'FAIL') {
+      overallStatus = target?.status ?? 'NOT_RUN';
     }
+    accepted = false;
   }
 
   // 5. Static / MISRA check:
@@ -109,7 +108,8 @@ export function deriveAcceptance(
       if (act.status === 'FAIL') {
         overallStatus = 'FAIL';
         accepted = false;
-      } else if (act.status === 'NOT_RUN' && act.details !== null) {
+      } else if (act.status !== 'PASS') {
+        // NOT_RUN (tool not configured or not installed) rejects acceptance, never inferred as PASS.
         if (overallStatus !== 'FAIL') overallStatus = 'NOT_RUN';
         accepted = false;
       }

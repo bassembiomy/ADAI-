@@ -31,7 +31,7 @@
     "test:hil:flash-suite": "node scripts/run_hil_flash_suite.cjs",
     "test:hil:vector-suite": "node scripts/run_hil_vector_suite.cjs",
     "test:hil:all": "npm run test:hil:env && npm run test:security && npm run test:hil:build-matrix && npm run test:hil:opt && npm run test:hil:flash-suite && npm run test:hil:vector-suite",
-    "test:project-files": "node src/projectFiles/projectFileService.test.cjs && node src/projectFiles/windowsFileAssociation.test.cjs && node src/projectFiles/squirrelLifecycle.test.cjs && node src/projectFiles/projectFileController.test.cjs && node src/projectFiles/projectFileUpgradeBackup.test.cjs",
+    "test:project-files": "node src/projectFiles/projectFileService.test.cjs && node src/projectFiles/windowsFileAssociation.test.cjs && node src/projectFiles/squirrelLifecycle.test.cjs && node src/projectFiles/projectFileController.test.cjs && node src/projectFiles/projectFileUpgradeBackup.test.cjs && node src/projectFiles/requirementAttachments.test.cjs",
     "register-associations": "node scripts/register_file_association.cjs",
     "vlab:inventory": "tsx scripts/vlab_review/inventory.ts",
     "test:vlab": "vitest run src/engine/vlab/vlab_validation.test.ts src/engine/vlab/vlab.test.ts src/engine/vlab/labs_sim.test.ts src/engine/vlab/check_missing_math.test.ts",
@@ -69,10 +69,11 @@
     "audit:prebuild": "npm audit --omit=dev --audit-level=high",
     "prebuild": "npm run build:sm-runtime && npm run audit:prebuild",
     "provision:hil:runtime": "node scripts/provision_hil_runtime.cjs",
+    "test:node": "node scripts/run_node_tests.cjs",
     "test:hil:runtime": "node src/security/hilRuntime.test.cjs && node scripts/verify_hil_runtime.cjs"
   },
   "engines": {
-    "node": ">=20.0.0",
+    "node": ">=22.19.0",
     "npm": ">=10.0.0"
   },
   "overrides": {
@@ -80,10 +81,13 @@
       "tmp": "^0.2.7"
     },
     "extract-zip": "npm:@electron-internal/extract-zip@^1.0.5",
-    "tar": ">=6.2.1",
+    "tar": "^8.0.5",
     "jspdf": {
-      "dompurify": "^3.4.16"
-    }
+      "dompurify": "^3.5.1"
+    },
+    "undici": "^8.14.0",
+    "zod": "^4.6.7",
+    "cross-spawn": "^7.0.6"
   },
   "config": {
     "forge": "./forge.config.cjs"
@@ -112,7 +116,7 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "docx": "^9.7.1",
-    "dompurify": "^3.4.16",
+    "dompurify": "^3.5.1",
     "electron-squirrel-startup": "^1.0.1",
     "gsap": "^3.12.5",
     "html2canvas": "^1.4.1",
@@ -149,7 +153,7 @@
     "@types/uuid": "^10.0.0",
     "@vitejs/plugin-react": "^4.2.1",
     "autoprefixer": "^10.4.18",
-    "electron": "^43.2.0",
+    "electron": "^43.8.13",
     "esbuild": "^0.28.1",
     "javascript-obfuscator": "^5.5.0",
     "jsdom": "^30.1.1",
@@ -157,7 +161,7 @@
     "tailwindcss": "^3.4.19",
     "tsx": "^4.20.6",
     "typescript": "^5.4.5",
-    "vite": "^7.3.1",
+    "vite": "^7.3.8",
     "vitest": "^4.1.5"
   }
 }

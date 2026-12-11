@@ -102,8 +102,8 @@ describe('central SysML connection policy', () => {
     ['association', 'unknown', 'block', 'UNKNOWN_STEREOTYPE_FAMILY'],
     ['generalization', 'unknown', 'block', 'UNKNOWN_STEREOTYPE_FAMILY'],
     ['satisfy', 'requirement', 'requirement', 'INVALID_SATISFY_DIRECTION'],
-    ['verify', 'block', 'requirement', 'INVALID_VERIFY_DIRECTION'],
-    ['refine', 'requirement', 'block', 'INVALID_REFINE_DIRECTION'],
+    ['verify', 'requirement', 'block', 'INVALID_VERIFY_DIRECTION'],
+    ['refine', 'block', 'valueType', 'INVALID_REFINE_DIRECTION'],
     ['trace', 'block', 'valueType', 'INVALID_TRACE_ENDPOINTS'],
   ] as const)('returns exact primary diagnostic for %s', (kind, source, target, code) => {
     const result = evaluateSysmlConnection({ relationshipKind: kind, source: endpoint(source, 'source'), target: endpoint(target, 'target'), diagram: kind === 'trace' || kind === 'satisfy' || kind === 'verify' || kind === 'refine' ? 'rtm' : 'bdd' });

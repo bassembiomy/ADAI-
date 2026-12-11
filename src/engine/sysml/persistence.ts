@@ -14,6 +14,7 @@ import {
   type DiagramReference,
   type UseCaseRelationshipKind,
 } from './model';
+import { connectorEndKey, isConnectorEnd, type ConnectorEnd } from './connectorEnds';
 import { validateSysmlRepository, type SysmlDiagnostic } from './validation';
 import { activityNestedIds } from './activity';
 import { interactionNestedIds } from './interaction';
@@ -368,6 +369,40 @@ function carryBaselinesThroughMigration(
   }
   return touched;
 }
+const NAMESPACED = ['packages', 'definitions', 'requirements', 'verificationCases', 'useCases'] as const;
+
+/** Sets every element's `namespace` to the names of its owner chain (Model excluded); returns the ids changed. */
+function deriveNamespaces(repository: SysmlRepository, remember: (id: string) => void): string[] {
+  const owners = (id: string) => repository.packages?.[id] ?? repository.definitions?.[id] ?? repository.requirements?.[id] ?? repository.useCases?.[id];
+  const chain = (ownerId: string | undefined): string[] => {
+    const names: string[] = [];
+    const seen = new Set<string>();
+    let current = ownerId;
+    while (current && current !== 'model' && !seen.has(current)) {
+      seen.add(current);
+      const owner = owners(current);
+      if (!owner) break;
+      names.unshift(owner.name);
+      current = owner.ownerId;
+    }
+    return names;
+  };
+  const changed: string[] = [];
+  for (const collection of NAMESPACED) {
+    const records = (repository as unknown as Record<string, Record<string, { id: string; ownerId?: string; namespace?: string[] }> | undefined>)[collection];
+    if (!records) continue;
+    for (const [key, element] of Object.entries(records)) {
+      if (element.id === 'model') continue;
+      const namespace = chain(element.ownerId);
+      if (JSON.stringify(element.namespace ?? []) === JSON.stringify(namespace)) continue;
+      remember(element.id);
+      records[key] = { ...element, namespace };
+      changed.push(element.id);
+    }
+  }
+  return changed;
+}
+
 export function loadRepository(input: string | unknown, context?: SemanticEndpointContext, options: LoadRepositoryOptions = {}): LoadRepositoryResult {
   const diagnostics: SysmlDiagnostic[] = [];
   const migrationReport = createEmptyInterchangeReport();
@@ -486,6 +521,32 @@ export function loadRepository(input: string | unknown, context?: SemanticEndpoi
       message: `${linkedUnits.length} value type unit(s) given as text were linked to the matching Unit element.`,
     });
   }
+  // `namespace` is derived from the owner chain (UML §7.8.9 qualifiedName), never trusted from the file.
+  const derivedNamespaces = deriveNamespaces(repository, rememberHash);
+  if (derivedNamespaces.length > 0) {
+    migrated = true;
+    diagnostics.push({
+      code: 'NAMESPACES_DERIVED', severity: 'info',
+      message: `${derivedNamespaces.length} qualified-name path(s) were recomputed from the ownership chain.`,
+    });
+  }
+  // Older models stored the «extend» condition as the relationship name; it is Extend::condition.
+  let movedConditions = 0;
+  for (const id in repository.relationships) {
+    const rel = repository.relationships[id];
+    if (rel.kind !== 'extend' || rel.condition !== undefined || !rel.name?.trim()) continue;
+    rememberHash(id);
+    const { name, ...rest } = rel;
+    repository.relationships[id] = { ...rest, condition: name!.trim() };
+    movedConditions++;
+  }
+  if (movedConditions > 0) {
+    migrated = true;
+    diagnostics.push({
+      code: 'EXTEND_CONDITION_MOVED', severity: 'info',
+      message: `${movedConditions} «extend» condition(s) stored as the relationship name were moved to the condition field.`,
+    });
+  }
   let upgradeReport: V5UpgradeReport | undefined;
   let retiredUsageIds: string[] = [];
   let upgradeCreated: string[] = [];
@@ -504,6 +565,30 @@ export function loadRepository(input: string | unknown, context?: SemanticEndpoi
         if (change.code) diagnostics.push({ code: change.code, severity: 'warning', message: change.message });
       }
     }
+  }
+  // A binding between parts that names the bound properties (sourceParameterId / targetParameterId) is a binding
+  // between value-property ends (SysML 1.6 §8.3.2.3): the property is part of the end.
+  let rewrittenBindings = 0;
+  for (const id in repository.connectors) {
+    const connector = repository.connectors[id];
+    if (connector.kind !== 'binding' || !connector.sourceParameterId || !connector.targetParameterId) continue;
+    const source = connector.sourceEnd;
+    const target = connector.targetEnd;
+    const plainPartEnd = (end: unknown): end is ConnectorEnd => isConnectorEnd(end) && !end.portId && !end.propertyId && end.path.length > 0;
+    if (!plainPartEnd(source) || !plainPartEnd(target)) continue;
+    rememberHash(id);
+    const { sourceParameterId, targetParameterId, ...rest } = connector;
+    const sourceEnd: ConnectorEnd = { path: [...source.path], propertyId: sourceParameterId };
+    const targetEnd: ConnectorEnd = { path: [...target.path], propertyId: targetParameterId };
+    repository.connectors[id] = { ...rest, sourceEnd, targetEnd, sourcePortId: connectorEndKey(sourceEnd), targetPortId: connectorEndKey(targetEnd) };
+    rewrittenBindings++;
+  }
+  if (rewrittenBindings > 0) {
+    migrated = true;
+    diagnostics.push({
+      code: 'BINDING_PROPERTIES_MOVED_TO_ENDS', severity: 'info',
+      message: `${rewrittenBindings} binding connector(s) naming bound properties were rewritten as value-property ends.`,
+    });
   }
   const carriedBaselines = carryBaselinesThroughMigration(repository, hashBeforeMigration, [
     ...materialized,

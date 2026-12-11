@@ -31,8 +31,8 @@ export interface ValueTypeDefinition extends NamedElement {
   /** SysML 1.6 §8.3.2.11: the QuantityKind this ValueType quantifies. */
   quantityKindId?: string;
 }
-export interface InterfaceDefinition extends NamedElement { kind: 'interface'; features: string[]; }
-export interface PropertyDefinition { id: string; name: string; kind: 'value' | 'part' | 'reference' | 'flow' | 'constraint'; typeId: string; multiplicity: Multiplicity; unit?: string; dimension?: string; defaultValue?: string; isDerived?: boolean; redefinesId?: string; subsetsId?: string; inheritedFromId?: string; }
+export interface InterfaceDefinition extends NamedElement { kind: 'interface'; features: string[]; /** SysML 1.6 §9.3.2.7 FlowProperties of the InterfaceBlock (kind 'flow'). */ properties?: PropertyDefinition[]; }
+export interface PropertyDefinition { id: string; name: string; kind: 'value' | 'part' | 'reference' | 'flow' | 'constraint'; typeId: string; multiplicity: Multiplicity; /** Flow properties only (SysML 1.6 §9.3.2.7). */ direction?: 'in' | 'out' | 'inout'; unit?: string; dimension?: string; defaultValue?: string; isDerived?: boolean; redefinesId?: string; subsetsId?: string; inheritedFromId?: string; }
 export interface PortDefinition { id: string; name: string; kind: 'standard' | 'proxy' | 'full' | 'flow'; portKind?: 'umlPort' | 'proxyPort' | 'fullPort' | 'flowPort'; appliedStereotypeIds?: string[]; typeId: string; direction: 'in' | 'out' | 'inout'; isConjugated: boolean; multiplicity: Multiplicity; inheritedFromId?: string; ownerPortId?: string; nestedPortPathIds?: string[]; }
 export interface BlockDefinition extends NamedElement {
   kind: 'block'; isAbstract: boolean; isLeaf: boolean; supertypeIds?: string[]; properties: PropertyDefinition[]; ports: PortDefinition[]; operations: string[]; constraints: string[];
@@ -253,7 +253,9 @@ export interface ParametricEnd { propertyId: string; parameterId?: string; }
 export interface ConnectorUsage { id: string; kind: 'assembly' | 'delegation' | 'binding'; ownerId: string; sourcePortId: string; targetPortId: string;
   /** Present on a parametric binding; `sourcePortId`/`targetPortId` then hold the property ids. */
   sourceEnd?: ParametricEnd | ConnectorEnd; targetEnd?: ParametricEnd | ConnectorEnd; itemFlowId?: string; sourceParameterId?: string; targetParameterId?: string; itemProperty?: string; itemMultiplicity?: Multiplicity; itemUnit?: string; }
-export interface RequirementDefinition extends NamedElement { kind: 'requirement'; requirementId: string; text: string; status: 'draft' | 'approved' | 'implemented' | 'verified' | 'failed' | 'stale' | 'retired'; version: string; baselineId?: string; source?: string; rationale?: string; owner?: string; risk?: 'low' | 'medium' | 'high' | 'critical'; priority?: 'low' | 'medium' | 'high' | 'critical'; copiedFromId?: string; }
+/** A PDF or Word file attached to a requirement. The file is copied next to the project (`relPath` is relative to the project folder). */
+export interface RequirementAttachment { id: string; name: string; kind: 'pdf' | 'docx' | 'doc'; sizeBytes: number; /** Exactly one of relPath (copied into the project) or absPath (file referenced in place, unsaved project). */ relPath?: string; absPath?: string; }
+export interface RequirementDefinition extends NamedElement { kind: 'requirement'; requirementId: string; text: string; status: 'draft' | 'approved' | 'implemented' | 'verified' | 'failed' | 'stale' | 'retired'; version: string; baselineId?: string; source?: string; rationale?: string; owner?: string; risk?: 'low' | 'medium' | 'high' | 'critical'; priority?: 'low' | 'medium' | 'high' | 'critical'; copiedFromId?: string; attachments?: RequirementAttachment[]; }
 export interface VerificationCase extends NamedElement {
   kind: 'verificationCase'; method: string; verifiesRequirementIds: string[];
   /** The Activity or Interaction that is this test case's procedure (additive). */
@@ -365,6 +367,8 @@ export interface SysmlRelationship {
   suspect?: boolean;
   lastValidatedRevision?: number;
   extensionPointId?: string;
+  /** UML Extend::condition (a Constraint in UML, its specification text here); never the relationship name. */
+  condition?: string;
   sourceFamily?: string;
   targetFamily?: string;
 }
@@ -436,6 +440,19 @@ export function createEmptyRepository(): SysmlRepository {
     extensionPoints: {},
     diagramReferences: {},
   };
+}
+
+/**
+ * The UML metaclass a namespace member is distinguished by (UML 2.5 §7.8.2.4 isDistinguishableFrom):
+ * members of different metaclasses may share a name; members of the same one may not.
+ * Block, ConstraintBlock, InterfaceBlock and Requirement are all UML Classes; ValueType and Enumeration are DataTypes.
+ */
+export function namespaceMetaclass(kind: string | undefined): string {
+  switch (kind) {
+    case 'block': case 'constraintBlock': case 'interface': case 'requirement': return 'Class';
+    case 'valueType': case 'enumeration': return 'DataType';
+    default: return kind ?? 'element';
+  }
 }
 
 export function qualifiedName(namespace: readonly string[], name: string): string {

@@ -145,7 +145,7 @@ function useCaseRepo(): SysmlRepository {
   rel('a2', 'useCaseAssociation', 'user', 'ucView');
   rel('a3', 'useCaseAssociation', 'tech', 'ucCal');
   rel('inc', 'include', 'ucSet', 'ucView');
-  rel('ext', 'extend', 'ucAlarm', 'ucSet', { extensionPointId: 'ep1', name: 'temp > 90' });
+  rel('ext', 'extend', 'ucAlarm', 'ucSet', { extensionPointId: 'ep1', condition: 'temp > 90' });
   rel('gen', 'useCaseGeneralization', 'ucAlarm', 'ucView');
   rel('agen', 'useCaseGeneralization', 'admin', 'user');
   rel('sat', 'useCaseSatisfy', 'ucSet', 'req1');

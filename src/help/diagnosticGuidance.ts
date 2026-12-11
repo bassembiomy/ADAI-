@@ -44,6 +44,8 @@ export const SEQUENCE_DIAGNOSTIC_GUIDANCE: Record<string, string> = {
 export const USE_CASE_DIAGNOSTIC_GUIDANCE: Record<string, string> = {
   MISSING_ACTOR_GENERALIZATION: 'An Actor’s general role is missing. Repair its generalization reference.',
   ACTOR_GENERALIZATION_CYCLE: 'Actor generalization forms a cycle. Remove the cyclic reference.',
+  ACTOR_NAME_REQUIRED: 'An Actor must have a name (UML 2.5 §18.2.1). Enter a name in the Properties panel.',
+  USE_CASE_NAME_REQUIRED: 'A Use Case must have a name (UML 2.5 §18.2.5). Enter a name in the Properties panel.',
   MISSING_SUBJECT_REALIZATION_BLOCK: 'The Subject’s realization is missing or not a Block. Choose an existing Block.',
   MISSING_USE_CASE_SUBJECT: 'The owning Subject is missing. Select an existing Subject.',
   MISSING_EXTENSION_POINT_DEF: 'A listed extension point is missing. Repair the use case’s extension-point list.',

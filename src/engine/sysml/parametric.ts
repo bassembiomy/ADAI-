@@ -9,7 +9,9 @@ import { isSameOrSubtype } from './policy';
  * properties). The ends of such a binding are `ParametricEnd`s.
  */
 export function isParametricEnd(end: unknown): end is ParametricEnd {
-  return typeof end === 'object' && end !== null && 'propertyId' in end;
+  // A path-based connector end (ConnectorEnd) may carry a propertyId too (a value-property end of an IBD connector);
+  // a parametric end has no path.
+  return typeof end === 'object' && end !== null && 'propertyId' in end && !('path' in end);
 }
 
 export function isParametricBinding(connector: ConnectorUsage): boolean {
@@ -62,8 +64,26 @@ export function resolveParametricEnd(
 }
 
 /** A bound value must have the same type at both ends, or a subtype at one (SysML 1.6 §10.3.2.3). */
-function typesBindable(repo: SysmlRepository, a: string, b: string): boolean {
-  return isSameOrSubtype(repo, a, b) || isSameOrSubtype(repo, b, a);
+export function typesBindable(repo: SysmlRepository, a: string, b: string): boolean {
+  return isSameOrSubtype(repo, a, b) || isSameOrSubtype(repo, b, a)
+    || isValueTypeSubtype(repo, a, b) || isValueTypeSubtype(repo, b, a);
+}
+
+/** A ValueType specializing another through drawn Generalizations (UML 2.5.1 §9.9.7; Blocks are handled by isSameOrSubtype). */
+function isValueTypeSubtype(repo: SysmlRepository, candidateId: string, originalId: string): boolean {
+  const visited = new Set<string>();
+  const queue = [candidateId];
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    if (visited.has(current)) continue;
+    visited.add(current);
+    for (const relationship of Object.values(repo.relationships)) {
+      if (relationship.kind !== 'generalization' || relationship.sourceId !== current) continue;
+      if (relationship.targetId === originalId) return true;
+      queue.push(relationship.targetId);
+    }
+  }
+  return false;
 }
 
 export function validateParametricBinding(repo: SysmlRepository, connector: ConnectorUsage): SysmlDiagnostic[] {

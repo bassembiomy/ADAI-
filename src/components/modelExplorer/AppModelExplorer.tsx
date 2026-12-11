@@ -52,6 +52,7 @@ import { resolveActiveSysmlDiagramTarget } from '../../services/sysmlDiagramTarg
 import { resolveInteractionContext } from '../../features/sysml/interactionContext';
 import { migrateV3ToV4 } from '../../engine/sysml/persistence/migrateV3ToV4';
 import type { SysmlRepositoryV4 } from '../../engine/sysml/domain';
+import { toGatewayId } from '../sysml/sysmlCommandAdapter';
 
 export interface CapabilityActionContext {
   activeDiagramId?: string;
@@ -147,9 +148,12 @@ export function resolveCreationContext(
     };
   }
 
-  const canonicalRepo: SysmlRepositoryV4 = (sysml as any)?.elements
+  const isV4Input = Boolean((sysml as any)?.elements);
+  const canonicalRepo: SysmlRepositoryV4 = isV4Input
     ? (sysml as unknown as SysmlRepositoryV4)
     : migrateV3ToV4(sysml);
+  // The gateway of a V3 repository names the root package 'model', not V4's 'pkg-root'.
+  const toOwner = (id: string) => (isV4Input ? id : toGatewayId(id));
 
   const resolved = resolveInteractionContext({
     repository: canonicalRepo,
@@ -160,7 +164,7 @@ export function resolveCreationContext(
 
   if (resolved.status === 'resolved') {
     return {
-      ownerId: resolved.ownerId,
+      ownerId: toOwner(resolved.ownerId),
       diagramId: resolved.diagramId,
     };
   }

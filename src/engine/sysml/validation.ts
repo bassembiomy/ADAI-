@@ -1,5 +1,6 @@
-import { qualifiedName, type BlockDefinition, type SysmlRelationship, type SysmlRepository } from './model';
+import { qualifiedName, namespaceMetaclass, type BlockDefinition, type SysmlRelationship, type SysmlRepository } from './model';
 import { validateRequirementContainment } from './requirements';
+import { isRequirementRelationKind, requirementRelationEndsLegal } from './requirementEndpoints';
 import { classifyRelationship, parsePolicyDiagnostic } from './policy';
 import {
   validateUseCaseElement,
@@ -12,6 +13,7 @@ import { activityNestedIds, validateActivities } from './activity';
 import { interactionNestedIds, validateInteractions } from './interaction';
 import { isParametricBinding, validateParametricBinding } from './parametric';
 import { connectorEndOf, resolveConnectorEnd } from './connectorEnds';
+import { validateItemFlow } from './ibd';
 import { resolveRepositoryEndpoint, resolveSemanticEndpoint, type SemanticEndpointContext } from './semanticEndpointIndex';
 import { validateAssociationEnds } from './bdd';
 import { effectiveSupertypeIds } from './services/supertypes';
@@ -48,6 +50,7 @@ export function validateSysmlRepository(repo: SysmlRepository, context?: Semanti
   ] as const;
   const nestedFeatures = Object.values(repo.definitions).flatMap(definition =>
     definition.kind === 'block' ? [...definition.properties, ...definition.ports]
+      : definition.kind === 'interface' ? (definition.properties ?? [])
       : definition.kind === 'constraintBlock' ? definition.parameters
       : definition.kind === 'activity' ? activityNestedIds(definition).map(id => ({ id }))
       : definition.kind === 'interaction' ? interactionNestedIds(definition).map(id => ({ id })) : []);
@@ -85,13 +88,33 @@ export function validateSysmlRepository(repo: SysmlRepository, context?: Semanti
     }
   }
 
+  // UML 2.5 §7.8.2.4 / §7.8.12: members of one namespace are distinguishable by name only within a metaclass.
   const names = new Map<string, string>();
-  for (const element of [...Object.values(repo.definitions), ...Object.values(repo.requirements)]) {
-    const name = qualifiedName(element.namespace, element.name);
-    const previous = names.get(name);
+  const namedMembers: Array<{ id: string; name: string; kind?: string; namespace: readonly string[] }> = [
+    ...Object.values(repo.definitions), ...Object.values(repo.requirements),
+    ...Object.values(repo.packages).filter(pkg => pkg.id !== 'model'),
+  ];
+  for (const element of namedMembers) {
+    const name = qualifiedName(element.namespace ?? [], element.name);
+    const key = `${namespaceMetaclass(element.kind)}\u0000${name}`;
+    const previous = names.get(key);
     if (previous && previous !== element.id) {
       error('DUPLICATE_QUALIFIED_NAME', element.id, 'name', `Qualified name ${name} is also used by ${previous}`);
-    } else names.set(name, element.id);
+    } else names.set(key, element.id);
+  }
+
+  // Tool policy (Cameo warns): a Requirement Id identifies the requirement to people, so it should be unique.
+  const requirementIds = new Map<string, string>();
+  for (const requirement of Object.values(repo.requirements)) {
+    const normalized = requirement.requirementId?.trim().toLocaleUpperCase();
+    if (!normalized) continue;
+    const previous = requirementIds.get(normalized);
+    if (previous) {
+      diagnostics.push({
+        code: 'DUPLICATE_REQUIREMENT_ID', severity: 'warning', elementId: requirement.id, propertyPath: 'requirementId',
+        message: `Requirement Id ${requirement.requirementId} is also used by ${previous}`,
+      });
+    } else requirementIds.set(normalized, requirement.id);
   }
 
   const ownerIds = new Set([...Object.keys(repo.definitions), ...Object.keys(repo.usages), ...all.map(e => e.id)]);
@@ -120,6 +143,21 @@ export function validateSysmlRepository(repo: SysmlRepository, context?: Semanti
       }
     }
     for (const port of definition.ports) validateMultiplicity(port.id, port.multiplicity.lower, port.multiplicity.upper, error);
+    // UML §9.9.4 / §7.8.2.4: the features a Block owns are distinguishable by name. (A property that hides an
+    // inherited one is legal, UML §9.2.3.3, and is not a duplicate: only the Block's own features are compared.)
+    const featureNames = new Set<string>();
+    for (const feature of [...definition.properties, ...definition.ports]) {
+      if (feature.name && featureNames.has(feature.name)) {
+        error('DUPLICATE_FEATURE_NAME', feature.id, 'name', `Feature name ${feature.name} is duplicated in ${definition.name}`);
+      }
+      featureNames.add(feature.name);
+    }
+    // UML §11.2 / §9.5.3: a Block that is composed of itself with at least one required part contains itself forever.
+    for (const property of definition.properties) {
+      if (property.kind === 'part' && property.typeId === definition.id && property.multiplicity.lower >= 1) {
+        error('COMPOSITE_SELF_CONTAINMENT', property.id, 'multiplicity', `Block ${definition.name} has a required part of its own type (lower bound ${property.multiplicity.lower}); it would contain itself without end`);
+      }
+    }
     for (const signalId of definition.receptions ?? []) {
       if (repo.definitions[signalId]?.kind !== 'signal') {
         error('MISSING_RECEPTION_SIGNAL', definition.id, 'receptions', `Block ${definition.name} receives a Signal that does not exist`);
@@ -139,6 +177,19 @@ export function validateSysmlRepository(repo: SysmlRepository, context?: Semanti
     }
   }
 
+  // SysML 1.6 §9.3.2.7: an InterfaceBlock owns flow properties typed by a ValueType, Enumeration, Signal or Block.
+  for (const definition of Object.values(repo.definitions)) {
+    if (definition.kind !== 'interface') continue;
+    for (const property of definition.properties ?? []) {
+      if (property.kind !== 'flow') error('INVALID_PROPERTY_KIND', property.id, 'kind', `${property.name} is a ${property.kind} property; an InterfaceBlock owns flow properties only`);
+      const type = property.typeId ? repo.definitions[property.typeId] : undefined;
+      if (property.typeId && !type) error('TYPE_NOT_FOUND', property.id, 'typeId', `Flow property ${property.name} is typed by ${property.typeId}, which does not exist`);
+      else if (type && !['valueType', 'enumeration', 'signal', 'block'].includes(type.kind)) {
+        error('INVALID_PROPERTY_TYPE', property.id, 'typeId', `Flow property ${property.name} must be typed by a ValueType, Enumeration, Signal or Block, but ${type.name} is a ${type.kind}`);
+      }
+    }
+  }
+
   diagnostics.push(...validateRepositoryPorts(repo));
   diagnostics.push(...validateDefinitionRules(repo));
   diagnostics.push(...validateActivities(repo));
@@ -150,6 +201,10 @@ export function validateSysmlRepository(repo: SysmlRepository, context?: Semanti
       for (const side of ['source', 'target'] as const) {
         const end = connectorEndOf(connector, side);
         if (end) diagnostics.push(...resolveConnectorEnd(repo, connector.ownerId, end, side, connector.id).diagnostics);
+      }
+      // An item flow over an InterfaceBlock without flow properties cannot be checked (SysML 1.6 §9.3.2.9): a warning.
+      if (connector.itemFlowId) {
+        diagnostics.push(...validateItemFlow(repo, connector.id).filter(d => d.code === 'ITEM_FLOW_NO_MATCHING_FLOW_PROPERTY' && d.severity === 'warning'));
       }
     }
   }
@@ -188,6 +243,9 @@ export function validateSysmlRepository(repo: SysmlRepository, context?: Semanti
         .filter(diagnostic => diagnostic.code !== 'INVALID_MULTIPLICITY'));
     }
 
+    if (relationship.kind === 'composition' && relationship.sourceId === relationship.targetId && (relationship.targetMultiplicity?.lower ?? 0) >= 1) {
+      error('COMPOSITE_SELF_CONTAINMENT', relationship.id, 'targetMultiplicity', `Composition ${relationship.id} makes a Block a required part of itself (lower bound ${relationship.targetMultiplicity!.lower})`);
+    }
     if (relationship.sourceMultiplicity) {
       validateMultiplicity(relationship.id, relationship.sourceMultiplicity.lower, relationship.sourceMultiplicity.upper, error);
       if (relationship.kind === 'composition' && (relationship.sourceMultiplicity.upper === '*' || relationship.sourceMultiplicity.upper > 1)) {
@@ -317,22 +375,19 @@ function checkRelationshipDirection(
   const sourceRequirement = Boolean(repo.requirements[relationship.sourceId]);
   const targetRequirement = Boolean(repo.requirements[relationship.targetId]);
   switch (relationship.kind) {
-    case 'deriveReqt':
-    case 'copy': return sourceRequirement && targetRequirement
-      ? { valid: true, reason: '' }
-      : { valid: false, reason: `${relationship.kind} requires Requirement to Requirement endpoints.` };
     case 'composition': return !sourceRequirement && !targetRequirement
       ? { valid: true, reason: '' }
       : { valid: false, reason: 'Composition must not involve Requirement endpoints.' };
-    case 'satisfy': return !sourceRequirement && targetRequirement
-      ? { valid: true, reason: '' }
-      : { valid: false, reason: 'Satisfy requires a non-Requirement source and a Requirement target.' };
-    case 'verify': return (Boolean(repo.verificationCases[relationship.sourceId]) || resolveRepositoryEndpoint(repo, relationship.sourceId)?.family === 'interaction' || ['simulationTarget', 'state'].includes(context?.externalEndpoints?.get(relationship.sourceId)?.family ?? '')) && targetRequirement
-      ? { valid: true, reason: '' }
-      : { valid: false, reason: 'Verify requires a Verification Case, Interaction or simulation target source and a Requirement target.' };
-    case 'refine': return !sourceRequirement && targetRequirement
-      ? { valid: true, reason: '' }
-      : { valid: false, reason: 'Refine requires a non-Requirement source and a Requirement target.' };
+    case 'deriveReqt':
+    case 'copy':
+    case 'satisfy':
+    case 'verify':
+    case 'refine': {
+      const end = (id: string, isRequirement: boolean) => ({ isRequirement, known: resolveSemanticEndpoint(repo, id, context) !== undefined });
+      return requirementRelationEndsLegal(relationship.kind, end(relationship.sourceId, sourceRequirement), end(relationship.targetId, targetRequirement))
+        ? { valid: true, reason: '' }
+        : { valid: false, reason: `${relationship.kind} has endpoints that are not legal for SysML 1.6 §16 (see requirementEndpoints).` };
+    }
     default: return { valid: true, reason: '' };
   }
 }

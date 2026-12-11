@@ -2,6 +2,14 @@
 
 const assert = require('assert');
 const { createProjectFileController } = require('./projectFileController.cjs');
+const path = require('path');
+
+// The controller resolves paths with the host's `path` module. The test used Windows literals (C:\\work\\...),
+// which only resolve as absolute paths on Windows; on Linux/macOS path.resolve made them relative to the cwd, so
+// the receipt paths differed and the path-traversal cases were not exercised. Build absolute host paths (identical
+// strings on Windows).
+const TEST_ROOT = process.platform === 'win32' ? 'C:\\' : '/';
+const hostPath = (...segments) => path.join(TEST_ROOT, ...segments);
 
 console.log('Running projectFileController tests...');
 
@@ -73,7 +81,7 @@ console.log('Running projectFileController tests...');
     writeProjectFile: mockWriteProjectFile,
     randomUUID: mockRandomUUID,
     fsImpl: mockFs,
-    snapshotBaseDir: 'C:\\work',
+    snapshotBaseDir: hostPath('work'),
   });
 
   controller.registerIpc();
@@ -87,11 +95,11 @@ console.log('Running projectFileController tests...');
   assert.deepStrictEqual(await handlers['project-open-dialog'](), { status: 'cancelled' });
 
   // 3. Open dialog success
-  fileStore.set('C:\\work\\Pump.adia', { version: '1.0' });
-  dialogOpenResult = { canceled: false, filePaths: ['C:\\work\\Pump.adia'] };
+  fileStore.set(hostPath('work', 'Pump.adia'), { version: '1.0' });
+  dialogOpenResult = { canceled: false, filePaths: [hostPath('work', 'Pump.adia')] };
   const openRes = await handlers['project-open-dialog']();
   assert.strictEqual(openRes.status, 'opened');
-  assert.strictEqual(openRes.filePath, 'C:\\work\\Pump.adia');
+  assert.strictEqual(openRes.filePath, hostPath('work', 'Pump.adia'));
   assert.strictEqual(openRes.token, 'token-1');
 
   // Active path is NOT set on read, only on accept-open or save
@@ -100,7 +108,7 @@ console.log('Running projectFileController tests...');
   // 4. Accept open token handshake
   const acceptRes1 = await handlers['project-accept-open']({}, { token: 'token-1' });
   assert.deepStrictEqual(acceptRes1, { accepted: true });
-  assert.strictEqual(controller.getActivePath(), 'C:\\work\\Pump.adia');
+  assert.strictEqual(controller.getActivePath(), hostPath('work', 'Pump.adia'));
 
   // Stale token reject
   const acceptRes2 = await handlers['project-accept-open']({}, { token: 'token-1' });
@@ -109,34 +117,34 @@ console.log('Running projectFileController tests...');
   // 5. Save with active path (skips dialog)
   const saveRes1 = await handlers['project-save']({}, { version: '1.0', name: 'Saved' });
   assert.strictEqual(saveRes1.status, 'saved');
-  assert.strictEqual(saveRes1.filePath, 'C:\\work\\Pump.adia');
+  assert.strictEqual(saveRes1.filePath, hostPath('work', 'Pump.adia'));
 
   // 6. Save As (triggers dialog)
-  dialogSaveResult = { canceled: false, filePath: 'C:\\work\\PumpNew.adia' };
+  dialogSaveResult = { canceled: false, filePath: hostPath('work', 'PumpNew.adia') };
   const saveAsRes = await handlers['project-save-as']({}, { version: '1.0', name: 'SaveAs' });
   assert.strictEqual(saveAsRes.status, 'saved');
-  assert.strictEqual(saveAsRes.filePath, 'C:\\work\\PumpNew.adia');
-  assert.strictEqual(controller.getActivePath(), 'C:\\work\\PumpNew.adia');
+  assert.strictEqual(saveAsRes.filePath, hostPath('work', 'PumpNew.adia'));
+  assert.strictEqual(controller.getActivePath(), hostPath('work', 'PumpNew.adia'));
 
   // 7. Save As cancellation preserves active path
   dialogSaveResult = { canceled: true, filePath: '' };
   const saveAsCancelRes = await handlers['project-save-as']({}, { version: '1.0', name: 'Cancel' });
   assert.strictEqual(saveAsCancelRes.status, 'cancelled');
-  assert.strictEqual(controller.getActivePath(), 'C:\\work\\PumpNew.adia');
+  assert.strictEqual(controller.getActivePath(), hostPath('work', 'PumpNew.adia'));
 
   // 8. openExternal sends project-open-requested
-  fileStore.set('C:\\work\\External.adia', { version: '1.0', name: 'Ext' });
-  controller.openExternal('C:\\work\\External.adia', mockWindow);
+  fileStore.set(hostPath('work', 'External.adia'), { version: '1.0', name: 'Ext' });
+  controller.openExternal(hostPath('work', 'External.adia'), mockWindow);
 
   const request = sentMessages.find(([ch]) => ch === 'project-open-requested')[1];
   assert.strictEqual(request.token, 'token-2');
-  assert.strictEqual(request.filePath, 'C:\\work\\External.adia');
+  assert.strictEqual(request.filePath, hostPath('work', 'External.adia'));
   assert.deepStrictEqual(request.data, { version: '1.0', name: 'Ext' });
 
   // Accept external open token
   const acceptExt = await handlers['project-accept-open']({}, { token: 'token-2' });
   assert.deepStrictEqual(acceptExt, { accepted: true });
-  assert.strictEqual(controller.getActivePath(), 'C:\\work\\External.adia');
+  assert.strictEqual(controller.getActivePath(), hostPath('work', 'External.adia'));
 
   // 9. Snapshot save and reload via IPC
   assert(typeof handlers['project-save-snapshot'] === 'function', 'project-save-snapshot handler must be registered');
@@ -150,24 +158,24 @@ console.log('Running projectFileController tests...');
   };
 
   const receipt = await handlers['project-save-snapshot']({}, sampleSnapshot, {
-    targetPath: 'C:\\work\\snapshot_test.adia',
-    allowedBaseDir: 'C:\\work'
+    targetPath: hostPath('work', 'snapshot_test.adia'),
+    allowedBaseDir: hostPath('work')
   });
 
-  assert.strictEqual(receipt.filePath, 'C:\\work\\snapshot_test.adia');
+  assert.strictEqual(receipt.filePath, hostPath('work', 'snapshot_test.adia'));
   assert(receipt.contentHash && receipt.contentHash.length === 64, 'contentHash must be a 64-char sha256 hex string');
   assert(receipt.modelFingerprint && receipt.modelFingerprint.length === 64, 'modelFingerprint must be a 64-char sha256 hex string');
   assert.strictEqual(receipt.revision, 3);
 
   const legacyReceipt = await controller.saveSnapshot(sampleSnapshot, {
-    targetPath: 'C:\\work\\legacy_snapshot.json'
+    targetPath: hostPath('work', 'legacy_snapshot.json')
   });
-  assert.strictEqual(legacyReceipt.filePath, 'C:\\work\\legacy_snapshot.adia');
+  assert.strictEqual(legacyReceipt.filePath, hostPath('work', 'legacy_snapshot.adia'));
   assert.strictEqual((await controller.reloadSnapshot(legacyReceipt)).revision, 3);
 
   // Reload snapshot
   const reloaded = await handlers['project-reload-snapshot']({}, receipt, {
-    allowedBaseDir: 'C:\\work'
+    allowedBaseDir: hostPath('work')
   });
   assert.strictEqual(reloaded.projectId, 'test_p1');
   assert.strictEqual(reloaded.revision, 3);
@@ -178,8 +186,8 @@ console.log('Running projectFileController tests...');
   await assert.rejects(
     async () => {
       await handlers['project-save-snapshot']({}, sampleSnapshot, {
-        targetPath: 'C:\\other\\forbidden.adia',
-        allowedBaseDir: 'C:\\work'
+        targetPath: hostPath('other', 'forbidden.adia'),
+        allowedBaseDir: hostPath('work')
       });
     },
     /PATH_TRAVERSAL_DETECTED/
@@ -189,8 +197,8 @@ console.log('Running projectFileController tests...');
   await assert.rejects(
     async () => {
       await handlers['project-save-snapshot']({}, sampleSnapshot, {
-        targetPath: 'C:\\other\\renderer_escape.adia',
-        allowedBaseDir: 'C:\\'
+        targetPath: hostPath('other', 'renderer_escape.adia'),
+        allowedBaseDir: TEST_ROOT
       });
     },
     /PATH_TRAVERSAL_DETECTED/
@@ -200,7 +208,7 @@ console.log('Running projectFileController tests...');
   await assert.rejects(
     async () => {
       await handlers['project-save-snapshot']({}, sampleSnapshot, {
-        targetPath: 'C:\\work-evil\\prefix_escape.adia'
+        targetPath: hostPath('work-evil', 'prefix_escape.adia')
       });
     },
     /PATH_TRAVERSAL_DETECTED/
