@@ -616,8 +616,16 @@ describe('Binding connectors (SysML 1.6 §8.3.2.3)', () => {
 
   it('§8.3.2.3 a binding between a value property of the context and one of a part (sysSpeed = motor.speed) is legal', () => {
     const state = bindingFixture();
-    const o = connect(state, { contextId: 'System', kind: 'binding', source: { occurrenceId: 'sysSpeed' }, target: P(['motor']) });
+    // Corrected in verification: the target end is the value property motor.speed, not the part motor.
+    const o = connect(state, { contextId: 'System', kind: 'binding', source: { path: [], propertyId: 'sysSpeed' }, target: { path: ['motor'], propertyId: 'speed' } } as any);
     expect(o.committed, JSON.stringify(o.diagnostics)).toBe(true);
+  });
+
+  it('§8.3.2.3 a binding between a value property (Real) and a part (Motor) is rejected: the types are not compatible', () => {
+    const state = bindingFixture();
+    const o = connect(state, { contextId: 'System', kind: 'binding', source: { path: [], propertyId: 'sysSpeed' }, target: P(['motor']) } as any);
+    expect(o.committed).toBe(false);
+    expect(codes(o)).toContain('INCOMPATIBLE_BINDING_TYPE');
   });
 });
 
