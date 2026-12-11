@@ -61,7 +61,7 @@ Work happens in the worktree `/home/user/ADAI-wt` (branch `ibd-features`) and is
 
 | Step | Status |
 |------|--------|
-| Acceptance (Opus) | running |
-| Implementation (Sonnet) | open |
+| Acceptance (Opus) | done (71 cases) |
+| Implementation (Sonnet) | done, merged into automative |
 | Regression (Haiku) | open |
 | Verification (Opus) | open |
