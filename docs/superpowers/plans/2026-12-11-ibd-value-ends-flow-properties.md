@@ -63,5 +63,5 @@ Work happens in the worktree `/home/user/ADAI-wt` (branch `ibd-features`) and is
 |------|--------|
 | Acceptance (Opus) | done (71 cases) |
 | Implementation (Sonnet) | done, merged into automative |
-| Regression (Haiku) | open |
-| Verification (Opus) | open |
+| Regression (Haiku) | done, 0 new e2e failures |
+| Verification (Opus) | done; inherited flow properties added (d10f9fc) |

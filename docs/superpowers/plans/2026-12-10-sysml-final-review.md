@@ -39,11 +39,11 @@ Acceptance command: `npx vitest run src/engine/sysml/review`
 
 | Step | Status | Notes |
 |------|--------|-------|
-| Acceptance | in progress | 5 Opus authors |
-| Triage | open | |
-| Fixes | open | |
-| Regression | open | |
-| Verification | open | |
+| Acceptance | done | 5 suites, 497 cases + 2 follow-ups |
+| Triage | done | see below |
+| Fixes | done | G1–G4, R7; I8 / I10 implemented as features (plan 2026-12-11) |
+| Regression | done | SysML unit suites green except pre-existing helpCoverage; SysML e2e 58 pass / 34 fail before and after, 0 new failures |
+| Verification | done | the four user projects opened in the app: every diagram kind renders, no page errors, Validate clean, Generate C/H passes its structural check |
 
 ## Triage
 
