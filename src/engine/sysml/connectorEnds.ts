@@ -340,11 +340,17 @@ export function validatePathConnector(repo: SysmlRepository, connector: Connecto
 
   if (s.key === t.key) diagnostics.push(diag('SELF_CONNECTOR', connector.id, 'targetPortId', 'A connector cannot connect a port to itself'));
 
-  // Value-property ends (SysML 1.6 §8.3.2.3): a binding equates the two values, so their types must be bindable
-  // (same type or one a subtype of the other). No port direction rules apply to a value property.
-  if (connector.kind === 'binding' && s.valueProperty && t.valueProperty && !typesBindable(repo, s.valueProperty.typeId, t.valueProperty.typeId)) {
-    diagnostics.push(diag('INCOMPATIBLE_BINDING_TYPE', connector.id, 'targetEnd',
-      `Binding connector cannot bind incompatible types ${s.valueProperty.typeId} and ${t.valueProperty.typeId}`));
+  // Value-property ends (SysML 1.6 §8.3.2.3): a binding equates the two ends, so their types must be bindable
+  // (same type or one a subtype of the other). The other end may be a value property, a part (its type) or a port
+  // (its type). No port direction rules apply to a value property.
+  if (connector.kind === 'binding' && (s.valueProperty || t.valueProperty)) {
+    const typeOfEnd = (end: ResolvedConnectorEnd): string | undefined => end.valueProperty?.typeId ?? end.port?.typeId ?? (end.port ? undefined : end.part?.typeId);
+    const sourceType = typeOfEnd(s);
+    const targetType = typeOfEnd(t);
+    if (sourceType && targetType && !typesBindable(repo, sourceType, targetType)) {
+      diagnostics.push(diag('INCOMPATIBLE_BINDING_TYPE', connector.id, 'targetEnd',
+        `Binding connector cannot bind incompatible types ${sourceType} and ${targetType}`));
+    }
   }
 
   // Two ports on the frame of the same context (pass-through, UML 2.5 §11.8.1): the boundary ports are seen from

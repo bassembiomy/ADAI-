@@ -3614,6 +3614,9 @@ function executeSysmlCommandCore(
         ? command.diagramId
         : isBlockIbdContext ? 'ibd' : undefined);
     const requestedElementIds: string[] = [];
+    // Value property symbols carry their position relative to the symbol that contains them (frame or part);
+    // with no explicit position the width is 0 and the canvas lays the symbol out itself.
+    const valueSymbolIds = new Set<string>();
     const presentedIds = new Set(diagramPresentations[command.diagramId]?.elementIds ?? []);
     const ibdContextId = diagramKind === 'ibd'
       ? (isBlockIbdContext ? command.diagramId : (state.repository.diagrams[command.diagramId]?.contextElementId ?? state.repository.diagrams[command.diagramId]?.ownerId))
@@ -3621,6 +3624,7 @@ function executeSysmlCommandCore(
     for (const elementId of command.elementIds) {
       // A value property symbol of the IBD (`sysSpeed`, `motor/speed`) is presented under its presentation id.
       if (ibdContextId && valuePropertyOfSymbolId(state.repository, ibdContextId, elementId)) {
+        valueSymbolIds.add(elementId);
         if (!requestedElementIds.includes(elementId)) requestedElementIds.push(elementId);
         continue;
       }
@@ -3728,8 +3732,12 @@ function executeSysmlCommandCore(
     const addedIds = requestedElementIds.filter(id => !existingSet.has(id));
     const newRecords = Object.fromEntries(addedIds.map(semanticElementId => {
       const explicit = command.coordinates?.[semanticElementId];
-      const existing = coordinates[semanticElementId] ?? currentPres.presentations[semanticElementId]?.bounds;
-      const bounds = {
+      const existing = valueSymbolIds.has(semanticElementId)
+        ? undefined
+        : coordinates[semanticElementId] ?? currentPres.presentations[semanticElementId]?.bounds;
+      const bounds = valueSymbolIds.has(semanticElementId) && !explicit
+        ? { x: 0, y: 0, width: 0, height: 0 }
+        : {
         x: explicit?.x ?? existing?.x ?? 80,
         y: explicit?.y ?? existing?.y ?? 80,
         width: explicit?.width ?? existing?.width ?? 160,

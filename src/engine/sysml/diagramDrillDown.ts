@@ -112,10 +112,6 @@ function idTaken(repo: SysmlRepository, presentations: DiagramPresentations, id:
     typeof collection === 'object' && collection !== null && !Array.isArray(collection) && id in (collection as Record<string, unknown>));
 }
 
-const VALUE_PROPERTY_WIDTH = 150;
-const VALUE_PROPERTY_HEIGHT = 28;
-const VALUE_PROPERTY_GAP = 6;
-
 export interface ValuePropertySymbol {
   /** Presentation id: `sysSpeed` for the context, `motor/speed` for a part. */
   id: string;
@@ -246,28 +242,6 @@ export function planBlockIbd(repo: SysmlRepository, diagramPresentations: Diagra
     .map(connector => connector.id);
   // Value properties that end the context's connectors are presented with them (Cameo "Display Parts/Ports").
   const valueIds = [...new Set(connectorIds.flatMap(id => valuePropertyEndsOf(repo.connectors[id])))];
-  const frame = coordinates[blockId];
-  const frameValues = valueIds.filter(id => !id.includes('/'));
-  frameValues.forEach((id, index) => {
-    coordinates[id] = {
-      x: frame.x + 20 + index * (VALUE_PROPERTY_WIDTH + VALUE_PROPERTY_GAP),
-      y: frame.y + frame.height - VALUE_PROPERTY_HEIGHT - 12,
-      width: VALUE_PROPERTY_WIDTH, height: VALUE_PROPERTY_HEIGHT,
-    };
-  });
-  const perPart = new Map<string, number>();
-  for (const id of valueIds.filter(entry => entry.includes('/'))) {
-    const owner = id.slice(0, id.lastIndexOf('/'));
-    const box = coordinates[owner];
-    const index = perPart.get(owner) ?? 0;
-    perPart.set(owner, index + 1);
-    if (!box) continue;
-    coordinates[id] = {
-      x: box.x + 10, y: box.y + box.height - (index + 1) * (VALUE_PROPERTY_HEIGHT + VALUE_PROPERTY_GAP) - 6,
-      width: Math.min(VALUE_PROPERTY_WIDTH, box.width - 20), height: VALUE_PROPERTY_HEIGHT,
-    };
-  }
-
   return {
     ok: true,
     diagramId,

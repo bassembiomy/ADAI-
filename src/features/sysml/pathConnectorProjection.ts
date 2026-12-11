@@ -80,7 +80,8 @@ function partsAlongPath(repo: SysmlRepository, contextId: string, end: Connector
   for (let depth = 1; depth <= end.path.length; depth += 1) {
     const prefix = end.path.slice(0, depth);
     const property = findBlockProperty(repo, ownerTypeId, prefix[depth - 1]);
-    if (!property) break;
+    // Only part and reference properties are parts: `motor/speed` names a value property symbol, not a part.
+    if (!property || (property.kind !== 'part' && property.kind !== 'reference')) break;
     const id = pathPartId(repo, contextId, prefix);
     parts.push({
       id,

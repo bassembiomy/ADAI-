@@ -4860,6 +4860,8 @@ const ADIA = () => {
   } | null>(null);
 
   // IBD context menu on the frame / a part symbol ("Show value properties", Cameo "Display Parts/Ports").
+  // Dragging a value property symbol inside its frame / part symbol; the drop stores its position (relative to the owner).
+  const [valueSymbolDrag, setValueSymbolDrag] = useState<{ id: string; dx: number; dy: number } | null>(null);
   const [ibdSymbolMenu, setIbdSymbolMenu] = useState<{ x: number; y: number; path: string[] } | null>(null);
 
   // Simulation state
@@ -5412,7 +5414,7 @@ const ADIA = () => {
   // properties of the context Block) or inside a part symbol (value properties of the part's type), for each
   // presented value-property id (`sysSpeed`, `motor/speed`). Their geometry follows the symbol that contains them.
   const ibdValueRects = useMemo(() => {
-    const map = new Map<string, { id: string; ownerKey: string; label: string; x: number; y: number; width: number; height: number }>();
+    const map = new Map<string, { id: string; ownerKey: string; label: string; x: number; y: number; width: number; height: number; ownerX: number; ownerY: number; ownerW: number; ownerH: number }>();
     if (diagramMode !== 'ibd') return map;
     const presented = sysmlDiagramPresentations[activeSysmlDiagramId]?.elementIds ?? [];
     const groups = new Map<string, Array<{ id: string; label: string }>>();
@@ -5424,31 +5426,41 @@ const ADIA = () => {
       groups.set(ownerKey, [...(groups.get(ownerKey) ?? []), { id, label }]);
     }
     const H = 24;
+    const stored = (id: string) => {
+      const bounds = sysmlDiagramPresentations[activeSysmlDiagramId]?.presentations?.[id]?.bounds;
+      // A stored position is relative to the owner symbol; width 0 means "not placed yet".
+      return bounds && (bounds.width ?? 0) > 0 ? bounds : undefined;
+    };
     groups.forEach((items, ownerKey) => {
+      let owner: { x: number; y: number; w: number; h: number };
       if (ownerKey === '') {
         const block = blocksById.get(currentLayerId);
-        const frame = { x: block?.ibdX ?? 50, y: block?.ibdY ?? 50, w: block?.ibdWidth ?? 1200, h: block?.ibdHeight ?? 800 };
-        const W = 150;
-        const perRow = Math.max(1, Math.floor((frame.w - 32) / (W + 8)));
-        const rows = Math.ceil(items.length / perRow);
-        items.forEach((item, index) => {
-          map.set(item.id, {
-            ...item, ownerKey, width: W, height: H,
-            x: frame.x + 16 + (index % perRow) * (W + 8),
-            y: frame.y + frame.h - 10 - (rows - Math.floor(index / perRow)) * (H + 6) + 6,
-          });
-        });
-        return;
+        owner = { x: block?.ibdX ?? 50, y: block?.ibdY ?? 50, w: block?.ibdWidth ?? 1200, h: block?.ibdHeight ?? 800 };
+      } else {
+        const part = partsById.get(ownerKey);
+        if (!part) return;
+        owner = { x: part.x, y: part.y, w: part.width, h: part.height };
       }
-      const part = partsById.get(ownerKey);
-      if (!part) return;
-      const W = Math.max(60, Math.min(150, part.width - 16));
-      items.forEach((item, index) => {
-        map.set(item.id, {
-          ...item, ownerKey, width: W, height: H,
-          x: part.x + 8,
-          y: part.y + part.height - (items.length - index) * (H + 4) - 4,
-        });
+      const unplaced = items.filter(item => !stored(item.id));
+      const W = ownerKey === '' ? 150 : Math.max(60, Math.min(150, owner.w - 16));
+      const perRow = ownerKey === '' ? Math.max(1, Math.floor((owner.w - 32) / (W + 8))) : 1;
+      const rows = Math.ceil(unplaced.length / perRow);
+      items.forEach(item => {
+        const place = stored(item.id);
+        let x: number; let y: number; let width = W; let height = H;
+        if (place) {
+          x = owner.x + (place.x ?? 0); y = owner.y + (place.y ?? 0); width = place.width ?? W; height = place.height ?? H;
+        } else {
+          const index = unplaced.indexOf(item);
+          if (ownerKey === '') {
+            x = owner.x + 16 + (index % perRow) * (W + 8);
+            y = owner.y + owner.h - 10 - (rows - Math.floor(index / perRow)) * (H + 6) + 6;
+          } else {
+            x = owner.x + 8;
+            y = owner.y + owner.h - (unplaced.length - index) * (H + 4) - 4;
+          }
+        }
+        map.set(item.id, { ...item, ownerKey, x, y, width, height, ownerX: owner.x, ownerY: owner.y, ownerW: owner.w, ownerH: owner.h });
       });
     });
     return map;
@@ -7501,6 +7513,15 @@ const ADIA = () => {
   const selectedConnector = useMemo(() => selectedIds.length === 1 ? connectors.find(c => c.id === selectedIds[0]) : null, [selectedIds, connectors]);
   /** The connector inspector edits the stored ConnectorUsage, so editing one field keeps the others. */
   const editedConnector = useMemo(() => selectedConnector ? connectorEditorValue(canonicalSysmlRepository, selectedConnector.id) : undefined, [selectedConnector, canonicalSysmlRepository]);
+  /** The element the property panel shows: a value property symbol (`motor/speed`) stands for the property it names. */
+  const inspectedElementId = useMemo(() => {
+    if (selectedIds.length !== 1) return undefined;
+    if (diagramMode === 'ibd' && ibdValueRects.has(selectedIds[0])) {
+      return valuePropertyOfSymbolId(canonicalSysmlRepository, currentLayerId, selectedIds[0])?.end.propertyId ?? selectedIds[0];
+    }
+    return selectedIds[0];
+  }, [selectedIds, diagramMode, ibdValueRects, canonicalSysmlRepository, currentLayerId]);
+  const selectedValueSymbolId = selectedIds.length === 1 && diagramMode === 'ibd' && ibdValueRects.has(selectedIds[0]) ? selectedIds[0] : undefined;
   const selectedInterfaceRealization = useMemo(() => selectedIds.length === 1 ? interfaceRealizations.find(ir => ir.id === selectedIds[0]) : null, [selectedIds, interfaceRealizations]);
   const emptyInspectorRepoV4 = useMemo(() => createEmptyRepositoryV4(), []);
   const shouldDeriveInspectorV4 = !isPropertiesCollapsed && selectedIds.length > 0;
@@ -9846,6 +9867,40 @@ const ADIA = () => {
     if (!result.committed) result.diagnostics.forEach(d => addError(d.severity, d.message, 'SysML', d.elementId));
   }, [canonicalSysmlRepository, sysmlDiagramPresentations, activeSysmlDiagramId, handleExecuteSysmlCommand, addError]);
 
+  /** Delete on a value property symbol deletes the property from the model (with the impact confirmation), as for a part. */
+  const deleteValueSymbols = useCallback((symbolIds: string[]) => {
+    const propertyIds = [...new Set(symbolIds
+      .map(id => valuePropertyOfSymbolId(canonicalSysmlRepository, currentLayerId, id)?.end.propertyId)
+      .filter((id): id is string => Boolean(id)))];
+    if (propertyIds.length === 0) return;
+    const name = propertyIds.length === 1
+      ? (valuePropertyOfSymbolId(canonicalSysmlRepository, currentLayerId, symbolIds[0])?.property.name ?? propertyIds[0])
+      : `${propertyIds.length} value properties`;
+    const command = { type: 'deleteElements' as const, elementIds: propertyIds, authorizedBaselineIds };
+    const done = () => {
+      setSelectedIds(previous => previous.filter(id => !symbolIds.includes(id)));
+      addError('info', `Deleted value property: ${name}`);
+    };
+    const result = handleExecuteSysmlCommand(command);
+    if (result.committed) { done(); return; }
+    if (result.impact) {
+      const severity = impactSeverity(result.impact, authorizedBaselineIds);
+      setSysmlDeleteConfirm({
+        impact: result.impact,
+        elementName: name,
+        elementKind: 'value property',
+        severity,
+        onConfirm: severity === 'blocked' ? () => {} : () => {
+          const confirmed = handleExecuteSysmlCommand({ ...command, confirmedImpactHash: computeImpactHash(result.impact!) });
+          if (confirmed.committed) done();
+          else confirmed.diagnostics.forEach(d => addError(d.severity, d.message, 'SysML', d.elementId));
+        },
+      });
+      return;
+    }
+    result.diagnostics.forEach(d => addError(d.severity, d.message, 'SysML', d.elementId));
+  }, [canonicalSysmlRepository, currentLayerId, authorizedBaselineIds, handleExecuteSysmlCommand, addError]);
+
   /** The Value Property tool: a value property of the context Block, presented on the IBD. */
   const createValueProperty = useCallback(() => {
     const ownerRes = resolveSysmlCreationOwner(canonicalSysmlRepository, {
@@ -9860,15 +9915,13 @@ const ADIA = () => {
     const owner = canonicalSysmlRepository.definitions[ownerRes.ownerId];
     const existing = owner?.kind === 'block' ? owner.properties.filter(property => property.kind === 'value').length : 0;
     const contextBlock = sysmlCanvasView.blocks.find(b => b.id === currentLayerId);
-    const frameX = contextBlock?.ibdX ?? 50;
-    const frameY = contextBlock?.ibdY ?? 50;
     const frameH = contextBlock?.ibdHeight ?? 800;
     const plan = buildCreateOwnedPropertyCommand(canonicalSysmlRepository, {
       ownerBlockId: ownerRes.ownerId,
       propertyKind: 'value',
       name: `value${existing + 1}`,
       diagramId: activeSysmlDiagramId,
-      presentation: { x: frameX + 16, y: frameY + frameH - 34, width: 150, height: 24 },
+      presentation: { x: 16 + (existing % 6) * 158, y: frameH - 34 - Math.floor(existing / 6) * 30, width: 150, height: 24 },
     });
     if (!plan.ok || !plan.command) {
       plan.diagnostics.forEach(d => addError('error', d.message, 'SysML', d.elementId));
@@ -12879,6 +12932,11 @@ const ADIA = () => {
             deleteStates(selectedStateIds, otherSelectedIds);
           } else if (diagramMode === 'requirements' || diagramMode === 'bdd' || diagramMode === 'package') {
             removeFromDiagram(otherSelectedIds);
+          } else if (diagramMode === 'ibd' && otherSelectedIds.some(id => ibdValueRects.has(id))) {
+            // Value property symbols delete their property from the model; any other selected element keeps its own path.
+            deleteValueSymbols(otherSelectedIds.filter(id => ibdValueRects.has(id)));
+            const rest = otherSelectedIds.filter(id => !ibdValueRects.has(id));
+            if (rest.length > 0) deleteNonStateElements(rest);
           } else {
             deleteNonStateElements(otherSelectedIds);
           }
@@ -12913,7 +12971,7 @@ const ADIA = () => {
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
     };
-  }, [selectedIds, view, deleteState, deleteStates, deleteNonStateElements, executeDeleteState, deleteJunction, deleteTransition, deleteBlock, removeFromDiagram, deleteRelationship, deletePart, deleteConnector, deleteInterfaceRealization, states, junctions, transitions, blocks, relationships, parts, connectors, interfaceRealizations, clipboard, currentLayerId, currentStates, currentJunctions, currentTransitions, canonicalSysmlRepository, sysmlDiagramPresentations, handleExecuteSysmlCommand, addToHistory, undo, redo, addError, handleExportProject, diagramMode, activeSysmlDiagramId, startSimulation, pauseSimulation, resetSimulation, isHierarchyCollapsed, isVariablesCollapsed, isPropertiesCollapsed, isScopeCollapsed]);
+  }, [selectedIds, view, deleteState, deleteStates, deleteNonStateElements, executeDeleteState, deleteJunction, deleteTransition, deleteBlock, removeFromDiagram, ibdValueRects, deleteValueSymbols, deleteRelationship, deletePart, deleteConnector, deleteInterfaceRealization, states, junctions, transitions, blocks, relationships, parts, connectors, interfaceRealizations, clipboard, currentLayerId, currentStates, currentJunctions, currentTransitions, canonicalSysmlRepository, sysmlDiagramPresentations, handleExecuteSysmlCommand, addToHistory, undo, redo, addError, handleExportProject, diagramMode, activeSysmlDiagramId, startSimulation, pauseSimulation, resetSimulation, isHierarchyCollapsed, isVariablesCollapsed, isPropertiesCollapsed, isScopeCollapsed]);
 
   // CODE GENERATION (FULLY FUNCTIONAL WITH USER FEEDBACK)
   const generateCode = useCallback(async () => {
@@ -14367,6 +14425,48 @@ const ADIA = () => {
     });
   }, [parts, sysmlCanvasView, blocksById, culledDiagram, selectedIds, isCreatingConnector, connectorSource, handlePortClick, handlePartMouseDown, handleNestedPartMouseDown, handlePortMouseDown, diagramMode, currentLayerId, activeSysmlDiagramId, sysmlDiagramPresentations, openCanvasSymbolDiagram, drillDownSymbol]);
 
+  const startValueSymbolDrag = useCallback((e: MouseEvent<SVGGElement>, symbolId: string) => {
+    const symbol = ibdValueRects.get(symbolId);
+    if (!symbol) return;
+    const zoom = uiZoom * view.scale;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let last = { dx: 0, dy: 0 };
+    let moved = false;
+    const clamp = (dx: number, dy: number) => ({
+      dx: Math.max(symbol.ownerX - symbol.x, Math.min(dx, symbol.ownerX + symbol.ownerW - symbol.width - symbol.x)),
+      dy: Math.max(symbol.ownerY - symbol.y, Math.min(dy, symbol.ownerY + symbol.ownerH - symbol.height - symbol.y)),
+    });
+    const onMove = (event: globalThis.MouseEvent) => {
+      const rawX = (event.clientX - startX) / zoom;
+      const rawY = (event.clientY - startY) / zoom;
+      if (!moved && Math.abs(rawX) + Math.abs(rawY) < 3) return;
+      moved = true;
+      last = clamp(rawX, rawY);
+      setValueSymbolDrag({ id: symbolId, ...last });
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      setValueSymbolDrag(null);
+      if (!moved) return;
+      const result = handleExecuteSysmlCommand({
+        type: 'updatePresentation',
+        diagramId: activeSysmlDiagramId,
+        elementId: symbolId,
+        presentation: {
+          x: Math.round(symbol.x + last.dx - symbol.ownerX),
+          y: Math.round(symbol.y + last.dy - symbol.ownerY),
+          width: symbol.width,
+          height: symbol.height,
+        },
+      });
+      if (!result.committed) result.diagnostics.forEach(d => addError(d.severity, d.message, 'SysML', d.elementId));
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  }, [ibdValueRects, uiZoom, view.scale, handleExecuteSysmlCommand, activeSysmlDiagramId, addError]);
+
   const renderValueProperties = useCallback((): React.ReactNode => {
     if (diagramMode !== 'ibd' || ibdValueRects.size === 0) return null;
     return [...ibdValueRects.values()].map(symbol => {
@@ -14377,20 +14477,22 @@ const ADIA = () => {
           key={`value-property:${symbol.id}`}
           data-semantic-id={symbol.id}
           data-value-property-path={symbol.id}
-          transform={`translate(${symbol.x}, ${symbol.y})`}
+          transform={`translate(${symbol.x + (valueSymbolDrag?.id === symbol.id ? valueSymbolDrag.dx : 0)}, ${symbol.y + (valueSymbolDrag?.id === symbol.id ? valueSymbolDrag.dy : 0)})`}
           onMouseDown={(e) => {
             e.stopPropagation();
             if (isCreatingConnector) { selectConnectorEnd(symbol.id, ''); return; }
-            if (e.button === 0) setSelectedIds([symbol.id]);
+            if (e.button !== 0) return;
+            setSelectedIds([symbol.id]);
+            startValueSymbolDrag(e, symbol.id);
           }}
-          style={{ cursor: isCreatingConnector ? 'crosshair' : 'pointer' }}
+          style={{ cursor: isCreatingConnector ? 'crosshair' : 'move' }}
         >
           <rect width={symbol.width} height={symbol.height} fill="var(--sysml-part-fill)" stroke={isSelected || isSource ? '#f97316' : 'var(--sysml-part-stroke)'} strokeWidth={isSelected || isSource ? 2 : 1} />
           <text x={6} y={symbol.height / 2 + 4} fill="var(--sysml-block-text)" fontSize={11} pointerEvents="none">{symbol.label}</text>
         </g>
       );
     });
-  }, [diagramMode, ibdValueRects, selectedIds, connectorSource, isCreatingConnector, selectConnectorEnd]);
+  }, [diagramMode, ibdValueRects, selectedIds, connectorSource, isCreatingConnector, selectConnectorEnd, valueSymbolDrag, startValueSymbolDrag]);
 
   const renderConnectors = useCallback((): React.ReactNode => {
     // Only render connectors in IBD mode
@@ -18288,15 +18390,23 @@ const ADIA = () => {
                   onExecute={handleExecuteSysmlCommand}
                 />
               ) : selectedIds.length === 1 && (
-                  inspectorRepoV4.elements[selectedIds[0]] ||
+                  inspectorRepoV4.elements[inspectedElementId ?? selectedIds[0]] ||
                   inspectorRepoV4.relationships[selectedIds[0]] ||
                   inspectorRepoV4.diagrams[selectedIds[0]] ||
                   inspectorRepoV4.itemFlows?.[selectedIds[0]]
                 ) ? (
-                <SysmlPropertyPanel
-                  selection={{ repository: inspectorRepoV4, elementId: selectedIds[0] }}
-                  onExecuteCommand={dispatchInspectorCommand}
-                />
+                <>
+                  {selectedValueSymbolId && (
+                    <Button data-help-feature="app-remove-presentation" data-help-source="src/App.tsx" size="sm" variant="outline" className="w-full mb-3"
+                      onClick={() => removeFromDiagram(selectedValueSymbolId)}>
+                      Remove from diagram
+                    </Button>
+                  )}
+                  <SysmlPropertyPanel
+                    selection={{ repository: inspectorRepoV4, elementId: inspectedElementId ?? selectedIds[0] }}
+                    onExecuteCommand={dispatchInspectorCommand}
+                  />
+                </>
               ) : (
                 <div className="text-center py-8 text-[#666]">
                   <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="mx-auto mb-3 opacity-50">
