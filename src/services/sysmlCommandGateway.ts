@@ -1,3 +1,4 @@
+import { valuePropertyOfSymbolId } from '../engine/sysml/connectorEnds';
 import type {
   SysmlRepository,
   SysmlDefinition,
@@ -58,7 +59,7 @@ import { validateScopedSysmlRepository } from '../engine/sysml/validation/depend
 import { activityNestedIds, findInActivity } from '../engine/sysml/activity';
 import { interactionNestedIds, planOperationRenames } from '../engine/sysml/interaction';
 import { serializeRepository, loadRepository, rekeyPresentationState, serializeSysmlProjectState, type V5UpgradeReport } from '../engine/sysml/persistence';
-import { isOccurrenceInContext, resolveOccurrenceKey, resolvePartLike } from '../engine/sysml/partOccurrences';
+import { findPropertyOwner, isOccurrenceInContext, resolveOccurrenceKey, resolvePartLike } from '../engine/sysml/partOccurrences';
 import { buildFeatureUpdateCommand } from './sysmlPropertyCommands';
 import {
   assessLegacyProjectionLoss,
@@ -483,6 +484,26 @@ export function collectAffectedPresentationIds(
   return [...affected].sort();
 }
 
+/**
+ * IBD presentation ids of the value properties among `deletedIds` (SysML 1.6 §8.3.2.3 symbols): `propertyId` for a
+ * property of the context, `<part path>/<propertyId>` for one of a part. Only ids some diagram presents are listed.
+ */
+function valuePropertySymbolIds(
+  repo: SysmlRepository,
+  deletedIds: readonly string[],
+  diagramPresentations: Record<string, DiagramPresentationInput> | undefined,
+): string[] {
+  const valueIds = deletedIds.filter(id => findPropertyOwner(repo, id)?.feature.kind === 'value');
+  if (valueIds.length === 0) return [];
+  const symbols = new Set<string>();
+  for (const presentation of Object.values(diagramPresentations ?? {})) {
+    for (const elementId of presentation?.elementIds ?? []) {
+      if (valueIds.some(id => elementId === id || elementId.endsWith(`/${id}`))) symbols.add(elementId);
+    }
+  }
+  return [...symbols];
+}
+
 function formatMultiplicityText(m?: Multiplicity): string {
   if (!m) return '1';
   if (m.lower === m.upper) return String(m.lower);
@@ -572,6 +593,7 @@ export function projectLegacyDiagram(
           kind: prop.kind,
           type: repository.definitions[prop.typeId]?.name ?? prop.typeId,
           typeId: prop.typeId,
+          ...(prop.kind === 'flow' ? { direction: prop.direction ?? 'inout' } : {}),
           multiplicity: formatMultiplicityText(prop.multiplicity),
           unit: resolvedPropertyUnitSymbol(repository, prop.typeId) ?? (prop as any).unit,
           dimension: (prop as any).dimension,
@@ -619,7 +641,18 @@ export function projectLegacyDiagram(
         y: coords.y ?? 0,
         width: coords.width ?? 140,
         height: coords.height ?? 80,
-        properties: [],
+        // An InterfaceBlock's flow properties (SysML 1.6 §9.3.2.7).
+        properties: def.kind === 'interface'
+          ? (def.properties ?? []).map(prop => ({
+              id: prop.id,
+              name: prop.name,
+              kind: prop.kind,
+              direction: prop.direction ?? 'inout',
+              type: repository.definitions[prop.typeId]?.name ?? prop.typeId,
+              typeId: prop.typeId,
+              multiplicity: formatMultiplicityText(prop.multiplicity),
+            }))
+          : [],
         operations: [],
         constraints: [],
         ports: [],
@@ -919,6 +952,7 @@ function repositoryHasSemanticId(repo: SysmlRepository, id: string): boolean {
   if (id.includes('/') && resolveOccurrenceKey(repo, id)) return true;
   return Object.values(repo.definitions).some(definition =>
     (definition.kind === 'block' && [...definition.properties, ...definition.ports].some(feature => feature.id === id))
+    || (definition.kind === 'interface' && (definition.properties ?? []).some(feature => feature.id === id))
     // Activity nodes and partitions carry diagram positions keyed by their own id.
     || (definition.kind === 'activity' && activityNestedIds(definition).includes(id))
     || (definition.kind === 'interaction' && interactionNestedIds(definition).includes(id)));
@@ -2181,8 +2215,11 @@ function executeSysmlCommandCore(
 
   if (command.type === 'createOwnedFeature') {
     const { intent } = command;
+    // An InterfaceBlock owns only flow properties (SysML 1.6 §9.3.2.7); it is handled as the owner below.
     const owner = state.repository.definitions[intent.ownerBlockId] as BlockDefinition | undefined;
-    if (!owner || owner.kind !== 'block') {
+    const ownerIsInterfaceFlow = (owner as unknown as { kind?: string } | undefined)?.kind === 'interface'
+      && intent.featureKind === 'property' && intent.propertyKind === 'flow';
+    if (!owner || (owner.kind !== 'block' && !ownerIsInterfaceFlow)) {
       return reject('ELEMENT_NOT_FOUND', `Owner block "${intent.ownerBlockId}" does not exist.`, intent.ownerBlockId);
     }
 
@@ -2232,6 +2269,9 @@ function executeSysmlCommandCore(
     // created; the IBD derives the part from the property (id = property id).
     const isStructuralFeature =
       intent.featureKind === 'property' && (intent.propertyKind === 'part' || intent.propertyKind === 'reference');
+
+    // A value property made with the IBD's Value Property tool is presented on that IBD under its own id.
+    const isValueFeature = intent.featureKind === 'property' && intent.propertyKind === 'value';
 
     let nextCandidateBlock: BlockDefinition;
 
@@ -2312,6 +2352,13 @@ function executeSysmlCommandCore(
           intent.ownerBlockId,
         );
       }
+      if (typeDef && intent.propertyKind === 'flow' && !['valueType', 'enumeration', 'signal', 'block'].includes(typeDef.kind)) {
+        return reject(
+          'INVALID_PROPERTY_TYPE',
+          `Flow property must be typed by a ValueType, Enumeration, Signal or Block, but "${typeDef.name}" is a ${typeDef.kind}.`,
+          intent.ownerBlockId,
+        );
+      }
       if (typeDef && intent.propertyKind === 'value' && !isValuePropertyTypeKind(typeDef)) {
         return reject(
           'INVALID_PROPERTY_TYPE',
@@ -2324,7 +2371,7 @@ function executeSysmlCommandCore(
       nextCandidateBlock = {
         ...owner,
         properties: [...(owner.properties ?? []), property],
-      };
+      } as BlockDefinition;
     }
 
     const stagedRepo: SysmlRepository = {
@@ -2395,13 +2442,13 @@ function executeSysmlCommandCore(
           },
         };
         // The IBD presents the part under its property id (the depth-1 path key).
-        const nextElementIds = isStructuralFeature && isIbdBlockContext
+        const nextElementIds = (isStructuralFeature || isValueFeature) && isIbdBlockContext
           ? [...new Set([...diagPres.elementIds, featureId])]
           : diagPres.elementIds;
         const nextPresentations = {
           ...diagPres.presentations,
           [owner.id]: updatedOwnerPres,
-          ...(isStructuralFeature && isIbdBlockContext ? {
+          ...((isStructuralFeature || isValueFeature) && isIbdBlockContext ? {
             [featureId]: {
               id: stableDiagramPresentationId(command.diagramId, featureId),
               diagramId: command.diagramId,
@@ -2473,7 +2520,7 @@ function executeSysmlCommandCore(
       store.coordinates.set(featureId, { ...command.presentation });
       if (command.diagramId) {
         store.diagramPresentations.set(command.diagramId, nextDiagramPresentations[command.diagramId]);
-        if (isStructuralFeature && isIbdBlockContext) {
+        if ((isStructuralFeature || isValueFeature) && isIbdBlockContext) {
           store.indexes.diagramId.set(command.diagramId, new Set(nextDiagramPresentations[command.diagramId].elementIds));
         }
       }
@@ -2985,7 +3032,9 @@ function executeSysmlCommandCore(
     // still require impact confirmation (spec §4.5). The engine owns no
     // presentation state, so the gateway enriches the impact here and
     // re-derives severity before gating.
-    const affectedPresentationIds = collectAffectedPresentationIds(analyzed.deletedElementIds, diagramPresentations);
+    // A deleted value property also takes its IBD symbols with it (`speed`, `motor/speed`).
+    const goneDiagramIds = [...analyzed.deletedElementIds, ...valuePropertySymbolIds(state.repository, analyzed.deletedElementIds, diagramPresentations)];
+    const affectedPresentationIds = collectAffectedPresentationIds(goneDiagramIds, diagramPresentations);
     const impact: MutationImpact = {
       ...analyzed,
       affectedPresentationIds,
@@ -3100,6 +3149,7 @@ function executeSysmlCommandCore(
       }
     }
     const nextDiagramPresentations: Record<string, DiagramPresentation> = {};
+    const goneIds = new Set([...impact.deletedElementIds, ...valuePropertySymbolIds(state.repository, impact.deletedElementIds, diagramPresentations)]);
     for (const [dId, pres] of Object.entries(diagramPresentations)) {
       if (impact.deletedElementIds.includes(dId)) {
         forwardOps.push({ op: 'remove', collection: 'diagramPresentations', id: dId, oldValue: pres });
@@ -3108,9 +3158,9 @@ function executeSysmlCommandCore(
         store.indexes.diagramId.delete(dId);
         continue;
       }
-      const nextIds = pres.elementIds.filter(id => !impact.deletedElementIds.includes(id));
+      const nextIds = pres.elementIds.filter(id => !goneIds.has(id));
       const nextRecord = Object.fromEntries(Object.entries(pres.presentations)
-        .filter(([semanticElementId]) => !impact.deletedElementIds.includes(semanticElementId)));
+        .filter(([semanticElementId]) => !goneIds.has(semanticElementId)));
       nextDiagramPresentations[dId] = { elementIds: nextIds, presentations: nextRecord };
       if (nextIds.length !== pres.elementIds.length) {
         forwardOps.push({ op: 'replace', collection: 'diagramPresentations', id: dId, oldValue: pres, value: nextDiagramPresentations[dId] });
@@ -3610,8 +3660,20 @@ function executeSysmlCommandCore(
         ? command.diagramId
         : isBlockIbdContext ? 'ibd' : undefined);
     const requestedElementIds: string[] = [];
+    // Value property symbols carry their position relative to the symbol that contains them (frame or part);
+    // with no explicit position the width is 0 and the canvas lays the symbol out itself.
+    const valueSymbolIds = new Set<string>();
     const presentedIds = new Set(diagramPresentations[command.diagramId]?.elementIds ?? []);
+    const ibdContextId = diagramKind === 'ibd'
+      ? (isBlockIbdContext ? command.diagramId : (state.repository.diagrams[command.diagramId]?.contextElementId ?? state.repository.diagrams[command.diagramId]?.ownerId))
+      : undefined;
     for (const elementId of command.elementIds) {
+      // A value property symbol of the IBD (`sysSpeed`, `motor/speed`) is presented under its presentation id.
+      if (ibdContextId && valuePropertyOfSymbolId(state.repository, ibdContextId, elementId)) {
+        valueSymbolIds.add(elementId);
+        if (!requestedElementIds.includes(elementId)) requestedElementIds.push(elementId);
+        continue;
+      }
       if (!repositoryHasSemanticId(state.repository, elementId)) {
         return reject('ELEMENT_NOT_FOUND', `Element '${elementId}' does not exist and cannot be presented.`, elementId);
       }
@@ -3716,8 +3778,12 @@ function executeSysmlCommandCore(
     const addedIds = requestedElementIds.filter(id => !existingSet.has(id));
     const newRecords = Object.fromEntries(addedIds.map(semanticElementId => {
       const explicit = command.coordinates?.[semanticElementId];
-      const existing = coordinates[semanticElementId] ?? currentPres.presentations[semanticElementId]?.bounds;
-      const bounds = {
+      const existing = valueSymbolIds.has(semanticElementId)
+        ? undefined
+        : coordinates[semanticElementId] ?? currentPres.presentations[semanticElementId]?.bounds;
+      const bounds = valueSymbolIds.has(semanticElementId) && !explicit
+        ? { x: 0, y: 0, width: 0, height: 0 }
+        : {
         x: explicit?.x ?? existing?.x ?? 80,
         y: explicit?.y ?? existing?.y ?? 80,
         width: explicit?.width ?? existing?.width ?? 160,

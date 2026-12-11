@@ -10,7 +10,7 @@ import { classifyCanonicalEndpoint, evaluateSysmlConnection, type ConnectionEndp
 import { validateElementImport, validatePackageImport, validatePackageMerge } from './capabilities/packagePolicy';
 import { resolveRepositoryEndpoint, resolveSemanticEndpoint, type SemanticEndpointContext } from './semanticEndpointIndex';
 import { effectiveSupertypeIds } from './services/supertypes';
-import { findPortOwner, findPropertyOwner, isPartProperty, linkedPropertyIds, PATH_SEPARATOR, resolveOccurrenceKey } from './partOccurrences';
+import { findInterfaceFlowOwner, findPortOwner, findPropertyOwner, isPartProperty, linkedPropertyIds, PATH_SEPARATOR, resolveOccurrenceKey } from './partOccurrences';
 
 export interface InheritedFeature {
   featureId: string;
@@ -371,7 +371,7 @@ export function classifyRelationship(repo: SysmlRepository, relationshipId: stri
 /** A Block property id (any kind), a property path of a part, or a Block port id. */
 export function isFeatureReference(repo: SysmlRepository, id: string): boolean {
   if (id.includes(PATH_SEPARATOR)) return Boolean(resolveOccurrenceKey(repo, id));
-  if (findPropertyOwner(repo, id)) return true;
+  if (findPropertyOwner(repo, id) || findInterfaceFlowOwner(repo, id)) return true;
   return Boolean(findPortOwner(repo, id));
 }
 

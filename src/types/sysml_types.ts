@@ -19,6 +19,8 @@ export interface ValuePropertyData {
   type: string;
   defaultValue?: string;
   kind?: 'value' | 'part' | 'reference' | 'flow' | 'constraint';
+  /** Flow properties only (SysML 1.6 §9.3.2.7). */
+  direction?: 'in' | 'out' | 'inout';
   typeId?: string;
   multiplicity?: string;
   unit?: string;

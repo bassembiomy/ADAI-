@@ -14,6 +14,7 @@ import {
   type DiagramReference,
   type UseCaseRelationshipKind,
 } from './model';
+import { connectorEndKey, isConnectorEnd, type ConnectorEnd } from './connectorEnds';
 import { validateSysmlRepository, type SysmlDiagnostic } from './validation';
 import { activityNestedIds } from './activity';
 import { interactionNestedIds } from './interaction';
@@ -564,6 +565,30 @@ export function loadRepository(input: string | unknown, context?: SemanticEndpoi
         if (change.code) diagnostics.push({ code: change.code, severity: 'warning', message: change.message });
       }
     }
+  }
+  // A binding between parts that names the bound properties (sourceParameterId / targetParameterId) is a binding
+  // between value-property ends (SysML 1.6 §8.3.2.3): the property is part of the end.
+  let rewrittenBindings = 0;
+  for (const id in repository.connectors) {
+    const connector = repository.connectors[id];
+    if (connector.kind !== 'binding' || !connector.sourceParameterId || !connector.targetParameterId) continue;
+    const source = connector.sourceEnd;
+    const target = connector.targetEnd;
+    const plainPartEnd = (end: unknown): end is ConnectorEnd => isConnectorEnd(end) && !end.portId && !end.propertyId && end.path.length > 0;
+    if (!plainPartEnd(source) || !plainPartEnd(target)) continue;
+    rememberHash(id);
+    const { sourceParameterId, targetParameterId, ...rest } = connector;
+    const sourceEnd: ConnectorEnd = { path: [...source.path], propertyId: sourceParameterId };
+    const targetEnd: ConnectorEnd = { path: [...target.path], propertyId: targetParameterId };
+    repository.connectors[id] = { ...rest, sourceEnd, targetEnd, sourcePortId: connectorEndKey(sourceEnd), targetPortId: connectorEndKey(targetEnd) };
+    rewrittenBindings++;
+  }
+  if (rewrittenBindings > 0) {
+    migrated = true;
+    diagnostics.push({
+      code: 'BINDING_PROPERTIES_MOVED_TO_ENDS', severity: 'info',
+      message: `${rewrittenBindings} binding connector(s) naming bound properties were rewritten as value-property ends.`,
+    });
   }
   const carriedBaselines = carryBaselinesThroughMigration(repository, hashBeforeMigration, [
     ...materialized,
