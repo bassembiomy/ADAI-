@@ -36,21 +36,25 @@ export function getRequirementsDiagramScope(
       .map(block => block.id),
   );
 
-  for (const relationship of relationships) {
-    const source = blocksById.get(relationship.sourceId);
-    const target = blocksById.get(relationship.targetId);
-    if (!source || !target || layerIdOf(source) !== selectedLayerId || layerIdOf(target) !== selectedLayerId) continue;
+  // Cameo: a diagram shows only the elements placed on it. Without a presented set (a diagram nothing was placed
+  // on) the layer's requirements are shown together with the elements they are linked to.
+  if (!presentedSet) {
+    for (const relationship of relationships) {
+      const source = blocksById.get(relationship.sourceId);
+      const target = blocksById.get(relationship.targetId);
+      if (!source || !target || layerIdOf(source) !== selectedLayerId || layerIdOf(target) !== selectedLayerId) continue;
 
-    const isRelAllowed =
-      REQUIREMENT_DIAGRAM_RELATIONSHIP_TYPES.has(relationship.type) ||
-      (relationship.type === 'composition' && source.stereotype === 'requirement' && target.stereotype === 'requirement');
-    if (!isRelAllowed) continue;
+      const isRelAllowed =
+        REQUIREMENT_DIAGRAM_RELATIONSHIP_TYPES.has(relationship.type) ||
+        (relationship.type === 'composition' && source.stereotype === 'requirement' && target.stereotype === 'requirement');
+      if (!isRelAllowed) continue;
 
-    if (source.stereotype === 'requirement' && visibleBlockIds.has(source.id) && target.stereotype !== 'requirement') {
-      visibleBlockIds.add(target.id);
-    }
-    if (target.stereotype === 'requirement' && visibleBlockIds.has(target.id) && source.stereotype !== 'requirement') {
-      visibleBlockIds.add(source.id);
+      if (source.stereotype === 'requirement' && visibleBlockIds.has(source.id) && target.stereotype !== 'requirement') {
+        visibleBlockIds.add(target.id);
+      }
+      if (target.stereotype === 'requirement' && visibleBlockIds.has(target.id) && source.stereotype !== 'requirement') {
+        visibleBlockIds.add(source.id);
+      }
     }
   }
 
