@@ -1,4 +1,4 @@
-import { valuePropertyOfSymbolId } from '../engine/sysml/connectorEnds';
+import { allFlowPropertiesOf, valuePropertyOfSymbolId } from '../engine/sysml/connectorEnds';
 import type {
   SysmlRepository,
   SysmlDefinition,
@@ -510,6 +510,20 @@ function formatMultiplicityText(m?: Multiplicity): string {
   return `${m.lower}..${m.upper === Infinity ? '*' : m.upper}`;
 }
 
+/** Flow properties a Block / InterfaceBlock inherits through generalization (SysML 1.6 §9.3.2.7), for the BDD compartment. */
+function inheritedFlowPropertyData(repository: SysmlRepository, ownerId: string): NonNullable<BlockData['inheritedFlowProperties']> {
+  return allFlowPropertiesOf(repository, ownerId).filter(prop => prop.inheritedFromId).map(prop => ({
+    id: prop.id,
+    name: prop.name,
+    kind: 'flow' as const,
+    direction: prop.direction ?? 'inout',
+    type: repository.definitions[prop.typeId]?.name ?? prop.typeId,
+    typeId: prop.typeId,
+    multiplicity: formatMultiplicityText(prop.multiplicity),
+    inheritedFromId: prop.inheritedFromId,
+  }));
+}
+
 export function projectLegacyDiagram(
   repository: SysmlRepository,
   coordinates: Record<string, PresentationCoordinates> = {},
@@ -601,6 +615,7 @@ export function projectLegacyDiagram(
           redefinesId: prop.redefinesId,
           subsetsId: prop.subsetsId,
         })),
+        ...(inheritedFlowPropertyData(repository, b.id).length ? { inheritedFlowProperties: inheritedFlowPropertyData(repository, b.id) } : {}),
         operations: b.operations ?? [],
         constraints: b.constraints ?? [],
         ports: legacyPorts,
@@ -653,6 +668,7 @@ export function projectLegacyDiagram(
               multiplicity: formatMultiplicityText(prop.multiplicity),
             }))
           : [],
+        ...(def.kind === 'interface' && inheritedFlowPropertyData(repository, def.id).length ? { inheritedFlowProperties: inheritedFlowPropertyData(repository, def.id) } : {}),
         operations: [],
         constraints: [],
         ports: [],

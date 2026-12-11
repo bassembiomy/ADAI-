@@ -25,14 +25,18 @@ export function allocationCompartmentHeight(block: Pick<BlockData, 'allocatedFro
  * Rows of the `flow properties` compartment (SysML 1.6 §9.3.1.1, Cameo notation) of a Block or InterfaceBlock:
  * `direction name : Type`. Empty when it owns no flow property.
  */
-export function flowPropertyCompartmentLines(block: Pick<BlockData, 'properties'>): string[] {
-  return (block.properties ?? [])
-    .filter(property => property.kind === 'flow')
-    .map(property => `${property.direction ?? 'inout'} ${property.name} : ${property.type || property.typeId || ''}`.trimEnd());
+export function flowPropertyCompartmentLines(block: Pick<BlockData, 'properties'> & Partial<Pick<BlockData, 'inheritedFlowProperties'>>): string[] {
+  const row = (property: NonNullable<BlockData['properties']>[number], prefix: string) =>
+    `${prefix}${property.direction ?? 'inout'} ${property.name} : ${property.type || property.typeId || ''}`.trimEnd();
+  return [
+    ...(block.properties ?? []).filter(property => property.kind === 'flow').map(property => row(property, '')),
+    // Cameo marks inherited features with a leading '^'.
+    ...(block.inheritedFlowProperties ?? []).map(property => row(property, '^')),
+  ];
 }
 
 /** Vertical space of the flow properties compartment: a header row plus one row per flow property (0 when empty). */
-export function flowPropertyCompartmentHeight(block: Pick<BlockData, 'properties'>): number {
+export function flowPropertyCompartmentHeight(block: Pick<BlockData, 'properties'> & Partial<Pick<BlockData, 'inheritedFlowProperties'>>): number {
   const lines = flowPropertyCompartmentLines(block).length;
   return lines === 0 ? 0 : 8 + (lines + 1) * 12;
 }

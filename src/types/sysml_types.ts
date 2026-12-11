@@ -30,9 +30,13 @@ export interface ValuePropertyData {
   isDerived?: boolean;
   redefinesId?: string;
   subsetsId?: string;
+  /** Inherited flow properties only: the supertype that owns it. */
+  inheritedFromId?: string;
 }
 
 export interface BlockData {
+  /** Flow properties inherited through generalization (SysML 1.6 §9.3.2.7), shown `^`-prefixed. Not editable here. */
+  inheritedFlowProperties?: ValuePropertyData[];
   id: string;
   name: string;
   stereotype: string; // 'block', 'requirement', 'interface', 'valueType'

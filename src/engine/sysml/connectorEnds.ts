@@ -66,14 +66,51 @@ export function conjugateDirection(direction: PortDirection): PortDirection {
  * owner: flipped when the port is conjugated (§9.3.2.12). Empty for a port not typed by an InterfaceBlock.
  */
 export function portFlowProperties(repo: SysmlRepository | undefined, port: PortDefinition): Array<PropertyDefinition & { direction: PortDirection }> {
-  const type = repo && port.typeId ? repo.definitions[port.typeId] : undefined;
-  if (type?.kind !== 'interface') return [];
-  return (type.properties ?? [])
-    .filter(property => property.kind === 'flow')
+  if (!repo || !port.typeId) return [];
+  return allFlowPropertiesOf(repo, port.typeId)
     .map(property => {
       const direction = property.direction ?? 'inout';
       return { ...property, direction: port.isConjugated ? conjugateDirection(direction) : direction };
     });
+}
+
+/** Supertypes of an InterfaceBlock (drawn Generalizations, UML 2.5.1 §9.9.7) or of a Block (effective supertypes). */
+function flowSupertypeIds(repo: SysmlRepository, id: string): string[] {
+  const definition = repo.definitions[id];
+  if (definition?.kind === 'block') return effectiveSupertypeIds(repo, id);
+  if (definition?.kind !== 'interface') return [];
+  const result: string[] = [];
+  for (const relationship of Object.values(repo.relationships)) {
+    if (relationship.kind === 'generalization' && relationship.sourceId === id && repo.definitions[relationship.targetId]?.kind === 'interface' && !result.includes(relationship.targetId)) {
+      result.push(relationship.targetId);
+    }
+  }
+  return result;
+}
+
+/**
+ * The flow properties (SysML 1.6 §9.3.2.7) of a Block or InterfaceBlock: its own, then those inherited through
+ * generalization (UML 2.5.1 §9.9.7), nearest first. An inherited one carries `inheritedFromId`. A property of the
+ * same name, or the one it redefines, hides the inherited one (UML §9.2.3.3). Cycle-safe; empty for other kinds.
+ */
+export function allFlowPropertiesOf(repo: SysmlRepository, ownerId: string): PropertyDefinition[] {
+  const result: PropertyDefinition[] = [];
+  const visited = new Set<string>();
+  const visit = (id: string): void => {
+    if (visited.has(id)) return;
+    visited.add(id);
+    const definition = repo.definitions[id];
+    if (definition?.kind !== 'block' && definition?.kind !== 'interface') return;
+    const inherited = id !== ownerId;
+    for (const property of definition.properties ?? []) {
+      if (property.kind !== 'flow') continue;
+      if (inherited && result.some(existing => existing.name === property.name || existing.redefinesId === property.id)) continue;
+      result.push(inherited ? { ...property, inheritedFromId: id } : property);
+    }
+    for (const supertypeId of flowSupertypeIds(repo, id)) visit(supertypeId);
+  };
+  visit(ownerId);
+  return result;
 }
 
 /**
