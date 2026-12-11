@@ -59,14 +59,24 @@ const writeFiles = (dir: string, files: { name: string; content: string }[]) => 
   });
 };
 
-const AVR_GCC = path.join(__dirname, '../../avr-gcc/avr-gcc-15.2.0-x64-windows/bin/avr-gcc.exe');
+// avr-gcc: the bundled Windows toolchain (npm run provision:hil), ADIA_AVR_GCC, or avr-gcc on the PATH (e.g. Ubuntu
+// gcc-avr + avr-libc, whose headers are found without -I). Without any of them the avr-gcc gates are skipped with
+// that reason in the test title; they are never reported as passed.
+const BUNDLED_AVR_GCC = path.join(__dirname, '../../avr-gcc/avr-gcc-15.2.0-x64-windows/bin/avr-gcc.exe');
 const AVR_INC = path.join(__dirname, '../../avr-gcc/avr-gcc-15.2.0-x64-windows/avr/include');
+const avrGccRuns = (cmd: string): boolean => {
+  try { execSync(`"${cmd}" --version`, { stdio: 'ignore' }); return true; } catch { return false; }
+};
+const AVR_GCC: string | null = [process.env.ADIA_AVR_GCC, BUNDLED_AVR_GCC]
+  .filter((c): c is string => Boolean(c))
+  .find((c) => fs.existsSync(c) && avrGccRuns(c))
+  ?? (avrGccRuns('avr-gcc') ? 'avr-gcc' : null);
+const AVR_SKIP_REASON = AVR_GCC ? '' : ' [skipped: avr-gcc not found (provision:hil, Ubuntu gcc-avr + avr-libc, or ADIA_AVR_GCC)]';
 
 const avrCompile = (dir: string) => {
-  /* The bundled toolchain must be present — fail loudly instead of skipping */
-  expect(fs.existsSync(AVR_GCC)).toBe(true);
+  const include = fs.existsSync(AVR_INC) ? ` -I"${AVR_INC}"` : '';
   execSync(
-    `"${AVR_GCC}" -Wall -Wextra -Werror -c sm_mapping.c sm_core.c sm_safety.c sm_user_logic.c -I. -I"${AVR_INC}" -D__AVR_ATmega2560__ -DF_CPU=16000000UL -D__AVR__`,
+    `"${AVR_GCC}" -Wall -Wextra -Werror -c sm_mapping.c sm_core.c sm_safety.c sm_user_logic.c -I.${include} -D__AVR_ATmega2560__ -DF_CPU=16000000UL -D__AVR__`,
     { cwd: dir, stdio: 'pipe' }
   );
 };
@@ -269,7 +279,7 @@ describe('avr-gcc compile gates for advanced charts', () => {
     safetyMode: false
   });
 
-  it('compiles a nested-hierarchy chart with avr-gcc -Wall -Wextra -Werror', () => {
+  it.skipIf(!AVR_GCC)(`compiles a nested-hierarchy chart with avr-gcc -Wall -Wextra -Werror${AVR_SKIP_REASON}`, () => {
     const result = generateMISRACCode(hierarchyChart() as any);
     expect(result.errors).toHaveLength(0);
     const dir = generatedCodeTestDirectory('compile-hierarchy');
@@ -304,7 +314,7 @@ describe('avr-gcc compile gates for advanced charts', () => {
     safetyMode: false
   });
 
-  it('compiles shallow-history and deep-history charts with avr-gcc', () => {
+  it.skipIf(!AVR_GCC)(`compiles shallow-history and deep-history charts with avr-gcc${AVR_SKIP_REASON}`, () => {
     for (const histType of ['history', 'deep-history'] as const) {
       const result = generateMISRACCode(historyChart(histType) as any);
       expect(result.errors).toHaveLength(0);
@@ -314,7 +324,7 @@ describe('avr-gcc compile gates for advanced charts', () => {
     }
   });
 
-  it('compiles a parallel-region chart with avr-gcc', () => {
+  it.skipIf(!AVR_GCC)(`compiles a parallel-region chart with avr-gcc${AVR_SKIP_REASON}`, () => {
     const chart = {
       tickMs: 10,
       states: [
