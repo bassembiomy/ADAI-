@@ -1,5 +1,6 @@
 import type {
   BlockDefinition,
+  InterfaceDefinition,
   Multiplicity,
   PartUsage,
   PortDefinition,
@@ -57,6 +58,12 @@ export function findPropertyOwners(repo: SysmlRepository, propertyId: string): A
 
 export function findPropertyOwner(repo: SysmlRepository, propertyId: string): FeatureOwner<PropertyDefinition> | undefined {
   return findPropertyOwners(repo, propertyId)[0];
+}
+
+/** The InterfaceBlock that declares a flow property with this id (SysML 1.6 §9.3.2.7). */
+export function findInterfaceFlowOwner(repo: SysmlRepository, propertyId: string): InterfaceDefinition | undefined {
+  return Object.values(repo.definitions).find((definition): definition is InterfaceDefinition =>
+    definition.kind === 'interface' && (definition.properties ?? []).some(property => property.id === propertyId));
 }
 
 export function findPortOwner(repo: SysmlRepository, portId: string): FeatureOwner<PortDefinition> | undefined {

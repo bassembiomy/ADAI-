@@ -13,6 +13,7 @@ import { activityNestedIds, validateActivities } from './activity';
 import { interactionNestedIds, validateInteractions } from './interaction';
 import { isParametricBinding, validateParametricBinding } from './parametric';
 import { connectorEndOf, resolveConnectorEnd } from './connectorEnds';
+import { validateItemFlow } from './ibd';
 import { resolveRepositoryEndpoint, resolveSemanticEndpoint, type SemanticEndpointContext } from './semanticEndpointIndex';
 import { validateAssociationEnds } from './bdd';
 import { effectiveSupertypeIds } from './services/supertypes';
@@ -49,6 +50,7 @@ export function validateSysmlRepository(repo: SysmlRepository, context?: Semanti
   ] as const;
   const nestedFeatures = Object.values(repo.definitions).flatMap(definition =>
     definition.kind === 'block' ? [...definition.properties, ...definition.ports]
+      : definition.kind === 'interface' ? (definition.properties ?? [])
       : definition.kind === 'constraintBlock' ? definition.parameters
       : definition.kind === 'activity' ? activityNestedIds(definition).map(id => ({ id }))
       : definition.kind === 'interaction' ? interactionNestedIds(definition).map(id => ({ id })) : []);
@@ -175,6 +177,19 @@ export function validateSysmlRepository(repo: SysmlRepository, context?: Semanti
     }
   }
 
+  // SysML 1.6 §9.3.2.7: an InterfaceBlock owns flow properties typed by a ValueType, Enumeration, Signal or Block.
+  for (const definition of Object.values(repo.definitions)) {
+    if (definition.kind !== 'interface') continue;
+    for (const property of definition.properties ?? []) {
+      if (property.kind !== 'flow') error('INVALID_PROPERTY_KIND', property.id, 'kind', `${property.name} is a ${property.kind} property; an InterfaceBlock owns flow properties only`);
+      const type = property.typeId ? repo.definitions[property.typeId] : undefined;
+      if (property.typeId && !type) error('TYPE_NOT_FOUND', property.id, 'typeId', `Flow property ${property.name} is typed by ${property.typeId}, which does not exist`);
+      else if (type && !['valueType', 'enumeration', 'signal', 'block'].includes(type.kind)) {
+        error('INVALID_PROPERTY_TYPE', property.id, 'typeId', `Flow property ${property.name} must be typed by a ValueType, Enumeration, Signal or Block, but ${type.name} is a ${type.kind}`);
+      }
+    }
+  }
+
   diagnostics.push(...validateRepositoryPorts(repo));
   diagnostics.push(...validateDefinitionRules(repo));
   diagnostics.push(...validateActivities(repo));
@@ -186,6 +201,10 @@ export function validateSysmlRepository(repo: SysmlRepository, context?: Semanti
       for (const side of ['source', 'target'] as const) {
         const end = connectorEndOf(connector, side);
         if (end) diagnostics.push(...resolveConnectorEnd(repo, connector.ownerId, end, side, connector.id).diagnostics);
+      }
+      // An item flow over an InterfaceBlock without flow properties cannot be checked (SysML 1.6 §9.3.2.9): a warning.
+      if (connector.itemFlowId) {
+        diagnostics.push(...validateItemFlow(repo, connector.id).filter(d => d.code === 'ITEM_FLOW_NO_MATCHING_FLOW_PROPERTY' && d.severity === 'warning'));
       }
     }
   }

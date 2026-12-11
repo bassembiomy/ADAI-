@@ -61,8 +61,76 @@ export function conjugateDirection(direction: PortDirection): PortDirection {
   return direction === 'in' ? 'out' : direction === 'out' ? 'in' : 'inout';
 }
 
-export function effectivePortDirection(definition: PortDefinition): PortDirection {
+/**
+ * The flow properties (SysML 1.6 §9.3.2.7) of the InterfaceBlock typing a port, each direction seen from the port's
+ * owner: flipped when the port is conjugated (§9.3.2.12). Empty for a port not typed by an InterfaceBlock.
+ */
+export function portFlowProperties(repo: SysmlRepository | undefined, port: PortDefinition): Array<PropertyDefinition & { direction: PortDirection }> {
+  const type = repo && port.typeId ? repo.definitions[port.typeId] : undefined;
+  if (type?.kind !== 'interface') return [];
+  return (type.properties ?? [])
+    .filter(property => property.kind === 'flow')
+    .map(property => {
+      const direction = property.direction ?? 'inout';
+      return { ...property, direction: port.isConjugated ? conjugateDirection(direction) : direction };
+    });
+}
+
+/**
+ * Port direction. With `repo`, a port typed by an InterfaceBlock that has flow properties takes it from them (all in
+ * -> in, all out -> out, otherwise inout), conjugation flipping each; the port's own direction field is then not used.
+ */
+export function effectivePortDirection(definition: PortDefinition, repo?: SysmlRepository): PortDirection {
+  const flows = portFlowProperties(repo, definition);
+  if (flows.length > 0) {
+    if (flows.every(flow => flow.direction === 'in')) return 'in';
+    if (flows.every(flow => flow.direction === 'out')) return 'out';
+    return 'inout';
+  }
   return definition.isConjugated ? conjugateDirection(definition.direction) : definition.direction;
+}
+
+/**
+ * Assembly compatibility by flow properties (SysML 1.6 §9.3.2.7): when both ports' InterfaceBlocks have flow
+ * properties, every out flow property of one end needs an in (or inout) flow property of the same name and a
+ * bindable type on the other, after conjugation. `applies` is false when either end has no flow property.
+ */
+export function flowPropertyCompatibility(
+  repo: SysmlRepository, a: PortDefinition, b: PortDefinition,
+): { applies: boolean; problems: string[] } {
+  const aFlows = portFlowProperties(repo, a);
+  const bFlows = portFlowProperties(repo, b);
+  if (aFlows.length === 0 || bFlows.length === 0) return { applies: false, problems: [] };
+  const problems: string[] = [];
+  const check = (outs: typeof aFlows, others: typeof bFlows, label: string): void => {
+    for (const out of outs.filter(flow => flow.direction === 'out')) {
+      const match = others.some(other => other.name === out.name && other.direction !== 'out' && typesBindable(repo, out.typeId, other.typeId));
+      if (!match) problems.push(`out flow property ${out.name} : ${out.typeId} of ${label} has no in flow property of the same name and a compatible type on the other end`);
+    }
+  };
+  check(aFlows, bFlows, 'the source end');
+  check(bFlows, aFlows, 'the target end');
+  return { applies: true, problems };
+}
+
+/**
+ * SysML 1.6 §9.3.2.9: the conveyed classifier must be bindable to a flow property flowing out of the source end and
+ * into the target end (a delegation passes the same direction through, so it matches equal directions).
+ * 'unverifiable' when an end has no flow property (old models): the caller reports a warning.
+ */
+export function itemFlowFlowPropertyMatch(
+  repo: SysmlRepository, conveyedId: string, source: PortDefinition, target: PortDefinition, kind: ConnectorUsage['kind'],
+): 'match' | 'none' | 'unverifiable' {
+  const sourceFlows = portFlowProperties(repo, source);
+  const targetFlows = portFlowProperties(repo, target);
+  if (sourceFlows.length === 0 || targetFlows.length === 0) return 'unverifiable';
+  const matches = sourceFlows.some(s => targetFlows.some(t => {
+    const directionOk = kind === 'delegation'
+      ? s.direction === t.direction || s.direction === 'inout' || t.direction === 'inout'
+      : s.direction !== 'in' && t.direction !== 'out';
+    return directionOk && typesBindable(repo, conveyedId, s.typeId) && typesBindable(repo, conveyedId, t.typeId);
+  }));
+  return matches ? 'match' : 'none';
 }
 
 /** Assembly joins opposite directions (out to in); `inout` joins anything. */
@@ -228,7 +296,7 @@ export function resolveConnectorEnd(
   if (!port) {
     return { diagnostics: [diag('MISSING_CONNECTOR_ENDPOINT', connectorId, where, `Port ${end.portId} not found on ${typeId}`)] };
   }
-  return { resolved: { ...base, port, effectiveDirection: effectivePortDirection(port) }, diagnostics: [] };
+  return { resolved: { ...base, port, effectiveDirection: effectivePortDirection(port, repo) }, diagnostics: [] };
 }
 
 /**
@@ -380,7 +448,11 @@ export function validatePathConnector(repo: SysmlRepository, connector: Connecto
     }
     diagnostics.push(...validatePortDefinitionTyping(repo, connector.id, s.port, s.key, 'sourcePortId'));
     diagnostics.push(...validatePortDefinitionTyping(repo, connector.id, t.port, t.key, 'targetPortId'));
-    if (s.port.typeId && t.port.typeId && s.port.typeId !== t.port.typeId) {
+    const flowCompatibility = connector.kind === 'assembly' ? flowPropertyCompatibility(repo, s.port, t.port) : { applies: false, problems: [] };
+    for (const problem of flowCompatibility.problems) diagnostics.push(diag('INCOMPATIBLE_FLOW_PROPERTIES', connector.id, 'targetPortId', problem));
+    // Different InterfaceBlocks are still a legal assembly when their flow properties match.
+    const interfacesRelaxed = flowCompatibility.applies && flowCompatibility.problems.length === 0;
+    if (!interfacesRelaxed && s.port.typeId && t.port.typeId && s.port.typeId !== t.port.typeId) {
       diagnostics.push(diag('INCOMPATIBLE_INTERFACE', connector.id, 'targetPortId', `Port interfaces ${s.port.typeId} and ${t.port.typeId} differ`));
     }
   }

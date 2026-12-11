@@ -1,7 +1,7 @@
 import type { ConnectorUsage, SysmlRepository } from './model';
 import { classifyDeletionTarget } from './policy';
 import { connectorEndOf } from './connectorEnds';
-import { findPortOwner, findPropertyOwner, PATH_SEPARATOR, resolveOccurrenceKey } from './partOccurrences';
+import { findInterfaceFlowOwner, findPortOwner, findPropertyOwner, PATH_SEPARATOR, resolveOccurrenceKey } from './partOccurrences';
 import { activityNestedIds, clearCalledBehaviorReferences } from './activity';
 import { clearInteractionReferences, interactionNestedIds, interactionReferencesTo } from './interaction';
 import { getNestedRequirementIds } from './requirements';
@@ -156,6 +156,8 @@ function featureTargets(repo: SysmlRepository, ids: Iterable<string>): Array<{ i
     }
     const property = findPropertyOwner(repo, id);
     if (property) { targets.push({ id, blockId: property.block.id, propertyId: id }); continue; }
+    const flowOwner = findInterfaceFlowOwner(repo, id);
+    if (flowOwner) { targets.push({ id, blockId: flowOwner.id, propertyId: id }); continue; }
     const port = findPortOwner(repo, id);
     if (port) targets.push({ id, blockId: port.block.id, portId: id });
   }
@@ -614,7 +616,7 @@ export function applyCommand(
   if (removedDefinitionIds.size > 0) {
     for (const id in repo.definitions) {
       const definition = repo.definitions[id];
-      if (!definition || definition.kind !== 'block' || removed.has(definition.id) || !definition.properties?.some(property => removedDefinitionIds.has(property.typeId))) continue;
+      if (!definition || (definition.kind !== 'block' && definition.kind !== 'interface') || removed.has(definition.id) || !definition.properties?.some(property => removedDefinitionIds.has(property.typeId))) continue;
       const before = definition.properties;
       const after = before.map(property => removedDefinitionIds.has(property.typeId) ? { ...property, typeId: '' } : property);
       next.definitions[definition.id] = { ...definition, properties: after };
@@ -641,6 +643,17 @@ export function applyCommand(
   }
   for (const blockId of new Set([...removedProperties.keys(), ...removedPorts.keys()])) {
     const block = next.definitions[blockId];
+    if (block?.kind === 'interface') {
+      // A deleted flow property is removed from its InterfaceBlock.
+      const propertyIds = removedProperties.get(blockId);
+      if (!propertyIds) continue;
+      const before = block.properties ?? [];
+      const after = before.filter(property => !propertyIds.has(property.id));
+      next.definitions[blockId] = { ...block, properties: after };
+      forwardOps.push({ op: 'replace', collection: 'definitions', id: blockId, path: ['properties'], oldValue: before, value: after });
+      inverseOps.push({ op: 'replace', collection: 'definitions', id: blockId, path: ['properties'], oldValue: after, value: before });
+      continue;
+    }
     if (block?.kind !== 'block') continue;
     let updated = block;
     const propertyIds = removedProperties.get(blockId);

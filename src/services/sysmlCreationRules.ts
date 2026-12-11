@@ -295,7 +295,7 @@ export function validateCanonicalConnectorCandidate(
   const codes: string[] = [];
   if (candidate.sourcePortId === candidate.targetPortId) codes.push('SELF_CONNECTOR');
   const staged = { ...repo, connectors: { ...repo.connectors, [candidate.id]: candidate } };
-  for (const diagnostic of validateConnector(staged, candidate.id)) codes.push(diagnostic.code);
+  for (const diagnostic of validateConnector(staged, candidate.id)) if (diagnostic.severity !== 'warning') codes.push(diagnostic.code);
   return result(codes);
 }
 

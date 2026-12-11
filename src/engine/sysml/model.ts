@@ -31,8 +31,8 @@ export interface ValueTypeDefinition extends NamedElement {
   /** SysML 1.6 §8.3.2.11: the QuantityKind this ValueType quantifies. */
   quantityKindId?: string;
 }
-export interface InterfaceDefinition extends NamedElement { kind: 'interface'; features: string[]; }
-export interface PropertyDefinition { id: string; name: string; kind: 'value' | 'part' | 'reference' | 'flow' | 'constraint'; typeId: string; multiplicity: Multiplicity; unit?: string; dimension?: string; defaultValue?: string; isDerived?: boolean; redefinesId?: string; subsetsId?: string; inheritedFromId?: string; }
+export interface InterfaceDefinition extends NamedElement { kind: 'interface'; features: string[]; /** SysML 1.6 §9.3.2.7 FlowProperties of the InterfaceBlock (kind 'flow'). */ properties?: PropertyDefinition[]; }
+export interface PropertyDefinition { id: string; name: string; kind: 'value' | 'part' | 'reference' | 'flow' | 'constraint'; typeId: string; multiplicity: Multiplicity; /** Flow properties only (SysML 1.6 §9.3.2.7). */ direction?: 'in' | 'out' | 'inout'; unit?: string; dimension?: string; defaultValue?: string; isDerived?: boolean; redefinesId?: string; subsetsId?: string; inheritedFromId?: string; }
 export interface PortDefinition { id: string; name: string; kind: 'standard' | 'proxy' | 'full' | 'flow'; portKind?: 'umlPort' | 'proxyPort' | 'fullPort' | 'flowPort'; appliedStereotypeIds?: string[]; typeId: string; direction: 'in' | 'out' | 'inout'; isConjugated: boolean; multiplicity: Multiplicity; inheritedFromId?: string; ownerPortId?: string; nestedPortPathIds?: string[]; }
 export interface BlockDefinition extends NamedElement {
   kind: 'block'; isAbstract: boolean; isLeaf: boolean; supertypeIds?: string[]; properties: PropertyDefinition[]; ports: PortDefinition[]; operations: string[]; constraints: string[];

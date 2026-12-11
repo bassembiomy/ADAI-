@@ -61,6 +61,8 @@ export type OwnedFeatureIntent =
       typeId?: string;
       name?: string;
       featureId?: string;
+      /** Flow properties only (SysML 1.6 §9.3.2.7); omitted → 'inout'. */
+      direction?: 'in' | 'out' | 'inout';
     };
 
 export interface CreateOwnedFeatureCommand {
@@ -154,6 +156,7 @@ export function createPropertyDefinitionFromIntent(
     kind: intent.propertyKind,
     typeId: intent.typeId ?? '',
     multiplicity: { lower: 1, upper: 1, ordered: false, unique: true },
+    ...(intent.propertyKind === 'flow' ? { direction: intent.direction ?? 'inout' } : {}),
   };
 }
 
