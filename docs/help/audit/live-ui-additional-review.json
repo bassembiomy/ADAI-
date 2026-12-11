@@ -3074,5 +3074,189 @@
     "featureIds": [
       "live:components/xbridges/XbridgesWorkspace:c148cf0affa4"
     ]
+  },
+  {
+    "source": "src/App.tsx",
+    "signature": "iframe|onLoad:{(e)=>{//PDF/Wordattachmentlinksopenthroughthemainprocess(neverinthepreviewwindow).constdoc=e.currentTarget.contentDocument;if(!doc)return;doc.addEventListener('click',(ev)=>{constlink=(ev.targetasElement|null)?.closest?.('a.req-attachment[data-rel],a.req-attachment[data-abs]');if(!link)return;ev.preventDefault();void(windowasany).electronAPI?.invoke?.('requirement-attachment-open',{projectPath:reportData.projectFilePath,relPath:link.getAttribute('data-rel')??undefined,absPath:link.getAttribute('data-abs')??undefined});});}}",
+    "id": "live:App:cb10a4bb4ad9",
+    "status": "documented",
+    "reason": "Additional source handler reviewed against its component implementation.",
+    "featureIds": [
+      "live:App:cb10a4bb4ad9"
+    ]
+  },
+  {
+    "source": "src/App.tsx",
+    "signature": "rect|onClick:{(e)=>{e.stopPropagation();setSelectedIds([block.id]);}}|onContextMenu:{(e)=>{e.preventDefault();e.stopPropagation();setIbdSymbolMenu({x:e.clientX,y:e.clientY,path:[]});}}|onMouseDown:{(e)=>handleBlockMouseDown(e,block.id)}",
+    "id": "live:App:98eecb0bb1ef",
+    "status": "documented",
+    "reason": "Additional source handler reviewed against its component implementation.",
+    "featureIds": [
+      "live:App:98eecb0bb1ef"
+    ]
+  },
+  {
+    "source": "src/App.tsx",
+    "signature": "div|onMouseDown:{(e)=>e.stopPropagation()}|onMouseLeave:{()=>setIbdSymbolMenu(null)}",
+    "id": "live:App:90fd5500433c",
+    "status": "documented",
+    "reason": "Additional source handler reviewed against its component implementation.",
+    "featureIds": [
+      "live:App:90fd5500433c"
+    ]
+  },
+  {
+    "source": "src/App.tsx",
+    "signature": "button|onClick:{()=>{constpath=ibdSymbolMenu.path;setIbdSymbolMenu(null);showValuePropertiesOf(path);}}",
+    "id": "live:App:565ae1f77625",
+    "status": "documented",
+    "reason": "Additional source handler reviewed against its component implementation.",
+    "featureIds": [
+      "live:App:565ae1f77625"
+    ]
+  },
+  {
+    "source": "src/App.tsx",
+    "signature": "RequirementReferencePicker|onChange:{(text)=>updateBlock(selectedBlock.id,{description:text})}",
+    "id": "live:App:dfdb39603348",
+    "status": "excluded",
+    "reason": "RequirementReferencePicker callback wiring delegates events into the rendered child component. Its rendered controls are audited separately; this call site is not another standalone UI action.",
+    "featureIds": []
+  },
+  {
+    "source": "src/App.tsx",
+    "signature": "button|onClick:{async()=>{constapi=(windowasany).electronAPI;constres=awaitapi?.invoke?.('requirement-attachment-open',{projectPath:activeProjectPath,relPath:file.relPath,absPath:file.absPath});if(res&&!res.ok)addError('error',res.error||'Couldnotopentheattachment','requirementattachment');}}",
+    "id": "live:App:3e2172dd5cd6",
+    "status": "documented",
+    "reason": "Additional source handler reviewed against its component implementation.",
+    "featureIds": [
+      "live:App:3e2172dd5cd6"
+    ]
+  },
+  {
+    "source": "src/App.tsx",
+    "signature": "button|onClick:{()=>updateBlock(selectedBlock.id,{attachedFiles:(selectedBlock.attachedFiles??[]).filter(f=>f.id!==file.id)})}",
+    "id": "live:App:726af064fe04",
+    "status": "documented",
+    "reason": "Additional source handler reviewed against its component implementation.",
+    "featureIds": [
+      "live:App:726af064fe04"
+    ]
+  },
+  {
+    "source": "src/App.tsx",
+    "signature": "button|onClick:{async()=>{constapi=(windowasany).electronAPI;if(!api?.invoke){addError('warning','Attachingfilesneedsthedesktopapp','requirementattachment');return;}constres=awaitapi.invoke('requirement-attachment-pick',{projectPath:activeProjectPath??null,reqId:selectedBlock.reqId||selectedBlock.id});if(res?.ok)updateBlock(selectedBlock.id,{attachedFiles:[...(selectedBlock.attachedFiles??[]),res.attachment]});elseif(res&&!res.canceled)addError('error',res.error||'Couldnotattachthefile','requirementattachment');}}",
+    "id": "app-block-attach-file",
+    "status": "documented",
+    "reason": "Additional source handler reviewed against its component implementation.",
+    "featureIds": [
+      "app-block-attach-file"
+    ]
+  },
+  {
+    "source": "src/App.tsx",
+    "signature": "FlowPropertiesEditor|onAdd:{()=>addFlowPropertyToSelected(selectedBlock.id)}|onDelete:{deleteFlowProperty}|onEdit:{editFlowProperty}",
+    "id": "live:App:dc9a66851705",
+    "status": "excluded",
+    "reason": "FlowPropertiesEditor callback wiring delegates events into the rendered child component. Its rendered controls are audited separately; this call site is not another standalone UI action.",
+    "featureIds": []
+  },
+  {
+    "source": "src/components/reporting/ReportDialog.tsx",
+    "signature": "div|onMouseDown:{e=>e.stopPropagation()}",
+    "id": "live:components/reporting/ReportDialog:206ef69c57e5",
+    "status": "excluded",
+    "reason": "Propagation/prevent-default wrapper performs no independent model or UI command.",
+    "featureIds": []
+  },
+  {
+    "source": "src/components/reporting/ReportDialog.tsx",
+    "signature": "input|onChange:{()=>setScope(option.value)}",
+    "id": "live:components/reporting/ReportDialog:340fd19299bf",
+    "status": "documented",
+    "reason": "Additional source handler reviewed against its component implementation.",
+    "featureIds": [
+      "live:components/reporting/ReportDialog:340fd19299bf"
+    ]
+  },
+  {
+    "source": "src/components/sysml/BlockPropertiesEditor.tsx",
+    "signature": "select|onChange:{event=>update(index,{direction:event.target.valueasNonNullable<ValuePropertyData['direction']>})}",
+    "id": "live:components/sysml/BlockPropertiesEditor:0534ae36ac06",
+    "status": "documented",
+    "reason": "Additional source handler reviewed against its component implementation.",
+    "featureIds": [
+      "live:components/sysml/BlockPropertiesEditor:0534ae36ac06"
+    ]
+  },
+  {
+    "source": "src/components/sysml/FlowPropertiesEditor.tsx",
+    "signature": "input|onBlur:{event=>{if(event.target.value!==property.name)onEdit(property.id,{name:event.target.value});}}|onKeyDown:{event=>{if(event.key==='Enter')(event.targetasHTMLInputElement).blur();}}",
+    "id": "live:components/sysml/FlowPropertiesEditor:7fe5bc7ce6d7",
+    "status": "documented",
+    "reason": "Additional source handler reviewed against its component implementation.",
+    "featureIds": [
+      "live:components/sysml/FlowPropertiesEditor:7fe5bc7ce6d7"
+    ]
+  },
+  {
+    "source": "src/components/sysml/FlowPropertiesEditor.tsx",
+    "signature": "select|onChange:{event=>onEdit(property.id,{typeId:event.target.value})}",
+    "id": "live:components/sysml/FlowPropertiesEditor:19d724921cca",
+    "status": "documented",
+    "reason": "Additional source handler reviewed against its component implementation.",
+    "featureIds": [
+      "live:components/sysml/FlowPropertiesEditor:19d724921cca"
+    ]
+  },
+  {
+    "source": "src/components/sysml/FlowPropertiesEditor.tsx",
+    "signature": "select|onChange:{event=>onEdit(property.id,{direction:event.target.valueasFlowDirection})}",
+    "id": "live:components/sysml/FlowPropertiesEditor:8bd97a0cf3e7",
+    "status": "documented",
+    "reason": "Additional source handler reviewed against its component implementation.",
+    "featureIds": [
+      "live:components/sysml/FlowPropertiesEditor:8bd97a0cf3e7"
+    ]
+  },
+  {
+    "source": "src/components/sysml/FlowPropertiesEditor.tsx",
+    "signature": "button|onClick:{()=>onDelete(property.id)}",
+    "id": "live:components/sysml/FlowPropertiesEditor:0b75308c995a",
+    "status": "documented",
+    "reason": "Additional source handler reviewed against its component implementation.",
+    "featureIds": [
+      "live:components/sysml/FlowPropertiesEditor:0b75308c995a"
+    ]
+  },
+  {
+    "source": "src/components/sysml/FlowPropertiesEditor.tsx",
+    "signature": "button|onClick:{onAdd}",
+    "id": "live:components/sysml/FlowPropertiesEditor:502e6c3730b6",
+    "status": "documented",
+    "reason": "Additional source handler reviewed against its component implementation.",
+    "featureIds": [
+      "live:components/sysml/FlowPropertiesEditor:502e6c3730b6"
+    ]
+  },
+  {
+    "source": "src/components/sysml/IbdConnectorEditor.tsx",
+    "signature": "select|onChange:{e=>update(side==='source'?{sourceEnd:e.target.value?{path:[...path],propertyId:e.target.value}:{path:[...path]},sourceParameterId:undefined}:{targetEnd:e.target.value?{path:[...path],propertyId:e.target.value}:{path:[...path]},targetParameterId:undefined})}",
+    "id": "live:components/sysml/IbdConnectorEditor:20c8f6eb16f3",
+    "status": "documented",
+    "reason": "Additional source handler reviewed against its component implementation.",
+    "featureIds": [
+      "live:components/sysml/IbdConnectorEditor:20c8f6eb16f3"
+    ]
+  },
+  {
+    "source": "src/components/sysml/RequirementReferencePicker.tsx",
+    "signature": "select|onChange:{e=>{constid=e.target.value;if(id)onChange(insertRequirementReference(text,id).text);}}",
+    "id": "live:components/sysml/RequirementReferencePicker:d72885e5edd7",
+    "status": "documented",
+    "reason": "Additional source handler reviewed against its component implementation.",
+    "featureIds": [
+      "live:components/sysml/RequirementReferencePicker:d72885e5edd7"
+    ]
   }
 ]

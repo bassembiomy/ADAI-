@@ -69,6 +69,7 @@
     "audit:prebuild": "npm audit --omit=dev --audit-level=high",
     "prebuild": "npm run build:sm-runtime && npm run audit:prebuild",
     "provision:hil:runtime": "node scripts/provision_hil_runtime.cjs",
+    "test:node": "node scripts/run_node_tests.cjs",
     "test:hil:runtime": "node src/security/hilRuntime.test.cjs && node scripts/verify_hil_runtime.cjs"
   },
   "engines": {

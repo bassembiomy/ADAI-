@@ -1656,6 +1656,150 @@ export const LIVE_UI_FEATURES: HelpFeature[] = [
     "sourcePath": "src/components/xbridges/XbridgesWorkspace.tsx",
     "kind": "action",
     "module": "system"
+  },
+  {
+    "id": "live:App:cb10a4bb4ad9",
+    "label": "Report preview attachment links",
+    "topicId": "live:App:cb10a4bb4ad9",
+    "sectionId": "use",
+    "sourcePath": "src/App.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:App:98eecb0bb1ef",
+    "label": "IBD frame: select, move and context menu",
+    "topicId": "live:App:98eecb0bb1ef",
+    "sectionId": "use",
+    "sourcePath": "src/App.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:App:90fd5500433c",
+    "label": "IBD symbol menu",
+    "topicId": "live:App:90fd5500433c",
+    "sectionId": "use",
+    "sourcePath": "src/App.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:App:565ae1f77625",
+    "label": "Show value properties",
+    "topicId": "live:App:565ae1f77625",
+    "sectionId": "use",
+    "sourcePath": "src/App.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:App:3e2172dd5cd6",
+    "label": "Report preview attachment links",
+    "topicId": "live:App:3e2172dd5cd6",
+    "sectionId": "use",
+    "sourcePath": "src/App.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:App:726af064fe04",
+    "label": "Remove a requirement attachment",
+    "topicId": "live:App:726af064fe04",
+    "sectionId": "use",
+    "sourcePath": "src/App.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "app-block-attach-file",
+    "label": "Attach a PDF or Word file to a requirement",
+    "topicId": "app-block-attach-file",
+    "sectionId": "use",
+    "sourcePath": "src/App.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/reporting/ReportDialog:340fd19299bf",
+    "label": "Report type",
+    "topicId": "live:components/reporting/ReportDialog:340fd19299bf",
+    "sectionId": "use",
+    "sourcePath": "src/components/reporting/ReportDialog.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/sysml/BlockPropertiesEditor:0534ae36ac06",
+    "label": "Flow property direction (Block property)",
+    "topicId": "live:components/sysml/BlockPropertiesEditor:0534ae36ac06",
+    "sectionId": "use",
+    "sourcePath": "src/components/sysml/BlockPropertiesEditor.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/sysml/FlowPropertiesEditor:7fe5bc7ce6d7",
+    "label": "Flow property name",
+    "topicId": "live:components/sysml/FlowPropertiesEditor:7fe5bc7ce6d7",
+    "sectionId": "use",
+    "sourcePath": "src/components/sysml/FlowPropertiesEditor.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/sysml/FlowPropertiesEditor:19d724921cca",
+    "label": "Flow property type",
+    "topicId": "live:components/sysml/FlowPropertiesEditor:19d724921cca",
+    "sectionId": "use",
+    "sourcePath": "src/components/sysml/FlowPropertiesEditor.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/sysml/FlowPropertiesEditor:8bd97a0cf3e7",
+    "label": "Flow property direction",
+    "topicId": "live:components/sysml/FlowPropertiesEditor:8bd97a0cf3e7",
+    "sectionId": "use",
+    "sourcePath": "src/components/sysml/FlowPropertiesEditor.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/sysml/FlowPropertiesEditor:0b75308c995a",
+    "label": "Delete a flow property",
+    "topicId": "live:components/sysml/FlowPropertiesEditor:0b75308c995a",
+    "sectionId": "use",
+    "sourcePath": "src/components/sysml/FlowPropertiesEditor.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/sysml/FlowPropertiesEditor:502e6c3730b6",
+    "label": "Add a flow property",
+    "topicId": "live:components/sysml/FlowPropertiesEditor:502e6c3730b6",
+    "sectionId": "use",
+    "sourcePath": "src/components/sysml/FlowPropertiesEditor.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/sysml/IbdConnectorEditor:20c8f6eb16f3",
+    "label": "Bound property of a binding connector end",
+    "topicId": "live:components/sysml/IbdConnectorEditor:20c8f6eb16f3",
+    "sectionId": "use",
+    "sourcePath": "src/components/sysml/IbdConnectorEditor.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/sysml/RequirementReferencePicker:d72885e5edd7",
+    "label": "Insert a reference to a requirement",
+    "topicId": "live:components/sysml/RequirementReferencePicker:d72885e5edd7",
+    "sectionId": "use",
+    "sourcePath": "src/components/sysml/RequirementReferencePicker.tsx",
+    "kind": "action",
+    "module": "system"
   }
 ];
 export const LIVE_UI_TOPICS: Record<string,HelpTopic> = {
@@ -5153,6 +5297,310 @@ export const LIVE_UI_TOPICS: Record<string,HelpTopic> = {
     ],
     "sources": [
       "src/components/xbridges/XbridgesWorkspace.tsx"
+    ]
+  },
+  "live:App:cb10a4bb4ad9": {
+    "title": "Report preview attachment links",
+    "category": "Workspace Controls",
+    "description": "Inside the report preview, a click on an attachment link of a requirement (a PDF or Word file attached to it) is intercepted and the file is opened through the desktop application with the project path, instead of navigating inside the preview window. Other links of the report keep their normal behaviour. Outside the desktop application nothing is opened. Opening a file changes neither the report nor the model.",
+    "content": "Inside the report preview, a click on an attachment link of a requirement (a PDF or Word file attached to it) is intercepted and the file is opened through the desktop application with the project path, instead of navigating inside the preview window. Other links of the report keep their normal behaviour. Outside the desktop application nothing is opened. Opening a file changes neither the report nor the model.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Report preview attachment links",
+        "body": "Inside the report preview, a click on an attachment link of a requirement (a PDF or Word file attached to it) is intercepted and the file is opened through the desktop application with the project path, instead of navigating inside the preview window. Other links of the report keep their normal behaviour. Outside the desktop application nothing is opened. Opening a file changes neither the report nor the model.",
+        "sources": [
+          "src/App.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/App.tsx"
+    ]
+  },
+  "live:App:98eecb0bb1ef": {
+    "title": "IBD frame: select, move and context menu",
+    "category": "Workspace Controls",
+    "description": "The dashed frame of the Block whose internal block diagram is open. Press on it to start the usual block gesture (selection and drag), click to select the Block alone, and right-click to open the symbol menu at the pointer, whose Show value properties item acts on the Block itself. Selecting or opening the menu does not change the model.",
+    "content": "The dashed frame of the Block whose internal block diagram is open. Press on it to start the usual block gesture (selection and drag), click to select the Block alone, and right-click to open the symbol menu at the pointer, whose Show value properties item acts on the Block itself. Selecting or opening the menu does not change the model.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "IBD frame: select, move and context menu",
+        "body": "The dashed frame of the Block whose internal block diagram is open. Press on it to start the usual block gesture (selection and drag), click to select the Block alone, and right-click to open the symbol menu at the pointer, whose Show value properties item acts on the Block itself. Selecting or opening the menu does not change the model.",
+        "sources": [
+          "src/App.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/App.tsx"
+    ]
+  },
+  "live:App:90fd5500433c": {
+    "title": "IBD symbol menu",
+    "category": "Workspace Controls",
+    "description": "The small menu opened by a right-click on the IBD frame or on a part symbol. A press inside it does not reach the canvas, so it does not clear the selection, and moving the pointer out of the menu closes it. Its only item is Show value properties.",
+    "content": "The small menu opened by a right-click on the IBD frame or on a part symbol. A press inside it does not reach the canvas, so it does not clear the selection, and moving the pointer out of the menu closes it. Its only item is Show value properties.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "IBD symbol menu",
+        "body": "The small menu opened by a right-click on the IBD frame or on a part symbol. A press inside it does not reach the canvas, so it does not clear the selection, and moving the pointer out of the menu closes it. Its only item is Show value properties.",
+        "sources": [
+          "src/App.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/App.tsx"
+    ]
+  },
+  "live:App:565ae1f77625": {
+    "title": "Show value properties",
+    "category": "Workspace Controls",
+    "description": "Close the menu and add to the IBD the value property symbols of the Block (frame) or of the part (symbol) you right-clicked that are not yet on this diagram. If there are no value properties, or they are all shown already, a message says so and nothing changes. The symbols are added with the addToDiagram command, so they are presentation only: no element of the model is created or removed.",
+    "content": "Close the menu and add to the IBD the value property symbols of the Block (frame) or of the part (symbol) you right-clicked that are not yet on this diagram. If there are no value properties, or they are all shown already, a message says so and nothing changes. The symbols are added with the addToDiagram command, so they are presentation only: no element of the model is created or removed.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Show value properties",
+        "body": "Close the menu and add to the IBD the value property symbols of the Block (frame) or of the part (symbol) you right-clicked that are not yet on this diagram. If there are no value properties, or they are all shown already, a message says so and nothing changes. The symbols are added with the addToDiagram command, so they are presentation only: no element of the model is created or removed.",
+        "sources": [
+          "src/App.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/App.tsx"
+    ]
+  },
+  "live:App:3e2172dd5cd6": {
+    "title": "Report preview attachment links",
+    "category": "Workspace Controls",
+    "description": "Inside the report preview, a click on an attachment link of a requirement (a PDF or Word file attached to it) is intercepted and the file is opened through the desktop application with the project path, instead of navigating inside the preview window. Other links of the report keep their normal behaviour. Outside the desktop application nothing is opened. Opening a file changes neither the report nor the model.",
+    "content": "Inside the report preview, a click on an attachment link of a requirement (a PDF or Word file attached to it) is intercepted and the file is opened through the desktop application with the project path, instead of navigating inside the preview window. Other links of the report keep their normal behaviour. Outside the desktop application nothing is opened. Opening a file changes neither the report nor the model.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Report preview attachment links",
+        "body": "Inside the report preview, a click on an attachment link of a requirement (a PDF or Word file attached to it) is intercepted and the file is opened through the desktop application with the project path, instead of navigating inside the preview window. Other links of the report keep their normal behaviour. Outside the desktop application nothing is opened. Opening a file changes neither the report nor the model.",
+        "sources": [
+          "src/App.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/App.tsx"
+    ]
+  },
+  "live:App:726af064fe04": {
+    "title": "Remove a requirement attachment",
+    "category": "Workspace Controls",
+    "description": "Remove the link between this requirement and the file. Only the link stored in the requirement is deleted; the file itself on disk is not touched.",
+    "content": "Remove the link between this requirement and the file. Only the link stored in the requirement is deleted; the file itself on disk is not touched.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Remove a requirement attachment",
+        "body": "Remove the link between this requirement and the file. Only the link stored in the requirement is deleted; the file itself on disk is not touched.",
+        "sources": [
+          "src/App.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/App.tsx"
+    ]
+  },
+  "app-block-attach-file": {
+    "title": "Attach a PDF or Word file to a requirement",
+    "category": "Workspace Controls",
+    "description": "Choose a PDF or Word file in the desktop application; with a saved project the file is copied next to the project and linked to this requirement, otherwise it is linked at its current location. The file then appears in the Attachments list with Open and Remove, and the requirements report lists it. Without the desktop application a warning is shown; cancelling the file dialog changes nothing.",
+    "content": "Choose a PDF or Word file in the desktop application; with a saved project the file is copied next to the project and linked to this requirement, otherwise it is linked at its current location. The file then appears in the Attachments list with Open and Remove, and the requirements report lists it. Without the desktop application a warning is shown; cancelling the file dialog changes nothing.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Attach a PDF or Word file to a requirement",
+        "body": "Choose a PDF or Word file in the desktop application; with a saved project the file is copied next to the project and linked to this requirement, otherwise it is linked at its current location. The file then appears in the Attachments list with Open and Remove, and the requirements report lists it. Without the desktop application a warning is shown; cancelling the file dialog changes nothing.",
+        "sources": [
+          "src/App.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/App.tsx"
+    ]
+  },
+  "live:components/reporting/ReportDialog:340fd19299bf": {
+    "title": "Report type",
+    "category": "Workspace Controls",
+    "description": "Choose what the report contains: Full report (all chapters: packages, requirements, use cases, structure, parametrics, behaviour and traceability) or Requirements report (requirements with text, priority and assignee, grouped by block with a parent and child view, attachments and traceability). The choice is used by Generate Report; nothing is generated until you press it.",
+    "content": "Choose what the report contains: Full report (all chapters: packages, requirements, use cases, structure, parametrics, behaviour and traceability) or Requirements report (requirements with text, priority and assignee, grouped by block with a parent and child view, attachments and traceability). The choice is used by Generate Report; nothing is generated until you press it.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Report type",
+        "body": "Choose what the report contains: Full report (all chapters: packages, requirements, use cases, structure, parametrics, behaviour and traceability) or Requirements report (requirements with text, priority and assignee, grouped by block with a parent and child view, attachments and traceability). The choice is used by Generate Report; nothing is generated until you press it.",
+        "sources": [
+          "src/components/reporting/ReportDialog.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/reporting/ReportDialog.tsx"
+    ]
+  },
+  "live:components/sysml/BlockPropertiesEditor:0534ae36ac06": {
+    "title": "Flow property direction (Block property)",
+    "category": "Workspace Controls",
+    "description": "Shown for a property of kind flow. Choose in, out or inout, the direction in which the flow property passes through the Block (inout is the default). The value is stored on the property of the Block.",
+    "content": "Shown for a property of kind flow. Choose in, out or inout, the direction in which the flow property passes through the Block (inout is the default). The value is stored on the property of the Block.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Flow property direction (Block property)",
+        "body": "Shown for a property of kind flow. Choose in, out or inout, the direction in which the flow property passes through the Block (inout is the default). The value is stored on the property of the Block.",
+        "sources": [
+          "src/components/sysml/BlockPropertiesEditor.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/sysml/BlockPropertiesEditor.tsx"
+    ]
+  },
+  "live:components/sysml/FlowPropertiesEditor:7fe5bc7ce6d7": {
+    "title": "Flow property name",
+    "category": "Workspace Controls",
+    "description": "Name of this flow property of the InterfaceBlock. The name is stored when the field loses focus (or when you press Enter) and only if it was changed.",
+    "content": "Name of this flow property of the InterfaceBlock. The name is stored when the field loses focus (or when you press Enter) and only if it was changed.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Flow property name",
+        "body": "Name of this flow property of the InterfaceBlock. The name is stored when the field loses focus (or when you press Enter) and only if it was changed.",
+        "sources": [
+          "src/components/sysml/FlowPropertiesEditor.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/sysml/FlowPropertiesEditor.tsx"
+    ]
+  },
+  "live:components/sysml/FlowPropertiesEditor:19d724921cca": {
+    "title": "Flow property type",
+    "category": "Workspace Controls",
+    "description": "Choose the type that is transferred by the flow property. Only valueTypes, enumerations, signals and Blocks of the model are offered, as SysML 1.6 allows for flow properties; each entry shows the stereotype. The change is stored immediately.",
+    "content": "Choose the type that is transferred by the flow property. Only valueTypes, enumerations, signals and Blocks of the model are offered, as SysML 1.6 allows for flow properties; each entry shows the stereotype. The change is stored immediately.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Flow property type",
+        "body": "Choose the type that is transferred by the flow property. Only valueTypes, enumerations, signals and Blocks of the model are offered, as SysML 1.6 allows for flow properties; each entry shows the stereotype. The change is stored immediately.",
+        "sources": [
+          "src/components/sysml/FlowPropertiesEditor.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/sysml/FlowPropertiesEditor.tsx"
+    ]
+  },
+  "live:components/sysml/FlowPropertiesEditor:8bd97a0cf3e7": {
+    "title": "Flow property direction",
+    "category": "Workspace Controls",
+    "description": "Choose in, out or inout, the direction of this flow property relative to the Block that uses the InterfaceBlock (inout is the default). The change is stored immediately.",
+    "content": "Choose in, out or inout, the direction of this flow property relative to the Block that uses the InterfaceBlock (inout is the default). The change is stored immediately.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Flow property direction",
+        "body": "Choose in, out or inout, the direction of this flow property relative to the Block that uses the InterfaceBlock (inout is the default). The change is stored immediately.",
+        "sources": [
+          "src/components/sysml/FlowPropertiesEditor.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/sysml/FlowPropertiesEditor.tsx"
+    ]
+  },
+  "live:components/sysml/FlowPropertiesEditor:0b75308c995a": {
+    "title": "Delete a flow property",
+    "category": "Workspace Controls",
+    "description": "Delete this flow property from the InterfaceBlock through the model command, which may ask for confirmation when the property is used elsewhere.",
+    "content": "Delete this flow property from the InterfaceBlock through the model command, which may ask for confirmation when the property is used elsewhere.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Delete a flow property",
+        "body": "Delete this flow property from the InterfaceBlock through the model command, which may ask for confirmation when the property is used elsewhere.",
+        "sources": [
+          "src/components/sysml/FlowPropertiesEditor.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/sysml/FlowPropertiesEditor.tsx"
+    ]
+  },
+  "live:components/sysml/FlowPropertiesEditor:502e6c3730b6": {
+    "title": "Add a flow property",
+    "category": "Workspace Controls",
+    "description": "Add a new flow property to the InterfaceBlock through the model command. Name it, choose its type and direction in the new section; the free-text features shown below the list are kept read-only.",
+    "content": "Add a new flow property to the InterfaceBlock through the model command. Name it, choose its type and direction in the new section; the free-text features shown below the list are kept read-only.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Add a flow property",
+        "body": "Add a new flow property to the InterfaceBlock through the model command. Name it, choose its type and direction in the new section; the free-text features shown below the list are kept read-only.",
+        "sources": [
+          "src/components/sysml/FlowPropertiesEditor.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/sysml/FlowPropertiesEditor.tsx"
+    ]
+  },
+  "live:components/sysml/IbdConnectorEditor:20c8f6eb16f3": {
+    "title": "Bound property of a binding connector end",
+    "category": "Workspace Controls",
+    "description": "For a binding connector, choose the value property that this end is bound to (Source bound property or Target bound property); the empty entry binds the end to the part itself. Choosing another property replaces the previous parameter of that end, and the change is stored on the connector.",
+    "content": "For a binding connector, choose the value property that this end is bound to (Source bound property or Target bound property); the empty entry binds the end to the part itself. Choosing another property replaces the previous parameter of that end, and the change is stored on the connector.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Bound property of a binding connector end",
+        "body": "For a binding connector, choose the value property that this end is bound to (Source bound property or Target bound property); the empty entry binds the end to the part itself. Choosing another property replaces the previous parameter of that end, and the change is stored on the connector.",
+        "sources": [
+          "src/components/sysml/IbdConnectorEditor.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/sysml/IbdConnectorEditor.tsx"
+    ]
+  },
+  "live:components/sysml/RequirementReferencePicker:d72885e5edd7": {
+    "title": "Insert a reference to a requirement",
+    "category": "Workspace Controls",
+    "description": "Choose another requirement of the model to insert its [[Id]] reference at the end of the description of this requirement; the requirement itself is not offered and the list is disabled when no other requirement has an Id. Inserted and written references appear as chips below, in red when no requirement has that Id. In the report the reference opens the requirement.",
+    "content": "Choose another requirement of the model to insert its [[Id]] reference at the end of the description of this requirement; the requirement itself is not offered and the list is disabled when no other requirement has an Id. Inserted and written references appear as chips below, in red when no requirement has that Id. In the report the reference opens the requirement.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Insert a reference to a requirement",
+        "body": "Choose another requirement of the model to insert its [[Id]] reference at the end of the description of this requirement; the requirement itself is not offered and the list is disabled when no other requirement has an Id. Inserted and written references appear as chips below, in red when no requirement has that Id. In the report the reference opens the requirement.",
+        "sources": [
+          "src/components/sysml/RequirementReferencePicker.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/sysml/RequirementReferencePicker.tsx"
     ]
   }
 };

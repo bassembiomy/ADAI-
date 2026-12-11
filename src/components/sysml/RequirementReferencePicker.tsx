@@ -15,7 +15,7 @@ export function RequirementReferencePicker({ requirements, currentId, text, onCh
 
   return (
     <div className="mt-1">
-      <select
+      <select data-help-feature="live:components/sysml/RequirementReferencePicker:d72885e5edd7"
         aria-label="Reference requirement"
         className="w-full h-8 bg-[#0a0a0a] border border-[#333] rounded px-2 text-xs text-[#e0e0e0] mt-1"
         value=""

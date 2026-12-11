@@ -27,25 +27,25 @@ export function FlowPropertiesEditor({ flowProperties, typeOptions, features = [
     {flowProperties.map((property, index) => <fieldset key={property.id} className="w-full min-w-0 space-y-2 rounded border border-gray-700 p-3" data-flow-property-id={property.id}>
       <legend className="px-1 text-xs">Flow property {index + 1}</legend>
       <label className="block text-xs">Name
-        <input aria-label={`Flow property ${index + 1} name`} defaultValue={property.name} key={`${property.id}:${property.name}`}
+        <input data-help-feature="live:components/sysml/FlowPropertiesEditor:7fe5bc7ce6d7" aria-label={`Flow property ${index + 1} name`} defaultValue={property.name} key={`${property.id}:${property.name}`}
           onBlur={event => { if (event.target.value !== property.name) onEdit(property.id, { name: event.target.value }); }}
           onKeyDown={event => { if (event.key === 'Enter') (event.target as HTMLInputElement).blur(); }}
           className={FIELD} />
       </label>
       <label className="block text-xs">Type
-        <select aria-label={`Flow property ${index + 1} type`} value={property.typeId ?? ''} onChange={event => onEdit(property.id, { typeId: event.target.value })} className={FIELD}>
+        <select data-help-feature="live:components/sysml/FlowPropertiesEditor:19d724921cca" aria-label={`Flow property ${index + 1} type`} value={property.typeId ?? ''} onChange={event => onEdit(property.id, { typeId: event.target.value })} className={FIELD}>
           {!property.typeId && <option value="">Select a type</option>}
           {legalTypes.map(option => <option key={option.id} value={option.id}>{option.name} «{option.stereotype}»</option>)}
         </select>
       </label>
       <label className="block text-xs">Direction
-        <select aria-label={`Flow property ${index + 1} direction`} value={property.direction ?? 'inout'} onChange={event => onEdit(property.id, { direction: event.target.value as FlowDirection })} className={FIELD}>
+        <select data-help-feature="live:components/sysml/FlowPropertiesEditor:8bd97a0cf3e7" aria-label={`Flow property ${index + 1} direction`} value={property.direction ?? 'inout'} onChange={event => onEdit(property.id, { direction: event.target.value as FlowDirection })} className={FIELD}>
           {FLOW_DIRECTIONS.map(direction => <option key={direction} value={direction}>{direction}</option>)}
         </select>
       </label>
-      <button type="button" aria-label={`Delete flow property ${index + 1}`} onClick={() => onDelete(property.id)} className="rounded border px-2 py-1 text-xs">Delete flow property</button>
+      <button data-help-feature="live:components/sysml/FlowPropertiesEditor:0b75308c995a" type="button" aria-label={`Delete flow property ${index + 1}`} onClick={() => onDelete(property.id)} className="rounded border px-2 py-1 text-xs">Delete flow property</button>
     </fieldset>)}
-    <button type="button" onClick={onAdd} className="rounded border px-2 py-1 text-xs">Add flow property</button>
+    <button data-help-feature="live:components/sysml/FlowPropertiesEditor:502e6c3730b6" type="button" onClick={onAdd} className="rounded border px-2 py-1 text-xs">Add flow property</button>
     {features.length > 0 && <div className="space-y-1 rounded border border-gray-800 p-2 text-xs" aria-label="Free-text features (read-only)" data-testid="interface-features-readonly">
       <div className="font-semibold uppercase text-gray-400">Features (free text, read-only)</div>
       {features.map((feature, index) => <div key={`${feature}-${index}`} className="font-mono text-gray-300">{feature}</div>)}

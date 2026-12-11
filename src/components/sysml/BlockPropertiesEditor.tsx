@@ -174,7 +174,7 @@ export function BlockPropertiesEditor({
       </label>
       {property.kind === 'flow' && (
         <label className="block text-xs">Direction
-          <select aria-label={`Property ${index + 1} direction`} value={property.direction ?? 'inout'} onChange={event => update(index, { direction: event.target.value as NonNullable<ValuePropertyData['direction']> })} className="box-border block h-8 w-full min-w-0 rounded border bg-transparent px-2 py-1 text-xs">
+          <select data-help-feature="live:components/sysml/BlockPropertiesEditor:0534ae36ac06" aria-label={`Property ${index + 1} direction`} value={property.direction ?? 'inout'} onChange={event => update(index, { direction: event.target.value as NonNullable<ValuePropertyData['direction']> })} className="box-border block h-8 w-full min-w-0 rounded border bg-transparent px-2 py-1 text-xs">
             {['in', 'out', 'inout'].map(direction => <option key={direction} value={direction}>{direction}</option>)}
           </select>
         </label>

@@ -4470,7 +4470,7 @@ const GlobalReportPreviewModal = ({
 
         <div className="flex-1 p-4 bg-[#0a0a0a] flex justify-center overflow-hidden">
           <div className={`w-full ${layout === '2-col' ? 'max-w-[280mm]' : 'max-w-[220mm]'} h-full bg-white rounded-sm shadow-2xl overflow-hidden flex flex-col`}>
-            <iframe
+            <iframe data-help-feature="live:App:cb10a4bb4ad9"
               srcDoc={reportData.html}
               title="Report Preview"
               className="w-full flex-1 border-0 h-full bg-white"
@@ -13716,7 +13716,7 @@ const ADIA = () => {
           return (
             <g key={block.id}>
               {ibdContextLayer !== 'ports' && <>
-              <rect x={frame.x} y={frame.y} width={frame.w} height={frame.h} fill="none" stroke="#444" strokeWidth={2} strokeDasharray="10,5"
+              <rect data-help-feature="live:App:98eecb0bb1ef" x={frame.x} y={frame.y} width={frame.w} height={frame.h} fill="none" stroke="#444" strokeWidth={2} strokeDasharray="10,5"
                 onMouseDown={(e) => handleBlockMouseDown(e, block.id)}
                 onClick={(e) => { e.stopPropagation(); setSelectedIds([block.id]); }}
                 onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setIbdSymbolMenu({ x: e.clientX, y: e.clientY, path: [] }); }}
@@ -17003,7 +17003,7 @@ const ADIA = () => {
                 </div>
               )}
               {ibdSymbolMenu && diagramMode === 'ibd' && (
-                <div
+                <div data-help-feature="live:App:90fd5500433c"
                   role="menu"
                   data-testid="ibd-symbol-menu"
                   className="fixed z-50 min-w-[180px] rounded border border-[#333] bg-[#1a1a1a] py-1 text-xs text-[#e0e0e0] shadow-lg"
@@ -17011,7 +17011,7 @@ const ADIA = () => {
                   onMouseDown={(e) => e.stopPropagation()}
                   onMouseLeave={() => setIbdSymbolMenu(null)}
                 >
-                  <button
+                  <button data-help-feature="live:App:565ae1f77625"
                     role="menuitem"
                     className="block w-full px-3 py-1.5 text-left hover:bg-[#2a2a2a]"
                     onClick={() => { const path = ibdSymbolMenu.path; setIbdSymbolMenu(null); showValuePropertiesOf(path); }}
@@ -17640,12 +17640,12 @@ const ADIA = () => {
                               {(selectedBlock.attachedFiles ?? []).map((file) => (
                                 <div key={file.id} className="flex items-center gap-2 bg-[#1a1a1a] border border-[#333] rounded px-2 py-1 text-xs text-[#e0e0e0]">
                                   <span className="flex-1 truncate" title={file.relPath ?? file.absPath}>{file.name}</span>
-                                  <button type="button" className="text-[#f97316] hover:underline" onClick={async () => {
+                                  <button data-help-feature="live:App:3e2172dd5cd6" type="button" className="text-[#f97316] hover:underline" onClick={async () => {
                                     const api = (window as any).electronAPI;
                                     const res = await api?.invoke?.('requirement-attachment-open', { projectPath: activeProjectPath, relPath: file.relPath, absPath: file.absPath });
                                     if (res && !res.ok) addError('error', res.error || 'Could not open the attachment', 'requirement attachment');
                                   }}>Open</button>
-                                  <button type="button" className="text-red-400 hover:underline" onClick={() => updateBlock(selectedBlock.id, { attachedFiles: (selectedBlock.attachedFiles ?? []).filter(f => f.id !== file.id) })}>Remove</button>
+                                  <button data-help-feature="live:App:726af064fe04" type="button" className="text-red-400 hover:underline" onClick={() => updateBlock(selectedBlock.id, { attachedFiles: (selectedBlock.attachedFiles ?? []).filter(f => f.id !== file.id) })}>Remove</button>
                                 </div>
                               ))}
                               <button type="button" data-help-feature="app-block-attach-file" data-help-source="src/App.tsx"

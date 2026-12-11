@@ -173,7 +173,7 @@ export function IbdConnectorEditor({
               return (
                 <label key={side}>
                   {side === 'source' ? 'Source bound property' : 'Target bound property'}
-                  <select
+                  <select data-help-feature="live:components/sysml/IbdConnectorEditor:20c8f6eb16f3"
                     aria-label={side === 'source' ? 'Source bound property' : 'Target bound property'}
                     value={current}
                     onChange={e => update(side === 'source'

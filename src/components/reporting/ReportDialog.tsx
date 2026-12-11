@@ -38,7 +38,7 @@ export const ReportDialog = ({
             <legend className="text-xs text-[var(--text-secondary)] mb-1">Report type</legend>
             {SCOPES.map(option => (
               <div key={option.value} className="flex items-start gap-2">
-                <input type="radio" id={`report-scope-${option.value}`} name="report-scope" value={option.value} checked={scope === option.value} onChange={() => setScope(option.value)} className="mt-1 accent-[#f97316]" />
+                <input data-help-feature="live:components/reporting/ReportDialog:340fd19299bf" type="radio" id={`report-scope-${option.value}`} name="report-scope" value={option.value} checked={scope === option.value} onChange={() => setScope(option.value)} className="mt-1 accent-[#f97316]" />
                 <div>
                   <label htmlFor={`report-scope-${option.value}`} className="text-sm text-white cursor-pointer">{option.label}</label>
                   <div className="text-xs text-[var(--text-secondary)]">{option.hint}</div>

@@ -83,7 +83,15 @@ describe('smPipelineOrchestrator gate-order and status truth-table', () => {
   });
 
   it('executes gates in dependency order and records atomic verification bundle', async () => {
-    const model = flatOrFixture();
+    const model = {
+      ...flatOrFixture(),
+      verification: {
+        ...flatOrFixture().verification,
+        staticAnalysisToolId: 'mock_static',
+        misraToolId: 'mock_misra',
+        targetId: 'mock_target',
+      },
+    };
     const { ir } = buildSemanticModel(model);
     const outDir = path.join(process.cwd(), 'scratch_pipeline_test_order');
     if (!fs.existsSync(outDir)) fs.mkdirSync(outDir, { recursive: true });
@@ -122,7 +130,15 @@ describe('smPipelineOrchestrator gate-order and status truth-table', () => {
   });
 
   it('marks dependent gates NOT_RUN when host compilation fails', async () => {
-    const model = flatOrFixture();
+    const model = {
+      ...flatOrFixture(),
+      verification: {
+        ...flatOrFixture().verification,
+        staticAnalysisToolId: 'mock_static',
+        misraToolId: 'mock_misra',
+        targetId: 'mock_target',
+      },
+    };
     const { ir } = buildSemanticModel(model);
     const outDir = path.join(process.cwd(), 'scratch_pipeline_test_compile_fail');
     if (!fs.existsSync(outDir)) fs.mkdirSync(outDir, { recursive: true });

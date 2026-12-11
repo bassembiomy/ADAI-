@@ -5,7 +5,7 @@ import type { SysmlEditorCommand } from '../../services/sysmlCommandGateway';
 // names the root package 'pkg-root'; the gateway it writes to calls it 'model'.
 const V4_ROOT_ID = 'pkg-root';
 const GATEWAY_ROOT_ID = 'model';
-const toGatewayId = (id: string) => (id === V4_ROOT_ID ? GATEWAY_ROOT_ID : id);
+export const toGatewayId = (id: string) => (id === V4_ROOT_ID ? GATEWAY_ROOT_ID : id);
 
 function toGatewayPatch(patch: unknown): Record<string, unknown> {
   return Object.fromEntries(

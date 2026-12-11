@@ -150,6 +150,25 @@ describe('smVerificationAggregator fail-closed acceptance policy', () => {
     expect(evaluated.overallStatus).toBe('NOT_RUN');
   });
 
+  it.each(['static-analysis', 'misra-analysis', 'target-compilation'] as const)(
+    'rejects acceptance when %s is NOT_RUN because its tool is not configured',
+    (gate) => {
+      const activities = makeAllPassActivities();
+      activities[gate] = { ...makeActivity(gate, 'NOT_RUN', 'tool not configured'), details: null } as any;
+      const bundle: VerificationBundle = {
+        schemaVersion: 1,
+        modelHash: 'hash_abc123',
+        generatedAt: new Date().toISOString(),
+        overallStatus: 'PASS',
+        acceptance: false,
+        activities,
+      };
+      const evaluated = deriveAcceptance(bundle);
+      expect(evaluated.acceptance).toBe(false);
+      expect(evaluated.overallStatus).toBe('NOT_RUN');
+    },
+  );
+
   it('ensures hardware activity can remain PENDING but is never PASS without hardware test evidence', () => {
     const activities = makeAllPassActivities();
     expect(activities['hardware'].status).toBe('PENDING');

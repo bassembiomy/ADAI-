@@ -1,10 +1,10 @@
 {
-  "files": 109,
-  "fingerprint": "1a27bec5ab021bbc0555391d22521d748680334adaa5f11fd2d1564c83c06908",
+  "files": 112,
+  "fingerprint": "a1901f94b929823ee37969a555feb5d23166d4231308e2a478ed5d7346df1dac",
   "items": [
     {
       "source": "src/App.tsx",
-      "line": 593,
+      "line": 600,
       "tag": "AppModelExplorer",
       "signature": "AppModelExplorer|onCommandResult:{props.onCommandResult}|onCommitStateMachineSnapshot:{props.onCommitStateMachineSnapshot}|onDoubleClick:{props.onDoubleClick}|onExecuteSysmlCommand:{props.onExecuteSysmlCommand}|onOpenSpecification:{props.onOpenSpecification}|onSelect:{props.onSelect}|onSelectMultiple:{props.onSelectMultiple}",
       "handlers": {
@@ -25,7 +25,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 736,
+      "line": 743,
       "tag": "div",
       "signature": "div|onMouseDown:{()=>!isMobile&&onUpdate(windowState.id,{zIndex:Date.now()})}",
       "handlers": {
@@ -40,7 +40,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 769,
+      "line": 776,
       "tag": "div",
       "signature": "div|onMouseDown:{(e)=>{if(isMobile||windowState.isMaximized)return;e.stopPropagation();setIsDragging(true);setDragOffset({x:e.clientX-windowState.pos.x,y:e.clientY-windowState.pos.y});}}",
       "handlers": {
@@ -55,7 +55,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 782,
+      "line": 789,
       "tag": "div",
       "signature": "div|onMouseDown:{(e)=>e.stopPropagation()}",
       "handlers": {
@@ -68,7 +68,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 784,
+      "line": 791,
       "tag": "button",
       "signature": "button|onClick:{()=>onUpdate(windowState.id,{isMinimized:!windowState.isMinimized})}",
       "handlers": {
@@ -83,7 +83,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 804,
+      "line": 811,
       "tag": "button",
       "signature": "button|onClick:{()=>onUpdate(windowState.id,{isMaximized:!windowState.isMaximized,isMinimized:false})}",
       "handlers": {
@@ -98,7 +98,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 822,
+      "line": 829,
       "tag": "button",
       "signature": "button|onClick:{onClose}",
       "handlers": {
@@ -113,7 +113,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 840,
+      "line": 847,
       "tag": "div",
       "signature": "div|onMouseDown:{(e)=>{e.stopPropagation();e.preventDefault();setIsResizing(true);setResizeStart({w:windowState.size.width,h:windowState.size.height,x:e.clientX,y:e.clientY});}}",
       "handlers": {
@@ -128,7 +128,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 1023,
+      "line": 1030,
       "tag": "select",
       "signature": "select|onChange:{e=>setFilterStatus(e.target.value)}",
       "handlers": {
@@ -143,7 +143,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 1031,
+      "line": 1038,
       "tag": "Button",
       "signature": "Button|onClick:{exportExcel}",
       "handlers": {
@@ -158,7 +158,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 1170,
+      "line": 1177,
       "tag": "div",
       "signature": "div|onMouseDown:{e=>e.stopPropagation()}",
       "handlers": {
@@ -171,7 +171,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 1203,
+      "line": 1210,
       "tag": "button",
       "signature": "button|onClick:{()=>setActiveFile(f.name)}",
       "handlers": {
@@ -186,7 +186,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 1259,
+      "line": 1266,
       "tag": "Button",
       "signature": "Button|onClick:{onClose}",
       "handlers": {
@@ -201,7 +201,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 1267,
+      "line": 1274,
       "tag": "Button",
       "signature": "Button|onClick:{async()=>{try{constJSZip=awaitloadJsZip();constzip=newJSZip();files.forEach(f=>{zip.file(f.name,f.content);});constblob=awaitzip.generateAsync({type:'blob'});consturl=URL.createObjectURL(blob);constelement=document.createElement('a');element.setAttribute('href',url);element.setAttribute('download',`generated_code_${newDate().getTime()}.zip`);element.style.display='none';document.body.appendChild(element);element.click();document.body.removeChild(element);URL.revokeObjectURL(url);addError('info','CodepackagedownloadedsuccessfullyasZIP');onClose();}catch(err){console.error('FailedtogenerateZIPpackage:',err);addError('error','FailedtogenerateZIPpackage.');}}}",
       "handlers": {
@@ -216,7 +216,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 1303,
+      "line": 1310,
       "tag": "div",
       "signature": "div|onMouseDown:{handleModalResizeStart}",
       "handlers": {
@@ -231,7 +231,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 1465,
+      "line": 1472,
       "tag": "input",
       "signature": "input|onChange:{handlePidFileChange}",
       "handlers": {
@@ -246,7 +246,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 1466,
+      "line": 1473,
       "tag": "Button",
       "signature": "Button|onClick:{handleLoadPidData}",
       "handlers": {
@@ -261,7 +261,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 1471,
+      "line": 1478,
       "tag": "Input",
       "signature": "Input|onChange:{e=>setPidKp(e.target.value)}",
       "handlers": {
@@ -276,7 +276,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 1472,
+      "line": 1479,
       "tag": "Input",
       "signature": "Input|onChange:{e=>setPidKi(e.target.value)}",
       "handlers": {
@@ -291,7 +291,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 1473,
+      "line": 1480,
       "tag": "Input",
       "signature": "Input|onChange:{e=>setPidKd(e.target.value)}",
       "handlers": {
@@ -306,7 +306,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 1477,
+      "line": 1484,
       "tag": "Button",
       "signature": "Button|onClick:{()=>runPidSimulation(true)}",
       "handlers": {
@@ -321,7 +321,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 1478,
+      "line": 1485,
       "tag": "Button",
       "signature": "Button|onClick:{handleAutoTune}",
       "handlers": {
@@ -336,7 +336,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 1479,
+      "line": 1486,
       "tag": "Button",
       "signature": "Button|onClick:{handleExportPidCode}",
       "handlers": {
@@ -351,7 +351,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 1745,
+      "line": 1752,
       "tag": "button",
       "signature": "button|onClick:{()=>rotate(-1)}",
       "handlers": {
@@ -366,7 +366,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 1752,
+      "line": 1759,
       "tag": "button",
       "signature": "button|onClick:{()=>rotate(1)}",
       "handlers": {
@@ -381,7 +381,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 1762,
+      "line": 1769,
       "tag": "div",
       "signature": "div|onMouseDown:{handleMouseDown}|onMouseLeave:{handleMouseLeave}|onMouseUp:{handleMouseUp}",
       "handlers": {
@@ -398,7 +398,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 1851,
+      "line": 1858,
       "tag": "div",
       "signature": "div|onClick:{()=>handleSelect(idx)}",
       "handlers": {
@@ -413,7 +413,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 1957,
+      "line": 1964,
       "tag": "div",
       "signature": "div|onMouseDown:{onMouseDown}",
       "handlers": {
@@ -426,7 +426,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 2661,
+      "line": 2668,
       "tag": "button",
       "signature": "button|onClick:{m.action}",
       "handlers": {
@@ -441,7 +441,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 2676,
+      "line": 2683,
       "tag": "Button",
       "signature": "Button|onClick:{()=>setShowDesignBuilder(true)}",
       "handlers": {
@@ -456,7 +456,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 2689,
+      "line": 2696,
       "tag": "input",
       "signature": "input|onChange:{handleFileUpload}",
       "handlers": {
@@ -471,7 +471,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 2690,
+      "line": 2697,
       "tag": "Button",
       "signature": "Button|onClick:{handleExportProject}",
       "handlers": {
@@ -486,7 +486,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 2699,
+      "line": 2706,
       "tag": "Button",
       "signature": "Button|onClick:{()=>fileInputRef.current?.click()}",
       "handlers": {
@@ -501,7 +501,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 2707,
+      "line": 2714,
       "tag": "Button",
       "signature": "Button|onClick:{generateReport}",
       "handlers": {
@@ -516,7 +516,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 2716,
+      "line": 2723,
       "tag": "Button",
       "signature": "Button|onClick:{onClose}",
       "handlers": {
@@ -531,7 +531,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 2736,
+      "line": 2743,
       "tag": "Button",
       "signature": "Button|onClick:{handleExportToXBridges}",
       "handlers": {
@@ -546,7 +546,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 2744,
+      "line": 2751,
       "tag": "Button",
       "signature": "Button|onClick:{handleExportToVLab}",
       "handlers": {
@@ -561,7 +561,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 2788,
+      "line": 2795,
       "tag": "button",
       "signature": "button|onClick:{()=>setResponseTableTab('sn')}",
       "handlers": {
@@ -576,7 +576,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 2794,
+      "line": 2801,
       "tag": "button",
       "signature": "button|onClick:{()=>setResponseTableTab('mean')}",
       "handlers": {
@@ -591,7 +591,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 2944,
+      "line": 2951,
       "tag": "Button",
       "signature": "Button|onClick:{handleExportToVLab}",
       "handlers": {
@@ -606,7 +606,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 2952,
+      "line": 2959,
       "tag": "Button",
       "signature": "Button|onClick:{handleExportToXBridges}",
       "handlers": {
@@ -621,7 +621,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 2961,
+      "line": 2968,
       "tag": "Button",
       "signature": "Button|onClick:{()=>setEqFontSize(p=>Math.max(8,p-1))}",
       "handlers": {
@@ -636,7 +636,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 2962,
+      "line": 2969,
       "tag": "Button",
       "signature": "Button|onClick:{()=>setEqFontSize(p=>Math.min(32,p+1))}",
       "handlers": {
@@ -651,7 +651,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 2998,
+      "line": 3005,
       "tag": "select",
       "signature": "select|onChange:{e=>setPlotFactors(prev=>({...prev,x:Number(e.target.value)}))}",
       "handlers": {
@@ -666,7 +666,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3008,
+      "line": 3015,
       "tag": "select",
       "signature": "select|onChange:{e=>setPlotFactors(prev=>({...prev,y:Number(e.target.value)}))}",
       "handlers": {
@@ -681,7 +681,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3032,
+      "line": 3039,
       "tag": "button",
       "signature": "button|onClick:{()=>setPlotType(p.idasany)}",
       "handlers": {
@@ -696,7 +696,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3055,
+      "line": 3062,
       "tag": "select",
       "signature": "select|onChange:{(e)=>{constnewVals=[...holdValues];newVals[i]=Number(e.target.value);setHoldValues(newVals);}}",
       "handlers": {
@@ -711,7 +711,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3103,
+      "line": 3110,
       "tag": "select",
       "signature": "select|onChange:{e=>setTaguchiConfig(prev=>({...prev,objective:e.target.valueasany}))}",
       "handlers": {
@@ -726,7 +726,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3118,
+      "line": 3125,
       "tag": "input",
       "signature": "input|onChange:{e=>setTaguchiConfig(prev=>({...prev,targetValue:Number(e.target.value)}))}",
       "handlers": {
@@ -741,7 +741,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3140,
+      "line": 3147,
       "tag": "input",
       "signature": "input|onChange:{e=>{constnewHolds=[...holdValues];newHolds[i]=Number(e.target.value);setHoldValues(newHolds);}}",
       "handlers": {
@@ -756,7 +756,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3181,
+      "line": 3188,
       "tag": "input",
       "signature": "input|onChange:{handleBuilderNumFactorsChange}",
       "handlers": {
@@ -771,7 +771,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3205,
+      "line": 3212,
       "tag": "input",
       "signature": "input|onChange:{(e)=>handleBuilderFactorNameChange(idx,e.target.value)}",
       "handlers": {
@@ -786,7 +786,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3213,
+      "line": 3220,
       "tag": "select",
       "signature": "select|onChange:{(e)=>handleBuilderFactorLevelsChange(idx,Number(e.target.value))}",
       "handlers": {
@@ -801,7 +801,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3251,
+      "line": 3258,
       "tag": "Button",
       "signature": "Button|onClick:{()=>setShowDesignBuilder(false)}",
       "handlers": {
@@ -816,7 +816,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3252,
+      "line": 3259,
       "tag": "Button",
       "signature": "Button|onClick:{handleGenerateDesign}",
       "handlers": {
@@ -831,7 +831,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3271,
+      "line": 3278,
       "tag": "Button",
       "signature": "Button|onClick:{()=>setShowDesignBuilder(true)}",
       "handlers": {
@@ -846,7 +846,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3288,
+      "line": 3295,
       "tag": "button",
       "signature": "button|onClick:{()=>setPlotType(p.idasany)}",
       "handlers": {
@@ -861,7 +861,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3317,
+      "line": 3324,
       "tag": "ManualEntryTable",
       "signature": "ManualEntryTable|onChange:{(nd,nh)=>{setData(nd);setHeaders(nh);}}",
       "handlers": {
@@ -880,7 +880,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3356,
+      "line": 3363,
       "tag": "button",
       "signature": "button|onClick:{()=>setIsOpen(!isOpen)}",
       "handlers": {
@@ -895,7 +895,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3369,
+      "line": 3376,
       "tag": "button",
       "signature": "button|onClick:{()=>setIsOpen(false)}",
       "handlers": {
@@ -910,7 +910,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3385,
+      "line": 3392,
       "tag": "button",
       "signature": "button|onClick:{()=>{onSelect(emoji);setIsOpen(false);}}",
       "handlers": {
@@ -925,7 +925,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3420,
+      "line": 3426,
       "tag": "div",
       "signature": "div|onMouseDown:{onClose}",
       "handlers": {
@@ -940,80 +940,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3421,
-      "tag": "div",
-      "signature": "div|onMouseDown:{e=>e.stopPropagation()}",
-      "handlers": {
-        "onMouseDown": "{e => e.stopPropagation()}"
-      },
-      "id": "live:App:206ef69c57e5",
-      "status": "excluded",
-      "reason": "Propagation/prevent-default wrapper performs no independent model or UI command.",
-      "featureIds": []
-    },
-    {
-      "source": "src/App.tsx",
-      "line": 3428,
-      "tag": "Input",
-      "signature": "Input|onChange:{e=>setProjectName(e.target.value)}",
-      "handlers": {
-        "onChange": "{e => setProjectName(e.target.value)}"
-      },
-      "feature": "app-project-name",
-      "status": "documented",
-      "featureIds": [
-        "app-project-name"
-      ],
-      "reason": "Direct stable feature binding resolves to a live instructional destination."
-    },
-    {
-      "source": "src/App.tsx",
-      "line": 3432,
-      "tag": "Input",
-      "signature": "Input|onChange:{e=>setAuthor(e.target.value)}",
-      "handlers": {
-        "onChange": "{e => setAuthor(e.target.value)}"
-      },
-      "feature": "app-report-author",
-      "status": "documented",
-      "featureIds": [
-        "app-report-author"
-      ],
-      "reason": "Direct stable feature binding resolves to a live instructional destination."
-    },
-    {
-      "source": "src/App.tsx",
-      "line": 3434,
-      "tag": "Button",
-      "signature": "Button|onClick:{()=>onGenerate(projectName,author)}",
-      "handlers": {
-        "onClick": "{() => onGenerate(projectName, author)}"
-      },
-      "feature": "app-report-generate",
-      "status": "documented",
-      "featureIds": [
-        "app-report-generate"
-      ],
-      "reason": "Direct stable feature binding resolves to a live instructional destination."
-    },
-    {
-      "source": "src/App.tsx",
-      "line": 3451,
-      "tag": "div",
-      "signature": "div|onMouseDown:{onClose}",
-      "handlers": {
-        "onMouseDown": "{onClose}"
-      },
-      "feature": "live:App:345b43c4fed5",
-      "status": "documented",
-      "featureIds": [
-        "live:App:345b43c4fed5"
-      ],
-      "reason": "Direct stable feature binding resolves to a live instructional destination."
-    },
-    {
-      "source": "src/App.tsx",
-      "line": 3452,
+      "line": 3427,
       "tag": "div",
       "signature": "div|onMouseDown:{(e:React.MouseEvent)=>e.stopPropagation()}",
       "handlers": {
@@ -1026,7 +953,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3459,
+      "line": 3434,
       "tag": "Input",
       "signature": "Input|onChange:{(e:React.ChangeEvent<HTMLInputElement>)=>setName(e.target.value)}|onKeyDown:{(e:React.KeyboardEvent<HTMLInputElement>)=>{if(e.key==='Enter'&&name.trim()){onCreate(name.trim());}}}",
       "handlers": {
@@ -1042,7 +969,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3473,
+      "line": 3448,
       "tag": "Button",
       "signature": "Button|onClick:{onClose}",
       "handlers": {
@@ -1057,7 +984,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3474,
+      "line": 3449,
       "tag": "Button",
       "signature": "Button|onClick:{()=>name.trim()&&onCreate(name.trim())}",
       "handlers": {
@@ -1072,7 +999,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3586,
+      "line": 3561,
       "tag": "div",
       "signature": "div|onMouseDown:{onClose}",
       "handlers": {
@@ -1087,7 +1014,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3587,
+      "line": 3562,
       "tag": "div",
       "signature": "div|onMouseDown:{(e)=>e.stopPropagation()}",
       "handlers": {
@@ -1100,7 +1027,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3595,
+      "line": 3570,
       "tag": "button",
       "signature": "button|onClick:{onClose}",
       "handlers": {
@@ -1115,7 +1042,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3600,
+      "line": 3575,
       "tag": "button",
       "signature": "button|onClick:{()=>setActiveTab('create')}",
       "handlers": {
@@ -1130,7 +1057,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3606,
+      "line": 3581,
       "tag": "button",
       "signature": "button|onClick:{()=>setActiveTab('manage')}",
       "handlers": {
@@ -1145,7 +1072,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3612,
+      "line": 3587,
       "tag": "button",
       "signature": "button|onClick:{()=>setActiveTab('import')}",
       "handlers": {
@@ -1160,7 +1087,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3627,
+      "line": 3602,
       "tag": "div",
       "signature": "div|onClick:{()=>setSelectedType('project')}",
       "handlers": {
@@ -1175,7 +1102,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3645,
+      "line": 3620,
       "tag": "div",
       "signature": "div|onClick:{()=>setSelectedType(m.id)}",
       "handlers": {
@@ -1190,7 +1117,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3667,
+      "line": 3642,
       "tag": "Input",
       "signature": "Input|onChange:{e=>setProjectName(e.target.value)}|onKeyDown:{(e:React.KeyboardEvent<HTMLInputElement>)=>e.key==='Enter'&&handleCreate()}",
       "handlers": {
@@ -1206,7 +1133,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3679,
+      "line": 3654,
       "tag": "Input",
       "signature": "Input|onChange:{e=>setFileName(e.target.value)}|onKeyDown:{(e:React.KeyboardEvent<HTMLInputElement>)=>e.key==='Enter'&&handleCreate()}",
       "handlers": {
@@ -1222,7 +1149,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3691,
+      "line": 3666,
       "tag": "Button",
       "signature": "Button|onClick:{onClose}",
       "handlers": {
@@ -1237,7 +1164,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3692,
+      "line": 3667,
       "tag": "Button",
       "signature": "Button|onClick:{handleCreate}",
       "handlers": {
@@ -1252,7 +1179,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3722,
+      "line": 3697,
       "tag": "tr",
       "signature": "tr|onDoubleClick:{()=>!isOpen&&onOpenFile(file.id)}",
       "handlers": {
@@ -1267,7 +1194,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3738,
+      "line": 3713,
       "tag": "button",
       "signature": "button|onClick:{()=>onOpenFile(file.id)}",
       "handlers": {
@@ -1282,7 +1209,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3748,
+      "line": 3723,
       "tag": "button",
       "signature": "button|onClick:{()=>onDeleteFile(file.id)}",
       "handlers": {
@@ -1297,7 +1224,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3767,
+      "line": 3742,
       "tag": "div",
       "signature": "div|onClick:{()=>importInputRef.current?.click()}",
       "handlers": {
@@ -1312,7 +1239,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3771,
+      "line": 3746,
       "tag": "input",
       "signature": "input|onChange:{handleFileChange}",
       "handlers": {
@@ -1331,7 +1258,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3793,
+      "line": 3768,
       "tag": "Input",
       "signature": "Input|onChange:{e=>setImportFileName(e.target.value)}",
       "handlers": {
@@ -1346,7 +1273,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3800,
+      "line": 3775,
       "tag": "Button",
       "signature": "Button|onClick:{()=>setImportedJson(null)}",
       "handlers": {
@@ -1361,7 +1288,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3801,
+      "line": 3776,
       "tag": "Button",
       "signature": "Button|onClick:{handleImportExecute}",
       "handlers": {
@@ -1376,7 +1303,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3843,
+      "line": 3818,
       "tag": "div",
       "signature": "div|onWheel:{handleHorizontalToolbarWheel}",
       "handlers": {
@@ -1391,7 +1318,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3852,
+      "line": 3827,
       "tag": "div",
       "signature": "div|onClick:{()=>onSwitchTab(tabId)}",
       "handlers": {
@@ -1406,7 +1333,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3869,
+      "line": 3844,
       "tag": "button",
       "signature": "button|onClick:{(e)=>{e.stopPropagation();onCloseTab(tabId);}}",
       "handlers": {
@@ -1421,7 +1348,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3883,
+      "line": 3858,
       "tag": "button",
       "signature": "button|onClick:{onOpenDialog}",
       "handlers": {
@@ -1436,7 +1363,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3935,
+      "line": 3910,
       "tag": "div",
       "signature": "div|onMouseDown:{onClose}",
       "handlers": {
@@ -1451,7 +1378,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3936,
+      "line": 3911,
       "tag": "div",
       "signature": "div|onMouseDown:{(e:React.MouseEvent)=>e.stopPropagation()}",
       "handlers": {
@@ -1464,7 +1391,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3939,
+      "line": 3914,
       "tag": "button",
       "signature": "button|onClick:{handleToggleAll}",
       "handlers": {
@@ -1479,7 +1406,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3955,
+      "line": 3930,
       "tag": "input",
       "signature": "input|onChange:{()=>handleToggle(m.id)}",
       "handlers": {
@@ -1494,7 +1421,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3971,
+      "line": 3946,
       "tag": "Button",
       "signature": "Button|onClick:{onClose}",
       "handlers": {
@@ -1509,7 +1436,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 3977,
+      "line": 3952,
       "tag": "Button",
       "signature": "Button|onClick:{()=>onSave(selectedKeys)}",
       "handlers": {
@@ -1524,7 +1451,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 4007,
+      "line": 3982,
       "tag": "Input",
       "signature": "Input|onBlur:{commit}|onChange:{(e)=>setLocalValue(e.target.value)}|onKeyDown:{(e:React.KeyboardEvent)=>{if(e.key==='Enter')commit();}}",
       "handlers": {
@@ -1541,7 +1468,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 4079,
+      "line": 4054,
       "tag": "Button",
       "signature": "Button|onClick:{addFactor}",
       "handlers": {
@@ -1556,7 +1483,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 4087,
+      "line": 4062,
       "tag": "Button",
       "signature": "Button|onClick:{addRow}",
       "handlers": {
@@ -1571,7 +1498,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 4097,
+      "line": 4072,
       "tag": "div",
       "signature": "div|onPaste:{handlePaste}",
       "handlers": {
@@ -1586,7 +1513,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 4116,
+      "line": 4091,
       "tag": "input",
       "signature": "input|onChange:{(e)=>updateCell(rIdx,cIdx,e.target.value)}",
       "handlers": {
@@ -1601,7 +1528,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 4125,
+      "line": 4100,
       "tag": "button",
       "signature": "button|onClick:{()=>removeRow(rIdx)}",
       "handlers": {
@@ -1616,7 +1543,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 4237,
+      "line": 4212,
       "tag": "button",
       "signature": "button|onClick:{()=>setLayout('1-col')}",
       "handlers": {
@@ -1631,7 +1558,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 4244,
+      "line": 4219,
       "tag": "button",
       "signature": "button|onClick:{()=>setLayout('2-col')}",
       "handlers": {
@@ -1646,7 +1573,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 4253,
+      "line": 4228,
       "tag": "Button",
       "signature": "Button|onClick:{exportToPDF}",
       "handlers": {
@@ -1661,7 +1588,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 4256,
+      "line": 4231,
       "tag": "Button",
       "signature": "Button|onClick:{exportToWord}",
       "handlers": {
@@ -1676,7 +1603,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 4259,
+      "line": 4234,
       "tag": "button",
       "signature": "button|onClick:{onClose}",
       "handlers": {
@@ -1691,7 +1618,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 4468,
+      "line": 4443,
       "tag": "button",
       "signature": "button|onClick:{()=>setLayout('1-col')}",
       "handlers": {
@@ -1706,7 +1633,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 4475,
+      "line": 4450,
       "tag": "button",
       "signature": "button|onClick:{()=>setLayout('2-col')}",
       "handlers": {
@@ -1721,7 +1648,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 4484,
+      "line": 4459,
       "tag": "Button",
       "signature": "Button|onClick:{exportToHTML}",
       "handlers": {
@@ -1736,7 +1663,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 4487,
+      "line": 4462,
       "tag": "Button",
       "signature": "Button|onClick:{exportToWord}",
       "handlers": {
@@ -1751,7 +1678,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 4490,
+      "line": 4465,
       "tag": "button",
       "signature": "button|onClick:{onClose}",
       "handlers": {
@@ -1766,7 +1693,22 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 13094,
+      "line": 4473,
+      "tag": "iframe",
+      "signature": "iframe|onLoad:{(e)=>{//PDF/Wordattachmentlinksopenthroughthemainprocess(neverinthepreviewwindow).constdoc=e.currentTarget.contentDocument;if(!doc)return;doc.addEventListener('click',(ev)=>{constlink=(ev.targetasElement|null)?.closest?.('a.req-attachment[data-rel],a.req-attachment[data-abs]');if(!link)return;ev.preventDefault();void(windowasany).electronAPI?.invoke?.('requirement-attachment-open',{projectPath:reportData.projectFilePath,relPath:link.getAttribute('data-rel')??undefined,absPath:link.getAttribute('data-abs')??undefined});});}}",
+      "handlers": {
+        "onLoad": "{(e) => {\n                // PDF/Word attachment links open through the main process (never in the preview window).\n                const doc = e.currentTarget.contentDocument;\n                if (!doc) return;\n                doc.addEventListener('click', (ev) => {\n                  const link = (ev.target as Element | null)?.closest?.('a.req-attachment[data-rel], a.req-attachment[data-abs]');\n                  if (!link) return;\n                  ev.preventDefault();\n                  void (window as any).electronAPI?.invoke?.('requirement-attachment-open', { projectPath: reportData.projectFilePath, relPath: link.getAttribute('data-rel') ?? undefined, absPath: link.getAttribute('data-abs') ?? undefined });\n                });\n              }}"
+      },
+      "feature": "live:App:cb10a4bb4ad9",
+      "status": "documented",
+      "featureIds": [
+        "live:App:cb10a4bb4ad9"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
+    },
+    {
+      "source": "src/App.tsx",
+      "line": 13158,
       "tag": "g",
       "signature": "g|onDoubleClick:{(e)=>handleStateDoubleClick(e,state.id)}|onMouseDown:{(e)=>handleStateMouseDown(e,state.id)}",
       "handlers": {
@@ -1782,7 +1724,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 13105,
+      "line": 13169,
       "tag": "rect",
       "signature": "rect|onMouseDown:{(e)=>handleResizeMouseDown(e,h,state.id)}",
       "handlers": {
@@ -1797,7 +1739,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 13277,
+      "line": 13341,
       "tag": "g",
       "signature": "g|onMouseDown:{(e)=>handleJunctionMouseDown(e,junction.id)}",
       "handlers": {
@@ -1812,7 +1754,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 13384,
+      "line": 13448,
       "tag": "path",
       "signature": "path|onDoubleClick:{(e:MouseEvent<SVGPathElement>)=>{e.stopPropagation();resetTransitionCurve(transition.id);}}|onMouseDown:{(e:MouseEvent<SVGPathElement>)=>{startTransitionDrag(transition.id,e,'curve');}}|onMouseEnter:{()=>setHoveredTransitionId(transition.id)}|onMouseLeave:{()=>setHoveredTransitionId(prev=>prev===transition.id?null:prev)}",
       "handlers": {
@@ -1830,7 +1772,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 13456,
+      "line": 13520,
       "tag": "circle",
       "signature": "circle|onDoubleClick:{(e:MouseEvent<SVGCircleElement>)=>{e.stopPropagation();resetTransitionCurve(transition.id);}}|onMouseDown:{(e:MouseEvent<SVGCircleElement>)=>{startTransitionDrag(transition.id,e,'handle');}}|onMouseEnter:{()=>setHoveredTransitionId(transition.id)}",
       "handlers": {
@@ -1847,7 +1789,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 13492,
+      "line": 13556,
       "tag": "g",
       "signature": "g|onDoubleClick:{(event)=>{event.stopPropagation();if(openCanvasSymbolDiagram(pkg.id))return;//Nodiagramtoopen:showthePackage'sspecificationinstead(Cameobehaviour).setSelectedIds([pkg.id]);addError('info',`${sysmlObjectLabel(pkg,'Package')}hasnodiagram;itsspecificationisshowninthePropertiespanel.`);}}|onMouseDown:{(event)=>handleBlockMouseDown(event,pkg.id)}",
       "handlers": {
@@ -1863,7 +1805,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 13520,
+      "line": 13584,
       "tag": "rect",
       "signature": "rect|onMouseDown:{event=>handleResizeMouseDown(event,handle,pkg.id)}",
       "handlers": {
@@ -1878,7 +1820,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 13571,
+      "line": 13635,
       "tag": "g",
       "signature": "g|onDoubleClick:{(event)=>{event.stopPropagation();openExactDiagramById(shortcut.id,{pushOrigin:true,preserveReturnStack:true});}}|onMouseDown:{(event)=>{if(packageRelationshipTool){event.stopPropagation();addError('warning','Adiagramshortcutcannotbearelationshipend.','SysML',shortcut.id);return;}handleBlockMouseDown(event,shortcut.id);}}",
       "handlers": {
@@ -1894,29 +1836,24 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 13655,
+      "line": 13719,
       "tag": "rect",
-      "signature": "rect|onClick:{(e)=>{e.stopPropagation();setSelectedIds([block.id]);}}|onMouseDown:{(e)=>handleBlockMouseDown(e,block.id)}",
+      "signature": "rect|onClick:{(e)=>{e.stopPropagation();setSelectedIds([block.id]);}}|onContextMenu:{(e)=>{e.preventDefault();e.stopPropagation();setIbdSymbolMenu({x:e.clientX,y:e.clientY,path:[]});}}|onMouseDown:{(e)=>handleBlockMouseDown(e,block.id)}",
       "handlers": {
         "onMouseDown": "{(e) => handleBlockMouseDown(e, block.id)}",
-        "onClick": "{(e) => { e.stopPropagation(); setSelectedIds([block.id]); }}"
+        "onClick": "{(e) => { e.stopPropagation(); setSelectedIds([block.id]); }}",
+        "onContextMenu": "{(e) => { e.preventDefault(); e.stopPropagation(); setIbdSymbolMenu({ x: e.clientX, y: e.clientY, path: [] }); }}"
       },
-      "candidateId": "src/App.tsx:16389",
-      "sourcePath": "src/App.tsx",
-      "snapshotLine": 16389,
-      "label": "",
+      "feature": "live:App:98eecb0bb1ef",
       "status": "documented",
       "featureIds": [
-        "app-sysml-drag"
+        "live:App:98eecb0bb1ef"
       ],
-      "reason": "Reviewed semantic handler/property and authored purpose/result/limit guidance.",
-      "sourceEvidence": [
-        "src/App.tsx"
-      ]
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
       "source": "src/App.tsx",
-      "line": 13666,
+      "line": 13738,
       "tag": "rect",
       "signature": "rect|onMouseDown:{(e)=>handleResizeMouseDown(e,h,block.id)}",
       "handlers": {
@@ -1931,7 +1868,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 13693,
+      "line": 13765,
       "tag": "IbdConnectorEndpoint",
       "signature": "IbdConnectorEndpoint|onClick:{(_endpoint,e)=>handlePortClick(easany,block.id,port.id)}|onMouseDown:{(e)=>handlePortMouseDown(easany,block.id,port.id)}",
       "handlers": {
@@ -1953,13 +1890,13 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 13760,
+      "line": 13834,
       "tag": "g",
-      "signature": "g|onDoubleClick:{(e:MouseEvent<SVGGElement>)=>{e.stopPropagation();if(openCanvasSymbolDiagram(block.id))return;constdecision=resolveBlockDoubleClickAction(diagramMode,block);if(decision.action==='enterBlock'&&diagramMode==='ibd'){enterBlock(decision.targetId!);}}}|onMouseDown:{(e)=>handleBlockMouseDown(e,block.id)}|onMouseUp:{(e:MouseEvent<SVGGElement>)=>{if(diagramMode==='bdd'&&bddFeatureDrag){e.stopPropagation();if(block.id!==bddFeatureDrag.ownerId)dropBddFeatureOnBlock(e,block.id);elsesetBddFeatureDrag(null);}}}",
+      "signature": "g|onDoubleClick:{(e:MouseEvent<SVGGElement>)=>{e.stopPropagation();if(drillDownSymbol(block.id))return;constdecision=resolveBlockDoubleClickAction(diagramMode,block);if(decision.action==='enterBlock'&&diagramMode==='ibd'){enterBlock(decision.targetId!);}}}|onMouseDown:{(e)=>handleBlockMouseDown(e,block.id)}|onMouseUp:{(e:MouseEvent<SVGGElement>)=>{if(diagramMode==='bdd'&&bddFeatureDrag){e.stopPropagation();if(block.id!==bddFeatureDrag.ownerId)dropBddFeatureOnBlock(e,block.id);elsesetBddFeatureDrag(null);}}}",
       "handlers": {
         "onMouseDown": "{(e) => handleBlockMouseDown(e, block.id)}",
         "onMouseUp": "{(e: MouseEvent<SVGGElement>) => {\n            if (diagramMode === 'bdd' && bddFeatureDrag) {\n              e.stopPropagation();\n              if (block.id !== bddFeatureDrag.ownerId) dropBddFeatureOnBlock(e, block.id);\n              else setBddFeatureDrag(null);\n            }\n          }}",
-        "onDoubleClick": "{(e: MouseEvent<SVGGElement>) => {\n            e.stopPropagation();\n            if (openCanvasSymbolDiagram(block.id)) return;\n            const decision = resolveBlockDoubleClickAction(diagramMode, block);\n            if (decision.action === 'enterBlock' && diagramMode === 'ibd') {\n              enterBlock(decision.targetId!);\n            }\n          }}"
+        "onDoubleClick": "{(e: MouseEvent<SVGGElement>) => {\n            e.stopPropagation();\n            if (drillDownSymbol(block.id)) return;\n            const decision = resolveBlockDoubleClickAction(diagramMode, block);\n            if (decision.action === 'enterBlock' && diagramMode === 'ibd') {\n              enterBlock(decision.targetId!);\n            }\n          }}"
       },
       "feature": "app-diagram-open",
       "status": "documented",
@@ -1970,7 +1907,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 13826,
+      "line": 13900,
       "tag": "text",
       "signature": "text|onMouseDown:{(e)=>{e.stopPropagation();if(isCreatingTransition){e.stopPropagation();if(transitionSourceId){if(transitionSourceId!==prop.id){constresolveEntity=(id:string)=>{constdirect=blocks.find(b=>b.id===id)??states.find(s=>s.id===id)??parts.find(p=>p.id===id);if(direct)returndirect;returnblocks.flatMap(b=>b.properties??[]).find(p=>p.id===id);};constsource=resolveEntity(transitionSourceId);if(!source)return;constlegalKinds=getCanvasRelationshipKinds({blocks,parts,relationships,states},transitionSourceId,prop.id,diagramMode==='ibd'?'ibd':diagramMode==='requirements'?'requirements':'bdd');if(legalKinds.length>0){setRequirementConnectionPicker({sourceId:transitionSourceId,targetId:prop.id});}else{constreversedKinds=getCanvasRelationshipKinds({blocks,parts,relationships,states},prop.id,transitionSourceId,diagramMode==='ibd'?'ibd':diagramMode==='requirements'?'requirements':'bdd');if(reversedKinds.length>0){setRequirementConnectionPicker({sourceId:prop.id,targetId:transitionSourceId,reversedKinds});}else{showConnectionPolicyError({relationshipKind:'relationship',source:classifyLegacyEndpoint(source),target:classifyLegacyEndpoint(prop),diagnostic:{code:'NO_LEGAL_RELATIONSHIP',message:`Noavailablerelationshipcanconnect${source.name}to${prop.name}onthisdiagram.`,correctiveAction:'Choosecompatibleendpointsortheappropriatediagram.',},});}}setIsCreatingTransition(false);setTransitionSourceId(null);}}else{setTransitionSourceId(prop.id);}return;}startBddFeatureDrag(e,{kind:'property',ownerId:block.id,featureId:prop.id,name:prop.name,typeId:prop.typeId,typeName:blocks.find(candidate=>candidate.id===prop.typeId)?.name??prop.type,multiplicity:prop.multiplicity??'1',});}}",
       "handlers": {
@@ -1985,7 +1922,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 13895,
+      "line": 13969,
       "tag": "text",
       "signature": "text|onMouseDown:{(e)=>startBddFeatureDrag(e,{kind:'operation',ownerId:block.id,name:op})}",
       "handlers": {
@@ -2000,7 +1937,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 13979,
+      "line": 14066,
       "tag": "rect",
       "signature": "rect|onMouseDown:{(e)=>handleResizeMouseDown(e,h,block.id)}",
       "handlers": {
@@ -2015,7 +1952,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 14162,
+      "line": 14249,
       "tag": "g",
       "signature": "g|onClick:{(e)=>{e.stopPropagation();setSelectedIds([rel.id]);}}",
       "handlers": {
@@ -2030,12 +1967,13 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 14296,
+      "line": 14383,
       "tag": "g",
-      "signature": "g|onDoubleClick:{(event)=>{event.stopPropagation();if(!isNested)openCanvasSymbolDiagram(part.id);}}|onMouseDown:{(e)=>(isNested?handleNestedPartMouseDown(e,part.id):handlePartMouseDown(e,part.id))}",
+      "signature": "g|onContextMenu:{(event)=>{event.preventDefault();event.stopPropagation();setIbdSymbolMenu({x:event.clientX,y:event.clientY,path:pathFromKey(part.id)});}}|onDoubleClick:{(event)=>{event.stopPropagation();drillDownSymbol(part.id);}}|onMouseDown:{(e)=>(isNested?handleNestedPartMouseDown(e,part.id):handlePartMouseDown(e,part.id))}",
       "handlers": {
         "onMouseDown": "{(e) => (isNested ? handleNestedPartMouseDown(e, part.id) : handlePartMouseDown(e, part.id))}",
-        "onDoubleClick": "{(event) => {\n            event.stopPropagation();\n            if (!isNested) openCanvasSymbolDiagram(part.id);\n          }}"
+        "onDoubleClick": "{(event) => {\n            event.stopPropagation();\n            drillDownSymbol(part.id);\n          }}",
+        "onContextMenu": "{(event) => {\n            event.preventDefault();\n            event.stopPropagation();\n            setIbdSymbolMenu({ x: event.clientX, y: event.clientY, path: pathFromKey(part.id) });\n          }}"
       },
       "feature": "app-diagram-open",
       "status": "documented",
@@ -2046,7 +1984,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 14338,
+      "line": 14430,
       "tag": "IbdConnectorEndpoint",
       "signature": "IbdConnectorEndpoint|onClick:{(_endpoint,e)=>handlePortClick(easany,part.id,port.id)}|onMouseDown:{(e)=>(isNested?e.stopPropagation():handlePortMouseDown(easany,part.id,port.id))}",
       "handlers": {
@@ -2068,7 +2006,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 14370,
+      "line": 14462,
       "tag": "rect",
       "signature": "rect|onMouseDown:{(e)=>handleResizeMouseDown(e,h,part.id)}",
       "handlers": {
@@ -2083,7 +2021,22 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 14464,
+      "line": 14534,
+      "tag": "g",
+      "signature": "g|onMouseDown:{(e)=>{e.stopPropagation();if(isCreatingConnector){selectConnectorEnd(symbol.id,'');return;}if(e.button!==0)return;setSelectedIds([symbol.id]);startValueSymbolDrag(e,symbol.id);}}",
+      "handlers": {
+        "onMouseDown": "{(e) => {\n            e.stopPropagation();\n            if (isCreatingConnector) { selectConnectorEnd(symbol.id, ''); return; }\n            if (e.button !== 0) return;\n            setSelectedIds([symbol.id]);\n            startValueSymbolDrag(e, symbol.id);\n          }}"
+      },
+      "feature": "app-diagram-open",
+      "status": "documented",
+      "featureIds": [
+        "app-diagram-open"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
+    },
+    {
+      "source": "src/App.tsx",
+      "line": 14653,
       "tag": "g",
       "signature": "g|onClick:{(e)=>{e.stopPropagation();setSelectedIds([conn.id]);}}",
       "handlers": {
@@ -2098,7 +2051,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 14531,
+      "line": 14720,
       "tag": "g",
       "signature": "g|onClick:{(e)=>{e.stopPropagation();setSelectedIds([id]);}}",
       "handlers": {
@@ -2113,7 +2066,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 14863,
+      "line": 15052,
       "tag": "IntroStandbyOverlay",
       "signature": "IntroStandbyOverlay|onClose:{()=>setShowWelcome(false)}",
       "handlers": {
@@ -2126,7 +2079,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 14866,
+      "line": 15055,
       "tag": "IntroStandbyOverlay",
       "signature": "IntroStandbyOverlay|onClose:{()=>setShowStandby(false)}",
       "handlers": {
@@ -2139,7 +2092,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 14868,
+      "line": 15057,
       "tag": "HelpModal",
       "signature": "HelpModal|onClose:{()=>setShowHelpModal(false)}",
       "handlers": {
@@ -2152,7 +2105,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 14869,
+      "line": 15058,
       "tag": "FactoryIOGateway",
       "signature": "FactoryIOGateway|onClose:{()=>setShowFactoryIOGateway(false)}",
       "handlers": {
@@ -2165,7 +2118,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 14879,
+      "line": 15068,
       "tag": "AiArchitectSidebar",
       "signature": "AiArchitectSidebar|onExecuteActions:{handleExecuteAiActions}|onToggle:{()=>setIsAiSidebarOpen(!isAiSidebarOpen)}",
       "handlers": {
@@ -2179,7 +2132,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 14885,
+      "line": 15074,
       "tag": "AgentPanel",
       "signature": "AgentPanel|onClose:{()=>setIsAgentPanelOpen(false)}|onToggle:{()=>setIsAgentPanelOpen(prev=>!prev)}",
       "handlers": {
@@ -2193,7 +2146,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 14902,
+      "line": 15091,
       "tag": "GlobalReportPreviewModal",
       "signature": "GlobalReportPreviewModal|onClose:{()=>setShowGlobalReportPreview(false)}",
       "handlers": {
@@ -2206,7 +2159,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 14907,
+      "line": 15096,
       "tag": "ReportPreviewModal",
       "signature": "ReportPreviewModal|onClose:{()=>setShowReportPreview(false)}",
       "handlers": {
@@ -2219,7 +2172,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 14916,
+      "line": 15105,
       "tag": "LargeModelDiagnostics",
       "signature": "LargeModelDiagnostics|onClose:{()=>setShowSysmlDiagnostics(false)}",
       "handlers": {
@@ -2232,7 +2185,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 14929,
+      "line": 15118,
       "tag": "SysmlUpgradeReportDialog",
       "signature": "SysmlUpgradeReportDialog|onClose:{()=>setSysmlUpgrade(null)}",
       "handlers": {
@@ -2245,7 +2198,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 14937,
+      "line": 15126,
       "tag": "div",
       "signature": "div|onMouseDown:{()=>setImportValidationError(null)}",
       "handlers": {
@@ -2260,7 +2213,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 14938,
+      "line": 15127,
       "tag": "div",
       "signature": "div|onMouseDown:{(e)=>e.stopPropagation()}",
       "handlers": {
@@ -2273,7 +2226,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 14947,
+      "line": 15136,
       "tag": "button",
       "signature": "button|onClick:{()=>setImportValidationError(null)}",
       "handlers": {
@@ -2288,7 +2241,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 14963,
+      "line": 15152,
       "tag": "button",
       "signature": "button|onClick:{()=>setImportValidationError(null)}",
       "handlers": {
@@ -2303,7 +2256,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 14973,
+      "line": 15162,
       "tag": "Profiler",
       "signature": "Profiler|onRender:{(_,phase,actualDuration)=>recordRenderCommit('workspace',phase,actualDuration)}",
       "handlers": {
@@ -2316,7 +2269,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 14984,
+      "line": 15173,
       "tag": "input",
       "signature": "input|onChange:{handleProjectFileChange}",
       "handlers": {
@@ -2331,7 +2284,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 14987,
+      "line": 15176,
       "tag": "header",
       "signature": "header|onWheel:{handleHorizontalToolbarWheel}",
       "handlers": {
@@ -2346,7 +2299,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 14990,
+      "line": 15179,
       "tag": "button",
       "signature": "button|onClick:{()=>setShowWorkspaceFileDialog(true)}",
       "handlers": {
@@ -2361,7 +2314,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15002,
+      "line": 15191,
       "tag": "input",
       "signature": "input|onChange:{(e:React.ChangeEvent<HTMLInputElement>)=>setCurrentProjectName(e.target.value)}",
       "handlers": {
@@ -2376,7 +2329,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15021,
+      "line": 15210,
       "tag": "TickRateInput",
       "signature": "TickRateInput|onChange:{setTickMs}",
       "handlers": {
@@ -2395,7 +2348,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15029,
+      "line": 15218,
       "tag": "Button",
       "signature": "Button|onClick:{isRunning?pauseSimulation:startSimulation}",
       "handlers": {
@@ -2410,7 +2363,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15056,
+      "line": 15245,
       "tag": "Button",
       "signature": "Button|onClick:{stepSimulation}",
       "handlers": {
@@ -2425,7 +2378,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15070,
+      "line": 15259,
       "tag": "Button",
       "signature": "Button|onClick:{resetSimulation}",
       "handlers": {
@@ -2440,7 +2393,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15086,
+      "line": 15275,
       "tag": "Button",
       "signature": "Button|onClick:{()=>{if(validateModel())addError('info','Modelvalidationpassed.');}}",
       "handlers": {
@@ -2455,7 +2408,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15100,
+      "line": 15289,
       "tag": "Button",
       "signature": "Button|onClick:{validateWithAI}",
       "handlers": {
@@ -2470,7 +2423,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15128,
+      "line": 15317,
       "tag": "Checkbox",
       "signature": "Checkbox|onCheckedChange:{(c)=>setSafetyMode(casboolean)}",
       "handlers": {
@@ -2485,7 +2438,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15145,
+      "line": 15334,
       "tag": "Button",
       "signature": "Button|onClick:{generateCode}",
       "handlers": {
@@ -2500,7 +2453,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15160,
+      "line": 15349,
       "tag": "Button",
       "signature": "Button|onClick:{generateAutosarCode}",
       "handlers": {
@@ -2515,7 +2468,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15177,
+      "line": 15366,
       "tag": "Button",
       "signature": "Button|onClick:{()=>saveUnifiedProject(false)}",
       "handlers": {
@@ -2530,7 +2483,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15189,
+      "line": 15378,
       "tag": "Button",
       "signature": "Button|onClick:{()=>saveUnifiedProject(true)}",
       "handlers": {
@@ -2545,7 +2498,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15200,
+      "line": 15389,
       "tag": "Button",
       "signature": "Button|onClick:{handleOpenProjectDialog}",
       "handlers": {
@@ -2560,7 +2513,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15211,
+      "line": 15400,
       "tag": "Button",
       "signature": "Button|onClick:{handleExportProject}",
       "handlers": {
@@ -2575,7 +2528,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15221,
+      "line": 15410,
       "tag": "Button",
       "signature": "Button|onClick:{()=>setShowReportDialog(true)}",
       "handlers": {
@@ -2590,7 +2543,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15236,
+      "line": 15425,
       "tag": "Button",
       "signature": "Button|onClick:{()=>toggleWindow('hmi')}",
       "handlers": {
@@ -2605,7 +2558,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15251,
+      "line": 15440,
       "tag": "Button",
       "signature": "Button|onClick:{()=>toggleWindow('pid')}",
       "handlers": {
@@ -2620,7 +2573,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15266,
+      "line": 15455,
       "tag": "Button",
       "signature": "Button|onClick:{()=>toggleWindow('doe')}",
       "handlers": {
@@ -2635,7 +2588,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15278,
+      "line": 15467,
       "tag": "Button",
       "signature": "Button|onClick:{()=>setShowFactoryIOGateway(true)}",
       "handlers": {
@@ -2650,7 +2603,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15296,
+      "line": 15485,
       "tag": "Button",
       "signature": "Button|onClick:{()=>setShow3DXGateway(true)}",
       "handlers": {
@@ -2665,7 +2618,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15308,
+      "line": 15497,
       "tag": "Button",
       "signature": "Button|onClick:{()=>setShowSysmlDiagnostics(true)}",
       "handlers": {
@@ -2680,7 +2633,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15325,
+      "line": 15514,
       "tag": "Button",
       "signature": "Button|onClick:{()=>handleOpenHelp()}",
       "handlers": {
@@ -2695,7 +2648,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15341,
+      "line": 15530,
       "tag": "button",
       "signature": "button|onClick:{()=>{constnext=toggleTheme();setCurrentTheme(next);}}",
       "handlers": {
@@ -2710,7 +2663,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15396,
+      "line": 15585,
       "tag": "div",
       "signature": "div|onWheel:{handleHorizontalToolbarWheel}",
       "handlers": {
@@ -2725,7 +2678,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15400,
+      "line": 15589,
       "tag": "div",
       "signature": "div|onClick:{()=>activateWorkspaceTarget({kind:'file',fileId:file.id})}",
       "handlers": {
@@ -2740,7 +2693,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15413,
+      "line": 15602,
       "tag": "button",
       "signature": "button|onClick:{(event)=>{event.stopPropagation();closeTab(file.id);}}",
       "handlers": {
@@ -2755,7 +2708,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15435,
+      "line": 15624,
       "tag": "div",
       "signature": "div|onClick:{()=>activateWorkspaceTarget({kind:'diagram',tab})}",
       "handlers": {
@@ -2770,7 +2723,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15448,
+      "line": 15637,
       "tag": "button",
       "signature": "button|onClick:{(e)=>{e.stopPropagation();closeDiagramWorkspaceTab(diagramId);}}",
       "handlers": {
@@ -2785,7 +2738,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15462,
+      "line": 15651,
       "tag": "button",
       "signature": "button|onClick:{()=>setShowWorkspaceFileDialog(true)}",
       "handlers": {
@@ -2800,7 +2753,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15476,
+      "line": 15665,
       "tag": "ResizablePanel",
       "signature": "ResizablePanel|onSizeChange:{notifyShellPanelResize}",
       "handlers": {
@@ -2813,7 +2766,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15489,
+      "line": 15678,
       "tag": "button",
       "signature": "button|onClick:{()=>setIsHierarchyCollapsed(!isHierarchyCollapsed)}",
       "handlers": {
@@ -2828,7 +2781,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15497,
+      "line": 15686,
       "tag": "Profiler",
       "signature": "Profiler|onRender:{(_,phase,actualDuration)=>recordRenderCommit('explorer',phase,actualDuration)}",
       "handlers": {
@@ -2841,7 +2794,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15498,
+      "line": 15687,
       "tag": "HierarchyTree",
       "signature": "HierarchyTree|onCommandResult:{handleExplorerCommand}|onCommitStateMachineSnapshot:{handleCommitStateMachineSnapshot}|onDoubleClick:{(id:string,kind?:string,contextDiagramId?:string)=>activateHierarchyNode(id,kind,contextDiagramId)}|onExecuteSysmlCommand:{handleExecuteSysmlCommand}|onOpenSpecification:{(id:string)=>{//selecttheelementandbringitsproperties(specification)panelintoviewopenTreeElementInWorkspace(id);setIsPropertiesCollapsed(false);if(isMobile)setMobileTab('properties');}}|onSelect:{(id:string,multiSelect?:boolean,contextDiagramId?:string)=>{if(multiSelect){setSelectedIds([id]);}elseif(isDiagramHierarchyNode(id)){activateHierarchyNode(id,'diagram');setSelectedIds([id]);}else{openTreeElementInWorkspace(id,contextDiagramId);}}}|onSelectMultiple:{(ids:string[])=>setSelectedIds(ids)}",
       "handlers": {
@@ -2862,7 +2815,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15565,
+      "line": 15754,
       "tag": "ResizablePanel",
       "signature": "ResizablePanel|onSizeChange:{notifyShellPanelResize}",
       "handlers": {
@@ -2875,7 +2828,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15578,
+      "line": 15767,
       "tag": "button",
       "signature": "button|onClick:{()=>setIsVariablesCollapsed(!isVariablesCollapsed)}",
       "handlers": {
@@ -2890,7 +2843,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15595,
+      "line": 15784,
       "tag": "Input",
       "signature": "Input|onChange:{(e)=>setNewVarName(e.target.value)}",
       "handlers": {
@@ -2905,7 +2858,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15601,
+      "line": 15790,
       "tag": "select",
       "signature": "select|onChange:{(e)=>{constt=e.target.valueasVariableType;setNewVarType(t);setNewVarValue(getDefaultValue(t));}}",
       "handlers": {
@@ -2920,7 +2873,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15614,
+      "line": 15803,
       "tag": "Input",
       "signature": "Input|onChange:{(e)=>setNewVarValue(e.target.value)}",
       "handlers": {
@@ -2935,7 +2888,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15620,
+      "line": 15809,
       "tag": "Button",
       "signature": "Button|onClick:{addVariable}",
       "handlers": {
@@ -2950,7 +2903,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15638,
+      "line": 15827,
       "tag": "Checkbox",
       "signature": "Checkbox|onCheckedChange:{()=>toggleVariableVisibility(variable.id)}",
       "handlers": {
@@ -2965,7 +2918,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15649,
+      "line": 15838,
       "tag": "button",
       "signature": "button|onClick:{()=>removeVariable(variable.id)}",
       "handlers": {
@@ -2980,7 +2933,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15660,
+      "line": 15849,
       "tag": "select",
       "signature": "select|onChange:{(e)=>updateVariableType(variable.id,e.target.valueasVariableType)}",
       "handlers": {
@@ -2995,7 +2948,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15667,
+      "line": 15856,
       "tag": "select",
       "signature": "select|onChange:{(e)=>updateVariableOverflowPolicy(variable.id,e.target.valueasVariableOverflowPolicy)}",
       "handlers": {
@@ -3010,7 +2963,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15677,
+      "line": 15866,
       "tag": "Input",
       "signature": "Input|onChange:{(e)=>updateVariableInitValue(variable.id,e.target.value)}",
       "handlers": {
@@ -3025,7 +2978,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15686,
+      "line": 15875,
       "tag": "Input",
       "signature": "Input|onChange:{(e)=>updateVariableValue(variable.id,e.target.value)}",
       "handlers": {
@@ -3040,7 +2993,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15716,
+      "line": 15905,
       "tag": "XbridgesWorkspace",
       "signature": "XbridgesWorkspace|onBack:{()=>{if(xBridgesStateId)setXBridgesStateId(null);elsesetDiagramMode('statemachine');}}|onClipboardChange:{setSharedClipboard}|onExportDoeData:{(doeHeaders,doeData)=>{setHeaders(doeHeaders);setData(doeData);setManagedWindows(prev=>(prev.doe.isOpen?{...prev,doe:{...prev.doe,isMinimized:false}}:{...prev,doe:{...prev.doe,isOpen:true}}));}}|onLaunchDoe:{()=>toggleWindow('doe')}|onOpenHelp:{handleOpenHelp}|onSave:{handleXBridgesSave}|onSaveAll:{handleExportProject}",
       "handlers": {
@@ -3059,7 +3012,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15747,
+      "line": 15936,
       "tag": "RequirementAssignmentsPanel",
       "signature": "RequirementAssignmentsPanel|onRepositoryChange:{handleSimVerificationRepositoryChange}",
       "handlers": {
@@ -3072,7 +3025,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15761,
+      "line": 15950,
       "tag": "PlantUmlWorkspace",
       "signature": "PlantUmlWorkspace|onChange:{setPlantUmlDiagram}|onExport:{exportPlantUmlSource}|onSave:{()=>addError('info','PlantUMLdiagramsavedinthecurrentprojectsession.')}",
       "handlers": {
@@ -3093,7 +3046,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15772,
+      "line": 15961,
       "tag": "UseCaseWorkspace",
       "signature": "UseCaseWorkspace|onExecute:{handleExecuteSysmlCommand}|onNavigate:{(elementId)=>{if(!openCanvasSymbolDiagram(elementId))setSelectedIds([elementId]);}}|onSelect:{setSelectedIds}",
       "handlers": {
@@ -3114,7 +3067,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15787,
+      "line": 15976,
       "tag": "ActivityWorkspace",
       "signature": "ActivityWorkspace|onExecute:{handleExecuteSysmlCommand}|onNavigate:{(elementId)=>{if(!openCanvasSymbolDiagram(elementId))setSelectedIds([elementId]);}}|onSelect:{setSelectedIds}",
       "handlers": {
@@ -3135,7 +3088,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15802,
+      "line": 15991,
       "tag": "SequenceWorkspace",
       "signature": "SequenceWorkspace|onExecute:{handleExecuteSysmlCommand}|onNavigate:{(elementId)=>{if(!openCanvasSymbolDiagram(elementId))setSelectedIds([elementId]);}}|onSelect:{(ids)=>{pendingSequenceSelectionRef.current=null;setSelectedIds(ids);}}",
       "handlers": {
@@ -3156,7 +3109,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15819,
+      "line": 16008,
       "tag": "VLabWorkspace",
       "signature": "VLabWorkspace|onBack:{()=>setDiagramMode('statemachine')}|onEdgesChange:{(edges)=>setVlabEdges(edges)}|onNavigateToXbridges:{(nodeId?:string)=>{constfindMatchingNode=(targetNodes:any[],sourceNodeId?:string):any=>{if(!sourceNodeId)returnnull;constsrcLower=sourceNodeId.toLowerCase();constgroups=[['pid','controller','ctrl','ps_pid_ctrl','pid_basic','pid_controller'],['motor','plant','ac_motor','ac_induction_motor','induction','engine'],['inverter','pwm','gate','pwm_3ph_2level','three_phase_inverter','commutation'],['error','subtract','sub','error_calc','error_sub','ps_subtract','vectorsub'],['ref','constant','gen','signal','ref_speed','ref_signal','ps_constant','waveformgen']];letmatch=targetNodes.find((n:any)=>n.id===sourceNodeId);if(match)returnmatch;for(constgroupofgroups){constisSourceInGroup=group.some(keyword=>srcLower.includes(keyword));if(isSourceInGroup){match=targetNodes.find((n:any)=>{constid=n.id.toLowerCase();consttype=(n.data?.type||n.type||'').toLowerCase();returngroup.some(keyword=>id.includes(keyword)||type.includes(keyword));});if(match)returnmatch;}}constcleanId=srcLower.replace(/_[0-9]+$/,'');returntargetNodes.find((n:any)=>{constid=n.id.toLowerCase();consttype=(n.data?.type||n.type||'').toLowerCase();returnid.includes(cleanId)||type.includes(cleanId)||cleanId.includes(id)||cleanId.includes(type);});};consttargetNodes=xBridgesStateId?Array.from(states.find(s=>s.id===xBridgesStateId)?.xBridgesModel?.nodes||[]):globalXBridgesNodes;consttargetNode=findMatchingNode(targetNodes,nodeId);if(targetNode){setXBridgesSelectedNodeId(targetNode.id);}else{setXBridgesSelectedNodeId(null);}setDiagramMode('xbridges');setTimeout(()=>setXBridgesSelectedNodeId(null),1000);}}|onNodesChange:{(nodes)=>setVlabNodes(nodes)}|onResult:{(res)=>console.log('V-LabResult:',res)}|onSendToDOE:{(data)=>{toggleWindow('doe');}}",
       "handlers": {
@@ -3174,7 +3127,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15831,
+      "line": 16020,
       "tag": "RequirementAssignmentsPanel",
       "signature": "RequirementAssignmentsPanel|onRepositoryChange:{handleSimVerificationRepositoryChange}",
       "handlers": {
@@ -3187,7 +3140,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15887,
+      "line": 16076,
       "tag": "HILWorkspace",
       "signature": "HILWorkspace|onBack:{()=>setDiagramMode('statemachine')}|onChangeConfig:{setHilConfig}|onChangeSessionState:{setHilSessionState}",
       "handlers": {
@@ -3202,7 +3155,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15906,
+      "line": 16095,
       "tag": "EntropyWorkspace",
       "signature": "EntropyWorkspace|onAddError:{addError}|onBack:{()=>setDiagramMode('statemachine')}|onOpenHelp:{(topic)=>handleOpenHelp(topic||'entropy-opm')}|onOpmSimulationConfigChange:{setOpmSimulationConfig}|onSave:{(nodes,edges)=>{setEntropyNodes(nodes);setEntropyEdges(edges);}}|onTickMsChange:{setTickMs}|onVariablesChange:{setVariables}",
       "handlers": {
@@ -3221,7 +3174,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15939,
+      "line": 16128,
       "tag": "div",
       "signature": "div|onWheel:{handleHorizontalToolbarWheel}",
       "handlers": {
@@ -3236,7 +3189,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15948,
+      "line": 16137,
       "tag": "button",
       "signature": "button|onClick:{index<layerPath.length-1?()=>goToLayer(index):undefined}",
       "handlers": {
@@ -3251,7 +3204,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15974,
+      "line": 16163,
       "tag": "Button",
       "signature": "Button|onClick:{()=>{constrect=canvasRef.current?.getBoundingClientRect();if(rect){createState(((rect.width/uiZoom)/2-view.offsetX)/view.scale,((rect.height/uiZoom)/2-view.offsetY)/view.scale);}}}",
       "handlers": {
@@ -3266,7 +3219,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 15995,
+      "line": 16184,
       "tag": "Button",
       "signature": "Button|onClick:{()=>{constrect=canvasRef.current?.getBoundingClientRect();if(rect){createJunction(((rect.width/uiZoom)/2-view.offsetX)/view.scale,((rect.height/uiZoom)/2-view.offsetY)/view.scale);}}}",
       "handlers": {
@@ -3281,7 +3234,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16015,
+      "line": 16204,
       "tag": "Button",
       "signature": "Button|onClick:{()=>{constrect=canvasRef.current?.getBoundingClientRect();if(rect){createXBridgesState(((rect.width/uiZoom)/2-view.offsetX)/view.scale,((rect.height/uiZoom)/2-view.offsetY)/view.scale);}}}",
       "handlers": {
@@ -3296,7 +3249,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16040,
+      "line": 16229,
       "tag": "Button",
       "signature": "Button|onClick:{navigateDiagramBack}",
       "handlers": {
@@ -3311,7 +3264,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16049,
+      "line": 16238,
       "tag": "Button",
       "signature": "Button|onClick:{()=>{constrect=canvasRef.current?.getBoundingClientRect();if(rect)createSysmlElementOnActiveDiagram((rect.width/2-view.offsetX)/view.scale,(rect.height/2-view.offsetY)/view.scale,'Package');}}",
       "handlers": {
@@ -3326,7 +3279,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16061,
+      "line": 16250,
       "tag": "Button",
       "signature": "Button|onClick:{()=>{constrect=canvasRef.current?.getBoundingClientRect();if(rect)createSysmlElementOnActiveDiagram((rect.width/2-view.offsetX)/view.scale,(rect.height/2-view.offsetY)/view.scale,'ModelLibrary');}}",
       "handlers": {
@@ -3341,7 +3294,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16074,
+      "line": 16263,
       "tag": "Button",
       "signature": "Button|onClick:{()=>{constrect=canvasRef.current?.getBoundingClientRect();if(rect)createSysmlElementOnActiveDiagram((rect.width/2-view.offsetX)/view.scale,(rect.height/2-view.offsetY)/view.scale,'Block');}}",
       "handlers": {
@@ -3356,7 +3309,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16086,
+      "line": 16275,
       "tag": "PortKindActions",
       "signature": "PortKindActions|onAddPort:{handleAddPortToSelected}",
       "handlers": {
@@ -3369,7 +3322,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16101,
+      "line": 16290,
       "tag": "Button",
       "signature": "Button|onClick:{()=>{setPackageRelationshipTool(kind);setPackageRelationshipSourceId(null);}}",
       "handlers": {
@@ -3384,7 +3337,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16110,
+      "line": 16299,
       "tag": "Button",
       "signature": "Button|onClick:{displayPackagePaths}",
       "handlers": {
@@ -3399,7 +3352,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16121,
+      "line": 16310,
       "tag": "Button",
       "signature": "Button|onClick:{()=>{constrect=canvasRef.current?.getBoundingClientRect();if(rect)createSysmlElementOnActiveDiagram((rect.width/2-view.offsetX)/view.scale,(rect.height/2-view.offsetY)/view.scale,'Package');}}",
       "handlers": {
@@ -3414,7 +3367,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16132,
+      "line": 16321,
       "tag": "Button",
       "signature": "Button|onClick:{()=>{constrect=canvasRef.current?.getBoundingClientRect();if(rect)createSysmlElementOnActiveDiagram((rect.width/2-view.offsetX)/view.scale,(rect.height/2-view.offsetY)/view.scale,'Requirement');}}",
       "handlers": {
@@ -3429,7 +3382,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16143,
+      "line": 16332,
       "tag": "Button",
       "signature": "Button|onClick:{()=>{constrect=canvasRef.current?.getBoundingClientRect();if(rect)createSysmlElementOnActiveDiagram((rect.width/2-view.offsetX)/view.scale,(rect.height/2-view.offsetY)/view.scale,'Block');}}",
       "handlers": {
@@ -3444,7 +3397,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16154,
+      "line": 16343,
       "tag": "Button",
       "signature": "Button|onClick:{()=>{constrect=canvasRef.current?.getBoundingClientRect();if(rect)createSysmlElementOnActiveDiagram((rect.width/2-view.offsetX)/view.scale,(rect.height/2-view.offsetY)/view.scale,'TestCase');}}",
       "handlers": {
@@ -3459,7 +3412,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16165,
+      "line": 16354,
       "tag": "Button",
       "signature": "Button|onClick:{()=>toggleWindow('rtm')}",
       "handlers": {
@@ -3474,7 +3427,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16173,
+      "line": 16362,
       "tag": "Button",
       "signature": "Button|onClick:{()=>toggleWindow('allocation')}",
       "handlers": {
@@ -3489,7 +3442,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16181,
+      "line": 16370,
       "tag": "Button",
       "signature": "Button|onClick:{handleAutoLayout}",
       "handlers": {
@@ -3504,7 +3457,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16194,
+      "line": 16383,
       "tag": "Button",
       "signature": "Button|onClick:{()=>{constrect=canvasRef.current?.getBoundingClientRect();if(rect)createPart((rect.width/2-view.offsetX)/view.scale,(rect.height/2-view.offsetY)/view.scale);}}",
       "handlers": {
@@ -3519,7 +3472,37 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16206,
+      "line": 16394,
+      "tag": "Button",
+      "signature": "Button|onClick:{createValueProperty}",
+      "handlers": {
+        "onClick": "{createValueProperty}"
+      },
+      "feature": "app-ibd-add-part",
+      "status": "documented",
+      "featureIds": [
+        "app-ibd-add-part"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
+    },
+    {
+      "source": "src/App.tsx",
+      "line": 16403,
+      "tag": "Button",
+      "signature": "Button|onClick:{()=>{constselected=selectedIds.length===1?selectedIds[0]:undefined;constselectedPart=selected?partsById.get(selected):undefined;showValuePropertiesOf(selectedPart?pathFromKey(selectedPart.id):[]);}}",
+      "handlers": {
+        "onClick": "{() => {\n                        const selected = selectedIds.length === 1 ? selectedIds[0] : undefined;\n                        const selectedPart = selected ? partsById.get(selected) : undefined;\n                        showValuePropertiesOf(selectedPart ? pathFromKey(selectedPart.id) : []);\n                      }}"
+      },
+      "feature": "app-ibd-add-part",
+      "status": "documented",
+      "featureIds": [
+        "app-ibd-add-part"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
+    },
+    {
+      "source": "src/App.tsx",
+      "line": 16417,
       "tag": "Button",
       "signature": "Button|onClick:{()=>handleAddPortToSelected('standard')}",
       "handlers": {
@@ -3534,7 +3517,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16207,
+      "line": 16418,
       "tag": "Button",
       "signature": "Button|onClick:{()=>handleAddPortToSelected('flow')}",
       "handlers": {
@@ -3549,7 +3532,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16208,
+      "line": 16419,
       "tag": "Button",
       "signature": "Button|onClick:{()=>handleAddPortToSelected('proxy')}",
       "handlers": {
@@ -3564,7 +3547,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16209,
+      "line": 16420,
       "tag": "Button",
       "signature": "Button|onClick:{()=>handleAddPortToSelected('full')}",
       "handlers": {
@@ -3579,7 +3562,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16211,
+      "line": 16422,
       "tag": "Button",
       "signature": "Button|onClick:{()=>{if(isCreatingConnector){setIsCreatingConnector(false);setConnectorSource(null);connectorSourceRef.current=null;}else{setIsCreatingConnector(true);}}}",
       "handlers": {
@@ -3594,7 +3577,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16227,
+      "line": 16438,
       "tag": "Button",
       "signature": "Button|onClick:{()=>setShowNestedParts(prev=>!prev)}",
       "handlers": {
@@ -3609,7 +3592,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16238,
+      "line": 16449,
       "tag": "select",
       "signature": "select|onChange:{(event)=>setNestedPartDepth(Number(event.target.value))}",
       "handlers": {
@@ -3624,7 +3607,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16255,
+      "line": 16466,
       "tag": "Button",
       "signature": "Button|onClick:{()=>{if(isCreatingTransition){setIsCreatingTransition(false);setTransitionSourceId(null);}else{setIsCreatingTransition(true);}}}",
       "handlers": {
@@ -3639,7 +3622,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16280,
+      "line": 16491,
       "tag": "Button",
       "signature": "Button|onClick:{()=>setGridEnabled(!gridEnabled)}",
       "handlers": {
@@ -3654,7 +3637,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16292,
+      "line": 16503,
       "tag": "Button",
       "signature": "Button|onClick:{()=>setSnapEnabled(!snapEnabled)}",
       "handlers": {
@@ -3669,7 +3652,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16307,
+      "line": 16518,
       "tag": "Button",
       "signature": "Button|onClick:{()=>setView(prev=>({...prev,scale:Math.min(MAX_SCALE,prev.scale*1.2)}))}",
       "handlers": {
@@ -3684,7 +3667,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16323,
+      "line": 16534,
       "tag": "Button",
       "signature": "Button|onClick:{()=>setView(prev=>({...prev,scale:Math.max(MIN_SCALE,prev.scale/1.2)}))}",
       "handlers": {
@@ -3699,7 +3682,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16334,
+      "line": 16545,
       "tag": "Button",
       "signature": "Button|onClick:{()=>setView({scale:1,offsetX:0,offsetY:0})}",
       "handlers": {
@@ -3714,7 +3697,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16355,
+      "line": 16566,
       "tag": "button",
       "signature": "button|onClick:{()=>{setPackageRelationshipTool(null);setPackageRelationshipSourceId(null);}}",
       "handlers": {
@@ -3729,7 +3712,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16372,
+      "line": 16583,
       "tag": "Profiler",
       "signature": "Profiler|onRender:{(_,phase,actualDuration)=>recordRenderCommit('canvas',phase,actualDuration)}",
       "handlers": {
@@ -3742,7 +3725,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16373,
+      "line": 16584,
       "tag": "div",
       "signature": "div|onContextMenu:{(e)=>{e.preventDefault();if(suppressContextMenuRef.current){suppressContextMenuRef.current=false;e.stopPropagation();return;}if(diagramMode==='statemachine'){constrect=canvasRef.current?.getBoundingClientRect();if(!rect)return;constworldX=((e.clientX-rect.left)/uiZoom-view.offsetX)/view.scale;constworldY=((e.clientY-rect.top)/uiZoom-view.offsetY)/view.scale;setSmCanvasContextMenu({x:e.clientX,y:e.clientY,worldX,worldY,});}}}|onDoubleClick:{handleDoubleClick}|onDragOver:{(e)=>{if(e.dataTransfer.types.includes('application/x-adia-model-element')){e.preventDefault();e.dataTransfer.dropEffect='copy';}}}|onDrop:{(e)=>{constpayload=parseModelExplorerDragData(e.dataTransfer);if(!payload)return;e.preventDefault();constrect=canvasRef.current?.getBoundingClientRect();if(!rect)return;constworldPoint={x:((e.clientX-rect.left)/uiZoom-view.offsetX)/view.scale,y:((e.clientY-rect.top)/uiZoom-view.offsetY)/view.scale,};constactiveDiagId=resolveActiveSysmlDiagramTarget({diagramMode,activeDiagramId:activeSysmlDiagramId,currentLayerId,});constelemIds=payload.semanticIds??[payload.semanticId];handleExecuteSysmlCommand({type:'addToDiagram',diagramId:activeDiagId,elementIds:elemIds,coordinates:{[payload.semanticId]:worldPoint,},});}}|onMouseDown:{handleMouseDown}|onMouseDownCapture:{handleNavigationMouseDownCapture}|onMouseLeave:{(e)=>{if(pendingBddBlockGestureRef.current||isDraggingRef.current)return;handleMouseUp(e);}}|onMouseMove:{handleMouseMove}|onMouseUp:{handleMouseUp}",
       "handlers": {
@@ -3765,7 +3748,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16603,
+      "line": 16817,
       "tag": "ResizablePanel",
       "signature": "ResizablePanel|onSizeChange:{notifyShellPanelResize}",
       "handlers": {
@@ -3778,7 +3761,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16605,
+      "line": 16819,
       "tag": "div",
       "signature": "div|onDoubleClick:{()=>setIsScopeDetached(!isScopeDetached)}",
       "handlers": {
@@ -3793,7 +3776,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16611,
+      "line": 16825,
       "tag": "button",
       "signature": "button|onClick:{(e)=>{e.stopPropagation();setIsScopeCollapsed(!isScopeCollapsed);}}",
       "handlers": {
@@ -3808,7 +3791,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16624,
+      "line": 16838,
       "tag": "div",
       "signature": "div|onClick:{(e)=>e.stopPropagation()}",
       "handlers": {
@@ -3827,7 +3810,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16638,
+      "line": 16852,
       "tag": "div",
       "signature": "div|onClick:{(e)=>{e.stopPropagation();toggleVariableVisibility(v.id);}}",
       "handlers": {
@@ -3842,7 +3825,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16646,
+      "line": 16860,
       "tag": "Checkbox",
       "signature": "Checkbox|onCheckedChange:{()=>{}}",
       "handlers": {
@@ -3861,7 +3844,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16660,
+      "line": 16874,
       "tag": "Checkbox",
       "signature": "Checkbox|onCheckedChange:{(checked)=>setSampleOnTransitionOnly(checkedasboolean)}",
       "handlers": {
@@ -3876,7 +3859,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16670,
+      "line": 16884,
       "tag": "Button",
       "signature": "Button|onClick:{exportScopeCSV}",
       "handlers": {
@@ -3891,7 +3874,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16683,
+      "line": 16897,
       "tag": "Button",
       "signature": "Button|onClick:{clearScope}",
       "handlers": {
@@ -3906,7 +3889,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16695,
+      "line": 16909,
       "tag": "Button",
       "signature": "Button|onClick:{()=>setIsScopeDetached(!isScopeDetached)}",
       "handlers": {
@@ -3921,7 +3904,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16709,
+      "line": 16923,
       "tag": "div",
       "signature": "div|onDoubleClick:{()=>setIsScopeDetached(!isScopeDetached)}",
       "handlers": {
@@ -3936,7 +3919,38 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16792,
+      "line": 17006,
+      "tag": "div",
+      "signature": "div|onMouseDown:{(e)=>e.stopPropagation()}|onMouseLeave:{()=>setIbdSymbolMenu(null)}",
+      "handlers": {
+        "onMouseDown": "{(e) => e.stopPropagation()}",
+        "onMouseLeave": "{() => setIbdSymbolMenu(null)}"
+      },
+      "feature": "live:App:90fd5500433c",
+      "status": "documented",
+      "featureIds": [
+        "live:App:90fd5500433c"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
+    },
+    {
+      "source": "src/App.tsx",
+      "line": 17014,
+      "tag": "button",
+      "signature": "button|onClick:{()=>{constpath=ibdSymbolMenu.path;setIbdSymbolMenu(null);showValuePropertiesOf(path);}}",
+      "handlers": {
+        "onClick": "{() => { const path = ibdSymbolMenu.path; setIbdSymbolMenu(null); showValuePropertiesOf(path); }}"
+      },
+      "feature": "live:App:565ae1f77625",
+      "status": "documented",
+      "featureIds": [
+        "live:App:565ae1f77625"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
+    },
+    {
+      "source": "src/App.tsx",
+      "line": 17024,
       "tag": "StateMachineCanvasContextMenu",
       "signature": "StateMachineCanvasContextMenu|onAddJunction:{(wx,wy)=>createJunction(wx,wy)}|onAddState:{(wx,wy)=>createState(wx,wy)}|onAddXBridgesState:{(wx,wy)=>createXBridgesState(wx,wy)}|onClose:{()=>setSmCanvasContextMenu(null)}",
       "handlers": {
@@ -3952,7 +3966,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16813,
+      "line": 17045,
       "tag": "Profiler",
       "signature": "Profiler|onRender:{(_,phase,actualDuration)=>recordRenderCommit('inspector',phase,actualDuration)}",
       "handlers": {
@@ -3965,7 +3979,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16814,
+      "line": 17046,
       "tag": "ResizablePanel",
       "signature": "ResizablePanel|onSizeChange:{notifyShellPanelResize}",
       "handlers": {
@@ -3978,7 +3992,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16826,
+      "line": 17058,
       "tag": "button",
       "signature": "button|onClick:{()=>setIsPropertiesCollapsed(!isPropertiesCollapsed)}",
       "handlers": {
@@ -3993,7 +4007,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16847,
+      "line": 17079,
       "tag": "Input",
       "signature": "Input|onChange:{(e)=>updateState(selectedState.id,{name:e.target.value})}",
       "handlers": {
@@ -4008,7 +4022,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16866,
+      "line": 17098,
       "tag": "Button",
       "signature": "Button|onClick:{()=>handleAutoFix(err)}",
       "handlers": {
@@ -4023,7 +4037,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16881,
+      "line": 17113,
       "tag": "Input",
       "signature": "Input|onChange:{(e)=>updateState(selectedState.id,{priority:parseInt(e.target.value)||0})}",
       "handlers": {
@@ -4038,7 +4052,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16890,
+      "line": 17122,
       "tag": "Checkbox",
       "signature": "Checkbox|onCheckedChange:{(checked)=>updateState(selectedState.id,{isParallel:checkedasboolean})}",
       "handlers": {
@@ -4053,7 +4067,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16901,
+      "line": 17133,
       "tag": "Input",
       "signature": "Input|onChange:{(e)=>updateState(selectedState.id,{regionId:e.target.value||null})}",
       "handlers": {
@@ -4068,7 +4082,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16911,
+      "line": 17143,
       "tag": "Checkbox",
       "signature": "Checkbox|onCheckedChange:{(checked)=>updateState(selectedState.id,{autostart:checkedasboolean})}",
       "handlers": {
@@ -4083,7 +4097,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16920,
+      "line": 17152,
       "tag": "Checkbox",
       "signature": "Checkbox|onCheckedChange:{(checked)=>updateState(selectedState.id,{isSafeState:checkedasboolean})}",
       "handlers": {
@@ -4098,7 +4112,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16929,
+      "line": 17161,
       "tag": "Checkbox",
       "signature": "Checkbox|onCheckedChange:{(checked)=>updateState(selectedState.id,checked?{isTerminalState:true}:{isTerminalState:false,isTerminal:undefined})}",
       "handlers": {
@@ -4113,7 +4127,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16938,
+      "line": 17170,
       "tag": "Checkbox",
       "signature": "Checkbox|onCheckedChange:{(checked)=>updateState(selectedState.id,{isXBridges:checkedasboolean})}",
       "handlers": {
@@ -4128,7 +4142,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16955,
+      "line": 17187,
       "tag": "Button",
       "signature": "Button|onClick:{()=>{constmappings=selectedState.xBridgesModel?.mappings||[];updateState(selectedState.id,{xBridgesModel:{...selectedState.xBridgesModel,nodes:Array.from(selectedState.xBridgesModel?.nodes||[]),edges:Array.from(selectedState.xBridgesModel?.edges||[]),mappings:[...mappings,createXBBoundaryMapping(mappingVariables[0].id,targets[0])],},});}}",
       "handlers": {
@@ -4143,7 +4157,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 16982,
+      "line": 17214,
       "tag": "select",
       "signature": "select|onChange:{(e)=>{constnewMaps=[...selectedState.xBridgesModel!.mappings!];newMaps[idx]={...map,smVarId:e.target.value};updateState(selectedState.id,{xBridgesModel:{...selectedState.xBridgesModel,nodes:Array.from(selectedState.xBridgesModel?.nodes||[]),edges:Array.from(selectedState.xBridgesModel?.edges||[]),mappings:newMaps}});}}",
       "handlers": {
@@ -4158,7 +4172,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17014,
+      "line": 17246,
       "tag": "select",
       "signature": "select|onChange:{(e)=>{consttarget=targets[Number(e.target.value)];if(!target)return;constnewMaps=[...selectedState.xBridgesModel!.mappings!];newMaps[idx]=createXBBoundaryMapping(map.smVarId,target);updateState(selectedState.id,{xBridgesModel:{...selectedState.xBridgesModel,nodes:Array.from(selectedState.xBridgesModel?.nodes||[]),edges:Array.from(selectedState.xBridgesModel?.edges||[]),mappings:newMaps,},});}}",
       "handlers": {
@@ -4173,7 +4187,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17042,
+      "line": 17274,
       "tag": "button",
       "signature": "button|onClick:{()=>{constnewMaps=selectedState.xBridgesModel!.mappings!.filter((_,i)=>i!==idx);updateState(selectedState.id,{xBridgesModel:{...selectedState.xBridgesModel,nodes:Array.from(selectedState.xBridgesModel?.nodes||[]),edges:Array.from(selectedState.xBridgesModel?.edges||[]),mappings:newMaps}});}}",
       "handlers": {
@@ -4188,7 +4202,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17069,
+      "line": 17301,
       "tag": "select",
       "signature": "select|onChange:{(e)=>setStateHistory(selectedState.id,e.target.valueasStateHistoryType)}",
       "handlers": {
@@ -4203,7 +4217,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17083,
+      "line": 17315,
       "tag": "Button",
       "signature": "Button|onClick:{()=>{constcurrent=selectedState.internalTransitions?selectedState.internalTransitions+'\\n':'';updateState(selectedState.id,{internalTransitions:current+'[condition]/action;'});}}",
       "handlers": {
@@ -4218,7 +4232,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17119,
+      "line": 17351,
       "tag": "select",
       "signature": "select|onChange:{e=>updateLine(e.target.value,condition,afterTicks,action)}",
       "handlers": {
@@ -4233,7 +4247,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17129,
+      "line": 17361,
       "tag": "button",
       "signature": "button|onClick:{()=>{constallLines=(selectedState.internalTransitions||'').split('\\n').filter(l=>l.trim());allLines.splice(idx,1);updateState(selectedState.id,{internalTransitions:allLines.join('\\n')});}}",
       "handlers": {
@@ -4248,7 +4262,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17136,
+      "line": 17368,
       "tag": "Input",
       "signature": "Input|onChange:{e=>updateLine(type,e.target.value,afterTicks,action)}",
       "handlers": {
@@ -4263,7 +4277,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17139,
+      "line": 17371,
       "tag": "Input",
       "signature": "Input|onChange:{e=>updateLine(type,condition,e.target.value,action)}",
       "handlers": {
@@ -4278,7 +4292,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17143,
+      "line": 17375,
       "tag": "Input",
       "signature": "Input|onChange:{e=>updateLine(type,condition,afterTicks,e.target.value)}",
       "handlers": {
@@ -4293,7 +4307,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17156,
+      "line": 17388,
       "tag": "textarea",
       "signature": "textarea|onChange:{(e)=>updateState(selectedState.id,{entry:e.target.value})}",
       "handlers": {
@@ -4308,7 +4322,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17166,
+      "line": 17398,
       "tag": "textarea",
       "signature": "textarea|onChange:{(e)=>updateState(selectedState.id,{during:e.target.value})}",
       "handlers": {
@@ -4323,7 +4337,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17177,
+      "line": 17409,
       "tag": "Button",
       "signature": "Button|onClick:{()=>{constcurrent=selectedState.internalTransitions?selectedState.internalTransitions+'\\n':'';updateState(selectedState.id,{internalTransitions:current+'[condition]/action;'});}}",
       "handlers": {
@@ -4338,7 +4352,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17182,
+      "line": 17414,
       "tag": "textarea",
       "signature": "textarea|onChange:{(e)=>updateState(selectedState.id,{internalTransitions:e.target.value})}",
       "handlers": {
@@ -4353,7 +4367,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17192,
+      "line": 17424,
       "tag": "textarea",
       "signature": "textarea|onChange:{(e)=>updateState(selectedState.id,{exit:e.target.value})}",
       "handlers": {
@@ -4368,7 +4382,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17200,
+      "line": 17432,
       "tag": "RequirementAssignmentsPanel",
       "signature": "RequirementAssignmentsPanel|onRepositoryChange:{handleSimVerificationRepositoryChange}",
       "handlers": {
@@ -4381,7 +4395,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17208,
+      "line": 17440,
       "tag": "Button",
       "signature": "Button|onClick:{()=>enterLayer(selectedState.id)}",
       "handlers": {
@@ -4396,7 +4410,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17221,
+      "line": 17453,
       "tag": "Button",
       "signature": "Button|onClick:{()=>deleteState(selectedState.id)}",
       "handlers": {
@@ -4411,7 +4425,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17239,
+      "line": 17471,
       "tag": "Input",
       "signature": "Input|onChange:{(e)=>updateJunction(selectedJunction.id,{name:e.target.value})}",
       "handlers": {
@@ -4426,7 +4440,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17247,
+      "line": 17479,
       "tag": "Checkbox",
       "signature": "Checkbox|onCheckedChange:{(checked)=>updateJunction(selectedJunction.id,{autostart:checkedasboolean})}",
       "handlers": {
@@ -4441,7 +4455,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17255,
+      "line": 17487,
       "tag": "Button",
       "signature": "Button|onClick:{()=>deleteJunction(selectedJunction.id)}",
       "handlers": {
@@ -4456,7 +4470,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17270,
+      "line": 17502,
       "tag": "SysmlPropertyPanel",
       "signature": "SysmlPropertyPanel|onExecuteCommand:{dispatchInspectorCommand}",
       "handlers": {
@@ -4469,7 +4483,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17281,
+      "line": 17513,
       "tag": "Button",
       "signature": "Button|onClick:{()=>removeFromDiagram(selectedPackage.id)}",
       "handlers": {
@@ -4484,7 +4498,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17284,
+      "line": 17516,
       "tag": "Button",
       "signature": "Button|onClick:{()=>deleteSemanticPackage(selectedPackage.id)}",
       "handlers": {
@@ -4499,7 +4513,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17293,
+      "line": 17525,
       "tag": "SysmlPropertyPanel",
       "signature": "SysmlPropertyPanel|onExecuteCommand:{dispatchInspectorCommand}",
       "handlers": {
@@ -4512,7 +4526,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17307,
+      "line": 17539,
       "tag": "select",
       "signature": "select|onChange:{(e)=>updateBlock(selectedBlock.id,{stereotype:e.target.value})}",
       "handlers": {
@@ -4527,7 +4541,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17330,
+      "line": 17562,
       "tag": "button",
       "signature": "button|onClick:{()=>setActivePropTab('general')}",
       "handlers": {
@@ -4542,7 +4556,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17340,
+      "line": 17572,
       "tag": "button",
       "signature": "button|onClick:{()=>setActivePropTab('assign')}",
       "handlers": {
@@ -4557,7 +4571,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17350,
+      "line": 17582,
       "tag": "button",
       "signature": "button|onClick:{()=>setActivePropTab('governance')}",
       "handlers": {
@@ -4572,7 +4586,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17364,
+      "line": 17596,
       "tag": "Input",
       "signature": "Input|onChange:{(e)=>updateBlock(selectedBlock.id,{reqId:e.target.value})}",
       "handlers": {
@@ -4587,7 +4601,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17366,
+      "line": 17598,
       "tag": "select",
       "signature": "select|onChange:{(e)=>updateBlock(selectedBlock.id,{status:e.target.value})}",
       "handlers": {
@@ -4602,7 +4616,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17377,
+      "line": 17609,
       "tag": "select",
       "signature": "select|onChange:{(e)=>updateBlock(selectedBlock.id,{priority:e.target.value})}",
       "handlers": {
@@ -4617,7 +4631,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17385,
+      "line": 17617,
       "tag": "textarea",
       "signature": "textarea|onChange:{(e)=>updateBlock(selectedBlock.id,{description:e.target.value})}",
       "handlers": {
@@ -4632,7 +4646,20 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17388,
+      "line": 17618,
+      "tag": "RequirementReferencePicker",
+      "signature": "RequirementReferencePicker|onChange:{(text)=>updateBlock(selectedBlock.id,{description:text})}",
+      "handlers": {
+        "onChange": "{(text) => updateBlock(selectedBlock.id, { description: text })}"
+      },
+      "id": "live:App:dfdb39603348",
+      "status": "excluded",
+      "reason": "RequirementReferencePicker callback wiring delegates events into the rendered child component. Its rendered controls are audited separately; this call site is not another standalone UI action.",
+      "featureIds": []
+    },
+    {
+      "source": "src/App.tsx",
+      "line": 17626,
       "tag": "select",
       "signature": "select|onChange:{(e)=>updateBlock(selectedBlock.id,{risk:e.target.value})}",
       "handlers": {
@@ -4647,7 +4674,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17396,
+      "line": 17634,
       "tag": "Input",
       "signature": "Input|onChange:{(e)=>updateBlock(selectedBlock.id,{source:e.target.value})}",
       "handlers": {
@@ -4662,7 +4689,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17397,
+      "line": 17635,
       "tag": "Input",
       "signature": "Input|onChange:{(e)=>updateBlock(selectedBlock.id,{version:e.target.value})}",
       "handlers": {
@@ -4677,7 +4704,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17398,
+      "line": 17636,
       "tag": "textarea",
       "signature": "textarea|onChange:{(e)=>updateBlock(selectedBlock.id,{rationale:e.target.value})}",
       "handlers": {
@@ -4692,7 +4719,52 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17399,
+      "line": 17643,
+      "tag": "button",
+      "signature": "button|onClick:{async()=>{constapi=(windowasany).electronAPI;constres=awaitapi?.invoke?.('requirement-attachment-open',{projectPath:activeProjectPath,relPath:file.relPath,absPath:file.absPath});if(res&&!res.ok)addError('error',res.error||'Couldnotopentheattachment','requirementattachment');}}",
+      "handlers": {
+        "onClick": "{async () => {\n                                    const api = (window as any).electronAPI;\n                                    const res = await api?.invoke?.('requirement-attachment-open', { projectPath: activeProjectPath, relPath: file.relPath, absPath: file.absPath });\n                                    if (res && !res.ok) addError('error', res.error || 'Could not open the attachment', 'requirement attachment');\n                                  }}"
+      },
+      "feature": "live:App:3e2172dd5cd6",
+      "status": "documented",
+      "featureIds": [
+        "live:App:3e2172dd5cd6"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
+    },
+    {
+      "source": "src/App.tsx",
+      "line": 17648,
+      "tag": "button",
+      "signature": "button|onClick:{()=>updateBlock(selectedBlock.id,{attachedFiles:(selectedBlock.attachedFiles??[]).filter(f=>f.id!==file.id)})}",
+      "handlers": {
+        "onClick": "{() => updateBlock(selectedBlock.id, { attachedFiles: (selectedBlock.attachedFiles ?? []).filter(f => f.id !== file.id) })}"
+      },
+      "feature": "live:App:726af064fe04",
+      "status": "documented",
+      "featureIds": [
+        "live:App:726af064fe04"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
+    },
+    {
+      "source": "src/App.tsx",
+      "line": 17651,
+      "tag": "button",
+      "signature": "button|onClick:{async()=>{constapi=(windowasany).electronAPI;if(!api?.invoke){addError('warning','Attachingfilesneedsthedesktopapp','requirementattachment');return;}constres=awaitapi.invoke('requirement-attachment-pick',{projectPath:activeProjectPath??null,reqId:selectedBlock.reqId||selectedBlock.id});if(res?.ok)updateBlock(selectedBlock.id,{attachedFiles:[...(selectedBlock.attachedFiles??[]),res.attachment]});elseif(res&&!res.canceled)addError('error',res.error||'Couldnotattachthefile','requirementattachment');}}",
+      "handlers": {
+        "onClick": "{async () => {\n                                  const api = (window as any).electronAPI;\n                                  if (!api?.invoke) { addError('warning', 'Attaching files needs the desktop app', 'requirement attachment'); return; }\n                                  const res = await api.invoke('requirement-attachment-pick', { projectPath: activeProjectPath ?? null, reqId: selectedBlock.reqId || selectedBlock.id });\n                                  if (res?.ok) updateBlock(selectedBlock.id, { attachedFiles: [...(selectedBlock.attachedFiles ?? []), res.attachment] });\n                                  else if (res && !res.canceled) addError('error', res.error || 'Could not attach the file', 'requirement attachment');\n                                }}"
+      },
+      "feature": "app-block-attach-file",
+      "status": "documented",
+      "featureIds": [
+        "app-block-attach-file"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
+    },
+    {
+      "source": "src/App.tsx",
+      "line": 17663,
       "tag": "Input",
       "signature": "Input|onChange:{(e)=>updateBlock(selectedBlock.id,{baselineId:e.target.value||undefined})}",
       "handlers": {
@@ -4707,7 +4779,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17406,
+      "line": 17670,
       "tag": "Input",
       "signature": "Input|onChange:{(e)=>updateBlock(selectedBlock.id,{assignedTo:e.target.value})}",
       "handlers": {
@@ -4722,7 +4794,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17418,
+      "line": 17682,
       "tag": "button",
       "signature": "button|onClick:{()=>updateBlock(selectedBlock.id,{assignedTo:team})}",
       "handlers": {
@@ -4737,7 +4809,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17463,
+      "line": 17727,
       "tag": "RequirementGovernancePanel",
       "signature": "RequirementGovernancePanel|onAuthorizeBaseline:{(baselineId)=>{setAuthorizedBaselineIds(prev=>prev.includes(baselineId)?prev:[...prev,baselineId]);addError('info',`Recordedexplicitdeletionauthorizationforprotectedbaseline${sysmlObjectLabel(canonicalSysmlRepository.baselines[baselineId],'Baseline')}`);}}|onClearSuspect:{(relId)=>{constres=handleExecuteSysmlCommand({type:'clearSuspectLink',relationshipId:relId});if(!res.committed)return;addError('info',`Clearedsuspectflagonlink:${resolveSysmlReferenceLabel(canonicalSysmlRepository,relId,'Relationship')}`);}}|onCloneBaseline:{(baselineId)=>{constres=handleExecuteSysmlCommand({type:'cloneBaselineAsWorkingCopy',baselineId,name:`Workingcopyof${sysmlObjectLabel(canonicalSysmlRepository.baselines[baselineId],'Baseline')}`});if(!res.committed)return;addError('info',`Clonedprotectedbaseline${sysmlObjectLabel(canonicalSysmlRepository.baselines[baselineId],'Baseline')}intounprotectedworkingcopy${sysmlObjectLabel(res.baseline,'Baseline')}`);}}|onCreateBaseline:{(name)=>{constres=handleExecuteSysmlCommand({type:'createModelBaseline',name});if(!res.committed)return;addError('info',`Createdbaseline:${name}`);}}|onSyncFromMaster:{()=>{constres=handleExecuteSysmlCommand({type:'synchronizeRequirementCopy',requirementId:selectedBlock.id});if(!res.committed)return;addError('info','Synchronizedcopyrequirementfrommaster');}}",
       "handlers": {
@@ -4754,7 +4826,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17505,
+      "line": 17769,
       "tag": "Input",
       "signature": "Input|onChange:{(e)=>updateBlock(selectedBlock.id,{verificationMethod:e.target.value})}",
       "handlers": {
@@ -4769,7 +4841,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17507,
+      "line": 17771,
       "tag": "select",
       "signature": "select|onChange:{(e)=>updateBlock(selectedBlock.id,{verificationResult:e.target.value?e.target.valueas'passed'|'failed':undefined,executedAt:e.target.value?newDate().toISOString():undefined})}",
       "handlers": {
@@ -4784,7 +4856,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17513,
+      "line": 17777,
       "tag": "select",
       "signature": "select|onChange:{(e)=>{constplan=buildSetVerificationBehaviorCommand(canonicalSysmlRepository,{verificationCaseId:selectedBlock.id,behaviorId:e.target.value||undefined});if(plan.ok)handleExecuteSysmlCommand(plan.command);elseaddError('warning',plan.diagnostics.map(d=>d.message).join(''));}}",
       "handlers": {
@@ -4799,7 +4871,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17527,
+      "line": 17791,
       "tag": "Input",
       "signature": "Input|onChange:{(e)=>updateBlock(selectedBlock.id,{artifactUri:e.target.value})}",
       "handlers": {
@@ -4814,7 +4886,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17534,
+      "line": 17798,
       "tag": "input",
       "signature": "input|onChange:{(e)=>updateBlock(selectedBlock.id,{isAbstract:e.target.checked})}",
       "handlers": {
@@ -4829,7 +4901,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17535,
+      "line": 17799,
       "tag": "input",
       "signature": "input|onChange:{(e)=>updateBlock(selectedBlock.id,{isLeaf:e.target.checked})}",
       "handlers": {
@@ -4844,7 +4916,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17543,
+      "line": 17807,
       "tag": "Input",
       "signature": "Input|onChange:{(e)=>{constnewPorts=[...selectedBlock.ports];newPorts[i]={...port,name:e.target.value};updateBlock(selectedBlock.id,{ports:newPorts});}}",
       "handlers": {
@@ -4859,7 +4931,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17554,
+      "line": 17818,
       "tag": "Input",
       "signature": "Input|onChange:{(e)=>{constnewPorts=[...selectedBlock.ports];newPorts[i]={...port,type:e.target.value};updateBlock(selectedBlock.id,{ports:newPorts});}}",
       "handlers": {
@@ -4874,7 +4946,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17564,
+      "line": 17828,
       "tag": "select",
       "signature": "select|onChange:{(e)=>{constnewPorts=[...selectedBlock.ports];newPorts[i]={...port,kind:e.target.valueasany};updateBlock(selectedBlock.id,{ports:newPorts});}}",
       "handlers": {
@@ -4889,7 +4961,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17579,
+      "line": 17843,
       "tag": "select",
       "signature": "select|onChange:{(e)=>{constnewPorts=[...selectedBlock.ports];newPorts[i]={...port,direction:e.target.valueasany};updateBlock(selectedBlock.id,{ports:newPorts});}}",
       "handlers": {
@@ -4904,7 +4976,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17592,
+      "line": 17856,
       "tag": "Input",
       "signature": "Input|onChange:{(e)=>{constnewPorts=[...selectedBlock.ports];newPorts[i]={...port,unit:e.target.value};updateBlock(selectedBlock.id,{ports:newPorts});}}",
       "handlers": {
@@ -4919,7 +4991,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17602,
+      "line": 17866,
       "tag": "button",
       "signature": "button|onClick:{()=>{constnewPorts=selectedBlock.ports.filter(p=>p.id!==port.id);updateBlock(selectedBlock.id,{ports:newPorts});}}",
       "handlers": {
@@ -4934,7 +5006,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17615,
+      "line": 17879,
       "tag": "Button",
       "signature": "Button|onClick:{()=>handleAddPortToSelected('standard')}",
       "handlers": {
@@ -4949,7 +5021,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17616,
+      "line": 17880,
       "tag": "Button",
       "signature": "Button|onClick:{()=>handleAddPortToSelected('flow')}",
       "handlers": {
@@ -4964,7 +5036,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17617,
+      "line": 17881,
       "tag": "Button",
       "signature": "Button|onClick:{()=>handleAddPortToSelected('proxy')}",
       "handlers": {
@@ -4979,7 +5051,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17618,
+      "line": 17882,
       "tag": "Button",
       "signature": "Button|onClick:{()=>handleAddPortToSelected('full')}",
       "handlers": {
@@ -4994,7 +5066,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17623,
+      "line": 17887,
       "tag": "textarea",
       "signature": "textarea|onChange:{(e)=>updateBlock(selectedBlock.id,{operations:e.target.value.split('\\n').filter(s=>s)})}",
       "handlers": {
@@ -5009,7 +5081,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17641,
+      "line": 17905,
       "tag": "input",
       "signature": "input|onChange:{(event)=>{constnext=event.target.checked?[...received,signal.id]:received.filter(id=>id!==signal.id);constresult=handleExecuteSysmlCommand({type:'updateElement',elementId:definition.id,patch:{receptions:next}});if(!result.committed)result.diagnostics.forEach(d=>addError(d.severity,d.message,'SysML',d.elementId));}}",
       "handlers": {
@@ -5024,7 +5096,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17659,
+      "line": 17923,
       "tag": "textarea",
       "signature": "textarea|onChange:{(e)=>updateBlock(selectedBlock.id,{constraints:e.target.value.split('\\n').filter(s=>s)})}",
       "handlers": {
@@ -5039,7 +5111,22 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17668,
+      "line": 17934,
+      "tag": "FlowPropertiesEditor",
+      "signature": "FlowPropertiesEditor|onAdd:{()=>addFlowPropertyToSelected(selectedBlock.id)}|onDelete:{deleteFlowProperty}|onEdit:{editFlowProperty}",
+      "handlers": {
+        "onAdd": "{() => addFlowPropertyToSelected(selectedBlock.id)}",
+        "onEdit": "{editFlowProperty}",
+        "onDelete": "{deleteFlowProperty}"
+      },
+      "id": "live:App:dc9a66851705",
+      "status": "excluded",
+      "reason": "FlowPropertiesEditor callback wiring delegates events into the rendered child component. Its rendered controls are audited separately; this call site is not another standalone UI action.",
+      "featureIds": []
+    },
+    {
+      "source": "src/App.tsx",
+      "line": 17946,
       "tag": "BlockPropertiesEditor",
       "signature": "BlockPropertiesEditor|onChange:{(properties)=>updateBlock(selectedBlock.id,{properties})}",
       "handlers": {
@@ -5058,7 +5145,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17681,
+      "line": 17961,
       "tag": "select",
       "signature": "select|onChange:{(e)=>{constselected=Array.from(e.target.selectedOptions,option=>option.value);updateBlock(selectedBlock.id,{satisfiedReqIds:selected});}}",
       "handlers": {
@@ -5073,7 +5160,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17698,
+      "line": 17978,
       "tag": "Button",
       "signature": "Button|onClick:{()=>createSequenceDiagramForBlock(selectedBlock.id)}",
       "handlers": {
@@ -5088,7 +5175,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17716,
+      "line": 17996,
       "tag": "button",
       "signature": "button|onClick:{()=>{//Thesequenceworkspaceremountsperdiagramandreportsitsown(empty)selection,sohanditthisone.if(usage.diagramIds[0]!==activeSysmlDiagramId)pendingSequenceSelectionRef.current={diagramId:usage.diagramIds[0],elementIds:usage.elementIds};if(openExactDiagramById(usage.diagramIds[0],{pushOrigin:true}))setSelectedIds(usage.elementIds);elsependingSequenceSelectionRef.current=null;}}",
       "handlers": {
@@ -5103,7 +5190,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17734,
+      "line": 18014,
       "tag": "Button",
       "signature": "Button|onClick:{()=>removeFromDiagram(selectedBlock.id)}",
       "handlers": {
@@ -5118,7 +5205,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17742,
+      "line": 18022,
       "tag": "Button",
       "signature": "Button|onClick:{()=>deleteBlock(selectedBlock.id)}",
       "handlers": {
@@ -5133,7 +5220,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17754,
+      "line": 18034,
       "tag": "SysmlPropertyPanel",
       "signature": "SysmlPropertyPanel|onExecuteCommand:{dispatchInspectorCommand}",
       "handlers": {
@@ -5146,7 +5233,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17759,
+      "line": 18039,
       "tag": "Button",
       "signature": "Button|onClick:{()=>removeFromDiagram(selectedRelationship.id)}",
       "handlers": {
@@ -5161,7 +5248,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17764,
+      "line": 18044,
       "tag": "RelationshipEndEditor",
       "signature": "RelationshipEndEditor|onChange:{(updatedRel)=>{updateRelationship(selectedRelationship.id,{type:updatedRel.kind==='sharedAggregation'?'aggregation':updatedRel.kind==='deriveReqt'?'derive':updatedRel.kindasany,sourceRole:updatedRel.sourceRole,targetRole:updatedRel.targetRole,sourceMultiplicity:updatedRel.sourceMultiplicity?`${updatedRel.sourceMultiplicity.lower}..${updatedRel.sourceMultiplicity.upper}`:undefined,targetMultiplicity:updatedRel.targetMultiplicity?`${updatedRel.targetMultiplicity.lower}..${updatedRel.targetMultiplicity.upper}`:undefined,sourceNavigable:updatedRel.sourceNavigable,targetNavigable:updatedRel.targetNavigable,sourceAggregation:updatedRel.sourceAggregation,targetAggregation:updatedRel.targetAggregation,}asany);}}|onInvalidChange:{(rejection)=>showConnectionPolicyError(rejection,selectedRelationship.id)}",
       "handlers": {
@@ -5181,7 +5268,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17806,
+      "line": 18086,
       "tag": "Button",
       "signature": "Button|onClick:{()=>deleteRelationship(selectedRelationship.id)}",
       "handlers": {
@@ -5196,7 +5283,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17810,
+      "line": 18090,
       "tag": "SysmlPropertyPanel",
       "signature": "SysmlPropertyPanel|onExecuteCommand:{dispatchInspectorCommand}",
       "handlers": {
@@ -5209,7 +5296,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17816,
+      "line": 18096,
       "tag": "Input",
       "signature": "Input|onChange:{(e)=>updatePart(selectedPart.id,{multiplicity:e.target.value})}",
       "handlers": {
@@ -5224,7 +5311,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17821,
+      "line": 18101,
       "tag": "button",
       "signature": "button|onClick:{()=>{constdefId=uuidv4();constdefName=`${selectedPart.name}_Def`;constresult=handleExecuteSysmlCommand(buildCreatePartDefinitionCommand({partId:selectedPart.id,definitionId:defId,definitionName:defName,repository:canonicalSysmlRepository,}));if(result.committed)addError('info',`Createddefinition'${defName}'forpart.`);elseresult.diagnostics.forEach(diagnostic=>addError(diagnostic.severity,diagnostic.message,'SysML',diagnostic.elementId));}}",
       "handlers": {
@@ -5239,7 +5326,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17840,
+      "line": 18120,
       "tag": "select",
       "signature": "select|onChange:{(e)=>updatePart(selectedPart.id,{typeId:e.target.value||null})}",
       "handlers": {
@@ -5254,7 +5341,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17853,
+      "line": 18133,
       "tag": "select",
       "signature": "select|onChange:{(e)=>updatePart(selectedPart.id,{aggregation:e.target.valueas'composite'|'reference'})}",
       "handlers": {
@@ -5269,7 +5356,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17873,
+      "line": 18153,
       "tag": "Input",
       "signature": "Input|onChange:{(e)=>{constnewPorts=[...block.ports];newPorts[i]={...port,name:e.target.value};updateBlock(block.id,{ports:newPorts});}}",
       "handlers": {
@@ -5284,7 +5371,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17883,
+      "line": 18163,
       "tag": "Input",
       "signature": "Input|onChange:{(e)=>{constnewPorts=[...block.ports];newPorts[i]={...port,type:e.target.value};updateBlock(block.id,{ports:newPorts});}}",
       "handlers": {
@@ -5299,7 +5386,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17892,
+      "line": 18172,
       "tag": "select",
       "signature": "select|onChange:{(e)=>{constnewPorts=[...block.ports];newPorts[i]={...port,kind:e.target.valueasany};updateBlock(block.id,{ports:newPorts});}}",
       "handlers": {
@@ -5314,7 +5401,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17906,
+      "line": 18186,
       "tag": "select",
       "signature": "select|onChange:{(e)=>{constnewPorts=[...block.ports];newPorts[i]={...port,direction:e.target.valueasany};updateBlock(block.id,{ports:newPorts});}}",
       "handlers": {
@@ -5329,7 +5416,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17920,
+      "line": 18200,
       "tag": "button",
       "signature": "button|onClick:{()=>{constnewPorts=block.ports.filter(p=>p.id!==port.id);updateBlock(block.id,{ports:newPorts});}}",
       "handlers": {
@@ -5344,7 +5431,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17933,
+      "line": 18213,
       "tag": "Button",
       "signature": "Button|onClick:{()=>handleAddPortToSelected('standard')}",
       "handlers": {
@@ -5359,7 +5446,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17934,
+      "line": 18214,
       "tag": "Button",
       "signature": "Button|onClick:{()=>handleAddPortToSelected('flow')}",
       "handlers": {
@@ -5374,7 +5461,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17935,
+      "line": 18215,
       "tag": "Button",
       "signature": "Button|onClick:{()=>handleAddPortToSelected('proxy')}",
       "handlers": {
@@ -5389,7 +5476,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17936,
+      "line": 18216,
       "tag": "Button",
       "signature": "Button|onClick:{()=>handleAddPortToSelected('full')}",
       "handlers": {
@@ -5404,7 +5491,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17946,
+      "line": 18226,
       "tag": "select",
       "signature": "select|onChange:{(e)=>{constselected=Array.from(e.target.selectedOptions,option=>option.value);updatePart(selectedPart.id,{satisfiedReqIds:selected});}}",
       "handlers": {
@@ -5419,7 +5506,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17961,
+      "line": 18241,
       "tag": "Button",
       "signature": "Button|onClick:{()=>deletePart(selectedPart.id)}",
       "handlers": {
@@ -5434,7 +5521,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17965,
+      "line": 18245,
       "tag": "IbdConnectorEditor",
       "signature": "IbdConnectorEditor|onChange:{(updatedConn)=>{constplan=buildConnectorUpdateCommand(canonicalSysmlRepository,selectedConnector.id,updatedConn);if(!plan.ok){plan.diagnostics.forEach(d=>addError(d.severity,d.message,'SysML',d.elementId));return;}if(!plan.command)return;constresult=handleExecuteSysmlCommand(plan.command);if(!result.committed)result.diagnostics.forEach(d=>addError(d.severity,d.message,'SysML',d.elementId));}}",
       "handlers": {
@@ -5449,7 +5536,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 17995,
+      "line": 18290,
       "tag": "Button",
       "signature": "Button|onClick:{()=>deleteConnector(selectedConnector.id)}",
       "handlers": {
@@ -5464,7 +5551,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18003,
+      "line": 18298,
       "tag": "Button",
       "signature": "Button|onClick:{()=>deleteInterfaceRealization(selectedInterfaceRealization.id)}",
       "handlers": {
@@ -5479,7 +5566,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18031,
+      "line": 18326,
       "tag": "Button",
       "signature": "Button|onClick:{()=>{constdefaultGuard=variables.length>0?`${variables[0].name}==1U`:'flag==true';updateTransition(selectedTransition.id,{type:'condition',condition:defaultGuard});addError('info',`Addedguardcondition:[${defaultGuard}]`);}}",
       "handlers": {
@@ -5494,7 +5581,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18043,
+      "line": 18338,
       "tag": "Button",
       "signature": "Button|onClick:{()=>{updateTransition(selectedTransition.id,{type:'after',afterTicks:5});addError('info',`Addedafter-timer:after(5)`);}}",
       "handlers": {
@@ -5509,7 +5596,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18056,
+      "line": 18351,
       "tag": "Button",
       "signature": "Button|onClick:{()=>handleAutoFix(err)}",
       "handlers": {
@@ -5524,7 +5611,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18072,
+      "line": 18367,
       "tag": "Input",
       "signature": "Input|onChange:{(e)=>updateTransition(selectedTransition.id,{order:parseInt(e.target.value)||0})}",
       "handlers": {
@@ -5539,7 +5626,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18087,
+      "line": 18382,
       "tag": "Checkbox",
       "signature": "Checkbox|onCheckedChange:{(checked)=>updateTransition(selectedTransition.id,{isInternal:checkedasboolean})}",
       "handlers": {
@@ -5554,7 +5641,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18102,
+      "line": 18397,
       "tag": "select",
       "signature": "select|onChange:{(e)=>updateTransition(selectedTransition.id,{type:e.target.valueasany})}",
       "handlers": {
@@ -5569,7 +5656,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18116,
+      "line": 18411,
       "tag": "textarea",
       "signature": "textarea|onChange:{(e)=>updateTransition(selectedTransition.id,{condition:e.target.valueasany})}",
       "handlers": {
@@ -5584,7 +5671,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18128,
+      "line": 18423,
       "tag": "Input",
       "signature": "Input|onChange:{(e)=>updateTransition(selectedTransition.id,{afterTicks:e.target.value?parseInt(e.target.value):null})}",
       "handlers": {
@@ -5599,7 +5686,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18143,
+      "line": 18438,
       "tag": "textarea",
       "signature": "textarea|onChange:{(e)=>updateTransition(selectedTransition.id,{action:e.target.value})}",
       "handlers": {
@@ -5614,7 +5701,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18151,
+      "line": 18446,
       "tag": "Button",
       "signature": "Button|onClick:{()=>deleteTransition(selectedTransition.id)}",
       "handlers": {
@@ -5629,7 +5716,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18165,
+      "line": 18460,
       "tag": "InteractionElementInspector",
       "signature": "InteractionElementInspector|onExecute:{handleExecuteSysmlCommand}",
       "handlers": {
@@ -5642,7 +5729,22 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18177,
+      "line": 18474,
+      "tag": "Button",
+      "signature": "Button|onClick:{()=>removeFromDiagram(selectedValueSymbolId)}",
+      "handlers": {
+        "onClick": "{() => removeFromDiagram(selectedValueSymbolId)}"
+      },
+      "feature": "app-remove-presentation",
+      "status": "documented",
+      "featureIds": [
+        "app-remove-presentation"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
+    },
+    {
+      "source": "src/App.tsx",
+      "line": 18479,
       "tag": "SysmlPropertyPanel",
       "signature": "SysmlPropertyPanel|onExecuteCommand:{dispatchInspectorCommand}",
       "handlers": {
@@ -5655,7 +5757,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18206,
+      "line": 18509,
       "tag": "button",
       "signature": "button|onClick:{()=>setMobileTab('hierarchy')}",
       "handlers": {
@@ -5670,7 +5772,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18217,
+      "line": 18520,
       "tag": "button",
       "signature": "button|onClick:{()=>setMobileTab('variables')}",
       "handlers": {
@@ -5685,7 +5787,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18228,
+      "line": 18531,
       "tag": "button",
       "signature": "button|onClick:{()=>setMobileTab('canvas')}",
       "handlers": {
@@ -5700,7 +5802,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18238,
+      "line": 18541,
       "tag": "button",
       "signature": "button|onClick:{()=>setMobileTab('properties')}",
       "handlers": {
@@ -5715,7 +5817,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18266,
+      "line": 18569,
       "tag": "Input",
       "signature": "Input|onChange:{(e)=>setNewVarName(e.target.value)}",
       "handlers": {
@@ -5730,7 +5832,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18271,
+      "line": 18574,
       "tag": "select",
       "signature": "select|onChange:{(e)=>{setNewVarType(e.target.valueasVariableType);setNewVarValue(getDefaultValue(e.target.valueasVariableType));}}",
       "handlers": {
@@ -5745,7 +5847,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18283,
+      "line": 18586,
       "tag": "Input",
       "signature": "Input|onChange:{(e)=>setNewVarValue(e.target.value)}",
       "handlers": {
@@ -5760,7 +5862,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18289,
+      "line": 18592,
       "tag": "Button",
       "signature": "Button|onClick:{addVariable}",
       "handlers": {
@@ -5775,7 +5877,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18310,
+      "line": 18613,
       "tag": "Checkbox",
       "signature": "Checkbox|onCheckedChange:{()=>toggleVariableVisibility(variable.id)}",
       "handlers": {
@@ -5790,7 +5892,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18322,
+      "line": 18625,
       "tag": "Input",
       "signature": "Input|onChange:{(e)=>updateVariableInitValue(variable.id,e.target.value)}",
       "handlers": {
@@ -5805,7 +5907,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18338,
+      "line": 18641,
       "tag": "Input",
       "signature": "Input|onChange:{(e)=>updateVariableValue(variable.id,e.target.value)}",
       "handlers": {
@@ -5820,7 +5922,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18352,
+      "line": 18655,
       "tag": "Button",
       "signature": "Button|onClick:{()=>setShowWorkspaceModal(false)}",
       "handlers": {
@@ -5835,7 +5937,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18359,
+      "line": 18662,
       "tag": "Button",
       "signature": "Button|onClick:{()=>{resetVariables();setShowWorkspaceModal(false);}}",
       "handlers": {
@@ -5850,7 +5952,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18379,
+      "line": 18682,
       "tag": "div",
       "signature": "div|onMouseDown:{()=>setShowCodegenDialog(false)}",
       "handlers": {
@@ -5865,7 +5967,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18380,
+      "line": 18683,
       "tag": "CodeGenerationDialog",
       "signature": "CodeGenerationDialog|onClose:{()=>setShowCodegenDialog(false)}",
       "handlers": {
@@ -5878,7 +5980,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18393,
+      "line": 18696,
       "tag": "ReportDialog",
       "signature": "ReportDialog|onClose:{()=>setShowReportDialog(false)}|onGenerate:{handleGenerateReport}",
       "handlers": {
@@ -5892,7 +5994,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18401,
+      "line": 18704,
       "tag": "WorkspaceFileDialog",
       "signature": "WorkspaceFileDialog|onClose:{()=>setShowWorkspaceFileDialog(false)}|onCreateFile:{createNewFile}|onCreateProject:{(name)=>{setShowWorkspaceFileDialog(false);constnewUrl=`${window.location.origin}${window.location.pathname}?projectName=${encodeURIComponent(name)}`;window.open(newUrl,'_blank');}}|onDeleteFile:{(id)=>{setWorkspaceFiles(prev=>prev.filter(f=>f.id!==id));setOpenTabIds(prev=>prev.filter(tid=>tid!==id));}}|onImportFile:{handleImportFile}|onOpenFile:{openFileInTab}|onValidationError:{setImportValidationError}",
       "handlers": {
@@ -5911,7 +6013,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18423,
+      "line": 18726,
       "tag": "div",
       "signature": "div|onMouseDown:{()=>setDeleteConfirmState(null)}",
       "handlers": {
@@ -5926,7 +6028,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18424,
+      "line": 18727,
       "tag": "div",
       "signature": "div|onMouseDown:{e=>e.stopPropagation()}",
       "handlers": {
@@ -5939,7 +6041,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18430,
+      "line": 18733,
       "tag": "button",
       "signature": "button|onClick:{()=>setDeleteConfirmState(null)}",
       "handlers": {
@@ -5954,7 +6056,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18467,
+      "line": 18770,
       "tag": "Button",
       "signature": "Button|onClick:{()=>setDeleteConfirmState(null)}",
       "handlers": {
@@ -5969,7 +6071,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18474,
+      "line": 18777,
       "tag": "Button",
       "signature": "Button|onClick:{()=>executeDeleteState(deleteConfirmState.ids,deleteConfirmState.otherDeletedIds)}",
       "handlers": {
@@ -5984,7 +6086,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18487,
+      "line": 18790,
       "tag": "div",
       "signature": "div|onMouseDown:{()=>setSysmlDeleteConfirm(null)}",
       "handlers": {
@@ -5999,7 +6101,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18488,
+      "line": 18791,
       "tag": "div",
       "signature": "div|onMouseDown:{e=>e.stopPropagation()}",
       "handlers": {
@@ -6012,7 +6114,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18494,
+      "line": 18797,
       "tag": "button",
       "signature": "button|onClick:{()=>setSysmlDeleteConfirm(null)}",
       "handlers": {
@@ -6027,7 +6129,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18559,
+      "line": 18862,
       "tag": "Button",
       "signature": "Button|onClick:{()=>setSysmlDeleteConfirm(null)}",
       "handlers": {
@@ -6042,7 +6144,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18567,
+      "line": 18870,
       "tag": "Button",
       "signature": "Button|onClick:{()=>{constfn=sysmlDeleteConfirm.onConfirm;setSysmlDeleteConfirm(null);fn();}}",
       "handlers": {
@@ -6057,7 +6159,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18585,
+      "line": 18888,
       "tag": "CreateNewTypeActionPrompt",
       "signature": "CreateNewTypeActionPrompt|onCreate:{handleCreateNewTypeAction}|onDismiss:{()=>setPendingCreateNewTypeAction(null)}",
       "handlers": {
@@ -6071,7 +6173,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18594,
+      "line": 18897,
       "tag": "TypeSelectionPrompt",
       "signature": "TypeSelectionPrompt|onCancel:{()=>setPortTypePrompt(null)}|onCreateNewType:{handleCreateNewTypeForPort}|onSelectType:{handlePortTypeSelected}",
       "handlers": {
@@ -6086,7 +6188,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18606,
+      "line": 18909,
       "tag": "TypeSelectionPrompt",
       "signature": "TypeSelectionPrompt|onCancel:{()=>setPropertyTypePrompt(null)}|onCreateNewType:{handleCreateNewTypeForProperty}|onSelectType:{handlePropertyTypeSelected}",
       "handlers": {
@@ -6101,7 +6203,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18619,
+      "line": 18922,
       "tag": "div",
       "signature": "div|onMouseDown:{()=>setRequirementConnectionPicker(null)}",
       "handlers": {
@@ -6116,7 +6218,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18623,
+      "line": 18926,
       "tag": "div",
       "signature": "div|onMouseDown:{(e)=>e.stopPropagation()}",
       "handlers": {
@@ -6129,7 +6231,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18657,
+      "line": 18960,
       "tag": "Button",
       "signature": "Button|onClick:{()=>{createRelationship(requirementConnectionPicker.sourceId,requirementConnectionPicker.targetId,kind);setRequirementConnectionPicker(null);}}",
       "handlers": {
@@ -6144,7 +6246,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18687,
+      "line": 18990,
       "tag": "Button",
       "signature": "Button|onClick:{()=>setRequirementConnectionPicker(null)}",
       "handlers": {
@@ -6159,7 +6261,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18701,
+      "line": 19004,
       "tag": "div",
       "signature": "div|onMouseDown:{()=>setPackageDiagramChooser(null)}",
       "handlers": {
@@ -6174,7 +6276,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18705,
+      "line": 19008,
       "tag": "div",
       "signature": "div|onMouseDown:{(e)=>e.stopPropagation()}",
       "handlers": {
@@ -6187,7 +6289,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18718,
+      "line": 19021,
       "tag": "Button",
       "signature": "Button|onClick:{()=>{setActivePackageDiagramId(id);openExactDiagramById(id,{preserveReturnStack:true});setPackageDiagramChooser(null);}}",
       "handlers": {
@@ -6202,7 +6304,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18734,
+      "line": 19037,
       "tag": "Button",
       "signature": "Button|onClick:{()=>{constnewId=uuidv4();constdiagram:ModelDiagramDefinition={id:newId,kind:'diagram',diagramKind:'package',ownerId:'model',namespace:['model'],name:`PackageDiagram${packageDiagramChooser.diagramIds.length+1}`,};constresult=handleExecuteSysmlCommand({type:'createDiagram',diagram,});if(result.committed){constcreatedId=newId;setActivePackageDiagramId(createdId);openExactDiagramById(createdId);setPackageDiagramChooser(null);}else{result.diagnostics.forEach(d=>addError(d.severity,d.message,'SysML',d.elementId));}}}",
       "handlers": {
@@ -6217,7 +6319,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18763,
+      "line": 19066,
       "tag": "Button",
       "signature": "Button|onClick:{()=>setPackageDiagramChooser(null)}",
       "handlers": {
@@ -6232,7 +6334,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18790,
+      "line": 19093,
       "tag": "div",
       "signature": "div|onMouseDown:{revertDrop}",
       "handlers": {
@@ -6247,7 +6349,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18791,
+      "line": 19094,
       "tag": "div",
       "signature": "div|onMouseDown:{(e)=>e.stopPropagation()}",
       "handlers": {
@@ -6260,7 +6362,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18804,
+      "line": 19107,
       "tag": "Button",
       "signature": "Button|onClick:{revertDrop}",
       "handlers": {
@@ -6275,7 +6377,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18805,
+      "line": 19108,
       "tag": "Button",
       "signature": "Button|onClick:{()=>{constresult=handleExecuteSysmlCommand({type:'moveElements',elementIds:pendingPackageMove.elementIds,targetOwnerId:pendingPackageMove.targetOwnerId,});if(result.committed){setPendingPackageMove(null);addError('info',`Moved${elementNames.join(',')}to${targetName}`);}else{result.diagnostics.forEach(d=>addError(d.severity,d.message,'SysML',d.elementId));revertDrop();}}}",
       "handlers": {
@@ -6290,7 +6392,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18826,
+      "line": 19129,
       "tag": "div",
       "signature": "div|onMouseDown:{()=>setDiagramTargetChooser(null)}",
       "handlers": {
@@ -6305,7 +6407,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18830,
+      "line": 19133,
       "tag": "div",
       "signature": "div|onMouseDown:{(e)=>e.stopPropagation()}",
       "handlers": {
@@ -6318,11 +6420,11 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18846,
+      "line": 19149,
       "tag": "Button",
-      "signature": "Button|onClick:{()=>{setDiagramTargetChooser(null);openExactDiagramById(id,{pushOrigin:true,preserveReturnStack:true});}}",
+      "signature": "Button|onClick:{()=>{setDiagramTargetChooser(null);constchosen=(sysmlGatewayStateRef.current?.repository??canonicalSysmlRepository).diagrams[id];constchosenBlockId=chosen?.contextElementId??chosen?.ownerId;if(chosen?.diagramKind==='ibd'&&chosenBlockId&&canonicalSysmlRepository.definitions[chosenBlockId]?.kind==='block')enterBlock(chosenBlockId,{diagramId:id});elseopenExactDiagramById(id,{pushOrigin:true,preserveReturnStack:true});}}",
       "handlers": {
-        "onClick": "{() => {\n                        setDiagramTargetChooser(null);\n                        openExactDiagramById(id, { pushOrigin: true, preserveReturnStack: true });\n                      }}"
+        "onClick": "{() => {\n                        setDiagramTargetChooser(null);\n                        const chosen = (sysmlGatewayStateRef.current?.repository ?? canonicalSysmlRepository).diagrams[id];\n                        const chosenBlockId = chosen?.contextElementId ?? chosen?.ownerId;\n                        if (chosen?.diagramKind === 'ibd' && chosenBlockId && canonicalSysmlRepository.definitions[chosenBlockId]?.kind === 'block') enterBlock(chosenBlockId, { diagramId: id });\n                        else openExactDiagramById(id, { pushOrigin: true, preserveReturnStack: true });\n                      }}"
       },
       "feature": "app-diagram-open",
       "status": "documented",
@@ -6333,7 +6435,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18861,
+      "line": 19167,
       "tag": "Button",
       "signature": "Button|onClick:{()=>setDiagramTargetChooser(null)}",
       "handlers": {
@@ -6348,7 +6450,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18869,
+      "line": 19175,
       "tag": "SaveSelectionDialog",
       "signature": "SaveSelectionDialog|onClose:{()=>setShowSaveSelectionModal(false)}|onSave:{(selectedKeys)=>{setShowSaveSelectionModal(false);executeExportProject(selectedKeys);}}",
       "handlers": {
@@ -6362,7 +6464,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18880,
+      "line": 19186,
       "tag": "div",
       "signature": "div|onMouseDown:{dismissErrorDialog}",
       "handlers": {
@@ -6377,7 +6479,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18881,
+      "line": 19187,
       "tag": "div",
       "signature": "div|onMouseDown:{e=>e.stopPropagation()}",
       "handlers": {
@@ -6390,7 +6492,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18909,
+      "line": 19215,
       "tag": "Button",
       "signature": "Button|onClick:{()=>handleJumpToError(currentError)}",
       "handlers": {
@@ -6405,7 +6507,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18920,
+      "line": 19226,
       "tag": "Button",
       "signature": "Button|onClick:{()=>{constdefaultGuard=variables.length>0?`${variables[0].name}==1U`:'flag==true';updateTransition(currentError.elementId!,{type:'condition',condition:defaultGuard});addError('info',`Addedguardcondition:[${defaultGuard}]`);setErrors(prev=>prev.filter(e=>e.id!==currentError.id));dismissErrorDialog();}}",
       "handlers": {
@@ -6420,7 +6522,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18932,
+      "line": 19238,
       "tag": "Button",
       "signature": "Button|onClick:{()=>{updateTransition(currentError.elementId!,{type:'after',afterTicks:5});addError('info',`Addedafter-timer:after(5)`);setErrors(prev=>prev.filter(e=>e.id!==currentError.id));dismissErrorDialog();}}",
       "handlers": {
@@ -6435,7 +6537,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18945,
+      "line": 19251,
       "tag": "Button",
       "signature": "Button|onClick:{()=>handleAutoFix(currentError)}",
       "handlers": {
@@ -6450,7 +6552,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18954,
+      "line": 19260,
       "tag": "Button",
       "signature": "Button|onClick:{handleFixAll}",
       "handlers": {
@@ -6465,7 +6567,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18961,
+      "line": 19267,
       "tag": "Button",
       "signature": "Button|onClick:{dismissErrorDialog}",
       "handlers": {
@@ -6480,7 +6582,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18969,
+      "line": 19275,
       "tag": "Button",
       "signature": "Button|onClick:{()=>{clearErrors();dismissErrorDialog();}}",
       "handlers": {
@@ -6495,7 +6597,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18986,
+      "line": 19292,
       "tag": "FloatingWindow",
       "signature": "FloatingWindow|onClose:{()=>toggleWindow('pid')}|onUpdate:{updateManagedWindow}",
       "handlers": {
@@ -6509,7 +6611,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18991,
+      "line": 19297,
       "tag": "PidWorkspaceDialog",
       "signature": "PidWorkspaceDialog|onClose:{()=>toggleWindow('pid')}",
       "handlers": {
@@ -6522,7 +6624,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 18998,
+      "line": 19304,
       "tag": "FloatingWindow",
       "signature": "FloatingWindow|onClose:{()=>toggleWindow('rtm')}|onUpdate:{updateManagedWindow}",
       "handlers": {
@@ -6536,7 +6638,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 19005,
+      "line": 19311,
       "tag": "CanonicalTraceabilityMatrix",
       "signature": "CanonicalTraceabilityMatrix|onNavigate:{(elementId)=>{setSelectedIds([elementId]);if(blocks.some(block=>block.id===elementId&&block.stereotype==='requirement'))setDiagramMode('requirements');elseif(blocks.some(block=>block.id===elementId))setDiagramMode('bdd');elseif(parts.some(part=>part.id===elementId)||connectors.some(connector=>connector.id===elementId))setDiagramMode('ibd');}}|onRunAllSimulations:{handleRunAllSimulations}|onSimulate:{setSimVerificationRequirementId}",
       "handlers": {
@@ -6551,7 +6653,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 19021,
+      "line": 19327,
       "tag": "button",
       "signature": "button|onClick:{()=>setSimVerificationRequirementId(null)}",
       "handlers": {
@@ -6566,7 +6668,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 19022,
+      "line": 19328,
       "tag": "SimVerificationPanel",
       "signature": "SimVerificationPanel|onRepositoryChange:{handleSimVerificationRepositoryChange}",
       "handlers": {
@@ -6579,7 +6681,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 19037,
+      "line": 19343,
       "tag": "FloatingWindow",
       "signature": "FloatingWindow|onClose:{()=>toggleWindow('allocation')}|onUpdate:{updateManagedWindow}",
       "handlers": {
@@ -6593,7 +6695,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 19042,
+      "line": 19348,
       "tag": "CanonicalAllocationMatrix",
       "signature": "CanonicalAllocationMatrix|onExecute:{handleExecuteSysmlCommand}|onNavigate:{(elementId)=>setSelectedIds([elementId])}",
       "handlers": {
@@ -6607,7 +6709,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 19053,
+      "line": 19359,
       "tag": "FloatingWindow",
       "signature": "FloatingWindow|onClose:{()=>toggleWindow('hmi')}|onUpdate:{updateManagedWindow}",
       "handlers": {
@@ -6621,7 +6723,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 19059,
+      "line": 19365,
       "tag": "HmiWorkspace",
       "signature": "HmiWorkspace|onClose:{()=>toggleWindow('hmi')}|onInput:{handleHmiInput}|onSimulationCommand:{command=>{if(command==='pause')pauseSimulation();elseif(command==='reset')voidresetSimulation();elseif(command==='step')voidstepSimulation();elseif(command==='resume'&&simulationSessionRef.current){if(simulationSessionRef.current.runtime.error)addError('error','Resetthefailedsimulationbeforeresuming.','HMI');elsesetIsRunning(true);}elsevoidstartSimulation();}}",
       "handlers": {
@@ -6636,7 +6738,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 19085,
+      "line": 19391,
       "tag": "FloatingWindow",
       "signature": "FloatingWindow|onClose:{()=>toggleWindow('doe')}|onUpdate:{updateManagedWindow}",
       "handlers": {
@@ -6650,7 +6752,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 19090,
+      "line": 19396,
       "tag": "DoeWorkspace",
       "signature": "DoeWorkspace|onClose:{()=>toggleWindow('doe')}|onExportToVLab:{onExportToVLab}|onExportToXBridges:{onExportToXBridges}",
       "handlers": {
@@ -6665,7 +6767,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 19125,
+      "line": 19431,
       "tag": "ThreeDXGateway",
       "signature": "ThreeDXGateway|onClose:{()=>setShow3DXGateway(false)}|onImportJson:{(jsonStr)=>{try{constparsed=JSON.parse(jsonStr);if(parsed&&typeofparsed==='object'){hydrateProject(parsed);addError('info','3DEXPERIENCE:Projectimportedsuccessfully.');}}catch{addError('error','3DEXPERIENCE:DownloadedfileisnotvalidJSON.');}setShow3DXGateway(false);}}",
       "handlers": {
@@ -6679,7 +6781,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 19146,
+      "line": 19452,
       "tag": "div",
       "signature": "div|onDoubleClick:{()=>setIsScopeDetached(false)}",
       "handlers": {
@@ -6694,7 +6796,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 19159,
+      "line": 19465,
       "tag": "Button",
       "signature": "Button|onClick:{exportScopeCSV}",
       "handlers": {
@@ -6709,7 +6811,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 19167,
+      "line": 19473,
       "tag": "Button",
       "signature": "Button|onClick:{clearScope}",
       "handlers": {
@@ -6724,7 +6826,7 @@
     },
     {
       "source": "src/App.tsx",
-      "line": 19175,
+      "line": 19481,
       "tag": "Button",
       "signature": "Button|onClick:{()=>setIsScopeDetached(false)}",
       "handlers": {
@@ -13520,7 +13622,7 @@
     },
     {
       "source": "src/components/modelExplorer/AppModelExplorer.tsx",
-      "line": 912,
+      "line": 916,
       "tag": "ModelExplorer",
       "signature": "ModelExplorer|onActivateNode:{handleActivateNode}|onExecuteCapability:{handleExecuteCapability}|onExpandedNodeIdsChange:{setExpandedNodeIds}|onMoveNode:{handleMoveNode}|onRenameCommit:{(nodeId,newName)=>{constnode=projection.nodes[nodeId];if(!node)return;constbus=createModelExplorerCommandBus(explorerAdapterDomain(node)==='stateMachine'?smAdapter:sysmlAdapter);constres=bus.dispatch({type:'rename',elementId:node.semanticId,name:newName,});acceptResult(res,{type:'rename',elementId:node.semanticId,name:newName,});}}|onSelectNode:{handleSelectNode}",
       "handlers": {
@@ -13538,7 +13640,7 @@
     },
     {
       "source": "src/components/modelExplorer/AppModelExplorer.tsx",
-      "line": 958,
+      "line": 962,
       "tag": "MoveImpactDialog",
       "signature": "MoveImpactDialog|onCancel:{()=>setPendingImpact(null)}|onConfirm:{handleConfirmImpact}",
       "handlers": {
@@ -13552,7 +13654,7 @@
     },
     {
       "source": "src/components/modelExplorer/AppModelExplorer.tsx",
-      "line": 968,
+      "line": 972,
       "tag": "TypeSelectionPrompt",
       "signature": "TypeSelectionPrompt|onCancel:{()=>setPendingType(null)}|onCreateNewType:{handleCreateNewType}|onSelectType:{handleSelectType}",
       "handlers": {
@@ -13567,7 +13669,7 @@
     },
     {
       "source": "src/components/modelExplorer/AppModelExplorer.tsx",
-      "line": 980,
+      "line": 984,
       "tag": "RelationshipWizard",
       "signature": "RelationshipWizard|onClose:{()=>setRelationshipWizardState(null)}|onCreateRelationship:{(kind,targetSemanticId)=>{constisIncoming=relationshipWizardState.direction==='incoming';constsourceId=isIncoming?targetSemanticId:relationshipWizardState.sourceNode.semanticId;consttargetId=isIncoming?relationshipWizardState.sourceNode.semanticId:targetSemanticId;constcmd:ModelExplorerCommand={type:'createRelationship',relationshipKind:kind,sourceId,targetId,};constbus=createModelExplorerCommandBus(activeAdapter);constres=bus.dispatch(cmd);acceptResult(res);setRelationshipWizardState(null);}}",
       "handlers": {
@@ -14205,6 +14307,94 @@
       "status": "documented",
       "featureIds": [
         "ui:plantuml/PlantUmlWorkspace:28f68c050cba"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
+    },
+    {
+      "source": "src/components/reporting/ReportDialog.tsx",
+      "line": 23,
+      "tag": "div",
+      "signature": "div|onMouseDown:{onClose}",
+      "handlers": {
+        "onMouseDown": "{onClose}"
+      },
+      "feature": "live:App:345b43c4fed5",
+      "status": "documented",
+      "featureIds": [
+        "live:App:345b43c4fed5"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
+    },
+    {
+      "source": "src/components/reporting/ReportDialog.tsx",
+      "line": 24,
+      "tag": "div",
+      "signature": "div|onMouseDown:{e=>e.stopPropagation()}",
+      "handlers": {
+        "onMouseDown": "{e => e.stopPropagation()}"
+      },
+      "id": "live:components/reporting/ReportDialog:206ef69c57e5",
+      "status": "excluded",
+      "reason": "Propagation/prevent-default wrapper performs no independent model or UI command.",
+      "featureIds": []
+    },
+    {
+      "source": "src/components/reporting/ReportDialog.tsx",
+      "line": 31,
+      "tag": "Input",
+      "signature": "Input|onChange:{e=>setProjectName(e.target.value)}",
+      "handlers": {
+        "onChange": "{e => setProjectName(e.target.value)}"
+      },
+      "feature": "app-project-name",
+      "status": "documented",
+      "featureIds": [
+        "app-project-name"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
+    },
+    {
+      "source": "src/components/reporting/ReportDialog.tsx",
+      "line": 35,
+      "tag": "Input",
+      "signature": "Input|onChange:{e=>setAuthor(e.target.value)}",
+      "handlers": {
+        "onChange": "{e => setAuthor(e.target.value)}"
+      },
+      "feature": "app-report-author",
+      "status": "documented",
+      "featureIds": [
+        "app-report-author"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
+    },
+    {
+      "source": "src/components/reporting/ReportDialog.tsx",
+      "line": 41,
+      "tag": "input",
+      "signature": "input|onChange:{()=>setScope(option.value)}",
+      "handlers": {
+        "onChange": "{() => setScope(option.value)}"
+      },
+      "feature": "live:components/reporting/ReportDialog:340fd19299bf",
+      "status": "documented",
+      "featureIds": [
+        "live:components/reporting/ReportDialog:340fd19299bf"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
+    },
+    {
+      "source": "src/components/reporting/ReportDialog.tsx",
+      "line": 49,
+      "tag": "Button",
+      "signature": "Button|onClick:{()=>onGenerate(projectName,author,scope)}",
+      "handlers": {
+        "onClick": "{() => onGenerate(projectName, author, scope)}"
+      },
+      "feature": "app-report-generate",
+      "status": "documented",
+      "featureIds": [
+        "app-report-generate"
       ],
       "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
@@ -15589,7 +15779,22 @@
     },
     {
       "source": "src/components/sysml/BlockPropertiesEditor.tsx",
-      "line": 181,
+      "line": 177,
+      "tag": "select",
+      "signature": "select|onChange:{event=>update(index,{direction:event.target.valueasNonNullable<ValuePropertyData['direction']>})}",
+      "handlers": {
+        "onChange": "{event => update(index, { direction: event.target.value as NonNullable<ValuePropertyData['direction']> })}"
+      },
+      "feature": "live:components/sysml/BlockPropertiesEditor:0534ae36ac06",
+      "status": "documented",
+      "featureIds": [
+        "live:components/sysml/BlockPropertiesEditor:0534ae36ac06"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
+    },
+    {
+      "source": "src/components/sysml/BlockPropertiesEditor.tsx",
+      "line": 188,
       "tag": "input",
       "signature": "input|onChange:{event=>update(index,{ordered:event.target.checked})}",
       "handlers": {
@@ -15604,7 +15809,7 @@
     },
     {
       "source": "src/components/sysml/BlockPropertiesEditor.tsx",
-      "line": 182,
+      "line": 189,
       "tag": "input",
       "signature": "input|onChange:{event=>update(index,{unique:!event.target.checked})}",
       "handlers": {
@@ -15619,7 +15824,7 @@
     },
     {
       "source": "src/components/sysml/BlockPropertiesEditor.tsx",
-      "line": 183,
+      "line": 190,
       "tag": "input",
       "signature": "input|onChange:{event=>update(index,{isDerived:event.target.checked})}",
       "handlers": {
@@ -15634,7 +15839,7 @@
     },
     {
       "source": "src/components/sysml/BlockPropertiesEditor.tsx",
-      "line": 187,
+      "line": 194,
       "tag": "input",
       "signature": "input|onChange:{event=>update(index,{defaultValue:event.target.value||undefined})}",
       "handlers": {
@@ -15649,7 +15854,7 @@
     },
     {
       "source": "src/components/sysml/BlockPropertiesEditor.tsx",
-      "line": 190,
+      "line": 197,
       "tag": "input",
       "signature": "input|onChange:{event=>update(index,{unit:event.target.value||undefined})}",
       "handlers": {
@@ -15664,7 +15869,7 @@
     },
     {
       "source": "src/components/sysml/BlockPropertiesEditor.tsx",
-      "line": 193,
+      "line": 200,
       "tag": "input",
       "signature": "input|onChange:{event=>update(index,{dimension:event.target.value||undefined})}",
       "handlers": {
@@ -15679,7 +15884,7 @@
     },
     {
       "source": "src/components/sysml/BlockPropertiesEditor.tsx",
-      "line": 200,
+      "line": 207,
       "tag": "select",
       "signature": "select|onChange:{event=>update(index,{redefinesId:event.target.value||undefined})}",
       "handlers": {
@@ -15694,7 +15899,7 @@
     },
     {
       "source": "src/components/sysml/BlockPropertiesEditor.tsx",
-      "line": 206,
+      "line": 213,
       "tag": "select",
       "signature": "select|onChange:{event=>update(index,{subsetsId:event.target.value||undefined})}",
       "handlers": {
@@ -15709,7 +15914,7 @@
     },
     {
       "source": "src/components/sysml/BlockPropertiesEditor.tsx",
-      "line": 223,
+      "line": 230,
       "tag": "button",
       "signature": "button|onClick:{()=>remove(index)}",
       "handlers": {
@@ -15724,7 +15929,7 @@
     },
     {
       "source": "src/components/sysml/BlockPropertiesEditor.tsx",
-      "line": 225,
+      "line": 232,
       "tag": "button",
       "signature": "button|onClick:{add}",
       "handlers": {
@@ -15739,7 +15944,7 @@
     },
     {
       "source": "src/components/sysml/BlockPropertiesEditor.tsx",
-      "line": 262,
+      "line": 269,
       "tag": "div",
       "signature": "div|onKeyDown:{event=>{if(event.key==='Enter'||event.key===''){event.preventDefault();handleRedefine(inherited);}}}",
       "handlers": {
@@ -15754,7 +15959,7 @@
     },
     {
       "source": "src/components/sysml/BlockPropertiesEditor.tsx",
-      "line": 282,
+      "line": 289,
       "tag": "button",
       "signature": "button|onClick:{()=>handleRedefine(inherited)}",
       "handlers": {
@@ -15769,7 +15974,7 @@
     },
     {
       "source": "src/components/sysml/BlockPropertiesEditor.tsx",
-      "line": 289,
+      "line": 296,
       "tag": "button",
       "signature": "button|onClick:{()=>handleSubset(inherited)}",
       "handlers": {
@@ -15813,8 +16018,84 @@
       "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
     {
+      "source": "src/components/sysml/FlowPropertiesEditor.tsx",
+      "line": 30,
+      "tag": "input",
+      "signature": "input|onBlur:{event=>{if(event.target.value!==property.name)onEdit(property.id,{name:event.target.value});}}|onKeyDown:{event=>{if(event.key==='Enter')(event.targetasHTMLInputElement).blur();}}",
+      "handlers": {
+        "onBlur": "{event => { if (event.target.value !== property.name) onEdit(property.id, { name: event.target.value }); }}",
+        "onKeyDown": "{event => { if (event.key === 'Enter') (event.target as HTMLInputElement).blur(); }}"
+      },
+      "feature": "live:components/sysml/FlowPropertiesEditor:7fe5bc7ce6d7",
+      "status": "documented",
+      "featureIds": [
+        "live:components/sysml/FlowPropertiesEditor:7fe5bc7ce6d7"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
+    },
+    {
+      "source": "src/components/sysml/FlowPropertiesEditor.tsx",
+      "line": 36,
+      "tag": "select",
+      "signature": "select|onChange:{event=>onEdit(property.id,{typeId:event.target.value})}",
+      "handlers": {
+        "onChange": "{event => onEdit(property.id, { typeId: event.target.value })}"
+      },
+      "feature": "live:components/sysml/FlowPropertiesEditor:19d724921cca",
+      "status": "documented",
+      "featureIds": [
+        "live:components/sysml/FlowPropertiesEditor:19d724921cca"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
+    },
+    {
+      "source": "src/components/sysml/FlowPropertiesEditor.tsx",
+      "line": 42,
+      "tag": "select",
+      "signature": "select|onChange:{event=>onEdit(property.id,{direction:event.target.valueasFlowDirection})}",
+      "handlers": {
+        "onChange": "{event => onEdit(property.id, { direction: event.target.value as FlowDirection })}"
+      },
+      "feature": "live:components/sysml/FlowPropertiesEditor:8bd97a0cf3e7",
+      "status": "documented",
+      "featureIds": [
+        "live:components/sysml/FlowPropertiesEditor:8bd97a0cf3e7"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
+    },
+    {
+      "source": "src/components/sysml/FlowPropertiesEditor.tsx",
+      "line": 46,
+      "tag": "button",
+      "signature": "button|onClick:{()=>onDelete(property.id)}",
+      "handlers": {
+        "onClick": "{() => onDelete(property.id)}"
+      },
+      "feature": "live:components/sysml/FlowPropertiesEditor:0b75308c995a",
+      "status": "documented",
+      "featureIds": [
+        "live:components/sysml/FlowPropertiesEditor:0b75308c995a"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
+    },
+    {
+      "source": "src/components/sysml/FlowPropertiesEditor.tsx",
+      "line": 48,
+      "tag": "button",
+      "signature": "button|onClick:{onAdd}",
+      "handlers": {
+        "onClick": "{onAdd}"
+      },
+      "feature": "live:components/sysml/FlowPropertiesEditor:502e6c3730b6",
+      "status": "documented",
+      "featureIds": [
+        "live:components/sysml/FlowPropertiesEditor:502e6c3730b6"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
+    },
+    {
       "source": "src/components/sysml/IbdConnectorEditor.tsx",
-      "line": 99,
+      "line": 108,
       "tag": "select",
       "signature": "select|onChange:{e=>update({kind:e.target.valueasConnectorUsage['kind']})}",
       "handlers": {
@@ -15829,7 +16110,7 @@
     },
     {
       "source": "src/components/sysml/IbdConnectorEditor.tsx",
-      "line": 115,
+      "line": 124,
       "tag": "select",
       "signature": "select|onChange:{e=>update({sourcePortId:e.target.value})}",
       "handlers": {
@@ -15844,7 +16125,7 @@
     },
     {
       "source": "src/components/sysml/IbdConnectorEditor.tsx",
-      "line": 131,
+      "line": 140,
       "tag": "select",
       "signature": "select|onChange:{e=>update({targetPortId:e.target.value})}",
       "handlers": {
@@ -15859,7 +16140,22 @@
     },
     {
       "source": "src/components/sysml/IbdConnectorEditor.tsx",
-      "line": 161,
+      "line": 176,
+      "tag": "select",
+      "signature": "select|onChange:{e=>update(side==='source'?{sourceEnd:e.target.value?{path:[...path],propertyId:e.target.value}:{path:[...path]},sourceParameterId:undefined}:{targetEnd:e.target.value?{path:[...path],propertyId:e.target.value}:{path:[...path]},targetParameterId:undefined})}",
+      "handlers": {
+        "onChange": "{e => update(side === 'source'\n                      ? { sourceEnd: e.target.value ? { path: [...path], propertyId: e.target.value } : { path: [...path] }, sourceParameterId: undefined }\n                      : { targetEnd: e.target.value ? { path: [...path], propertyId: e.target.value } : { path: [...path] }, targetParameterId: undefined })}"
+      },
+      "feature": "live:components/sysml/IbdConnectorEditor:20c8f6eb16f3",
+      "status": "documented",
+      "featureIds": [
+        "live:components/sysml/IbdConnectorEditor:20c8f6eb16f3"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
+    },
+    {
+      "source": "src/components/sysml/IbdConnectorEditor.tsx",
+      "line": 201,
       "tag": "input",
       "signature": "input|onChange:{e=>update({sourceParameterId:e.target.value||undefined})}",
       "handlers": {
@@ -15874,7 +16170,7 @@
     },
     {
       "source": "src/components/sysml/IbdConnectorEditor.tsx",
-      "line": 171,
+      "line": 211,
       "tag": "input",
       "signature": "input|onChange:{e=>update({targetParameterId:e.target.value||undefined})}",
       "handlers": {
@@ -15889,7 +16185,7 @@
     },
     {
       "source": "src/components/sysml/IbdConnectorEditor.tsx",
-      "line": 188,
+      "line": 228,
       "tag": "select",
       "signature": "select|onChange:{e=>update({itemFlowId:e.target.value||undefined})}",
       "handlers": {
@@ -15904,7 +16200,7 @@
     },
     {
       "source": "src/components/sysml/IbdConnectorEditor.tsx",
-      "line": 206,
+      "line": 246,
       "tag": "input",
       "signature": "input|onChange:{e=>update({itemProperty:e.target.value||undefined})}",
       "handlers": {
@@ -15919,7 +16215,7 @@
     },
     {
       "source": "src/components/sysml/IbdConnectorEditor.tsx",
-      "line": 216,
+      "line": 256,
       "tag": "input",
       "signature": "input|onChange:{e=>update({itemUnit:e.target.value||undefined})}",
       "handlers": {
@@ -16401,6 +16697,21 @@
       "status": "documented",
       "featureIds": [
         "ui:sysml/RequirementGovernancePanel:eca2b79d710e"
+      ],
+      "reason": "Direct stable feature binding resolves to a live instructional destination."
+    },
+    {
+      "source": "src/components/sysml/RequirementReferencePicker.tsx",
+      "line": 18,
+      "tag": "select",
+      "signature": "select|onChange:{e=>{constid=e.target.value;if(id)onChange(insertRequirementReference(text,id).text);}}",
+      "handlers": {
+        "onChange": "{e => {\n          const id = e.target.value;\n          if (id) onChange(insertRequirementReference(text, id).text);\n        }}"
+      },
+      "feature": "live:components/sysml/RequirementReferencePicker:d72885e5edd7",
+      "status": "documented",
+      "featureIds": [
+        "live:components/sysml/RequirementReferencePicker:d72885e5edd7"
       ],
       "reason": "Direct stable feature binding resolves to a live instructional destination."
     },
@@ -17806,7 +18117,7 @@
     },
     {
       "source": "src/components/sysml/UseCaseWorkspace.tsx",
-      "line": 617,
+      "line": 621,
       "tag": "button",
       "signature": "button|onClick:{()=>{setTool(id);setPendingSource(null);setMessage('');}}",
       "handlers": {
@@ -17821,7 +18132,7 @@
     },
     {
       "source": "src/components/sysml/UseCaseWorkspace.tsx",
-      "line": 629,
+      "line": 633,
       "tag": "header",
       "signature": "header|onWheel:{handleHorizontalToolbarWheel}",
       "handlers": {
@@ -17836,7 +18147,7 @@
     },
     {
       "source": "src/components/sysml/UseCaseWorkspace.tsx",
-      "line": 639,
+      "line": 643,
       "tag": "button",
       "signature": "button|onClick:{addExtensionPoint}",
       "handlers": {
@@ -17851,7 +18162,7 @@
     },
     {
       "source": "src/components/sysml/UseCaseWorkspace.tsx",
-      "line": 650,
+      "line": 654,
       "tag": "select",
       "signature": "select|onChange:{event=>addExisting(event.target.value)}",
       "handlers": {
@@ -17866,7 +18177,7 @@
     },
     {
       "source": "src/components/sysml/UseCaseWorkspace.tsx",
-      "line": 659,
+      "line": 663,
       "tag": "button",
       "signature": "button|onClick:{()=>zoomBy(1/1.2)}",
       "handlers": {
@@ -17881,7 +18192,7 @@
     },
     {
       "source": "src/components/sysml/UseCaseWorkspace.tsx",
-      "line": 661,
+      "line": 665,
       "tag": "button",
       "signature": "button|onClick:{()=>zoomBy(1.2)}",
       "handlers": {
@@ -17896,7 +18207,7 @@
     },
     {
       "source": "src/components/sysml/UseCaseWorkspace.tsx",
-      "line": 662,
+      "line": 666,
       "tag": "button",
       "signature": "button|onClick:{fitToContent}",
       "handlers": {
@@ -17911,7 +18222,7 @@
     },
     {
       "source": "src/components/sysml/UseCaseWorkspace.tsx",
-      "line": 665,
+      "line": 669,
       "tag": "button",
       "signature": "button|onClick:{()=>setSnapEnabled(!snapEnabled)}",
       "handlers": {
@@ -17926,7 +18237,7 @@
     },
     {
       "source": "src/components/sysml/UseCaseWorkspace.tsx",
-      "line": 676,
+      "line": 680,
       "tag": "div",
       "signature": "div|onKeyDown:{onKeyDown}",
       "handlers": {
@@ -17941,7 +18252,7 @@
     },
     {
       "source": "src/components/sysml/UseCaseWorkspace.tsx",
-      "line": 681,
+      "line": 685,
       "tag": "svg",
       "signature": "svg|onPointerDown:{onBackgroundPointerDown}",
       "handlers": {
@@ -17956,7 +18267,7 @@
     },
     {
       "source": "src/components/sysml/UseCaseWorkspace.tsx",
-      "line": 700,
+      "line": 704,
       "tag": "g",
       "signature": "g|onDoubleClick:{()=>onNavigate?.(node.id)}|onPointerDown:{event=>onNodePointerDown(event,node)}",
       "handlers": {
@@ -17972,7 +18283,7 @@
     },
     {
       "source": "src/components/sysml/UseCaseWorkspace.tsx",
-      "line": 705,
+      "line": 709,
       "tag": "g",
       "signature": "g|onPointerDown:{event=>onEdgePointerDown(event,edge)}",
       "handlers": {
@@ -17987,7 +18298,7 @@
     },
     {
       "source": "src/components/sysml/UseCaseWorkspace.tsx",
-      "line": 710,
+      "line": 714,
       "tag": "g",
       "signature": "g|onDoubleClick:{()=>onNavigate?.(node.id)}|onPointerDown:{event=>onNodePointerDown(event,node)}",
       "handlers": {
@@ -18003,7 +18314,7 @@
     },
     {
       "source": "src/components/sysml/UseCaseWorkspace.tsx",
-      "line": 723,
+      "line": 727,
       "tag": "rect",
       "signature": "rect|onPointerDown:{event=>onResizePointerDown(event,singleNode)}",
       "handlers": {
@@ -18018,7 +18329,7 @@
     },
     {
       "source": "src/components/sysml/UseCaseWorkspace.tsx",
-      "line": 745,
+      "line": 749,
       "tag": "button",
       "signature": "button|onClick:{()=>execute({type:'removeFromDiagram',diagramId,elementIds:view.missingElementIds},'Thestalesymbolscouldnotberemoved.')}",
       "handlers": {
@@ -18033,7 +18344,7 @@
     },
     {
       "source": "src/components/sysml/UseCaseWorkspace.tsx",
-      "line": 761,
+      "line": 765,
       "tag": "button",
       "signature": "button|onClick:{applyProposals}",
       "handlers": {
@@ -18048,7 +18359,7 @@
     },
     {
       "source": "src/components/sysml/UseCaseWorkspace.tsx",
-      "line": 762,
+      "line": 766,
       "tag": "button",
       "signature": "button|onClick:{()=>setProposals([])}",
       "handlers": {
@@ -18063,7 +18374,7 @@
     },
     {
       "source": "src/components/sysml/UseCaseWorkspace.tsx",
-      "line": 772,
+      "line": 776,
       "tag": "select",
       "signature": "select|onChange:{event=>setExtendPrompt({...extendPrompt,chosenId:event.target.value,newName:''})}",
       "handlers": {
@@ -18078,7 +18389,7 @@
     },
     {
       "source": "src/components/sysml/UseCaseWorkspace.tsx",
-      "line": 782,
+      "line": 786,
       "tag": "input",
       "signature": "input|onChange:{event=>setExtendPrompt({...extendPrompt,newName:event.target.value})}",
       "handlers": {
@@ -18093,7 +18404,7 @@
     },
     {
       "source": "src/components/sysml/UseCaseWorkspace.tsx",
-      "line": 789,
+      "line": 793,
       "tag": "input",
       "signature": "input|onChange:{event=>setExtendPrompt({...extendPrompt,condition:event.target.value})}",
       "handlers": {
@@ -18108,7 +18419,7 @@
     },
     {
       "source": "src/components/sysml/UseCaseWorkspace.tsx",
-      "line": 796,
+      "line": 800,
       "tag": "button",
       "signature": "button|onClick:{confirmExtend}",
       "handlers": {
@@ -18123,7 +18434,7 @@
     },
     {
       "source": "src/components/sysml/UseCaseWorkspace.tsx",
-      "line": 797,
+      "line": 801,
       "tag": "button",
       "signature": "button|onClick:{()=>{setExtendPrompt(null);setPendingSource(null);}}",
       "handlers": {
@@ -18138,7 +18449,7 @@
     },
     {
       "source": "src/components/sysml/UseCaseWorkspace.tsx",
-      "line": 811,
+      "line": 815,
       "tag": "button",
       "signature": "button|onClick:{confirmDeletion}",
       "handlers": {
@@ -18153,7 +18464,7 @@
     },
     {
       "source": "src/components/sysml/UseCaseWorkspace.tsx",
-      "line": 812,
+      "line": 816,
       "tag": "button",
       "signature": "button|onClick:{()=>setPendingDeletion(null)}",
       "handlers": {
@@ -18168,7 +18479,7 @@
     },
     {
       "source": "src/components/sysml/UseCaseWorkspace.tsx",
-      "line": 823,
+      "line": 827,
       "tag": "input",
       "signature": "input|onBlur:{commitName}|onChange:{event=>setNameDraft({id:singleNode.id,value:event.target.value})}|onKeyDown:{event=>{if(event.key==='Enter')(event.targetasHTMLInputElement).blur();}}",
       "handlers": {
@@ -18185,7 +18496,7 @@
     },
     {
       "source": "src/components/sysml/UseCaseWorkspace.tsx",
-      "line": 832,
+      "line": 836,
       "tag": "input",
       "signature": "input|onChange:{event=>setExtensionPointDraft(event.target.value)}|onKeyDown:{event=>{if(event.key==='Enter')addExtensionPoint();}}",
       "handlers": {
@@ -18201,7 +18512,7 @@
     },
     {
       "source": "src/components/sysml/UseCaseWorkspace.tsx",
-      "line": 838,
+      "line": 842,
       "tag": "button",
       "signature": "button|onClick:{addExtensionPoint}",
       "handlers": {
@@ -18216,7 +18527,7 @@
     },
     {
       "source": "src/components/sysml/UseCaseWorkspace.tsx",
-      "line": 844,
+      "line": 848,
       "tag": "textarea",
       "signature": "textarea|onBlur:{commitDescription}|onChange:{event=>setDescriptionDraft({id:selectedUseCase.id,value:event.target.value})}",
       "handlers": {
@@ -18232,7 +18543,7 @@
     },
     {
       "source": "src/components/sysml/UseCaseWorkspace.tsx",
-      "line": 854,
+      "line": 858,
       "tag": "select",
       "signature": "select|onChange:{event=>execute({type:'updateElement',elementId:selectedSubject.id,patch:{realizedByBlockId:event.target.value||undefined}},'ThesubjectBlockwasrejected.')}",
       "handlers": {
@@ -18247,7 +18558,7 @@
     },
     {
       "source": "src/components/sysml/UseCaseWorkspace.tsx",
-      "line": 863,
+      "line": 867,
       "tag": "button",
       "signature": "button|onClick:{()=>onNavigate?.(singleNode.id)}",
       "handlers": {
@@ -18262,7 +18573,7 @@
     },
     {
       "source": "src/components/sysml/UseCaseWorkspace.tsx",
-      "line": 872,
+      "line": 876,
       "tag": "input",
       "signature": "input|onBlur:{commitName}|onChange:{event=>setNameDraft({id:singleEdge.id,value:event.target.value})}|onKeyDown:{event=>{if(event.key==='Enter')(event.targetasHTMLInputElement).blur();}}",
       "handlers": {
@@ -18279,7 +18590,7 @@
     },
     {
       "source": "src/components/sysml/UseCaseWorkspace.tsx",
-      "line": 885,
+      "line": 889,
       "tag": "button",
       "signature": "button|onClick:{removeFromDiagram}",
       "handlers": {
@@ -18294,7 +18605,7 @@
     },
     {
       "source": "src/components/sysml/UseCaseWorkspace.tsx",
-      "line": 886,
+      "line": 890,
       "tag": "button",
       "signature": "button|onClick:{deleteFromModel}",
       "handlers": {
@@ -22610,7 +22921,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 3328,
+      "line": 3331,
       "tag": "div",
       "signature": "div|onClick:{(e)=>e.stopPropagation()}",
       "handlers": {
@@ -22630,7 +22941,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 3335,
+      "line": 3338,
       "tag": "input",
       "signature": "input|onChange:{(e)=>setSearchTerm(e.target.value)}|onKeyDown:{(e)=>{if(e.key==='Enter'&&filteredBlocks.length>0){addBlockAtPos(filteredBlocks[0].type,searchMenuPos.x,searchMenuPos.y);}elseif(e.key==='Escape'){setSearchMenuPos(null);}}}",
       "handlers": {
@@ -22646,7 +22957,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 3352,
+      "line": 3355,
       "tag": "div",
       "signature": "div|onClick:{()=>addBlockAtPos(b.type,searchMenuPos.x,searchMenuPos.y)}",
       "handlers": {
@@ -22661,7 +22972,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 3392,
+      "line": 3395,
       "tag": "button",
       "signature": "button|onClick:{()=>setIsLibCollapsed(!isLibCollapsed)}",
       "handlers": {
@@ -22676,7 +22987,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 3406,
+      "line": 3409,
       "tag": "input",
       "signature": "input|onChange:{(e)=>setSearchTerm(e.target.value)}",
       "handlers": {
@@ -22691,7 +23002,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 3419,
+      "line": 3422,
       "tag": "button",
       "signature": "button|onClick:{()=>setActiveSidebarTab('library')}",
       "handlers": {
@@ -22706,7 +23017,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 3429,
+      "line": 3432,
       "tag": "button",
       "signature": "button|onClick:{()=>setActiveSidebarTab('labs')}",
       "handlers": {
@@ -22721,7 +23032,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 3448,
+      "line": 3451,
       "tag": "button",
       "signature": "button|onClick:{()=>toggleCategory(cat.name)}",
       "handlers": {
@@ -22736,7 +23047,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 3462,
+      "line": 3465,
       "tag": "div",
       "signature": "div|onDragStart:{(e)=>onDragStart(e,b.type)}",
       "handlers": {
@@ -22751,7 +23062,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 3494,
+      "line": 3497,
       "tag": "div",
       "signature": "div|onClick:{()=>loadLabTemplate(lab.id)}",
       "handlers": {
@@ -22766,7 +23077,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 3533,
+      "line": 3536,
       "tag": "div",
       "signature": "div|onWheel:{handleHorizontalToolbarWheel}",
       "handlers": {
@@ -22781,7 +23092,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 3539,
+      "line": 3542,
       "tag": "button",
       "signature": "button|onClick:{()=>!coSimEngine&&setIsSimulating(!isSimulating)}",
       "handlers": {
@@ -22796,7 +23107,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 3553,
+      "line": 3556,
       "tag": "button",
       "signature": "button|onClick:{()=>setIsPaused(!isPaused)}",
       "handlers": {
@@ -22811,7 +23122,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 3564,
+      "line": 3567,
       "tag": "button",
       "signature": "button|onClick:{stepSimulation}",
       "handlers": {
@@ -22826,7 +23137,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 3586,
+      "line": 3589,
       "tag": "select",
       "signature": "select|onChange:{e=>setSolverType(e.target.valueasany)}",
       "handlers": {
@@ -22841,7 +23152,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 3610,
+      "line": 3613,
       "tag": "select",
       "signature": "select|onChange:{e=>{constnewType=e.target.valueasany;setEdgeType(newType);setEdges(eds=>eds.map(edge=>({...edge,type:newType})));}}",
       "handlers": {
@@ -22856,7 +23167,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 3628,
+      "line": 3631,
       "tag": "button",
       "signature": "button|onClick:{()=>setSnapEnabled(prev=>!prev)}",
       "handlers": {
@@ -22871,7 +23182,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 3646,
+      "line": 3649,
       "tag": "input",
       "signature": "input|onChange:{e=>setStartTimeInput(normalizeNumerals(e.target.value).replace(/[^0-9a-zA-Z.+-]/g,''))}",
       "handlers": {
@@ -22886,7 +23197,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 3662,
+      "line": 3665,
       "tag": "input",
       "signature": "input|onChange:{e=>setStopTimeInput(normalizeNumerals(e.target.value).replace(/[^0-9a-zA-Z.+-]/g,''))}",
       "handlers": {
@@ -22901,7 +23212,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 3679,
+      "line": 3682,
       "tag": "input",
       "signature": "input|onChange:{e=>setSolverOptionText('relative',e.target.value)}",
       "handlers": {
@@ -22916,7 +23227,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 3691,
+      "line": 3694,
       "tag": "input",
       "signature": "input|onChange:{e=>setSolverOptionText('absolute',e.target.value)}",
       "handlers": {
@@ -22931,7 +23242,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 3703,
+      "line": 3706,
       "tag": "input",
       "signature": "input|onChange:{e=>setSolverOptionText('maxStep',e.target.value)}",
       "handlers": {
@@ -22946,7 +23257,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 3719,
+      "line": 3722,
       "tag": "input",
       "signature": "input|onChange:{e=>setSolverOptionText('minStep',e.target.value)}",
       "handlers": {
@@ -22961,7 +23272,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 3739,
+      "line": 3742,
       "tag": "input",
       "signature": "input|onChange:{e=>setSolverOptionText('extrapolationOrder',e.target.value)}",
       "handlers": {
@@ -22976,7 +23287,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 3751,
+      "line": 3754,
       "tag": "input",
       "signature": "input|onChange:{e=>setSolverOptionText('newtonIterations',e.target.value)}",
       "handlers": {
@@ -22991,7 +23302,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 3767,
+      "line": 3770,
       "tag": "input",
       "signature": "input|onChange:{e=>setSolverOptionText('algTol',e.target.value)}",
       "handlers": {
@@ -23006,7 +23317,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 3782,
+      "line": 3785,
       "tag": "input",
       "signature": "input|onChange:{e=>setSolverOptionText('maxIter',e.target.value)}",
       "handlers": {
@@ -23021,7 +23332,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 3800,
+      "line": 3803,
       "tag": "input",
       "signature": "input|onChange:{e=>setStepSizeInput(normalizeNumerals(e.target.value).replace(/[^0-9a-zA-Z.+-]/g,''))}",
       "handlers": {
@@ -23036,7 +23347,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 3829,
+      "line": 3832,
       "tag": "button",
       "signature": "button|onClick:{()=>setShowDiagnostics(v=>!v)}",
       "handlers": {
@@ -23051,7 +23362,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 3852,
+      "line": 3855,
       "tag": "button",
       "signature": "button|onClick:{()=>handle3dxSyncInit('push')}",
       "handlers": {
@@ -23066,7 +23377,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 3860,
+      "line": 3863,
       "tag": "button",
       "signature": "button|onClick:{()=>handle3dxSyncInit('pull')}",
       "handlers": {
@@ -23081,7 +23392,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 3894,
+      "line": 3897,
       "tag": "button",
       "signature": "button|onClick:{()=>{if(onSave)persistWorkspace(nodes,edges);onBack();}}",
       "handlers": {
@@ -23096,7 +23407,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 3917,
+      "line": 3920,
       "tag": "button",
       "signature": "button|onClick:{()=>setViewPath(viewPath.slice(0,idx+1))}",
       "handlers": {
@@ -23111,7 +23422,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 3931,
+      "line": 3934,
       "tag": "div",
       "signature": "div|onContextMenu:{(e)=>e.preventDefault()}",
       "handlers": {
@@ -23131,7 +23442,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 3950,
+      "line": 3953,
       "tag": "ReactFlow",
       "signature": "ReactFlow|onConnect:{onConnect}|onDragOver:{(e)=>e.preventDefault()}|onDrop:{onDrop}|onEdgesChange:{onEdgesChange}|onInit:{setReactFlowInstance}|onNodeClick:{onNodeClick}|onNodeDoubleClick:{onNodeDoubleClick}|onNodeDragStop:{onNodeDragStop}|onNodesChange:{onNodesChange}|onNodesDelete:{onNodesDelete}|onPaneClick:{(e)=>{if(e.detail===2){setSearchMenuPos({x:e.clientX,y:e.clientY});}else{setSearchMenuPos(null);setSearchTerm('');}setSelectedNodeId(null);}}|onSelectionChange:{({nodes:selectedNodes})=>{if(selectedNodes.length===1){setSelectedNodeId(selectedNodes[0].id);}elseif(selectedNodes.length===0){setSelectedNodeId(null);}}}",
       "handlers": {
@@ -23157,7 +23468,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 4021,
+      "line": 4024,
       "tag": "button",
       "signature": "button|onClick:{()=>setIsLabGuideMinimized(false)}",
       "handlers": {
@@ -23172,7 +23483,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 4037,
+      "line": 4040,
       "tag": "button",
       "signature": "button|onClick:{()=>setIsLabGuideMinimized(true)}",
       "handlers": {
@@ -23187,7 +23498,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 4049,
+      "line": 4052,
       "tag": "button",
       "signature": "button|onClick:{exitActiveLab}",
       "handlers": {
@@ -23202,7 +23513,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 4110,
+      "line": 4113,
       "tag": "button",
       "signature": "button|onClick:{()=>{if(currentStepIndex>0){setCurrentStepIndex(currentStepIndex-1);setCompletedObjectives({});}}}",
       "handlers": {
@@ -23217,7 +23528,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 4122,
+      "line": 4125,
       "tag": "button",
       "signature": "button|onClick:{()=>{if(allDone){if(currentStepIndex<totalSteps-1){setCurrentStepIndex(currentStepIndex+1);setCompletedObjectives({});}else{setLabCompleted(true);}}}}",
       "handlers": {
@@ -23232,7 +23543,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 4152,
+      "line": 4155,
       "tag": "button",
       "signature": "button|onClick:{()=>setShowConfirmClear(true)}",
       "handlers": {
@@ -23247,7 +23558,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 4162,
+      "line": 4165,
       "tag": "XbridgesDiagnosticPopup",
       "signature": "XbridgesDiagnosticPopup|onDismiss:{dismissPopup}|onShowAll:{showAllDiagnostics}",
       "handlers": {
@@ -23261,7 +23572,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 4170,
+      "line": 4173,
       "tag": "XbridgesStatusBar",
       "signature": "XbridgesStatusBar|onExpandedChange:{setShowDiagnostics}|onOpenHelp:{(topicId,sectionId)=>onOpenHelp?.(topicId,sectionId)}|onSelectBlocks:{showDiagnosticBlocks}",
       "handlers": {
@@ -23276,7 +23587,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 4189,
+      "line": 4192,
       "tag": "XbridgesPropertiesPanel",
       "signature": "XbridgesPropertiesPanel|onClose:{()=>setSelectedNodeId(null)}|onCollapseToggle:{setIsPropsCollapsed}|onExportDoeData:{onExportDoeData}|onInvalidParameter:{onInvalidParameter}|onLaunchDoe:{onLaunchDoe}|onUpdate:{updateBlock}",
       "handlers": {
@@ -23294,7 +23605,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 4217,
+      "line": 4220,
       "tag": "XbridgesRootLocusWindow",
       "signature": "XbridgesRootLocusWindow|onClose:{()=>setOpenScopes(prev=>prev.filter(id=>id!==scopeId))}|onUpdate:{(newData)=>updateBlock(scopeId,{params:{...scopeNode.data.params,...newData}})}",
       "handlers": {
@@ -23308,7 +23619,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 4228,
+      "line": 4231,
       "tag": "XbridgesScopeWindow",
       "signature": "XbridgesScopeWindow|onClose:{()=>setOpenScopes(prev=>prev.filter(id=>id!==scopeId))}|onUpdate:{(newData)=>updateBlock(scopeId,{params:{...scopeNode.data.params,...newData}})}",
       "handlers": {
@@ -23322,7 +23633,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 4301,
+      "line": 4304,
       "tag": "button",
       "signature": "button|onClick:{exitActiveLab}",
       "handlers": {
@@ -23337,7 +23648,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 4320,
+      "line": 4323,
       "tag": "button",
       "signature": "button|onClick:{()=>setShow3dxSyncModal(false)}",
       "handlers": {
@@ -23352,7 +23663,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 4352,
+      "line": 4355,
       "tag": "select",
       "signature": "select|onChange:{(e)=>setSelectedTdxWorkspace(e.target.value)}",
       "handlers": {
@@ -23367,7 +23678,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 4362,
+      "line": 4365,
       "tag": "button",
       "signature": "button|onClick:{handle3dxPush}",
       "handlers": {
@@ -23382,7 +23693,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 4377,
+      "line": 4380,
       "tag": "div",
       "signature": "div|onClick:{()=>handle3dxPull(doc.id)}",
       "handlers": {
@@ -23397,7 +23708,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 4397,
+      "line": 4400,
       "tag": "div",
       "signature": "div|onMouseDown:{()=>setShowConfirmClear(false)}",
       "handlers": {
@@ -23412,7 +23723,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 4398,
+      "line": 4401,
       "tag": "div",
       "signature": "div|onMouseDown:{e=>e.stopPropagation()}",
       "handlers": {
@@ -23425,7 +23736,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 4413,
+      "line": 4416,
       "tag": "button",
       "signature": "button|onClick:{()=>setShowConfirmClear(false)}",
       "handlers": {
@@ -23440,7 +23751,7 @@
     },
     {
       "source": "src/components/xbridges/XbridgesWorkspace.tsx",
-      "line": 4419,
+      "line": 4422,
       "tag": "button",
       "signature": "button|onClick:{()=>{setNodes([]);setEdges([]);setSelectedNodeId(null);setShowConfirmClear(false);}}",
       "handlers": {
@@ -23695,7 +24006,7 @@
     }
   ],
   "statusCounts": {
-    "documented": 1405,
-    "excluded": 167
+    "documented": 1424,
+    "excluded": 169
   }
 }
