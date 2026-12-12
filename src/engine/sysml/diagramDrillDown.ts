@@ -4,13 +4,14 @@ import { structuralPropertiesOf } from '../../features/sysml/ibdNestedParts';
 
 /**
  * Double-click drill-down on a diagram symbol (Cameo practice, SysML 1.6 §8.3.1.2): a Block opens its
- * IBD, an IBD part opens the IBD of the Block that types it, a Package / Requirement opens the diagram it
+ * IBD (a Block without one opens its Specification: no diagram is created on double-click), an IBD part opens the IBD of the Block that types it, a Package / Requirement opens the diagram it
  * owns. Pure functions: the editor dispatches the decision; nothing here mutates the repository.
  */
 export type DrillDownDecision =
   | { kind: 'open'; diagramId: string }
   | { kind: 'choose'; diagramIds: string[] }
-  | { kind: 'createIbd'; blockId: string }
+  /** The Block has no IBD: Cameo opens the element's Specification; no diagram is created. */
+  | { kind: 'openSpecification'; elementId: string }
   | { kind: 'none'; reason: string };
 
 export interface DrillDownRequest {
@@ -48,10 +49,11 @@ function ownedDiagramIds(repo: SysmlRepository, ownerId: string): string[] {
   return Object.values(repo.diagrams).filter(diagram => diagram.ownerId === ownerId).sort(byNameThenId).map(diagram => diagram.id);
 }
 
-function blockDecision(repo: SysmlRepository, blockId: string): DrillDownDecision {
+/** A Block with a diagram opens it; one without opens its Specification (`specificationId`), creating nothing. */
+function blockDecision(repo: SysmlRepository, blockId: string, specificationId: string = blockId): DrillDownDecision {
   return toDecision(explicitReferenceTargets(repo, blockId))
     ?? toDecision(blockIbdDiagramIds(repo, blockId))
-    ?? { kind: 'createIbd', blockId };
+    ?? { kind: 'openSpecification', elementId: specificationId };
 }
 
 /** The Block at the end of a `/`-separated property path walked from the context Block. */
@@ -74,7 +76,7 @@ export function resolveSymbolDrillDown(repo: SysmlRepository, request: DrillDown
     const typeId = blockAtPath(repo, contextElementId, symbolId);
     if (!typeId) return { kind: 'none', reason: `'${symbolId}' is not a part of the context Block.` };
     if (typeId === contextElementId) return { kind: 'none', reason: 'The part is typed by the context Block itself.' };
-    return blockDecision(repo, typeId);
+    return blockDecision(repo, typeId, symbolId);
   }
   const definition = repo.definitions[symbolId];
   if (definition?.kind === 'block') return blockDecision(repo, symbolId);

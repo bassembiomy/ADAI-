@@ -88,6 +88,14 @@ export function featureCompartmentHeight(lineCount: number): number {
 }
 
 /**
+ * The keyword of a BDD block header. An InterfaceBlock is «interfaceBlock» (SysML 1.6 §9.3.2.11, as Cameo shows it);
+ * the stored stereotype stays 'interface'.
+ */
+export function blockKeyword(block: Pick<BlockData, 'stereotype'>): string {
+  return block.stereotype === 'interface' ? '«interfaceBlock»' : `«${block.stereotype}»`;
+}
+
+/**
  * Computes a safe minimum SVG frame for a legacy SysML block. The renderer
  * uses fixed-size text rows, so the frame must grow with the longest visible
  * row and with the number of rows that can be rendered.
@@ -100,7 +108,7 @@ export function computeBlockDisplayBounds(block: BlockData): BlockDisplayBounds 
   const constraintLines = (block.constraints ?? []).map(constraint => `{${constraint}}`);
   const visibleLines = [
     block.isAbstract ? `${block.name} {abstract}` : block.name,
-    `«${block.stereotype}»`,
+    blockKeyword(block),
     ...propertyLines,
     ...operationLines,
     ...constraintLines,

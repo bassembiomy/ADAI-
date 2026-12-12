@@ -177,15 +177,15 @@ export function validateSysmlRepository(repo: SysmlRepository, context?: Semanti
     }
   }
 
-  // SysML 1.6 §9.3.2.7: an InterfaceBlock owns flow properties typed by a ValueType, Enumeration, Signal or Block.
+  // SysML 1.6 §9.3.2.7: an InterfaceBlock owns flow properties typed by a ValueType, Enumeration, Signal, Block or InterfaceBlock.
   for (const definition of Object.values(repo.definitions)) {
     if (definition.kind !== 'interface') continue;
     for (const property of definition.properties ?? []) {
       if (property.kind !== 'flow') error('INVALID_PROPERTY_KIND', property.id, 'kind', `${property.name} is a ${property.kind} property; an InterfaceBlock owns flow properties only`);
       const type = property.typeId ? repo.definitions[property.typeId] : undefined;
       if (property.typeId && !type) error('TYPE_NOT_FOUND', property.id, 'typeId', `Flow property ${property.name} is typed by ${property.typeId}, which does not exist`);
-      else if (type && !['valueType', 'enumeration', 'signal', 'block'].includes(type.kind)) {
-        error('INVALID_PROPERTY_TYPE', property.id, 'typeId', `Flow property ${property.name} must be typed by a ValueType, Enumeration, Signal or Block, but ${type.name} is a ${type.kind}`);
+      else if (type && !['valueType', 'enumeration', 'signal', 'block', 'interface'].includes(type.kind)) {
+        error('INVALID_PROPERTY_TYPE', property.id, 'typeId', `Flow property ${property.name} must be typed by a ValueType, Enumeration, Signal, Block or InterfaceBlock, but ${type.name} is a ${type.kind}`);
       }
     }
   }
@@ -212,6 +212,16 @@ export function validateSysmlRepository(repo: SysmlRepository, context?: Semanti
   detectCycles(
     Object.values(repo.definitions).filter((d): d is BlockDefinition => d.kind === 'block'),
     d => effectiveSupertypeIds(repo, d.id), 'INHERITANCE_CYCLE', 'supertypeIds', error,
+  );
+  // UML 2.5.1 §11.5.3.1 / §9.5.3: Blocks that mutually contain each other through part properties are legal while one
+  // part end in the cycle is optional (lower 0); with every end mandatory the instance tree would be infinite.
+  // A Block that contains itself is reported above as COMPOSITE_SELF_CONTAINMENT.
+  const mandatoryPartTypes = (block: BlockDefinition): string[] => block.properties
+    .filter(p => p.kind === 'part' && p.typeId && p.typeId !== block.id && p.multiplicity.lower >= 1 && blockIds.has(p.typeId))
+    .map(p => p.typeId as string);
+  detectCycles(
+    Object.values(repo.definitions).filter((d): d is BlockDefinition => d.kind === 'block'),
+    mandatoryPartTypes, 'COMPOSITE_CONTAINMENT_CYCLE', 'properties', error,
   );
   const compositeParts = Object.values(repo.usages).filter(u => u.kind === 'part' && u.aggregation === 'composite');
   detectCycles(compositeParts, p => [p.ownerId], 'COMPOSITE_CONTAINMENT_CYCLE', 'ownerId', error);

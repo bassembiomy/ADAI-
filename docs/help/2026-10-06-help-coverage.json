@@ -1,7 +1,7 @@
 {
   "scope": "Registered semantic features; UI source candidates reported separately.",
-  "total": 2211,
-  "documented": 2211,
+  "total": 2228,
+  "documented": 2228,
   "missing": 0,
   "coverage": 100,
   "duplicateFeatureIds": [],
@@ -11212,6 +11212,15 @@
       "module": "Application controls"
     },
     {
+      "id": "app-chooser-create-ibd",
+      "label": "Create IBD from the Open Diagram chooser",
+      "topicId": "app-chooser-create-ibd",
+      "sectionId": "use",
+      "sourcePath": "src/App.tsx",
+      "kind": "action",
+      "module": "Application controls"
+    },
+    {
       "id": "app-dialog-cancel",
       "label": "Cancel pending editor operation",
       "topicId": "app-dialog-cancel",
@@ -14583,6 +14592,150 @@
       "topicId": "live:components/xbridges/XbridgesWorkspace:c148cf0affa4",
       "sectionId": "use",
       "sourcePath": "src/components/xbridges/XbridgesWorkspace.tsx",
+      "kind": "action",
+      "module": "system"
+    },
+    {
+      "id": "live:App:cb10a4bb4ad9",
+      "label": "Report preview attachment links",
+      "topicId": "live:App:cb10a4bb4ad9",
+      "sectionId": "use",
+      "sourcePath": "src/App.tsx",
+      "kind": "action",
+      "module": "system"
+    },
+    {
+      "id": "live:App:98eecb0bb1ef",
+      "label": "IBD frame: select, move and context menu",
+      "topicId": "live:App:98eecb0bb1ef",
+      "sectionId": "use",
+      "sourcePath": "src/App.tsx",
+      "kind": "action",
+      "module": "system"
+    },
+    {
+      "id": "live:App:90fd5500433c",
+      "label": "IBD symbol menu",
+      "topicId": "live:App:90fd5500433c",
+      "sectionId": "use",
+      "sourcePath": "src/App.tsx",
+      "kind": "action",
+      "module": "system"
+    },
+    {
+      "id": "live:App:565ae1f77625",
+      "label": "Show value properties",
+      "topicId": "live:App:565ae1f77625",
+      "sectionId": "use",
+      "sourcePath": "src/App.tsx",
+      "kind": "action",
+      "module": "system"
+    },
+    {
+      "id": "live:App:3e2172dd5cd6",
+      "label": "Report preview attachment links",
+      "topicId": "live:App:3e2172dd5cd6",
+      "sectionId": "use",
+      "sourcePath": "src/App.tsx",
+      "kind": "action",
+      "module": "system"
+    },
+    {
+      "id": "live:App:726af064fe04",
+      "label": "Remove a requirement attachment",
+      "topicId": "live:App:726af064fe04",
+      "sectionId": "use",
+      "sourcePath": "src/App.tsx",
+      "kind": "action",
+      "module": "system"
+    },
+    {
+      "id": "app-block-attach-file",
+      "label": "Attach a PDF or Word file to a requirement",
+      "topicId": "app-block-attach-file",
+      "sectionId": "use",
+      "sourcePath": "src/App.tsx",
+      "kind": "action",
+      "module": "system"
+    },
+    {
+      "id": "live:components/reporting/ReportDialog:340fd19299bf",
+      "label": "Report type",
+      "topicId": "live:components/reporting/ReportDialog:340fd19299bf",
+      "sectionId": "use",
+      "sourcePath": "src/components/reporting/ReportDialog.tsx",
+      "kind": "action",
+      "module": "system"
+    },
+    {
+      "id": "live:components/sysml/BlockPropertiesEditor:0534ae36ac06",
+      "label": "Flow property direction (Block property)",
+      "topicId": "live:components/sysml/BlockPropertiesEditor:0534ae36ac06",
+      "sectionId": "use",
+      "sourcePath": "src/components/sysml/BlockPropertiesEditor.tsx",
+      "kind": "action",
+      "module": "system"
+    },
+    {
+      "id": "live:components/sysml/FlowPropertiesEditor:7fe5bc7ce6d7",
+      "label": "Flow property name",
+      "topicId": "live:components/sysml/FlowPropertiesEditor:7fe5bc7ce6d7",
+      "sectionId": "use",
+      "sourcePath": "src/components/sysml/FlowPropertiesEditor.tsx",
+      "kind": "action",
+      "module": "system"
+    },
+    {
+      "id": "live:components/sysml/FlowPropertiesEditor:19d724921cca",
+      "label": "Flow property type",
+      "topicId": "live:components/sysml/FlowPropertiesEditor:19d724921cca",
+      "sectionId": "use",
+      "sourcePath": "src/components/sysml/FlowPropertiesEditor.tsx",
+      "kind": "action",
+      "module": "system"
+    },
+    {
+      "id": "live:components/sysml/FlowPropertiesEditor:8bd97a0cf3e7",
+      "label": "Flow property direction",
+      "topicId": "live:components/sysml/FlowPropertiesEditor:8bd97a0cf3e7",
+      "sectionId": "use",
+      "sourcePath": "src/components/sysml/FlowPropertiesEditor.tsx",
+      "kind": "action",
+      "module": "system"
+    },
+    {
+      "id": "live:components/sysml/FlowPropertiesEditor:0b75308c995a",
+      "label": "Delete a flow property",
+      "topicId": "live:components/sysml/FlowPropertiesEditor:0b75308c995a",
+      "sectionId": "use",
+      "sourcePath": "src/components/sysml/FlowPropertiesEditor.tsx",
+      "kind": "action",
+      "module": "system"
+    },
+    {
+      "id": "live:components/sysml/FlowPropertiesEditor:502e6c3730b6",
+      "label": "Add a flow property",
+      "topicId": "live:components/sysml/FlowPropertiesEditor:502e6c3730b6",
+      "sectionId": "use",
+      "sourcePath": "src/components/sysml/FlowPropertiesEditor.tsx",
+      "kind": "action",
+      "module": "system"
+    },
+    {
+      "id": "live:components/sysml/IbdConnectorEditor:20c8f6eb16f3",
+      "label": "Bound property of a binding connector end",
+      "topicId": "live:components/sysml/IbdConnectorEditor:20c8f6eb16f3",
+      "sectionId": "use",
+      "sourcePath": "src/components/sysml/IbdConnectorEditor.tsx",
+      "kind": "action",
+      "module": "system"
+    },
+    {
+      "id": "live:components/sysml/RequirementReferencePicker:d72885e5edd7",
+      "label": "Insert a reference to a requirement",
+      "topicId": "live:components/sysml/RequirementReferencePicker:d72885e5edd7",
+      "sectionId": "use",
+      "sourcePath": "src/components/sysml/RequirementReferencePicker.tsx",
       "kind": "action",
       "module": "system"
     },

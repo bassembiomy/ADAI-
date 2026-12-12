@@ -561,14 +561,14 @@ describe('sysmlExplorerAdapter', () => {
     expect(harness.state.diagramPresentations?.[id]?.elementIds).toEqual([]);
   });
 
-  it('offers and creates a repository-backed Use Case Diagram under Model and Package owners only', () => {
+  it('offers and creates a repository-backed Use Case Diagram under Model, Package and Block owners (UML Classifier::ownedUseCase)', () => {
     const harness = createTestHarness();
     const adapter = createSysmlExplorerAdapter(harness);
     expect(adapter.capabilities(['model'])).toContainEqual(expect.objectContaining({ kind: 'createDiagram', elementKind: 'useCase' }));
     const packageId = adapter.execute({ type: 'createElement', ownerId: 'model', elementKind: 'package', name: 'Flight' }).selectedIds![0];
     expect(adapter.capabilities([packageId])).toContainEqual(expect.objectContaining({ kind: 'createDiagram', elementKind: 'useCase' }));
     const blockId = adapter.execute({ type: 'createElement', ownerId: packageId, elementKind: 'block', name: 'Aircraft' }).selectedIds![0];
-    expect(adapter.capabilities([blockId]).some(c => c.kind === 'createDiagram' && c.elementKind === 'useCase')).toBe(false);
+    expect(adapter.capabilities([blockId]).some(c => c.kind === 'createDiagram' && c.elementKind === 'useCase')).toBe(true);
 
     const result = adapter.execute({ type: 'createDiagram', ownerId: packageId, diagramKind: 'useCase', name: 'Flight use cases' });
     expect(result.committed).toBe(true);
@@ -576,7 +576,9 @@ describe('sysmlExplorerAdapter', () => {
     expect(harness.state.repository.diagrams[id]).toMatchObject({ id, diagramKind: 'useCase', ownerId: packageId, name: 'Flight use cases' });
 
     const blockOwned = adapter.execute({ type: 'createDiagram', ownerId: blockId, diagramKind: 'useCase' });
-    expect(blockOwned.committed).toBe(false);
+    expect(blockOwned.committed).toBe(true);
+    const requirementId = adapter.execute({ type: 'createElement', ownerId: packageId, elementKind: 'requirement', name: 'R' }).selectedIds![0];
+    expect(adapter.execute({ type: 'createDiagram', ownerId: requirementId, diagramKind: 'useCase' }).committed).toBe(false);
   });
 
   it('offers Show Contents for a Package on a Package Diagram and presents owned members', () => {

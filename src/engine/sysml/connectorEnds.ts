@@ -1,7 +1,7 @@
 import type { ConnectorUsage, PortDefinition, PropertyDefinition, SysmlRepository } from './model';
 import type { SysmlDiagnostic } from './validation';
 import { effectiveSupertypeIds } from './services/supertypes';
-import { typesBindable } from './parametric';
+import { typeConformsTo, typesBindable } from './parametric';
 
 /**
  * Path-based connector ends (OMG SysML 1.6 §8.3.2.2 «nestedConnectorEnd»).
@@ -151,8 +151,8 @@ export function flowPropertyCompatibility(
 }
 
 /**
- * SysML 1.6 §9.3.2.9: the conveyed classifier must be bindable to a flow property flowing out of the source end and
- * into the target end (a delegation passes the same direction through, so it matches equal directions).
+ * SysML 1.6 §9.3.2.9: the conveyed classifier must be the type of a flow property flowing out of the source end and
+ * into the target end, or specialize it (a delegation passes the same direction through, so it matches equal directions).
  * 'unverifiable' when an end has no flow property (old models): the caller reports a warning.
  */
 export function itemFlowFlowPropertyMatch(
@@ -165,7 +165,7 @@ export function itemFlowFlowPropertyMatch(
     const directionOk = kind === 'delegation'
       ? s.direction === t.direction || s.direction === 'inout' || t.direction === 'inout'
       : s.direction !== 'in' && t.direction !== 'out';
-    return directionOk && typesBindable(repo, conveyedId, s.typeId) && typesBindable(repo, conveyedId, t.typeId);
+    return directionOk && typeConformsTo(repo, conveyedId, s.typeId) && typeConformsTo(repo, conveyedId, t.typeId);
   }));
   return matches ? 'match' : 'none';
 }
@@ -445,10 +445,10 @@ export function validatePathConnector(repo: SysmlRepository, connector: Connecto
 
   if (s.key === t.key) diagnostics.push(diag('SELF_CONNECTOR', connector.id, 'targetPortId', 'A connector cannot connect a port to itself'));
 
-  // Value-property ends (SysML 1.6 §8.3.2.3): a binding equates the two ends, so their types must be bindable
-  // (same type or one a subtype of the other). The other end may be a value property, a part (its type) or a port
-  // (its type). No port direction rules apply to a value property.
-  if (connector.kind === 'binding' && (s.valueProperty || t.valueProperty)) {
+  // SysML 1.6 §8.3.2.3 constraint [1]: a binding equates its two ends, so their types must be bindable (same type or
+  // one a subtype of the other). An end may be a value property, a part (its type) or a port (its type). No port
+  // direction rules apply to a value property.
+  if (connector.kind === 'binding') {
     const typeOfEnd = (end: ResolvedConnectorEnd): string | undefined => end.valueProperty?.typeId ?? end.port?.typeId ?? (end.port ? undefined : end.part?.typeId);
     const sourceType = typeOfEnd(s);
     const targetType = typeOfEnd(t);

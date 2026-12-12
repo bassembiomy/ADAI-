@@ -293,7 +293,8 @@ export interface SubjectDefinition extends NamedElement {
 
 export interface UseCaseDefinition extends NamedElement {
   kind: 'useCase';
-  subjectId?: string;
+  /** UML 2.5.1 §18.2.5 UseCase::subject [0..*] {unique}: ids of Subject elements. */
+  subjectIds?: string[];
   description?: string;
   extensionPointIds: string[];
   behaviorArtifactIds: string[];

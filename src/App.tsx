@@ -168,7 +168,8 @@ import { createEmptyRepositoryV4 } from './engine/sysml/domain';
 import { BlockFeatureEditor } from './components/sysml/BlockFeatureEditor';
 import { RelationshipEndEditor } from './components/sysml/RelationshipEndEditor';
 import { restoreConnectionErrorFocus, SysmlConnectionErrorDetails } from './components/sysml/SysmlConnectionErrorDetails';
-import { computeBlockDisplayBounds, blockCompartmentLines, blockCompartmentHeight, featureCompartmentHeight, flowPropertyCompartmentLines, flowPropertyCompartmentHeight, listedProperties } from './components/sysml/blockLayout';
+import { IBD_CONNECTOR_TOOLS, ibdConnectorKindFor, type IbdConnectorToolId } from './features/sysml/ibdConnectorTools';
+import { computeBlockDisplayBounds, blockKeyword, blockCompartmentLines, blockCompartmentHeight, featureCompartmentHeight, flowPropertyCompartmentLines, flowPropertyCompartmentHeight, listedProperties } from './components/sysml/blockLayout';
 import { AllocationMatrix as CanonicalAllocationMatrix } from './components/sysml/AllocationMatrix';
 import { IbdConnectorEditor } from './components/sysml/IbdConnectorEditor';
 import { buildConnectorUpdateCommand, connectorEditorValue } from './services/sysmlConnectorUpdateCommands';
@@ -240,7 +241,7 @@ import { RELATIONSHIP_DEFINITIONS, type RequirementRelationshipKind } from './en
 import { elementPresentationColor, isValidPresentationColor, portKindToPresentationRole, semanticPresentationToken } from './engine/sysml/semanticPresentationStyles';
 import { buildCreatePathIbdConnectorCommand } from './services/sysmlIbdConnectorCommands';
 import { pathFromKey } from './engine/sysml/partOccurrences';
-import { DEFAULT_NESTED_PART_DEPTH, MAX_NESTED_PART_DEPTH, isDrawnInIbd, layoutIbdNestedParts, structuralPropertiesOf } from './features/sysml/ibdNestedParts';
+import { DEFAULT_NESTED_PART_DEPTH, MAX_NESTED_PART_DEPTH, isDrawnInIbd, layoutIbdNestedParts, structuralPropertiesOf, valueSymbolOwnerPaths } from './features/sysml/ibdNestedParts';
 import { IbdConnectorEndpoint } from './components/sysml/IbdConnectorEndpoint';
 import { resolvePackageDiagramActivation } from './services/sysmlDiagramActivation';
 import { presentationFromBlockGeometry } from './services/blockGeometryPresentation';
@@ -286,7 +287,7 @@ import { resolveCanvasSymbolDiagramTargets, resolveExactDiagramCanvasContext, re
 import type { StateMachineDiagramData } from './types/sm_types';
 import { resolveActiveSysmlDiagramTarget } from './services/sysmlDiagramTarget';
 import { planContextualCreation } from './features/sysml/contextualCreation';
-import { beginNavGesture, createFrameBatcher, createMiddleClickTracker, fitViewToBounds, navigationModeForPress, stepNavGesture, switchNavGestureToZoom, wheelZoomFactor, zoomViewAt, type NavGesture } from './utils/canvasNavigation';
+import { beginNavGesture, createFrameBatcher, createMiddleClickTracker, fitViewToBounds, viewForOpenedDiagram, navigationModeForPress, stepNavGesture, switchNavGestureToZoom, wheelZoomFactor, zoomViewAt, type NavGesture } from './utils/canvasNavigation';
 
 // Security Helper: Escapes HTML special characters to prevent XSS / HTML injection attacks
 const escapeHtml = (str: unknown): string => {
@@ -5185,7 +5186,9 @@ const ADIA = () => {
       presentationDrafts,
     );
     if (diagramMode !== 'ibd') return scoped;
-    return { ...scoped, parts: layoutIbdNestedParts(canonicalSysmlRepository, currentLayerId, scoped.parts, { enabled: showNestedParts, depth: nestedPartDepth }) };
+    // The owner of every presented value-property box is drawn even with "Nested parts" off, so the box has its symbol.
+    const requiredPaths = valueSymbolOwnerPaths(canonicalSysmlRepository, currentLayerId, sysmlDiagramPresentations[activeSysmlDiagramId]?.elementIds ?? []);
+    return { ...scoped, parts: layoutIbdNestedParts(canonicalSysmlRepository, currentLayerId, scoped.parts, { enabled: showNestedParts, depth: nestedPartDepth, requiredPaths }) };
   }, [packages, blocks, relationships, parts, connectors, activeSysmlDiagramId, sysmlDiagramPresentations, diagramMode, currentLayerId, presentationDrafts, canonicalSysmlRepository, showNestedParts, nestedPartDepth]);
   const semanticOwnerOf = useCallback((id: string): string | undefined =>
     canonicalSysmlRepository.packages[id]?.ownerId
@@ -8633,6 +8636,8 @@ const ADIA = () => {
     addError('info', `Entered layer: ${state.name}`);
   }, [states, layers, currentLayerId, addError]);
 
+  /** Set when an IBD is opened: the view is fitted to the diagram once the IBD is on the canvas (see the effect below). */
+  const pendingIbdFitRef = useRef<string | null>(null);
   const enterBlock = useCallback((blockId: string, options?: { diagramId?: string; repository?: typeof canonicalSysmlRepository }) => {
     const repo = options?.repository ?? canonicalSysmlRepository;
     const block = blocks.find(b => b.id === blockId) ?? (repo.definitions[blockId]?.kind === 'block' ? { id: blockId, name: repo.definitions[blockId].name } : null);
@@ -8650,7 +8655,9 @@ const ADIA = () => {
     );
     setDiagramNavigationStack(nav.returnStack);
     // A drill-down names the exact IBD to show; otherwise the first IBD of the Block (or the legacy pseudo-diagram).
-    setActiveSysmlDiagramIdState(options?.diagramId && repo.diagrams[options.diagramId] ? options.diagramId : nav.activeDiagramId);
+    const openedDiagramId = options?.diagramId && repo.diagrams[options.diagramId] ? options.diagramId : nav.activeDiagramId;
+    setActiveSysmlDiagramIdState(openedDiagramId);
+    pendingIbdFitRef.current = openedDiagramId;
 
     setLayerStack(prev => [...prev, currentLayerId]);
     setLayerPath(prev => [...prev, block.name]);
@@ -8694,25 +8701,18 @@ const ADIA = () => {
       case 'choose':
         setDiagramTargetChooser({ sourceId: symbolId, diagramIds: decision.diagramIds });
         return true;
-      case 'createIbd': {
-        const plan = planBlockIbd(freshRepo, (sysmlGatewayStateRef.current?.diagramPresentations ?? sysmlDiagramPresentations) as Parameters<typeof planBlockIbd>[1], decision.blockId);
-        if (!plan.ok) {
-          addError('error', plan.reason, 'SysML', decision.blockId);
-          return true;
-        }
-        const result = handleExecuteSysmlCommand(plan.command as unknown as SysmlEditorCommand);
-        if (!result.committed) {
-          result.diagnostics.forEach(d => addError(d.severity, d.message, 'SysML', d.elementId));
-          return true;
-        }
-        enterBlock(decision.blockId, { diagramId: plan.diagramId, repository: result.repository });
+      case 'openSpecification':
+        // Cameo opens the element's Specification: select it and bring the properties panel into view. No IBD is
+        // created here; "New IBD" and the chooser's "Create IBD" do that explicitly.
+        setSelectedIds([decision.elementId]);
+        setIsPropertiesCollapsed(false);
+        if (isMobile) setMobileTab('properties');
         return true;
-      }
       default:
         // Not a Block / part: keep the previous symbol navigation (e.g. a state or other element with its own diagram).
         return onIbdCanvas ? false : openCanvasSymbolDiagram(symbolId);
     }
-  }, [canonicalSysmlRepository, diagramMode, currentLayerId, enterBlock, activeSysmlDiagramIdState, activeSysmlDiagramId, openExactDiagramById, sysmlDiagramPresentations, handleExecuteSysmlCommand, addError, openCanvasSymbolDiagram]);
+  }, [canonicalSysmlRepository, diagramMode, currentLayerId, enterBlock, activeSysmlDiagramIdState, activeSysmlDiagramId, openExactDiagramById, openCanvasSymbolDiagram, isMobile]);
 
   const handleActivateIbdDiagram = useCallback(() => {
     // 1. If a block is currently selected on the canvas, enter its IBD
@@ -9463,7 +9463,7 @@ const ADIA = () => {
   const addFlowPropertyToSelected = useCallback((interfaceId: string) => {
     const owner = canonicalSysmlRepository.definitions[interfaceId];
     if (owner?.kind !== 'interface') return;
-    const defaultType = Object.values(canonicalSysmlRepository.definitions).find(definition => FLOW_TYPE_STEREOTYPES.includes(definition.kind));
+    const defaultType = Object.values(canonicalSysmlRepository.definitions).find(definition => ['valueType', 'enumeration', 'signal', 'block'].includes(definition.kind));
     const featureId = `flow-${crypto.randomUUID()}`;
     const result = handleExecuteSysmlCommand({
       type: 'createOwnedFeature',
@@ -10378,6 +10378,8 @@ const ADIA = () => {
   }, [addToHistory, addError]);
 
   const [isCreatingConnector, setIsCreatingConnector] = useState(false);
+  /** The IBD palette tool that started the connector: Connect (assembly / delegation) or Binding Connector. */
+  const [connectorTool, setConnectorTool] = useState<IbdConnectorToolId>('connector');
   const [connectorSource, setConnectorSource] = useState<{ partId: string, portId: string } | null>(null);
   const connectorSourceRef = useRef<{ partId: string, portId: string } | null>(null);
 
@@ -10425,14 +10427,15 @@ const ADIA = () => {
     };
     const sourceEnd = endOf(activeSource.partId, activeSource.portId);
     const targetEnd = endOf(partId, portId);
-    // Two value properties are equated by a binding connector (SysML 1.6 §8.3.2.3).
-    const bothValues = 'propertyId' in sourceEnd && 'propertyId' in targetEnd;
+    // The Binding Connector tool always makes a binding; two value properties are equated by one whatever the tool
+    // (SysML 1.6 §8.3.2.3).
+    const toolKind = ibdConnectorKindFor(connectorTool, sourceEnd, targetEnd);
     const plan = buildCreatePathIbdConnectorCommand(canonicalSysmlRepository, {
       contextId: currentLayerId,
       diagramId: activeSysmlDiagramId,
       source: sourceEnd,
       target: targetEnd,
-      ...(bothValues ? { kind: 'binding' as const } : {}),
+      ...(toolKind ? { kind: toolKind } : {}),
     });
 
     if (!plan.ok || !plan.command) {
@@ -10448,7 +10451,7 @@ const ADIA = () => {
     setIsCreatingConnector(false);
     setConnectorSource(null);
     connectorSourceRef.current = null;
-  }, [currentLayerId, activeSysmlDiagramId, canonicalSysmlRepository, addError, handleExecuteSysmlCommand, ibdValueRects]);
+  }, [currentLayerId, activeSysmlDiagramId, canonicalSysmlRepository, addError, handleExecuteSysmlCommand, ibdValueRects, connectorTool]);
 
   const handlePortClick = useCallback((e: MouseEvent<SVGRectElement>, partId: string, portId: string) => {
     e.stopPropagation();
@@ -11272,6 +11275,29 @@ const ADIA = () => {
   }, [flashZoomIndicator]);
   const fitDiagramToViewRef = useRef(fitDiagramToView);
   fitDiagramToViewRef.current = fitDiagramToView;
+
+  // A large IBD opens fitted to the window (Cameo "Fit in Window"); one that fits keeps the default view.
+  useEffect(() => {
+    const expected = pendingIbdFitRef.current;
+    if (!expected || diagramMode !== 'ibd' || activeSysmlDiagramId !== expected) return;
+    const canvas = canvasRef.current;
+    const rect = canvas?.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return;
+    pendingIbdFitRef.current = null;
+    const context = blocksById.get(currentLayerId);
+    const frame = { x: context?.ibdX ?? 50, y: context?.ibdY ?? 50, width: context?.ibdWidth ?? 1200, height: context?.ibdHeight ?? 800 };
+    let minX = frame.x, minY = frame.y, maxX = frame.x + frame.width, maxY = frame.y + frame.height;
+    for (const part of sysmlCanvasView.parts) {
+      if (!isDrawnInIbd(part, currentLayerId)) continue;
+      minX = Math.min(minX, part.x); minY = Math.min(minY, part.y);
+      maxX = Math.max(maxX, part.x + part.width); maxY = Math.max(maxY, part.y + part.height);
+    }
+    const ratio = uiZoomRef.current || 1;
+    const next = viewForOpenedDiagram({ x: minX, y: minY, width: maxX - minX, height: maxY - minY }, rect.width / ratio, rect.height / ratio, MIN_SCALE, MAX_SCALE);
+    viewBatcherRef.current?.cancel();
+    viewRef.current = next;
+    setView(next);
+  }, [diagramMode, activeSysmlDiagramId, currentLayerId, sysmlCanvasView, blocksById]);
 
   const endCanvasNavigation = useCallback(() => {
     if (!navGestureRef.current) return;
@@ -13861,7 +13887,7 @@ const ADIA = () => {
 
           {/* Header */}
           <text x={displayWidth / 2} y={15} textAnchor="middle" fill="var(--sysml-block-meta)" fontSize={10} fontFamily="monospace">
-            {`«${block.stereotype}»`}
+            {blockKeyword(block)}
           </text>
           <text x={displayWidth / 2} y={30} textAnchor="middle" fill="var(--sysml-block-text)" fontSize={12} fontWeight="bold" fontStyle={block.isAbstract ? 'italic' : 'normal'}>
             {sysmlObjectLabel(block, block.stereotype || 'Block')}{block.isAbstract ? ' {abstract}' : ''}{block.isLeaf ? ' {leaf}' : ''}
@@ -16419,22 +16445,32 @@ const ADIA = () => {
                       <Button data-help-feature="app-port-add" data-help-source="src/App.tsx" size="sm" onClick={() => handleAddPortToSelected('proxy')} className="h-6 px-1 text-[10px] border" style={{ borderColor: semanticPresentationToken('proxyPort'), color: semanticPresentationToken('proxyPort'), backgroundColor: 'transparent' }} title="Add Proxy Port">+Prx</Button>
                       <Button data-help-feature="app-port-add" data-help-source="src/App.tsx" size="sm" onClick={() => handleAddPortToSelected('full')} className="h-6 px-1 text-[10px] border" style={{ borderColor: semanticPresentationToken('fullPort'), color: semanticPresentationToken('fullPort'), backgroundColor: 'transparent' }} title="Add Full Port">+Full</Button>
                     </div>
-                    <Button data-help-feature="app-ibd-connector-tool" data-help-source="src/App.tsx"
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => {
-                        if (isCreatingConnector) {
-                          setIsCreatingConnector(false);
-                          setConnectorSource(null);
-                          connectorSourceRef.current = null;
-                        } else {
-                          setIsCreatingConnector(true);
-                        }
-                      }}
-                      className={`h-6 px-2 ${isCreatingConnector ? 'bg-[#f97316] text-[#0a0a0a]' : 'text-[#e0e0e0] hover:bg-[#222]'}`}
-                    >
-                      {isCreatingConnector ? 'Cancel' : 'Connect'}
-                    </Button>
+                    {IBD_CONNECTOR_TOOLS.map(tool => {
+                      const active = isCreatingConnector && connectorTool === tool.id;
+                      return (
+                        <Button data-help-feature="app-ibd-connector-tool" data-help-source="src/App.tsx"
+                          key={tool.id}
+                          variant="secondary"
+                          size="sm"
+                          title={tool.kind === 'binding' ? 'Equate two value properties, parts or ports of the same type with a binding connector' : undefined}
+                          onClick={() => {
+                            if (active) {
+                              setIsCreatingConnector(false);
+                              setConnectorSource(null);
+                              connectorSourceRef.current = null;
+                            } else {
+                              setConnectorTool(tool.id);
+                              setConnectorSource(null);
+                              connectorSourceRef.current = null;
+                              setIsCreatingConnector(true);
+                            }
+                          }}
+                          className={`h-6 px-2 ${active ? 'bg-[#f97316] text-[#0a0a0a]' : 'text-[#e0e0e0] hover:bg-[#222]'}`}
+                        >
+                          {active ? 'Cancel' : tool.label}
+                        </Button>
+                      );
+                    })}
                     <Button data-help-feature="app-ibd-depth" data-help-source="src/App.tsx"
                       variant="secondary"
                       size="sm"
@@ -19163,7 +19199,24 @@ const ADIA = () => {
                   );
                 })}
               </div>
-              <div className="flex justify-end pt-2 border-t border-[#333]">
+              <div className="flex justify-end gap-2 pt-2 border-t border-[#333]">
+                {(() => {
+                  // Explicit creation (Cameo): the chooser of a Block's diagrams offers a new IBD of that Block.
+                  const sample = canonicalSysmlRepository.diagrams[diagramTargetChooser.diagramIds[0]];
+                  const ibdBlockId = sample?.diagramKind === 'ibd' ? (sample.contextElementId ?? sample.ownerId) : undefined;
+                  if (!ibdBlockId || canonicalSysmlRepository.definitions[ibdBlockId]?.kind !== 'block') return null;
+                  return (
+                    <Button data-help-feature="app-chooser-create-ibd" data-help-source="src/App.tsx" size="sm" variant="secondary" title="Create a new Internal Block Diagram of this Block and open it" onClick={() => {
+                      setDiagramTargetChooser(null);
+                      const freshRepo = sysmlGatewayStateRef.current?.repository ?? canonicalSysmlRepository;
+                      const plan = planBlockIbd(freshRepo, (sysmlGatewayStateRef.current?.diagramPresentations ?? sysmlDiagramPresentations) as Parameters<typeof planBlockIbd>[1], ibdBlockId);
+                      if (!plan.ok) { addError('error', plan.reason, 'SysML', ibdBlockId); return; }
+                      const result = handleExecuteSysmlCommand(plan.command as unknown as SysmlEditorCommand);
+                      if (!result.committed) { result.diagnostics.forEach(d => addError(d.severity, d.message, 'SysML', d.elementId)); return; }
+                      enterBlock(ibdBlockId, { diagramId: plan.diagramId, repository: result.repository });
+                    }}>Create IBD</Button>
+                  );
+                })()}
                 <Button data-help-feature="app-dialog-cancel" data-help-source="src/App.tsx" size="sm" variant="ghost" onClick={() => setDiagramTargetChooser(null)}>Cancel</Button>
               </div>
             </div>

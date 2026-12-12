@@ -183,16 +183,27 @@ export function validateUseCaseElement(
         message: `Use case ${elementId} has no name (UML UseCase must_have_name)`,
       });
     }
-    if (useCase.subjectId) {
-      if (!repo.subjects?.[useCase.subjectId]) {
+    const seenSubjects = new Set<string>();
+    for (const subjectId of useCase.subjectIds ?? []) {
+      if (!repo.subjects?.[subjectId]) {
         diagnostics.push({
           code: 'MISSING_USE_CASE_SUBJECT',
           severity: 'error',
           elementId,
-          propertyPath: 'subjectId',
-          message: `Use case ${elementId} references non-existent subject ${useCase.subjectId}`,
+          propertyPath: 'subjectIds',
+          message: `Use case ${elementId} references non-existent subject ${subjectId}`,
         });
       }
+      if (seenSubjects.has(subjectId)) {
+        diagnostics.push({
+          code: 'DUPLICATE_USE_CASE_SUBJECT',
+          severity: 'error',
+          elementId,
+          propertyPath: 'subjectIds',
+          message: `Use case ${elementId} lists subject ${subjectId} more than once (UML UseCase::subject is {unique})`,
+        });
+      }
+      seenSubjects.add(subjectId);
     }
 
     const seenEpNames = new Map<string, string>();
@@ -467,7 +478,7 @@ export function deriveUseCaseView(
 
   if (options?.subjectId) {
     subjects = subjects.filter(s => s.id === options.subjectId);
-    useCases = useCases.filter(u => u.subjectId === options.subjectId);
+    useCases = useCases.filter(u => (u.subjectIds ?? []).includes(options.subjectId!));
     const useCaseIds = new Set(useCases.map(u => u.id));
     extensionPoints = extensionPoints.filter(ep => useCaseIds.has(ep.useCaseId));
     relationships = relationships.filter(

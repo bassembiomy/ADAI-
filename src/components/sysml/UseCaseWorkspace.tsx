@@ -246,7 +246,12 @@ export function UseCaseWorkspace({
 
   // Proposals go stale once the repository already agrees with them.
   const liveProposals = useMemo(
-    () => proposals.filter(p => repository.useCases[p.useCaseId] && repository.useCases[p.useCaseId].subjectId !== p.toSubjectId),
+    () => proposals.filter(p => {
+      const useCase = repository.useCases[p.useCaseId];
+      if (!useCase) return false;
+      const stored = useCase.subjectIds ?? [];
+      return (p.toSubjectId ? !stored.includes(p.toSubjectId) : false) || (p.fromSubjectId ? stored.includes(p.fromSubjectId) : false);
+    }),
     [proposals, repository],
   );
 
@@ -840,7 +845,7 @@ export function UseCaseWorkspace({
                     className="rounded border border-neutral-700 bg-neutral-950 px-1 py-0.5"
                   />
                   <button data-help-feature="ui:sysml/UseCaseWorkspace:40def99da961" data-help-source="src/components/sysml/UseCaseWorkspace.tsx" type="button" className="rounded border border-neutral-600 px-2 py-0.5" onClick={addExtensionPoint}>Add extension point</button>
-                  {singleNode.subjectId && <span className="text-neutral-400">Subject: {nameOf(singleNode.subjectId)}</span>}
+                  {(singleNode.subjectIds?.length ?? 0) > 0 && <span className="text-neutral-400">{singleNode.subjectIds!.length > 1 ? 'Subjects' : 'Subject'}: {singleNode.subjectIds!.map(nameOf).join(', ')}</span>}
                 </>
               )}
               {selectedUseCase && (

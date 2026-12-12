@@ -251,13 +251,14 @@ describe('Task 5 typed IBD connection semantics', () => {
     expect(badDelegation.diagnostics.map(d => d.code)).toContain('INVALID_DELEGATION_ENDPOINTS');
   });
 
-  it('rejects item flows whose conveyed interface mismatches both endpoint interfaces', () => {
+  it('checks an item flow conveying an InterfaceBlock like any classifier: no INCOMPATIBLE_INTERFACE, a flow-property warning when the ends have none', () => {
     const repo = model();
     repo.definitions.otherIf = { id: 'otherIf', name: 'Other', namespace: [], kind: 'interface', features: [] };
     repo.connectors.c = { id: 'c', kind: 'assembly', ownerId: 'system', sourcePortId: 'aOut', targetPortId: 'bIn', itemFlowId: 'otherIf' };
 
-    const codes = validateItemFlow(repo, 'c').map(d => d.code);
-    expect(codes).toContain('INCOMPATIBLE_INTERFACE');
+    const found = validateItemFlow(repo, 'c');
+    expect(found.map(d => d.code)).not.toContain('INCOMPATIBLE_INTERFACE');
+    expect(found.find(d => d.code === 'ITEM_FLOW_NO_MATCHING_FLOW_PROPERTY')?.severity).toBe('warning');
   });
 
   it('rejects item flows that contradict effective conjugated direction', () => {

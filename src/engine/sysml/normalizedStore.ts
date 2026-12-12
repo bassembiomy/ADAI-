@@ -221,6 +221,9 @@ function unindexEntity(store: NormalizedSysmlStore, id: string, entity: SysmlEnt
   if ('subjectId' in entity && typeof entity.subjectId === 'string') {
     removeFromIndex(indexes.subjectId, entity.subjectId, id);
   }
+  if ('subjectIds' in entity && Array.isArray(entity.subjectIds)) {
+    for (const subjectId of entity.subjectIds) removeFromIndex(indexes.subjectId, subjectId, id);
+  }
 
   // useCaseId
   if ('useCaseId' in entity && typeof entity.useCaseId === 'string') {
@@ -294,6 +297,9 @@ function indexEntity(
   // subjectId
   if ('subjectId' in entity && typeof entity.subjectId === 'string') {
     addToIndex(indexes.subjectId, entity.subjectId, id);
+  }
+  if ('subjectIds' in entity && Array.isArray(entity.subjectIds)) {
+    for (const subjectId of entity.subjectIds) addToIndex(indexes.subjectId, subjectId, id);
   }
 
   // useCaseId

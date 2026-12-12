@@ -277,9 +277,9 @@ export function renderUseCaseDiagrams(repo: SysmlRepository): string[] {
 
   const defs: UseCaseFigureDef[] = subjects.map(s => ({
     title: sysmlObjectLabel(s, 'Subject'), boundary: true, subjectLabel: sysmlObjectLabel(s, 'Subject'),
-    insideIds: useCases.filter(u => u.subjectId === s.id).map(u => u.id), extraActorIds: [],
+    insideIds: useCases.filter(u => (u.subjectIds ?? []).includes(s.id)).map(u => u.id), extraActorIds: [],
   }));
-  const unassigned = useCases.filter(u => !u.subjectId || !repo.subjects?.[u.subjectId]).map(u => u.id);
+  const unassigned = useCases.filter(u => !(u.subjectIds ?? []).some(id => repo.subjects?.[id])).map(u => u.id);
   const placedActors = new Set<string>();
   const scopes = defs.map(def => useCaseScope(repo, rels, new Set(def.insideIds), new Set()));
   const unassignedScope = useCaseScope(repo, rels, new Set(unassigned), new Set());

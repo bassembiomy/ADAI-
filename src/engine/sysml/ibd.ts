@@ -156,8 +156,9 @@ export function createIbdConnector(repo: SysmlRepository, input: CreateIbdConnec
     || diagnostic.code === 'INVALID_CONNECTOR_PATH'
     || diagnostic.code === 'UNKNOWN_CONNECTOR_PROPERTY'
     || diagnostic.code === 'CONNECTOR_END_PORT_AND_PROPERTY'
-    || (diagnostic.code === 'INCOMPATIBLE_BINDING_TYPE' && Boolean(connectorEndOf(candidate, 'source')?.propertyId || connectorEndOf(candidate, 'target')?.propertyId))
+    || (diagnostic.code === 'INCOMPATIBLE_BINDING_TYPE' && candidate.kind === 'binding')
     || diagnostic.code === 'ENDPOINT_OUTSIDE_IBD_CONTEXT'
+    || (diagnostic.code === 'ITEM_FLOW_NO_MATCHING_FLOW_PROPERTY' && diagnostic.severity === 'error')
     || diagnostic.code === 'DUPLICATE_CONNECTOR'
     || diagnostic.code === 'SELF_CONNECTOR',
   );
@@ -394,15 +395,9 @@ function validateItemFlowCandidate(repo: SysmlRepository, connector: ConnectorUs
     diagnostics.push(diag('INVALID_ITEM_FLOW_DIRECTION', connector.id, 'itemFlowId', 'Item flow contradicts effective port direction'));
     return diagnostics;
   }
-  // Item-flow compatibility: a conveyed interface must match at least one
-  // endpoint interface; valueType signals may flow over any interface.
-  if (conveyed.kind === 'interface'
-    && source.definition.typeId !== conveyed.id
-    && target.definition.typeId !== conveyed.id) {
-    diagnostics.push(diag('INCOMPATIBLE_INTERFACE', connector.id, 'itemFlowId', `Conveyed interface ${conveyed.id} matches neither endpoint interface ${source.definition.typeId} nor ${target.definition.typeId}`));
-  }
-  // SysML 1.6 §9.3.2.9: the conveyed classifier must match a flow property out of the source and into the target.
-  if (conveyed.kind !== 'interface') {
+  // SysML 1.6 §9.3.2.9: the conveyed classifier (an InterfaceBlock is a Block, §9.3.2.7) must match a flow property
+  // out of the source and into the target.
+  {
     const match = itemFlowFlowPropertyMatch(repo, conveyed.id, source.definition, target.definition, connector.kind);
     if (match === 'none') {
       diagnostics.push(diag('ITEM_FLOW_NO_MATCHING_FLOW_PROPERTY', connector.id, 'itemFlowId', `${conveyed.name} matches no flow property that flows out of the source end and into the target end`));

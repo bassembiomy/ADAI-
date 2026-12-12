@@ -412,12 +412,19 @@ function completeScopedValidation(
 }
 
 /** The staged errors that the repository did not already have before the command. */
+/** An error that blocks a commit; a mandatory part-property cycle is only reported by Validate (see introducedErrors). */
+function isBlockingError(d: SysmlDiagnostic): boolean {
+  return d.severity === 'error' && !(d.code === 'COMPOSITE_CONTAINMENT_CYCLE' && d.propertyPath === 'properties');
+}
+
 function introducedErrors(
   before: SysmlRepository,
   stagedDiagnostics: SysmlDiagnostic[],
   context: Parameters<typeof validateSysmlRepository>[1],
 ): SysmlDiagnostic[] {
-  const errors = stagedDiagnostics.filter(d => d.severity === 'error');
+  // A cycle of mandatory part properties is reported by Validate and does not block the edit that creates or raises
+  // it (Cameo flags it; the gateway refuses it only where it is drawn as a composition, see sysmlCreationRules).
+  const errors = stagedDiagnostics.filter(isBlockingError);
   if (!rejectOnlyIntroducedErrors || errors.length === 0) return errors;
   let known = baselineDiagnostics.get(before)?.context === context ? baselineErrorKeys.get(before) : undefined;
   if (!known) {
@@ -1299,6 +1306,8 @@ function validateDiagramOwner(repo: SysmlRepository, diagramKind: string, ownerI
     ibd: ['Block', 'ConstraintBlock'],
     requirements: ['Model', 'Package', 'Requirement'],
     rtm: ['Model', 'Package', 'Requirement'],
+    // UML 2.5.1 §18.1.3: a Classifier owns use cases (Classifier::ownedUseCase); Cameo allows a Use Case diagram under a Block.
+    useCase: ['Model', 'Package', 'Block', 'UseCase'],
   };
   const owners = legal[diagramKind];
   if (!owners || owners.includes(ownerMeta)) return null;
@@ -2368,10 +2377,10 @@ function executeSysmlCommandCore(
           intent.ownerBlockId,
         );
       }
-      if (typeDef && intent.propertyKind === 'flow' && !['valueType', 'enumeration', 'signal', 'block'].includes(typeDef.kind)) {
+      if (typeDef && intent.propertyKind === 'flow' && !['valueType', 'enumeration', 'signal', 'block', 'interface'].includes(typeDef.kind)) {
         return reject(
           'INVALID_PROPERTY_TYPE',
-          `Flow property must be typed by a ValueType, Enumeration, Signal or Block, but "${typeDef.name}" is a ${typeDef.kind}.`,
+          `Flow property must be typed by a ValueType, Enumeration, Signal, Block or InterfaceBlock, but "${typeDef.name}" is a ${typeDef.kind}.`,
           intent.ownerBlockId,
         );
       }
@@ -2508,14 +2517,14 @@ function executeSysmlCommandCore(
     // original revision and state before repository, presentation,
     // persistence, or history is applied.
     const finalValidation = validateSysmlRepository(nextRepo, endpointContext);
-    if (finalValidation.diagnostics.some(d => d.severity === 'error')) {
+    if (finalValidation.diagnostics.some(isBlockingError)) {
       const view = getView(state.repository, coordinates, diagramPresentations);
       return {
         repository: state.repository,
         store,
         patchHistory,
         view,
-        diagnostics: finalValidation.diagnostics.filter(d => d.severity === 'error'),
+        diagnostics: finalValidation.diagnostics.filter(isBlockingError),
         committed: false,
         history: state.history,
         coordinates,
@@ -2793,6 +2802,15 @@ function executeSysmlCommandCore(
       state.repository.evidence[command.elementId] ||
       state.repository.baselines[command.elementId]
     );
+    // A subject delta (geometry proposals) is resolved against the use case's current subjects: the others stay.
+    const subjectsDelta = (command.patch as { subjectIdsDelta?: { add?: string; remove?: string } }).subjectIdsDelta;
+    if (subjectsDelta && state.repository.useCases?.[command.elementId]) {
+      const current = state.repository.useCases[command.elementId].subjectIds ?? [];
+      let next = subjectsDelta.remove ? current.filter(id => id !== subjectsDelta.remove) : [...current];
+      if (subjectsDelta.add && !next.includes(subjectsDelta.add)) next = [...next, subjectsDelta.add];
+      const { subjectIdsDelta: _delta, ...rest } = command.patch as Record<string, unknown>;
+      return executeSysmlCommandCore(state, { ...command, patch: { ...rest, subjectIds: next } }, activeDiagramId, context);
+    }
     if (!existing) {
       // Format 5: a part is a property of its Block, so updating it updates that Block.
       const featureUpdate = buildFeatureUpdateCommand(state.repository, command.elementId, command.patch);
@@ -3519,9 +3537,6 @@ function executeSysmlCommandCore(
     }
     if (diagram.diagramKind === 'package' && !state.repository.packages[ownerId]) {
       return reject('INVALID_DIAGRAM_OWNER', 'A Package Diagram must be owned by the Model or a Package.', ownerId);
-    }
-    if (diagram.diagramKind === 'useCase' && !state.repository.packages[ownerId]) {
-      return reject('INVALID_DIAGRAM_OWNER', 'A Use Case Diagram must be owned by the Model or a Package.', ownerId);
     }
     if (diagram.diagramKind === 'activity' && state.repository.definitions[ownerId]?.kind !== 'activity') {
       return reject('INVALID_DIAGRAM_OWNER', 'An Activity Diagram must be owned by an Activity.', ownerId);

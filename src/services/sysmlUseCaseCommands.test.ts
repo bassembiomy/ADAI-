@@ -44,15 +44,21 @@ function createAndPresent(state: SysmlGatewayState, element: any, x: number, y: 
 }
 
 describe('Use Case diagram through the command gateway', () => {
-  it('creates a useCase diagram owned by the model, and rejects a Block owner', () => {
+  it('creates a useCase diagram owned by the model, accepts a Block owner (UML Classifier::ownedUseCase) and rejects a Requirement owner', () => {
     const ctx = setup();
     expect(ctx.state.repository.diagrams[DIAGRAM_ID].diagramKind).toBe('useCase');
 
     const repo = createEmptyRepository();
     repo.definitions.blk = { id: 'blk', kind: 'block', name: 'B', namespace: [], ownerId: 'model', properties: [], ports: [], operations: [], receptions: [], constraints: [] } as any;
-    const bad = executeSysmlCommand(createSysmlGatewayState(repo), {
+    const block = executeSysmlCommand(createSysmlGatewayState(repo), {
       type: 'createDiagram',
       diagram: createDiagramDefinition({ ownerId: 'blk', diagramKind: 'useCase' }),
+    });
+    expect(block.committed).toBe(true);
+    repo.requirements.req = { id: 'req', kind: 'requirement', name: 'R', namespace: [], ownerId: 'model', text: 'shall' } as any;
+    const bad = executeSysmlCommand(createSysmlGatewayState(repo), {
+      type: 'createDiagram',
+      diagram: createDiagramDefinition({ ownerId: 'req', diagramKind: 'useCase' }),
     });
     expect(bad.committed).toBe(false);
     expect(bad.diagnostics[0].code).toBe('INVALID_DIAGRAM_OWNER');
@@ -237,13 +243,13 @@ describe('Use Case diagram through the command gateway', () => {
     const proposals = proposeSubjectAssignments(buildUseCaseDiagramView(ctx.state.repository, ctx.state.diagramPresentations![DIAGRAM_ID]));
     expect(proposals).toEqual([{ useCaseId: 'u1', fromSubjectId: undefined, toSubjectId: 's1' }]);
     // Nothing is committed until the user confirms.
-    expect(ctx.state.repository.useCases.u1.subjectId).toBeUndefined();
+    expect(ctx.state.repository.useCases.u1.subjectIds ?? []).toEqual([]);
 
     const command = buildAssignSubjectsCommand(proposals)!;
     const applied = run(ctx.state, command);
     expect(applied.result.committed).toBe(true);
-    expect(applied.state.repository.useCases.u1.subjectId).toBe('s1');
-    expect(applied.state.repository.useCases.u2.subjectId).toBeUndefined();
+    expect(applied.state.repository.useCases.u1.subjectIds).toEqual(['s1']);
+    expect(applied.state.repository.useCases.u2.subjectIds ?? []).toEqual([]);
 
     // Moving it back out proposes removal, which also commits cleanly.
     ctx.state = applied.state;
@@ -252,12 +258,12 @@ describe('Use Case diagram through the command gateway', () => {
     const removal = proposeSubjectAssignments(buildUseCaseDiagramView(ctx.state.repository, ctx.state.diagramPresentations![DIAGRAM_ID]), { useCaseIds: ['u1'] });
     expect(removal).toEqual([{ useCaseId: 'u1', fromSubjectId: 's1' }]);
     const cleared = run(ctx.state, buildAssignSubjectsCommand(removal)!);
-    expect(cleared.state.repository.useCases.u1.subjectId).toBeUndefined();
+    expect(cleared.state.repository.useCases.u1.subjectIds ?? []).toEqual([]);
     expect(buildAssignSubjectsCommand([])).toBeUndefined();
 
     // The removal was one batch, so one undo restores the membership.
     const undone = executeSysmlCommand(cleared.state, { type: 'undo' });
-    expect(undone.repository.useCases.u1.subjectId).toBe('s1');
+    expect(undone.repository.useCases.u1.subjectIds).toEqual(['s1']);
   });
 
   it('moving a subject together with its members is one undo step', () => {
@@ -305,7 +311,7 @@ describe('Use Case diagram through the command gateway', () => {
     const loaded = loadCanonicalSysmlProject(JSON.parse(JSON.stringify(payload)));
     expect(loaded.valid).toBe(true);
     expect(loaded.repository.diagrams[DIAGRAM_ID].diagramKind).toBe('useCase');
-    expect(loaded.repository.useCases.u1.subjectId).toBe('s1');
+    expect(loaded.repository.useCases.u1.subjectIds).toEqual(['s1']);
     expect(loaded.repository.useCases.u1.extensionPointIds).toEqual(['ep1']);
 
     const before = buildUseCaseDiagramView(ctx.state.repository, ctx.state.diagramPresentations![DIAGRAM_ID]);

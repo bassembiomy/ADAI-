@@ -136,10 +136,31 @@ export function buildCreateExtensionPointCommand(
 /** Commits confirmed subject-nesting proposals as one undoable batch. */
 export function buildAssignSubjectsCommand(proposals: readonly SubjectAssignmentProposal[]): SysmlEditorCommand | undefined {
   if (proposals.length === 0) return undefined;
+  // The delta is resolved against the use case's current subjects when the command runs, so the others are kept
+  // (UML UseCase::subject is [0..*]).
   const commands: SysmlMutationCommand[] = proposals.map(proposal => ({
     type: 'updateElement',
     elementId: proposal.useCaseId,
-    patch: { subjectId: proposal.toSubjectId },
+    patch: { subjectIdsDelta: { remove: proposal.fromSubjectId, add: proposal.toSubjectId } },
   }));
   return { type: 'batch', commands };
+}
+
+function subjectIdsCommand(repository: SysmlRepository, useCaseId: string, subjectIds: string[]): SysmlEditorCommand | undefined {
+  if (!repository.useCases[useCaseId]) return undefined;
+  return { type: 'updateElement', elementId: useCaseId, patch: { subjectIds } };
+}
+
+/** One undoable edit adding a subject to a use case; undefined when it is unknown or already a subject of it. */
+export function buildAddUseCaseSubjectCommand(repository: SysmlRepository, useCaseId: string, subjectId: string): SysmlEditorCommand | undefined {
+  const useCase = repository.useCases[useCaseId];
+  if (!useCase || !repository.subjects?.[subjectId] || (useCase.subjectIds ?? []).includes(subjectId)) return undefined;
+  return subjectIdsCommand(repository, useCaseId, [...(useCase.subjectIds ?? []), subjectId]);
+}
+
+/** One undoable edit removing a subject from a use case; undefined when it is not one of its subjects. */
+export function buildRemoveUseCaseSubjectCommand(repository: SysmlRepository, useCaseId: string, subjectId: string): SysmlEditorCommand | undefined {
+  const useCase = repository.useCases[useCaseId];
+  if (!useCase || !(useCase.subjectIds ?? []).includes(subjectId)) return undefined;
+  return subjectIdsCommand(repository, useCaseId, (useCase.subjectIds ?? []).filter(id => id !== subjectId));
 }

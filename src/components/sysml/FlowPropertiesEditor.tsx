@@ -1,11 +1,12 @@
 import React from 'react';
+import { blockKeyword } from './blockLayout';
 import type { BlockData, ValuePropertyData } from '../../types/sysml_types';
 
 export type FlowDirection = NonNullable<ValuePropertyData['direction']>;
 export const FLOW_DIRECTIONS: FlowDirection[] = ['in', 'out', 'inout'];
 
 /** Classifiers a flow property may be typed by (SysML 1.6 §9.3.2.7). */
-export const FLOW_TYPE_STEREOTYPES = ['valueType', 'enumeration', 'signal', 'block'];
+export const FLOW_TYPE_STEREOTYPES = ['valueType', 'enumeration', 'signal', 'block', 'interface'];
 
 export interface FlowPropertiesEditorProps {
   /** The flow properties of the selected InterfaceBlock. */
@@ -35,7 +36,7 @@ export function FlowPropertiesEditor({ flowProperties, typeOptions, features = [
       <label className="block text-xs">Type
         <select data-help-feature="live:components/sysml/FlowPropertiesEditor:19d724921cca" aria-label={`Flow property ${index + 1} type`} value={property.typeId ?? ''} onChange={event => onEdit(property.id, { typeId: event.target.value })} className={FIELD}>
           {!property.typeId && <option value="">Select a type</option>}
-          {legalTypes.map(option => <option key={option.id} value={option.id}>{option.name} «{option.stereotype}»</option>)}
+          {legalTypes.map(option => <option key={option.id} value={option.id}>{option.name} {blockKeyword(option)}</option>)}
         </select>
       </label>
       <label className="block text-xs">Direction

@@ -79,14 +79,14 @@ describe('resolveSymbolDrillDown — Blocks open their IBD', () => {
     }
   });
 
-  it('a Block with parts but no IBD asks for a new IBD', () => {
+  it('a Block with parts but no IBD opens its Specification (Cameo; no IBD is created on double-click)', () => {
     expect(resolveSymbolDrillDown(repo, { diagramKind: 'bdd', symbolId: 'blk_EngineConfiguration' }))
-      .toEqual({ kind: 'createIbd', blockId: 'blk_EngineConfiguration' });
+      .toEqual({ kind: 'openSpecification', elementId: 'blk_EngineConfiguration' });
   });
 
-  it('a leaf Block (no parts) also opens a new IBD — its frame shows its ports', () => {
+  it('a leaf Block (no parts) without an IBD also opens its Specification', () => {
     expect(resolveSymbolDrillDown(repo, { diagramKind: 'bdd', symbolId: 'blk_SAK_C167CS_LM' }))
-      .toEqual({ kind: 'createIbd', blockId: 'blk_SAK_C167CS_LM' });
+      .toEqual({ kind: 'openSpecification', elementId: 'blk_SAK_C167CS_LM' });
   });
 
   it('a Block with two IBDs lets the user choose (stable order)', () => {
@@ -117,9 +117,9 @@ describe('resolveSymbolDrillDown — IBD parts open the IBD of their type', () =
       .toEqual({ kind: 'open', diagramId: 'ibd_compute_core' });
   });
 
-  it('a part typed by a Block without an IBD asks for one for that Block', () => {
+  it('a part typed by a Block without an IBD opens the Specification of the part', () => {
     expect(resolveSymbolDrillDown(repo, { diagramKind: 'ibd', contextElementId: 'blk_ComputeCore', symbolId: 'blk_ComputeCore.mcu' }))
-      .toEqual({ kind: 'createIbd', blockId: 'blk_SAK_C167CS_LM' });
+      .toEqual({ kind: 'openSpecification', elementId: 'blk_ComputeCore.mcu' });
   });
 
   it('the IBD frame (the context Block) does nothing', () => {
@@ -195,7 +195,7 @@ describe('planBlockIbd — creates the IBD Cameo would show for the Block, as on
   it('shows every connector the Block owns, with every part they join, on a Block that had its IBD removed', () => {
     const state = withoutDiagram('ibd_engine_system');
     expect(resolveSymbolDrillDown(state.repository, { diagramKind: 'bdd', symbolId: 'blk_OM501LA_EngineSystem' }))
-      .toEqual({ kind: 'createIbd', blockId: 'blk_OM501LA_EngineSystem' });
+      .toEqual({ kind: 'openSpecification', elementId: 'blk_OM501LA_EngineSystem' });
     const plan = planBlockIbd(state.repository, state.diagramPresentations as never, 'blk_OM501LA_EngineSystem');
     expect(plan.ok).toBe(true);
     if (!plan.ok) return;
@@ -246,7 +246,7 @@ describe.each(['MR_PLD_A5414465340.adia', 'MR_PLD_ECU.adia', 'TRUCK.adia', 'TRUC
   const r = loaded.repository;
   const presentations = loaded.diagramPresentations as unknown as Record<string, { elementIds: string[] }>;
 
-  it('every Block shown on a BDD or Requirements diagram opens or creates its IBD', () => {
+  it('every Block shown on a BDD or Requirements diagram opens its IBD or its Specification', () => {
     const dead: string[] = [];
     for (const diagram of Object.values(r.diagrams)) {
       if (diagram.diagramKind !== 'bdd' && diagram.diagramKind !== 'requirements') continue;
@@ -254,14 +254,14 @@ describe.each(['MR_PLD_A5414465340.adia', 'MR_PLD_ECU.adia', 'TRUCK.adia', 'TRUC
         if (r.definitions[id]?.kind !== 'block') continue;
         const decision = resolveSymbolDrillDown(r, { diagramKind: diagram.diagramKind, symbolId: id });
         if (decision.kind === 'none') dead.push(`${diagram.name}: ${r.definitions[id].name}`);
-        if (decision.kind === 'createIbd') expect(decision.blockId).toBe(id);
+        if (decision.kind === 'openSpecification') expect(decision.elementId).toBe(id);
         if (decision.kind === 'open') expect(r.diagrams[decision.diagramId]?.diagramKind, `${id} → ${decision.diagramId}`).toBe('ibd');
       }
     }
     expect(dead).toEqual([]);
   });
 
-  it('every part shown on an IBD opens or creates the IBD of its type', () => {
+  it('every part shown on an IBD opens the IBD of its type or its own Specification', () => {
     const dead: string[] = [];
     for (const diagram of Object.values(r.diagrams)) {
       if (diagram.diagramKind !== 'ibd') continue;

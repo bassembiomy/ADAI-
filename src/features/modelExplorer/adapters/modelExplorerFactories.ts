@@ -392,7 +392,7 @@ export function createUseCase(options: {
     kind: 'useCase',
     namespace: el?.namespace ?? [],
     ownerId: options.ownerId,
-    subjectId: el?.subjectIds?.[0],
+    subjectIds: el?.subjectIds ?? [],
     extensionPointIds: el?.extensionPointIds ?? [],
     behaviorArtifactIds: [],
   };

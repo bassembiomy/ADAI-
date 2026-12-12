@@ -5,10 +5,12 @@ import { fileURLToPath } from 'node:url';
 /**
  * Acceptance (Opus, 2026-12-10) for WP2 of docs/superpowers/plans/2026-12-10-diagram-drilldown-cameo.md.
  * A double-click on a symbol opens its next layer, as in Cameo:
- *   BDD / Requirements diagram Block  → the Block's IBD (created, owned by the Block, when it has none)
+ *   BDD / Requirements diagram Block  → the Block's IBD
  *   IBD part / nested part             → the IBD of the part's type
- * and an IBD never opens empty: it shows the Block's parts and connectors, or (a leaf Block) its frame,
- * its ports, and a hint that the Block has no parts.
+ * A Block (or part type) that has no IBD opens its Specification instead (2026-12-11, W6j: Cameo does not create a
+ * diagram on double-click): the element is selected and its properties panel is shown. An IBD is created explicitly
+ * (New Diagram, or "Create IBD" in the chooser). An IBD never opens empty: it shows the Block's parts and connectors,
+ * or (a leaf Block) its frame, its ports, and a hint that the Block has no parts.
  */
 const MR_PLD = resolve(dirname(fileURLToPath(import.meta.url)), '../../MR_PLD_A5414465340.adia');
 const canvas = (page: Page, id: string) => page.locator(`#adia-diagram-canvas g[data-semantic-id="${id}"]`).first();
@@ -58,6 +60,20 @@ async function drill(page: Page, id: string) {
   }
 }
 
+/** The IBD planBlockIbd creates (what "New Diagram → IBD" does): the frame and one symbol per part, as one batch. */
+async function createIbd(page: Page, blockId: string, diagramId: string, partIds: string[] = []) {
+  const coordinates: Record<string, { x: number; y: number; width: number; height: number }> = {};
+  partIds.forEach((id, index) => { coordinates[id] = { x: 100 + index * 240, y: 110, width: 200, height: 120 }; });
+  coordinates[blockId] = { x: 40, y: 40, width: Math.max(660, 120 + partIds.length * 240), height: 360 };
+  await command(page, {
+    type: 'batch',
+    commands: [
+      { type: 'createDiagram', diagram: { id: diagramId, kind: 'diagram', name: `IBD - ${blockId}`, diagramKind: 'ibd', ownerId: blockId, contextElementId: blockId, namespace: [] } },
+      { type: 'addToDiagram', diagramId, elementIds: [blockId, ...partIds], coordinates },
+    ],
+  });
+}
+
 const block = (id: string, name: string) => ({ id, name, kind: 'block', namespace: [], ownerId: 'model', isAbstract: false, isLeaf: false, properties: [], ports: [], operations: [], constraints: [] });
 
 test.describe('double-click drill-down on a model built in the editor', () => {
@@ -76,7 +92,23 @@ test.describe('double-click drill-down on a model built in the editor', () => {
     expect(await ibdsOwnedBy(page, 'dd-system')).toEqual([]);
   });
 
-  test('a Block without an IBD opens a new IBD owned by it, showing all its parts', async ({ page }) => {
+  test('a Block without an IBD opens its Specification: it is selected and no diagram is created', async ({ page }) => {
+    const bdd = await activeDiagram(page);
+    const diagramCount = () => page.evaluate(() => Object.keys((window as any).__sysmlRepository.diagrams).length);
+    const before = await diagramCount();
+    await drill(page, 'dd-system');
+    await page.waitForTimeout(500);
+    expect(await mode(page)).toBe('bdd');
+    expect(await activeDiagram(page)).toBe(bdd);
+    expect(await ibdsOwnedBy(page, 'dd-system')).toEqual([]);
+    expect(await diagramCount()).toBe(before);
+    const inspector = page.locator('[aria-label="SysML Property Inspector"]');
+    await expect(inspector).toBeVisible();
+    await expect(inspector.locator('h3')).toContainText('System');
+  });
+
+  test('a Block with an IBD opens it, showing all its parts', async ({ page }) => {
+    await createIbd(page, 'dd-system', 'dd-system-ibd', ['dd-left', 'dd-right']);
     await drill(page, 'dd-system');
     await expect.poll(() => mode(page)).toBe('ibd');
     const ibd = await activeDiagram(page);
@@ -87,6 +119,7 @@ test.describe('double-click drill-down on a model built in the editor', () => {
   });
 
   test('double-clicking the Block again reuses its IBD (no duplicate)', async ({ page }) => {
+    await createIbd(page, 'dd-system', 'dd-system-ibd', ['dd-left', 'dd-right']);
     const bdd = await activeDiagram(page);
     await drill(page, 'dd-system');
     await expect.poll(() => mode(page)).toBe('ibd');
@@ -98,6 +131,8 @@ test.describe('double-click drill-down on a model built in the editor', () => {
   });
 
   test('a part on an IBD opens the IBD of its type, and the breadcrumb leads back', async ({ page }) => {
+    await createIbd(page, 'dd-system', 'dd-system-ibd', ['dd-left', 'dd-right']);
+    await createIbd(page, 'dd-component', 'dd-component-ibd');
     await drill(page, 'dd-system');
     await expect.poll(() => mode(page)).toBe('ibd');
     const systemIbd = await activeDiagram(page);
@@ -115,6 +150,8 @@ test.describe('double-click drill-down on a model built in the editor', () => {
   });
 
   test('double-clicking a Block in the model tree while inside an IBD opens that Block\'s IBD', async ({ page }) => {
+    await createIbd(page, 'dd-system', 'dd-system-ibd', ['dd-left', 'dd-right']);
+    await createIbd(page, 'dd-leaf', 'dd-leaf-ibd');
     await drill(page, 'dd-system');
     await expect.poll(() => mode(page)).toBe('ibd');
     await dismissOverlay(page);
@@ -125,20 +162,23 @@ test.describe('double-click drill-down on a model built in the editor', () => {
   });
 
   test('a leaf Block opens an IBD that says it has no parts instead of a blank canvas', async ({ page }) => {
+    await createIbd(page, 'dd-leaf', 'dd-leaf-ibd');
     await drill(page, 'dd-leaf');
     await expect.poll(() => mode(page)).toBe('ibd');
     expect(await diagramOf(page, await activeDiagram(page))).toMatchObject({ ownerId: 'dd-leaf', contextElementId: 'dd-leaf' });
     await expect(page.locator('[data-testid="ibd-empty-hint"]')).toContainText(/no parts/i);
   });
 
-  test('creating the IBD by double-click is one undo step', async ({ page }) => {
+  test('a part whose type has no IBD opens the part Specification and creates no diagram', async ({ page }) => {
+    await createIbd(page, 'dd-system', 'dd-system-ibd', ['dd-left', 'dd-right']);
     await drill(page, 'dd-system');
     await expect.poll(() => mode(page)).toBe('ibd');
     const ibd = await activeDiagram(page);
-    await command(page, { type: 'undo' });
-    await expect.poll(() => diagramOf(page, ibd)).toBeNull();
-    // the Block and its parts are untouched
-    expect(await page.evaluate(() => (window as any).__sysmlRepository.definitions['dd-system'].properties.length)).toBe(2);
+    await drill(page, 'dd-left');
+    await page.waitForTimeout(500);
+    expect(await activeDiagram(page)).toBe(ibd);
+    expect(await ibdsOwnedBy(page, 'dd-component')).toEqual([]);
+    await expect(page.locator('[aria-label="SysML Property Inspector"]')).toBeVisible();
   });
 });
 
@@ -162,40 +202,37 @@ test.describe('double-click drill-down on MR_PLD_A5414465340.adia', () => {
     for (const part of ['mcu', 'coProcessor', 'flash', 'eeprom', 'crystals']) await expect(canvas(page, `blk_ComputeCore.${part}`)).toBeVisible();
   });
 
-  test('BDD Block without an IBD (EngineConfiguration) opens a new IBD with its two parts', async ({ page }) => {
+  test('BDD Block without an IBD (EngineConfiguration) opens its Specification and creates no IBD', async ({ page }) => {
     await openDiagram(page, 'bdd_13_analysis_variants');
     await drill(page, 'blk_EngineConfiguration');
-    await expect.poll(() => mode(page)).toBe('ibd');
-    const ibd = await activeDiagram(page);
-    expect(await diagramOf(page, ibd)).toMatchObject({ ownerId: 'blk_EngineConfiguration', contextElementId: 'blk_EngineConfiguration' });
-    const parts: string[] = await page.evaluate(() => (window as any).__sysmlRepository.definitions.blk_EngineConfiguration.properties
-      .filter((p: any) => p.kind === 'part' || p.kind === 'reference').map((p: any) => p.id));
-    expect(parts).toHaveLength(2);
-    for (const id of parts) await expect(canvas(page, id)).toBeVisible();
+    await page.waitForTimeout(500);
+    expect(await mode(page)).toBe('bdd');
+    expect(await ibdsOwnedBy(page, 'blk_EngineConfiguration')).toEqual([]);
+    await expect(page.locator('[aria-label="SysML Property Inspector"] h3')).toContainText('EngineConfiguration');
   });
 
-  test('a Block on a Requirements diagram opens its IBD (created when it has none)', async ({ page }) => {
+  test('a Block on a Requirements diagram opens its IBD, or its Specification when it has none', async ({ page }) => {
     await openDiagram(page, 'req_blk_EngineConfiguration');
     await expect.poll(() => mode(page)).toBe('requirements');
     await drill(page, 'blk_EngineConfiguration');
-    await expect.poll(() => mode(page)).toBe('ibd');
-    expect(await diagramOf(page, await activeDiagram(page))).toMatchObject({ ownerId: 'blk_EngineConfiguration', contextElementId: 'blk_EngineConfiguration' });
+    await page.waitForTimeout(500);
+    expect(await mode(page)).toBe('requirements');
+    expect(await ibdsOwnedBy(page, 'blk_EngineConfiguration')).toEqual([]);
     await openDiagram(page, 'req_blk_ComputeCore');
     await drill(page, 'blk_ComputeCore');
     await expect.poll(() => activeDiagram(page)).toBe('ibd_compute_core');
   });
 
-  test('a leaf component part on an IBD opens its type IBD with the component ports on the frame', async ({ page }) => {
+  test('a leaf component part on an IBD whose type has no IBD opens the part Specification', async ({ page }) => {
     await openDiagram(page, 'ibd_compute_core');
     await drill(page, 'blk_ComputeCore.mcu');
-    await expect.poll(async () => (await diagramOf(page, await activeDiagram(page)))?.contextElementId).toBe('blk_SAK_C167CS_LM');
-    const ports: number = await page.evaluate(() => (window as any).__sysmlRepository.definitions.blk_SAK_C167CS_LM.ports.length);
-    expect(ports).toBeGreaterThan(0);
-    await expect(page.locator('[data-testid="ibd-connector-endpoint"][data-occurrence-id="boundary"]')).toHaveCount(ports);
-    await expect(page.locator('[data-testid="ibd-empty-hint"]')).toContainText(/no parts/i);
+    await page.waitForTimeout(500);
+    expect(await activeDiagram(page)).toBe('ibd_compute_core');
+    expect(await ibdsOwnedBy(page, 'blk_SAK_C167CS_LM')).toEqual([]);
+    await expect(page.locator('[aria-label="SysML Property Inspector"]')).toBeVisible();
   });
 
-  test('every Block on a BDD of the project drills down to an IBD of that Block', async ({ page }) => {
+  test('every Block on a BDD of the project opens its IBD, or its Specification when it has none', async ({ page }) => {
     test.setTimeout(400000);
     const bdds: string[] = await page.evaluate(() => Object.values((window as any).__sysmlRepository.diagrams)
       .filter((d: any) => d.diagramKind === 'bdd').map((d: any) => d.id));
@@ -215,11 +252,17 @@ test.describe('double-click drill-down on MR_PLD_A5414465340.adia', () => {
         await openDiagram(page, bdd);
         const box = await canvas(page, id).boundingBox();
         if (!box) continue;
+        const hasIbd = (await ibdsOwnedBy(page, id)).length > 0;
         await drill(page, id);
-        try {
-          await expect.poll(async () => (await diagramOf(page, await activeDiagram(page)))?.contextElementId, { timeout: 5000 }).toBe(id);
-        } catch {
-          failures.push(`${bdd}: ${id} → ${await activeDiagram(page)}`);
+        if (hasIbd) {
+          try {
+            await expect.poll(async () => (await diagramOf(page, await activeDiagram(page)))?.contextElementId, { timeout: 5000 }).toBe(id);
+          } catch {
+            failures.push(`${bdd}: ${id} → ${await activeDiagram(page)}`);
+          }
+        } else {
+          await page.waitForTimeout(300);
+          if ((await mode(page)) !== 'bdd' || (await ibdsOwnedBy(page, id)).length > 0) failures.push(`${bdd}: ${id} created or opened a diagram`);
         }
       }
     }

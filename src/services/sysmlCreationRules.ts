@@ -70,7 +70,8 @@ export function validateLegacyRelationshipCandidate(
   if (type === 'composition') {
     // Retain this legacy compatibility code alongside the central primary code.
     if (source && target && source.family !== 'unknown' && target.family !== 'unknown' && (source.family !== 'block' || target.family !== 'block')) codes.push('INVALID_COMPOSITION_ENDPOINTS');
-    if (candidate.sourceId !== candidate.targetId && createsCycle(model.relationships, candidate, 'composition')) codes.push('COMPOSITION_CYCLE');
+    // A composition cycle is illegal only when every part end is mandatory (UML §11.5.3.1); the multiplicity is chosen
+    // after drawing, so the gateway judges it (COMPOSITE_CONTAINMENT_CYCLE), not the picker.
   }
   if (type === 'requirementContainment') {
     if (!sourceReq || !targetReq) codes.push('INVALID_REQUIREMENT_CONTAINMENT_ENDPOINT');
@@ -220,9 +221,39 @@ function withCandidateRelationship(repo: SysmlRepository, candidate: SysmlRelati
   return { ...repo, relationships: { ...repo.relationships, [candidate.id]: candidate } };
 }
 
+/**
+ * UML 2.5.1 §11.5.3.1 / §9.5.3: composition is acyclic at instance level, so a cycle of compositions between Blocks
+ * is illegal only when every part end in it is mandatory (lower >= 1): that would need an infinite instance tree.
+ * A cycle with an optional end (A◆B, B◆A[0..1]) is legal, as in Cameo. A missing end multiplicity reads as 1..1, the
+ * multiplicity the part property created for the composition gets.
+ */
+function compositeContainmentCycle(
+  repo: SysmlRepository, candidate: SysmlRelationship,
+): 'COMPOSITE_CONTAINMENT_CYCLE' | 'COMPOSITE_SELF_CONTAINMENT' | undefined {
+  const lowerOf = (relationship: SysmlRelationship) => relationship.targetMultiplicity?.lower ?? 1;
+  if (lowerOf(candidate) < 1) return undefined;
+  if (candidate.sourceId === candidate.targetId) return 'COMPOSITE_SELF_CONTAINMENT';
+  const adjacency = new Map<string, string[]>();
+  for (const relationship of Object.values(repo.relationships)) {
+    if (relationship.kind !== 'composition' || relationship.id === candidate.id || lowerOf(relationship) < 1) continue;
+    adjacency.set(relationship.sourceId, [...(adjacency.get(relationship.sourceId) ?? []), relationship.targetId]);
+  }
+  const queue = [candidate.targetId];
+  const visited = new Set<string>();
+  while (queue.length) {
+    const current = queue.shift()!;
+    if (current === candidate.sourceId) return 'COMPOSITE_CONTAINMENT_CYCLE';
+    if (visited.has(current)) continue;
+    visited.add(current);
+    queue.push(...(adjacency.get(current) ?? []));
+  }
+  return undefined;
+}
+
 function canonicalRelationshipCycle(
   repo: SysmlRepository, candidate: SysmlRelationship,
-): 'RELATIONSHIP_CYCLE' | 'REQUIREMENT_CONTAINMENT_CYCLE' | undefined {
+): 'RELATIONSHIP_CYCLE' | 'REQUIREMENT_CONTAINMENT_CYCLE' | 'COMPOSITE_CONTAINMENT_CYCLE' | 'COMPOSITE_SELF_CONTAINMENT' | undefined {
+  if (candidate.kind === 'composition') return compositeContainmentCycle(repo, candidate);
   const kinds = new Set<SysmlRelationship['kind']>([
     'sharedAggregation', 'composition', 'generalization', 'deriveReqt', 'copy',
     'requirementContainment',

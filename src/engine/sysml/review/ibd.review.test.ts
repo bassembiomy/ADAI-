@@ -23,7 +23,7 @@ import {
 } from '../../../services/sysmlCommandGateway';
 import { buildCreateIbdConnectorCommand, type CreateIbdConnectorIntent } from '../../../services/sysmlIbdConnectorCommands';
 import { buildPartUpdateCommand } from '../../../services/sysmlPropertyCommands';
-import { deriveIbdView, validateConnector } from '../ibd';
+import { deriveIbdView, validateConnector, validateItemFlow } from '../ibd';
 import { connectorEndOf, resolveConnectorEnd } from '../connectorEnds';
 import { planBlockIbd, resolveSymbolDrillDown } from '../diagramDrillDown';
 import { structuralPropertiesOf } from '../../../features/sysml/ibdNestedParts';
@@ -586,19 +586,22 @@ describe('Binding connectors (SysML 1.6 §8.3.2.3)', () => {
     return state;
   }
 
-  /** IBD Connector editor flow: draw a binding between the parts, then pick the bound properties in the editor. */
+  /**
+   * Binding Connector between the value properties of two parts. (Drawing a binding between the parts themselves,
+   * Motor and Pump, is refused: §8.3.2.3 constraint [1] needs ends of the same type or a specialization of it.)
+   */
   function bind(state: SysmlGatewayState, id: string, sourceProp: string, targetProp: string): Outcome {
-    const drawn = connect(state, { contextId: 'System', connectorId: id, kind: 'binding', source: P(['motor']), target: P(['pump']) });
-    if (!drawn.committed) return drawn;
-    const r = run(state, { type: 'updateElement', elementId: id, patch: { sourceParameterId: sourceProp, targetParameterId: targetProp } });
-    return { committed: r.committed, diagnostics: r.diagnostics, result: r };
+    return connect(state, {
+      contextId: 'System', connectorId: id, kind: 'binding',
+      source: { path: ['motor'], propertyId: sourceProp }, target: { path: ['pump'], propertyId: targetProp },
+    } as any);
   }
 
   it('§8.3.2.3 a binding between value properties of the same ValueType is committed', () => {
     const state = bindingFixture();
     const o = bind(state, 'b1', 'speed', 'flowRate');
     expect(o.committed, JSON.stringify(o.diagnostics)).toBe(true);
-    expect(state.repository.connectors.b1).toMatchObject({ kind: 'binding', ownerId: 'System', sourceParameterId: 'speed', targetParameterId: 'flowRate' });
+    expect(state.repository.connectors.b1).toMatchObject({ kind: 'binding', ownerId: 'System', sourceEnd: { path: ['motor'], propertyId: 'speed' }, targetEnd: { path: ['pump'], propertyId: 'flowRate' } });
   });
 
   it('§8.3.2.3 a binding between value properties of incompatible types (Real ≠ Bool) is rejected', () => {
@@ -696,12 +699,14 @@ describe('Item flows on connectors (SysML 1.6 §9.3.2.9)', () => {
     expect(run(state, { type: 'updateElement', elementId: 'c1', patch: { itemFlowId: 'IFPower' } }).committed).toBe(true);
   });
 
-  it('§9.3.2.9 an item flow conveying an InterfaceBlock incompatible with both port types is rejected', () => {
+  it('§9.3.2.9 an item flow conveying an InterfaceBlock is checked against flow properties like any classifier: ports whose InterfaceBlocks have none give a warning, not INCOMPATIBLE_INTERFACE', () => {
+    // Superseded 2026-12-11 (W6h, remaining.review.test.ts): an InterfaceBlock is a Block and may type a flow property.
     const state = withConnector();
-    const before = snapshot(state);
     const r = run(state, { type: 'updateElement', elementId: 'c1', patch: { itemFlowId: 'IFData' } });
-    expect(r.committed).toBe(false);
-    expect(snapshot(state)).toBe(before);
+    expect(r.committed, JSON.stringify(r.diagnostics)).toBe(true);
+    const found = validateItemFlow(state.repository, 'c1');
+    expect(found.map(d => d.code)).not.toContain('INCOMPATIBLE_INTERFACE');
+    expect(found.find(d => d.code === 'ITEM_FLOW_NO_MATCHING_FLOW_PROPERTY')?.severity).toBe('warning');
   });
 
   it('§9.3.2.9 an item flow conveying an element that does not exist is rejected', () => {
@@ -809,16 +814,16 @@ describe('Drill-down from IBD symbols (Cameo practice, SysML 1.6 §8.3.1.2)', ()
       .toEqual({ kind: 'open', diagramId: pumpIbd });
   });
 
-  it('double-click on a part whose type has no IBD offers to create it', () => {
+  it('double-click on a part whose type has no IBD opens its Specification (Cameo; no IBD is created)', () => {
     const state = fixture();
     expect(resolveSymbolDrillDown(state.repository, { diagramKind: 'ibd', symbolId: 'pump', contextElementId: 'System' }))
-      .toEqual({ kind: 'createIbd', blockId: 'Pump' });
+      .toEqual({ kind: 'openSpecification', elementId: 'pump' });
   });
 
-  it('double-click on a nested part (motor/rotor) drills into the type of the last property', () => {
+  it('double-click on a nested part (motor/rotor) resolves the type of the last property; with no IBD it opens the part Specification', () => {
     const state = fixture();
     expect(resolveSymbolDrillDown(state.repository, { diagramKind: 'ibd', symbolId: 'motor/rotor', contextElementId: 'System' }))
-      .toEqual({ kind: 'createIbd', blockId: 'Rotor' });
+      .toEqual({ kind: 'openSpecification', elementId: 'motor/rotor' });
   });
 
   it('a type with two IBDs asks which to open', () => {

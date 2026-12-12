@@ -345,7 +345,7 @@ export function migrateV3ToV4(
       metaclass: 'UseCase',
       namespace: useCase.namespace || [],
       ownerId: canonicalOwnerId(useCase.ownerId),
-      subjectIds: useCase.subjectId ? [useCase.subjectId] : [],
+      subjectIds: [...(useCase.subjectIds ?? [])],
       extensionPointIds: useCase.extensionPointIds ?? [],
     } as SemanticElement);
   }

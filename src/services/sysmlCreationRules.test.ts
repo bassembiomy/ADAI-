@@ -58,14 +58,14 @@ describe('native SysML creation rules', () => {
     expect(validateLegacyRelationshipCandidate({ blocks, parts: [], relationships: existing }, relationship('reverse', 'b', 'a', type)).valid).toBe(true);
   });
 
-  it.each(['composition', 'generalization', 'deriveReqt', 'copy', 'requirementContainment'] as const)('rejects reciprocal %s cycles', type => {
+  it.each(['generalization', 'deriveReqt', 'copy', 'requirementContainment'] as const)('rejects reciprocal %s cycles', type => {
     const blocks = [block('a'), block('b'), block('r1', 'requirement'), block('r2', 'requirement')];
     const source = ['deriveReqt', 'copy', 'requirementContainment'].includes(type) ? 'r1' : 'a';
     const target = ['deriveReqt', 'copy', 'requirementContainment'].includes(type) ? 'r2' : 'b';
     const existing = [relationship('forward', source, target, type)];
     const result = validateLegacyRelationshipCandidate({ blocks, parts: [], relationships: existing }, relationship('reverse', target, source, type));
     expect(result.valid).toBe(false);
-    expect(result.codes).toEqual(expect.arrayContaining(type === 'composition' ? ['COMPOSITION_CYCLE'] : type === 'requirementContainment' ? ['REQUIREMENT_CONTAINMENT_CYCLE'] : ['RELATIONSHIP_CYCLE']));
+    expect(result.codes).toEqual(expect.arrayContaining(type === 'requirementContainment' ? ['REQUIREMENT_CONTAINMENT_CYCLE'] : ['RELATIONSHIP_CYCLE']));
   });
 
   it('enforces satisfy, deriveReqt, verify, refine, trace, and composition endpoint kinds', () => {
@@ -99,8 +99,9 @@ describe('native SysML creation rules', () => {
     const existing = [relationship('valid', 'system', 'partType', 'composition')];
     expect(validateLegacyRelationshipCandidate({ ...model, relationships: existing }, relationship('duplicate', 'system', 'partType', 'composition')).codes)
       .toContain('DUPLICATE_RELATIONSHIP');
-    expect(validateLegacyRelationshipCandidate({ ...model, relationships: existing }, relationship('cycle', 'partType', 'system', 'composition')).codes)
-      .toContain('COMPOSITION_CYCLE');
+    // A mutual composition is legal while one part end is optional (UML §11.5.3.1): the multiplicity is chosen after
+    // drawing, so the picker allows it and the gateway refuses only an all-mandatory cycle (COMPOSITE_CONTAINMENT_CYCLE).
+    expect(validateLegacyRelationshipCandidate({ ...model, relationships: existing }, relationship('cycle', 'partType', 'system', 'composition')).valid).toBe(true);
     expect(validateLegacyRelationshipCandidate({ ...model, relationships: existing }, relationship('reuse', 'other', 'partType', 'composition')).valid).toBe(true);
   });
 
@@ -225,7 +226,7 @@ describe('canonical SysML creation rules (Task 2 policy gating)', () => {
     expect(validateCanonicalRelationshipCandidate(repo, rel('reverse', kind, 'b', 'a')).valid).toBe(true);
   });
 
-  it.each(['composition', 'generalization', 'deriveReqt', 'copy', 'requirementContainment'] as const)('rejects reciprocal canonical %s cycles', kind => {
+  it.each(['composition', 'generalization', 'deriveReqt', 'copy', 'requirementContainment'] as const)('rejects reciprocal canonical %s cycles (a composition only when every part end is mandatory)', kind => {
     const repo = baseRepo();
     repo.requirements.r2 = { id: 'r2', name: 'r2', kind: 'requirement', namespace: [], requirementId: 'REQ-2', text: 'req', status: 'draft', version: '1.0' };
     const source = ['deriveReqt', 'copy', 'requirementContainment'].includes(kind) ? 'r1' : 'a';
@@ -233,7 +234,7 @@ describe('canonical SysML creation rules (Task 2 policy gating)', () => {
     repo.relationships.forward = rel('forward', kind, source, target);
     const result = validateCanonicalRelationshipCandidate(repo, rel('reverse', kind, target, source));
     expect(result.valid).toBe(false);
-    expect(result.codes).toEqual(expect.arrayContaining(kind === 'requirementContainment' ? ['REQUIREMENT_CONTAINMENT_CYCLE'] : ['RELATIONSHIP_CYCLE']));
+    expect(result.codes).toEqual(expect.arrayContaining(kind === 'requirementContainment' ? ['REQUIREMENT_CONTAINMENT_CYCLE'] : kind === 'composition' ? ['COMPOSITE_CONTAINMENT_CYCLE'] : ['RELATIONSHIP_CYCLE']));
   });
 
   it('validates canonical connectors through the IBD policy with typed codes', () => {

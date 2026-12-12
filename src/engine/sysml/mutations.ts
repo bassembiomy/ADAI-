@@ -570,12 +570,12 @@ export function applyCommand(
   for (const id in repo.useCases ?? {}) {
     const useCase = repo.useCases[id];
     if (!useCase || removed.has(useCase.id)) continue;
-    if (useCase.subjectId && removed.has(useCase.subjectId)) {
-      const before = useCase.subjectId;
-      const { subjectId: _cleared, ...rest } = next.useCases[id] ?? useCase;
-      next.useCases[id] = rest as typeof useCase;
-      forwardOps.push({ op: 'replace', collection: 'useCases', id, path: ['subjectId'], oldValue: before, value: undefined });
-      inverseOps.push({ op: 'replace', collection: 'useCases', id, path: ['subjectId'], oldValue: undefined, value: before });
+    if (useCase.subjectIds?.some(subjectId => removed.has(subjectId))) {
+      const before = useCase.subjectIds;
+      const after = before.filter(subjectId => !removed.has(subjectId));
+      next.useCases[id] = { ...(next.useCases[id] ?? useCase), subjectIds: after };
+      forwardOps.push({ op: 'replace', collection: 'useCases', id, path: ['subjectIds'], oldValue: before, value: after });
+      inverseOps.push({ op: 'replace', collection: 'useCases', id, path: ['subjectIds'], oldValue: after, value: before });
     }
     if (useCase.extensionPointIds?.some(epId => removed.has(epId))) {
       const before = useCase.extensionPointIds;

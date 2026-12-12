@@ -131,6 +131,25 @@ export function fitViewToBounds(
 }
 
 /**
+ * The view a diagram opens with (Cameo "Fit in Window" when it does not fit): bounds that fit at 100 % inside the
+ * padded viewport keep the default view; larger ones are fitted like the zoom-to-fit command. Opening never zooms in.
+ */
+export function viewForOpenedDiagram(
+  bounds: { x: number; y: number; width: number; height: number } | null,
+  width: number, height: number, minScale: number, maxScale: number, padding = 40,
+): NavView {
+  const defaultView: NavView = { scale: 1, offsetX: 0, offsetY: 0 };
+  if (!bounds || bounds.width <= 0 || bounds.height <= 0 || width <= 0 || height <= 0) return defaultView;
+  const fitsAtFullSize = bounds.x >= padding && bounds.y >= padding
+    && bounds.x + bounds.width <= width - padding && bounds.y + bounds.height <= height - padding;
+  if (fitsAtFullSize) return defaultView;
+  const fitted = fitViewToBounds(bounds, width, height, minScale, maxScale, padding);
+  if (fitted.scale <= 1) return fitted;
+  // Small but off-screen: centred at 100 %, never magnified.
+  return { scale: 1, offsetX: (width - bounds.width) / 2 - bounds.x, offsetY: (height - bounds.height) / 2 - bounds.y };
+}
+
+/**
  * Detects a double middle click (SolidWorks: zoom to fit). `press` reports
  * whether this press completes a double click; `move` must be fed pointer
  * positions while the button is held, so a press that became a drag never

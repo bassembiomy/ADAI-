@@ -437,13 +437,13 @@ describe('F1 persistence (Save → Open)', () => {
   });
 
   it('a legacy binding between parts naming sourceParameterId / targetParameterId loads as value-property ends', () => {
-    // A file written by the current app: the Connect tool draws a binding between the parts, the connector editor
-    // writes the bound property ids into sourceParameterId / targetParameterId.
+    // A file written by the earlier app: the Connect tool drew a binding between the parts (no longer accepted for
+    // unrelated part types, SysML 1.6 §8.3.2.3) and the connector editor wrote the bound property ids into
+    // sourceParameterId / targetParameterId. Build that file shape directly from a part-to-part connector.
     const state = f1();
-    expect(connect(state, { contextId: 'System', connectorId: 'lb', kind: 'binding', source: P(['motor']), target: P(['pump']) }).committed).toBe(true);
-    // The saved file carries the parameter ids on the part-ended binding (format written by the current editor).
+    expect(connect(state, { contextId: 'System', connectorId: 'lb', kind: 'assembly', source: P(['motor']), target: P(['pump']) }).committed).toBe(true);
     const legacy = JSON.parse(JSON.stringify(state.repository)) as SysmlRepository;
-    Object.assign(legacy.connectors.lb, { sourceParameterId: 'speed', targetParameterId: 'flowRate' });
+    Object.assign(legacy.connectors.lb, { kind: 'binding', sourceParameterId: 'speed', targetParameterId: 'flowRate' });
     const payload = JSON.parse(JSON.stringify(buildCanonicalSysmlProjectPayload({ ...state, repository: legacy }, { version: '1', projectName: 'Legacy' }))) as Loose;
     const loaded = loadCanonicalSysmlProject(payload);
     const c = loaded.repository.connectors.lb;

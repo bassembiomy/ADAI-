@@ -217,10 +217,10 @@ describe('UseCaseWorkspace', () => {
     const proposal = screen.getByTestId('subject-proposal');
     expect(proposal.textContent).toContain('“Fly”');
     expect(proposal.textContent).toContain('“Aircraft”');
-    expect(latest.repository.useCases.fly.subjectId).toBeUndefined();
+    expect(latest.repository.useCases.fly.subjectIds ?? []).toEqual([]);
 
     fireEvent.click(within(proposal).getByRole('button', { name: 'Apply' }));
-    expect(latest.repository.useCases.fly.subjectId).toBe('plane');
+    expect(latest.repository.useCases.fly.subjectIds).toEqual(['plane']);
     expect(screen.queryByTestId('subject-proposal')).toBeNull();
   });
 

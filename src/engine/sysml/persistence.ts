@@ -716,6 +716,16 @@ function hydrateCanonical(raw: Partial<SysmlRepository>): SysmlRepository {
     }
   }
 
+  // UseCase::subject is [0..*]: a legacy single `subjectId` becomes `subjectIds: [subjectId]`.
+  for (const useCase of Object.values(repo.useCases)) {
+    const legacy = (useCase as { subjectId?: unknown }).subjectId;
+    if (legacy === undefined) continue;
+    delete (useCase as { subjectId?: unknown }).subjectId;
+    const ids = useCase.subjectIds ?? [];
+    if (typeof legacy === 'string' && legacy && !ids.includes(legacy)) ids.unshift(legacy);
+    useCase.subjectIds = ids;
+  }
+
   return repo;
 }
 
@@ -931,14 +941,12 @@ function migrateLegacy(raw: unknown, diagnostics: SysmlDiagnostic[] = [], migrat
         }
 
         const parentId = text(node.parentId);
-        const subjectId = parentId ? legacyNodeMap.get(parentId) || parentId : undefined;
 
         repo.useCases[canonicalId] = {
           id: canonicalId,
           name: text(data.label) || rawNodeId,
           kind: 'useCase',
           namespace: [],
-          subjectId,
           description: optionalText(data.description),
           extensionPointIds: epIds,
           behaviorArtifactIds: [],
@@ -987,7 +995,7 @@ function migrateLegacy(raw: unknown, diagnostics: SysmlDiagnostic[] = [], migrat
       if (canonicalId && parentId && repo.useCases[canonicalId]) {
         const resolvedSubjectId = legacyNodeMap.get(parentId) || parentId;
         if (repo.subjects[resolvedSubjectId]) {
-          repo.useCases[canonicalId].subjectId = resolvedSubjectId;
+          repo.useCases[canonicalId].subjectIds = [resolvedSubjectId];
         }
       }
     }

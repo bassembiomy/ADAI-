@@ -174,7 +174,7 @@ describe('SysML Use-Case Lifecycle & Policy Integration', () => {
         name: 'Login',
         kind: 'useCase',
         namespace: [],
-        subjectId: 'sub-1',
+        subjectIds: ['sub-1'],
         extensionPointIds: ['ep-1'],
         behaviorArtifactIds: [],
       };
@@ -232,7 +232,7 @@ describe('SysML Use-Case Lifecycle & Policy Integration', () => {
       // Use case is retained!
       expect(res.repository.useCases['uc-1']).toBeDefined();
       // The subject reference is cleared in the same patch (UML UseCase::subject is a reference), never left dangling.
-      expect(res.repository.useCases['uc-1'].subjectId).toBeUndefined();
+      expect(res.repository.useCases['uc-1'].subjectIds ?? []).toEqual([]);
       expect(res.validation.diagnostics.some(d => d.code === 'MISSING_USE_CASE_SUBJECT')).toBe(false);
     });
   });

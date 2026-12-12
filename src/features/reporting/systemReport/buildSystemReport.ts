@@ -982,7 +982,7 @@ ${groupTable('Requirements not assigned to a block', unassigned)}
           head: ['Use case', 'Subject', 'Extension points', 'Description'],
           rows: useCases.map(u => [
             `<strong>${esc(sysmlObjectLabel(u, 'Use Case'))}</strong>`,
-            u.subjectId ? esc(resolveSysmlReferenceLabel(repo, u.subjectId, 'Subject')) : dash,
+            (u.subjectIds?.length ?? 0) > 0 ? esc(u.subjectIds!.map(id => resolveSysmlReferenceLabel(repo, id, 'Subject')).join(', ')) : dash,
             u.extensionPointIds.length ? esc(u.extensionPointIds.map(id => resolveSysmlReferenceLabel(repo, id, 'Extension Point')).join(', ')) : dash,
             u.description ? esc(u.description) : dash,
           ]),

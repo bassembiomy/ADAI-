@@ -2,6 +2,7 @@ import { renderHmiWidgetSvg, resolveHmiReportComponents } from '../hmi/hmiReport
 import type { BlockData, ConnectorData, HmiComponent, PartData, RelationshipData } from '../../types/sysml_types';
 import type { JunctionData, Layer, StateData, TransitionData } from '../../types/sm_types';
 import { formatLegacyProperty } from '../../services/sysmlPropertyRules';
+import { blockKeyword } from '../../components/sysml/blockLayout';
 import {
   DiagramEdgeInput, DiagramRect, MAX_NODES_PER_FIGURE, SizedNode,
   boundsOf, chunkItems, connectionPages, escapeHtml, measureNode, rectsOverlap, renderEmptyFigure, wrapFigure,
@@ -208,7 +209,7 @@ export function renderRequirementsDiagram(source: ReportRequirementSource): stri
     const sized = new Map(page.map(r => [r.id, measureNode(r.id,
       r.stereotype === 'requirement'
         ? [r.reqId ?? 'REQ', r.name ?? '', r.status ? `status: ${r.status}` : '']
-        : [`«${r.stereotype ?? 'block'}»`, r.name ?? ''],
+        : [blockKeyword({ stereotype: r.stereotype ?? 'block' }), r.name ?? ''],
       r.stereotype === 'requirement' ? 'req' : 'bdd')]));
     const { edges: pageEdges, placed } = layoutPage(page, sized, edges, undefined, true);
     const offsets = parallelEdgeOffsets(pageEdges);
@@ -263,7 +264,7 @@ export function renderBddDiagram(source: ReportBlockSource): string {
     const sized = new Map(page.map(b => {
       const isReq = b.stereotype === 'requirement';
       const hasIbd = !isReq && (source.parts ?? []).some(p => p.blockId === b.id);
-      const stereotypePrefix = `«${b.stereotype ?? 'block'}»`;
+      const stereotypePrefix = blockKeyword({ stereotype: b.stereotype ?? 'block' });
       const stereotypeLabel = isReq
         ? '«requirement»'
         : hasIbd
@@ -667,7 +668,7 @@ export function renderTraceabilityDiagram(source: ReportTraceabilitySource): str
   const blockNodes: SizedNode[] = allNodes.map(n => {
     const isReq = n.stereotype === 'requirement';
     return measureNode(n.id, [
-      isReq ? '«requirement»' : `«${n.stereotype ?? 'block'}»`,
+      isReq ? '«requirement»' : blockKeyword({ stereotype: n.stereotype ?? 'block' }),
       n.name ?? '',
       n.reqId ?? '',
     ].filter(Boolean), isReq ? 'req' : 'bdd', 90);

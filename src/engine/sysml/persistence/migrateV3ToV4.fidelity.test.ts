@@ -55,7 +55,7 @@ describe('V3 → V4 view is faithful', () => {
     repo.actors.user = { id: 'user', kind: 'actor', name: 'Driver', namespace: [], ownerId: 'model', isExternal: true, generalizationIds: [] };
     repo.useCases.drive = {
       id: 'drive', kind: 'useCase', name: 'Drive', namespace: [], ownerId: 'model',
-      subjectId: 'sub', extensionPointIds: ['ep'], behaviorArtifactIds: [],
+      subjectIds: ['sub'], extensionPointIds: ['ep'], behaviorArtifactIds: [],
     };
     const v4 = migrateV3ToV4(repo);
     expect(v4.elements.user.metaclass).toBe('Actor');

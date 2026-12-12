@@ -86,6 +86,11 @@ function isValueTypeSubtype(repo: SysmlRepository, candidateId: string, original
   return false;
 }
 
+/** `candidateId` is the same type as `originalId` or specializes it (Blocks, InterfaceBlocks and ValueTypes alike). */
+export function typeConformsTo(repo: SysmlRepository, candidateId: string, originalId: string): boolean {
+  return isSameOrSubtype(repo, candidateId, originalId) || isValueTypeSubtype(repo, candidateId, originalId);
+}
+
 export function validateParametricBinding(repo: SysmlRepository, connector: ConnectorUsage): SysmlDiagnostic[] {
   const sourceEnd = isParametricEnd(connector.sourceEnd) ? connector.sourceEnd : undefined;
   const targetEnd = isParametricEnd(connector.targetEnd) ? connector.targetEnd : undefined;

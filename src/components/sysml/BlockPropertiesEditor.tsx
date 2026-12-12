@@ -1,4 +1,5 @@
 import React from 'react';
+import { blockKeyword } from './blockLayout';
 import type { BlockData, ValuePropertyData } from '../../types/sysml_types';
 import type { SysmlDiagnostic } from '../../engine/sysml/validation';
 
@@ -166,7 +167,7 @@ export function BlockPropertiesEditor({
           update(index, { typeId: event.target.value, type: selected?.name || event.target.value, kind: nextKind });
         }} className="box-border block h-8 w-full min-w-0 rounded border bg-transparent px-2 py-1 text-xs">
           <option value="">Select a type</option>
-          {typeOptions.map(option => <option key={option.id} value={option.id}>{option.name} «{option.stereotype}»</option>)}
+          {typeOptions.map(option => <option key={option.id} value={option.id}>{option.name} {blockKeyword(option)}</option>)}
         </select>
       </label>
       <label className="block text-xs">Multiplicity

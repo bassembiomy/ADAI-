@@ -191,23 +191,23 @@ describe('Use Case diagram — elements and ownership (UML 2.5.1 §18.1, §18.2)
 
   it('UML §18.1.3 UseCase::subject: assigning a use case to the subject is committed', () => {
     const state = useCaseModel();
-    mustCommit(state, { type: 'updateElement', elementId: 'fly', patch: { subjectId: 'S' } });
-    expect(state.repository.useCases.fly.subjectId).toBe('S');
+    mustCommit(state, { type: 'updateElement', elementId: 'fly', patch: { subjectIds: ['S'] } });
+    expect(state.repository.useCases.fly.subjectIds).toEqual(['S']);
   });
 
   it('UML §18.1.3 UseCase::subject must resolve: assigning a non-existent subject is refused', () => {
     const state = useCaseModel();
-    expectRefused(state, { type: 'updateElement', elementId: 'fly', patch: { subjectId: 'nowhere' } });
+    expectRefused(state, { type: 'updateElement', elementId: 'fly', patch: { subjectIds: ['nowhere'] } });
   });
 
   it('UML §18.1.3 subject is a reference: deleting the subject leaves the use case without a dangling subject', () => {
     const state = useCaseModel();
-    mustCommit(state, { type: 'updateElement', elementId: 'fly', patch: { subjectId: 'S' } });
+    mustCommit(state, { type: 'updateElement', elementId: 'fly', patch: { subjectIds: ['S'] } });
     const result = deleteConfirmed(state, ['S']);
     expect(result.committed).toBe(true);
     expect(state.repository.subjects.S).toBeUndefined();
     expect(state.repository.useCases.fly).toBeDefined();
-    expect(state.repository.useCases.fly.subjectId).toBeUndefined();
+    expect(state.repository.useCases.fly.subjectIds ?? []).toEqual([]);
   });
 
   it('UML §7.4 Element::owner must exist: an Actor whose owner does not exist is refused', () => {
