@@ -2,7 +2,7 @@ import type { ConnectorUsage, SysmlRepository } from './model';
 import { classifyDeletionTarget } from './policy';
 import { connectorEndOf } from './connectorEnds';
 import { findInterfaceFlowOwner, findPortOwner, findPropertyOwner, PATH_SEPARATOR, resolveOccurrenceKey } from './partOccurrences';
-import { activityNestedIds, clearCalledBehaviorReferences } from './activity';
+import { activityNestedIds, clearActivityReferences } from './activity';
 import { clearInteractionReferences, interactionNestedIds, interactionReferencesTo } from './interaction';
 import { getNestedRequirementIds } from './requirements';
 import { validateSysmlRepository, type SysmlValidationReport } from './validation';
@@ -389,7 +389,7 @@ export function analyzeMutation(repo: SysmlRepository, command: SysmlCommand): M
   const affectedBehaviorElementIds = [
     ...interactionReferencesTo(repo, goneForBehaviors),
     // Actions that call a deleted Activity/Interaction become opaque actions.
-    ...clearCalledBehaviorReferences(repo, goneForBehaviors).flatMap(edit => edit.nodeIds),
+    ...clearActivityReferences(repo, goneForBehaviors).flatMap(edit => edit.nodeIds),
     // Test cases whose procedure is deleted keep existing without it.
     ...affectedVerificationCases,
   ].sort();
@@ -703,12 +703,15 @@ export function applyCommand(
       inverseOps.push({ op: 'replace', collection: 'definitions', id: edit.interactionId, path: [key], oldValue: edit[key], value: before[key] });
     }
   }
-  for (const edit of clearCalledBehaviorReferences(repo, goneRefs)) {
+  for (const edit of clearActivityReferences(repo, goneRefs)) {
     const before = repo.definitions[edit.activityId];
     if (before?.kind !== 'activity') continue;
-    next.definitions[edit.activityId] = { ...before, nodes: edit.nodes };
-    forwardOps.push({ op: 'replace', collection: 'definitions', id: edit.activityId, path: ['nodes'], oldValue: before.nodes, value: edit.nodes });
-    inverseOps.push({ op: 'replace', collection: 'definitions', id: edit.activityId, path: ['nodes'], oldValue: edit.nodes, value: before.nodes });
+    next.definitions[edit.activityId] = { ...before, nodes: edit.nodes, partitions: edit.partitions, parameters: edit.parameters };
+    for (const key of ['nodes', 'partitions', 'parameters'] as const) {
+      if (JSON.stringify(before[key]) === JSON.stringify(edit[key])) continue;
+      forwardOps.push({ op: 'replace', collection: 'definitions', id: edit.activityId, path: [key], oldValue: before[key], value: edit[key] });
+      inverseOps.push({ op: 'replace', collection: 'definitions', id: edit.activityId, path: [key], oldValue: edit[key], value: before[key] });
+    }
   }
   next.revision = repo.revision + 1;
 

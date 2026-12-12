@@ -3258,5 +3258,25 @@
     "featureIds": [
       "live:components/sysml/RequirementReferencePicker:d72885e5edd7"
     ]
+  },
+  {
+    "source": "src/components/sysml/ActivityWorkspace.tsx",
+    "signature": "select|onChange:{event=>executePlan(buildUpdateActivityNodeCommand(repository,{activityId,nodeId:singleNode.id,signalId:event.target.value||null}),'Thesignalwasrejected.')}",
+    "id": "live:components/sysml/ActivityWorkspace:90b97d3e9eb3",
+    "status": "documented",
+    "reason": "Additional source handler reviewed against its component implementation.",
+    "featureIds": [
+      "live:components/sysml/ActivityWorkspace:90b97d3e9eb3"
+    ]
+  },
+  {
+    "source": "src/components/sysml/ActivityWorkspace.tsx",
+    "signature": "input|onChange:{event=>executePlan(buildUpdateActivityPinCommand(repository,{activityId,pinId:singlePin.id,isStream:event.target.checked}),'Thestreamingsettingwasrejected.')}",
+    "id": "live:components/sysml/ActivityWorkspace:a9eb7ebf2964",
+    "status": "documented",
+    "reason": "Additional source handler reviewed against its component implementation.",
+    "featureIds": [
+      "live:components/sysml/ActivityWorkspace:a9eb7ebf2964"
+    ]
   }
 ]

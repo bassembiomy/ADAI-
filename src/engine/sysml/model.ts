@@ -90,17 +90,22 @@ export interface ViewDefinition extends NamedElement { kind: 'view'; }
 /** SysML 1.6 Clause 11 / UML activity node kinds (the Cameo core set). */
 export type ActivityNodeKind =
   | 'action' | 'initial' | 'activityFinal' | 'flowFinal' | 'decision' | 'merge'
-  | 'fork' | 'join' | 'objectNode' | 'activityParameterNode';
-/** A pin on an action: the typed input/output through which object flows reach it. */
-export interface ActivityPin { id: string; name: string; direction: 'in' | 'out'; typeId?: string; }
+  | 'fork' | 'join' | 'objectNode' | 'activityParameterNode' | 'acceptEventAction' | 'sendSignalAction';
+/**
+ * A pin on an action: the typed input/output through which object flows reach it.
+ * `isStream` is UML Pin::isStream (SysML «continuous» / «rate» streaming).
+ */
+export interface ActivityPin { id: string; name: string; direction: 'in' | 'out'; typeId?: string; isStream?: boolean; }
 export interface ActivityNode {
   id: string;
   kind: ActivityNodeKind;
   name: string;
   /** `action` only: the behavior (Activity) this call-behavior action invokes. */
   behaviorId?: string;
-  /** `action` only. */
+  /** Any action kind (`action`, `acceptEventAction`, `sendSignalAction`). */
   pins?: ActivityPin[];
+  /** `acceptEventAction` (the signal trigger) / `sendSignalAction` (the signal sent): a Signal. */
+  signalId?: string;
   /** `objectNode` / `activityParameterNode`: the type of the values held. */
   typeId?: string;
   /** `activityParameterNode` only: the ActivityParameter it is bound to. */

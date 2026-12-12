@@ -1172,6 +1172,19 @@ function gateUpdateElement(
   const statusRejection = gateRequirementStatusUpdate(repo, elementId, patch);
   if (statusRejection) return statusRejection;
   const definition = repo.definitions[elementId];
+  // UML §13.2.3 BehavioredClassifier: the classifierBehavior "must be an ownedBehavior of the classifier".
+  const classifierBehaviorId = (patch as { classifierBehaviorId?: unknown }).classifierBehaviorId;
+  if (definition && typeof classifierBehaviorId === 'string' && classifierBehaviorId) {
+    const behavior = repo.definitions[classifierBehaviorId];
+    if (!behavior || (behavior.kind !== 'activity' && behavior.kind !== 'interaction') || behavior.ownerId !== elementId) {
+      return [{
+        code: 'CLASSIFIER_BEHAVIOR_NOT_OWNED',
+        severity: 'error' as const,
+        elementId,
+        message: 'The classifier behavior must be a behavior owned by the classifier (UML BehavioredClassifier::ownedBehavior).',
+      }];
+    }
+  }
   if (definition && definition.kind === 'block') {
     const verdict = validateCanonicalBlockUpdate(repo, elementId, patch);
     if (!verdict.valid) {

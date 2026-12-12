@@ -1800,6 +1800,24 @@ export const LIVE_UI_FEATURES: HelpFeature[] = [
     "sourcePath": "src/components/sysml/RequirementReferencePicker.tsx",
     "kind": "action",
     "module": "system"
+  },
+  {
+    "id": "live:components/sysml/ActivityWorkspace:90b97d3e9eb3",
+    "label": "Signal of an Accept Event or Send Signal action",
+    "topicId": "live:components/sysml/ActivityWorkspace:90b97d3e9eb3",
+    "sectionId": "use",
+    "sourcePath": "src/components/sysml/ActivityWorkspace.tsx",
+    "kind": "action",
+    "module": "system"
+  },
+  {
+    "id": "live:components/sysml/ActivityWorkspace:a9eb7ebf2964",
+    "label": "Streaming pin",
+    "topicId": "live:components/sysml/ActivityWorkspace:a9eb7ebf2964",
+    "sectionId": "use",
+    "sourcePath": "src/components/sysml/ActivityWorkspace.tsx",
+    "kind": "action",
+    "module": "system"
   }
 ];
 export const LIVE_UI_TOPICS: Record<string,HelpTopic> = {
@@ -5601,6 +5619,44 @@ export const LIVE_UI_TOPICS: Record<string,HelpTopic> = {
     ],
     "sources": [
       "src/components/sysml/RequirementReferencePicker.tsx"
+    ]
+  },
+  "live:components/sysml/ActivityWorkspace:90b97d3e9eb3": {
+    "title": "Signal of an Accept Event or Send Signal action",
+    "category": "Workspace Controls",
+    "description": "Shown when an Accept Event or Send Signal action is selected. Choose the Signal of the model that the action waits for (Accept Event, its trigger) or sends (Send Signal); the entry (no signal) clears it. Only Signals that exist in the model are offered, and the action then shows «accept» or «send» with the Signal name. The change is one undoable command; the model gateway rejects it with a message if the Signal does not exist.",
+    "content": "Shown when an Accept Event or Send Signal action is selected. Choose the Signal of the model that the action waits for (Accept Event, its trigger) or sends (Send Signal); the entry (no signal) clears it. Only Signals that exist in the model are offered, and the action then shows «accept» or «send» with the Signal name. The change is one undoable command; the model gateway rejects it with a message if the Signal does not exist.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Signal of an Accept Event or Send Signal action",
+        "body": "Shown when an Accept Event or Send Signal action is selected. Choose the Signal of the model that the action waits for (Accept Event, its trigger) or sends (Send Signal); the entry (no signal) clears it. Only Signals that exist in the model are offered, and the action then shows «accept» or «send» with the Signal name. The change is one undoable command; the model gateway rejects it with a message if the Signal does not exist.",
+        "sources": [
+          "src/components/sysml/ActivityWorkspace.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/sysml/ActivityWorkspace.tsx"
+    ]
+  },
+  "live:components/sysml/ActivityWorkspace:a9eb7ebf2964": {
+    "title": "Streaming pin",
+    "category": "Workspace Controls",
+    "description": "Shown when a pin is selected. Tick it to mark the pin as streaming (UML Pin isStream, SysML continuous or rate flow): the pin accepts or offers values while the action runs, not only at its start and end. A streaming pin is drawn with a filled square and its label ends with «stream». Clear the box to make it an ordinary pin. The change is one undoable command.",
+    "content": "Shown when a pin is selected. Tick it to mark the pin as streaming (UML Pin isStream, SysML continuous or rate flow): the pin accepts or offers values while the action runs, not only at its start and end. A streaming pin is drawn with a filled square and its label ends with «stream». Clear the box to make it an ordinary pin. The change is one undoable command.",
+    "sections": [
+      {
+        "id": "use",
+        "title": "Streaming pin",
+        "body": "Shown when a pin is selected. Tick it to mark the pin as streaming (UML Pin isStream, SysML continuous or rate flow): the pin accepts or offers values while the action runs, not only at its start and end. A streaming pin is drawn with a filled square and its label ends with «stream». Clear the box to make it an ordinary pin. The change is one undoable command.",
+        "sources": [
+          "src/components/sysml/ActivityWorkspace.tsx"
+        ]
+      }
+    ],
+    "sources": [
+      "src/components/sysml/ActivityWorkspace.tsx"
     ]
   }
 };

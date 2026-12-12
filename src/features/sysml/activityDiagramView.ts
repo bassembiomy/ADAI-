@@ -19,7 +19,7 @@ import type {
 } from '../../engine/sysml/model';
 import type { DiagramPresentation } from '../../engine/sysml/presentationState';
 import {
-  ACTIVITY_NODE_KIND_LABELS, findInActivity, nodeLabel, resolveActivityEndpoint,
+  ACTIVITY_NODE_KIND_LABELS, findInActivity, isActionKind, nodeLabel, resolveActivityEndpoint,
 } from '../../engine/sysml/activity';
 import { allocationNamesByElement } from '../../engine/sysml/allocation';
 import { sysmlObjectLabel } from './sysmlDisplayLabel';
@@ -45,6 +45,8 @@ export const ACTIVITY_NODE_SHAPES: Record<ActivityNodeKind, ActivityNodeShape> =
   join: 'bar',
   objectNode: 'rect',
   activityParameterNode: 'rect',
+  acceptEventAction: 'roundedRect',
+  sendSignalAction: 'roundedRect',
 };
 
 export const ACTIVITY_NODE_SIZES: Record<ActivityNodeKind, { width: number; height: number }> = {
@@ -58,11 +60,13 @@ export const ACTIVITY_NODE_SIZES: Record<ActivityNodeKind, { width: number; heig
   join: { width: 100, height: 10 },
   objectNode: { width: 120, height: 48 },
   activityParameterNode: { width: 120, height: 48 },
+  acceptEventAction: { width: 140, height: 56 },
+  sendSignalAction: { width: 140, height: 56 },
 };
 
 /** The palette, in the order the toolbar offers it. */
 export const ACTIVITY_PALETTE: ReadonlyArray<{ kind: ActivityNodeKind; label: string }> =
-  (['action', 'initial', 'activityFinal', 'flowFinal', 'decision', 'merge', 'fork', 'join', 'objectNode', 'activityParameterNode'] as ActivityNodeKind[])
+  (['action', 'initial', 'activityFinal', 'flowFinal', 'decision', 'merge', 'fork', 'join', 'objectNode', 'activityParameterNode', 'acceptEventAction', 'sendSignalAction'] as ActivityNodeKind[])
     .map(kind => ({ kind, label: ACTIVITY_NODE_KIND_LABELS[kind] }));
 
 export interface ActivityPinView {
@@ -70,6 +74,8 @@ export interface ActivityPinView {
   label: string;
   direction: 'in' | 'out';
   typeLabel?: string;
+  /** UML Pin::isStream: drawn with a filled marker and «stream». */
+  isStream?: boolean;
   bounds: Rect;
 }
 
@@ -165,6 +171,7 @@ function pinViews(
         label: pin.name?.trim() || (direction === 'in' ? 'in' : 'out'),
         direction,
         ...(pin.typeId ? { typeLabel: sysmlObjectLabel(repo.definitions[pin.typeId], 'Type') } : {}),
+        ...(pin.isStream ? { isStream: true } : {}),
         bounds: { x: cx - PIN_SIZE / 2, y: cy - PIN_SIZE / 2, width: PIN_SIZE, height: PIN_SIZE },
       });
     });
@@ -175,6 +182,10 @@ function pinViews(
 function detailOf(repo: SysmlRepository, activity: ActivityDefinition, node: ActivityNode): string | undefined {
   if (node.kind === 'action' && node.behaviorId) {
     return `«call» ${sysmlObjectLabel(repo.definitions[node.behaviorId], repo.definitions[node.behaviorId]?.kind === 'interaction' ? 'Interaction' : 'Activity')}`;
+  }
+  if ((node.kind === 'acceptEventAction' || node.kind === 'sendSignalAction') && node.signalId) {
+    const signal = sysmlObjectLabel(repo.definitions[node.signalId], 'Signal');
+    return node.kind === 'acceptEventAction' ? `«accept» ${signal}` : `«send» ${signal}`;
   }
   if (node.kind === 'objectNode' || node.kind === 'activityParameterNode') {
     const parameter = (activity.parameters ?? []).find(candidate => candidate.id === node.parameterId);
@@ -243,7 +254,7 @@ export function buildActivityDiagramView(
   const nodes: ActivityNodeView[] = presentedNodes.map(node => {
     const stored = presentation?.presentations?.[node.id]?.bounds;
     const size = ACTIVITY_NODE_SIZES[node.kind];
-    const minWidth = node.kind === 'action' ? actionMinWidth(node) : size.width;
+    const minWidth = isActionKind(node.kind) ? actionMinWidth(node) : size.width;
     const partitionId = partitionOf.get(node.id);
     const lane = partitionId ? laneById.get(partitionId) : undefined;
     const hasStored = stored?.x !== undefined && stored?.y !== undefined;

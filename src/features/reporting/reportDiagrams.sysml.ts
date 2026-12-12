@@ -8,7 +8,7 @@ import { buildSequenceDiagramView, type SequenceDiagramView } from '../sysml/seq
 import { edgeBadgeLabel } from '../sysml/edgeNotation';
 import { packageRelationshipKeyword } from '../sysml/packageRelationshipNotation';
 import { friendlySysmlKind, sysmlObjectLabel } from '../sysml/sysmlDisplayLabel';
-import { nodeLabel, resolveActivityEndpoint } from '../../engine/sysml/activity';
+import { isActionKind, nodeLabel, resolveActivityEndpoint } from '../../engine/sysml/activity';
 import { isUseCaseRelationshipKind } from '../../engine/sysml/useCases';
 import { isParametricBinding, isParametricEnd } from '../../engine/sysml/parametric';
 import { messageLabel, orderedMessages } from '../../engine/sysml/interaction';
@@ -440,9 +440,9 @@ const COL_GAP = 28;
 
 function activityNodeSize(node: ActivityNode, detail: string | undefined): { width: number; height: number } {
   const base = ACTIVITY_NODE_SIZES[node.kind];
-  if (node.kind === 'action' || node.kind === 'objectNode' || node.kind === 'activityParameterNode') {
+  if (isActionKind(node.kind) || node.kind === 'objectNode' || node.kind === 'activityParameterNode') {
     const m = measureNode(node.id, [nodeLabel(node), detail ?? ''], 'activity', base.width);
-    return { width: Math.max(m.width, node.kind === 'action' ? actionMinWidth(node) : base.width), height: Math.max(base.height, m.height + 6) };
+    return { width: Math.max(m.width, isActionKind(node.kind) ? actionMinWidth(node) : base.width), height: Math.max(base.height, m.height + 6) };
   }
   return base;
 }
@@ -451,6 +451,10 @@ function activityDetail(repo: SysmlRepository, activity: ActivityDefinition, nod
   if (node.kind === 'action' && node.behaviorId) {
     const b = repo.definitions[node.behaviorId];
     return `«call» ${sysmlObjectLabel(b, b?.kind === 'interaction' ? 'Interaction' : 'Activity')}`;
+  }
+  if ((node.kind === 'acceptEventAction' || node.kind === 'sendSignalAction') && node.signalId) {
+    const signal = sysmlObjectLabel(repo.definitions[node.signalId], 'Signal');
+    return node.kind === 'acceptEventAction' ? `«accept» ${signal}` : `«send» ${signal}`;
   }
   if (node.kind === 'objectNode' || node.kind === 'activityParameterNode') {
     const parameter = (activity.parameters ?? []).find(p => p.id === node.parameterId);
