@@ -393,6 +393,7 @@ describe('sysmlExplorerAdapter', () => {
     harness.executeCommand({ type: 'createElement', element: type });
     harness.executeCommand({ type: 'createElement', element: interfaceType });
     harness.executeCommand({ type: 'createElement', element: { id: 'capability-value', name: 'Voltage', kind: 'valueType', namespace: [], ownerId: 'model' } });
+    harness.executeCommand({ type: 'createElement', element: { id: 'capability-constraint', name: 'Ohm', kind: 'constraintBlock', namespace: [], ownerId: 'model', parameters: [], constraints: [] } });
     const adapter = createSysmlExplorerAdapter(harness);
 
     for (const ownerId of ['model', owner.id]) {
@@ -408,6 +409,7 @@ describe('sysmlExplorerAdapter', () => {
           name: `Created ${capability.elementKind}`,
           typeId: ['ProxyPort', 'proxyPort'].includes(capability.elementKind ?? '') ? interfaceType.id
             : ['ValueProperty', 'valueProperty'].includes(capability.elementKind ?? '') ? 'capability-value'
+              : ['ConstraintProperty', 'constraintProperty'].includes(capability.elementKind ?? '') ? 'capability-constraint'
               : ['PartProperty', 'part', 'sharedPart', 'ReferenceProperty', 'reference', 'FullPort', 'fullPort', 'FlowPort', 'flowPort'].includes(capability.elementKind ?? '') ? type.id : undefined,
         });
         expect(result.committed, `${ownerId}:${capability.elementKind} should commit ${JSON.stringify(result)}`).toBe(true);

@@ -689,13 +689,13 @@ export const AppModelExplorer: React.FC<AppModelExplorerProps> = ({
           type: 'createDiagram',
           ownerId: capabilityOwnerId,
           diagramKind,
-          ...(diagramKind === 'ibd' ? { contextElementId: capabilityOwnerId } : {}),
+          ...(diagramKind === 'ibd' || diagramKind === 'parametric' ? { contextElementId: capabilityOwnerId } : {}),
         });
         acceptResult(res, {
           type: 'createDiagram',
           ownerId: capabilityOwnerId,
           diagramKind,
-          ...(diagramKind === 'ibd' ? { contextElementId: capabilityOwnerId } : {}),
+          ...(diagramKind === 'ibd' || diagramKind === 'parametric' ? { contextElementId: capabilityOwnerId } : {}),
         });
         return;
       }
@@ -870,7 +870,7 @@ export const AppModelExplorer: React.FC<AppModelExplorerProps> = ({
     if (!pendingType) return;
     const diagramId = pendingType.diagramId;
     const metaclass = pendingType.selection.action.payload?.suggestedMetaclass;
-    const elementKind = metaclass === 'InterfaceBlock' ? 'interface' : metaclass === 'ValueType' ? 'valueType' : 'block';
+    const elementKind = metaclass === 'InterfaceBlock' ? 'interface' : metaclass === 'ValueType' ? 'valueType' : metaclass === 'ConstraintBlock' ? 'constraintBlock' : 'block';
     const ownerId = canonicalSysmlRepository?.definitions[pendingType.command.ownerId]?.ownerId || 'model';
     const command: ModelExplorerCommand = { type: 'createElement', ownerId, elementKind };
     const result = createModelExplorerCommandBus(sysmlAdapter).dispatch(command);

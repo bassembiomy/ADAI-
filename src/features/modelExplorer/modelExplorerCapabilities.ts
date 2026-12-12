@@ -58,7 +58,8 @@ export const SYSML_DIAGRAM_KINDS: Record<string, readonly string[]> = {
   model: ['bdd', 'requirements', 'rtm', 'package', 'useCase'],
   package: ['bdd', 'requirements', 'rtm', 'package', 'useCase'],
   // 'sequence' on a Block creates an Interaction owned by it plus its diagram.
-  block: ['ibd', 'bdd', 'stateMachine', 'sequence', 'useCase'],
+  block: ['ibd', 'parametric', 'bdd', 'stateMachine', 'sequence', 'useCase'],
+  constraintBlock: ['parametric'],
   activity: ['activity'],
   interaction: ['sequence'],
 };
@@ -67,7 +68,8 @@ export function allowedDiagramKinds(owner: SemanticElement): DiagramKind[] {
   if (owner.metaclass === 'Model' || owner.metaclass === 'Package') {
     return ['bdd', 'requirements', 'rtm', 'package', 'useCase'];
   }
-  if (owner.metaclass === 'Block') return ['ibd', 'bdd', 'stateMachine', 'sequence', 'useCase'];
+  if (owner.metaclass === 'Block') return ['ibd', 'parametric', 'bdd', 'stateMachine', 'sequence', 'useCase'];
+  if (owner.metaclass === 'ConstraintBlock') return ['parametric'];
   if (owner.metaclass === 'Activity') return ['activity'];
   if (owner.metaclass === 'Interaction') return ['sequence'];
   return [];

@@ -3278,5 +3278,21 @@
     "featureIds": [
       "live:components/sysml/ActivityWorkspace:a9eb7ebf2964"
     ]
+  },
+  {
+    "source": "src/App.tsx",
+    "signature": "ParametricWorkspace|onExecute:{handleExecuteSysmlCommand}|onSelect:{setSelectedIds}",
+    "id": "live:App:parametricWorkspaceWiring",
+    "status": "excluded",
+    "reason": "ParametricWorkspace callback wiring delegates events into the rendered child component. Its rendered controls are audited separately in src/components/sysml/ParametricWorkspace.tsx; this call site is not another standalone UI action.",
+    "featureIds": []
+  },
+  {
+    "source": "src/App.tsx",
+    "signature": "ConstraintBlockEditor|onExecute:{handleExecuteSysmlCommand}",
+    "id": "live:App:constraintBlockEditorWiring",
+    "status": "excluded",
+    "reason": "ConstraintBlockEditor callback wiring delegates events into the rendered child component. Its controls are audited separately in src/components/sysml/ConstraintBlockEditor.tsx; this call site is not another standalone UI action.",
+    "featureIds": []
   }
 ]

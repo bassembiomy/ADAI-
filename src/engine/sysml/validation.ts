@@ -142,6 +142,13 @@ export function validateSysmlRepository(repo: SysmlRepository, context?: Semanti
         error('MISSING_PROPERTY_TYPE', property.id, 'typeId', `Block type ${property.typeId} of part ${property.name} does not exist`);
       }
     }
+    // SysML 1.6 §10.3.1.1: a constraint property is typed by a ConstraintBlock.
+    for (const property of definition.properties) {
+      if (property.kind === 'constraint' && property.typeId && repo.definitions[property.typeId]?.kind !== 'constraintBlock') {
+        const type = repo.definitions[property.typeId];
+        error('INVALID_PROPERTY_TYPE', property.id, 'typeId', `Constraint property ${property.name} must be typed by a ConstraintBlock${type ? `, but ${type.name} is a ${type.kind}` : `; ${property.typeId} does not exist`}`);
+      }
+    }
     for (const port of definition.ports) validateMultiplicity(port.id, port.multiplicity.lower, port.multiplicity.upper, error);
     // UML §9.9.4 / §7.8.2.4: the features a Block owns are distinguishable by name. (A property that hides an
     // inherited one is legal, UML §9.2.3.3, and is not a duplicate: only the Block's own features are compared.)

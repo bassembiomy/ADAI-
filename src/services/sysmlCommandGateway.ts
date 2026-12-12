@@ -1,4 +1,5 @@
 import { allFlowPropertiesOf, valuePropertyOfSymbolId } from '../engine/sysml/connectorEnds';
+import { constraintPropertiesOf } from '../engine/sysml/parametric';
 import type {
   SysmlRepository,
   SysmlDefinition,
@@ -1319,6 +1320,8 @@ function validateDiagramOwner(repo: SysmlRepository, diagramKind: string, ownerI
   const legal: Record<string, readonly string[]> = {
     bdd: ['Model', 'Package', 'Block', 'ConstraintBlock'],
     ibd: ['Block', 'ConstraintBlock'],
+    // SysML 1.6 §10.2: the par frame is a Block or a ConstraintBlock.
+    parametric: ['Block', 'ConstraintBlock'],
     requirements: ['Model', 'Package', 'Requirement'],
     rtm: ['Model', 'Package', 'Requirement'],
     // UML 2.5.1 §18.1.3: a Classifier owns use cases (Classifier::ownedUseCase); Cameo allows a Use Case diagram under a Block.
@@ -2399,6 +2402,13 @@ function executeSysmlCommandCore(
         return reject(
           'INVALID_PROPERTY_TYPE',
           `Flow property must be typed by a ValueType, Enumeration, Signal, Block or InterfaceBlock, but "${typeDef.name}" is a ${typeDef.kind}.`,
+          intent.ownerBlockId,
+        );
+      }
+      if (typeDef && intent.propertyKind === 'constraint' && typeDef.kind !== 'constraintBlock') {
+        return reject(
+          'INVALID_PROPERTY_TYPE',
+          `Constraint property must be typed by a ConstraintBlock, but "${typeDef.name}" is a ${typeDef.kind}.`,
           intent.ownerBlockId,
         );
       }
@@ -3718,7 +3728,25 @@ function executeSysmlCommandCore(
     const ibdContextId = diagramKind === 'ibd'
       ? (isBlockIbdContext ? command.diagramId : (state.repository.diagrams[command.diagramId]?.contextElementId ?? state.repository.diagrams[command.diagramId]?.ownerId))
       : undefined;
+    const parametricDiagram = state.repository.diagrams[command.diagramId]?.diagramKind === 'parametric'
+      ? state.repository.diagrams[command.diagramId] : undefined;
+    const parametricContextId = parametricDiagram ? (parametricDiagram.contextElementId ?? parametricDiagram.ownerId) : undefined;
     for (const elementId of command.elementIds) {
+      if (parametricContextId) {
+        // SysML 1.6 §10.2: a par diagram shows the constraint properties and value properties (own or nested, as
+        // `part/.../property`) of its context Block, and the binding connectors owned by it.
+        const contextIsBlock = state.repository.definitions[parametricContextId]?.kind === 'block';
+        const isValueSymbol = contextIsBlock && Boolean(valuePropertyOfSymbolId(state.repository, parametricContextId, elementId));
+        const isConstraintProperty = contextIsBlock && constraintPropertiesOf(state.repository, parametricContextId).some(property => property.id === elementId);
+        const binding = state.repository.connectors[elementId];
+        const isBindingOfContext = Boolean(binding && binding.kind === 'binding' && binding.ownerId === parametricContextId);
+        if (!isValueSymbol && !isConstraintProperty && !isBindingOfContext) {
+          return reject('INVALID_DIAGRAM_ELEMENT', `Element '${elementId}' cannot be rendered on this Parametric Diagram: it shows the constraint properties, value properties and bindings of its context.`, elementId);
+        }
+        if (isValueSymbol) valueSymbolIds.add(elementId);
+        if (!requestedElementIds.includes(elementId)) requestedElementIds.push(elementId);
+        continue;
+      }
       // A value property symbol of the IBD (`sysSpeed`, `motor/speed`) is presented under its presentation id.
       if (ibdContextId && valuePropertyOfSymbolId(state.repository, ibdContextId, elementId)) {
         valueSymbolIds.add(elementId);

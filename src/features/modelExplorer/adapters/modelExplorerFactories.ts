@@ -526,6 +526,7 @@ export function createDiagramDefinition(options: {
   const defaultBase = options.diagramKind === 'useCase' ? 'UseCaseDiagram'
     : options.diagramKind === 'activity' ? 'ActivityDiagram'
     : options.diagramKind === 'sequence' ? 'SequenceDiagram'
+    : options.diagramKind === 'parametric' ? 'ParametricDiagram'
     : options.diagramKind === 'stateMachine' ? 'StateMachineDiagram'
     : options.diagramKind.toUpperCase();
   const name = options.name ?? generateUniqueName(defaultBase, options.existingNames ?? []);

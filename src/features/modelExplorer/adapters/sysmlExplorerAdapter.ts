@@ -156,6 +156,7 @@ const EXECUTABLE_EXPLORER_KINDS = new Set([
   'sharedPart',
   'reference',
   'valueProperty',
+  'constraintProperty',
   'port',
   'fullPort',
   'proxyPort',
@@ -876,7 +877,8 @@ export function createSysmlExplorerAdapter(harness: SysmlExplorerAdapterHarness)
           if (cap.allowed && executable) {
             caps.push({
               id: `create:${cap.metaclass}`,
-              kind: cap.category === 'feature' ? 'createOwnedFeature' : 'createElement',
+              // The tree offers a Constraint Property as an element-creation command (it asks for the ConstraintBlock that types it).
+              kind: cap.category === 'feature' && cap.metaclass !== 'ConstraintProperty' ? 'createOwnedFeature' : 'createElement',
               label: cap.label,
               enabled: true,
               elementKind: cap.metaclass,
@@ -1138,8 +1140,8 @@ export function createSysmlExplorerAdapter(harness: SysmlExplorerAdapterHarness)
           }
 
           const requestedKind = canonicalKindToExplorerKind(command.elementKind);
-          const propertyKind = ['part', 'sharedPart', 'reference', 'valueProperty'].includes(requestedKind)
-            ? requestedKind === 'reference' ? 'reference' : requestedKind === 'valueProperty' ? 'value' : 'part'
+          const propertyKind = ['part', 'sharedPart', 'reference', 'valueProperty', 'constraintProperty'].includes(requestedKind)
+            ? requestedKind === 'reference' ? 'reference' : requestedKind === 'valueProperty' ? 'value' : requestedKind === 'constraintProperty' ? 'constraint' : 'part'
             : undefined;
           const portKind = ({ proxyPort: 'proxyPort', fullPort: 'fullPort', flowPort: 'flowPort' } as Record<string, CanonicalPortKind>)[requestedKind];
           const plan = propertyKind
@@ -1519,6 +1521,26 @@ export function createSysmlExplorerAdapter(harness: SysmlExplorerAdapterHarness)
                   severity: 'error' as const,
                   message: d.message,
                 })),
+              };
+            }
+            const result = dispatchCommand(plan.command as SysmlEditorCommand);
+            const updatedBlock = result.repository.definitions[ownerId] as BlockDefinition | undefined;
+            const createdProp = updatedBlock?.properties?.[(updatedBlock.properties?.length ?? 1) - 1];
+            return toExplorerResult(result, createdProp ? [createdProp.id] : []);
+          }
+
+          if (requestedKind === 'constraintProperty') {
+            const plan = buildCreateOwnedPropertyCommand(repo, {
+              ownerBlockId: ownerId,
+              propertyKind: 'constraint',
+              typeId: command.typeId,
+              name: command.name,
+            });
+            if (!plan.ok || !plan.command) {
+              return {
+                committed: false,
+                revision: repo.revision,
+                diagnostics: plan.diagnostics.map(d => ({ code: d.code, severity: 'error' as const, message: d.message })),
               };
             }
             const result = dispatchCommand(plan.command as SysmlEditorCommand);

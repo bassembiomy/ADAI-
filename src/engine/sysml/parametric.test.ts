@@ -62,11 +62,11 @@ describe('parametric bindings', () => {
     expect(plan(model(), { propertyId: 'car.mass' }, { propertyId: 'car.newton', parameterId: 'nope' }).diagnostics.map(d => d.code)).toContain('UNKNOWN_CONSTRAINT_PARAMETER');
   });
 
-  it('rejects part properties, unknown properties, a value bound to itself and a non-Block context', () => {
+  it('rejects part properties, unknown properties, a value bound to itself and a context that is neither a Block nor a ConstraintBlock', () => {
     expect(plan(model(), { propertyId: 'car.engine' }, { propertyId: 'car.mass' }).diagnostics.map(d => d.code)).toContain('INVALID_PARAMETRIC_END');
     expect(plan(model(), { propertyId: 'ghost' }, { propertyId: 'car.mass' }).diagnostics.map(d => d.code)).toContain('MISSING_CONNECTOR_ENDPOINT');
     expect(plan(model(), { propertyId: 'car.mass' }, { propertyId: 'car.mass' }).diagnostics.map(d => d.code)).toContain('SELF_CONNECTOR');
-    const notBlock = buildCreateParametricBindingCommand(model(), { contextId: 'newton', source: { propertyId: 'x' }, target: { propertyId: 'y' } });
+    const notBlock = buildCreateParametricBindingCommand(model(), { contextId: 'real', source: { propertyId: 'x' }, target: { propertyId: 'y' } });
     expect(notBlock.diagnostics.map(d => d.code)).toContain('INVALID_PARAMETRIC_CONTEXT');
   });
 

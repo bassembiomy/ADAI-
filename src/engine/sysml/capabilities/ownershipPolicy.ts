@@ -109,7 +109,6 @@ export const OWNERSHIP_MATRIX: Record<string, readonly MetaclassKind[]> = {
     'ConstraintProperty',
     'Constraint',
     'Parameter',
-    'Operation',
     'Comment',
     'Rationale',
   ],

@@ -1,6 +1,7 @@
 import type { ConnectorUsage, SysmlRepository } from './model';
 import { classifyDeletionTarget } from './policy';
 import { connectorEndOf } from './connectorEnds';
+import { isParametricEnd } from './parametric';
 import { findInterfaceFlowOwner, findPortOwner, findPropertyOwner, PATH_SEPARATOR, resolveOccurrenceKey } from './partOccurrences';
 import { activityNestedIds, clearActivityReferences } from './activity';
 import { clearInteractionReferences, interactionNestedIds, interactionReferencesTo } from './interaction';
@@ -172,6 +173,12 @@ function featureTargets(repo: SysmlRepository, ids: Iterable<string>): Array<{ i
 
 /** A connector depends on a deleted element when its owner, a path segment or its port is deleted. */
 function pathConnectorTouches(connector: ConnectorUsage, deleted: ReadonlySet<string>): boolean {
+  // A parametric binding end names a property (and its parameter, and a part path for a nested end).
+  for (const end of [connector.sourceEnd, connector.targetEnd]) {
+    if (!isParametricEnd(end)) continue;
+    if (deleted.has(end.propertyId) || (end.parameterId && deleted.has(end.parameterId))
+      || (end.propertyPath ?? []).some(step => deleted.has(step))) return true;
+  }
   for (const side of ['source', 'target'] as const) {
     const end = connectorEndOf(connector, side);
     if (!end) continue;
@@ -273,6 +280,11 @@ export function analyzeMutation(repo: SysmlRepository, command: SysmlCommand): M
     if (definition?.kind !== 'block') continue;
     for (const property of definition.properties) goneFeatureIds.add(property.id);
     for (const port of definition.ports) goneFeatureIds.add(port.id);
+  }
+  // The parameters of a deleted ConstraintBlock go with it; bindings on them are removed too.
+  for (const id of deleted) {
+    const definition = repo.definitions[id];
+    if (definition?.kind === 'constraintBlock') for (const parameter of definition.parameters) goneFeatureIds.add(parameter.id);
   }
   const goneForConnectors = new Set([...deleted, ...goneFeatureIds]);
   for (const connId in repo.connectors) {

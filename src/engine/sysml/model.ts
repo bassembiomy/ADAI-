@@ -261,7 +261,7 @@ export type SysmlUsage = PartUsage | PortUsage;
  * context Block and, when that property is a constraint property, the parameter
  * of its ConstraintBlock that is bound.
  */
-export interface ParametricEnd { propertyId: string; parameterId?: string; }
+export interface ParametricEnd { propertyId: string; parameterId?: string; /** SysML 1.6 §8.3.2.4 NestedConnectorEnd: the part properties, from the context Block, that lead to the Block owning `propertyId`. */ propertyPath?: string[]; }
 export interface ConnectorUsage { id: string; kind: 'assembly' | 'delegation' | 'binding'; ownerId: string; sourcePortId: string; targetPortId: string;
   /** Present on a parametric binding; `sourcePortId`/`targetPortId` then hold the property ids. */
   sourceEnd?: ParametricEnd | ConnectorEnd; targetEnd?: ParametricEnd | ConnectorEnd; itemFlowId?: string; sourceParameterId?: string; targetParameterId?: string; itemProperty?: string; itemMultiplicity?: Multiplicity; itemUnit?: string; }

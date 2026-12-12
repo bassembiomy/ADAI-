@@ -138,6 +138,8 @@ const loadPlantUmlWorkspace = () => import('./components/plantuml/PlantUmlWorksp
 const PlantUmlWorkspace = lazy(() => loadPlantUmlWorkspace().then(m => ({ default: m.PlantUmlWorkspace })));
 const loadUseCaseWorkspace = () => import('./components/sysml/UseCaseWorkspace');
 const UseCaseWorkspace = lazy(() => loadUseCaseWorkspace().then(m => ({ default: m.UseCaseWorkspace })));
+const loadParametricWorkspace = () => import('./components/sysml/ParametricWorkspace');
+const ParametricWorkspace = lazy(() => loadParametricWorkspace().then(m => ({ default: m.ParametricWorkspace })));
 const loadActivityWorkspace = () => import('./components/sysml/ActivityWorkspace');
 const ActivityWorkspace = lazy(() => loadActivityWorkspace().then(m => ({ default: m.ActivityWorkspace })));
 const loadSequenceWorkspace = () => import('./components/sysml/SequenceWorkspace');
@@ -147,7 +149,7 @@ const HmiWorkspace = lazy(() => loadHmiWorkspace().then(m => ({ default: m.HmiWo
 const WorkspaceLoading = () => (
   <div className="absolute inset-0 flex items-center justify-center text-sm text-gray-500">Loading workspace…</div>
 );
-const WORKSPACE_PREFETCH_LOADERS = [loadXbridgesWorkspace, loadVLabWorkspace, loadHILWorkspace, loadEntropyWorkspace, loadPlantUmlWorkspace, loadUseCaseWorkspace, loadActivityWorkspace, loadSequenceWorkspace, loadHmiWorkspace];
+const WORKSPACE_PREFETCH_LOADERS = [loadXbridgesWorkspace, loadVLabWorkspace, loadHILWorkspace, loadEntropyWorkspace, loadPlantUmlWorkspace, loadUseCaseWorkspace, loadActivityWorkspace, loadParametricWorkspace, loadSequenceWorkspace, loadHmiWorkspace];
 // Heavy export libraries are loaded on demand to keep them out of the startup bundle.
 const loadXlsx = () => import('xlsx');
 const loadJsPdf = () => import('jspdf').then(m => m.jsPDF);
@@ -162,6 +164,7 @@ import { TraceabilityMatrix as CanonicalTraceabilityMatrix } from './components/
 import { BlockPropertiesEditor } from './components/sysml/BlockPropertiesEditor';
 import { FlowPropertiesEditor, FLOW_TYPE_STEREOTYPES } from './components/sysml/FlowPropertiesEditor';
 import { SysmlPropertyPanel } from './components/sysml/SysmlPropertyPanel';
+import { ConstraintBlockEditor } from './components/sysml/ConstraintBlockEditor';
 import { RequirementReferencePicker } from './components/sysml/RequirementReferencePicker';
 import { sysmlCommandToEditorCommand } from './components/sysml/sysmlCommandAdapter';
 import { migrateV3ToV4 } from './engine/sysml/persistence/migrateV3ToV4';
@@ -364,7 +367,7 @@ interface Point {
 }
 
 type ManagedWindowId = 'hmi' | 'pid' | 'rtm' | 'allocation' | 'doe';
-type DiagramMode = 'statemachine' | 'bdd' | 'ibd' | 'requirements' | 'package' | 'xbridges' | 'vlab' | 'hil' | 'entropy' | 'plantuml' | 'useCase' | 'activity' | 'sequence';
+type DiagramMode = 'statemachine' | 'bdd' | 'ibd' | 'requirements' | 'package' | 'xbridges' | 'vlab' | 'hil' | 'entropy' | 'plantuml' | 'useCase' | 'activity' | 'sequence' | 'parametric';
 
 type ConnectionErrorItem = ErrorItem & {
   connectionDiagnostic?: ConnectionPolicyDiagnostic;
@@ -16049,6 +16052,20 @@ const ADIA = () => {
                 </Suspense>
               )}
 
+              {diagramMode === 'parametric' && (
+                <Suspense fallback={<WorkspaceLoading />}>
+                <ParametricWorkspace
+                  key={activeSysmlDiagramId}
+                  repository={canonicalSysmlRepository}
+                  diagramId={activeSysmlDiagramId}
+                  diagramPresentations={sysmlDiagramPresentations}
+                  onExecute={handleExecuteSysmlCommand}
+                  onSelect={setSelectedIds}
+                  authorizedBaselineIds={authorizedBaselineIds}
+                />
+                </Suspense>
+              )}
+
               {diagramMode === 'sequence' && (
                 <Suspense fallback={<WorkspaceLoading />}>
                 <SequenceWorkspace
@@ -16184,7 +16201,7 @@ const ADIA = () => {
                 </Suspense>
               )}
 
-              {!xBridgesStateId && !['xbridges', 'vlab', 'hil', 'entropy', 'useCase', 'activity', 'sequence'].includes(diagramMode) && (
+              {!xBridgesStateId && !['xbridges', 'vlab', 'hil', 'entropy', 'useCase', 'activity', 'sequence', 'parametric'].includes(diagramMode) && (
                 <>
 
               {/* Canvas Toolbar */}
@@ -18606,6 +18623,14 @@ const ADIA = () => {
                     selection={{ repository: inspectorRepoV4, elementId: inspectedElementId ?? selectedIds[0] }}
                     onExecuteCommand={dispatchInspectorCommand}
                   />
+                  {canonicalSysmlRepository.definitions[selectedIds[0]]?.kind === 'constraintBlock' && (
+                    <ConstraintBlockEditor
+                      key={selectedIds[0]}
+                      repository={canonicalSysmlRepository}
+                      constraintBlockId={selectedIds[0]}
+                      onExecute={handleExecuteSysmlCommand}
+                    />
+                  )}
                 </>
               ) : (
                 <div className="text-center py-8 text-[#666]">
