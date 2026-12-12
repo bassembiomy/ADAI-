@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { openDefaultDiagram, createPackageDiagram, openNewBlockIbd } from './sysmlNavigation';
 
 /**
  * Task 7 — Browser-level semantic workflows with real application reload
@@ -105,7 +106,7 @@ async function createCanvasBlock(page: import('@playwright/test').Page, name?: s
   }).toBe(1);
   if (name) {
     await filterTree(page, '');
-    const row = page.locator(`.model-tree-row[data-semantic-id="${created}"]`);
+    const row = page.locator(`.model-tree-row[data-node-id="sysml:element:${created}"]`);
     await row.click({ button: 'right' });
     await page.getByRole('menuitem', { name: /^Rename/ }).click();
     const nameInput = row.getByRole('textbox');
@@ -129,7 +130,7 @@ async function createTreeBlock(page: import('@playwright/test').Page, name: stri
     if (fresh.length === 1) created = fresh[0];
     return fresh.length;
   }).toBe(1);
-  const row = page.locator(`.model-tree-row[data-semantic-id="${created}"]`);
+  const row = page.locator(`.model-tree-row[data-node-id="sysml:element:${created}"]`);
   await row.click({ button: 'right' });
   await page.getByRole('menuitem', { name: /^Rename/ }).click();
   const nameInput = row.getByRole('textbox');
@@ -163,7 +164,12 @@ async function reloadAndReopenProject(page: import('@playwright/test').Page, sav
   await page.reload();
   await page.waitForLoadState('domcontentloaded');
   await dismissOverlay(page);
+  await page.waitForFunction(() => Boolean((window as any).__adiaTestHooks?.getRenderedHydrationSequence), null, { timeout: 30000 });
+  const sequenceBefore = await page.evaluate(() => (window as any).__adiaTestHooks.getRenderedHydrationSequence());
   await page.locator('input[type="file"][accept=".adia,.json"]').setInputFiles(savedPath);
+  // The file is read and hydrated asynchronously: wait until the reopened project is committed and rendered.
+  await expect.poll(() => page.evaluate(() => (window as any).__adiaTestHooks.getRenderedHydrationSequence()), { timeout: 15000 })
+    .toBeGreaterThan(sequenceBefore);
 }
 
 function typeSelectionPrompt(page: import('@playwright/test').Page) {
@@ -182,7 +188,7 @@ test.describe('SysML v1.6 Diagram Interaction Corrections End-to-End Gates', () 
   test('BDD connection pen immediately creates a typed property Association', async ({ page }) => {
     test.setTimeout(60000);
     await openModeler(page);
-    await page.getByRole('button', { name: 'SysML BDD' }).click();
+    await openDefaultDiagram(page, 'bdd');
     const diagramId = await page.evaluate(() => (window as any).__adiaTestHooks.getActiveDiagramId());
     const seeded = await page.evaluate(({ diagramId }) => {
       const execute = (window as any).__sysmlExecuteCommand;
@@ -243,7 +249,7 @@ test.describe('SysML v1.6 Diagram Interaction Corrections End-to-End Gates', () 
     test.setTimeout(120000);
     await openModeler(page);
 
-    await page.getByRole('button', { name: 'SysML BDD' }).click();
+    await openDefaultDiagram(page, 'bdd');
     const ownerId = await createCanvasBlock(page, 'OwnerBlock');
     const typeBlockId = await createCanvasBlock(page, 'TypeBlock');
     // Canvas Blocks spawn stacked: move the type Block aside so the owner stays clickable.
@@ -254,28 +260,21 @@ test.describe('SysML v1.6 Diagram Interaction Corrections End-to-End Gates', () 
     const ownerNode = page.locator(`#adia-diagram-canvas [data-semantic-id="${ownerId}"]`);
     await expect(ownerNode).toBeVisible({ timeout: 10000 });
 
-    // 1. Standard Port from canvas: explicit no-type exception, no prompt.
-    await ownerNode.click();
-    await page.getByRole('button', { name: '+Std', exact: true }).click();
-    await expect.poll(async () => portCount(page, ownerId)).toBe(1);
-    await expect(typeSelectionPrompt(page)).toHaveCount(0);
-    let ports = await portsOf(page, ownerId);
-    expect(ports[0].portKind).toBe('umlPort');
-    expect(ports[0].typeId).toBeFalsy();
+    // Ports are created untyped from the canvas and the tree, with no type chooser; the type is set afterwards in the
+    // port's Properties panel, as in Cameo (Specification > Type). SysML 1.6 constrains the type per port kind.
+    // 1. Every port kind from the BDD canvas toolbar: created on the selected Block, untyped, no prompt.
+    const canvasKinds = [['Standard', 'umlPort'], ['Proxy', 'proxyPort'], ['Full', 'fullPort'], ['Flow', 'flowPort']] as const;
+    for (const [index, [label, portKind]] of canvasKinds.entries()) {
+      await ownerNode.click();
+      await page.getByRole('button', { name: label, exact: true }).click();
+      await expect.poll(async () => portCount(page, ownerId)).toBe(index + 1);
+      await expect(typeSelectionPrompt(page)).toHaveCount(0);
+      const created = (await portsOf(page, ownerId))[index];
+      expect(created.portKind).toBe(portKind);
+      expect(created.typeId).toBeFalsy();
+    }
 
-    // 2. ProxyPort from canvas with no InterfaceBlock: empty candidates, no silent selection.
-    await ownerNode.click();
-    await page.getByRole('button', { name: '+Prx', exact: true }).click();
-    const proxyPrompt = typeSelectionPrompt(page);
-    await expect(proxyPrompt).toBeVisible();
-    await expect(proxyPrompt).toContainText(/Select Type for Proxy Port/i);
-    await expect(proxyPrompt).toContainText(/Compatible Types \(0\)/);
-    await expect(proxyPrompt).toContainText(/No compatible existing types found in the model\./);
-    // Wrong-type candidates are excluded: existing Blocks are not offered for ProxyPort.
-    await expect(proxyPrompt.getByRole('button', { name: typeBlockName })).toHaveCount(0);
-    await expect.poll(async () => portCount(page, ownerId)).toBe(1);
-
-    // 3. Wrong-type ProxyPort is rejected by the gateway with a structured diagnostic and no mutation.
+    // 2. Wrong-type ProxyPort is rejected by the gateway with a structured diagnostic and no mutation.
     const wrongTypeResult = await page.evaluate(({ owner, wrongType }) => {
       return (window as any).__sysmlExecuteCommand?.({
         type: 'createOwnedFeature',
@@ -284,98 +283,51 @@ test.describe('SysML v1.6 Diagram Interaction Corrections End-to-End Gates', () 
     }, { owner: ownerId, wrongType: typeBlockId });
     expect(wrongTypeResult.committed).toBe(false);
     expect(wrongTypeResult.diagnostics.some((d: any) => d.code === 'INVALID_PROXY_PORT_TYPE')).toBe(true);
-    await expect.poll(async () => portCount(page, ownerId)).toBe(1);
-
-    // 4. CreateNewType is a separate explicit action that creates the InterfaceBlock and resumes.
-    const defsBefore = new Set(await repoDefinitionIds(page));
-    await proxyPrompt.getByRole('button', { name: 'Create New Type' }).click();
-    await expect(proxyPrompt).toHaveCount(0);
-    await expect.poll(async () => portCount(page, ownerId)).toBe(2);
-    const interfaceId = (await repoDefinitionIds(page)).find(id => !defsBefore.has(id))!;
-    const interfaceKind = await page.evaluate(id => (window as any).__sysmlRepository.definitions[id]?.kind, interfaceId);
-    expect(interfaceKind).toBe('interface');
-    const interfaceName = await page.evaluate(id => (window as any).__sysmlRepository.definitions[id]?.name, interfaceId);
-    ports = await portsOf(page, ownerId);
-    expect(ports[1].portKind).toBe('proxyPort');
-    expect(ports[1].typeId).toBe(interfaceId);
-
-    // 5. FullPort from canvas: wrong-type InterfaceBlock excluded, Confirm disabled without choice.
-    await ownerNode.click();
-    await page.getByRole('button', { name: '+Full', exact: true }).click();
-    const fullPrompt = typeSelectionPrompt(page);
-    await expect(fullPrompt).toBeVisible();
-    await expect(fullPrompt).toContainText(/Select Type for Full Port/i);
-    await expect(fullPrompt.getByRole('button', { name: interfaceName })).toHaveCount(0);
-    await expect(fullPrompt.getByRole('button', { name: typeBlockName })).toHaveCount(1);
-    await expect(fullPrompt.getByRole('button', { name: 'Confirm' })).toBeDisabled();
-    await fullPrompt.getByRole('button', { name: typeBlockName }).click();
-    await fullPrompt.getByRole('button', { name: 'Confirm' }).click();
-    await expect(fullPrompt).toHaveCount(0);
-    await expect.poll(async () => portCount(page, ownerId)).toBe(3);
-    ports = await portsOf(page, ownerId);
-    expect(ports[2].portKind).toBe('fullPort');
-    expect(ports[2].typeId).toBe(typeBlockId);
-
-    // 6. FlowPort from canvas: cancel creates nothing; explicit choice creates the typed port.
-    await ownerNode.click();
-    await page.getByRole('button', { name: '+Flow', exact: true }).click();
-    const flowPrompt = typeSelectionPrompt(page);
-    await expect(flowPrompt).toBeVisible();
-    await flowPrompt.getByRole('button', { name: 'Cancel' }).click();
-    await expect(flowPrompt).toHaveCount(0);
-    await expect.poll(async () => portCount(page, ownerId)).toBe(3);
-    await ownerNode.click();
-    await page.getByRole('button', { name: '+Flow', exact: true }).click();
-    await expect(flowPrompt).toBeVisible();
-    await flowPrompt.getByRole('button', { name: typeBlockName }).click();
-    await flowPrompt.getByRole('button', { name: 'Confirm' }).click();
-    await expect(flowPrompt).toHaveCount(0);
     await expect.poll(async () => portCount(page, ownerId)).toBe(4);
-    ports = await portsOf(page, ownerId);
-    expect(ports[3].portKind).toBe('flowPort');
-    expect(ports[3].typeId).toBe(typeBlockId);
 
-    // 7. Tree ProxyPort with explicit InterfaceBlock selection.
+    // 3. An InterfaceBlock created from the tree, then each port kind from the owner's tree context menu.
     await filterTree(page, '');
-    const ownerRow = page.locator(`.model-tree-row[data-semantic-id="${ownerId}"]`);
-    await ownerRow.click({ button: 'right' });
-    await page.getByRole('menuitem', { name: /^Proxy Port$/ }).click();
-    const treeProxyPrompt = typeSelectionPrompt(page);
-    await expect(treeProxyPrompt).toBeVisible();
-    await treeProxyPrompt.getByRole('button', { name: interfaceName }).click();
-    await treeProxyPrompt.getByRole('button', { name: 'Confirm' }).click();
-    await expect(treeProxyPrompt).toHaveCount(0);
-    await expect.poll(async () => portCount(page, ownerId)).toBe(5);
-    ports = await portsOf(page, ownerId);
-    expect(ports[4].portKind).toBe('proxyPort');
-    expect(ports[4].typeId).toBe(interfaceId);
+    const defsBefore = new Set(await repoDefinitionIds(page));
+    await page.locator('.model-tree-row[data-semantic-id="model"]').click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Interface Block', exact: true }).click();
+    await expect.poll(async () => (await repoDefinitionIds(page)).filter(id => !defsBefore.has(id)).length).toBe(1);
+    const interfaceId = (await repoDefinitionIds(page)).find(id => !defsBefore.has(id))!;
+    expect(await page.evaluate(id => (window as any).__sysmlRepository.definitions[id]?.kind, interfaceId)).toBe('interface');
+    const interfaceName = await page.evaluate(id => (window as any).__sysmlRepository.definitions[id]?.name, interfaceId);
 
-    // 8. Tree FullPort and Legacy FlowPort with explicit type selection.
-    await ownerRow.click({ button: 'right' });
-    await page.getByRole('menuitem', { name: /^Full Port$/ }).click();
-    const treeFullPrompt = typeSelectionPrompt(page);
-    await expect(treeFullPrompt).toBeVisible();
-    await treeFullPrompt.getByRole('button', { name: typeBlockName }).click();
-    await treeFullPrompt.getByRole('button', { name: 'Confirm' }).click();
-    await expect(treeFullPrompt).toHaveCount(0);
-    await expect.poll(async () => portCount(page, ownerId)).toBe(6);
+    const ownerRow = page.locator(`.model-tree-row[data-node-id="sysml:element:${ownerId}"]`);
+    const treeKinds = [[/^Proxy Port$/, 'proxyPort'], [/^Full Port$/, 'fullPort'], [/^Legacy Flow Port$/, 'flowPort'], [/^Port$/, 'umlPort']] as const;
+    for (const [index, [menuName, portKind]] of treeKinds.entries()) {
+      await ownerRow.click({ button: 'right' });
+      await page.getByRole('menuitem', { name: menuName }).first().click();
+      await expect.poll(async () => portCount(page, ownerId)).toBe(5 + index);
+      await expect(typeSelectionPrompt(page)).toHaveCount(0);
+      expect((await portsOf(page, ownerId))[4 + index].portKind).toBe(portKind);
+    }
 
-    await ownerRow.click({ button: 'right' });
-    await page.getByRole('menuitem', { name: /^Legacy Flow Port$/ }).click();
-    const treeFlowPrompt = typeSelectionPrompt(page);
-    await expect(treeFlowPrompt).toBeVisible();
-    await treeFlowPrompt.getByRole('button', { name: typeBlockName }).click();
-    await treeFlowPrompt.getByRole('button', { name: 'Confirm' }).click();
-    await expect(treeFlowPrompt).toHaveCount(0);
-    await expect.poll(async () => portCount(page, ownerId)).toBe(7);
+    // 4. Types are set in the Properties panel. A ProxyPort typed by a Block (not an InterfaceBlock) is refused and
+    // leaves the port unchanged (SysML 1.6 §9.3.2.11); the InterfaceBlock is accepted. Full and flow ports take a Block.
+    const typePort = async (portIndex: number, typeName: string) => {
+      const port = (await portsOf(page, ownerId))[portIndex];
+      await page.getByRole('button', { name: 'Expand All' }).click();
+      await page.locator(`.model-tree-row[data-node-id="sysml:element:${port.id}"]`).click();
+      const typeSelect = page.locator('select#field-typeId');
+      await expect(typeSelect).toBeVisible();
+      await typeSelect.selectOption({ label: typeName });
+      return port.id;
+    };
+    const proxyId = await typePort(1, typeBlockName);
+    await expect.poll(async () => (await portsOf(page, ownerId)).find(p => p.id === proxyId)?.typeId ?? '').not.toBe(typeBlockId);
+    const dismiss = page.getByRole('alertdialog').getByRole('button', { name: 'Dismiss' });
+    if (await dismiss.count() > 0) await dismiss.first().click();
+    await typePort(1, interfaceName);
+    await expect.poll(async () => (await portsOf(page, ownerId))[1].typeId).toBe(interfaceId);
+    await typePort(2, typeBlockName);
+    await expect.poll(async () => (await portsOf(page, ownerId))[2].typeId).toBe(typeBlockId);
+    await typePort(3, typeBlockName);
+    await expect.poll(async () => (await portsOf(page, ownerId))[3].typeId).toBe(typeBlockId);
 
-    // 9. Tree Standard UML Port creates immediately with no prompt.
-    await ownerRow.click({ button: 'right' });
-    await page.getByRole('menuitem', { name: /^(Standard UML Port|Port)$/ }).first().click();
-    await expect.poll(async () => portCount(page, ownerId)).toBe(8);
-    await expect(typeSelectionPrompt(page)).toHaveCount(0);
-
-    ports = await portsOf(page, ownerId);
+    const ports = await portsOf(page, ownerId);
     expect(ports).toHaveLength(8);
     const portKinds = ports.map(p => p.portKind);
     expect(portKinds).toContain('umlPort');
@@ -395,7 +347,7 @@ test.describe('SysML v1.6 Diagram Interaction Corrections End-to-End Gates', () 
     expect(portsAfter.map(p => p.typeId)).toEqual(ports.map(p => p.typeId));
     expect(await page.evaluate(id => (window as any).__sysmlRepository.definitions[id]?.kind, interfaceId)).toBe('interface');
 
-    await page.getByRole('button', { name: 'SysML BDD' }).click();
+    await openDefaultDiagram(page, 'bdd');
     const ownerAfterReload = page.locator(`#adia-diagram-canvas [data-semantic-id="${ownerId}"]`);
     await expect(ownerAfterReload).toBeVisible({ timeout: 15000 });
     await expect(ownerAfterReload.locator('rect[width="10"][height="10"]')).toHaveCount(8);
@@ -405,7 +357,7 @@ test.describe('SysML v1.6 Diagram Interaction Corrections End-to-End Gates', () 
     test.setTimeout(180000);
     await openModeler(page);
 
-    await page.getByRole('button', { name: 'SysML BDD' }).click();
+    await openDefaultDiagram(page, 'bdd');
     const vehicleId = await createCanvasBlock(page, 'Vehicle');
     const motorId = await createTreeBlock(page, 'Motor');
     const batteryId = await createTreeBlock(page, 'Battery');
@@ -413,7 +365,7 @@ test.describe('SysML v1.6 Diagram Interaction Corrections End-to-End Gates', () 
     // Present Motor and Battery on the BDD canvas so relationships render as edges.
     await filterTree(page, '');
     for (const targetId of [motorId, batteryId]) {
-      await page.locator(`.model-tree-row[data-semantic-id="${targetId}"]`).click({ button: 'right' });
+      await page.locator(`.model-tree-row[data-node-id="sysml:element:${targetId}"]`).click({ button: 'right' });
       await page.getByRole('menuitem', { name: 'Add to Diagram', exact: true }).click();
       await expect(page.locator(`#adia-diagram-canvas [data-semantic-id="${targetId}"]`)).toBeVisible({ timeout: 10000 });
     }
@@ -421,32 +373,23 @@ test.describe('SysML v1.6 Diagram Interaction Corrections End-to-End Gates', () 
     await movePresentation(page, page.locator(`#adia-diagram-canvas [data-semantic-id="${motorId}"]`), 260, 0);
     await movePresentation(page, page.locator(`#adia-diagram-canvas [data-semantic-id="${batteryId}"]`), 260, 220);
 
-    // Typed Part Properties through the explicit tree type-selection workflow.
+    // Typed Part Properties: created from the Vehicle tree menu (no type chooser), then typed in the Properties panel
+    // (Cameo: Specification > Type). A part is an owned property of the Block; there is no separate usage record.
     await filterTree(page, '');
-    const vehicleRow = page.locator(`.model-tree-row[data-semantic-id="${vehicleId}"]`);
-    const usagesBefore = new Set(await repoUsageIds(page));
-    await vehicleRow.click({ button: 'right' });
-    await page.getByRole('menuitem', { name: 'Part Property', exact: true }).click();
-    const partPrompt = typeSelectionPrompt(page);
-    await expect(partPrompt).toBeVisible();
-    await expect(partPrompt).toContainText(/Select Type for Part Property/i);
-    await partPrompt.getByRole('button', { name: 'Motor' }).click();
-    await partPrompt.getByRole('button', { name: 'Confirm' }).click();
-    await expect(partPrompt).toHaveCount(0);
-
-    await vehicleRow.click({ button: 'right' });
-    await page.getByRole('menuitem', { name: 'Part Property', exact: true }).click();
-    await expect(partPrompt).toBeVisible();
-    await partPrompt.getByRole('button', { name: 'Battery' }).click();
-    await partPrompt.getByRole('button', { name: 'Confirm' }).click();
-    await expect(partPrompt).toHaveCount(0);
-
-    await expect.poll(async () => (await repoUsageIds(page)).filter(id => !usagesBefore.has(id)).length).toBe(2);
-    const partUsageIds = (await repoUsageIds(page)).filter(id => !usagesBefore.has(id));
-    const firstPartId = partUsageIds[0];
-    const secondPartId = partUsageIds[1];
-    const usageTypes = await page.evaluate(ids => ids.map(id => (window as any).__sysmlRepository.usages[id]?.typeId), partUsageIds);
-    expect(usageTypes).toEqual([motorId, batteryId]);
+    const vehicleRow = page.locator(`.model-tree-row[data-node-id="sysml:element:${vehicleId}"]`);
+    const vehiclePropertyIds = async (): Promise<string[]> => page.evaluate(id =>
+      ((window as any).__sysmlRepository.definitions[id]?.properties ?? []).map((p: any) => p.id), vehicleId);
+    for (const [index, typeName] of ['Motor', 'Battery'].entries()) {
+      await vehicleRow.click({ button: 'right' });
+      await page.getByRole('menuitem', { name: 'Part Property', exact: true }).click();
+      await expect(typeSelectionPrompt(page)).toHaveCount(0);
+      await expect.poll(async () => (await vehiclePropertyIds()).length).toBe(index + 1);
+      // The new property is selected: its Properties panel types it.
+      const typeSelect = page.locator('select#field-typeId');
+      await expect(typeSelect).toBeVisible();
+      await typeSelect.selectOption({ label: typeName });
+    }
+    const [firstPartId, secondPartId] = await vehiclePropertyIds();
     const vehicleProps = await page.evaluate(id => (window as any).__sysmlRepository.definitions[id]?.properties?.map((p: any) => p.typeId), vehicleId);
     expect(vehicleProps).toEqual([motorId, batteryId]);
 
@@ -475,7 +418,7 @@ test.describe('SysML v1.6 Diagram Interaction Corrections End-to-End Gates', () 
     await page.getByRole('menuitem', { name: 'Association', exact: true }).click();
     const assocWizard = relationshipWizard(page);
     await expect(assocWizard.getByText('Target Element')).toBeVisible();
-    await assocWizard.getByRole('button', { name: 'Motor' }).click();
+    await assocWizard.getByRole('button', { name: 'Motor', exact: true }).click();
     await assocWizard.getByRole('button', { name: 'Create', exact: true }).click();
     await expect(assocWizard).toHaveCount(0);
     let freshRels = (await repoRelationshipIds(page)).filter(id => !relsBefore.has(id));
@@ -487,12 +430,12 @@ test.describe('SysML v1.6 Diagram Interaction Corrections End-to-End Gates', () 
     expect(association.targetId).toBe(motorId);
 
     // Dependency Motor -> Battery through the explicit tree relationship wizard.
-    const motorRow = page.locator(`.model-tree-row[data-semantic-id="${motorId}"]`);
+    const motorRow = page.locator(`.model-tree-row[data-node-id="sysml:element:${motorId}"]`);
     await motorRow.click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Dependency', exact: true }).click();
     const depWizard = relationshipWizard(page);
     await expect(depWizard.getByText('Target Element')).toBeVisible();
-    await depWizard.getByRole('button', { name: 'Battery' }).click();
+    await depWizard.getByRole('button', { name: 'Battery', exact: true }).click();
     await depWizard.getByRole('button', { name: 'Create', exact: true }).click();
     await expect(depWizard).toHaveCount(0);
     freshRels = (await repoRelationshipIds(page)).filter(id => !relsBefore.has(id));
@@ -507,7 +450,7 @@ test.describe('SysML v1.6 Diagram Interaction Corrections End-to-End Gates', () 
     // explicit tree relationship wizard — the same explicit tool used for
     // Association/Dependency above.
     await filterTree(page, '');
-    const allocSourceRow = page.locator(`.model-tree-row[data-semantic-id="${firstPartId}"]`);
+    const allocSourceRow = page.locator(`.model-tree-row[data-node-id="sysml:element:${firstPartId}"]`);
     await expect(allocSourceRow).toBeVisible();
     await allocSourceRow.click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Allocation', exact: true }).click();
@@ -529,10 +472,10 @@ test.describe('SysML v1.6 Diagram Interaction Corrections End-to-End Gates', () 
     // every render, so each UI assertion re-filters by the expected live name
     // while the repository carries the semantic assertions.
     const usageName = async (id: string) =>
-      page.evaluate(i => (window as any).__sysmlRepository.usages[i]?.name, id);
+      page.evaluate(([owner, i]) => ((window as any).__sysmlRepository.definitions[owner]?.properties ?? []).find((p: any) => p.id === i)?.name, [vehicleId, id]);
     const firstPartName = await usageName(firstPartId);
     await filterTree(page, firstPartName);
-    const firstPartRow = page.locator(`.model-tree-row[data-semantic-id="${firstPartId}"]`);
+    const firstPartRow = page.locator(`.model-tree-row[data-node-id="sysml:element:${firstPartId}"]`);
     await expect(firstPartRow).toBeVisible();
     await firstPartRow.click({ button: 'right' });
     await page.locator('[role="menuitem"]:has-text("Rename")').first().click();
@@ -560,23 +503,24 @@ test.describe('SysML v1.6 Diagram Interaction Corrections End-to-End Gates', () 
     const vehicleCanvas = page.locator(`#adia-diagram-canvas [data-semantic-id="${vehicleId}"]`);
     await expect(vehicleCanvas).toBeVisible({ timeout: 10000 });
     await vehicleCanvas.click();
-    await page.getByRole('button', { name: '+Std', exact: true }).click();
+    await page.getByRole('button', { name: 'Standard', exact: true }).click();
     await expect.poll(async () => portCount(page, vehicleId)).toBe(1);
 
     const motorCanvas = page.locator(`#adia-diagram-canvas [data-semantic-id="${motorId}"]`);
     await expect(motorCanvas).toBeVisible({ timeout: 10000 });
     await motorCanvas.click();
-    await page.getByRole('button', { name: '+Std', exact: true }).click();
+    await page.getByRole('button', { name: 'Standard', exact: true }).click();
     await expect.poll(async () => portCount(page, motorId)).toBe(1);
 
     const batteryCanvas = page.locator(`#adia-diagram-canvas [data-semantic-id="${batteryId}"]`);
     await expect(batteryCanvas).toBeVisible({ timeout: 10000 });
     await batteryCanvas.click();
-    await page.getByRole('button', { name: '+Std', exact: true }).click();
+    await page.getByRole('button', { name: 'Standard', exact: true }).click();
     await expect.poll(async () => portCount(page, batteryId)).toBe(1);
 
-    // Navigate into Vehicle's IBD and connect boundary-to-part delegation plus part-to-part assembly.
-    await vehicleCanvas.dblclick();
+    // Create Vehicle's IBD from the tree (a double-click on a Block that owns no IBD does not create one) and connect
+    // boundary-to-part delegation plus part-to-part assembly.
+    await openNewBlockIbd(page, vehicleId);
     await expect(page.locator('#adia-diagram-canvas').getByText(/ibd \[Block/i)).toBeVisible();
     const boundaryEndpoint = page.locator('[data-testid="ibd-connector-endpoint"][data-occurrence-id="boundary"]').first();
     await expect(boundaryEndpoint).toBeVisible();
@@ -584,9 +528,9 @@ test.describe('SysML v1.6 Diagram Interaction Corrections End-to-End Gates', () 
     await filterTree(page, 'powerUnit');
     await firstPartRow.click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Add to Diagram', exact: true }).click();
-    const secondPartName = await page.evaluate(id => (window as any).__sysmlRepository.usages[id]?.name, secondPartId);
+    const secondPartName = await usageName(secondPartId);
     await filterTree(page, secondPartName);
-    const secondPartRow = page.locator(`.model-tree-row[data-semantic-id="${secondPartId}"]`);
+    const secondPartRow = page.locator(`.model-tree-row[data-node-id="sysml:element:${secondPartId}"]`);
     await secondPartRow.click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Add to Diagram', exact: true }).click();
     await filterTree(page, '');
@@ -614,14 +558,14 @@ test.describe('SysML v1.6 Diagram Interaction Corrections End-to-End Gates', () 
     expect(assemblyId).toBeTruthy();
 
     const definitionsBefore = (await repoDefinitionIds(page)).sort();
-    const usagesBeforeReload = (await repoUsageIds(page)).sort();
+    const propertiesBeforeReload = await vehiclePropertyIds();
     const relationshipsBefore = (await repoRelationshipIds(page)).sort();
 
     // Real save, real reload, real re-open: no duplicated definitions, usages, or relationships.
     const savedPath = await saveProject(page, 'workflow2.adia');
     await reloadAndReopenProject(page, savedPath);
     await expect.poll(async () => (await repoDefinitionIds(page)).sort()).toEqual(definitionsBefore);
-    await expect.poll(async () => (await repoUsageIds(page)).sort()).toEqual(usagesBeforeReload);
+    await expect.poll(async () => vehiclePropertyIds()).toEqual(propertiesBeforeReload);
     await expect.poll(async () => (await repoRelationshipIds(page)).sort()).toEqual(relationshipsBefore);
 
     const associationAfter = await page.evaluate(id => (window as any).__sysmlRepository.relationships[id], associationId);
@@ -630,9 +574,9 @@ test.describe('SysML v1.6 Diagram Interaction Corrections End-to-End Gates', () 
     const allocationAfter = await page.evaluate(id => (window as any).__sysmlRepository.relationships[id], allocationId);
     expect(allocationAfter.sourceId).toBe(firstPartId);
     expect(allocationAfter.targetId).toBe(batteryId);
-    expect(await page.evaluate(id => (window as any).__sysmlRepository.usages[id]?.name, firstPartId)).toBe('powerUnit');
+    expect(await usageName(firstPartId)).toBe('powerUnit');
 
-    await page.getByRole('button', { name: 'SysML BDD' }).click();
+    await openDefaultDiagram(page, 'bdd');
     await expect(page.locator(`#adia-diagram-canvas [data-semantic-id="${vehicleId}"]`)).toBeVisible({ timeout: 15000 });
     await expect(page.locator(`#adia-diagram-canvas [data-semantic-id="${associationId}"]`)).toBeVisible({ timeout: 10000 });
     await page.locator(`#adia-diagram-canvas [data-semantic-id="${vehicleId}"]`).dblclick();
@@ -644,14 +588,14 @@ test.describe('SysML v1.6 Diagram Interaction Corrections End-to-End Gates', () 
     test.setTimeout(60000);
     await openModeler(page);
 
-    await page.getByRole('button', { name: 'SysML BDD' }).click();
+    await openDefaultDiagram(page, 'bdd');
     const idsBeforeBlock = new Set(await semanticIdsInTree(page));
     await page.getByRole('button', { name: 'Block', exact: true }).click();
     await expect.poll(async () => (await semanticIdsInTree(page)).filter(id => !idsBeforeBlock.has(id)).length).toBe(1);
     const blockId = (await semanticIdsInTree(page)).find(id => !idsBeforeBlock.has(id))!;
 
-    await page.getByRole('button', { name: 'Requirements', exact: true }).click();
-    const blockItem = page.locator(`.model-tree-row[data-semantic-id="${blockId}"]`);
+    await openDefaultDiagram(page, 'requirements');
+    const blockItem = page.locator(`.model-tree-row[data-node-id="sysml:element:${blockId}"]`);
     await blockItem.click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Add to Diagram', exact: true }).click();
     const blockOnReq = page.locator(`#adia-diagram-canvas [data-semantic-id="${blockId}"]`);
@@ -660,8 +604,9 @@ test.describe('SysML v1.6 Diagram Interaction Corrections End-to-End Gates', () 
     // Double-click Block on Requirement diagram: must NOT navigate away to IBD.
     await blockOnReq.dblclick();
     await page.waitForTimeout(500);
-    const reqModeBtn = page.getByRole('button', { name: 'Requirements', exact: true });
-    await expect(reqModeBtn).toHaveClass(/bg-\[var\(--surface-panel\)\]/);
+    // The Requirements diagram stays open (the former mode button is gone: check the active diagram itself).
+    expect(await page.evaluate(() => (window as any).__adiaTestHooks.getDiagramMode())).toBe('requirements');
+    expect(await page.evaluate(() => (window as any).__adiaTestHooks.getActiveDiagramId())).toBe('adia-default-requirements');
 
     // TestCase with a diagram presentation (canvas) and one without (tree only).
     const idsBeforeTc1 = new Set(await semanticIdsInTree(page));
@@ -689,7 +634,7 @@ test.describe('SysML v1.6 Diagram Interaction Corrections End-to-End Gates', () 
 
     // Removing the presentation preserves the repository element.
     await filterTree(page, '');
-    const tc1Row = page.locator(`.model-tree-row[data-semantic-id="${tc1Id}"]`);
+    const tc1Row = page.locator(`.model-tree-row[data-node-id="sysml:element:${tc1Id}"]`);
     await tc1Row.click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Remove from Diagram', exact: true }).click();
     await expect(tc1Presentation).toHaveCount(0);
@@ -748,16 +693,16 @@ test.describe('SysML v1.6 Diagram Interaction Corrections End-to-End Gates', () 
 
     // Undo restores the deleted TestCase; redo re-applies the deletion.
     await page.keyboard.press('Control+z');
-    await expect(page.locator(`.model-tree-row[data-semantic-id="${tc1Id}"]`)).toHaveCount(1);
+    await expect(page.locator(`.model-tree-row[data-node-id="sysml:element:${tc1Id}"]`)).toHaveCount(1);
     expect(await page.evaluate(id => Boolean((window as any).__sysmlRepository.verificationCases[id]), tc1Id)).toBe(true);
     await page.keyboard.press('Control+y');
-    await expect(page.locator(`.model-tree-row[data-semantic-id="${tc1Id}"]`)).toHaveCount(0);
+    await expect(page.locator(`.model-tree-row[data-node-id="sysml:element:${tc1Id}"]`)).toHaveCount(0);
     expect(await page.evaluate(id => Boolean((window as any).__sysmlRepository.verificationCases[id]), tc1Id)).toBe(false);
 
     // Presentation-only deletion still requires confirmation: tc2 carries a
     // diagram presentation but zero relationships.
     await filterTree(page, '');
-    const tc2Row = page.locator(`.model-tree-row[data-semantic-id="${tc2Id}"]`);
+    const tc2Row = page.locator(`.model-tree-row[data-node-id="sysml:element:${tc2Id}"]`);
     await tc2Row.click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Add to Diagram', exact: true }).click();
     await expect(page.locator(`#adia-diagram-canvas [data-semantic-id="${tc2Id}"]`)).toBeVisible({ timeout: 10000 });
@@ -795,7 +740,7 @@ test.describe('SysML v1.6 Diagram Interaction Corrections End-to-End Gates', () 
     await openModeler(page);
 
     // 1. Create Requirement on Requirements diagram.
-    await page.getByRole('button', { name: 'Requirements', exact: true }).click();
+    await openDefaultDiagram(page, 'requirements');
     const reqBefore = new Set(await repoRequirementIds(page));
     await page.getByRole('button', { name: '+ Requirement', exact: true }).click();
     let reqId = '';
@@ -806,7 +751,7 @@ test.describe('SysML v1.6 Diagram Interaction Corrections End-to-End Gates', () 
     }).toBe(1);
 
     // 2. Switch to State Machine mode and create a State through the canvas toolbar.
-    await page.getByRole('button', { name: 'State Machine' }).click();
+    await openDefaultDiagram(page, 'statemachine');
     await page.waitForTimeout(500);
     await page.getByRole('button', { name: 'State', exact: true }).click();
     const stateItem = page.locator('.model-explorer-container [role="treeitem"]:has-text("State")').last();
@@ -815,15 +760,17 @@ test.describe('SysML v1.6 Diagram Interaction Corrections End-to-End Gates', () 
     if (!stateId) throw new Error('State has no semantic ID');
     await stateItem.click();
 
-    // 3. Create the legal State -> Requirement Satisfy link through the inspector.
+    // 3. Create the legal State -> Requirement Satisfy link through the State inspector's Requirements panel
+    // (the former "Add Trace Link" control was replaced by the shared Requirements panel; it commits via the gateway).
     const relsBeforeLink = new Set(await repoRelationshipIds(page));
-    const reqSelect = page.locator('#req-select');
+    const reqPanel = page.getByRole('region', { name: /^Requirements of / });
+    const reqSelect = reqPanel.getByLabel('Requirement', { exact: true });
     await expect(reqSelect).toBeVisible({ timeout: 5000 });
     await reqSelect.selectOption(reqId);
-    const addTraceBtn = page.getByRole('button', { name: /Add Trace Link/i });
-    await expect(addTraceBtn).toBeEnabled();
-    await addTraceBtn.click();
-    await expect(page.locator('span:has-text("«satisfy»")').first()).toBeVisible({ timeout: 5000 });
+    await reqPanel.getByLabel('Link element').selectOption(stateId);
+    await reqPanel.getByLabel('Link kind').selectOption('satisfy');
+    await reqPanel.getByRole('button', { name: 'Link requirement' }).click();
+    await expect(reqPanel.locator('span:has-text("«satisfy»")').first()).toBeVisible({ timeout: 5000 });
 
     const satisfyIds = (await repoRelationshipIds(page)).filter(id => !relsBeforeLink.has(id));
     expect(satisfyIds).toHaveLength(1);
@@ -859,7 +806,7 @@ test.describe('SysML v1.6 Diagram Interaction Corrections End-to-End Gates', () 
     expect(satisfyAfterReload.sourceId).toBe(stateId);
     expect(satisfyAfterReload.targetId).toBe(reqId);
 
-    await page.getByRole('button', { name: 'State Machine' }).click();
+    await openDefaultDiagram(page, 'statemachine');
     await page.waitForTimeout(500);
     const stateRowAfter = page.locator(`.model-explorer-container [role="treeitem"][data-semantic-id="${stateId}"]`);
     await expect(stateRowAfter).toBeVisible({ timeout: 10000 });
@@ -896,62 +843,40 @@ test.describe('SysML v1.6 Diagram Interaction Corrections End-to-End Gates', () 
   test('Workflow 5: Deterministic Package Diagram activation zero/one/many cases', async ({ page }) => {
     await openModeler(page);
 
-    // Case 1: Zero diagrams exist -> clicking Package Diagram automatically creates and activates 1 diagram
-    const packageBtn = page.getByRole('button', { name: 'Package Diagram' });
-    await expect(packageBtn).toBeVisible();
-    await expect(packageBtn).toBeEnabled();
+    // The former "Package Diagram" module button (create-if-none / open-if-one / chooser-if-many) was removed. As in
+    // Cameo, a Package Diagram is created from its owner's context menu and opened from its tree row; each opening
+    // activates the exact diagram, and every diagram keeps its own presentations.
+    const activeId = () => page.evaluate(() => (window as any).__adiaTestHooks.getActiveDiagramId());
+    const presentedPackages = page.locator('#adia-diagram-canvas [data-presentation-kind="package"]');
+    const openRow = async (diagramId: string) => {
+      await filterTree(page, '');
+      await page.locator(`.model-tree-row[data-node-id="sysml:element:${diagramId}"]`).dblclick();
+      await expect.poll(activeId).toBe(diagramId);
+      expect(await page.evaluate(() => (window as any).__adiaTestHooks.getDiagramMode())).toBe('package');
+    };
 
-    await packageBtn.click();
-    await expect(packageBtn).toHaveClass(/bg-\[var\(--surface-panel\)\]/, { timeout: 10000 });
+    // Case 1: the first Package Diagram is created and activated.
+    const firstDiagramId = await createPackageDiagram(page);
     await expect(page.locator('#adia-diagram-canvas')).toBeVisible();
+    expect(await page.evaluate(id => (window as any).__sysmlRepository.diagrams[id]?.diagramKind, firstDiagramId)).toBe('package');
 
-    await filterTree(page, 'Package');
-    const diagrams = page.locator('.model-tree-row[data-kind="diagram"]');
-    await expect(diagrams).toHaveCount(1);
-    const firstDiagramId = await diagrams.first().getAttribute('data-semantic-id');
-    if (!firstDiagramId) throw new Error('Package Diagram has no semantic ID');
+    // Case 2: leaving it for the BDD and reopening its row opens exactly that diagram, with no chooser.
+    await openDefaultDiagram(page, 'bdd');
+    await openRow(firstDiagramId);
+    await expect(page.getByText('Select Package Diagram')).toHaveCount(0);
 
-    // Case 2: Exactly 1 diagram exists -> switching away to BDD and clicking Package Diagram directly opens it without chooser
-    await page.getByRole('button', { name: 'SysML BDD' }).click();
-    await expect(page.getByRole('button', { name: 'SysML BDD' })).toHaveClass(/bg-\[var\(--surface-panel\)\]/);
+    // Case 3: a second Package Diagram is created and becomes the active one.
+    const secondDiagramId = await createPackageDiagram(page);
+    expect(secondDiagramId).not.toBe(firstDiagramId);
+    await expect(page.getByText('Select Package Diagram')).toHaveCount(0);
 
-    await packageBtn.click();
-    await expect(packageBtn).toHaveClass(/bg-\[var\(--surface-panel\)\]/);
-    await expect(page.locator('div:has-text("Select Package Diagram")')).toHaveCount(0);
-
-    // Case 3: Multiple diagrams exist -> create second diagram via tree
-    await filterTree(page, '');
-    const modelRow = page.locator('.model-tree-row[data-semantic-id="model"]');
-    await modelRow.click({ button: 'right' });
-    await page.getByRole('menuitem', { name: 'Package Diagram', exact: true }).click();
-    await filterTree(page, 'Package');
-    await expect(diagrams).toHaveCount(2);
-
-    // Reset activePackageDiagramId to null so resolvePackageDiagramActivation enters chooser mode
-    await page.evaluate(() => {
-      (window as any).__setActivePackageDiagramId?.(null);
-    });
-
-    // Click Package Diagram: chooser dialog appears because 2 diagrams exist and no active diagram is cached
-    await page.getByRole('button', { name: 'Package Diagram' }).click();
-    const chooser = page.locator('div:has-text("Select Package Diagram")').last();
-    await expect(chooser).toBeVisible();
-
-    // Select the second diagram from the chooser
-    const chooserButtons = page.locator('button:has-text("ID:")');
-    await expect(chooserButtons).toHaveCount(2);
-    await chooserButtons.nth(1).click();
-    await expect(page.locator('h3:has-text("Select Package Diagram")')).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Package Diagram' })).toHaveClass(/bg-\[var\(--surface-panel\)\]/);
-
-    // Case 4: Independent presentation restoration between the two package diagrams
+    // Case 4: independent presentations between the two package diagrams.
     await page.getByRole('button', { name: 'Package', exact: true }).click();
-    await expect(page.locator('#adia-diagram-canvas [data-presentation-kind="package"]')).toHaveCount(1);
-
-    // Switch to first diagram via tree double-click
-    await filterTree(page, 'Package');
-    await diagrams.first().dblclick();
-    await expect(page.locator('#adia-diagram-canvas [data-presentation-kind="package"]')).toHaveCount(0);
+    await expect(presentedPackages).toHaveCount(1);
+    await openRow(firstDiagramId);
+    await expect(presentedPackages).toHaveCount(0);
+    await openRow(secondDiagramId);
+    await expect(presentedPackages).toHaveCount(1);
   });
 
   test('Workflow 6a: semantic token roles bind Requirement, State, Port, relationship, selection, warning, and error surfaces', async ({ page }) => {
@@ -978,9 +903,10 @@ test.describe('SysML v1.6 Diagram Interaction Corrections End-to-End Gates', () 
       error: 'var(--sysml-sem-error)',
     });
 
-    // Warning role: selecting a State with no requirements in the repository
-    // renders the accessible warning status with the warning token.
-    await page.getByRole('button', { name: 'State Machine' }).click();
+    // The State inspector's former traceability block (warning status, shield icon, "Add Trace Link") was replaced by
+    // the shared Requirements panel, which carries no role-colored chrome. The State and Requirement roles are bound
+    // where they are still rendered: the Model Explorer kind glyphs.
+    await openDefaultDiagram(page, 'statemachine');
     await page.waitForTimeout(500);
     await page.getByRole('button', { name: 'State', exact: true }).click();
     const stateItem = page.locator('.model-explorer-container [role="treeitem"]:has-text("State")').last();
@@ -988,22 +914,14 @@ test.describe('SysML v1.6 Diagram Interaction Corrections End-to-End Gates', () 
     const stateId = await stateItem.getAttribute('data-semantic-id');
     if (!stateId) throw new Error('State has no semantic ID');
     await stateItem.click();
-    const warningStatus = page.locator('p[role="status"][aria-label="Warning: no requirements exist in the repository"]');
-    await expect(warningStatus).toBeVisible({ timeout: 5000 });
-    await expect(warningStatus).toContainText('Warning:');
-    expect(await warningStatus.getAttribute('style')).toContain(expectedTokens.warning);
+    const reqPanel = page.getByRole('region', { name: /^Requirements of / });
+    await expect(reqPanel).toBeVisible({ timeout: 5000 });
+    await expect(reqPanel).toContainText('No requirements exist in the repository yet.');
+    const glyphStyle = (row: string) => page.locator(row).first().locator('svg').first().getAttribute('style');
+    expect(await glyphStyle(`.model-explorer-container [role="treeitem"][data-semantic-id="${stateId}"]`)).toContain(expectedTokens.state);
 
-    // State role: the traceability header icon uses the state token.
-    const shieldIcon = page.locator('svg.lucide-shield-check');
-    await expect(shieldIcon).toBeVisible();
-    expect(await shieldIcon.getAttribute('style')).toContain(expectedTokens.state);
-
-    // Selection role: the Add Trace Link action uses the selection token
-    // (asserted once requirements exist and the link form renders below).
-    const addTraceBtn = page.getByRole('button', { name: /Add Trace Link/i });
-
-    // Requirement + valid relationship roles: link the State and inspect the badge.
-    await page.getByRole('button', { name: 'Requirements', exact: true }).click();
+    // Requirement role: a Requirement created on the Requirements diagram shows the requirement glyph token.
+    await openDefaultDiagram(page, 'requirements');
     const reqBefore = new Set(await repoRequirementIds(page));
     await page.getByRole('button', { name: '+ Requirement', exact: true }).click();
     let reqId = '';
@@ -1012,26 +930,27 @@ test.describe('SysML v1.6 Diagram Interaction Corrections End-to-End Gates', () 
       if (fresh.length === 1) reqId = fresh[0];
       return fresh.length;
     }).toBe(1);
+    await filterTree(page, '');
+    expect(await glyphStyle(`.model-tree-row[data-node-id="sysml:element:${reqId}"]`)).toContain(expectedTokens.requirement);
 
-    await page.getByRole('button', { name: 'State Machine' }).click();
+    // The State links to the Requirement through the Requirements panel («satisfy» shown on the State).
+    await openDefaultDiagram(page, 'statemachine');
     await page.waitForTimeout(500);
     await page.locator(`.model-explorer-container [role="treeitem"][data-semantic-id="${stateId}"]`).click();
-    await expect(addTraceBtn).toBeVisible({ timeout: 5000 });
-    expect(await addTraceBtn.getAttribute('style')).toContain(expectedTokens.selection);
-    await page.locator('#req-select').selectOption(reqId);
-    await expect(addTraceBtn).toBeEnabled();
-    await addTraceBtn.click();
-    const satisfyBadge = page.locator('span:has-text("«satisfy»")').first();
-    await expect(satisfyBadge).toBeVisible({ timeout: 5000 });
-    expect(await satisfyBadge.getAttribute('style')).toContain(expectedTokens.validRequirementRelationship);
+    await expect(reqPanel.getByLabel('Requirement', { exact: true })).toBeVisible({ timeout: 5000 });
+    await reqPanel.getByLabel('Requirement', { exact: true }).selectOption(reqId);
+    await reqPanel.getByLabel('Link element').selectOption(stateId);
+    await reqPanel.getByLabel('Link kind').selectOption('satisfy');
+    await reqPanel.getByRole('button', { name: 'Link requirement' }).click();
+    await expect(reqPanel.locator('span:has-text("«satisfy»")').first()).toBeVisible({ timeout: 5000 });
 
     // Tree and canvas reference the same semantic Requirement element.
-    await page.getByRole('button', { name: 'Requirements', exact: true }).click();
-    await expect(page.locator(`.model-tree-row[data-semantic-id="${reqId}"]`)).toHaveCount(1);
+    await openDefaultDiagram(page, 'requirements');
+    await expect(page.locator(`.model-tree-row[data-node-id="sysml:element:${reqId}"]`)).toHaveCount(1);
     await expect(page.locator(`#adia-diagram-canvas [data-semantic-id="${reqId}"]`)).toBeVisible({ timeout: 10000 });
 
-    // Each Port kind on canvas resolves its own semantic token role.
-    await page.getByRole('button', { name: 'SysML BDD' }).click();
+    // Each Port kind on canvas resolves its own semantic token role. Toolbar ports are created untyped (no prompt).
+    await openDefaultDiagram(page, 'bdd');
     const ownerId = await createCanvasBlock(page, 'RoleOwner');
     const typeBlockId = await createCanvasBlock(page, 'RoleType');
     // Canvas Blocks spawn stacked: move the type Block aside so the owner stays clickable.
@@ -1040,32 +959,11 @@ test.describe('SysML v1.6 Diagram Interaction Corrections End-to-End Gates', () 
     const ownerNode = page.locator(`#adia-diagram-canvas [data-semantic-id="${ownerId}"]`);
     await expect(ownerNode).toBeVisible({ timeout: 10000 });
 
-    await ownerNode.click();
-    await page.getByRole('button', { name: '+Std', exact: true }).click();
-    await expect.poll(async () => portCount(page, ownerId)).toBe(1);
-
-    await ownerNode.click();
-    await page.getByRole('button', { name: '+Prx', exact: true }).click();
-    const proxyPrompt = typeSelectionPrompt(page);
-    await expect(proxyPrompt).toBeVisible();
-    await proxyPrompt.getByRole('button', { name: 'Create New Type' }).click();
-    await expect.poll(async () => portCount(page, ownerId)).toBe(2);
-
-    await ownerNode.click();
-    await page.getByRole('button', { name: '+Full', exact: true }).click();
-    const fullPrompt = typeSelectionPrompt(page);
-    await expect(fullPrompt).toBeVisible();
-    await fullPrompt.getByRole('button', { name: typeBlockName }).click();
-    await fullPrompt.getByRole('button', { name: 'Confirm' }).click();
-    await expect.poll(async () => portCount(page, ownerId)).toBe(3);
-
-    await ownerNode.click();
-    await page.getByRole('button', { name: '+Flow', exact: true }).click();
-    const flowPrompt = typeSelectionPrompt(page);
-    await expect(flowPrompt).toBeVisible();
-    await flowPrompt.getByRole('button', { name: typeBlockName }).click();
-    await flowPrompt.getByRole('button', { name: 'Confirm' }).click();
-    await expect.poll(async () => portCount(page, ownerId)).toBe(4);
+    for (const [index, kind] of (['Standard', 'Proxy', 'Full', 'Flow'] as const).entries()) {
+      await ownerNode.click();
+      await page.getByRole('button', { name: kind, exact: true }).click();
+      await expect.poll(async () => portCount(page, ownerId)).toBe(index + 1);
+    }
 
     const portStyles = await ownerNode.locator('rect[width="10"][height="10"]').evaluateAll(rects =>
       rects.map(rect => rect.getAttribute('style') ?? '')
@@ -1076,24 +974,22 @@ test.describe('SysML v1.6 Diagram Interaction Corrections End-to-End Gates', () 
     expect(portStyles.some(style => style.includes('var(--sysml-sem-full-port)'))).toBe(true);
     expect(portStyles.some(style => style.includes('var(--sysml-sem-flow-port)'))).toBe(true);
 
-    // Error role: a Value Property request with no compatible ValueType renders
-    // the TYPE_NOT_FOUND error with the error token and creates nothing.
+    // A Value Property requested from the tree with no ValueType in the model is created untyped at once (as in Cameo:
+    // the type is set later in the Properties panel); the former TYPE_NOT_FOUND prompt no longer appears. The error and
+    // warning tokens are bound by the resolver above and by the connection-error dialog (unit-tested).
     const propsBefore = await page.evaluate(id => (window as any).__sysmlRepository.definitions[id]?.properties?.length ?? 0, ownerId);
     await filterTree(page, '');
-    await page.locator(`.model-tree-row[data-semantic-id="${ownerId}"]`).click({ button: 'right' });
+    await page.locator(`.model-tree-row[data-node-id="sysml:element:${ownerId}"]`).click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Value Property' }).first().click();
-    const valuePrompt = typeSelectionPrompt(page);
-    await expect(valuePrompt).toBeVisible();
-    await expect(valuePrompt).toContainText(/TYPE_NOT_FOUND/);
-    const errorBox = valuePrompt.locator('div', { hasText: 'TYPE_NOT_FOUND' }).last();
-    expect(await errorBox.getAttribute('style')).toContain(expectedTokens.error);
-    await valuePrompt.getByRole('button', { name: 'Cancel' }).click();
-    await expect(valuePrompt).toHaveCount(0);
-    expect(await page.evaluate(id => (window as any).__sysmlRepository.definitions[id]?.properties?.length ?? 0, ownerId)).toBe(propsBefore);
+    await expect(typeSelectionPrompt(page)).toHaveCount(0);
+    await expect.poll(() => page.evaluate(id => (window as any).__sysmlRepository.definitions[id]?.properties?.length ?? 0, ownerId))
+      .toBe(propsBefore + 1);
+    const valueProperty = await page.evaluate(id => (window as any).__sysmlRepository.definitions[id].properties.at(-1), ownerId);
+    expect(valueProperty.typeId ?? '').toBe('');
 
     // Selection role on canvas: selecting a committed relationship projects the selection token.
     const relsBefore = new Set(await repoRelationshipIds(page));
-    await page.locator(`.model-tree-row[data-semantic-id="${ownerId}"]`).click({ button: 'right' });
+    await page.locator(`.model-tree-row[data-node-id="sysml:element:${ownerId}"]`).click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Association', exact: true }).click();
     const wizard = relationshipWizard(page);
     await wizard.getByRole('button', { name: typeBlockName }).click();
@@ -1120,19 +1016,19 @@ test.describe('SysML v1.6 Diagram Interaction Corrections End-to-End Gates', () 
 
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
 
-    await page.getByRole('button', { name: 'SysML BDD' }).click();
+    await openDefaultDiagram(page, 'bdd');
     const ownerId = await createCanvasBlock(page);
     const ownerNode = page.locator(`#adia-diagram-canvas [data-semantic-id="${ownerId}"]`);
     await expect(ownerNode).toBeVisible({ timeout: 10000 });
     await ownerNode.click();
-    await page.getByRole('button', { name: '+Std', exact: true }).click();
+    await page.getByRole('button', { name: 'Standard', exact: true }).click();
     await expect.poll(async () => portCount(page, ownerId)).toBe(1);
     const darkPortStroke = await ownerNode.locator('rect[width="10"][height="10"]').first().evaluate(rect =>
       getComputedStyle(rect).getPropertyValue('stroke').trim()
     );
     expect(darkPortStroke).not.toBe('');
 
-    await page.getByRole('button', { name: 'Requirements', exact: true }).click();
+    await openDefaultDiagram(page, 'requirements');
     const reqBefore = new Set(await repoRequirementIds(page));
     await page.getByRole('button', { name: '+ Requirement', exact: true }).click();
     let reqId = '';
@@ -1166,7 +1062,7 @@ test.describe('SysML v1.6 Diagram Interaction Corrections End-to-End Gates', () 
     expect(lightTokens['--sysml-sem-proxy-port']).not.toBe(darkTokens['--sysml-sem-proxy-port']);
     expect(lightTokens['--sysml-sem-error']).not.toBe(darkTokens['--sysml-sem-error']);
 
-    await page.getByRole('button', { name: 'SysML BDD' }).click();
+    await openDefaultDiagram(page, 'bdd');
     const lightPortStroke = await page.locator(`#adia-diagram-canvas [data-semantic-id="${ownerId}"]`).locator('rect[width="10"][height="10"]').first().evaluate(rect =>
       getComputedStyle(rect).getPropertyValue('stroke').trim()
     );
@@ -1203,7 +1099,7 @@ test.describe('SysML v1.6 Diagram Interaction Corrections End-to-End Gates', () 
     // stroke with the selection color, so clear it first; the override then
     // paints the body rect (browsers serialize it as rgb(18, 52, 86)).
     await page.keyboard.press('Escape');
-    await page.getByRole('button', { name: 'Requirements', exact: true }).click();
+    await openDefaultDiagram(page, 'requirements');
     const reqNode = page.locator(`#adia-diagram-canvas [data-semantic-id="${reqId}"]`);
     await expect(reqNode).toBeVisible({ timeout: 15000 });
     await expect.poll(async () => reqNode.evaluate(el =>
@@ -1223,7 +1119,7 @@ test.describe('SysML v1.6 Diagram Interaction Corrections End-to-End Gates', () 
     // The semantic role default is intact: the Requirement element is unchanged
     // and its canvas presentation still resolves after reload.
     expect(await page.evaluate(id => (window as any).__sysmlRepository.requirements[id]?.kind, reqId)).toBe('requirement');
-    await page.getByRole('button', { name: 'Requirements', exact: true }).click();
+    await openDefaultDiagram(page, 'requirements');
     await expect(page.locator(`#adia-diagram-canvas [data-semantic-id="${reqId}"]`)).toBeVisible({ timeout: 15000 });
     // Rendered effect persists across real save/reload (review follow-up
     // Finding 6b): the rehydrated override still paints the node body.
@@ -1237,11 +1133,10 @@ test.describe('SysML v1.6 Diagram Interaction Corrections End-to-End Gates', () 
 
   test('BDD to IBD navigation: double clicking block or using UI buttons opens the clicked block, not a previous block', async ({ page }) => {
     test.setTimeout(120000);
-    page.on('console', msg => console.log(`[PAGE LOG] ${msg.type()}: ${msg.text()}`));
     await openModeler(page);
 
     // 1. Switch to BDD
-    await page.getByRole('button', { name: 'SysML BDD' }).first().click();
+    await openDefaultDiagram(page, 'bdd');
     await page.waitForTimeout(300);
 
     // 2. Create Block 1 and Block 2 on canvas
@@ -1250,19 +1145,14 @@ test.describe('SysML v1.6 Diagram Interaction Corrections End-to-End Gates', () 
     // Canvas Blocks spawn stacked: move BetaBlock aside so AlphaBlock stays clickable
     await movePresentation(page, page.locator(`#adia-diagram-canvas [data-semantic-id="${betaId}"]`), 260, 0);
 
-    // 3. Double click Block 1 (AlphaBlock) on canvas to enter its IBD
-    const alphaBlock = page.locator(`#adia-diagram-canvas [data-semantic-id="${alphaId}"]`);
-    await expect(alphaBlock).toBeVisible({ timeout: 10000 });
-    await alphaBlock.dispatchEvent('dblclick');
-
-    // Verify inside AlphaBlock IBD
+    // 3. Each Block gets its own IBD, created explicitly from the tree (Cameo: a double-click on a Block that owns no
+    // IBD opens its Specification and creates no diagram). A double-click on a Block that owns an IBD opens that IBD.
+    const alphaIbdId = await openNewBlockIbd(page, alphaId);
     await expect(page.locator('#adia-diagram-canvas').getByText(/ibd \[Block\] AlphaBlock/i)).toBeVisible({ timeout: 10000 });
 
-    // 4. Add a part to AlphaBlock in IBD
-    await page.evaluate(({ alphaId, betaId }) => {
-      const execute = (window as any).__sysmlExecuteCommand;
-      const ibdId = (window as any).__adiaTestHooks?.getActiveDiagramId?.() ?? alphaId;
-      execute({
+    // 4. Add a part to AlphaBlock in its IBD
+    await page.evaluate(({ alphaId, betaId, ibdId }) => {
+      (window as any).__sysmlExecuteCommand({
         type: 'createOwnedFeature',
         diagramId: ibdId,
         intent: {
@@ -1275,36 +1165,38 @@ test.describe('SysML v1.6 Diagram Interaction Corrections End-to-End Gates', () 
         },
         presentation: { x: 150, y: 150, width: 140, height: 80 },
       });
-    }, { alphaId, betaId });
+    }, { alphaId, betaId, ibdId: alphaIbdId });
+    await expect(page.locator('#adia-diagram-canvas').getByText('alphaSubsystem')).toBeVisible({ timeout: 5000 });
 
-    // Verify part is visible inside AlphaBlock IBD
-    await expect(page.locator('text=alphaSubsystem')).toBeVisible({ timeout: 5000 });
+    const betaIbdId = await openNewBlockIbd(page, betaId);
+    expect(betaIbdId).not.toBe(alphaIbdId);
 
-    // 5. Navigate back to BDD using UI button
-    await page.getByRole('button', { name: 'SysML BDD' }).first().click();
-    await page.waitForTimeout(300);
-
-    // 6. Double click Block 2 (BetaBlock) on canvas
+    // 5. Back on the BDD, double-click BetaBlock: its own IBD opens, not the previously opened AlphaBlock IBD.
+    const activeId = () => page.evaluate(() => (window as any).__adiaTestHooks.getActiveDiagramId());
+    await openDefaultDiagram(page, 'bdd');
     const betaBlock = page.locator(`#adia-diagram-canvas [data-semantic-id="${betaId}"]`);
+    const alphaBlock = page.locator(`#adia-diagram-canvas [data-semantic-id="${alphaId}"]`);
     await expect(betaBlock).toBeVisible({ timeout: 10000 });
     await betaBlock.dispatchEvent('dblclick');
-
-    // Verify inside BetaBlock IBD (NOT AlphaBlock)
+    await expect.poll(activeId).toBe(betaIbdId);
     await expect(page.locator('#adia-diagram-canvas').getByText(/ibd \[Block\] BetaBlock/i)).toBeVisible({ timeout: 10000 });
-    // And AlphaBlock's part must NOT be present in BetaBlock's IBD
-    await expect(page.locator('text=alphaSubsystem')).not.toBeVisible();
+    await expect(page.locator('#adia-diagram-canvas').getByText('alphaSubsystem')).toHaveCount(0);
 
-    // 7. Navigate back to BDD
-    await page.getByRole('button', { name: 'SysML BDD' }).first().click();
-    await page.waitForTimeout(300);
-
-    // 8. Select BetaBlock on canvas and click SysML IBD UI button
+    // 6. With BetaBlock selected on the BDD, double-clicking AlphaBlock opens AlphaBlock's IBD (the clicked Block wins
+    // over the current selection).
+    await openDefaultDiagram(page, 'bdd');
     await betaBlock.click({ force: true });
-    await page.getByRole('button', { name: 'SysML IBD' }).first().click();
+    await expect(alphaBlock).toBeVisible({ timeout: 10000 });
+    await alphaBlock.dispatchEvent('dblclick');
+    await expect.poll(activeId).toBe(alphaIbdId);
+    await expect(page.locator('#adia-diagram-canvas').getByText(/ibd \[Block\] AlphaBlock/i)).toBeVisible({ timeout: 10000 });
+    await expect(page.locator('#adia-diagram-canvas').getByText('alphaSubsystem')).toBeVisible();
 
-    // Verify SysML IBD UI button opened BetaBlock's IBD
-    await expect(page.locator('#adia-diagram-canvas').getByText(/ibd \[Block\] BetaBlock/i)).toBeVisible({ timeout: 10000 });
-    await expect(page.locator('text=alphaSubsystem')).not.toBeVisible();
+    // 7. The tree opens the exact IBD row as well.
+    await filterTree(page, '');
+    await page.getByRole('button', { name: 'Expand All' }).click();
+    await page.locator(`.model-tree-row[data-node-id="sysml:element:${betaIbdId}"]`).dblclick();
+    await expect.poll(activeId).toBe(betaIbdId);
   });
 });
 
