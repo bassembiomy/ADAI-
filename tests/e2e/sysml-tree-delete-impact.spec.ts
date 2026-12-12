@@ -105,7 +105,7 @@ test.describe('SysML Model Explorer deletion and rejected-command feedback', () 
     // and Requirements presentation must appear in the gateway impact confirmation.
     await vehicle.row.click({ button: 'right' });
     await page.getByRole('menuitem', { name: /^Delete from Model/ }).click();
-    const impactDialog = page.getByRole('dialog', { name: 'Confirm Structural Move' });
+    const impactDialog = page.getByRole('dialog', { name: 'Confirm Delete from Model' });
     await expect(impactDialog).toBeVisible();
     await expect(impactDialog.getByText(/Included Descendant Elements \(1\)/)).toBeVisible();
     await expect(impactDialog.getByText(/Affected Relationships \(1\)/)).toBeVisible();

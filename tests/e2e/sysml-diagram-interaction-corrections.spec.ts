@@ -514,7 +514,9 @@ test.describe('SysML v1.6 Diagram Interaction Corrections End-to-End Gates', () 
 
     const batteryCanvas = page.locator(`#adia-diagram-canvas [data-semantic-id="${batteryId}"]`);
     await expect(batteryCanvas).toBeVisible({ timeout: 10000 });
-    await batteryCanvas.click();
+    // At 1280x720 the Variables and Properties panels leave a narrow canvas and the block's centre lies under the
+    // inspector; click its visible top-left corner, as a user would.
+    await batteryCanvas.click({ position: { x: 12, y: 12 } });
     await page.getByRole('button', { name: 'Standard', exact: true }).click();
     await expect.poll(async () => portCount(page, batteryId)).toBe(1);
 

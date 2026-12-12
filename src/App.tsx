@@ -286,6 +286,7 @@ import { ensureRootStateMachineDiagram } from './features/modelExplorer/adapters
 import { resolveCanvasSymbolDiagramTargets, resolveExactDiagramCanvasContext, resolveTreeOpenTarget } from './features/modelExplorer/diagramTreeContext';
 import type { StateMachineDiagramData } from './types/sm_types';
 import { resolveActiveSysmlDiagramTarget } from './services/sysmlDiagramTarget';
+import { satisfiedRequirementOptions } from './features/sysml/satisfiedRequirementOptions';
 import { planContextualCreation } from './features/sysml/contextualCreation';
 import { beginNavGesture, createFrameBatcher, createMiddleClickTracker, fitViewToBounds, viewForOpenedDiagram, navigationModeForPress, stepNavGesture, switchNavGestureToZoom, wheelZoomFactor, zoomViewAt, type NavGesture } from './utils/canvasNavigation';
 
@@ -5075,6 +5076,9 @@ const ADIA = () => {
       },
       currentRepo,
       diagramId,
+      undefined,
+      // returnStack above already encodes whether the origin is kept (pushOrigin / preserveReturnStack).
+      { preserveReturnStack: true },
     );
     const workspaceTab: DiagramWorkspaceTab = { kind: 'sysmlDiagram', diagramId };
     if (!options?.workspaceAlreadyUpdated) {
@@ -6332,7 +6336,8 @@ const ADIA = () => {
     }
     // Open the created diagram's exact ID (rejected commands return early
     // above, so no tab is synthesized for a failed command).
-    openExactDiagramById(createdDiagramId);
+    // Cameo Back: the diagram the user came from stays the return target.
+    openExactDiagramById(createdDiagramId, { pushOrigin: true, preserveReturnStack: true });
   }, [handleExplorerCommandResult, openExactDiagramById]);
 
   const handleActivatePackageDiagram = useCallback(() => {
@@ -9297,6 +9302,7 @@ const ADIA = () => {
       diagramMode,
       activeDiagramId: activeSysmlDiagramId,
       currentLayerId,
+      blockScopedCreation: true,
     });
     const contextElementId = diagramMode === 'ibd' ? currentLayerId : undefined;
     const ownerRes = resolveSysmlCreationOwner(canonicalSysmlRepository, {
@@ -18003,8 +18009,8 @@ const ADIA = () => {
                       }}
                       className="w-full h-20 bg-[#0a0a0a] border border-[#333] rounded px-2 text-sm text-[#e0e0e0] mt-1"
                     >
-                      {blocks.filter(b => b.stereotype === 'requirement').map(req => (
-                        <option key={req.id} value={req.id}>{req.reqId}: {req.name}</option>
+                      {satisfiedRequirementOptions(canonicalSysmlRepository, blocks).map(req => (
+                        <option key={req.id} value={req.id}>{req.label}</option>
                       ))}
                     </select>
                     <div className="text-[10px] text-[#666] mt-1">Hold Ctrl to select multiple</div>
@@ -18268,8 +18274,8 @@ const ADIA = () => {
                       }}
                       className="w-full h-20 bg-[#0a0a0a] border border-[#333] rounded px-2 text-sm text-[#e0e0e0] mt-1"
                     >
-                      {blocks.filter(b => b.stereotype === 'requirement').map(req => (
-                        <option key={req.id} value={req.id}>{req.reqId}: {req.name}</option>
+                      {satisfiedRequirementOptions(canonicalSysmlRepository, blocks).map(req => (
+                        <option key={req.id} value={req.id}>{req.label}</option>
                       ))}
                     </select>
                     <div className="text-[10px] text-[#666] mt-1">Hold Ctrl to select multiple</div>

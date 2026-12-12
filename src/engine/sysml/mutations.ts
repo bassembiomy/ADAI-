@@ -41,6 +41,12 @@ export interface MutationImpact {
    * so the user should review them before confirming.
    */
   affectedBehaviorElementIds?: string[];
+  /**
+   * Properties and ports of a deleted Block. They live inside the BlockDefinition (not as repository
+   * elements), so they are not in `deletedElementIds`; the confirmation lists them as deleted descendants.
+   * Present only when a deleted Block owns features.
+   */
+  deletedFeatureIds?: string[];
   severity: ImpactSeverity;
   affectedDiagramKinds: Array<'bdd' | 'ibd' | 'requirements' | 'rtm' | 'useCase' | 'package' | 'sequence'>;
 }
@@ -413,6 +419,7 @@ export function analyzeMutation(repo: SysmlRepository, command: SysmlCommand): M
     // this list from its coordinates/diagramPresentations before gating.
     affectedPresentationIds: [],
     affectedBehaviorElementIds,
+    ...(goneFeatureIds.size > 0 ? { deletedFeatureIds: [...goneFeatureIds].sort() } : {}),
   };
   const severity = impactSeverity(partial);
   return {

@@ -963,6 +963,7 @@ export const AppModelExplorer: React.FC<AppModelExplorerProps> = ({
           isOpen={true}
           impact={pendingImpact.impact}
           impactHash={pendingImpact.impactHash}
+          operationTitle={pendingImpact.command.type === 'delete' ? 'Confirm Delete from Model' : undefined}
           onConfirm={handleConfirmImpact}
           onCancel={() => setPendingImpact(null)}
         />

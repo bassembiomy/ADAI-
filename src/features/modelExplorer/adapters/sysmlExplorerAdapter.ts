@@ -309,9 +309,13 @@ function toExplorerImpact(result: SysmlCommandResult): ExplorerCommandResult['im
       .map(elementId => `${diagramId}:${elementId}`)
   );
   return {
-    descendants: impact.deletedElementIds.filter(id =>
-      !impact.requestedElementIds.includes(id) && !impact.removedRelationshipIds.includes(id)
-    ),
+    // Cameo lists the Part Properties and Ports deleted with a Block among the deleted descendants.
+    descendants: [
+      ...impact.deletedElementIds.filter(id =>
+        !impact.requestedElementIds.includes(id) && !impact.removedRelationshipIds.includes(id)
+      ),
+      ...(impact.deletedFeatureIds ?? []),
+    ],
     relationships: impact.removedRelationshipIds,
     presentations,
     invalidated: [...impact.unresolvedUsageIds, ...impact.invalidatedEvidenceIds],

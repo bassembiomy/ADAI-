@@ -369,3 +369,22 @@ describe('Task 6 deletion decision matrix (docs/sysml/SYSML_MODULE_BIBLE.md §7)
   });
 });
 
+
+describe('delete impact of a Block (Cameo: owned features are listed)', () => {
+  it('lists the Part Properties and Ports deleted with the Block', () => {
+    const repo = createEmptyRepository();
+    const vehicle = block('vehicle');
+    vehicle.properties.push({ id: 'vehicle-prop1', name: 'prop1', kind: 'part', multiplicity: { lower: 1, upper: 1, ordered: false, unique: true } } as unknown as BlockDefinition['properties'][number]);
+    vehicle.ports.push({
+      id: 'vehicle-p1', name: 'p1', kind: 'standard', direction: 'inout', isConjugated: false,
+      multiplicity: { lower: 1, upper: 1, ordered: false, unique: true },
+    } as unknown as BlockDefinition['ports'][number]);
+    repo.definitions.vehicle = vehicle;
+    const impact = analyzeMutation(repo, { kind: 'deleteElements', elementIds: ['vehicle'] });
+    expect(impact.requestedElementIds).toEqual(['vehicle']);
+    expect(impact.deletedElementIds).toEqual(['vehicle']);
+    expect(impact.deletedFeatureIds).toEqual(['vehicle-p1', 'vehicle-prop1']);
+    const result = applyCommand(repo, { kind: 'deleteElements', elementIds: ['vehicle'] });
+    expect(result.repository.definitions.vehicle).toBeUndefined();
+  });
+});

@@ -695,6 +695,27 @@ describe('sysmlExplorerAdapter', () => {
     expect(result.impactHash).toEqual(expect.any(String));
   });
 
+  it('lists the Part Properties and Ports deleted with a Block in the delete confirmation (Cameo)', () => {
+    const repository = createEmptyRepository();
+    repository.definitions.vehicle = {
+      id: 'vehicle', name: 'Vehicle', kind: 'block', namespace: [], ownerId: 'model', isAbstract: false, isLeaf: false,
+      properties: [{ id: 'vehicle-prop1', name: 'prop1', kind: 'part', multiplicity: { lower: 1, upper: 1, ordered: false, unique: true } }],
+      ports: [{ id: 'vehicle-p1', name: 'p1', kind: 'standard', direction: 'inout', isConjugated: false, multiplicity: { lower: 1, upper: 1, ordered: false, unique: true } }],
+      operations: [], constraints: [],
+    } as any;
+    repository.requirements.req = {
+      id: 'req', name: 'Req', kind: 'requirement', namespace: [], ownerId: 'model', requirementId: 'REQ-1', text: 't', status: 'draft', version: '1.0',
+    } as RequirementDefinition;
+    repository.relationships.sat = { id: 'sat', kind: 'satisfy', sourceId: 'vehicle', targetId: 'req' } as SysmlRelationship;
+    const adapter = createSysmlExplorerAdapter(createTestHarness(createSysmlGatewayState(repository)));
+
+    const result = adapter.execute({ type: 'delete', elementIds: ['vehicle'] });
+
+    expect(result.committed).toBe(false);
+    expect(result.impact?.descendants).toEqual(['vehicle-p1', 'vehicle-prop1']);
+    expect(result.impact?.relationships).toEqual(['sat']);
+  });
+
   it('copies and pastes a Block with owned PartProperty, preserving internal references', () => {
     const harness = createTestHarness();
     const adapter = createSysmlExplorerAdapter(harness);
