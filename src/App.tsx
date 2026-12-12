@@ -16503,6 +16503,7 @@ const ADIA = () => {
                       const active = isCreatingConnector && connectorTool === tool.id;
                       return (
                         <Button data-help-feature="app-ibd-connector-tool" data-help-source="src/App.tsx"
+                          {...(tool.kind === 'binding' ? ({ 'data-help-feature': 'app-ibd-binding-connector-tool' } as Record<string, string>) : {})}
                           key={tool.id}
                           variant="secondary"
                           size="sm"

@@ -23,8 +23,8 @@ test.describe('Model Explorer - State Machine Real Authoring (Task 17)', () => {
     const explorer = page.locator('.model-explorer-container');
     await expect(explorer).toBeVisible();
 
-    // 1. Locate Root in containment tree
-    const rootRow = page.locator('[role="treeitem"]').first();
+    // 1. Locate the state machine's Root region in the containment tree (the first row is now the project Model)
+    const rootRow = page.locator('[role="treeitem"][data-node-id="sm:region:root"]');
     await expect(rootRow).toBeVisible();
 
     // 2. Open context menu on Root and create first state

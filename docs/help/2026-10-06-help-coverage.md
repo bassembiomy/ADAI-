@@ -2,7 +2,7 @@
 
 Generated from live registries and schema factories. This is feature mapping coverage, not proof that every reachable UI control has complete instructions.
 
-2257/2257 registered features have resolvable instructional destinations (100.00%). 0 missing. Duplicate IDs: 0.
+2258/2258 registered features have resolvable instructional destinations (100.00%). 0 missing. Duplicate IDs: 0.
 
 ## Source UI reconciliation
 

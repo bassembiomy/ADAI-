@@ -130,6 +130,9 @@ export function fitViewToBounds(
   };
 }
 
+/** Only diagrams that need a scale below this are fitted on open. */
+const OPEN_FIT_MIN_SCALE = 0.75;
+
 /**
  * The view a diagram opens with (Cameo "Fit in Window" when it does not fit): bounds that fit at 100 % inside the
  * padded viewport keep the default view; larger ones are fitted like the zoom-to-fit command. Opening never zooms in.
@@ -144,7 +147,8 @@ export function viewForOpenedDiagram(
     && bounds.x + bounds.width <= width - padding && bounds.y + bounds.height <= height - padding;
   if (fitsAtFullSize) return defaultView;
   const fitted = fitViewToBounds(bounds, width, height, minScale, maxScale, padding);
-  if (fitted.scale <= 1) return fitted;
+  if (fitted.scale < OPEN_FIT_MIN_SCALE) return fitted;
+  if (fitted.scale < 1) return defaultView; // slightly too large: Cameo opens at 100 %, the user scrolls
   // Small but off-screen: centred at 100 %, never magnified.
   return { scale: 1, offsetX: (width - bounds.width) / 2 - bounds.x, offsetY: (height - bounds.height) / 2 - bounds.y };
 }

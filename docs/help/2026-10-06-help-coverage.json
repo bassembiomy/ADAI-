@@ -1,7 +1,7 @@
 {
   "scope": "Registered semantic features; UI source candidates reported separately.",
-  "total": 2257,
-  "documented": 2257,
+  "total": 2258,
+  "documented": 2258,
   "missing": 0,
   "coverage": 100,
   "duplicateFeatureIds": [],
@@ -10963,6 +10963,15 @@
       "id": "app-ibd-connector-tool",
       "label": "Draw IBD connector",
       "topicId": "app-ibd-connector-tool",
+      "sectionId": "use",
+      "sourcePath": "src/App.tsx",
+      "kind": "action",
+      "module": "Application controls"
+    },
+    {
+      "id": "app-ibd-binding-connector-tool",
+      "label": "Draw IBD binding connector",
+      "topicId": "app-ibd-binding-connector-tool",
       "sectionId": "use",
       "sourcePath": "src/App.tsx",
       "kind": "action",

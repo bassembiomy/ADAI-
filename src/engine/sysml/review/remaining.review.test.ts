@@ -707,6 +707,15 @@ describe('W4g a large IBD opens fitted to the window (Cameo "Fit in Window")', (
     expect(m.viewForOpenedDiagram({ x: 40, y: 40, width: 660, height: 360 }, 1200, 700, MIN, MAX)).toEqual({ scale: 1, offsetX: 0, offsetY: 0 });
   });
 
+  it('a frame only slightly larger than the window keeps 100 % (Cameo opens at 100 %; only large IBDs are fitted)', () => {
+    expect(typeof m.viewForOpenedDiagram).toBe('function');
+    // The default 1200x800 IBD frame in a ~1250x760 canvas would fit at ~0.9: open at 100 % and let the user scroll.
+    expect(m.viewForOpenedDiagram({ x: 40, y: 40, width: 1200, height: 800 }, 1250, 760, MIN, MAX)).toEqual({ scale: 1, offsetX: 0, offsetY: 0 });
+    // Below three quarters it is a large diagram and is fitted.
+    const v = m.viewForOpenedDiagram({ x: 40, y: 40, width: 1800, height: 1200 }, 1250, 760, MIN, MAX) as { scale: number };
+    expect(v.scale).toBeLessThan(0.75);
+  });
+
   it('a frame only too wide is fitted on its width, and centred', () => {
     expect(typeof m.viewForOpenedDiagram).toBe('function');
     const bounds = { x: 40, y: 40, width: 3000, height: 400 };
