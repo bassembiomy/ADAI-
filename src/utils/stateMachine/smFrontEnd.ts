@@ -2,6 +2,7 @@ import type { ErrorItem } from '../../types/sm_types';
 import type { LegacyStateMachineModel, ModelDiagnostic } from './smModel';
 import { migrateStateMachineModel } from './smModelMigration';
 import { buildSemanticModel } from './smSemanticBuilder';
+import { validatePseudostates } from './smSemanticValidator';
 import type { SemanticModel } from './smSemanticModel';
 
 /**
@@ -75,7 +76,8 @@ export const runSmFrontEnd = (
     } as typeof migrated.model.verification;
   }
   const built = buildSemanticModel(migrated.model, { requirementLinks: options.requirementLinks });
-  const diagnostics = [...migrated.diagnostics, ...built.diagnostics];
+  // UML 2.5.1 pseudostate / final state / trigger well-formedness is a Validate rule (the semantic builder stays lenient).
+  const diagnostics = [...migrated.diagnostics, ...built.diagnostics, ...validatePseudostates(migrated.model)];
   const errors = diagnostics
     .filter((item) => item.severity === 'error')
     .map(diagnosticToError);

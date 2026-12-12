@@ -178,6 +178,7 @@ import {
   createStakeholder,
   createActivity,
   createInteraction,
+  createStateMachine,
   createConstraintBlock,
   createInterface,
   createRequirement,
@@ -1569,6 +1570,24 @@ export function createSysmlExplorerAdapter(harness: SysmlExplorerAdapterHarness)
             }
             const created = dispatchCommand(plan.command as SysmlEditorCommand);
             return toExplorerResult(created, [plan.createdIds[1]]);
+          }
+          // Likewise a State Machine Diagram on a Block creates the StateMachine the Block owns (its classifier
+          // behaviour, UML 2.5.1 §13.2.3) and the diagram owned by that StateMachine, as one undo step.
+          if (command.diagramKind === 'stateMachine' && repo.definitions[command.ownerId]?.kind === 'block') {
+            const machine = createStateMachine({
+              id: generateId('sm'),
+              name: command.name,
+              ownerId: command.ownerId,
+              existingNames: Object.values(repo.definitions).filter(d => d.kind === 'stateMachine').map(d => d.name),
+            });
+            const machineDiagram = createDiagramDefinition({
+              ownerId: machine.id,
+              diagramKind: 'stateMachine',
+              contextElementId: machine.id,
+              existingNames: Object.values(repo.diagrams).map(d => d.name),
+            });
+            const created = dispatchCommand({ type: 'batch', commands: [{ type: 'createElement', element: machine }, { type: 'createDiagram', diagram: machineDiagram }] } as SysmlEditorCommand);
+            return toExplorerResult(created, [machineDiagram.id]);
           }
           const diag = createDiagramDefinition({
             name: command.name,

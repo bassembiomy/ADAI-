@@ -43,6 +43,7 @@ export const OWNERSHIP_MATRIX: Record<string, readonly MetaclassKind[]> = {
     'UseCase',
     'Activity',
     'Interaction',
+    'StateMachine',
     'Comment',
     'Rationale',
     'Constraint',
@@ -70,6 +71,7 @@ export const OWNERSHIP_MATRIX: Record<string, readonly MetaclassKind[]> = {
     'UseCase',
     'Activity',
     'Interaction',
+    'StateMachine',
     'Comment',
     'Rationale',
     'Constraint',
@@ -87,6 +89,7 @@ export const OWNERSHIP_MATRIX: Record<string, readonly MetaclassKind[]> = {
     'UseCase',
     'Activity',
     'Interaction',
+    'StateMachine',
     'Constraint',
     'Comment',
     'Rationale',
@@ -176,6 +179,12 @@ export const OWNERSHIP_MATRIX: Record<string, readonly MetaclassKind[]> = {
     'Constraint',
   ],
   Interaction: [
+    'Diagram',
+    'Comment',
+    'Rationale',
+    'Constraint',
+  ],
+  StateMachine: [
     'Diagram',
     'Comment',
     'Rationale',
@@ -303,6 +312,8 @@ export function resolveSemanticElement(
           ? 'Activity'
           : def.kind === 'interaction'
           ? 'Interaction'
+          : def.kind === 'stateMachine'
+          ? 'StateMachine'
           : 'Block',
       namespace: def.namespace ?? [],
       ownerId: def.ownerId ?? null,

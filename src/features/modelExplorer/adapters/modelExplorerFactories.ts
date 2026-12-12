@@ -22,6 +22,7 @@ import type {
   ViewDefinition,
   ActivityDefinition,
   InteractionDefinition,
+  StateMachineDefinition,
   ViewpointDefinition,
   StakeholderDefinition,
 } from '../../../engine/sysml/model';
@@ -276,6 +277,16 @@ export function createInteraction(options: {
   };
 }
 
+export function createStateMachine(options: {
+  id?: string;
+  name?: string;
+  ownerId: string;
+  existingNames?: Iterable<string>;
+}): StateMachineDefinition {
+  const name = options.name ?? (options.existingNames ? generateUniqueName('StateMachine', options.existingNames) : 'StateMachine');
+  return { id: options.id ?? generateId('sm'), name, kind: 'stateMachine', namespace: [], ownerId: options.ownerId };
+}
+
 export function createInterface(options: {
   id?: string;
   name?: string;
@@ -515,6 +526,7 @@ export function createDiagramDefinition(options: {
   const defaultBase = options.diagramKind === 'useCase' ? 'UseCaseDiagram'
     : options.diagramKind === 'activity' ? 'ActivityDiagram'
     : options.diagramKind === 'sequence' ? 'SequenceDiagram'
+    : options.diagramKind === 'stateMachine' ? 'StateMachineDiagram'
     : options.diagramKind.toUpperCase();
   const name = options.name ?? generateUniqueName(defaultBase, options.existingNames ?? []);
   return {

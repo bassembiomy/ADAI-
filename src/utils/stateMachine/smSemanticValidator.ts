@@ -1,4 +1,5 @@
 import { cDataMemberName } from './smCIdentifierPolicy';
+import { isTrivialGuard } from './smPseudostateRules';
 import type {
   JunctionData,
   StateData,
@@ -1045,6 +1046,94 @@ const validateTickPeriod = (
     'TICK_MS_UNSUPPORTED',
     `Tick period '${model.tickMs}' must be a positive integer number of milliseconds no greater than UINT32_MAX.`,
   )];
+};
+
+const warning = (
+  code: string,
+  message: string,
+  elementId?: string,
+): ModelDiagnostic => ({
+  code,
+  message,
+  elementId,
+  severity: 'warning',
+});
+
+/**
+ * UML 2.5.1 §14.5.6 Pseudostate (initial) and §14.5.4 FinalState well-formedness, and §14.2.3.8 Transition::trigger.
+ *  - an initial pseudostate has no incoming transition, at most one outgoing transition, and that transition has no
+ *    trigger and no guard (§14.5.11 initial_transition);
+ *  - a final state has no outgoing transition (FinalState::no_outgoing_transitions);
+ *  - a trigger names what it reacts to.
+ */
+export const validatePseudostates = (
+  model: StateMachineModelV4,
+): ModelDiagnostic[] => {
+  const diagnostics: ModelDiagnostic[] = [];
+  const statesById = new Map(model.states.map((state) => [state.id, state]));
+  for (const junction of model.junctions) {
+    if (junction.type !== 'initial') continue;
+    const incoming = model.transitions.filter((t) => t.targetId === junction.id);
+    const outgoing = model.transitions.filter((t) => t.sourceId === junction.id);
+    for (const transition of incoming) {
+      diagnostics.push(diagnostic(
+        'INITIAL_HAS_INCOMING',
+        `Initial pseudostate '${junction.id}' cannot be the target of transition '${transition.id}'.`,
+        transition.id,
+      ));
+    }
+    if (outgoing.length > 1) {
+      diagnostics.push(diagnostic(
+        'INITIAL_MULTIPLE_OUTGOING',
+        `Initial pseudostate '${junction.id}' can have at most one outgoing transition (has ${outgoing.length}).`,
+        junction.id,
+      ));
+    }
+    for (const transition of outgoing) {
+      if (!isTrivialGuard(transition.condition) || transition.trigger !== undefined) {
+        diagnostics.push(diagnostic(
+          'INITIAL_TRANSITION_GUARDED',
+          `The transition '${transition.id}' out of initial pseudostate '${junction.id}' cannot have a guard or a trigger.`,
+          transition.id,
+        ));
+      }
+    }
+  }
+  for (const state of model.states) {
+    if (state.isTerminalState !== true) continue;
+    for (const transition of model.transitions) {
+      if (transition.sourceId === state.id && transition.isInternal !== true && transition.type !== 'internal') {
+        diagnostics.push(diagnostic(
+          'FINAL_STATE_HAS_OUTGOING',
+          `Final state '${state.name}' cannot have the outgoing transition '${transition.id}'.`,
+          transition.id,
+        ));
+      }
+    }
+  }
+  for (const transition of model.transitions) {
+    const trigger = transition.trigger;
+    if (trigger === undefined) continue;
+    const missing = trigger.kind === 'signal' ? trigger.signalId
+      : trigger.kind === 'call' ? trigger.operationId
+      : trigger.expression;
+    if (missing === undefined || missing.trim().length === 0) {
+      diagnostics.push(diagnostic(
+        'TRIGGER_INCOMPLETE',
+        `The ${trigger.kind} trigger of transition '${transition.id}' does not name its ${trigger.kind === 'signal' ? 'signal' : trigger.kind === 'call' ? 'operation' : 'expression'}.`,
+        transition.id,
+      ));
+    } else if (!statesById.has(transition.sourceId) && !model.junctions.some((j) => j.id === transition.sourceId)) {
+      continue;
+    } else {
+      diagnostics.push(warning(
+        'TRIGGER_NOT_EXECUTED',
+        `The ${trigger.kind} trigger of transition '${transition.id}' is part of the model; generated code fires the transition on its guard and timer only.`,
+        transition.id,
+      ));
+    }
+  }
+  return diagnostics;
 };
 
 export const validateModelStructure = (

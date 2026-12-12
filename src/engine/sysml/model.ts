@@ -227,16 +227,23 @@ export interface InteractionDefinition extends NamedElement {
   /** Time and duration constraints (additive; absent in older files). */
   constraints?: InteractionConstraint[];
 }
+/**
+ * UML 2.5.1 §14 StateMachine / SysML 1.6 Clause 13. A State Machine Diagram on a Block creates one of these, owned by the
+ * Block (Behavior owned as classifier behaviour). The Stateflow-like canvas content lives in the project-level SM editor.
+ */
+export interface StateMachineDefinition extends NamedElement {
+  kind: 'stateMachine';
+}
 export type SysmlDefinition =
   | BlockDefinition | ValueTypeDefinition | InterfaceDefinition
   | EnumerationDefinition | SignalDefinition | ConstraintBlockDefinition
   | QuantityKindDefinition | UnitDefinition
   | ViewDefinition | ViewpointDefinition | StakeholderDefinition
-  | ActivityDefinition | InteractionDefinition;
+  | ActivityDefinition | InteractionDefinition | StateMachineDefinition;
 
 /** Every `kind` stored in `SysmlRepository.definitions`; routing code must use this, not a hand-written subset. */
 export const DEFINITION_KINDS: ReadonlyArray<SysmlDefinition['kind']> =
-  ['block', 'valueType', 'interface', 'enumeration', 'signal', 'constraintBlock', 'quantityKind', 'unit', 'view', 'viewpoint', 'stakeholder', 'activity', 'interaction'];
+  ['block', 'valueType', 'interface', 'enumeration', 'signal', 'constraintBlock', 'quantityKind', 'unit', 'view', 'viewpoint', 'stakeholder', 'activity', 'interaction', 'stateMachine'];
 
 export function isDefinitionKind(kind: unknown): kind is SysmlDefinition['kind'] {
   return typeof kind === 'string' && (DEFINITION_KINDS as readonly string[]).includes(kind);

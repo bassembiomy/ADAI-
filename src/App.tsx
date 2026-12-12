@@ -50,7 +50,7 @@ import { executeAiActions } from './utils/aiActionProcessor';
 import { IntroStandbyOverlay } from './components/IntroStandbyOverlay';
 import { LiveFpsMonitor } from './components/LiveFpsMonitor';
 import {
-  VariableType, VariableDef, VariableOverflowPolicy, StateData, JunctionData, TransitionData, Layer, ErrorItem
+  VariableType, VariableDef, VariableOverflowPolicy, StateData, JunctionData, TransitionData, TransitionTrigger, Layer, ErrorItem
 } from './types/sm_types';
 import {
   calculateControlPointFromMidpoint,
@@ -73,6 +73,7 @@ import { generateMISRACCode, getCTimeType, validateInitialValue } from './utils/
 import { generateAutosarSwc, toAutosarSwcName } from './utils/stateMachine/autosar/autosarSwcGenerator';
 import { buildAutosarReportSection } from './utils/stateMachine/autosar/autosarReport';
 import { applyAutostartEdit, canTransitionBeInternal, findPartiallyParallelRegions, findUnreachableStates, partiallyParallelRegionMessage } from './utils/stateMachine/smOrthogonalRegions';
+import { checkTransitionEndpoints } from './utils/stateMachine/smPseudostateRules';
 import { applyStateHistoryChange, getStateHistoryType, type StateHistoryType } from './utils/stateMachine/smHistoryRegion';
 import { findInternalTransitionSyntaxErrors } from './utils/stateMachine/smExpressions';
 import { coerceTypedValue } from './utils/stateMachine/smTypedValue';
@@ -9229,6 +9230,13 @@ const ADIA = () => {
   }, [junctions, transitions, layers, addError, addToHistory]);
 
   const createTransition = useCallback((sourceId: string, targetId: string) => {
+    // UML 2.5.1 §14.5.6 / §14.5.4: nothing enters an initial pseudostate, it has one outgoing transition, and a
+    // final state has none.
+    const violation = checkTransitionEndpoints(sourceId, targetId, { states, junctions, transitions });
+    if (violation) {
+      addError('error', violation.message);
+      return;
+    }
     addToHistory();
     const outgoingTransitions = transitions.filter(t => t.sourceId === sourceId);
     const order = outgoingTransitions.length > 0 ? Math.max(...outgoingTransitions.map(t => t.order)) + 1 : 0;
@@ -9237,7 +9245,8 @@ const ADIA = () => {
       id: uuidv4(),
       sourceId,
       targetId,
-      condition: 'true',
+      // The transition out of an initial pseudostate carries no guard (UML §14.5.11 initial_transition).
+      condition: junctions.find(j => j.id === sourceId)?.type === 'initial' ? '' : 'true',
       action: '',
       afterTicks: null,
       type: 'condition',
@@ -9255,7 +9264,7 @@ const ADIA = () => {
 
     setSelectedIds([newTransition.id]);
     addError('info', 'Created transition');
-  }, [transitions, currentLayerId, addError, addToHistory]);
+  }, [states, junctions, transitions, currentLayerId, addError, addToHistory]);
 
   const updateTransition = useCallback((id: string, updates: Partial<TransitionData>) => {
     setTransitions(prev => prev.map(t => t.id === id ? { ...t, ...updates } : t));
@@ -13252,6 +13261,17 @@ const ADIA = () => {
             strokeWidth={isSelected ? 2 : 1}
           />
 
+          {/* UML 2.5.1 §14.5.4 FinalState: a terminal state is drawn with a second, inner outline. */}
+          {(state.isTerminalState === true || state.isTerminal === true) && (
+            <rect
+              x={4} y={4}
+              width={Math.max(0, state.width - 8)} height={Math.max(0, state.height - 8)}
+              rx={5} fill="none"
+              stroke={isSelected ? state.color : 'var(--sysml-state-stroke)'}
+              strokeWidth={1}
+            />
+          )}
+
           {/* Autostart Indicator */}
           {state.autostart && (
             <g transform="translate(10, -14)">
@@ -13388,15 +13408,26 @@ const ADIA = () => {
             />
           )}
 
-          <circle
-            cx={0}
-            cy={0}
-            r={8}
-            fill={isSelected ? '#ff9900' : '#666'}
-            stroke="#0a0a0a"
-            strokeWidth={1.5}
-            cursor="move"
-          />
+          {junction.type === 'choice' ? (
+            // UML 2.5.1 §14.5.6 choice pseudostate: a diamond.
+            <polygon
+              points="0,-10 10,0 0,10 -10,0"
+              fill={isSelected ? '#ff9900' : '#666'}
+              stroke="#0a0a0a"
+              strokeWidth={1.5}
+              cursor="move"
+            />
+          ) : (
+            <circle
+              cx={0}
+              cy={0}
+              r={junction.type === 'initial' ? 7 : 8}
+              fill={junction.type === 'initial' ? (isSelected ? '#ff9900' : '#e0e0e0') : (isSelected ? '#ff9900' : '#666')}
+              stroke="#0a0a0a"
+              strokeWidth={1.5}
+              cursor="move"
+            />
+          )}
 
           {junction.type === 'history' && <text x={0} y={4} textAnchor="middle" fill="#0a0a0a" fontSize={10} fontWeight="bold">H</text>}
           {junction.type === 'deep-history' && <text x={0} y={4} textAnchor="middle" fill="#0a0a0a" fontSize={10} fontWeight="bold">H*</text>}
@@ -18403,6 +18434,59 @@ const ADIA = () => {
                       )}
                     </div>
                   ))}
+
+                  <div>
+                    <Label>Name</Label>
+                    <Input data-help-feature="app-transition-name" data-help-source="src/App.tsx"
+                      value={selectedTransition.name ?? ''}
+                      onChange={(e) => updateTransition(selectedTransition.id, { name: e.target.value })}
+                      placeholder="Optional transition name"
+                      className="mt-1"
+                    />
+                  </div>
+
+                  <div className="space-y-2 p-3 bg-[#1a1a1a] rounded-lg border border-[#222]">
+                    <Label className="text-[#f97316]">Event Trigger (UML Transition::trigger)</Label>
+                    <select data-help-feature="app-transition-trigger" data-help-source="src/App.tsx"
+                      value={selectedTransition.trigger?.kind ?? ''}
+                      onChange={(e) => updateTransition(selectedTransition.id, { trigger: e.target.value ? { kind: e.target.value as TransitionTrigger['kind'] } : undefined })}
+                      className="w-full h-8 bg-[#0a0a0a] border border-[#333] rounded px-2 text-sm text-[#e0e0e0]"
+                    >
+                      <option value="">None (completion / guard only)</option>
+                      <option value="signal">Signal event</option>
+                      <option value="call">Call event</option>
+                      <option value="change">Change event</option>
+                      <option value="time">Time event</option>
+                    </select>
+                    {selectedTransition.trigger?.kind === 'signal' && (
+                      <select data-help-feature="app-transition-trigger" data-help-source="src/App.tsx"
+                        value={selectedTransition.trigger.signalId ?? ''}
+                        onChange={(e) => updateTransition(selectedTransition.id, { trigger: { kind: 'signal', signalId: e.target.value } })}
+                        className="w-full h-8 bg-[#0a0a0a] border border-[#333] rounded px-2 text-sm text-[#e0e0e0]"
+                      >
+                        <option value="">Choose a signal</option>
+                        {Object.values(canonicalSysmlRepository.definitions).filter(d => d.kind === 'signal').map(d => (
+                          <option key={d.id} value={d.id}>{d.name}</option>
+                        ))}
+                      </select>
+                    )}
+                    {selectedTransition.trigger?.kind === 'call' && (
+                      <Input data-help-feature="app-transition-trigger" data-help-source="src/App.tsx"
+                        value={selectedTransition.trigger.operationId ?? ''}
+                        onChange={(e) => updateTransition(selectedTransition.id, { trigger: { kind: 'call', operationId: e.target.value } })}
+                        placeholder="Operation name"
+                        className="font-mono"
+                      />
+                    )}
+                    {(selectedTransition.trigger?.kind === 'change' || selectedTransition.trigger?.kind === 'time') && (
+                      <Input data-help-feature="app-transition-trigger" data-help-source="src/App.tsx"
+                        value={selectedTransition.trigger.expression ?? ''}
+                        onChange={(e) => updateTransition(selectedTransition.id, { trigger: { kind: selectedTransition.trigger!.kind, expression: e.target.value } })}
+                        placeholder={selectedTransition.trigger.kind === 'change' ? 'when(x > 10)' : 'after(5 s)'}
+                        className="font-mono"
+                      />
+                    )}
+                  </div>
 
                   <div>
                     <Label>Order (priority for same source)</Label>

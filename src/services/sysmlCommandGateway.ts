@@ -35,6 +35,7 @@ import type {
   ConstraintBlockDefinition,
   ActivityDefinition,
   InteractionDefinition,
+  StateMachineDefinition,
 } from '../engine/sysml/model';
 import { createEmptyRepository, isDefinitionKind } from '../engine/sysml/model';
 import type { MetaclassKind } from '../engine/sysml/domain/base';
@@ -231,6 +232,7 @@ export type SysmlElement =
   | StakeholderDefinition
   | ActivityDefinition
   | InteractionDefinition
+  | StateMachineDefinition
   | PartUsage
   | PortUsage
   | ConnectorUsage
@@ -1321,6 +1323,9 @@ function validateDiagramOwner(repo: SysmlRepository, diagramKind: string, ownerI
     rtm: ['Model', 'Package', 'Requirement'],
     // UML 2.5.1 §18.1.3: a Classifier owns use cases (Classifier::ownedUseCase); Cameo allows a Use Case diagram under a Block.
     useCase: ['Model', 'Package', 'Block', 'UseCase'],
+    // SysML 1.6 §13 / UML 2.5.1 §14: a State Machine Diagram presents a StateMachine, which a Package or a Block owns
+    // (classifier behaviour); never a Requirement.
+    stateMachine: ['Model', 'Package', 'Block', 'StateMachine'],
   };
   const owners = legal[diagramKind];
   if (!owners || owners.includes(ownerMeta)) return null;
@@ -3540,6 +3545,8 @@ function executeSysmlCommandCore(
     if (diagram.diagramKind === 'activity' && !diagram.contextElementId) diagram.contextElementId = diagram.ownerId;
     // Likewise a Sequence Diagram's context is the Interaction that owns it.
     if (diagram.diagramKind === 'sequence' && !diagram.contextElementId) diagram.contextElementId = diagram.ownerId;
+    // And a State Machine Diagram's context is the StateMachine that owns it.
+    if (diagram.diagramKind === 'stateMachine' && !diagram.contextElementId && state.repository.definitions[diagram.ownerId]?.kind === 'stateMachine') diagram.contextElementId = diagram.ownerId;
     if (!diagram.id?.trim()) return reject('INVALID_DIAGRAM_ID', 'A diagram must have a stable semantic ID.');
     if (repositoryHasSemanticId(state.repository, diagram.id)) {
       return reject('DUPLICATE_ELEMENT_ID', `Diagram ID '${diagram.id}' is already used by a model element.`, diagram.id);

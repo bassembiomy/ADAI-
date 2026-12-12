@@ -69,6 +69,7 @@ export type MetaclassKind =
   | 'Activity'
   | 'ActivityPartition'
   | 'Interaction'
+  | 'StateMachine'
   // Diagrams
   | 'Diagram';
 

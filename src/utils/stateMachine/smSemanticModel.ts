@@ -1,4 +1,4 @@
-import type { VariableOverflowPolicy, VariableType } from '../../types/sm_types';
+import type { TransitionTrigger, VariableOverflowPolicy, VariableType } from '../../types/sm_types';
 import type { ActionNode, ExpressionNode } from './smExpressions';
 import type {
   ModelDiagnostic,
@@ -92,6 +92,8 @@ export interface SemanticTransition {
   exitStateIds: string[];
   entryStateIds: string[];
   routes: SemanticTransitionRoute[];
+  /** UML 2.5.1 §14.2.3.8 Transition::trigger, when the transition has one (absent: completion / guard-only). */
+  trigger?: TransitionTrigger;
 }
 
 export interface SemanticTransitionRoute {

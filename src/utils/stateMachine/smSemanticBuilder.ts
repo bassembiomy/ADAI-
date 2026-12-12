@@ -541,6 +541,7 @@ export const buildSemanticModel = (
       actions: parseActions(transition.action, symbols),
       ...paths,
       routes: [],
+      ...(transition.trigger !== undefined ? { trigger: { ...transition.trigger } } : {}),
     };
     transitionsBySource[transition.sourceId].push(transition.id);
   }
