@@ -184,7 +184,7 @@ import { resolveSysmlReferenceLabel, sysmlObjectLabel } from './features/sysml/s
 import { RequirementAssignmentsPanel } from './components/trmSim/RequirementAssignmentsPanel';
 import { elementSimTargets } from './engine/trmSim/elementSimTargets';
 import { createSimulationEventQueue, listChartSimulationEvents } from './components/statemachine/simulationEventQueue';
-import { SimulationEventControls } from './components/statemachine/SimulationEventControls';
+import { SimulationEventControls, SimulationEventControlsPlaceholder } from './components/statemachine/SimulationEventControls';
 import { StateMachineCanvasContextMenu } from './components/statemachine/StateMachineCanvasContextMenu';
 import { validateAssociationEnds } from './engine/sysml/bdd';
 import { validateRequirementContainment } from './engine/sysml/validation';
@@ -292,6 +292,7 @@ import {
   type DiagramWorkspaceTab,
 } from './services/sysmlDiagramWorkspace';
 import { ensureRootStateMachineDiagram } from './features/modelExplorer/adapters/stateMachineExplorerAdapter';
+import { createSimRealTimeScheduler } from './utils/stateMachine/simRealTimeScheduler';
 import { resolveCanvasSymbolDiagramTargets, resolveExactDiagramCanvasContext, resolveTreeOpenTarget } from './features/modelExplorer/diagramTreeContext';
 import type { StateMachineDiagramData } from './types/sm_types';
 import { resolveActiveSysmlDiagramTarget } from './services/sysmlDiagramTarget';
@@ -4683,7 +4684,18 @@ const ADIA = () => {
   const [showWorkspaceModal, setShowWorkspaceModal] = useState(false);
 
   const [scopeData, setScopeData] = useState<ScopeDataPoint[]>([]);
-  const [simulationTime, setSimulationTime] = useState(0);
+  const [simulationTime, setSimulationTimeState] = useState(0);
+  const [simulationTicks, setSimulationTicks] = useState(0);
+  const [simSlowerThanRealTime, setSimSlowerThanRealTime] = useState(false);
+  // Simulated time / tick count live in refs (time = ticks x tickMs), not in the render closure.
+  const simulationTimeRef = useRef(0);
+  const simulationTicksRef = useRef(0);
+  const setSimulationTime = useCallback((time: number, ticks?: number) => {
+    simulationTimeRef.current = time;
+    simulationTicksRef.current = ticks ?? (time === 0 ? 0 : simulationTicksRef.current);
+    setSimulationTimeState(time);
+    setSimulationTicks(simulationTicksRef.current);
+  }, []);
   const [sourceData, setSourceData] = useState<{ headers: string[]; data: any[][] } | null>(null);
   const [sampleOnTransitionOnly, setSampleOnTransitionOnly] = useState(false);
 
@@ -6912,7 +6924,7 @@ const ADIA = () => {
       setResults(importedDoe.results ?? null);
 
       // UI State
-      if (importedData.managedWindows) setManagedWindows(importedData.managedWindows);
+      // managedWindows is app chrome: a project file never restores window layout.
 
       // Re-populate workspace files list
       let restoredFiles: WorkspaceFile[] = [];
@@ -8366,7 +8378,8 @@ const ADIA = () => {
     session: AppSimulationSession,
     frame: SemanticTraceFrame,
     timeSeconds: number,
-    sampleScope: boolean
+    sampleScope: boolean,
+    partial = false
   ) => {
     const update = traceFrameToAppUpdate(frame, session.ir);
     const activeIds = new Set(Object.values(update.activeStates));
@@ -8374,22 +8387,25 @@ const ADIA = () => {
       time: timeSeconds, values: { ...update.variableValues },
     }].slice(-600));
 
-    setVariables(prev => prev.map(variable => {
-      if (!Object.prototype.hasOwnProperty.call(update.variableValues, variable.id)) {
-        return variable;
-      }
-      const currentValue = update.variableValues[variable.id];
-      return currentValue === variable.currentValue
-        ? variable
-        : { ...variable, currentValue };
-    }));
-    setActiveStates({ ...update.activeStates });
-    setStateTimers({ ...update.stateTimers });
-    setFiredTransitions({ ...update.firedTransitions });
-    setStates(prev => prev.map(state => ({
-      ...state,
-      isActive: activeIds.has(state.id)
-    })));
+    // A non-final tick of a frame only appends its samples / trace; the frame's last tick updates the chart once.
+    if (!partial) {
+      setVariables(prev => prev.map(variable => {
+        if (!Object.prototype.hasOwnProperty.call(update.variableValues, variable.id)) {
+          return variable;
+        }
+        const currentValue = update.variableValues[variable.id];
+        return currentValue === variable.currentValue
+          ? variable
+          : { ...variable, currentValue };
+      }));
+      setActiveStates({ ...update.activeStates });
+      setStateTimers({ ...update.stateTimers });
+      setFiredTransitions({ ...update.firedTransitions });
+      setStates(prev => prev.map(state => ({
+        ...state,
+        isActive: activeIds.has(state.id)
+      })));
+    }
 
     if (update.traceEvents.length > 0) {
       setTraceHistory(prev => [
@@ -8433,7 +8449,7 @@ const ADIA = () => {
   }, [sampleOnTransitionOnly, states, variables]);
 
   // SIMULATION: shared semantic interpreter with explicit read/step/write I/O.
-  const simulationStep = useCallback(async () => {
+  const simulationStep = useCallback(async (tickCount = 1) => {
     const lifecycle = simulationLifecycleRef.current;
     const operation = lifecycle.begin();
     if (!operation) return false;
@@ -8446,49 +8462,65 @@ const ADIA = () => {
         applySimulationFrameToReact(
           session,
           session.initialFrame,
-          simulationTime,
+          simulationTimeRef.current,
           false
         );
       }
 
-      // Events raised while running: one wake-up each, in click order, before the tick.
-      const queuedEvents = simulationEventQueueRef.current.takeBeforeTick();
-      for (const enumName of queuedEvents) {
-        const eventFrame = dispatchAppSimulationEvent(session, enumName);
-        applySimulationFrameToReact(session, eventFrame, simulationTime, false);
-        if (eventFrame.error) {
+      // Frame not yet shown in the chart (non-final tick of a batch).
+      let pending: SemanticTraceFrame | null = null;
+      let pendingTime = 0;
+      const flushPending = () => {
+        if (pending) applySimulationFrameToReact(session!, pending, pendingTime, false);
+        pending = null;
+      };
+
+      for (let tickIndex = 0; tickIndex < tickCount; tickIndex++) {
+        if (tickIndex > 0 && !lifecycle.isCurrent(operation)) { flushPending(); return false; }
+        const isLast = tickIndex === tickCount - 1;
+        // Events raised while running: one wake-up each, in click order, before the tick.
+        const queuedEvents = simulationEventQueueRef.current.takeBeforeTick();
+        for (const enumName of queuedEvents) {
+          const eventFrame = dispatchAppSimulationEvent(session, enumName);
+          pending = null;
+          applySimulationFrameToReact(session, eventFrame, simulationTimeRef.current, false);
+          if (eventFrame.error) {
+            setIsRunning(false);
+            lifecycle.invalidate();
+            addError('error', eventFrame.error, 'Simulation');
+            return false;
+          }
+        }
+
+        const newTime = simulationTimeRef.current + tickMs / 1000;
+        const frame = await runAppSimulationTick(session, tickMs, {
+          readInputs: readFactoryInputs,
+          isCurrent: () => lifecycle.isCurrent(operation),
+          beforeStep: () => {
+            for (const [id, value] of Object.entries(hmiInputQueueRef.current.drain())) {
+              const variable = variables.find(v => v.id === id);
+              if (!variable || session!.ioMappings.some(m => m.variableId === id && m.direction === 'read')) continue;
+              const parsed = parseHmiVariableValue(variable, value);
+              if (parsed.accepted) setSessionVariableValue(session!, id, parsed.value);
+            }
+          },
+          applyFrame: nextFrame => {
+            setSimulationTime(newTime, simulationTicksRef.current + 1);
+            applySimulationFrameToReact(session!, nextFrame, newTime, true, !isLast);
+            pending = isLast ? null : nextFrame;
+            pendingTime = newTime;
+          },
+          commitOutputs: writeFactoryOutputs,
+        });
+        if (frame === null) { flushPending(); return false; }
+
+        if (frame.error) {
+          flushPending();
           setIsRunning(false);
           lifecycle.invalidate();
-          addError('error', eventFrame.error, 'Simulation');
+          addError('error', frame.error, 'Simulation');
           return false;
         }
-      }
-
-      const newTime = simulationTime + tickMs / 1000;
-      const frame = await runAppSimulationTick(session, tickMs, {
-        readInputs: readFactoryInputs,
-        isCurrent: () => lifecycle.isCurrent(operation),
-        beforeStep: () => {
-          for (const [id, value] of Object.entries(hmiInputQueueRef.current.drain())) {
-            const variable = variables.find(v => v.id === id);
-            if (!variable || session.ioMappings.some(m => m.variableId === id && m.direction === 'read')) continue;
-            const parsed = parseHmiVariableValue(variable, value);
-            if (parsed.accepted) setSessionVariableValue(session, id, parsed.value);
-          }
-        },
-        applyFrame: nextFrame => {
-          setSimulationTime(newTime);
-          applySimulationFrameToReact(session, nextFrame, newTime, true);
-        },
-        commitOutputs: writeFactoryOutputs,
-      });
-      if (frame === null) return false;
-
-      if (frame.error) {
-        setIsRunning(false);
-        lifecycle.invalidate();
-        addError('error', frame.error, 'Simulation');
-        return false;
       }
       return true;
     } catch (error: any) {
@@ -8503,7 +8535,7 @@ const ADIA = () => {
     }
   }, [
     addError, applySimulationFrameToReact, createSimulationSession,
-    readFactoryInputs, simulationTime, tickMs,
+    readFactoryInputs, tickMs, setSimulationTime,
     writeFactoryOutputs, variables
   ]);
 
@@ -8672,17 +8704,21 @@ const ADIA = () => {
     simStepRef.current = simulationStep;
   }, [simulationStep]);
 
+  // Real-time loop: one requestAnimationFrame per frame runs every tick due from elapsed wall time, then renders once.
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | null = null;
+    let raf: number | null = null;
     let cancelled = false;
     const loopGeneration = simulationLifecycleRef.current.currentGeneration();
+    const scheduler = createSimRealTimeScheduler({ tickMs });
+    scheduler.start(performance.now());
 
-    const runLoop = async () => {
-      if (
-        !cancelled
-        && simulationLifecycleRef.current.isGenerationCurrent(loopGeneration)
-      ) {
-        const completed = await simStepRef.current();
+    const onFrame = async () => {
+      raf = null;
+      if (cancelled || !simulationLifecycleRef.current.isGenerationCurrent(loopGeneration)) return;
+      const { ticks, slowerThanRealTime } = scheduler.frame(performance.now());
+      setSimSlowerThanRealTime(previous => (previous === slowerThanRealTime ? previous : slowerThanRealTime));
+      if (ticks > 0) {
+        const completed = await simStepRef.current(ticks);
         if (
           !completed
           || cancelled
@@ -8690,17 +8726,18 @@ const ADIA = () => {
         ) {
           return;
         }
-        timer = setTimeout(runLoop, tickMs);
       }
+      raf = requestAnimationFrame(onFrame);
     };
 
     if (isRunning) {
-      runLoop();
+      raf = requestAnimationFrame(onFrame);
     }
 
     return () => {
       cancelled = true;
-      if (timer) clearTimeout(timer);
+      if (raf !== null) cancelAnimationFrame(raf);
+      setSimSlowerThanRealTime(false);
     };
   }, [isRunning, tickMs, simulationStartVersion]);
 
@@ -15461,7 +15498,9 @@ const ADIA = () => {
                   Reset
                 </Button>
 
-                <SimulationEventControls data-help-feature="app-simulation-events" data-help-source="src/App.tsx" events={simulationEvents} onRaise={raiseSimulationEvent} />
+                {simulationEvents.length > 0
+                  ? <SimulationEventControls data-help-feature="app-simulation-events" data-help-source="src/App.tsx" events={simulationEvents} onRaise={raiseSimulationEvent} />
+                  : <SimulationEventControlsPlaceholder />}
 
                 <Separator orientation="vertical" className="h-4" />
 
@@ -15754,13 +15793,26 @@ const ADIA = () => {
               <Separator orientation="vertical" className="h-3.5" />
               <LiveFpsMonitor />
               <Separator orientation="vertical" className="h-3.5" />
-              <div className="text-[var(--text-muted)] font-mono text-[11px]">
+              <div
+                className="relative text-[var(--text-muted)] font-mono text-[11px] tabular-nums inline-block w-[9ch] whitespace-nowrap"
+                data-testid="sim-time"
+                data-sim-ticks={simulationTicks}
+              >
                 T: <span className="text-[var(--text-primary)] font-semibold">{simulationTime.toFixed(1)}s</span>
+                {isRunning && simSlowerThanRealTime && (
+                  <span
+                    data-testid="sim-slower-than-real-time"
+                    title="Simulation is slower than real time"
+                    className="absolute left-0 top-full mt-0.5 z-50 whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] font-semibold bg-amber-500 text-black pointer-events-none"
+                  >
+                    slower than real time
+                  </span>
+                )}
               </div>
-              <div className="text-[var(--text-muted)] font-mono text-[11px]">
+              <div className="text-[var(--text-muted)] font-mono text-[11px] tabular-nums inline-block w-[6ch] whitespace-nowrap">
                 S: <span className="text-[var(--text-primary)] font-semibold">{currentStates.length}</span>
               </div>
-              <div className="text-[var(--text-muted)] font-mono text-[11px]">
+              <div className="text-[var(--text-muted)] font-mono text-[11px] tabular-nums inline-block w-[6ch] whitespace-nowrap">
                 V: <span className="text-[var(--text-primary)] font-semibold">{variables.length}</span>
               </div>
             </div>

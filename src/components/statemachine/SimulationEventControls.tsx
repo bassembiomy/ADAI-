@@ -51,3 +51,31 @@ export const SimulationEventControls: React.FC<SimulationEventControlsProps> = (
     </div>
   );
 };
+
+/** Same fixed box as SimulationEventControls, disabled: the app shows it while the chart has no events so the toolbar never shifts. */
+export const SimulationEventControlsPlaceholder: React.FC = () => (
+  <div role="group" aria-label="Simulation events (none)" className="flex items-center gap-1 shrink-0">
+    <select
+      aria-label="Event to raise"
+      title="No events in this chart"
+      data-help-feature="app-simulation-events"
+      data-help-source="src/App.tsx"
+      disabled
+      value=""
+      onChange={() => undefined}
+      className="h-7 w-28 text-xs rounded bg-[var(--surface-panel)] text-[var(--text-secondary)] border border-[var(--border-color,transparent)] disabled:opacity-50"
+    >
+      <option value="">No events</option>
+    </select>
+    <button
+      type="button"
+      data-help-feature="app-simulation-events"
+      data-help-source="src/App.tsx"
+      disabled
+      title="No events to raise"
+      className="h-7 px-2 text-xs rounded text-[var(--text-secondary)] whitespace-nowrap disabled:opacity-50"
+    >
+      Raise
+    </button>
+  </div>
+);

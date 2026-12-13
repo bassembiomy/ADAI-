@@ -106,6 +106,7 @@ const renderLibraryIcon = (iconName: string, size = 14, className?: string) => {
 import { PtLibraryIcon } from './powertrain/PtSymbol';
 import { getPowertrainSpec } from '../../engine/xbridges/powertrain/index';
 import { XbridgesEngine } from '../../engine/xbridges/XbridgesEngine';
+import { createSimRealTimeScheduler } from '../../utils/stateMachine/simRealTimeScheduler';
 import { liveStep as liveSolverStep } from '../../engine/xbridges/liveStep';
 import { applyInportOverrides } from '../../engine/xbridges/liveStep';
 import { ModelDiagnostic } from '../../engine/xbridges/types';
@@ -1425,6 +1426,8 @@ export const XbridgesWorkspace: React.FC<{
   const pasteCountRef = React.useRef<{ clipboard: unknown; count: number }>({ clipboard: null, count: 0 });
   const [isSimulating, setIsSimulating] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
+  const [xbSlow, setXbSlow] = useState(false);
+  const xbFrameBusyRef = React.useRef(false);
   const isPausedRef = React.useRef(isPaused);
   useEffect(() => {
     isPausedRef.current = isPaused;
@@ -1984,7 +1987,6 @@ export const XbridgesWorkspace: React.FC<{
   // Real-time Simulation Loop
   useEffect(() => {
     let animationFrameId: number;
-    let updateThrottle = 0;
     let mainThreadEngine: XbridgesEngine | null = null;
 
     if (isSimulating) {
@@ -2087,160 +2089,157 @@ export const XbridgesWorkspace: React.FC<{
           });
       }
 
-      const tick = () => {
-        if (!isPausedRef.current) {
-          // Sync UI node parameters and SM Variables
-          const paramUpdates: Record<string, Record<string, any>> = {};
-          const inportOverrides: Record<string, any> = {};
+      // Real-time pacing (shared with the state machine simulator): the steps due from wall time run one by one,
+      // each a full fixed step; nothing is merged into a longer step. The UI updates once per frame.
+      const scheduler = createSimRealTimeScheduler({ tickMs: liveStep * 1000 });
+      scheduler.start(performance.now());
+      let wasPaused = false;
+      let stopped = false;
+      setXbSlow(false);
 
-          nodesRef.current.forEach(node => {
-            if (node.data?.params) {
-              paramUpdates[node.id] = node.data.params;
-            }
-            if (node.data?.type === 'Inport' && node.data.params?.smVarId && availableVariables) {
-              const smVar = availableVariables.find(v => v.id === node.data.params.smVarId);
-              if (smVar) {
-                inportOverrides[node.id] = Number(smVar.currentValue);
-              }
-            }
-          });
+      const publishFrame = () => {
+        if (engineRef.current && !useWorker) {
+          addDiagnostics(engineRef.current.diagnostics);
+          setStatusTime(timeRef.current);
+          setNodes(nds => nds.map(n => {
+            const engineBlock = engineRef.current!['blockMap'].get(n.id);
+            return engineBlock && n.type === 'xblock' ? { ...n, data: { ...n.data, state: engineBlock.state } } : n;
+          }));
+        } else {
+          setStatusTime(timeRef.current);
+          setNodes(nds => nds.map(n => {
+            const state = lastWorkerStatesRef.current[n.id];
+            return state !== undefined && n.type === 'xblock' ? { ...n, data: { ...n.data, state } } : n;
+          }));
+        }
+      };
 
-          // The run ends exactly at the stop time: the last step is shortened to land on it.
-          const stopAt = simLimitRef.current;
-          const remaining = stopAt === null ? Infinity : stopAt - timeRef.current;
-          if (remaining <= 1e-12) {
-            timeRef.current = stopAt ?? timeRef.current;
-            setStatusTime(timeRef.current);
-            setIsSimulating(false);
-            return;
+      const endRun = (failed: boolean) => {
+        stopped = true;
+        if (failed) setRunFailed(true);
+        setIsSimulating(false);
+      };
+
+      /** One fixed step. Returns 'ok', 'done' (stop time reached) or 'fail'. */
+      const runOneStep = async (): Promise<'ok' | 'done' | 'fail'> => {
+        const paramUpdates: Record<string, Record<string, any>> = {};
+        const inportOverrides: Record<string, any> = {};
+        nodesRef.current.forEach(node => {
+          if (node.data?.params) paramUpdates[node.id] = node.data.params;
+          if (node.data?.type === 'Inport' && node.data.params?.smVarId && availableVariables) {
+            const smVar = availableVariables.find(v => v.id === node.data.params.smVarId);
+            if (smVar) inportOverrides[node.id] = Number(smVar.currentValue);
           }
-          const stepNow = Math.min(liveStep, remaining);
+        });
 
-          if (useWorker && xbridgesWorkerRef.current?.available) {
-            if (!xbridgesWorkerRef.current.inFlight) {
-              const stepIndexSent = liveIndexRef.current;
-              xbridgesWorkerRef.current.step({
-                time: timeRef.current,
-                dt: stepNow,
-                solverType,
-                paramUpdates,
-                inportOverrides,
-                // The last step logs the sample at the stop time (outputs once at t_stop), as Simulink does.
-                finalOutputs: stopAt !== null && remaining - stepNow <= 1e-12,
-              }).then(res => {
-                if (!res.ok) {
-                  addDiagnostics(res.diagnostics);
-                  setRunFailed(true);
-                  setIsSimulating(false);
-                  return;
-                }
-                liveIndexRef.current = stepIndexSent + 1;
-                timeRef.current = liveTimeAfter(liveIndexRef.current, stepNow, simLimitRef.current);
-                if (res.engineSnapshot?.blockStates) {
-                  lastWorkerStatesRef.current = res.engineSnapshot.blockStates;
-                }
-                addDiagnostics(res.diagnostics);
+        // The run ends exactly at the stop time: the last step is shortened to land on it.
+        const stopAt = simLimitRef.current;
+        const remaining = stopAt === null ? Infinity : stopAt - timeRef.current;
+        if (remaining <= 1e-12) {
+          timeRef.current = stopAt ?? timeRef.current;
+          return 'done';
+        }
+        const stepNow = Math.min(liveStep, remaining);
 
-                if (simLimitRef.current !== null && timeRef.current >= simLimitRef.current - 1e-12) {
-                  timeRef.current = simLimitRef.current;
-                  setStatusTime(timeRef.current);
-                  setIsSimulating(false);
-                  setNodes(nds => nds.map(n => {
-                    const state = lastWorkerStatesRef.current[n.id];
-                    if (state !== undefined && n.type === 'xblock') {
-                      return { ...n, data: { ...n.data, state } };
-                    }
-                    return n;
-                  }));
-                }
-              }).catch(err => {
-                console.error('Xbridges worker step error:', err);
-                if (Array.isArray(err?.diagnostics)) addDiagnostics(err.diagnostics);
-                setRunFailed(true);
-                setIsSimulating(false);
-              });
-            }
-
-            // Throttle UI updates to ~15fps (every 4th frame at 60fps)
-            updateThrottle++;
-            if (updateThrottle % 4 === 0) {
-              setStatusTime(timeRef.current);
-              setNodes(nds => nds.map(n => {
-                const state = lastWorkerStatesRef.current[n.id];
-                if (state !== undefined && n.type === 'xblock') {
-                  return { ...n, data: { ...n.data, state } };
-                }
-                return n;
-              }));
-            }
-          } else if (engineRef.current) {
-            // Main thread fallback
-            nodesRef.current.forEach(node => {
-              const block = engineRef.current!['blockMap'].get(node.id);
-              if (block) {
-                if (paramUpdates[node.id]) {
-                  // Evaluates MATLAB-style text; an invalid value is reported and the last valid one is kept.
-                  // An Inport driven by a State Machine variable takes its value from that variable below, so its
-                  // stored 'value' is not re-applied (that would rebuild the block every frame).
-                  const updates = inportOverrides[node.id] !== undefined
-                    ? Object.fromEntries(Object.entries(paramUpdates[node.id]).filter(([key]) => key !== 'value'))
-                    : paramUpdates[node.id];
-                  engineRef.current!.applyParameterUpdates(node.id, updates);
-                }
-              }
+        if (useWorker && xbridgesWorkerRef.current?.available) {
+          const client = xbridgesWorkerRef.current;
+          const stepIndexSent = liveIndexRef.current;
+          try {
+            const res = await client.step({
+              time: timeRef.current,
+              dt: stepNow,
+              solverType,
+              paramUpdates,
+              inportOverrides,
+              // The last step logs the sample at the stop time (outputs once at t_stop), as Simulink does.
+              finalOutputs: stopAt !== null && remaining - stepNow <= 1e-12,
             });
-
-            applyInportOverrides(engineRef.current, inportOverrides);
-
-            const stepped = stepLiveSolver(engineRef.current, solverType, timeRef.current, stepNow);
-
-            if (engineRef.current.hasFatalError() || !stepped) {
-              // A block raised an exception (BLOCK_RUNTIME_FAULT) or the solver could not take the step
-              // (UNSUPPORTED_SOLVER, step too small, ...): stop the live run and mark it Failed.
-              addDiagnostics(engineRef.current.diagnostics);
-              setStatusTime(timeRef.current);
-              setRunFailed(true);
-              setIsSimulating(false);
-              return;
+            if (stopped) return 'fail';
+            if (!res.ok) {
+              addDiagnostics(res.diagnostics);
+              return 'fail';
             }
-
-            liveIndexRef.current += 1;
+            liveIndexRef.current = stepIndexSent + 1;
             timeRef.current = liveTimeAfter(liveIndexRef.current, stepNow, simLimitRef.current);
-
+            if (res.engineSnapshot?.blockStates) lastWorkerStatesRef.current = res.engineSnapshot.blockStates;
+            addDiagnostics(res.diagnostics);
             if (simLimitRef.current !== null && timeRef.current >= simLimitRef.current - 1e-12) {
               timeRef.current = simLimitRef.current;
-              // Sample at the stop time: outputs once at t_stop, then the final time is shown with the run's end.
-              engineRef.current.computeOutputs(timeRef.current);
-              engineRef.current.updateDiscreteStates(timeRef.current);
-              addDiagnostics(engineRef.current.diagnostics);
-              setStatusTime(timeRef.current);
-              setIsSimulating(false);
-              setNodes(nds => nds.map(n => {
-                const engineBlock = engineRef.current!['blockMap'].get(n.id);
-                if (engineBlock && n.type === 'xblock') {
-                  return { ...n, data: { ...n.data, state: engineBlock.state } };
-                }
-                return n;
-              }));
-              return;
+              return 'done';
             }
+            return 'ok';
+          } catch (err: any) {
+            if (stopped) return 'fail';
+            console.error('Xbridges worker step error:', err);
+            if (Array.isArray(err?.diagnostics)) addDiagnostics(err.diagnostics);
+            return 'fail';
+          }
+        }
 
-            updateThrottle++;
-            if (updateThrottle % 4 === 0) {
-              // Runtime diagnostics (DIVIDE_BY_ZERO, ...) live on the engine; merge them on the throttled update.
-              addDiagnostics(engineRef.current.diagnostics);
-              setStatusTime(timeRef.current);
-              setNodes(nds => nds.map(n => {
-                const engineBlock = engineRef.current!['blockMap'].get(n.id);
-                if (engineBlock && n.type === 'xblock') {
-                  return { ...n, data: { ...n.data, state: engineBlock.state } };
-                }
-                return n;
-              }));
+        const engine = engineRef.current;
+        if (!engine) return 'ok';
+        nodesRef.current.forEach(node => {
+          const block = engine['blockMap'].get(node.id);
+          if (block && paramUpdates[node.id]) {
+            // Evaluates MATLAB-style text; an invalid value is reported and the last valid one is kept.
+            // An Inport driven by a State Machine variable takes its value from that variable below, so its
+            // stored 'value' is not re-applied (that would rebuild the block every frame).
+            const updates = inportOverrides[node.id] !== undefined
+              ? Object.fromEntries(Object.entries(paramUpdates[node.id]).filter(([key]) => key !== 'value'))
+              : paramUpdates[node.id];
+            engine.applyParameterUpdates(node.id, updates);
+          }
+        });
+        applyInportOverrides(engine, inportOverrides);
+        const stepped = stepLiveSolver(engine, solverType, timeRef.current, stepNow);
+        if (engine.hasFatalError() || !stepped) {
+          // A block raised an exception (BLOCK_RUNTIME_FAULT) or the solver could not take the step
+          // (UNSUPPORTED_SOLVER, step too small, ...): stop the live run and mark it Failed.
+          addDiagnostics(engine.diagnostics);
+          return 'fail';
+        }
+        liveIndexRef.current += 1;
+        timeRef.current = liveTimeAfter(liveIndexRef.current, stepNow, simLimitRef.current);
+        if (simLimitRef.current !== null && timeRef.current >= simLimitRef.current - 1e-12) {
+          timeRef.current = simLimitRef.current;
+          // Sample at the stop time: outputs once at t_stop, then the final time is shown with the run's end.
+          engine.computeOutputs(timeRef.current);
+          engine.updateDiscreteStates(timeRef.current);
+          addDiagnostics(engine.diagnostics);
+          return 'done';
+        }
+        return 'ok';
+      };
+
+      const tick = async () => {
+        if (stopped) return;
+        const now = performance.now();
+        if (isPausedRef.current) {
+          wasPaused = true;
+        } else {
+          if (wasPaused) {
+            // Resume: wall time spent paused is not owed; re-anchor so the run continues from the paused time.
+            scheduler.start(now);
+            wasPaused = false;
+          } else {
+            const frame = scheduler.frame(now);
+            setXbSlow(prev => (prev === frame.slowerThanRealTime ? prev : frame.slowerThanRealTime));
+            xbFrameBusyRef.current = true;
+            try {
+              for (let i = 0; i < frame.ticks && !stopped && !isPausedRef.current; i++) {
+                const outcome = await runOneStep();
+                if (outcome === 'ok') continue;
+                publishFrame();
+                endRun(outcome === 'fail');
+                return;
+              }
+              if (frame.ticks > 0 && !stopped) publishFrame();
+            } finally {
+              xbFrameBusyRef.current = false;
             }
           }
         }
-        animationFrameId = requestAnimationFrame(tick);
+        if (!stopped) animationFrameId = requestAnimationFrame(tick);
       };
 
       animationFrameId = requestAnimationFrame(tick);
@@ -2255,6 +2254,7 @@ export const XbridgesWorkspace: React.FC<{
 
     return () => {
       cancelAnimationFrame(animationFrameId);
+      setXbSlow(false);
       if (isSimulating) {
         // End of a run (stop, stop time, failure): keep the last time and the engine's runtime diagnostics.
         setStatusTime(timeRef.current);
@@ -3081,7 +3081,7 @@ export const XbridgesWorkspace: React.FC<{
       singleStepChainRef.current = singleStepChainRef.current.then(async () => {
         const client = xbridgesWorkerRef.current;
         if (!client?.available) return;
-        while (client.inFlight) await new Promise(r => setTimeout(r, 2));
+        while (client.inFlight || xbFrameBusyRef.current) await new Promise(r => setTimeout(r, 2));
         const remaining = stopAt === null ? Infinity : stopAt - timeRef.current;
         if (remaining <= 1e-12) return;
         const stepNow = Math.min(liveStepRef.current ?? fixedStep, remaining);
@@ -3554,7 +3554,7 @@ export const XbridgesWorkspace: React.FC<{
               {isSimulating && (
                 <div className="flex items-center gap-1 ml-1 animate-in zoom-in duration-500">
                   <button data-help-feature="ui:xbridges/XbridgesWorkspace:4c7bb77d9d01" data-help-source="src/components/xbridges/XbridgesWorkspace.tsx"
-                    onClick={() => setIsPaused(!isPaused)}
+                    onClick={() => { isPausedRef.current = !isPaused; setIsPaused(!isPaused); }}
                     className={`p-2.5 rounded-xl transition-all ${isPaused
                         ? 'bg-amber-500 text-white shadow-[0_0_15px_rgba(245,158,11,0.3)]'
                         : 'text-slate-400 hover:bg-[#333] hover:text-[#e0e0e0]'
@@ -3936,6 +3936,11 @@ export const XbridgesWorkspace: React.FC<{
             {copyDragging && (
               <div className="absolute top-3 left-1/2 -translate-x-1/2 z-[9999] pointer-events-none flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#c9a86c]/90 backdrop-blur-md shadow-lg text-black text-[10px] font-black uppercase tracking-widest select-none animate-pulse">
                 <span>⊕</span> Copying — Release to Place, Esc to Cancel
+              </div>
+            )}
+            {isSimulating && xbSlow && (
+              <div data-testid="xb-slower-than-real-time" className="absolute top-3 right-3 z-[9999] pointer-events-none px-2 py-1 rounded bg-amber-500/90 text-black text-[10px] font-black uppercase tracking-widest select-none">
+                Slower than real time
               </div>
             )}
             <WorkspaceContext.Provider value={{
