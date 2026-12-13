@@ -5,6 +5,7 @@ import {
   initializeRuntime,
   resetRuntime,
   stepRuntime,
+  dispatchRuntime,
   type SemanticRuntime,
 } from './smInterpreter';
 import type {
@@ -16,6 +17,7 @@ import type {
 } from './smModel';
 import { migrateStateMachineModel } from './smModelMigration';
 import { buildSemanticModel } from './smSemanticBuilder';
+import { validatePseudostates } from './smSemanticValidator';
 import type {
   SemanticIOMapping,
   SemanticModel,
@@ -391,6 +393,7 @@ export const shouldReportAppOperationError = (
 export const createAppSimulationSession = (
   model: StateMachineModelV4 | LegacyStateMachineModel,
   mappings?: readonly AppIOMapping[],
+  options: { signalNames?: ReadonlyMap<string, string> } = {},
 ): AppSimulationSession => {
   const migrated = migrateStateMachineModel(model);
   const migrationErrors = migrated.diagnostics.filter(
@@ -398,8 +401,11 @@ export const createAppSimulationSession = (
   );
   if (migrationErrors.length > 0) throw new SemanticModelError(migrationErrors);
 
-  const built = buildSemanticModel(migrated.model);
+  const built = buildSemanticModel(migrated.model, { signalNames: options.signalNames });
   if (!built.ir) throw new SemanticModelError(built.diagnostics);
+  const triggerErrors = validatePseudostates(migrated.model, { signalNames: options.signalNames })
+    .filter((item) => item.severity === 'error' && item.code.startsWith('TRIGGER_'));
+  if (triggerErrors.length > 0) throw new SemanticModelError(triggerErrors);
 
   const runtime = createRuntime(built.ir);
   const initialFrame = initializeRuntime(runtime);
@@ -416,6 +422,21 @@ export const stepAppSimulationSession = (
   session: AppSimulationSession,
   elapsedMs: number,
 ): SemanticTraceFrame => stepRuntime(session.runtime, elapsedMs);
+
+/** Raise one signal / call event: an event wake-up without time advance. */
+export const dispatchAppSimulationEvent = (
+  session: AppSimulationSession,
+  enumName: string,
+): SemanticTraceFrame => dispatchRuntime(session.runtime, enumName);
+
+export const listAppSimulationEvents = (
+  session: AppSimulationSession,
+): readonly { enumName: string; kind: 'signal' | 'call'; sourceName: string }[] =>
+  (session.ir.events ?? []).map((event) => ({
+    enumName: event.enumName,
+    kind: event.kind,
+    sourceName: event.sourceName,
+  }));
 
 export const setSessionVariableValue = (
   session: AppSimulationSession,

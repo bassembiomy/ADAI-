@@ -90,6 +90,7 @@ import {
   commitAppOutputRequest,
   createAppSimulationLifecycle,
   createAppSimulationSession,
+  dispatchAppSimulationEvent,
   createFactoryIOMappings,
   createPersistedAppSimulationModel,
   createSimulationModelKey,
@@ -181,6 +182,8 @@ import { RequirementGovernancePanel } from './components/sysml/RequirementGovern
 import { resolveSysmlReferenceLabel, sysmlObjectLabel } from './features/sysml/sysmlDisplayLabel';
 import { RequirementAssignmentsPanel } from './components/trmSim/RequirementAssignmentsPanel';
 import { elementSimTargets } from './engine/trmSim/elementSimTargets';
+import { createSimulationEventQueue, listChartSimulationEvents } from './components/statemachine/simulationEventQueue';
+import { SimulationEventControls } from './components/statemachine/SimulationEventControls';
 import { StateMachineCanvasContextMenu } from './components/statemachine/StateMachineCanvasContextMenu';
 import { validateAssociationEnds } from './engine/sysml/bdd';
 import { validateRequirementContainment } from './engine/sysml/validation';
@@ -8249,6 +8252,11 @@ const ADIA = () => {
     () => factoryIOEnabled ? createFactoryIOMappings(factoryIOMapping) : [],
     [factoryIOEnabled, factoryIOMapping]
   );
+  const simulationEventQueueRef = useRef(createSimulationEventQueue());
+  const simulationEvents = useMemo(
+    () => listChartSimulationEvents({ tickMs, states, junctions, transitions, variables, layers, safetyMode, hilConfig }, { signalNames }),
+    [tickMs, states, junctions, transitions, variables, layers, safetyMode, hilConfig, signalNames]
+  );
   const simulationModelKey = useMemo(() => createSimulationModelKey({
     tickMs,
     states,
@@ -8258,9 +8266,9 @@ const ADIA = () => {
     layers,
     safetyMode,
     hilConfig
-  }, simulationIOMappings), [
+  }, simulationIOMappings) + JSON.stringify([...signalNames.entries()]), [
     tickMs, states, junctions, transitions, variables, layers,
-    safetyMode, hilConfig, simulationIOMappings
+    safetyMode, hilConfig, simulationIOMappings, signalNames
   ]);
   const previousSimulationModelKeyRef = useRef(simulationModelKey);
   useEffect(() => {
@@ -8268,6 +8276,7 @@ const ADIA = () => {
     previousSimulationModelKeyRef.current = simulationModelKey;
     simulationLifecycleRef.current.invalidate();
     simulationSessionRef.current = null;
+    simulationEventQueueRef.current.reset();
     hmiInputQueueRef.current.clear();
     setHmiResetVersion(version => version + 1);
     setHmiSamples([]);
@@ -8283,8 +8292,8 @@ const ADIA = () => {
     ));
   }, [simulationModelKey]);
 
-  const createSimulationSession = useCallback((): AppSimulationSession => (
-    createAppSimulationSession({
+  const createSimulationSession = useCallback((): AppSimulationSession => {
+    const session = createAppSimulationSession({
       tickMs,
       states,
       junctions,
@@ -8293,10 +8302,11 @@ const ADIA = () => {
       layers,
       safetyMode,
       hilConfig
-    }, simulationIOMappings)
-  ), [
+    }, simulationIOMappings, { signalNames });
+    return session;
+  }, [
     tickMs, states, junctions, transitions, variables, layers,
-    safetyMode, hilConfig, simulationIOMappings
+    safetyMode, hilConfig, simulationIOMappings, signalNames
   ]);
 
   const readFactoryInputs = useCallback(async (): Promise<Record<string, AppSimulationValue>> => {
@@ -8440,6 +8450,19 @@ const ADIA = () => {
         );
       }
 
+      // Events raised while running: one wake-up each, in click order, before the tick.
+      const queuedEvents = simulationEventQueueRef.current.takeBeforeTick();
+      for (const enumName of queuedEvents) {
+        const eventFrame = dispatchAppSimulationEvent(session, enumName);
+        applySimulationFrameToReact(session, eventFrame, simulationTime, false);
+        if (eventFrame.error) {
+          setIsRunning(false);
+          lifecycle.invalidate();
+          addError('error', eventFrame.error, 'Simulation');
+          return false;
+        }
+      }
+
       const newTime = simulationTime + tickMs / 1000;
       const frame = await runAppSimulationTick(session, tickMs, {
         readInputs: readFactoryInputs,
@@ -8496,6 +8519,7 @@ const ADIA = () => {
     const generation = lifecycle.currentGeneration();
     await lifecycle.whenIdle();
     if (!lifecycle.isGenerationCurrent(generation)) return;
+    simulationEventQueueRef.current.start();
 
     try {
       const session = createSimulationSession();
@@ -8525,11 +8549,24 @@ const ADIA = () => {
   const pauseSimulation = useCallback(() => {
     simulationLifecycleRef.current.invalidate();
     setIsRunning(false);
+    const flushed = simulationEventQueueRef.current.pause();
+    const session = simulationSessionRef.current;
+    if (session) {
+      for (const enumName of flushed) {
+        const eventFrame = dispatchAppSimulationEvent(session, enumName);
+        applySimulationFrameToReact(session, eventFrame, simulationTime, false);
+        if (eventFrame.error) {
+          addError('error', eventFrame.error, 'Simulation');
+          return;
+        }
+      }
+    }
     addError('info', 'Simulation paused');
-  }, [addError]);
+  }, [addError, applySimulationFrameToReact, simulationTime]);
 
   const resetSimulation = useCallback(async () => {
     setIsRunning(false);
+    simulationEventQueueRef.current.reset();
     hmiInputQueueRef.current.clear();
     setHmiResetVersion(version => version + 1);
     setHmiSamples([]);
@@ -8593,6 +8630,41 @@ const ADIA = () => {
     const completed = await simulationStep();
     if (completed) addError('info', 'Simulation step');
   }, [isRunning, simulationStep, addError]);
+
+  const raiseSimulationEvent = useCallback(async (enumName: string) => {
+    const toDispatch = simulationEventQueueRef.current.raise(enumName, isRunning);
+    if (toDispatch.length === 0) return;
+    const lifecycle = simulationLifecycleRef.current;
+    await lifecycle.whenIdle();
+    const operation = lifecycle.begin();
+    if (!operation) return;
+    try {
+      let session = simulationSessionRef.current;
+      if (!session) {
+        session = createSimulationSession();
+        simulationSessionRef.current = session;
+        applySimulationFrameToReact(session, session.initialFrame, simulationTime, false);
+      }
+      for (const name of toDispatch) {
+        const frame = dispatchAppSimulationEvent(session, name);
+        if (!lifecycle.isCurrent(operation)) return;
+        applySimulationFrameToReact(session, frame, simulationTime, false);
+        if (frame.error) {
+          lifecycle.invalidate();
+          addError('error', frame.error, 'Simulation');
+          return;
+        }
+        addError('info', `Simulation event ${name}`);
+      }
+    } catch (error: any) {
+      if (shouldReportAppOperationError(lifecycle, operation, error)) {
+        lifecycle.invalidate();
+        addError('error', error.message || String(error), 'Simulation');
+      }
+    } finally {
+      lifecycle.finish(operation);
+    }
+  }, [isRunning, addError, applySimulationFrameToReact, createSimulationSession, simulationTime]);
 
   const simStepRef = useRef(simulationStep);
   useEffect(() => {
@@ -15387,6 +15459,8 @@ const ADIA = () => {
                   </svg>
                   Reset
                 </Button>
+
+                <SimulationEventControls data-help-feature="app-simulation-events" data-help-source="src/App.tsx" events={simulationEvents} onRaise={raiseSimulationEvent} />
 
                 <Separator orientation="vertical" className="h-4" />
 

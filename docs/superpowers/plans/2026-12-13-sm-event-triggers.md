@@ -122,7 +122,7 @@ No trigger anywhere → no new enum, member, function, include, comment or blank
 ### 3.8 Out of scope (report to the user, do not implement)
 - The TypeScript interpreter / in-app simulation (`smInterpreter`, `smReferenceInterpreter`, `smAppAdapter`) still
   ignores triggers, so simulation and generated code differ for charts with triggers until a follow-up adds event
-  injection to the simulator. The differential gate of the verification pipeline is not asserted for triggered charts.
+  injection to the simulator. **Superseded by §8 (user requirement 2026-12-13: simulator parity).** The differential gate of the verification pipeline is not asserted for triggered charts.
 - C90 compilation of the core (pre-existing).
 
 ## 4. Files to change
@@ -212,8 +212,138 @@ npm run test:sm:verification
 npx tsc --noEmit
 ```
 
+## 8. Simulator parity (user requirement 2026-12-13)
+
+> "Make the simulator use the triggers — the simulation and code generation must have the same behaviour."
+
+Planner-owned (executors must not edit): `src/utils/stateMachine/smSimulatorTriggerParity.acceptance.test.ts`,
+`src/components/statemachine/SimulationEventControls.acceptance.test.tsx`,
+`src/utils/stateMachine/__fixtures__/smSimulator.triggerless-baseline.json` (never regenerate).
+
+### 8.1 Where the simulator is
+- Engine: `src/utils/stateMachine/smInterpreter.ts` (`createRuntime`, `initializeRuntime`, `stepRuntime`,
+  `resetRuntime`; eligibility in `transitionIsEnabled`, order in `executeState` / `executeLayer`).
+- App boundary: `src/utils/stateMachine/smAppAdapter.ts` (`createAppSimulationSession`, `stepAppSimulationSession`,
+  `runAppSimulationTick`, `resetAppSimulationSession`, `traceFrameToAppUpdate`).
+- UI: `src/App.tsx` simulation toolbar (Tick input, Start/Pause `app-simulation-run`, Step `app-simulation-step`,
+  Reset `app-simulation-reset`, ~line 15330), callbacks `createSimulationSession` / `simulationStep` /
+  `startSimulation` / `resetSimulation` / `stepSimulation` (~8285–8600), lifecycle `createAppSimulationLifecycle`.
+- `smReferenceInterpreter.ts` is the differential oracle of the verification pipeline; it is not the in-app simulator
+  and is out of scope for SIM1 (do not change it unless a test forces it).
+
+Baseline (2026-12-13, generator WP1–WP4 in the working tree): the simulator suites
+`npx vitest run src/utils/stateMachine/smInterpreter.test.ts src/utils/stateMachine/smInterpreter.parallel-history.test.ts src/utils/stateMachine/smAppAdapter.test.ts src/utils/stateMachine/smReferenceInterpreter.test.ts src/utils/stateMachine/smXBridgesAppIntegration.test.ts src/utils/stateMachine/smDifferential.test.ts src/utils/stateMachine/smDifferentialEngine.test.ts src/features/hmi/hmiInputQueue.test.ts`
+→ 8 files, **136 passed**. `smEventTriggers.acceptance.test.ts` → 47 passed.
+
+Mismatches found at baseline (what the user sees today in the simulator for a chart with triggers):
+- the builder already resolves triggers into the IR (`eventEnum`, `changeIndex`, `temporalComparison`, `events`,
+  `changeTriggers`) but `transitionIsEnabled` ignores them: a signal/call-triggered transition with an empty guard
+  fires on the **first tick**; a change-triggered transition fires whenever its guard holds (empty guard → at once);
+  `at(n)` behaves like `after(n)` (`>=` instead of `==`). `after(n)` already matches the C code.
+- `createAppSimulationSession` builds the IR without `signalNames`, so repository signals (uuid ids) are not resolved
+  and their transitions behave as trigger-less; it also does not run the trigger validator (§3.5).
+- there is no way to raise an event in the simulator.
+- Tick period: the simulator's logical tick is `ir.tickMs` (toolbar "Tick"), the same `tickMs` the generator uses for
+  `SM_TICK_MS` and time-trigger thresholds; no mismatch. Wall-clock pacing of the run loop does not affect semantics.
+
+### 8.2 Semantics (identical to §3; the generated C code is the reference)
+- **Tick wake-up** (`stepRuntime`, unchanged entry point): advance the timers of active states by the logical tick,
+  sample change triggers, execute the root layer with event `NONE`.
+- **Event wake-up** (new): no timer advance; sample change triggers; execute the root layer with the current event
+  set to E; reset the current event to `NONE` afterwards (also on exceptions). The trace frame has `elapsedMs = 0`
+  and the same `actions` format (`transition:<id>`, `during:…`, …) as a tick.
+- **Eligibility**: on a wake-up with event E (NONE for a tick) a transition is eligible iff its `eventEnum === E`, or
+  it has no `eventEnum`. A tick never fires a transition that has an `eventEnum`. The guard must hold in addition.
+  Junction routes: only the first segment carries the trigger and gates the whole route (routes already evaluate
+  every segment with `transitionIsEnabled`; segments after a junction have no trigger).
+- **Change trigger** (`changeIndex` k, expression `ir.changeTriggers[k].expression`): runtime arrays
+  `changePrev[K]`, `changeEdge[K]`. After `initializeRuntime` / `resetRuntime` default entry: `changePrev[k] = expr_k`,
+  `changeEdge[k] = false`. At the start of every wake-up (tick: after the timer update; event: first), for every k
+  whatever state is active: `cur = expr_k; changeEdge[k] = cur && !changePrev[k]; changePrev[k] = cur`. Transition k is
+  enabled iff `changeEdge[k] && guard`. Unconsumed edges are lost.
+- **Time trigger**: `triggerMode`/`temporalThresholdMs` as built; `temporalComparison === 'eq'` (`at`) compares with
+  `===`, otherwise `>=`. Timers advance on ticks only.
+- **Order** (unchanged, already Stateflow's): per active state outer transitions → during → X-Bridges step → inner
+  (incl. internal) → child layers; parent before child; transitions of one state by `order`; AND regions by
+  `priority` (event broadcast to every active region); at most one transition per active OR chain per wake-up.
+  During actions run on every wake-up (tick or event) in which the state takes no outer transition.
+- **X-Bridges**: `stepXBState` runs on tick wake-ups only (skip it when the current event is not NONE, together with
+  its `xbridges:` trace action); X-Bridges memory reset on entry is unchanged (any entry, also by an event).
+- **Internal / self / history / multi-level**: unchanged machinery (internal: action only, timer kept; external
+  self: exit, action, entry, timer reset; shallow/deep history restored the same whatever triggered the transition;
+  exits innermost-first, entries outermost-first).
+- **Errors**: unknown event or `SM_EVT_NONE` → throw (`RangeError`), no state change, no error latched (C:
+  `SM_ERR_INVALID_ARGUMENT`). Latched runtime error → return a frame carrying the error, no execution.
+- **Trigger-less charts**: no observable change at all (trace hash per step equals the baseline fixture).
+
+### 8.3 API (names fixed by the acceptance tests)
+- `smAppAdapter.createAppSimulationSession(model, mappings?, options?: { signalNames?: ReadonlyMap<string,string> })`:
+  passes `signalNames` to `buildSemanticModel`; runs the trigger checks of `validatePseudostates(ir/model,
+  { signalNames })` (the same function the front end uses) and throws `SemanticModelError` whose message contains the
+  diagnostic codes (e.g. `TRIGGER_SIGNAL_UNRESOLVED`, `TRIGGER_TIME_NOT_TICK_MULTIPLE`) when any trigger error exists.
+- `smAppAdapter.dispatchAppSimulationEvent(session, enumName: string): SemanticTraceFrame`.
+- `smAppAdapter.listAppSimulationEvents(session): readonly { enumName; kind: 'signal'|'call'; sourceName }[]` —
+  `ir.events` in `sm_config.h` order (signals, then calls, each by enumerator), `[]` when none.
+- `smInterpreter.dispatchRuntime(runtime, enumName)` (engine entry point used by the adapter); `SemanticRuntime` gets
+  `currentEvent: string | null`, `changePrev: boolean[]`, `changeEdge: boolean[]`.
+
+### 8.4 Work packages
+
+#### SIM1 — simulator engine (Sonnet)
+Brief: read §3 and §8.2–8.3. In `smInterpreter.ts`: add `currentEvent`, `changePrev`, `changeEdge` to the runtime
+(empty arrays when the IR has no `changeTriggers`); `transitionIsEnabled` gates on `eventEnum` against
+`runtime.currentEvent`, on `changeEdge[changeIndex]` for change triggers, and uses `===` for
+`temporalComparison === 'eq'`; add the change sampling helper, called in `stepRuntime` after `incrementActiveTimers`
+and in the new `dispatchRuntime`, and initialised at the end of `initializeRuntime` / `resetRuntime`; skip
+`stepXBState` (and its trace action) when `currentEvent !== null`; `dispatchRuntime` validates the event against
+`ir.events`, does not advance timers, sets/clears `currentEvent` in `try/finally`, handles X-Bridges numeric faults
+like `stepRuntime`. In `smAppAdapter.ts`: `createAppSimulationSession` third parameter `{ signalNames }`, the
+trigger validation, `dispatchAppSimulationEvent`, `listAppSimulationEvents`. Every code path must be a no-op for IRs
+without triggers (the baseline fixture test proves it). Do not touch `smCGenerator.ts`, the builder or the
+validator (if one looks wrong, stop and report). Do not touch `smTestPlanBuilder.ts`.
+Done when: `npx vitest run src/utils/stateMachine/smSimulatorTriggerParity.acceptance.test.ts` is fully green, the
+baseline simulator suites (§8.1, 136) and `smEventTriggers.acceptance.test.ts` (47) stay green, `npx tsc --noEmit`.
+
+#### SIM2 — simulator UI (Sonnet, after SIM1)
+Brief: new `src/components/statemachine/SimulationEventControls.tsx` exporting
+`SimulationEventControls({ events, disabled?, onRaise })`: renders nothing when `events` is empty; otherwise a
+`role="group"` `aria-label="Simulation events"` with one `<button type="button">` per event in the given order, text
+= `sourceName` for signals and `sourceName()` for calls, `title` containing the `enumName`, `disabled` honoured,
+`onClick` → `onRaise(enumName)`. Same compact styling as the Step / Reset buttons (`h-7 px-2 text-xs`, ghost). In
+`App.tsx`: pass `{ signalNames }` as third argument of `createAppSimulationSession` in `createSimulationSession`
+(exact form `createAppSimulationSession({ … }, simulationIOMappings, { signalNames })`) and add `signalNames` to its
+deps and to the inputs of `simulationModelKey` (a renamed signal invalidates the session); keep
+`simulationEvents` state = `listAppSimulationEvents(session)` whenever a session is created and `[]` when it is
+invalidated; render `<SimulationEventControls>` in the simulation toolbar after Reset (state-machine mode only,
+hidden for trigger-less charts because the list is empty). Raising an event: when paused/stopped, run one
+lifecycle operation (`begin` / `isCurrent` / `finish`, creating the session as `simulationStep` does) that calls
+`dispatchAppSimulationEvent`, applies the frame with `applySimulationFrameToReact(session, frame, simulationTime,
+false)` (no time advance, no scope sample) and logs the trace; while running, queue the event in a ref and dispatch
+the queued events (each its own wake-up, in click order) at the start of the next `simulationStep`, before
+`runAppSimulationTick`. Frame errors are reported like tick errors. Factory I/O / HMI inputs are not read on event
+wake-ups. Add a help topic entry only if the help-coverage test requires one for the new `data-help-feature`.
+Done when: `npx vitest run src/components/statemachine/SimulationEventControls.acceptance.test.tsx` is green, SIM1's
+commands stay green, the help / toolbar tests (`npx vitest run src/help src/components`) stay green, and
+`npx tsc --noEmit`; then Opus checks in the running app that a chart with Signal triggers shows the event buttons and
+a press moves the active state.
+
+### 8.5 Acceptance commands
+```
+npx vitest run src/utils/stateMachine/smSimulatorTriggerParity.acceptance.test.ts       # 33 tests
+npx vitest run src/components/statemachine/SimulationEventControls.acceptance.test.tsx  # 4 tests
+```
+State at writing: 33 + 4 = 37 tests, **28 red / 9 green**. Green now (must stay green): the 4 `after()` parity
+cases, guarded `after()`, the 3 trigger-less parity controls and the trigger-less baseline. Red for the expected
+reasons: `dispatchAppSimulationEvent` / `listAppSimulationEvents` not exported, change triggers firing without an
+edge, `at()` firing as `after()`, no `signalNames` / trigger validation in the session, component and App wiring
+missing.
+
 ## 7. Log
 - 2026-12-13 (Opus): plan, golden fixture (captured at baseline commit, deterministic over two runs), 43 acceptance
   tests written; 5 green / 38 red for the expected reasons (missing `SM_Dispatch`/event enum, triggers ignored on
   ticks, missing validator codes, AUTOSAR and test-suite support missing). Expectations for hierarchy, parallel,
   internal, history and X-Bridges cross-checked against the current runtime with guard-triggered equivalents.
+- 2026-12-13 (Opus): user requirement "simulator and code generation must behave the same" → §8 (SIM1 engine, SIM2
+  UI), differential acceptance tests simulator vs generated C (gcc, C99) over 26 charts (23 triggered, 3 trigger-less controls),
+  simulator trigger-less baseline fixture captured from the unmodified interpreter, UI acceptance tests. 28 red /
+  9 green as expected.
