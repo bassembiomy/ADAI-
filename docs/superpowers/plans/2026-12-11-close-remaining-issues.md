@@ -40,9 +40,27 @@ the running app on the user's projects.
 
 ## Status
 
-| Step | Status |
-|------|--------|
-| Analysis and acceptance (Opus) | running |
-| Fixes (Sonnet) | open |
-| Regression (Haiku) | open |
-| Verification (Opus) | open |
+| Step | Status | Commit |
+|------|--------|--------|
+| W2 unit failures (B1–B5, `npm run test:node`) | done | da975df2 |
+| W1 e2e triage (26 of 34 outdated / harness; briefs B1–B6 in 2026-12-11-w1-e2e-triage.md) | done | a81e2e36 |
+| W3 / W4 / W6 Cameo differences, IBD gaps, benchmark decisions | done | ee0b3744 |
+| W1 app bugs B1–B6 | done | 25ac7482 |
+| W5a Activity diagrams | done | b90c88de |
+| W5b State machines (triggers, regions, pseudostates, Block context) | done | 50cb5aa6 |
+| Parametrics: Clause 10 rules and parametric diagram canvas | done | dc05ebd9 |
+| MR_PLD_ECU: 8 interface lines → flow properties, in the app, app Save | done | 77808eb2 |
+| Haiku full regression; 9 e2e failures fixed (IBD open zoom, help id, outdated specs) | done | 5b0e9958 |
+| Opus in-app verification of the user projects; 6 defects fixed (legacy load, per-diagram zoom, IBD fit on every open path, use case subject on create, duplicate free-text lines, value-box placement) | done | this commit |
+
+### Open, for the user
+
+- MR_PLD_ECU `CAN_Port` rx / tx stay text: converting them makes item flow `c_can` an error (it conveys the whole
+  CAN_Port and runs FR_DriveController → ECU). Needs a modelling decision on `c_can`'s conveyed type and sender.
+- 13 MR_PLD_ECU lines (nested ports with pin lists, conjugations, multiplicities) cannot be expressed in ADIA.
+- `inductance_heater.adia` now loads; four duplicate names (HW, SW, DRIVERS, "Glass-Ceramic Top Panel") are renamed
+  `"<name> (<id>)"` in memory with a `LEGACY_DUPLICATE_NAME_RENAMED` warning; the file is unchanged until saved.
+- Known limits: state machine pseudostates are created from the tree only; the canvas shows the first region of an
+  orthogonal state; triggers do not reach generated C (Validate warns); a ConstraintBlock-context parametric diagram
+  shows a notice only; per-diagram zoom is kept for the session, not saved.
+- CLAUDE.md still says "ADIA has no parametric canvas"; it now has one.

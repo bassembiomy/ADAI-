@@ -154,6 +154,34 @@ export function viewForOpenedDiagram(
 }
 
 /**
+ * Each diagram keeps its own view (Cameo): leaving a diagram stores its zoom and scroll, reopening it restores them.
+ * A diagram opened for the first time starts at the default view; a large IBD is then fitted once (see viewOnDiagramSwitch).
+ */
+export interface DiagramViewMemory {
+  remember(diagramKey: string, view: NavView): void;
+  recall(diagramKey: string): NavView | undefined;
+  clear(): void;
+}
+
+export function createDiagramViewMemory(): DiagramViewMemory {
+  const views = new Map<string, NavView>();
+  return {
+    remember: (key, view) => { views.set(key, { scale: view.scale, offsetX: view.offsetX, offsetY: view.offsetY }); },
+    recall: key => { const v = views.get(key); return v ? { ...v } : undefined; },
+    clear: () => views.clear(),
+  };
+}
+
+/** The view to show when `diagramKey` becomes the active diagram, and whether a first-open fit applies (IBD, first open only). */
+export function viewOnDiagramSwitch(
+  memory: DiagramViewMemory, diagramKey: string, isIbd: boolean,
+): { view: NavView; fitOnOpen: boolean } {
+  const stored = memory.recall(diagramKey);
+  if (stored) return { view: stored, fitOnOpen: false };
+  return { view: { scale: 1, offsetX: 0, offsetY: 0 }, fitOnOpen: isIbd };
+}
+
+/**
  * Detects a double middle click (SolidWorks: zoom to fit). `press` reports
  * whether this press completes a double click; `move` must be fed pointer
  * positions while the button is held, so a press that became a drag never

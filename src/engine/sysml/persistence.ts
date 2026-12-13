@@ -13,6 +13,8 @@ import {
   type ExtensionPoint,
   type DiagramReference,
   type UseCaseRelationshipKind,
+  namespaceMetaclass,
+  qualifiedName,
 } from './model';
 import { connectorEndKey, isConnectorEnd, type ConnectorEnd } from './connectorEnds';
 import { validateSysmlRepository, type SysmlDiagnostic } from './validation';
@@ -403,6 +405,11 @@ function deriveNamespaces(repository: SysmlRepository, remember: (id: string) =>
   return changed;
 }
 
+function looksLikeV4Repository(raw: unknown): boolean {
+  const r = raw as Record<string, unknown>;
+  return r.profileId !== undefined || (isRecord(r.elements) && isRecord(r.relationships ?? {}));
+}
+
 export function loadRepository(input: string | unknown, context?: SemanticEndpointContext, options: LoadRepositoryOptions = {}): LoadRepositoryResult {
   const diagnostics: SysmlDiagnostic[] = [];
   const migrationReport = createEmptyInterchangeReport();
@@ -414,7 +421,9 @@ export function loadRepository(input: string | unknown, context?: SemanticEndpoi
   }
 
   if (raw && typeof raw === 'object') {
-    if ((raw as any).schemaVersion === 4) {
+    // A project payload of an older format also carries a project-level `schemaVersion: 4` but has no
+    // repository records; it is not a V4 repository and goes through the legacy flat-payload path below.
+    if ((raw as any).schemaVersion === 4 && looksLikeV4Repository(raw)) {
       const res: any = {
         repository: raw,
         elements: (raw as any).elements,
@@ -431,6 +440,7 @@ export function loadRepository(input: string | unknown, context?: SemanticEndpoi
   }
 
   let migrated = false;
+  let fromLegacyFlatPayload = false;
   let repository: SysmlRepository;
   if (isEnvelope(raw)) {
     if ((raw as any).schemaVersion === 4 || (raw.repository as any)?.schemaVersion === 4) {
@@ -466,6 +476,7 @@ export function loadRepository(input: string | unknown, context?: SemanticEndpoi
   } else {
     repository = migrateLegacy(raw, diagnostics, migrationReport);
     migrated = true;
+    fromLegacyFlatPayload = true;
   }
   // Format 5 stores parts only as Block properties. A file that is already
   // format 5 is loaded as it is; anything older is upgraded after the other
@@ -529,6 +540,18 @@ export function loadRepository(input: string | unknown, context?: SemanticEndpoi
       code: 'NAMESPACES_DERIVED', severity: 'info',
       message: `${derivedNamespaces.length} qualified-name path(s) were recomputed from the ownership chain.`,
     });
+  }
+  // An older file may use one name for two members of a namespace (a Block and a Requirement both called "HW"), which the
+  // current rules reject. Rather than refuse the whole file, the later member gets its id appended and the change is reported.
+  if (fromLegacyFlatPayload) {
+    const renamed = renameDuplicateLegacyNames(repository, rememberHash);
+    for (const entry of renamed) {
+      migrated = true;
+      diagnostics.push({
+        code: 'LEGACY_DUPLICATE_NAME_RENAMED', severity: 'warning', elementId: entry.id,
+        message: `'${entry.from}' was already used in its namespace; ${entry.id} was renamed to '${entry.to}'.`,
+      });
+    }
   }
   // Older models stored the «extend» condition as the relationship name; it is Extend::condition.
   let movedConditions = 0;
@@ -727,6 +750,28 @@ function hydrateCanonical(raw: Partial<SysmlRepository>): SysmlRepository {
   }
 
   return repo;
+}
+
+function renameDuplicateLegacyNames(repository: SysmlRepository, rememberHash: (id: string) => void): Array<{ id: string; from: string; to: string }> {
+  const seen = new Set<string>();
+  const renamed: Array<{ id: string; from: string; to: string }> = [];
+  const keyOf = (kind: string | undefined, namespace: readonly string[] | undefined, name: string) =>
+    `${namespaceMetaclass(kind)}\u0000${qualifiedName(namespace ?? [], name)}`;
+  const members: Array<{ id: string; kind?: string; namespace?: readonly string[]; name: string; apply: (name: string) => void }> = [
+    ...Object.values(repository.definitions).map(d => ({ id: d.id, kind: d.kind, namespace: d.namespace, name: d.name, apply: (n: string) => { repository.definitions[d.id] = { ...repository.definitions[d.id], name: n }; } })),
+    ...Object.values(repository.requirements).map(r => ({ id: r.id, kind: r.kind, namespace: r.namespace, name: r.name, apply: (n: string) => { repository.requirements[r.id] = { ...repository.requirements[r.id], name: n }; } })),
+  ];
+  for (const member of members) {
+    const key = keyOf(member.kind, member.namespace, member.name);
+    if (!seen.has(key)) { seen.add(key); continue; }
+    let candidate = `${member.name} (${member.id})`;
+    while (seen.has(keyOf(member.kind, member.namespace, candidate))) candidate += '_';
+    rememberHash(member.id);
+    member.apply(candidate);
+    seen.add(keyOf(member.kind, member.namespace, candidate));
+    renamed.push({ id: member.id, from: member.name, to: candidate });
+  }
+  return renamed;
 }
 
 function migrateLegacy(raw: unknown, diagnostics: SysmlDiagnostic[] = [], migrationReport = createEmptyInterchangeReport()): SysmlRepository {

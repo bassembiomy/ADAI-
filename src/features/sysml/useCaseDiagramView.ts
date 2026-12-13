@@ -294,6 +294,15 @@ export function subjectContaining(rect: Rect, subjects: readonly Pick<UseCaseNod
     .sort((a, b) => a.bounds.width * a.bounds.height - b.bounds.width * b.bounds.height)[0]?.id;
 }
 
+/**
+ * The `subjectIds` a Use Case created at `bounds` starts with (Cameo): the subject rectangle it is created inside,
+ * so the creation and the assignment are one command. Empty when it is created outside every subject.
+ */
+export function subjectIdsForNewUseCase(bounds: Rect, nodes: readonly Pick<UseCaseNodeView, 'id' | 'kind' | 'bounds'>[]): string[] {
+  const subjectId = subjectContaining(bounds, nodes.filter(node => node.kind === 'subject'));
+  return subjectId ? [subjectId] : [];
+}
+
 export interface SubjectAssignmentProposal {
   useCaseId: string;
   /** Subject currently stored on the use case. */

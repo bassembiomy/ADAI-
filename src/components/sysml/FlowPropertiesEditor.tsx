@@ -1,5 +1,6 @@
 import React from 'react';
 import { blockKeyword } from './blockLayout';
+import { parseInterfaceFeatureLine } from '../../engine/sysml/interfaceFeatureLines';
 import type { BlockData, ValuePropertyData } from '../../types/sysml_types';
 
 export type FlowDirection = NonNullable<ValuePropertyData['direction']>;
@@ -19,10 +20,30 @@ export interface FlowPropertiesEditorProps {
   onDelete: (propertyId: string) => void;
 }
 
+/**
+ * The free-text lines worth listing: a line that parses to a flow property which already exists on the InterfaceBlock
+ * (same name, direction and type) is the same fact shown twice, so it is hidden here. The stored text is not changed.
+ */
+export function visibleFreeTextFeatures(
+  features: readonly string[],
+  flowProperties: readonly ValuePropertyData[],
+  typeOptions: readonly Pick<BlockData, 'id' | 'name'>[] = [],
+): string[] {
+  return features.filter(line => {
+    const parsed = parseInterfaceFeatureLine(line);
+    if (!parsed) return true;
+    return !flowProperties.some(property => {
+      const typeName = (property.typeId ? typeOptions.find(option => option.id === property.typeId)?.name : undefined) ?? property.type;
+      return property.name === parsed.name && (property.direction ?? 'inout') === parsed.direction && typeName === parsed.typeName;
+    });
+  });
+}
+
 const FIELD = 'box-border block h-8 w-full min-w-0 rounded border bg-transparent px-2 py-1 text-xs';
 
 /** Property panel section of an InterfaceBlock: its flow properties (add / edit name, type, direction / delete). */
-export function FlowPropertiesEditor({ flowProperties, typeOptions, features = [], onAdd, onEdit, onDelete }: FlowPropertiesEditorProps) {
+export function FlowPropertiesEditor({ flowProperties, typeOptions, features: allFeatures = [], onAdd, onEdit, onDelete }: FlowPropertiesEditorProps) {
+  const features = visibleFreeTextFeatures(allFeatures, flowProperties, typeOptions);
   const legalTypes = typeOptions.filter(option => FLOW_TYPE_STEREOTYPES.includes(option.stereotype));
   return <div className="sysml-editor w-full min-w-0 space-y-3" aria-label="Flow properties" data-testid="flow-properties-editor">
     {flowProperties.map((property, index) => <fieldset key={property.id} className="w-full min-w-0 space-y-2 rounded border border-gray-700 p-3" data-flow-property-id={property.id}>

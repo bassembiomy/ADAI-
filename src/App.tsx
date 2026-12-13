@@ -187,6 +187,7 @@ import { validateRequirementContainment } from './engine/sysml/validation';
 import { validateConnector } from './engine/sysml/ibd';
 import { getRequirementsDiagramScope } from './engine/sysml/requirementsDiagramScope';
 import { resolveBlockDoubleClickAction, resolveExplicitBlockNavigation } from './engine/sysml/requirementsDiagramScope';
+import { placeValuePropertyBoxes } from './features/sysml/ibdValuePlacement';
 import { resolveSymbolDrillDown, planBlockIbd, planShowValueProperties, valuePropertyLabel } from './engine/sysml/diagramDrillDown';
 import { resolveConnectorEnd, valuePropertiesOfBlock, valuePropertyOfSymbolId } from './engine/sysml/connectorEnds';
 import { analyzeMutation } from './engine/sysml/mutations';
@@ -292,7 +293,7 @@ import type { StateMachineDiagramData } from './types/sm_types';
 import { resolveActiveSysmlDiagramTarget } from './services/sysmlDiagramTarget';
 import { satisfiedRequirementOptions } from './features/sysml/satisfiedRequirementOptions';
 import { planContextualCreation } from './features/sysml/contextualCreation';
-import { beginNavGesture, createFrameBatcher, createMiddleClickTracker, fitViewToBounds, viewForOpenedDiagram, navigationModeForPress, stepNavGesture, switchNavGestureToZoom, wheelZoomFactor, zoomViewAt, type NavGesture } from './utils/canvasNavigation';
+import { beginNavGesture, createDiagramViewMemory, viewOnDiagramSwitch, createFrameBatcher, createMiddleClickTracker, fitViewToBounds, viewForOpenedDiagram, navigationModeForPress, stepNavGesture, switchNavGestureToZoom, wheelZoomFactor, zoomViewAt, type NavGesture } from './utils/canvasNavigation';
 
 // Security Helper: Escapes HTML special characters to prevent XSS / HTML injection attacks
 const escapeHtml = (str: unknown): string => {
@@ -6864,6 +6865,9 @@ const ADIA = () => {
       } else {
         setView({ scale: 1, offsetX: 0, offsetY: 0 });
       }
+      // The opened project replaces every diagram: views remembered for the previous project's diagram ids do not apply.
+      diagramViewMemoryRef.current.clear();
+      shownViewKeyRef.current = null;
       // Fields applied only when present would keep the previous project's values: absent means the default.
       setTickMs(importedData.tickMs ? importedData.tickMs : 500);
       setSafetyMode(importedData.safetyMode === true);
@@ -8666,7 +8670,6 @@ const ADIA = () => {
     // A drill-down names the exact IBD to show; otherwise the first IBD of the Block (or the legacy pseudo-diagram).
     const openedDiagramId = options?.diagramId && repo.diagrams[options.diagramId] ? options.diagramId : nav.activeDiagramId;
     setActiveSysmlDiagramIdState(openedDiagramId);
-    pendingIbdFitRef.current = openedDiagramId;
 
     setLayerStack(prev => [...prev, currentLayerId]);
     setLayerPath(prev => [...prev, block.name]);
@@ -9914,9 +9917,30 @@ const ADIA = () => {
       addError('info', plan.reason, 'SysML');
       return;
     }
-    const result = handleExecuteSysmlCommand(plan.command as any);
+    // New boxes go inside the part of their owner symbol that is on screen (never outside the owner), not at the
+    // owner's bottom edge, which on a large IBD at 100 % is off-screen. Positions are relative to the owner.
+    let command = plan.command as any;
+    const canvasRect = canvasRef.current?.getBoundingClientRect();
+    const ownerKey = symbolPath.join('/');
+    const ownerBlock = blocksById.get(currentLayerId);
+    const ownerPart = ownerKey === '' ? undefined : partsById.get(ownerKey);
+    const owner = ownerKey === ''
+      ? { x: ownerBlock?.ibdX ?? 50, y: ownerBlock?.ibdY ?? 50, width: ownerBlock?.ibdWidth ?? 1200, height: ownerBlock?.ibdHeight ?? 800 }
+      : ownerPart ? { x: ownerPart.x, y: ownerPart.y, width: ownerPart.width, height: ownerPart.height } : undefined;
+    if (canvasRect && canvasRect.width > 0 && canvasRect.height > 0 && owner) {
+      const ratio = uiZoomRef.current || 1;
+      const current = viewRef.current;
+      const visible = {
+        x: -current.offsetX / current.scale, y: -current.offsetY / current.scale,
+        width: canvasRect.width / ratio / current.scale, height: canvasRect.height / ratio / current.scale,
+      };
+      const occupied = [...ibdValueRects.values()].filter(box => box.ownerKey === ownerKey).map(box => ({ x: box.x, y: box.y, width: box.width, height: box.height }));
+      const placed = placeValuePropertyBoxes({ count: plan.command.elementIds.length, owner, ownerIsFrame: ownerKey === '', visible, occupied });
+      if (placed) command = { ...command, coordinates: Object.fromEntries(plan.command.elementIds.map((id, index) => [id, placed[index]])) };
+    }
+    const result = handleExecuteSysmlCommand(command);
     if (!result.committed) result.diagnostics.forEach(d => addError(d.severity, d.message, 'SysML', d.elementId));
-  }, [canonicalSysmlRepository, sysmlDiagramPresentations, activeSysmlDiagramId, handleExecuteSysmlCommand, addError]);
+  }, [canonicalSysmlRepository, sysmlDiagramPresentations, activeSysmlDiagramId, handleExecuteSysmlCommand, addError, blocksById, partsById, currentLayerId, ibdValueRects]);
 
   /** Delete on a value property symbol deletes the property from the model (with the impact confirmation), as for a part. */
   const deleteValueSymbols = useCallback((symbolIds: string[]) => {
@@ -11293,6 +11317,27 @@ const ADIA = () => {
   }, [flashZoomIndicator]);
   const fitDiagramToViewRef = useRef(fitDiagramToView);
   fitDiagramToViewRef.current = fitDiagramToView;
+
+  // Each diagram keeps its own zoom and scroll (Cameo). The view is remembered while a diagram is shown; when another
+  // diagram becomes active its remembered view is restored, a diagram opened for the first time starts at the default
+  // view, and a large IBD is fitted once (the effect below), whichever way it was opened (tree, tab, double-click, back).
+  const diagramViewMemoryRef = useRef(createDiagramViewMemory());
+  const shownViewKeyRef = useRef<string | null>(null);
+  const canvasViewKey = diagramMode === 'statemachine' ? `sm:${currentLayerId}` : activeSysmlDiagramId;
+  useEffect(() => {
+    const previous = shownViewKeyRef.current;
+    shownViewKeyRef.current = canvasViewKey;
+    if (previous === null) return; // first mount or a freshly opened project: keep the view as loaded
+    if (previous === canvasViewKey) {
+      diagramViewMemoryRef.current.remember(canvasViewKey, view);
+      return;
+    }
+    const opened = viewOnDiagramSwitch(diagramViewMemoryRef.current, canvasViewKey, diagramMode === 'ibd');
+    viewBatcherRef.current?.cancel();
+    viewRef.current = opened.view;
+    setView(opened.view);
+    pendingIbdFitRef.current = opened.fitOnOpen ? canvasViewKey : null;
+  }, [canvasViewKey, view, diagramMode]);
 
   // A large IBD opens fitted to the window (Cameo "Fit in Window"); one that fits keeps the default view.
   useEffect(() => {

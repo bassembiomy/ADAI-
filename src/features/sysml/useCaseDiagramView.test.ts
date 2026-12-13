@@ -11,6 +11,7 @@ import {
   useCaseMinHeight,
   USE_CASE_SIZE,
   withBoundsOverrides,
+  subjectIdsForNewUseCase,
 } from './useCaseDiagramView';
 
 function fixture(): { repo: SysmlRepository; presentation: DiagramPresentation } {
@@ -286,5 +287,20 @@ describe('checkUseCaseConnection', () => {
     const { repo } = fixture();
     addRel(repo, 'a1', 'useCaseAssociation', 'pilot', 'fly');
     expect(checkUseCaseConnection(repo, 'useCaseAssociation', 'pilot', 'fly').diagnostics[0].code).toBe('DUPLICATE_RELATIONSHIP');
+  });
+});
+
+describe('subjectIdsForNewUseCase', () => {
+  const subjects = [
+    { id: 's-big', kind: 'subject' as const, bounds: { x: 0, y: 0, width: 600, height: 600 } },
+    { id: 's-small', kind: 'subject' as const, bounds: { x: 100, y: 100, width: 200, height: 200 } },
+    { id: 'uc', kind: 'useCase' as const, bounds: { x: 0, y: 0, width: 1000, height: 1000 } },
+  ];
+  it('returns the innermost subject containing the new use case, ignoring other node kinds', () => {
+    expect(subjectIdsForNewUseCase({ x: 150, y: 150, width: 60, height: 40 }, subjects)).toEqual(['s-small']);
+    expect(subjectIdsForNewUseCase({ x: 400, y: 400, width: 60, height: 40 }, subjects)).toEqual(['s-big']);
+  });
+  it('returns nothing outside every subject', () => {
+    expect(subjectIdsForNewUseCase({ x: 700, y: 700, width: 60, height: 40 }, subjects)).toEqual([]);
   });
 });

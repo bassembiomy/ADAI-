@@ -17,6 +17,7 @@ import {
   USE_CASE_SIZE,
   buildUseCaseDiagramView,
   proposeSubjectAssignments,
+  subjectIdsForNewUseCase,
   subjectMemberIds,
   useCaseMinHeight,
   withBoundsOverrides,
@@ -299,18 +300,23 @@ export function UseCaseWorkspace({
   const placeElement = useCallback((which: CreationTool, world: Point) => {
     const existing = (record: Record<string, { name: string }> | undefined) => Object.values(record ?? {}).map(item => item.name);
     const size = which === 'actor' ? ACTOR_SIZE : which === 'subject' ? SUBJECT_SIZE : USE_CASE_SIZE;
+    const presentationBounds = { x: snap(world.x - size.width / 2), y: snap(world.y - size.height / 2), width: size.width, height: size.height };
     const element = which === 'actor'
       ? createActor({ ownerId, existingNames: existing(repository.actors) })
       : which === 'subject'
         ? createSubject({ ownerId, existingNames: existing(repository.subjects) })
-        : createUseCase({ ownerId, existingNames: existing(repository.useCases) });
-    const presentationBounds = { x: snap(world.x - size.width / 2), y: snap(world.y - size.height / 2), width: size.width, height: size.height };
+        : (() => {
+          const useCase = createUseCase({ ownerId, existingNames: existing(repository.useCases) });
+          // A use case created inside a subject's boundary belongs to that subject, in the same command (one undo).
+          const subjectIds = subjectIdsForNewUseCase(presentationBounds, view.nodes);
+          return subjectIds.length > 0 ? { ...useCase, subjectIds } : useCase;
+        })();
     const result = execute({ type: 'createAndPresent', element, diagramId, presentation: presentationBounds }, `The ${which} could not be created.`);
     if (result.committed) {
       setSelected([element.id]);
       setTool('select');
     }
-  }, [diagramId, execute, ownerId, repository]);
+  }, [diagramId, execute, ownerId, repository, view.nodes]);
 
   const addExisting = useCallback((elementId: string) => {
     if (!elementId) return;

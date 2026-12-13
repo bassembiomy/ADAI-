@@ -1,7 +1,7 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { FlowPropertiesEditor } from './FlowPropertiesEditor';
+import { FlowPropertiesEditor, visibleFreeTextFeatures } from './FlowPropertiesEditor';
 import { BlockPropertiesEditor } from './BlockPropertiesEditor';
 
 const types = [
@@ -37,5 +37,15 @@ describe('FlowPropertiesEditor (InterfaceBlock panel, SysML 1.6 §9.3.2.7)', () 
       />,
     );
     expect(html).toContain('aria-label="Property 1 direction"');
+  });
+
+  it('hides a free-text line that is already a flow property (same name, direction and type); the rest stays listed', () => {
+    const flow = [{ id: 'f', name: 'tq', type: 'Torque', typeId: 'Torque', kind: 'flow' as const, direction: 'out' as const }];
+    expect(visibleFreeTextFeatures(['out tq : Torque', 'in tq : Torque', 'out tq : Speed', 'out other : Torque', 'port p : X', 'voltage : Real'], flow, types))
+      .toEqual(['in tq : Torque', 'out tq : Speed', 'out other : Torque', 'port p : X', 'voltage : Real']);
+    const html = renderToStaticMarkup(
+      <FlowPropertiesEditor flowProperties={flow} typeOptions={types} features={['out tq : Torque']} onAdd={() => {}} onEdit={() => {}} onDelete={() => {}} />,
+    );
+    expect(html).not.toContain('interface-features-readonly');
   });
 });

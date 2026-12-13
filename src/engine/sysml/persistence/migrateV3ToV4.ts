@@ -490,7 +490,8 @@ export function migrateV3ToV4(
 
 export function serializeRepositoryV4(repo: SysmlRepositoryV4): string {
   // Deterministic sorting of keys
-  const sortRecord = <T extends { id: string }>(rec: Record<string, T>): Record<string, T> => {
+  const sortRecord = <T extends { id: string }>(recIn: Record<string, T> | undefined | null): Record<string, T> => {
+    const rec = recIn ?? {};
     const sortedKeys = Object.keys(rec).sort();
     const result: Record<string, T> = {};
     for (const key of sortedKeys) {
@@ -507,7 +508,7 @@ export function serializeRepositoryV4(repo: SysmlRepositoryV4): string {
     relationships: sortRecord(repo.relationships),
     diagrams: sortRecord(repo.diagrams),
     presentations: sortRecord(repo.presentations),
-    indexes: repo.indexes,
+    indexes: repo.indexes ?? { byType: {}, byDiagram: {}, byOwner: {} },
   };
 
   return JSON.stringify(canonical, null, 2);
