@@ -196,13 +196,27 @@ const renderTransitionEnabled = (
   const guard = renderCExpression(transition.guard, ir.variables);
   const temporal = transition.temporalThresholdMs === null
     ? 'false'
-    : `(instance->state_timers[${stateIndex(ir, timerStateId)}] >= ${transition.temporalThresholdMs}U)`;
+    : `(instance->state_timers[${stateIndex(ir, timerStateId)}] ${transition.temporalComparison === 'eq' ? '==' : '>='} ${transition.temporalThresholdMs}U)`;
+  let base: string;
   switch (transition.triggerMode) {
-    case 'condition': return guard;
-    case 'after': return temporal;
-    case 'and': return `(${guard} && ${temporal})`;
-    case 'or': return `(${guard} || ${temporal})`;
+    case 'condition': base = guard; break;
+    case 'after': base = temporal; break;
+    case 'and': base = `(${guard} && ${temporal})`; break;
+    case 'or': base = `(${guard} || ${temporal})`; break;
   }
+  if (transition.eventEnum === undefined && transition.changeIndex === undefined) return base;
+  // UML trigger of the transition: the signal / call event of this wake-up, or the change edge, and the guard.
+  const terms: string[] = [];
+  if (transition.eventEnum !== undefined) {
+    terms.push(`(instance->current_event == ${transition.eventEnum})`);
+  }
+  if (transition.changeIndex !== undefined) {
+    terms.push(`instance->change_edge[${transition.changeIndex}U]`);
+  }
+  if (base !== 'true' && base !== '(true)') {
+    terms.push(`(${unwrapTopLevelCondition(base)})`);
+  }
+  return terms.length === 1 ? terms[0] : `(${terms.join(' && ')})`;
 };
 
 const renderRouteEnabled = (
@@ -773,15 +787,28 @@ const renderExecuteFunctions = (
       `    ${cStateActionSymbol(stateNode(ir, state.id), 'During')}(instance);`,
       state.xBridges === null
         ? null
-        : lines(
-          `    ${xbStateFunction(state, 'Step')}(instance);`,
-          '    if (instance->error_status != SM_ERR_NONE) {',
-          '        return false;',
-          '    }',
-          `    SM_TraceAction(instance, ${renderCStringLiteral(
-            `xbridges:${stateActionLabel(state)}`,
-          )});`,
-        ).trimEnd(),
+        : (ir.events ?? []).length > 0
+          // The X-Bridges dataflow is sample-time driven: it steps on tick wake-ups only, never on events.
+          ? lines(
+            '    if (instance->current_event == SM_EVT_NONE) {',
+            `        ${xbStateFunction(state, 'Step')}(instance);`,
+            '        if (instance->error_status != SM_ERR_NONE) {',
+            '            return false;',
+            '        }',
+            `        SM_TraceAction(instance, ${renderCStringLiteral(
+              `xbridges:${stateActionLabel(state)}`,
+            )});`,
+            '    }',
+          ).trimEnd()
+          : lines(
+            `    ${xbStateFunction(state, 'Step')}(instance);`,
+            '    if (instance->error_status != SM_ERR_NONE) {',
+            '        return false;',
+            '    }',
+            `    SM_TraceAction(instance, ${renderCStringLiteral(
+              `xbridges:${stateActionLabel(state)}`,
+            )});`,
+          ).trimEnd(),
       renderTransitionPhase(ir, index, state.id, 'inner') || null,
       childSteps || null,
       state.childLayerIds.length > 0
@@ -861,6 +888,23 @@ const cCommentText = (value: string): string => value
 const stateTraceComment = (state: SemanticState): string =>
   `/* State: ${cCommentText(state.name)} | Model ID: ${cCommentText(state.id)} | C enum: ${state.enumName} */`;
 
+/** SM_Event_t: SM_EVT_NONE, the signal events, then the call events (only for charts with signal / call triggers). */
+const renderEventEnum = (ir: SemanticModel): string[] => {
+  const events = [...(ir.events ?? [])].sort((left, right) =>
+    (left.kind === right.kind ? 0 : left.kind === 'signal' ? -1 : 1)
+    || left.enumName.localeCompare(right.enumName));
+  if (events.length === 0) return [];
+  return [
+    'typedef enum {',
+    '    SM_EVT_NONE = 0,',
+    ...events.map((event, eventIndex) =>
+      `    ${event.enumName}${eventIndex === events.length - 1 ? '' : ','}`),
+    '} SM_Event_t;',
+    `#define SM_NUM_EVENTS ${events.length + 1}U`,
+    '',
+  ];
+};
+
 export const renderConfigHeader = (ir: SemanticModel): string => {
   const index = buildIndex(ir);
   const states = orderedStates(ir);
@@ -933,6 +977,7 @@ export const renderConfigHeader = (ir: SemanticModel): string => {
     ...(isDivisionGuarded() ? ['    SM_ERR_ARITHMETIC'] : []),
     '} SM_Error_t;',
     '',
+    ...renderEventEnum(ir),
     'typedef uint32_t SM_Group_t;',
     '',
     '#ifdef SM_TRACE_ENABLED',
@@ -959,6 +1004,13 @@ export const renderConfigHeader = (ir: SemanticModel): string => {
     '    bool deep_history[SM_NUM_LAYERS][SM_NUM_STATES + 1U];',
     '    SM_Error_t error_status;',
     '    bool fault_latched;',
+    ...((ir.events ?? []).length > 0 ? ['    SM_Event_t current_event;'] : []),
+    ...((ir.changeTriggers ?? []).length > 0
+      ? [
+        `    bool change_prev[${ir.changeTriggers!.length}U];`,
+        `    bool change_edge[${ir.changeTriggers!.length}U];`,
+      ]
+      : []),
     '#ifdef SM_TRACE_ENABLED',
     '    SM_TraceSink_t trace_sink;',
     '#endif',
@@ -968,7 +1020,7 @@ export const renderConfigHeader = (ir: SemanticModel): string => {
   );
 };
 
-export const renderCoreHeader = (options: CGeneratorOptions = {}): string => lines(
+export const renderCoreHeader = (options: CGeneratorOptions = {}, ir?: SemanticModel): string => lines(
   '#ifndef SM_CORE_H',
   '#define SM_CORE_H',
   '',
@@ -978,6 +1030,9 @@ export const renderCoreHeader = (options: CGeneratorOptions = {}): string => lin
   'SM_Error_t SM_Reset(ADIA_Instance_t *instance);',
   'SM_Error_t SM_ReadInputs(ADIA_Instance_t *instance);',
   'SM_Error_t SM_Step(ADIA_Instance_t *instance, uint32_t delta_ms);',
+  ...((ir?.events ?? []).length > 0
+    ? ['SM_Error_t SM_Dispatch(ADIA_Instance_t *instance, SM_Event_t event);']
+    : []),
   'SM_Error_t SM_WriteOutputs(ADIA_Instance_t *instance);',
   'SM_Error_t SM_Sync_IO(ADIA_Instance_t *instance);',
   'SM_Node_t SM_GetActiveSlot(const ADIA_Instance_t *instance, uint32_t slot);',
@@ -1522,7 +1577,8 @@ export const modelHasDivision = (ir: SemanticModel): boolean => {
     ...Object.values(ir.transitions).flatMap((transition) => transition.actions),
   ];
   return actions.some((action) => expressionHasDivision(action.value))
-    || Object.values(ir.transitions).some((transition) => expressionHasDivision(transition.guard));
+    || Object.values(ir.transitions).some((transition) => expressionHasDivision(transition.guard))
+    || (ir.changeTriggers ?? []).some((change) => expressionHasDivision(change.expression));
 };
 
 export const renderCoreSource = (
@@ -1599,6 +1655,31 @@ export const renderCoreSource = (
       '    }',
     ).trimEnd()
     : '';
+  const changeTriggers = ir.changeTriggers ?? [];
+  const changeHelpers = changeTriggers.length === 0
+    ? []
+    : [
+      '/* Change triggers when(expr): rising edge of the Boolean expression between two wake-ups. */',
+      'static void SM_Sample_Change_Triggers(ADIA_Instance_t *instance)',
+      '{',
+      '    bool current;',
+      ...changeTriggers.flatMap((change, changeIndex) => [
+        `    current = ${renderCExpression(change.expression, ir.variables)};`,
+        `    instance->change_edge[${changeIndex}U] = current && !instance->change_prev[${changeIndex}U];`,
+        `    instance->change_prev[${changeIndex}U] = current;`,
+      ]),
+      '}',
+      '',
+      '/* An expression that is already true at initialisation is not an edge. */',
+      'static void SM_Init_Change_Triggers(ADIA_Instance_t *instance)',
+      '{',
+      ...changeTriggers.flatMap((change, changeIndex) => [
+        `    instance->change_prev[${changeIndex}U] = ${renderCExpression(change.expression, ir.variables)};`,
+        `    instance->change_edge[${changeIndex}U] = false;`,
+      ]),
+      '}',
+      '',
+    ];
   const faultHelpers = lines(
     'static void SM_Exit_All(ADIA_Instance_t *instance)',
     '{',
@@ -1672,6 +1753,7 @@ export const renderCoreSource = (
     '',
     faultHelpers,
     '',
+    ...changeHelpers,
     'SM_Error_t SM_Init(ADIA_Instance_t *instance)',
     '{',
     '    uint32_t layer_index;',
@@ -1721,6 +1803,7 @@ export const renderCoreSource = (
     '        return SM_ERR_CONFIGURATION;',
     '    }',
     `    ${layerFunction(index, 'SM_Enter_Layer_Default', rootLayer.id)}(instance);`,
+    ...(changeTriggers.length > 0 ? ['    SM_Init_Change_Triggers(instance);'] : []),
     '    return SM_ERR_NONE;',
     '}',
     '',
@@ -1760,6 +1843,7 @@ export const renderCoreSource = (
     '    instance->error_status = SM_ERR_NONE;',
     '    instance->fault_latched = false;',
     `    ${layerFunction(index, 'SM_Enter_Layer_Default', rootLayer.id)}(instance);`,
+    ...(changeTriggers.length > 0 ? ['    SM_Init_Change_Triggers(instance);'] : []),
     '    return SM_WriteOutputs(instance);',
     '}',
     '',
@@ -1802,6 +1886,7 @@ export const renderCoreSource = (
     '            }',
     '        }',
     '    }',
+    ...(changeTriggers.length > 0 ? ['    SM_Sample_Change_Triggers(instance);'] : []),
     `    (void)${layerFunction(index, 'SM_Execute_Layer', rootLayer.id)}(instance);`,
     '    if (instance->error_status != SM_ERR_NONE) {',
     '        SM_Enter_Fault(instance);',
@@ -1809,6 +1894,38 @@ export const renderCoreSource = (
     '    return instance->error_status;',
     '}',
     '',
+    ...((ir.events ?? []).length > 0
+      ? [
+        '/* Event wake-up (Stateflow input event): executes the chart once for `event`; no time passes. */',
+        'SM_Error_t SM_Dispatch(ADIA_Instance_t *instance, SM_Event_t event)',
+        '{',
+        '    if (instance == NULL) {',
+        '        return SM_ERR_NULL_INSTANCE;',
+        '    }',
+        '    if ((event == SM_EVT_NONE) || ((uint32_t)event >= SM_NUM_EVENTS)) {',
+        '        return SM_ERR_INVALID_ARGUMENT;',
+        '    }',
+        '    if (instance->fault_latched || (instance->error_status != SM_ERR_NONE)) {',
+        '        SM_Enter_Fault(instance);',
+        '        return instance->error_status != SM_ERR_NONE ? instance->error_status : SM_ERR_SAFETY_VIOLATION;',
+        '    }',
+        '    instance->error_status = SM_Validate_State_Consistency(instance);',
+        '    if (instance->error_status != SM_ERR_NONE) {',
+        '        SM_Enter_Fault(instance);',
+        '        return instance->error_status;',
+        '    }',
+        '    instance->current_event = event;',
+        ...(changeTriggers.length > 0 ? ['    SM_Sample_Change_Triggers(instance);'] : []),
+        `    (void)${layerFunction(index, 'SM_Execute_Layer', rootLayer.id)}(instance);`,
+        '    instance->current_event = SM_EVT_NONE;',
+        '    if (instance->error_status != SM_ERR_NONE) {',
+        '        SM_Enter_Fault(instance);',
+        '    }',
+        '    return instance->error_status;',
+        '}',
+        '',
+      ]
+      : []),
     'SM_Error_t SM_WriteOutputs(ADIA_Instance_t *instance)',
     '{',
     '    if (instance == NULL) {',
@@ -1987,7 +2104,7 @@ const generateCArtifactsUnguarded = (
     { name: 'sm_config.h', content: renderConfigHeader(ir) },
     { name: 'sm_mapping.h', content: renderMappingHeader() },
     { name: 'sm_mapping.c', content: renderMappingSource(ir) },
-    { name: 'sm_core.h', content: renderCoreHeader(options) },
+    { name: 'sm_core.h', content: renderCoreHeader(options, ir) },
     { name: 'sm_core.c', content: renderCoreSource(ir, options) },
     { name: 'sm_safety.h', content: renderSafetyHeader(options, ir.safetyMode) },
     { name: 'sm_safety.c', content: renderSafetySource(ir, options) },

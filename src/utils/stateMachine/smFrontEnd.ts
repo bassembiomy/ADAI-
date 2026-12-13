@@ -14,6 +14,8 @@ export interface FrontEndOptions {
   requirementLinks?: ReadonlyMap<string, readonly string[]>;
   /** Drops the HIL configuration before migration (AUTOSAR components never touch MCAL). */
   stripHil?: boolean;
+  /** SysML Signal id -> name; resolves signal triggers of transitions to SM_EVT_SIG_<NAME>. */
+  signalNames?: ReadonlyMap<string, string>;
 }
 
 export interface FrontEndResult {
@@ -75,9 +77,9 @@ export const runSmFrontEnd = (
       invalidInputPolicies: policies,
     } as typeof migrated.model.verification;
   }
-  const built = buildSemanticModel(migrated.model, { requirementLinks: options.requirementLinks });
+  const built = buildSemanticModel(migrated.model, { requirementLinks: options.requirementLinks, signalNames: options.signalNames });
   // UML 2.5.1 pseudostate / final state / trigger well-formedness is a Validate rule (the semantic builder stays lenient).
-  const diagnostics = [...migrated.diagnostics, ...built.diagnostics, ...validatePseudostates(migrated.model)];
+  const diagnostics = [...migrated.diagnostics, ...built.diagnostics, ...validatePseudostates(migrated.model, { signalNames: options.signalNames })];
   const errors = diagnostics
     .filter((item) => item.severity === 'error')
     .map(diagnosticToError);

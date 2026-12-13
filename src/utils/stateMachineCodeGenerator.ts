@@ -2907,9 +2907,11 @@ export const generateMISRACCode = (
     includeVerificationPackage?: boolean;
     legacyFlatLayout?: boolean;
     requirementLinks?: ReadonlyMap<string, readonly string[]>;
+    /** SysML Signal id -> name, so signal triggers of transitions become SM_EVT_SIG_<NAME> events. */
+    signalNames?: ReadonlyMap<string, string>;
   } = {},
 ): { files: { name: string; content: string }[]; errors: ErrorItem[]; warnings: string[] } => {
-  const frontEnd = runSmFrontEnd(chart, { requirementLinks: options.requirementLinks });
+  const frontEnd = runSmFrontEnd(chart, { requirementLinks: options.requirementLinks, signalNames: options.signalNames });
   const { errors, warnings } = frontEnd;
   const built = { ir: frontEnd.ir };
 

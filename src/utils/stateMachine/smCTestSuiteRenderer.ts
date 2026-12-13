@@ -96,6 +96,8 @@ const renderOperation = (
       const delta = op.deltaMs !== undefined ? String(op.deltaMs) : 'SM_TICK_MS';
       return `    {\n        size_t cycle;\n        for (cycle = 0; cycle < ${op.cycles}; cycle++) {\n            (void)SM_Step(&instance, ${delta});\n        }\n        (void)SM_Sync_IO(&instance);\n    }`;
     }
+    case 'dispatch-event':
+      return `    (void)SM_Dispatch(&instance, ${op.eventEnum});\n    (void)SM_Sync_IO(&instance);`;
     default:
       return assertNever(op);
   }

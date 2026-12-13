@@ -7766,6 +7766,13 @@ const ADIA = () => {
 
   // VALIDATION
   // VALIDATION
+  // SysML Signal id -> name: resolves transition signal triggers to SM_EVT_SIG_<NAME> in Generate C/H.
+  const signalNames = useMemo(() => new Map(
+    Object.values(canonicalSysmlRepository.definitions)
+      .filter(d => d.kind === 'signal')
+      .map(d => [d.id, d.name] as [string, string]),
+  ), [canonicalSysmlRepository.definitions]);
+
   const performValidation = useCallback(() => {
     const newErrors: ErrorItem[] = [];
     const declaredVarNames = new Set(variables.map(v => v.name));
@@ -8180,7 +8187,7 @@ const ADIA = () => {
       layers,
       safetyMode,
       hilConfig: { ...hilConfig, enabled: false }
-    });
+    }, { signalNames });
     if (genRes.errors && genRes.errors.length > 0) {
       newErrors.push(...genRes.errors);
     }
@@ -8191,7 +8198,7 @@ const ADIA = () => {
     });
 
     return newErrors;
-  }, [states, transitions, junctions, variables, layers, hilConfig, tickMs, safetyMode]);
+  }, [states, transitions, junctions, variables, layers, hilConfig, tickMs, safetyMode, signalNames]);
 
   const validateModel = useCallback(() => {
     const newErrors = performValidation();
@@ -13110,7 +13117,7 @@ const ADIA = () => {
     try {
       const chart = { tickMs, states, junctions, transitions, variables, layers, safetyMode, hilConfig };
       // REQ-ENGINE-003: TS template literals ensure safe string concatenation
-      let { files, errors: validationErrors, warnings } = generateMISRACCode(chart);
+      let { files, errors: validationErrors, warnings } = generateMISRACCode(chart, { signalNames });
 
       if (validationErrors.length > 0) {
         setCodegenErrors(validationErrors);
@@ -13198,7 +13205,7 @@ const ADIA = () => {
     } finally {
       setIsGenerating(false);
     }
-  }, [tickMs, states, junctions, transitions, variables, layers, safetyMode, hilConfig, addError, validateModel, calculateChecksum, validateWithAI]);
+  }, [tickMs, states, junctions, transitions, variables, layers, safetyMode, hilConfig, signalNames, addError, validateModel, calculateChecksum, validateWithAI]);
 
   // AUTOSAR CLASSIC SWC GENERATION (MISRA C, ARXML, RTE stubs, host test)
   const generateAutosarCode = useCallback(async () => {

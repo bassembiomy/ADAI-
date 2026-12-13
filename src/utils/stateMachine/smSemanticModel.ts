@@ -94,6 +94,23 @@ export interface SemanticTransition {
   routes: SemanticTransitionRoute[];
   /** UML 2.5.1 §14.2.3.8 Transition::trigger, when the transition has one (absent: completion / guard-only). */
   trigger?: TransitionTrigger;
+  /** C enumerator of the signal / call event this transition reacts to (absent: any wake-up). */
+  eventEnum?: string;
+  /** Index into `SemanticModel.changeTriggers` of the change trigger of this transition. */
+  changeIndex?: number;
+  /** `ge` (default): state time >= threshold (`after`); `eq`: state time == threshold (`at`). */
+  temporalComparison?: 'ge' | 'eq';
+}
+
+export interface SemanticEvent {
+  enumName: string;
+  kind: 'signal' | 'call';
+  sourceName: string;
+}
+
+export interface SemanticChangeTrigger {
+  transitionId: string;
+  expression: ExpressionNode;
 }
 
 export interface SemanticTransitionRoute {
@@ -173,6 +190,10 @@ export interface SemanticModel {
   activeSlotCount: number;
   traceableElements: TraceableElement[];
   modelHash?: string;
+  /** Distinct signal / call events of the chart, sorted by enumerator (absent when the chart has none). */
+  events?: SemanticEvent[];
+  /** Change triggers `when(expr)` in transition order (absent when the chart has none). */
+  changeTriggers?: SemanticChangeTrigger[];
   verification: ResolvedSMVerificationConfig;
 }
 

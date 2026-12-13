@@ -1,3 +1,5 @@
+import type { TransitionTrigger } from '../../types/sm_types';
+import { parseTimeTrigger, unwrapChangeExpression } from './smEventTriggers';
 import { toCIdentifier } from './smExpressions';
 import type {
   ActionNode,
@@ -181,7 +183,172 @@ export const buildSMTestManifest = (ir: SemanticModel): SMTestManifest => {
     return Object.keys(ir.variables)[0];
   };
 
+  const initialStateId = rootLayer?.defaultEntryId ?? defaultState?.id;
+  const notApplicable = (reason: string): SMApplicability => ({ status: 'not-applicable', reason });
+  const findVariableByName = (name: string) =>
+    Object.values(ir.variables).find((v) => v.name === name || v.id === name);
+
+  /**
+   * Cases of a transition with an executable trigger (UML 2.5.1 §14.2.3.8). The machine is driven from its initial
+   * state, so a transition whose source is not the initial state is reported as not automatically covered.
+   */
+  const triggeredTransitionCases = (t: SemanticTransition, trigger: TransitionTrigger): SMTestCase[] => {
+    const src = ir.states[t.sourceStateId];
+    const dst = ir.states[t.destinationStateId];
+    const srcName = toCIdentifier(src ? src.id : t.sourceStateId).toUpperCase();
+    const dstName = toCIdentifier(dst ? dst.id : t.destinationStateId).toUpperCase();
+    const label = `Transition from ${src ? src.name : srcName} to ${dst ? dst.name : dstName}`;
+    const fromInitial = src !== undefined && src.id === initialStateId;
+    const tick = ir.tickMs;
+
+    const trueExpectations: SMTestExpectation[] = [];
+    if (dst) {
+      trueExpectations.push({ kind: 'active-state', layerId: dst.layerId, stateId: dst.id });
+      trueExpectations.push(...extractVariableExpectationsFromActions(dst.entryActions));
+    }
+    if (src) trueExpectations.push({ kind: 'inactive-state', stateId: src.id });
+    trueExpectations.push({ kind: 'transition-fired', transitionId: t.id });
+    trueExpectations.push(...extractVariableExpectationsFromActions(t.actions));
+    const falseExpectations: SMTestExpectation[] = [];
+    if (src) falseExpectations.push({ kind: 'active-state', layerId: src.layerId, stateId: src.id });
+    if (dst) falseExpectations.push({ kind: 'inactive-state', stateId: dst.id });
+
+    const testCase = (
+      kind: 'TRUE' | 'FALSE',
+      name: string,
+      applicability: SMApplicability,
+      operations: SMTestOperation[],
+      expectations: SMTestExpectation[],
+      generatedFunctions: readonly string[],
+    ): SMTestCase => {
+      const id = `SM-TC-TRANS-${srcName}-${dstName}-${kind}`;
+      return {
+        id,
+        suite: 'transitions',
+        name,
+        applicability,
+        operations,
+        expectations,
+        traceability: makeTraceability(
+          id,
+          [t.sourceStateId, t.destinationStateId],
+          [t.id],
+          kind === 'TRUE' ? ['TEST-TRANS-001', 'TEST-TRANS-002'] : ['TEST-TRANS-003'],
+          generatedFunctions,
+        ),
+      };
+    };
+    const bothNotApplicable = (reason: string): SMTestCase[] => [
+      testCase('TRUE', `${label} fires on its trigger`, notApplicable(reason), [], [], ['SM_Step']),
+      testCase('FALSE', `${label} blocked without its trigger`, notApplicable(reason), [], [], ['SM_Step']),
+    ];
+    const notFromInitial = 'Not automatically covered: the source state is not the initial state, and the generated test drives the chart from its initial state only.';
+
+    if (trigger.kind === 'signal' || trigger.kind === 'call') {
+      if (!fromInitial) return bothNotApplicable(notFromInitial);
+      if (t.eventEnum === undefined) {
+        return bothNotApplicable('Not automatically covered: the event of this trigger has no generated enumerator.');
+      }
+      const guardVar = t.guardSource && ir.variables[t.guardSource] ? t.guardSource : undefined;
+      const trueOps: SMTestOperation[] = [{ kind: 'init' }];
+      const triggerVar = findTriggerVar(t);
+      if (triggerVar) trueOps.push({ kind: 'set-variable', variableId: triggerVar, value: true });
+      trueOps.push({ kind: 'dispatch-event', eventEnum: t.eventEnum });
+      const falseCase = guardVar === undefined
+        ? testCase('FALSE', `${label} blocked without its trigger`, notApplicable('Not automatically covered: the transition has no guard variable to block the event.'), [], [], ['SM_Dispatch'])
+        : testCase('FALSE', `${label} blocked when its guard is false`, { status: 'applicable' }, [
+          { kind: 'init' },
+          { kind: 'set-variable', variableId: guardVar, value: false },
+          { kind: 'dispatch-event', eventEnum: t.eventEnum },
+        ], falseExpectations, ['SM_Dispatch']);
+      return [
+        testCase('TRUE', `${label} fires when its event is dispatched`, { status: 'applicable' }, trueOps, trueExpectations, ['SM_Dispatch']),
+        falseCase,
+      ];
+    }
+
+    if (trigger.kind === 'time') {
+      const parsed = parseTimeTrigger(trigger.expression ?? '', tick);
+      if (!fromInitial) return bothNotApplicable(notFromInitial);
+      if (!parsed.ok || parsed.kind !== 'after') {
+        return bothNotApplicable('Not automatically covered: only after(<n> <unit>) time triggers are driven automatically.');
+      }
+      const onCycles = Math.ceil(parsed.thresholdMs / tick) + 1;
+      const offCycles = Math.max(0, Math.floor(parsed.thresholdMs / tick) - 1);
+      const timeGuardVar = t.guardSource && ir.variables[t.guardSource] ? t.guardSource : undefined;
+      const holdGuard: SMTestOperation[] = timeGuardVar === undefined
+        ? []
+        : [{ kind: 'set-variable', variableId: timeGuardVar, value: true }];
+      return [
+        testCase('TRUE', `${label} fires after its time threshold`, { status: 'applicable' }, [
+          { kind: 'init' },
+          ...holdGuard,
+          { kind: 'repeat-step', cycles: onCycles, deltaMs: tick },
+        ], trueExpectations, ['SM_Step']),
+        testCase('FALSE', `${label} blocked before its time threshold`, { status: 'applicable' }, [
+          { kind: 'init' },
+          ...holdGuard,
+          { kind: 'repeat-step', cycles: offCycles, deltaMs: tick },
+        ], falseExpectations, ['SM_Step']),
+      ];
+    }
+
+    // change trigger: `when(<bool var>)` or `when(<var> <cmp> <const>)`, driven by a rising edge.
+    if (!fromInitial) return bothNotApplicable(notFromInitial);
+    const inner = unwrapChangeExpression(trigger.expression ?? '');
+    const boolMatch = inner !== null ? /^([A-Za-z_][A-Za-z0-9_]*)$/.exec(inner) : null;
+    const compareMatch = inner !== null ? /^([A-Za-z_][A-Za-z0-9_]*)\s*(>=|<=|==|!=|>|<)\s*(-?[0-9]+(?:\.[0-9]+)?)$/.exec(inner) : null;
+    let variableName: string | undefined;
+    let offValue: boolean | number | undefined;
+    let onValue: boolean | number | undefined;
+    if (boolMatch !== null && findVariableByName(boolMatch[1])?.type === 'bool') {
+      variableName = findVariableByName(boolMatch[1])?.id;
+      offValue = false;
+      onValue = true;
+    } else if (compareMatch !== null && findVariableByName(compareMatch[1]) !== undefined) {
+      const constant = Number(compareMatch[3]);
+      variableName = findVariableByName(compareMatch[1])?.id;
+      const [off, on] = ({
+        '>': [constant, constant + 1],
+        '>=': [constant - 1, constant],
+        '<': [constant, constant - 1],
+        '<=': [constant + 1, constant],
+        '==': [constant + 1, constant],
+        '!=': [constant, constant + 1],
+      } as Record<string, [number, number]>)[compareMatch[2]];
+      offValue = off;
+      onValue = on;
+    }
+    if (variableName === undefined || offValue === undefined || onValue === undefined) {
+      return bothNotApplicable('Not automatically covered: the change expression is not <bool variable> or <variable> <comparison> <constant>.');
+    }
+    const changeGuardVar = t.guardSource && ir.variables[t.guardSource] && t.guardSource !== variableName ? t.guardSource : undefined;
+    const holdChangeGuard: SMTestOperation[] = changeGuardVar === undefined
+      ? []
+      : [{ kind: 'set-variable', variableId: changeGuardVar, value: true }];
+    return [
+      testCase('TRUE', `${label} fires on a rising edge of its change condition`, { status: 'applicable' }, [
+        { kind: 'init' },
+        ...holdChangeGuard,
+        { kind: 'set-variable', variableId: variableName, value: offValue },
+        { kind: 'step', deltaMs: tick },
+        { kind: 'set-variable', variableId: variableName, value: onValue },
+        { kind: 'step', deltaMs: tick },
+      ], trueExpectations, ['SM_Step']),
+      testCase('FALSE', `${label} blocked while its change condition is false`, { status: 'applicable' }, [
+        { kind: 'init' },
+        ...holdChangeGuard,
+        { kind: 'set-variable', variableId: variableName, value: offValue },
+        { kind: 'step', deltaMs: tick },
+      ], falseExpectations, ['SM_Step']),
+    ];
+  };
+
   for (const t of sortedTransitions) {
+    if (t.trigger !== undefined) {
+      cases.push(...triggeredTransitionCases(t, t.trigger));
+      continue;
+    }
     const src = ir.states[t.sourceStateId];
     const dst = ir.states[t.destinationStateId];
     const srcName = toCIdentifier(src ? src.id : t.sourceStateId).toUpperCase();
@@ -426,7 +593,11 @@ export const buildSMTestManifest = (ir: SemanticModel): SMTestManifest => {
     id: 'SM-TC-TIME-SATURATION',
     suite: 'timing',
     name: 'State timers saturate at UINT32_MAX without rollover',
-    applicability: { status: 'applicable' },
+    // A time-triggered transition out of the default state fires as soon as the saturated timer passes its threshold,
+    // so the default state's timer is no longer observable; such charts keep this case out of the package.
+    applicability: Object.values(ir.transitions).some((tr) => tr.sourceStateId === defaultState?.id && tr.trigger?.kind === 'time')
+      ? { status: 'not-applicable', reason: 'The default state has a time-triggered transition, which leaves the state before the saturated timer is observed.' }
+      : { status: 'applicable' },
     operations: [
       { kind: 'init' },
       { kind: 'set-timer', stateId: defaultState ? defaultState.id : 'root', valueMs: 0xffffffff - 1 },

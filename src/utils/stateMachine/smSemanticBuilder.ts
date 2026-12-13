@@ -18,6 +18,8 @@ import {
 import type {
   ResolvedSMVerificationConfig,
   SemanticBuildResult,
+  SemanticChangeTrigger,
+  SemanticEvent,
   SemanticIOMapping,
   SemanticJunction,
   SemanticLayer,
@@ -30,6 +32,13 @@ import type {
   TraceableElement,
   XBOwnerState,
 } from './smSemanticModel';
+import { isTrivialGuard } from './smPseudostateRules';
+import {
+  eventEnumName,
+  parseTimeTrigger,
+  resolveEventName,
+  unwrapChangeExpression,
+} from './smEventTriggers';
 import { adaptXBModel } from './xbModelAdapter';
 import { buildXBSemanticModel } from './xbSemanticBuilder';
 import {
@@ -365,7 +374,11 @@ export const validateVerificationConfig = (
 
 export const buildSemanticModel = (
   model: StateMachineModelV4 | StateMachineModelV5,
-  options?: { requirementLinks?: ReadonlyMap<string, readonly string[]> },
+  options?: {
+    requirementLinks?: ReadonlyMap<string, readonly string[]>;
+    /** SysML Signal id -> name; resolves signal triggers to SM_EVT_SIG_<NAME>. */
+    signalNames?: ReadonlyMap<string, string>;
+  },
 ): SemanticBuildResult => {
   const diagnostics = validateModelStructure(model as StateMachineModelV4);
   diagnostics.push(...validateVerificationConfig(model));
@@ -499,6 +512,8 @@ export const buildSemanticModel = (
     left.localeCompare(right))) {
     transitionsBySource[junctionId] = [];
   }
+  const events = new Map<string, SemanticEvent>();
+  const changeTriggers: SemanticChangeTrigger[] = [];
   for (const transition of transitionOrder) {
     const sourceIsState = stateIds.has(transition.sourceId);
     const destinationIsState = stateIds.has(transition.targetId);
@@ -522,6 +537,40 @@ export const buildSemanticModel = (
       )
       : { exitStateIds: [], entryStateIds: [], lcaStateId: null, transitionKind: 'external' as const };
 
+    // Executable triggers (plan 2026-12-13): malformed triggers are reported by validatePseudostates, not here.
+    const trigger = transition.trigger;
+    let eventEnum: string | undefined;
+    let changeIndex: number | undefined;
+    let temporal: { kind: 'after' | 'at'; thresholdMs: number } | undefined;
+    if (trigger !== undefined) {
+      if (trigger.kind === 'signal' || trigger.kind === 'call') {
+        const resolved = resolveEventName(trigger, options?.signalNames);
+        if (resolved?.ok === true) {
+          eventEnum = eventEnumName(trigger.kind, resolved.name);
+          if (!events.has(eventEnum)) {
+            events.set(eventEnum, { enumName: eventEnum, kind: trigger.kind, sourceName: resolved.name });
+          }
+        }
+      } else if (trigger.kind === 'change') {
+        const inner = unwrapChangeExpression(trigger.expression ?? '');
+        if (inner !== null) {
+          try {
+            changeTriggers.push({ transitionId: transition.id, expression: parseCondition(inner, symbols) });
+            changeIndex = changeTriggers.length - 1;
+          } catch {
+            // reported as TRIGGER_CHANGE_MALFORMED by the validator
+          }
+        }
+      } else if (
+        trigger.kind === 'time'
+        && transition.afterTicks === null
+        && (transition.type === 'condition' || transition.type === 'internal')
+      ) {
+        const parsed = parseTimeTrigger(trigger.expression ?? '', model.tickMs);
+        if (parsed.ok) temporal = { kind: parsed.kind, thresholdMs: parsed.thresholdMs };
+      }
+    }
+
     transitions[transition.id] = {
       id: transition.id,
       guardSource: transition.condition,
@@ -530,11 +579,15 @@ export const buildSemanticModel = (
       destinationStateId: transition.targetId,
       kind,
       priority: transition.order,
-      triggerMode: normalizeTriggerMode(transition.type),
-      afterTicks: transition.afterTicks,
-      temporalThresholdMs: transition.afterTicks === null
-        ? null
-        : transition.afterTicks * model.tickMs,
+      triggerMode: temporal !== undefined
+        ? (isTrivialGuard(transition.condition) ? 'after' : 'and')
+        : normalizeTriggerMode(transition.type),
+      afterTicks: temporal !== undefined ? temporal.thresholdMs / model.tickMs : transition.afterTicks,
+      temporalThresholdMs: temporal !== undefined
+        ? temporal.thresholdMs
+        : transition.afterTicks === null
+          ? null
+          : transition.afterTicks * model.tickMs,
       sourceKind: sourceIsState ? 'state' : 'junction',
       destinationKind: destinationIsState ? 'state' : 'junction',
       guard: parseCondition(transition.condition, symbols),
@@ -542,6 +595,9 @@ export const buildSemanticModel = (
       ...paths,
       routes: [],
       ...(transition.trigger !== undefined ? { trigger: { ...transition.trigger } } : {}),
+      ...(eventEnum !== undefined ? { eventEnum } : {}),
+      ...(changeIndex !== undefined ? { changeIndex } : {}),
+      ...(temporal?.kind === 'at' ? { temporalComparison: 'eq' as const } : {}),
     };
     transitionsBySource[transition.sourceId].push(transition.id);
   }
@@ -831,6 +887,12 @@ export const buildSemanticModel = (
       ).length,
       traceableElements,
       modelHash: "0000000000000000",
+      ...(events.size > 0
+        ? { events: [...events.values()].sort((left, right) =>
+          (left.kind === right.kind ? 0 : left.kind === 'signal' ? -1 : 1)
+          || left.enumName.localeCompare(right.enumName)) }
+        : {}),
+      ...(changeTriggers.length > 0 ? { changeTriggers } : {}),
       verification: resolveVerificationConfig((model as Partial<StateMachineModelV5>).verification),
     }),
   };

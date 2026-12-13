@@ -136,6 +136,18 @@ export const generateAutosarCore = (
   if (frontEnd.ir === undefined || errors.length > 0) return failure(swc, errors, warnings);
   const ir = frontEnd.ir;
 
+  // AUTOSAR components receive no UML signal / call events: they have no RTE event port for them, so a chart that
+  // relies on them cannot be generated faithfully. Time and change triggers are plain tick-driven conditions.
+  const eventTriggered = Object.values(ir.transitions).filter(
+    (transition) => transition.trigger?.kind === 'signal' || transition.trigger?.kind === 'call',
+  );
+  if (eventTriggered.length > 0) {
+    return failure(swc, eventTriggered.map((transition) => makeError(
+      'AUTOSAR_EVENT_TRIGGERS_UNSUPPORTED',
+      `Transition '${transition.id}' has a ${transition.trigger?.kind} trigger: AUTOSAR components have no RTE event port for UML signal / call events. Use a guard on an input or a change trigger instead.`,
+    )), warnings);
+  }
+
   const ports = deriveAutosarPorts(ir);
   if (ports.inputsWrittenByModel.length > 0) {
     return failure(swc, ports.inputsWrittenByModel.map((name) => makeError(
