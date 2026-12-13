@@ -1,3 +1,4 @@
+import { transitionConflictKey } from './utils/stateMachine/smTransitionConflictKey';
 import { toLegacyCompatibleResult } from './engine/doe/legacyCompatible';
 import React, { useState, useRef, useEffect, useCallback, useMemo, MouseEvent, KeyboardEvent, ChangeEvent, Profiler, startTransition, lazy, Suspense } from 'react';
 import { recordRenderCommit, resetProjectLoadTelemetry } from './features/sysml/performance/renderTelemetry';
@@ -8129,7 +8130,7 @@ const ADIA = () => {
       const priorities = new Map<number, TransitionData[]>();
 
       transitionsFromSource.forEach(t => {
-        const key = `${t.type}|${t.condition}|${t.afterTicks}`;
+        const key = transitionConflictKey(t);
         if (!conditions.has(key)) conditions.set(key, []);
         conditions.get(key)!.push(t);
 
