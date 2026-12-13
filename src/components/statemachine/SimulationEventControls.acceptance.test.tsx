@@ -78,20 +78,64 @@ const createSession = (model: StateMachineModelV5, signalNames?: ReadonlyMap<str
   (adapter.createAppSimulationSession as unknown as (m: unknown, mappings?: unknown, options?: unknown) => adapter.AppSimulationSession)(
     model, undefined, signalNames === undefined ? undefined : { signalNames });
 
-describe('simulator event controls (SIM2)', () => {
-  it('shows one button per signal / call event of a triggered chart; raising one changes the active state', async () => {
+/**
+ * SIM3 (plan docs/superpowers/plans/2026-12-13-sm250-scenario.md §7 brief A): the controls are ONE compact control of
+ * fixed size, whatever the number of events — either a select listing the events plus one "Raise" button, or one
+ * "Events" menu button whose menu lists the events. Never one toolbar button per event (12 events pushed Validate,
+ * Generate C/H, Save and Open off-screen).
+ */
+const controlsOf = (group: HTMLElement) => ({
+  select: within(group).queryByRole('combobox'),
+  buttons: within(group).queryAllByRole('button'),
+});
+/** Raise the event whose visible label is `label`, through whichever compact form the controls use. */
+const raiseByLabel = async (group: HTMLElement, label: string) => {
+  const { select } = controlsOf(group);
+  if (select) {
+    const option = within(select).getByRole('option', { name: label }) as HTMLOptionElement;
+    await act(async () => { fireEvent.change(select, { target: { value: option.value } }); });
+    await act(async () => { fireEvent.click(within(group).getByRole('button', { name: /raise/i })); });
+    return;
+  }
+  await act(async () => { fireEvent.click(within(group).getByRole('button', { name: /events/i })); });
+  await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: label })); });
+};
+/** The labels of the events offered (options of the select, or menu items once the menu is open). */
+const offeredLabels = async (group: HTMLElement): Promise<string[]> => {
+  const { select } = controlsOf(group);
+  // a placeholder option (empty value or disabled) is not an event
+  if (select) return (within(select).getAllByRole('option') as HTMLOptionElement[])
+    .filter((o) => o.value !== '' && !o.disabled).map((o) => o.textContent?.trim() ?? '');
+  await act(async () => { fireEvent.click(within(group).getByRole('button', { name: /events/i })); });
+  const labels = screen.getAllByRole('menuitem').map((m) => m.textContent?.trim() ?? '');
+  await act(async () => { fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' }); });
+  return labels;
+};
+/** The element offering one event carries its C enumerator (option value, or menu item title). */
+const offeredElement = async (group: HTMLElement, label: string): Promise<HTMLElement> => {
+  const { select } = controlsOf(group);
+  if (select) return within(select).getByRole('option', { name: label });
+  await act(async () => { fireEvent.click(within(group).getByRole('button', { name: /events/i })); });
+  return screen.getByRole('menuitem', { name: label });
+};
+
+describe('simulator event controls (SIM2, compact form SIM3)', () => {
+  it('offers every signal / call event of a triggered chart in one compact control; raising one changes the active state', async () => {
     const SimulationEventControls = await loadControls();
     const session = createSession(triggeredChart(), SIGNALS);
     const active = () => snapshotRuntime(session.runtime).activeStateIds.join(',');
     render(<SimulationEventControls events={listEvents(session)} onRaise={(enumName) => { dispatch(session, enumName); }} />);
     const group = screen.getByRole('group', { name: /simulation events/i });
-    const buttons = within(group).getAllByRole('button');
-    expect(buttons.map((button) => button.textContent?.trim())).toEqual(['Back', 'Go', 'start()']);
-    expect(within(group).getByRole('button', { name: 'Go' }).getAttribute('title')).toContain('SM_EVT_SIG_GO');
-    await act(async () => { fireEvent.click(within(group).getByRole('button', { name: 'Go' })); });
+    expect(await offeredLabels(group)).toEqual(['Back', 'Go', 'start()']);
+    const go = await offeredElement(group, 'Go');
+    expect(`${(go as HTMLOptionElement).value ?? ''} ${go.getAttribute('title') ?? ''}`).toContain('SM_EVT_SIG_GO');
+    cleanup();
+    render(<SimulationEventControls events={listEvents(session)} onRaise={(enumName) => { dispatch(session, enumName); }} />);
+    const fresh = screen.getByRole('group', { name: /simulation events/i });
+    await raiseByLabel(fresh, 'Go');
     expect(active()).toBe('B');
-    await act(async () => { fireEvent.click(within(group).getByRole('button', { name: 'Back' })); });
-    await act(async () => { fireEvent.click(within(group).getByRole('button', { name: 'start()' })); });
+    await raiseByLabel(fresh, 'Back');
+    await raiseByLabel(fresh, 'start()');
     expect(active()).toBe('C');
   });
 
@@ -100,10 +144,40 @@ describe('simulator event controls (SIM2)', () => {
     const raised: string[] = [];
     const events: SimEvent[] = [{ enumName: 'SM_EVT_SIG_GO', kind: 'signal', sourceName: 'Go' }];
     const { rerender } = render(<SimulationEventControls events={events} onRaise={(e) => raised.push(e)} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Go' }));
+    await raiseByLabel(screen.getByRole('group', { name: /simulation events/i }), 'Go');
     expect(raised).toEqual(['SM_EVT_SIG_GO']);
     rerender(<SimulationEventControls events={events} disabled onRaise={(e) => raised.push(e)} />);
-    expect((screen.getByRole('button', { name: 'Go' }) as HTMLButtonElement).disabled).toBe(true);
+    const group = screen.getByRole('group', { name: /simulation events/i });
+    const { select, buttons } = controlsOf(group);
+    expect(buttons.length).toBeGreaterThan(0);
+    for (const button of buttons) expect((button as HTMLButtonElement).disabled, button.textContent ?? '').toBe(true);
+    if (select) expect((select as HTMLSelectElement).disabled).toBe(true);
+  });
+
+  it('with 12 events renders one compact control (at most one select and one button), not 12 buttons; each event is still raisable', async () => {
+    const SimulationEventControls = await loadControls();
+    const events: SimEvent[] = Array.from({ length: 12 }, (_, i) => i < 11
+      ? { enumName: `SM_EVT_SIG_E${i}`, kind: 'signal' as const, sourceName: `Evt${i}` }
+      : { enumName: 'SM_EVT_CALL_STOP', kind: 'call' as const, sourceName: 'stop' });
+    const raised: string[] = [];
+    render(<SimulationEventControls events={events} onRaise={(e) => raised.push(e)} />);
+    const group = screen.getByRole('group', { name: /simulation events/i });
+    const { select, buttons } = controlsOf(group);
+    expect(buttons.length, `buttons: ${buttons.map((b) => b.textContent).join(' | ')}`).toBeLessThanOrEqual(1);
+    expect(buttons.length + (select ? 1 : 0)).toBeLessThanOrEqual(2);
+    expect(buttons.length + (select ? 1 : 0)).toBeGreaterThanOrEqual(1);
+    // the visible text of the closed control does not grow with the events (no event label spelled out 12 times)
+    const visibleText = (group.textContent ?? '').replace(select?.textContent ?? '', '');
+    expect(events.filter((e) => visibleText.includes(e.sourceName)).length).toBeLessThanOrEqual(1);
+    // accessible: every control has a name
+    for (const el of [...buttons, ...(select ? [select] : [])]) {
+      const name = el.getAttribute('aria-label') ?? el.getAttribute('title') ?? el.textContent ?? '';
+      expect(name.trim(), el.outerHTML.slice(0, 120)).not.toBe('');
+    }
+    expect((await offeredLabels(group)).length).toBe(12);
+    await raiseByLabel(group, 'Evt7');
+    await raiseByLabel(group, 'stop()');
+    expect(raised).toEqual(['SM_EVT_SIG_E7', 'SM_EVT_CALL_STOP']);
   });
 
   it('renders no event controls for a trigger-less chart', async () => {

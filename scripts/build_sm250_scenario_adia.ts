@@ -177,14 +177,14 @@ if (total !== 250) throw new Error(`expected 250 states, built ${total}`);
 for (const [state, input, output, gain] of XB) {
   const canvas = createXBridgesCanvas(editor);
   const inport = canvas.addBlock('Inport', 'Inport-1', 40, 120, { name: input });
-  let last = inport; let lastHandle = 'out'; let x = 240;
+  let last = inport; let lastHandle = 'out'; let x = 360;
   if (gain !== null) {
     const g = canvas.addBlock('GAIN', 'GAIN-1', x, 120, { gain });
-    canvas.connect(last, lastHandle, g, 'u'); last = g; lastHandle = 'y'; x += 200;
+    canvas.connect(last, lastHandle, g, 'u'); last = g; lastHandle = 'y'; x += 320;
   }
   const integrator = canvas.addBlock('Integrator', 'Integrator-1', x, 120, { initialCondition: 0 });
   canvas.connect(last, lastHandle, integrator, 'in');
-  const outport = canvas.addBlock('Outport', 'Outport-1', x + 200, 120, { name: output });
+  const outport = canvas.addBlock('Outport', 'Outport-1', x + 320, 120, { name: output });
   canvas.connect(integrator, 'out', outport, 'in');
   canvas.map('in', panel.idOf(input), inport);
   canvas.map('out', panel.idOf(output), outport);
@@ -214,6 +214,33 @@ const historyOf = (state: string) => {
   if (!junction) throw new Error(`no history junction in ${state}`);
   return junction.id;
 };
+
+// ------------------------------------------------------------------------------------------------ plant / driver behaviour
+// State-panel entry / during / exit actions only (editor fields). From Start with no input the chart drives itself:
+// the coolant heat-soaks (TM), the cell imbalance grows and is bled (EM), and the X-Bridges integrators see their rates.
+// The test-owned inputs speedKph and packCurrentA are written only in states a free run / the coulomb test never enters
+// (VS_Driving, VS_Charging); brakePct, gearReverse, highBeamReq, hazardReq, hvacEnable are external driver commands.
+const ACTIONS: Record<string, { entry?: string; during?: string; exit?: string }> = {
+  TM_Monitor: { during: 'coolantC = coolantC + 0.5;' },
+  TM_Cooling: { during: 'coolantC = coolantC + 0.1;' },
+  ThermalMgmt: { during: 'cellTempC = coolantC + 3;' },
+  TM_Cool_Pump: { entry: 'heatRemovedW = 800;' },
+  TM_Cool_Chiller: { entry: 'chillerPowerW = 1500;' },
+  TM_Heat_Ptc: { entry: 'ptcPowerW = 2000;' },
+  EM_Bal_Idle: { during: 'cellDeltaMv = cellDeltaMv + 1;' },
+  EM_Bal_Passive: { entry: 'bleedPowerW = 5;', during: 'cellDeltaMv = cellDeltaMv - 0.5;', exit: 'bleedPowerW = 0;' },
+  EM_Iso_Measure: { entry: 'isoKohm = 800;' },
+  PT_Precharge: { entry: 'prechargeCurrentA = 12;' },
+  PT_Trq_Ramp: { entry: 'torqueRateNmps = throttlePct * 4;' },
+  VS_Drv_Cruise: { during: 'packCurrentA = throttlePct * 0.8;' },
+  VS_Drv_Regen: { entry: 'regenPowerKw = speedKph * 0.5;', during: 'packCurrentA = 0 - speedKph * 0.4;' },
+  VS_Spt_Boost: { entry: 'boostPowerKw = 60;' },
+  VS_Chg_Bulk: { entry: 'chargePowerKw = 40; packCurrentA = -30;' },
+  VS_Flt_Assess: { entry: 'vsFaultLevel = 1;' },
+  VS_Flt_Limp: { entry: 'vsFaultLevel = 2;' },
+  CB_Door_Opening: { entry: 'doorSpeedMps = 0.3;' },
+};
+for (const [name, fields] of Object.entries(ACTIONS)) editor.editState(must(name), fields);
 
 // ---- VehicleSupervisor (core: fixed by the acceptance scenario)
 tr('VS_Off', 'VS_Ready', { sig: 'IgnitionOn' });
@@ -329,6 +356,7 @@ tr('EM_Iso_Warn', 'EM_Iso_Measure', { after: '1 s' });
 
 // ---- ThermalMgmt
 tr('TM_Off', 'TM_Monitor', { sig: 'IgnitionOn' });
+tr('TM_Off', 'TM_Monitor', { after: '300 ms' });
 tr('TM_Monitor', 'TM_Overtemp', { when: 'coolantC > 60' });
 tr('TM_Monitor', 'TM_Cooling', { when: 'coolantC > 35' });
 tr('TM_Monitor', 'TM_Heating', { when: 'coolantC < 5' });

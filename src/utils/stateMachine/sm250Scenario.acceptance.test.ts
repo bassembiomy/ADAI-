@@ -446,6 +446,153 @@ describe('SM250_Scenario.adia — simulator', () => {
   }, 120_000);
 });
 
+// ------------------------------------------------------------------- B: something happens when the user presses Start
+
+/**
+ * Plan §7 brief B. Driver / operator commands no action of the chart writes: they are set by the user (Data panel,
+ * HIL) and stay at their initial value when nobody touches them. Every other variable must be written by a State-panel
+ * entry / during / exit action, an internal transition, a transition action, or an X-Bridges output mapping.
+ */
+const EXTERNAL_INPUTS = ['brakePct', 'gearReverse', 'highBeamReq', 'hazardReq', 'hvacEnable'];
+const FREE_RUN_TICKS = 200;
+/** Footprint the X-Bridges canvas gives a block with no stored size (XBlockNode min width 130-260 plus ports, header, value). */
+const XB_BLOCK_W = 260;
+const XB_BLOCK_H = 160;
+/** Free space kept between two blocks so the wire between them is visible. */
+const XB_WIRE_GAP = 40;
+
+/** Names assigned (`x = ...`, `x += ...`, `x++`) in an action text of the chart. */
+const assignedNames = (text: string): string[] =>
+  [...text.matchAll(/\b([A-Za-z_]\w*)\s*(?:=(?!=)|\+=|-=|\*=|\/=|\+\+|--)/g)].map(m => m[1]);
+
+describe('SM250_Scenario.adia — free run from Start with no user input (brief B)', () => {
+  type XbModel = {
+    nodes: Array<{ id: string; position?: { x: number; y: number }; width?: number; height?: number;
+      measured?: { width?: number; height?: number }; style?: { width?: number | string; height?: number | string }; data?: { type?: string } }>;
+    edges: Array<{ source?: string; target?: string; sourceNodeId?: string; targetNodeId?: string }>;
+    mappings?: Array<{ smVarId: string; blockId: string; direction: 'in' | 'out' }>;
+  };
+  const xbStates = () => load().project.states.filter(s => s.isXBridges === true);
+  const modelOf = (s: StateData) => s.xBridgesModel as unknown as XbModel;
+
+  /** Variables mapped to an X-Bridges output that lies downstream of an integrator. */
+  const integratorOutputs = (): Map<string, string> => {
+    const { project } = load();
+    const out = new Map<string, string>();
+    for (const state of xbStates()) {
+      const model = modelOf(state);
+      const src = (e: XbModel['edges'][number]) => e.source ?? e.sourceNodeId;
+      const dst = (e: XbModel['edges'][number]) => e.target ?? e.targetNodeId;
+      const downstream = new Set<string>();
+      const queue = model.nodes.filter(n => INTEGRATOR_TYPES.has(blockTypeOf(n))).map(n => n.id);
+      while (queue.length) {
+        const id = queue.shift()!;
+        for (const e of model.edges) if (src(e) === id && dst(e) && !downstream.has(dst(e)!)) { downstream.add(dst(e)!); queue.push(dst(e)!); }
+      }
+      for (const m of model.mappings ?? []) {
+        if (m.direction === 'out' && downstream.has(m.blockId)) out.set(m.smVarId, project.variables.find(v => v.id === m.smVarId)?.name ?? m.smVarId);
+      }
+    }
+    return out;
+  };
+
+  /** Runs FREE_RUN_TICKS ticks from Init with no event and no variable set; records what changed. */
+  const freeRun = () => {
+    const { project, signalNames } = load();
+    const s = createAppSimulationSession(project as never, [], { signalNames });
+    const initial = new Set(s.initialFrame.activeStateIds);
+    const nonZero = new Set<string>();
+    const fired = new Set<string>();
+    const nodeIds = new Set(project.states.map(x => x.id));
+    let previous = new Set(s.initialFrame.activeStateIds);
+    let frame = s.initialFrame;
+    for (let k = 0; k < FREE_RUN_TICKS; k++) {
+      frame = stepAppSimulationSession(s, project.tickMs);
+      expect(frame.error, `tick ${k + 1}`).toBeNull();
+      const now = new Set(frame.activeStateIds);
+      for (const action of frame.actions) if (action.startsWith('transition:')) fired.add(action.slice('transition:'.length));
+      // transitions without an action leave no trace label: infer them from the source left and the target entered
+      for (const t of project.transitions) {
+        if (t.isInternal || t.sourceId === t.targetId) continue;
+        const left = previous.has(t.sourceId) && !now.has(t.sourceId);
+        const entered = !nodeIds.has(t.targetId) || (!previous.has(t.targetId) && now.has(t.targetId));
+        if (left && entered) fired.add(t.id);
+      }
+      for (const [id, value] of Object.entries(frame.data)) if (Number(value) !== 0) nonZero.add(id);
+      previous = now;
+    }
+    return { initial, final: new Set(frame.activeStateIds), nonZero, fired, ir: s.ir };
+  };
+
+  it(`within ${FREE_RUN_TICKS} ticks the chart leaves its initial states (>= 3 initially active states exited)`, () => {
+    const { initial, final, ir } = freeRun();
+    const left = [...initial].filter(id => !final.has(id)).map(id => ir.states[id]?.name ?? id);
+    expect(left.length, `left: ${left.join(', ')}`).toBeGreaterThanOrEqual(3);
+  });
+
+  it(`within ${FREE_RUN_TICKS} ticks >= 3 X-Bridges integrator outputs become non-zero`, () => {
+    const outputs = integratorOutputs();
+    expect(outputs.size).toBeGreaterThanOrEqual(3);
+    const { nonZero } = freeRun();
+    const moved = [...outputs].filter(([id]) => nonZero.has(id)).map(([, name]) => name);
+    expect(moved.length, `non-zero: [${moved.join(', ')}] of [${[...outputs.values()].join(', ')}]`).toBeGreaterThanOrEqual(3);
+  });
+
+  it(`within ${FREE_RUN_TICKS} ticks >= 5 distinct transitions fire, >= 3 of them time / change triggered`, () => {
+    const { project } = load();
+    const { fired } = freeRun();
+    const byId = new Map(project.transitions.map(t => [t.id, t]));
+    const timed = [...fired].filter(id => {
+      const t = byId.get(id);
+      return t !== undefined && (t.trigger?.kind === 'time' || t.trigger?.kind === 'change' || (t.afterTicks ?? null) !== null);
+    });
+    const name = (id: string) => project.states.find(x => x.id === id)?.name ?? id;
+    const describe = (ids: string[]) => ids.map(id => byId.get(id)).filter(Boolean).map(t => `${name(t!.sourceId)}->${name(t!.targetId)}`).join(', ');
+    expect(fired.size, `fired: ${describe([...fired])}`).toBeGreaterThanOrEqual(5);
+    expect(timed.length, `time/change fired: ${describe(timed)}`).toBeGreaterThanOrEqual(3);
+  });
+
+  it('every variable is written by an action or an X-Bridges output, or is a listed external input', () => {
+    const { project } = load();
+    const written = new Set<string>();
+    for (const s of project.states) {
+      for (const text of [s.entry, s.during, s.exit, s.internalTransitions ?? '']) for (const n of assignedNames(text ?? '')) written.add(n);
+      if (s.isXBridges) {
+        for (const m of modelOf(s).mappings ?? []) {
+          if (m.direction === 'out') written.add(project.variables.find(v => v.id === m.smVarId)?.name ?? '');
+        }
+      }
+    }
+    for (const t of project.transitions) for (const n of assignedNames(t.action ?? '')) written.add(n);
+    const names = new Set(project.variables.map(v => v.name));
+    for (const input of EXTERNAL_INPUTS) expect(names.has(input), `external input ${input} declared`).toBe(true);
+    const unwritten = project.variables.map(v => v.name).filter(n => !written.has(n) && !EXTERNAL_INPUTS.includes(n));
+    expect(unwritten).toEqual([]);
+  });
+
+  it(`inside each X-Bridges state no two blocks overlap (footprint ${XB_BLOCK_W}x${XB_BLOCK_H} unless sized, ${XB_WIRE_GAP} px wire gap)`, () => {
+    const size = (v: number | string | undefined) => (typeof v === 'number' ? v : typeof v === 'string' ? Number.parseFloat(v) : NaN);
+    const findings: string[] = [];
+    for (const state of xbStates()) {
+      const boxes = modelOf(state).nodes.map(n => {
+        const w = Math.max(XB_BLOCK_W, [n.width, n.measured?.width, size(n.style?.width)].find(x => Number.isFinite(x)) ?? 0);
+        const h = Math.max(XB_BLOCK_H, [n.height, n.measured?.height, size(n.style?.height)].find(x => Number.isFinite(x)) ?? 0);
+        return { id: n.id, x: n.position?.x ?? 0, y: n.position?.y ?? 0, w, h };
+      });
+      for (let i = 0; i < boxes.length; i++) {
+        for (let j = i + 1; j < boxes.length; j++) {
+          const a = boxes[i];
+          const b = boxes[j];
+          const apart = a.x + a.w + XB_WIRE_GAP <= b.x || b.x + b.w + XB_WIRE_GAP <= a.x
+            || a.y + a.h + XB_WIRE_GAP <= b.y || b.y + b.h + XB_WIRE_GAP <= a.y;
+          if (!apart) findings.push(`${state.name}: ${a.id} @(${a.x},${a.y}) overlaps ${b.id} @(${b.x},${b.y})`);
+        }
+      }
+    }
+    expect(findings).toEqual([]);
+  });
+});
+
 // ------------------------------------------------------------------------------------- Generate C/H and gcc
 
 const gccAvailable = (() => {
