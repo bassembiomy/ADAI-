@@ -84,6 +84,7 @@ export function resolveSymbolDrillDown(repo: SysmlRepository, request: DrillDown
   if (!known) return { kind: 'none', reason: `Unknown symbol '${symbolId}'.` };
   return toDecision(explicitReferenceTargets(repo, symbolId))
     ?? toDecision(ownedDiagramIds(repo, symbolId))
+    ?? (repo.requirements?.[symbolId] ? { kind: 'openSpecification', elementId: symbolId } as DrillDownDecision : undefined)
     ?? { kind: 'none', reason: 'The symbol has no diagram to open.' };
 }
 

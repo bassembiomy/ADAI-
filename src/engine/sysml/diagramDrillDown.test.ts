@@ -145,16 +145,14 @@ describe('resolveSymbolDrillDown — Packages and Requirements open the diagram 
     expect(decision.kind === 'choose' && decision.diagramIds).toHaveLength(8);
   });
 
-  it('a Requirement owning a diagram opens it; one owning none does nothing', () => {
-    expect(resolveSymbolDrillDown(repo, { diagramKind: 'requirements', symbolId: 'req_REQ_ADC_12' }).kind).toBe('none');
+  // Cameo (2026-12-13, user request): a Requirement is a Class, so it can own a Requirements diagram / table; a
+  // double-click opens the diagram it owns, and a Requirement owning none opens its Specification (like a Block).
+  it('a Requirement owning a diagram opens it; one owning none opens its Specification', () => {
+    expect(resolveSymbolDrillDown(repo, { diagramKind: 'requirements', symbolId: 'req_REQ_ADC_12' })).toEqual({ kind: 'openSpecification', elementId: 'req_REQ_ADC_12' });
     const state = freshState();
     const created = run(state, { type: 'createDiagram', diagram: { id: 'req_adc_detail', kind: 'diagram', name: 'REQ - ADC detail', diagramKind: 'requirements', ownerId: 'req_REQ_ADC_12', namespace: [] } } as never);
-    if (created.committed) {
-      expect(resolveSymbolDrillDown(state.repository, { diagramKind: 'requirements', symbolId: 'req_REQ_ADC_12' })).toEqual({ kind: 'open', diagramId: 'req_adc_detail' });
-    } else {
-      // A Requirement may not own a diagram in this app: then it simply has no next layer.
-      expect(resolveSymbolDrillDown(state.repository, { diagramKind: 'requirements', symbolId: 'req_REQ_ADC_12' }).kind).toBe('none');
-    }
+    expect(created.committed).toBe(true);
+    expect(resolveSymbolDrillDown(state.repository, { diagramKind: 'requirements', symbolId: 'req_REQ_ADC_12' })).toEqual({ kind: 'open', diagramId: 'req_adc_detail' });
   });
 });
 
