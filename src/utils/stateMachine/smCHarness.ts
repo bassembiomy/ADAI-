@@ -1174,6 +1174,7 @@ export const compileHostPackage = async (
     ...sources,
     '-o',
     targetExe,
+    ...(process.platform === 'win32' ? [] : ['-lm']),
   ];
 
   const toolResult = await runTool({

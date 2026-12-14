@@ -34,7 +34,7 @@ import { createGeneratedCodeTestWorkspace } from '../generatedCodeTestWorkspace'
 export interface SMHostVerificationAdapter {
   compile(request: { packageDirectory: string; standard?: any }): Promise<ActivityEvidence>;
   runTests(request: { packageDirectory: string }): Promise<ActivityEvidence>;
-  runSanitizers(request: { packageDirectory: string }): Promise<ActivityEvidence>;
+  runSanitizers(request: { packageDirectory: string; standard?: any }): Promise<ActivityEvidence>;
 }
 
 export type { SMCoverageAdapter };
@@ -57,9 +57,9 @@ export interface SMVerificationRequest {
 export function createDefaultAdapters(): SMVerificationAdapters {
   return {
     host: {
-      compile: async (req) => compileHostPackage(req),
+      compile: async ({ standard, ...rest }) => compileHostPackage({ ...rest, cStandard: standard }),
       runTests: async (req) => runHostTests(req),
-      runSanitizers: async (req) => runSanitizers(req),
+      runSanitizers: async ({ standard, ...rest }) => runSanitizers({ ...rest, cStandard: standard }),
     },
     coverage: createDefaultCoverageAdapter(),
     staticAnalysis: null,
@@ -267,7 +267,7 @@ export async function runVerificationPipeline(
     writeBundle();
 
     // Gate 6: Sanitizers
-    activities['sanitizers'] = await adapters.host.runSanitizers({ packageDirectory: outputDirectory });
+    activities['sanitizers'] = await adapters.host.runSanitizers({ packageDirectory: outputDirectory, standard: ir.verification?.cStandard ?? 'c11' });
     writeBundle();
 
     // Gate 7: Coverage
