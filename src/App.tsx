@@ -184,6 +184,8 @@ import { resolveSysmlReferenceLabel, sysmlObjectLabel } from './features/sysml/s
 import { RequirementAssignmentsPanel } from './components/trmSim/RequirementAssignmentsPanel';
 import { elementSimTargets } from './engine/trmSim/elementSimTargets';
 import { createSimulationEventQueue, listChartSimulationEvents } from './components/statemachine/simulationEventQueue';
+import { CallTriggerOperationSelect } from './components/statemachine/CallTriggerOperationSelect';
+import { resolveCallTriggerContext } from './utils/stateMachine/smCallTriggerOperations';
 import { SimulationEventControls, SimulationEventControlsPlaceholder } from './components/statemachine/SimulationEventControls';
 import { StateMachineCanvasContextMenu } from './components/statemachine/StateMachineCanvasContextMenu';
 import { validateAssociationEnds } from './engine/sysml/bdd';
@@ -7789,6 +7791,14 @@ const ADIA = () => {
       .map(d => [d.id, d.name] as [string, string]),
   ), [canonicalSysmlRepository.definitions]);
 
+  // Context Block of the open state machine: its operations feed the call trigger dropdown and validation.
+  const openStateMachineDiagramId = diagramWorkspace.activeTab?.kind === 'stateMachineDiagram' ? diagramWorkspace.activeTab.diagramId : undefined;
+  const callTriggerContext = useMemo(
+    () => resolveCallTriggerContext(canonicalSysmlRepository, openStateMachineDiagramId),
+    [canonicalSysmlRepository, openStateMachineDiagramId],
+  );
+  const operationSignatures = callTriggerContext?.operations;
+
   const performValidation = useCallback(() => {
     const newErrors: ErrorItem[] = [];
     const declaredVarNames = new Set(variables.map(v => v.name));
@@ -8203,9 +8213,15 @@ const ADIA = () => {
       layers,
       safetyMode,
       hilConfig: { ...hilConfig, enabled: false }
-    }, { signalNames });
+    }, { signalNames, operationSignatures });
     if (genRes.errors && genRes.errors.length > 0) {
       newErrors.push(...genRes.errors);
+    }
+    for (const warningText of genRes.warnings ?? []) {
+      const match = /^\[TRIGGER_CALL_UNKNOWN_OPERATION\] Transition '([^']+)'/.exec(warningText);
+      if (match !== null) {
+        newErrors.push({ id: 'TRIGGER_CALL_UNKNOWN_OPERATION', type: 'warning', message: warningText.replace(/^\[[^\]]+\]\s*/, ''), source: 'Validation', elementId: match[1], timestamp: new Date() });
+      }
     }
 
     setErrors(prev => {
@@ -8214,7 +8230,7 @@ const ADIA = () => {
     });
 
     return newErrors;
-  }, [states, transitions, junctions, variables, layers, hilConfig, tickMs, safetyMode, signalNames]);
+  }, [states, transitions, junctions, variables, layers, hilConfig, tickMs, safetyMode, signalNames, operationSignatures]);
 
   const validateModel = useCallback(() => {
     const newErrors = performValidation();
@@ -13227,7 +13243,7 @@ const ADIA = () => {
     try {
       const chart = { tickMs, states, junctions, transitions, variables, layers, safetyMode, hilConfig };
       // REQ-ENGINE-003: TS template literals ensure safe string concatenation
-      let { files, errors: validationErrors, warnings } = generateMISRACCode(chart, { signalNames });
+      let { files, errors: validationErrors, warnings } = generateMISRACCode(chart, { signalNames, operationSignatures });
 
       if (validationErrors.length > 0) {
         setCodegenErrors(validationErrors);
@@ -13315,7 +13331,7 @@ const ADIA = () => {
     } finally {
       setIsGenerating(false);
     }
-  }, [tickMs, states, junctions, transitions, variables, layers, safetyMode, hilConfig, signalNames, addError, validateModel, calculateChecksum, validateWithAI]);
+  }, [tickMs, states, junctions, transitions, variables, layers, safetyMode, hilConfig, signalNames, operationSignatures, addError, validateModel, calculateChecksum, validateWithAI]);
 
   // AUTOSAR CLASSIC SWC GENERATION (MISRA C, ARXML, RTE stubs, host test)
   const generateAutosarCode = useCallback(async () => {
@@ -18668,11 +18684,12 @@ const ADIA = () => {
                       </select>
                     )}
                     {selectedTransition.trigger?.kind === 'call' && (
-                      <Input data-help-feature="app-transition-trigger" data-help-source="src/App.tsx"
+                      <CallTriggerOperationSelect
+                        data-help-feature="app-transition-trigger"
+                        data-help-source="src/App.tsx"
                         value={selectedTransition.trigger.operationId ?? ''}
-                        onChange={(e) => updateTransition(selectedTransition.id, { trigger: { kind: 'call', operationId: e.target.value } })}
-                        placeholder="Operation name"
-                        className="font-mono"
+                        context={callTriggerContext}
+                        onChange={(signature) => updateTransition(selectedTransition.id, { trigger: { kind: 'call', operationId: signature } })}
                       />
                     )}
                     {(selectedTransition.trigger?.kind === 'change' || selectedTransition.trigger?.kind === 'time') && (

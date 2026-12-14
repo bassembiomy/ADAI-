@@ -6,6 +6,7 @@ import {
   resolveEventName,
   unwrapChangeExpression,
 } from './smEventTriggers';
+import { resolveCallTriggerOperation } from './smCallTriggerOperations';
 import type {
   JunctionData,
   StateData,
@@ -1074,7 +1075,7 @@ const warning = (
  */
 export const validatePseudostates = (
   model: StateMachineModelV4,
-  options: { signalNames?: ReadonlyMap<string, string> } = {},
+  options: { signalNames?: ReadonlyMap<string, string>; operationSignatures?: readonly string[] } = {},
 ): ModelDiagnostic[] => {
   const diagnostics: ModelDiagnostic[] = [];
   const statesById = new Map(model.states.map((state) => [state.id, state]));
@@ -1168,7 +1169,15 @@ export const validatePseudostates = (
         continue;
       }
       const enumName = eventEnumName(trigger.kind, resolved.name);
-      const key = `${trigger.kind}:${trigger.kind === 'signal' ? (trigger.signalId ?? '').trim() : (trigger.operationId ?? '').trim()}`;
+      const key = `${trigger.kind}:${trigger.kind === 'signal' ? (trigger.signalId ?? '').trim() : resolved.name}`;
+      if (trigger.kind === 'call' && options.operationSignatures !== undefined
+        && resolveCallTriggerOperation(trigger.operationId ?? '', options.operationSignatures).status === 'unknown') {
+        diagnostics.push(warning(
+          'TRIGGER_CALL_UNKNOWN_OPERATION',
+          `Transition '${transition.id}': the call trigger names '${(trigger.operationId ?? '').trim()}', which is not an operation of the state machine's context block.`,
+          transition.id,
+        ));
+      }
       const sources = enumSources.get(enumName) ?? new Map<string, string>();
       if (!sources.has(key)) sources.set(key, transition.id);
       enumSources.set(enumName, sources);

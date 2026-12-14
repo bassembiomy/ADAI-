@@ -16,6 +16,8 @@ export interface FrontEndOptions {
   stripHil?: boolean;
   /** SysML Signal id -> name; resolves signal triggers of transitions to SM_EVT_SIG_<NAME>. */
   signalNames?: ReadonlyMap<string, string>;
+  /** Operations of the state machine's context block; enables TRIGGER_CALL_UNKNOWN_OPERATION. */
+  operationSignatures?: readonly string[];
 }
 
 export interface FrontEndResult {
@@ -79,7 +81,7 @@ export const runSmFrontEnd = (
   }
   const built = buildSemanticModel(migrated.model, { requirementLinks: options.requirementLinks, signalNames: options.signalNames });
   // UML 2.5.1 pseudostate / final state / trigger well-formedness is a Validate rule (the semantic builder stays lenient).
-  const diagnostics = [...migrated.diagnostics, ...built.diagnostics, ...validatePseudostates(migrated.model, { signalNames: options.signalNames })];
+  const diagnostics = [...migrated.diagnostics, ...built.diagnostics, ...validatePseudostates(migrated.model, { signalNames: options.signalNames, operationSignatures: options.operationSignatures })];
   const errors = diagnostics
     .filter((item) => item.severity === 'error')
     .map(diagnosticToError);

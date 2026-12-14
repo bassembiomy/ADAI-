@@ -347,3 +347,101 @@ missing.
   UI), differential acceptance tests simulator vs generated C (gcc, C99) over 26 charts (23 triggered, 3 trigger-less controls),
   simulator trigger-less baseline fixture captured from the unmodified interpreter, UI acceptance tests. 28 red /
   9 green as expected.
+
+## 9. CALL-OP — call trigger operation dropdown (user request 2026-12-14)
+
+> Transition properties: a `call` trigger takes a free-text "Operation name"; make it a dropdown of the operations of
+> the Block that owns the state machine (Cameo / SysML 1.6: CallEvent.operation references an Operation of the
+> context classifier), like the Signal dropdown.
+
+Planner-owned (executors must not edit): `src/utils/stateMachine/smCallTriggerOperations.acceptance.test.ts`,
+`src/components/statemachine/CallTriggerOperationSelect.acceptance.test.tsx`.
+
+### 9.1 Findings
+- Editor: `src/App.tsx` ~18670, transition panel "Event Trigger", `<Input … placeholder="Operation name">` writing
+  `trigger.operationId`.
+- Operations have **no id** in ADIA: `BlockDefinition.operations: string[]` holds signature text
+  (`myOperation(arg: Type): ReturnType`, edited in the Block panel textarea "Operations (one per line)" or created by
+  the model explorer's `Operation` contextual creation = `updateElement { operations }`; `createOwnedFeature` has no
+  operation kind). The signature text is the operation's id: the model explorer projects it as the Operation node
+  id, and `InteractionMessage.signatureId` references call operations the same way. Helpers exist in
+  `src/engine/sysml/interaction.ts`: `operationName`, `blockOperations` (inherited included), `operationMatches`.
+- Context block: the SM editor content (states/transitions) is project-level; "New State Machine Diagram" on a Block
+  creates `StateMachineDefinition { ownerId: block }` + diagram `{ ownerId/contextElementId: machine }`
+  (`sysmlExplorerAdapter` createDiagram). The open SM tab is `diagramWorkspace.activeTab` with
+  `kind === 'stateMachineDiagram'` and `diagramId`.
+- SM250_Scenario.adia: 3 call triggers stored as free-text names (`requestShutdown` ×2, `requestRecalibration`); its
+  repository has **no Block and no StateMachine** (only 10 Signals), so it has no context block and the dropdown
+  shows the "no owning block" state with the legacy name kept. Not fixed here (adding blocks to it is a model
+  change, not part of this request).
+
+### 9.2 Decisions
+- Stored value: `TransitionTrigger.operationId` = the operation signature exactly as on the Block (its id). No type
+  change.
+- Name resolution (codegen + simulator, one place): `resolveEventName` for `call` uses `operationName(operationId)`
+  (text before `(`), which must be a C identifier, else `TRIGGER_OPERATION_INVALID` as today. Legacy bare names are
+  their own operation name, so old files resolve to the same `SM_EVT_CALL_<NAME>`. The builder's `sourceName` is the
+  name (`start`, not `start()`), so `SimulationEventControls` still labels `start()`.
+- `TRIGGER_EVENT_NAME_CLASH` keys call triggers by operation name, so `start` and `start()` are one event.
+- Validator: new `TRIGGER_CALL_UNKNOWN_OPERATION`, **warning** (generation still runs; legacy charts keep generating —
+  the event name is well defined; Cameo reports it in validation rather than blocking): emitted only when
+  `operationSignatures` (the context block's operations, inherited included) is given and the trigger matches none
+  of them by exact text or operation name. Absent option = no context known = no diagnostic (goldens unchanged).
+  `TRIGGER_OPERATION_INVALID` / `TRIGGER_INCOMPLETE` / pseudostate cases take precedence (no second diagnostic).
+- The simulator needs no new option: only trigger *errors* stop a session; `createAppSimulationSession(…, { signalNames })`
+  keeps its exact form (the SIM2 wiring test matches it).
+
+### 9.3 Brief (one Sonnet executor)
+1. New `src/utils/stateMachine/smCallTriggerOperations.ts` (pure):
+   `resolveCallTriggerContext(repo, stateMachineDiagramId?) → { blockId, blockName, operations } | undefined` —
+   diagram (`repo.diagrams[id]`, kind stateMachine) → `contextElementId ?? ownerId` → StateMachine → its owner Block;
+   if the id does not resolve (or is absent), the only StateMachine owned by a Block, else `undefined`;
+   `operations = blockOperations(repo, block)`.
+   `resolveCallTriggerOperation(operationId, operations) → {status:'exact'|'by-name', signature} | {status:'unknown'}`
+   (trimmed; exact text first, then `operationName` equality).
+2. `smEventTriggers.ts` `resolveEventName` (call branch) as 9.2. `smSemanticValidator.validatePseudostates` option
+   `operationSignatures?: readonly string[]`, the warning above (message names the operation), clash key by name.
+   `FrontEndOptions.operationSignatures` → validator; `generateMISRACCode` option `operationSignatures` forwarded.
+3. New `src/components/statemachine/CallTriggerOperationSelect.tsx`: `CallTriggerOperationSelect({ value, context,
+   disabled?, onChange })`, one `<select aria-label="Call event operation">` with the same classes in every state
+   (`w-full h-8 …` as the Signal select): prompt option "Choose an operation" (value ''), one option per signature;
+   legacy by-name → that signature shown selected, no `onChange`; unknown legacy text → extra selected option
+   "`<text>` (not an operation of `<Block>`)"; block with no operations → disabled, "`<Block>` has no operations" +
+   a one-line hint "Add an operation to `<Block>` in its Operations list (Block properties)"; no context → option
+   "No owning block" + hint "Create the State Machine Diagram on a Block to choose its operations", legacy value kept
+   as an extra selected option.
+4. `App.tsx`: `import { CallTriggerOperationSelect }`; replace the "Operation name" `<Input>` with it
+   (`onChange` → `updateTransition(id, { trigger: { kind: 'call', operationId: signature } })`);
+   `callTriggerContext = useMemo(() => resolveCallTriggerContext(canonicalSysmlRepository, activeTab?.kind ===
+   'stateMachineDiagram' ? activeTab.diagramId : undefined))`, `operationSignatures = callTriggerContext?.operations`;
+   pass `{ signalNames, operationSignatures }` to both `generateMISRACCode` calls (Validate ~8196, Generate ~13230)
+   and add it to their deps; in `performValidation` also push the `TRIGGER_CALL_UNKNOWN_OPERATION` diagnostics as
+   `ErrorItem { type: 'warning', source: 'Validation', elementId: transition id }` so the transition panel shows them.
+   Do not change `createAppSimulationSession(…, { signalNames })` nor any toolbar control.
+Done when the acceptance and regression commands below pass and `npx tsc --noEmit` is clean; then Opus checks in the
+app: Block with operations → New State Machine Diagram → call trigger dropdown lists them, Validate, Generate C/H;
+SM250_Scenario.adia opens with its 3 legacy names shown and generates as before.
+
+### 9.4 Acceptance commands
+```
+npx vitest run src/utils/stateMachine/smCallTriggerOperations.acceptance.test.ts        # 19 tests
+npx vitest run src/components/statemachine/CallTriggerOperationSelect.acceptance.test.tsx  # 10 tests
+```
+State at writing: 29 tests, **26 red / 3 green**. Green (must stay green): no diagnostic without a context block,
+invalid name gives only `TRIGGER_OPERATION_INVALID`, SM250 call events unchanged in Generate C/H and the simulator
+list. Red for the expected reasons: module `smCallTriggerOperations` / component missing, `start()` rejected as not a
+C identifier, no `operationSignatures` option / `TRIGGER_CALL_UNKNOWN_OPERATION`, App wiring missing.
+
+### 9.5 Regression commands (must stay green, files unchanged)
+```
+npx vitest run src/utils/stateMachine/smEventTriggers.acceptance.test.ts      # incl. trigger-less golden (37 charts x 4 variants)
+npx vitest run src/utils/stateMachine/smSimulatorTriggerParity.acceptance.test.ts   # incl. simulator trigger-less baseline fixture
+npx vitest run src/components/statemachine/SimulationEventControls.acceptance.test.tsx src/components/statemachine/SimulationEventQueue.acceptance.test.ts
+npx vitest run src/utils/stateMachine/sm250Scenario.acceptance.test.ts
+npx vitest run src/app/projectUiInvariance.acceptance.test.ts
+npx vitest run src/utils/stateMachine
+npx vitest run src/utils/stateMachineCodeGenerator.golden.test.ts src/utils/stateMachineCodeGenerator.test.ts src/engine/sysml src/help
+npx tsc --noEmit
+```
+
+- 2026-12-14 (Opus): CALL-OP findings, decisions, brief and 29 acceptance tests (26 red / 3 green as expected).

@@ -1,6 +1,7 @@
 import type { TransitionTrigger } from '../../types/sm_types';
 import { limitCIdentifierLength } from './smCIdentifierPolicy';
 import { toCIdentifier } from './smExpressions';
+import { operationName } from '../../engine/sysml/interaction';
 
 /**
  * Pure helpers shared by the semantic builder and the validator for executable UML transition triggers
@@ -101,10 +102,11 @@ export const resolveEventName = (
   }
   if (trigger.kind === 'call') {
     const operationId = (trigger.operationId ?? '').trim();
-    if (!C_IDENTIFIER.test(operationId)) {
+    const name = operationName(operationId);
+    if (!C_IDENTIFIER.test(name)) {
       return { ok: false, code: 'TRIGGER_OPERATION_INVALID', message: `Operation '${operationId}' is not a C identifier.` };
     }
-    return { ok: true, name: operationId };
+    return { ok: true, name };
   }
   return undefined;
 };
