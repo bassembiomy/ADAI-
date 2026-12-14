@@ -128,3 +128,42 @@ Even with every test above green, "mass production" is **not** reached by code a
 ## 7. Log
 
 - 2026-12-14 (Opus): gate reproduced; defects D1–D5 and C1–C6 found; acceptance file written, 72 red / 53 green.
+- 2026-12-14 (Sonnet executor, WP-3): MPG-4 22 red charts analysed. Oracle = simulator interpreter (`smInterpreter`; `runReferenceInterpreter`
+  is a flat 1-level stub that cannot model hierarchy, so it was not usable). In every case the interpreter agrees with the
+  generated C core; the **test expectations (`smTestPlanBuilder`) were wrong**. No C core change. Fix: `smTestPlanBuilder.ts`
+  (+ `runOracle` helper running a case's operations on the interpreter). Causes:
+  1. Init config (6 charts: history-shallow/deep, semantic-inner-history/shallow-history/deep-history-and; INIT-DEFAULT): expected
+     `nested_default`, `parallel_left_default`, `parallel_right_default` active; interpreter after init = `[workspace,parent_b]`
+     (nested OR layers are entered with their parent only); C core agrees. Now only default entries active after init are expected.
+  2. Init variables (5 charts: interpreter-ancestor-destination, semantic-nested-cross-boundary: counter exp 0, interp/C 1;
+     interpreter-/semantic-external-self: counter exp 0, interp/C 10; interpreter-/semantic-reset: ratio exp 0, interp/C 2; ACT-A-EXIT
+     exp ratio==1, interp/C 2 since state `a` is never exited with no transitions): entry actions of the initial configuration run
+     at init. INIT-DEFAULT now expects the post-init interpreter value when an entry action changed it; ACT cases are not-applicable
+     when the interpreter contradicts them.
+  3. Source/destination inactive/active (self, inner, ancestor; 8 charts: external-self x2, internal-action x2, outer-during-inner,
+     inner-descendant, ancestor-destination, nested-cross-boundary, inner-history WORKSPACE→history): TRUE expected `src` inactive,
+     FALSE expected `dst` inactive; interpreter keeps `a` active for a→a (external re-enter / internal), a→a2 (inner), a1→a (a re-entered,
+     a1 default re-entered). Now src inactive only if the route exits and does not re-enter it; dst inactive (FALSE) only if dst is not src/ancestor.
+  4. Unreachable / shadowed (history ×6 nested sources, junction dead_end→c in atomic-junction + junction-backtracking, priority
+     a→b / a→c with constant `true` guard in transition-priority + flat-priority): interpreter after init+set+step = `[workspace,parent_b]`
+     / `[b]` / `[c]`; expected states never reached. Cases whose expectations the interpreter contradicts are now not-applicable with reason.
+  5. `after(3 ticks)` legacy temporal transition (3 charts: parallel-timing-boundary, semantic-temporal-exact-boundary, -timing-jitter-normalized):
+     TRUE drove one step (interp/C: TIMED still active, DONE after ≥4 steps). Ops now use `repeat-step` (threshold/tick+1 on, threshold/tick-1 off).
+  6. SM-TC-TIME-SATURATION (5 charts: flat-priority, transition-priority, 3 temporal): default state is left in the saturating step
+     (interp/C: timer 0 after reset), so the timer is unobservable; now not-applicable when the interpreter shows the default state inactive.
+  Result: MPG-4 38/38 green (37 charts + gcc probe); regression 0 failures except the golden entry test, which changes (see below).
+  GOLDEN: smEventTriggers.acceptance "byte-identical" fails: only `tests/test_sm_{initialization,transitions,actions,timing}.c` and
+  `verification/test_manifest.json` of the 22 charts (x default / test-shims+host-harness / c90) differ; production sources, autosar and
+  the 15 green charts are byte-identical. NOT re-baselined — needs Opus decision (the golden recorded the wrong expectations).
+- 2026-12-14 (Sonnet executor, WP-3 rework after Opus verifier FAIL): (1) N/A count was 115, now **78 = 63 baseline + 15**, the 15 being
+  genuinely unreachable: transition-priority + flat-priority a→b TRUE/FALSE and a→c FALSE (constant `true` guard, a→c wins; 6), DEAD_END→C TRUE in
+  atomic-junction + junction-backtracking (guard `false`; 2), reset EXIT x2 (state never exited; 2), saturation x5 (default state left in the step).
+  The 35 history cases are no longer dropped: `setupPrefixFor` (BFS depth<=3 over bool guard variables on the interpreter) drives the source
+  first (e.g. select_a true/step/false, then the exercise step). A1→A TRUE is applicable with `a1 active` (re-entered, interpreter [a,a1]).
+  (2) The source assertion is now taken from the interpreter's configuration after the firing step (inactive if left, active if re-entered /
+  kept by an inner or internal transition), not from `exitStateIds`: A-DECISION-TRUE in both junction charts asserts `a inactive` again.
+  (3) TRUE cases additionally assert every variable the firing step changed (value from the interpreter), e.g. ancestor-destination
+  A1-A-TRUE counter == 112, exit-action-entry A-B-TRUE counter == 111. Mutation evidence (sm_core.c of interpreter-ancestor-destination, in a scratch copy,
+  reverted): dropping the a1 re-entry -> FAIL SM-TC-TRANS-A1-A-TRUE (a, a1 active; counter 111 != 112); `+100` -> `+0` -> FAIL SM-TC-TRANS-A1-A-TRUE
+  (counter 12 != 112). Golden: 24 charts' tests/*.c + test_manifest.json differ (the 22 red + green interpreter-exit-action-entry and parallel-parent-exit
+  (parallel+semantic) because of the new variable assertions); production core / autosar unchanged; not re-baselined.
