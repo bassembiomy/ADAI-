@@ -1,3 +1,4 @@
+import { portFilesToC90 } from './smC90Portability';
 import { cDataMemberName, cMcalChannelMacro, cStateActionSymbol, cStateIndexSymbol, limitCIdentifierLength } from './smCIdentifierPolicy';
 import type { ErrorItem } from '../../types/sm_types';
 import type { ModelDiagnostic } from './smModel';
@@ -916,24 +917,7 @@ export const renderConfigHeader = (ir: SemanticModel): string => {
     '#define SM_CONFIG_H',
     '',
     ir.verification.cStandard === 'c90'
-      ? lines(
-          '#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 199901L)',
-          '#include <stdbool.h>',
-          '#include <stdint.h>',
-          '#else',
-          '#ifndef __cplusplus',
-          'typedef unsigned char bool;',
-          '#define true 1',
-          '#define false 0',
-          '#endif',
-          'typedef unsigned char uint8_t;',
-          'typedef signed char int8_t;',
-          'typedef unsigned short uint16_t;',
-          'typedef signed short int16_t;',
-          'typedef unsigned long uint32_t;',
-          'typedef signed long int32_t;',
-          '#endif',
-        )
+      ? '#include "sm_c90_types.h"'
       : lines(
           '#include <stdbool.h>',
           '#include <stdint.h>',
@@ -2091,10 +2075,13 @@ export const renderTestingReport = (
 export const generateCArtifacts = (
   ir: SemanticModel,
   options: CGeneratorOptions = {},
-): CGeneratorResult =>
+): CGeneratorResult => {
   // Only the AUTOSAR platform guards division; Generate C/H output stays byte-identical.
-  withGuardedDivision(options.platform === 'autosar' && modelNeedsGuardedArithmetic(ir), () =>
+  const result = withGuardedDivision(options.platform === 'autosar' && modelNeedsGuardedArithmetic(ir), () =>
     generateCArtifactsUnguarded(ir, options));
+  // ISO C90 only: no <stdint.h>/<stdbool.h>, one width-correct type header, C90 math replacements.
+  return ir.verification.cStandard === 'c90' ? { ...result, files: portFilesToC90(result.files) } : result;
+};
 
 const generateCArtifactsUnguarded = (
   ir: SemanticModel,

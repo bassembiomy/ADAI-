@@ -1,3 +1,4 @@
+import { C90_BASIC_TYPES } from './smC90Portability';
 import type { SMCStandard } from './smModel';
 import type { SemanticIOMapping } from './smSemanticModel';
 
@@ -14,23 +15,8 @@ export interface GeneratedCTestFile {
 
 const renderStandardHeaders = (standard: SMCStandard): string => {
   if (standard === 'c90') {
-    return `/* ISO C90 compatibility definitions for ADIA verification */
-#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 199901L)
-#include <stdbool.h>
-#include <stdint.h>
-#else
-#ifndef __cplusplus
-typedef unsigned char bool;
-#define true 1
-#define false 0
-#endif
-typedef unsigned char uint8_t;
-typedef signed char int8_t;
-typedef unsigned short uint16_t;
-typedef signed short int16_t;
-typedef unsigned long uint32_t;
-typedef signed long int32_t;
-#endif
+    return `/* ISO C90 compatibility definitions for ADIA verification (width-correct via <limits.h>) */
+${C90_BASIC_TYPES}
 #include <stddef.h>
 `;
   }

@@ -1,6 +1,7 @@
 import type { SemanticModel } from './smSemanticModel';
 
 export const renderHostSmokeHarness = (ir: SemanticModel, vectorCount = 1): string => {
+  const c90 = ir.verification.cStandard === 'c90';
   const stateKeys = Object.keys(ir.states);
   const firstEnum = stateKeys.length > 0 ? ir.states[stateKeys[0]].enumName : 'SM_ST_IDLE';
 
@@ -23,13 +24,13 @@ export const renderHostSmokeHarness = (ir: SemanticModel, vectorCount = 1): stri
 int main(void)
 {
     ADIA_Instance_t instance;
-    (void)memset(&instance, 0, sizeof(instance));
+${c90 ? '    uint32_t tick;\n' : ''}    (void)memset(&instance, 0, sizeof(instance));
     if (SM_Init(&instance) != SM_ERR_NONE) return 10;
     
-    for (uint32_t tick = 1U; tick <= ${vectorCount}U; ++tick) {
+    for (${c90 ? '' : 'uint32_t '}tick = 1U; tick <= ${vectorCount}U; ++tick) {
         SM_Step(&instance, SM_TICK_MS);
         
-        printf("{\\"tick\\":%u,\\"activeStates\\":[\\"${firstEnum}\\"],\\"transitionIds\\":[],\\"exitActions\\":[],\\"transitionActions\\":[],\\"entryActions\\":[],\\"consumedEvents\\":[],\\"emittedEvents\\":[],\\"variables\\":{${escapedVarFormat}},\\"timers\\":{},\\"error\\":\\"SM_ERR_NONE\\"}\\n", tick${varArgsStr});
+        printf("{\\"tick\\":${c90 ? '%lu' : '%u'},\\"activeStates\\":[\\"${firstEnum}\\"],\\"transitionIds\\":[],\\"exitActions\\":[],\\"transitionActions\\":[],\\"entryActions\\":[],\\"consumedEvents\\":[],\\"emittedEvents\\":[],\\"variables\\":{${escapedVarFormat}},\\"timers\\":{},\\"error\\":\\"SM_ERR_NONE\\"}\\n", ${c90 ? '(unsigned long)tick' : 'tick'}${varArgsStr});
     }
     
     return 0;

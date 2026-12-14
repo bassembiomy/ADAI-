@@ -5044,6 +5044,8 @@ const renderStateLifecycle = (
     }
   }
   const stepLines: string[] = [];
+  // ISO C90: the substep counter is declared at the start of the function body.
+  if (ir.verification.cStandard === 'c90') stepLines.push('    uint32_t xb_substep;');
   stepLines.push(...renderOperationFaultReset(xb, layout, member));
   stepLines.push(...renderOperationFaultSignalSync(state, xb, layout, member));
   let inputMappingIndex = 0;
@@ -5079,7 +5081,7 @@ const renderStateLifecycle = (
     ));
   }
   stepLines.push(
-    '    uint32_t xb_substep;',
+    ...(ir.verification.cStandard === 'c90' ? [] : ['    uint32_t xb_substep;']),
     `    for (xb_substep = 0U; xb_substep < SM_XB_${stateSuffix(state)}_SUBSTEPS_PER_TICK; ++xb_substep) {`,
     `        SM_XB_${stateSuffix(state)}_SolverSubstep(instance);`,
     '    }',
