@@ -176,3 +176,13 @@ Even with every test above green, "mass production" is **not** reached by code a
   fired guarded transitions). Mutation check: patching `state_active[SM_ST_B_IDX] = true` in the t_ab transition of generated
   sm_core.c (vi.mock scratch, removed) -> differential FAIL "mismatch at cycle 2 in activeStates"; unmutated PASS.
   MPG-1..5 green; regression: only MPG-6..9 + simRealTime.inApp red; tsc clean outside App.tsx.
+- 2026-12-14 (Sonnet executor, WP-5/6/7): 
+  WP-5 (D3): `smAnalysisRunner.ts` parses tool output into findings (`parseToolFindings`: `file:line:col: warning|error: msg [check]` and cppcheck `--xml`); non-zero exit / timeout without a parsable finding = FAIL;
+  cppcheck add-on/python missing = NOT_RUN; `{sources}` token expands `*.c` of the source dir (no shell). Built-in configs `clang-tidy` (`clang-analyzer-*,bugprone-*`), `cppcheck`, `cppcheck-misra`
+  (`--addon=misra`, c90 -> `--std=c89`); `createToolIdAnalysisAdapter()` resolves the config from the IR tool id (unknown id = NOT_RUN); `createDefaultAdapters()` uses it for static + MISRA. MPG-6, MPG-8a green.
+  WP-6 (D4): `smTargetCompileRunner.ts` built-in recipe (used when neither pack nor override gives explicit args): pack `compilerFlags` + `-std=<cStandard>` (orchestrator forwards it) + `-Wall -Wextra -Werror -pedantic-errors`,
+  each source `-c`, then a relocatable `-r` link (package has no `main`/startup) into `firmware.elf`, SHA-256 recorded; `--version` must contain the pinned version (mismatch FAIL, absent NOT_RUN). MPG-7 both green.
+  WP-7: `releaseGateFixture()` (flatOr + c99, `clang-tidy`, `cppcheck-misra`, `stm32f103c8t6`); `verify_sm_codegen.ts` default model. MPG-8b green.
+  Acceptance: 123/125 green, only MPG-9 cppcheck + avr-gcc red. `verify:sm:codegen` now: static-analysis FAIL (clang-tidy reports 5 real findings in generated production code:
+  `bugprone-branch-clone` sm_core.c:78, sm_safety.c:20/33; `bugprone-easily-swappable-parameters` sm_safety.c:15/28 -> Opus decides: fix generator or tune check list), misra NOT_RUN (cppcheck absent),
+  target NOT_RUN (arm-none-eabi-gcc absent). Not weakened. Untested here: cppcheck XML parsing / MISRA add-on path and real cross-compiler run (tools absent; WP-8).

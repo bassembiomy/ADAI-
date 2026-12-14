@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { flatOrFixture } from '../src/utils/stateMachine/smFixtures';
+import { releaseGateFixture } from '../src/utils/stateMachine/smFixtures';
 import { migrateStateMachineModel } from '../src/utils/stateMachine/smModelMigration';
 import { buildSemanticModel } from '../src/utils/stateMachine/smSemanticBuilder';
 import { generateCArtifacts } from '../src/utils/stateMachine/smCGenerator';
@@ -61,8 +61,8 @@ export const runVerifySmCodegen = async (
       return 1;
     }
   } else {
-    log('No --model specified, using default reviewed flat-or fixture');
-    rawModel = flatOrFixture();
+    log('No --model specified, using the default reviewed release fixture');
+    rawModel = releaseGateFixture();
   }
 
   const migrated = migrateStateMachineModel(rawModel);

@@ -19,6 +19,7 @@ import {
   type SMCycleObservation,
 } from './smDifferentialEngine';
 import type { AnalysisEvidenceDetails, SMAnalysisAdapter } from './smAnalysisRunner';
+import { createToolIdAnalysisAdapter } from './smAnalysisRunner';
 import type { SMTargetCompileAdapter, TargetCompileDetails } from './smTargetCompileRunner';
 import { createTargetCompileAdapter } from './smTargetCompileRunner';
 import { compileAndRunPackageTrace, compileHostPackage, runHostTests, runInterpreterTraceForIr, runSanitizers } from './smCHarness';
@@ -62,8 +63,8 @@ export function createDefaultAdapters(): SMVerificationAdapters {
       runSanitizers: async ({ standard, ...rest }) => runSanitizers({ ...rest, cStandard: standard }),
     },
     coverage: createDefaultCoverageAdapter(),
-    staticAnalysis: null,
-    misra: null,
+    staticAnalysis: createToolIdAnalysisAdapter(),
+    misra: createToolIdAnalysisAdapter(),
     target: createTargetCompileAdapter(),
   };
 }
@@ -412,6 +413,7 @@ export async function runVerificationPipeline(
     activities['target-compilation'] = await adapters.target.compile({
       targetId: ir.verification.targetId,
       sourceDir: path.join(outputDirectory, 'production'),
+      cStandard: ir.verification.cStandard,
     });
   } else {
     activities['target-compilation'] = createNotRunActivity(
