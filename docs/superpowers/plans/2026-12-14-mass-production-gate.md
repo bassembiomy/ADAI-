@@ -167,3 +167,12 @@ Even with every test above green, "mass production" is **not** reached by code a
   reverted): dropping the a1 re-entry -> FAIL SM-TC-TRANS-A1-A-TRUE (a, a1 active; counter 111 != 112); `+100` -> `+0` -> FAIL SM-TC-TRANS-A1-A-TRUE
   (counter 12 != 112). Golden: 24 charts' tests/*.c + test_manifest.json differ (the 22 red + green interpreter-exit-action-entry and parallel-parent-exit
   (parallel+semantic) because of the new variable assertions); production core / autosar unchanged; not re-baselined.
+- 2026-12-14 (Sonnet executor, WP-4): differential gate now executes compiled C. `compileAndRunPackageTrace` (smCHarness.ts) writes
+  `differential/sm_trace_harness.c` into the package dir, compiles it with the package's own `production/*.c`
+  (`gcc -std=c99 -pedantic-errors -Wall -Wextra -Werror -DSM_TRACE_ENABLED -I../production ... -lm`), runs it and parses frames;
+  the reference is `smInterpreter` (`runInterpreterTraceForIr`). Orchestrator compares activeStates + variables per step
+  (`compareCycleObservations`); evidence carries the compile/run command and the first divergence. Compile/run failure = FAIL,
+  missing gcc = NOT_RUN, never PASS. Default vectors now idle + pulse of every boolean variable (was one idle tick, which never
+  fired guarded transitions). Mutation check: patching `state_active[SM_ST_B_IDX] = true` in the t_ab transition of generated
+  sm_core.c (vi.mock scratch, removed) -> differential FAIL "mismatch at cycle 2 in activeStates"; unmutated PASS.
+  MPG-1..5 green; regression: only MPG-6..9 + simRealTime.inApp red; tsc clean outside App.tsx.

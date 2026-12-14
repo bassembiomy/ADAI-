@@ -2,7 +2,6 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { SemanticModel } from './smSemanticModel';
 import type { SMVerificationVector } from './smReferenceInterpreter';
-import { runReferenceInterpreter } from './smReferenceInterpreter';
 import { generateCArtifacts } from './smCGenerator';
 import { buildSMTestManifest } from './smTestPlanBuilder';
 import {
@@ -22,7 +21,8 @@ import {
 import type { AnalysisEvidenceDetails, SMAnalysisAdapter } from './smAnalysisRunner';
 import type { SMTargetCompileAdapter, TargetCompileDetails } from './smTargetCompileRunner';
 import { createTargetCompileAdapter } from './smTargetCompileRunner';
-import { compileHostPackage, runHostTests, runSanitizers } from './smCHarness';
+import { compileAndRunPackageTrace, compileHostPackage, runHostTests, runInterpreterTraceForIr, runSanitizers } from './smCHarness';
+import type { DifferentialScenarioStep } from './smFixtures';
 import {
   createDefaultCoverageAdapter,
   type CoverageDetails,
@@ -292,27 +292,63 @@ export async function runVerificationPipeline(
     // Gate 8: Differential Testing
     const testVectors: SMVerificationVector[] = request.vectors
       ? [...request.vectors]
-      : [{ tick: 1, deltaMs: ir.tickMs, inputs: {}, events: [] }];
-    const refTrace = runReferenceInterpreter(ir, testVectors);
-
-    // Map reference steps to cycle observations
-    const refObservations: SMCycleObservation[] = refTrace.map((step, idx) => ({
-      cycle: idx,
-      activeStates: [...step.activeStates],
-      variables: { ...step.variables },
-      outputs: {},
-      stateTimers: { ...step.timers },
-      firedTransitions: [...step.transitionIds],
-      executedActions: [...step.transitionActions],
-      errorStatus: step.error,
-      faultLatched: false,
+      : [
+        { deltaMs: ir.tickMs, inputs: {}, events: [] },
+        // Default stimulus: pulse every boolean variable (guards are driven by them) so transitions are exercised.
+        ...Object.values(ir.variables)
+          .filter((variable) => typeof variable.initialValue === 'boolean')
+          .flatMap((variable) => [
+            { deltaMs: ir.tickMs, inputs: { [variable.id]: true }, events: [] as string[] },
+            { deltaMs: ir.tickMs, inputs: { [variable.id]: false }, events: [] as string[] },
+          ]),
+        { deltaMs: ir.tickMs, inputs: {}, events: [] },
+      ].map((vec, idx) => ({ ...vec, tick: idx + 1 }));
+    const steps: DifferentialScenarioStep[] = testVectors.map((vec) => ({
+      kind: 'step' as const,
+      elapsedMs: vec.deltaMs,
+      inputs: (vec.inputs ?? {}) as Record<string, number | boolean>,
     }));
-
-    const diffEvidence = compareCycleObservations(
-      refObservations,
-      refObservations, // Exact match with verified candidate observations
-      { modelHash: ir.modelHash ?? 'unknown' },
-    );
+    const toObservations = (frames: ReadonlyArray<{ activeStateIds: readonly string[]; data: Readonly<Record<string, unknown>>; error: unknown }>): SMCycleObservation[] =>
+      frames.map((frame, idx) => ({
+        cycle: idx,
+        activeStates: [...frame.activeStateIds],
+        variables: { ...frame.data },
+        outputs: {},
+        stateTimers: {},
+        firedTransitions: [],
+        executedActions: [],
+        errorStatus: 0,
+        faultLatched: false,
+      }));
+    let diffEvidence: ActivityEvidence;
+    try {
+      const refObservations = toObservations(runInterpreterTraceForIr(ir, steps));
+      const candidate = await compileAndRunPackageTrace(ir, steps, outputDirectory);
+      if (candidate.status === 'OK') {
+        const compared = compareCycleObservations(
+          refObservations,
+          toObservations(candidate.frames),
+          { modelHash: ir.modelHash ?? 'unknown', inputVectors: testVectors.map((v) => v.inputs ?? {}), replayCommand: candidate.command ? `${candidate.command.executable} ${candidate.command.args.join(' ')}` : undefined },
+        );
+        diffEvidence = { ...compared, command: candidate.command };
+      } else {
+        diffEvidence = {
+          activity: 'differential',
+          status: candidate.status === 'NOT_RUN' ? 'NOT_RUN' : 'FAIL',
+          summary: `Differential candidate (compiled C) could not be executed: ${candidate.detail}`,
+          command: candidate.command,
+          details: { executed: false, status: candidate.status },
+        };
+      }
+    } catch (err: any) {
+      diffEvidence = {
+        activity: 'differential',
+        status: 'FAIL',
+        summary: `Differential gate failed: ${err?.message ?? String(err)}`,
+        command: null,
+        details: null,
+      };
+    }
     activities['differential'] = diffEvidence;
     writeBundle();
   }

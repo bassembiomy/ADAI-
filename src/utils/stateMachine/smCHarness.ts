@@ -1,10 +1,10 @@
 import { cStateIndexSymbol, limitCIdentifierLength } from './smCIdentifierPolicy';
 import { execFileSync } from 'child_process';
-import { existsSync, readdirSync, statSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'fs';
 import { join, relative, resolve } from 'path';
 import type { SMCStandard } from './smModel';
 import type { SMTestManifest } from './smTestManifest';
-import type { ActivityEvidence } from './smVerificationEvidence';
+import type { ActivityEvidence, CommandEvidence } from './smVerificationEvidence';
 import { getToolExecutionEnv, runTool } from './smToolRunner';
 import { createGeneratedCodeTestWorkspace } from '../generatedCodeTestWorkspace';
 import {
@@ -397,8 +397,13 @@ const observeFrame = (
 
 export const runInterpreterTrace = (
   fixture: DifferentialFixture,
+): SemanticTraceFrame[] =>
+  runInterpreterTraceForIr(buildFixtureIr(fixture), fixture.steps);
+
+export const runInterpreterTraceForIr = (
+  ir: SemanticModel,
+  steps: readonly DifferentialScenarioStep[],
 ): SemanticTraceFrame[] => {
-  const ir = buildFixtureIr(fixture);
   const runtime = createRuntime(ir);
   const observation: TraceObservation = {
     mappedOutputs: {},
@@ -410,7 +415,7 @@ export const runInterpreterTrace = (
     ...initialized,
     actions: [],
   }, observation)];
-  for (const operation of fixture.steps) {
+  for (const operation of steps) {
     resetEffects(observation);
     if (operation.kind === 'reset') {
       const frame = resetRuntime(runtime);
@@ -1093,6 +1098,79 @@ export const compileAndRunCTrace = (
     );
   } finally {
     workspace.cleanup();
+  }
+};
+
+export interface PackageTraceResult {
+  readonly status: 'OK' | 'COMPILE_FAIL' | 'RUN_FAIL' | 'NOT_RUN';
+  readonly command: CommandEvidence | null;
+  readonly frames: readonly CTraceFrame[];
+  readonly detail: string;
+}
+
+/**
+ * Builds `sm_trace_harness` against the generated `production/` sources of an on-disk package, runs it over
+ * the scenario steps and parses the frames the compiled C printed. The package's own files are compiled, so a
+ * defect in them is observed here.
+ */
+export const compileAndRunPackageTrace = async (
+  ir: SemanticModel,
+  steps: readonly DifferentialScenarioStep[],
+  packageDirectory: string,
+): Promise<PackageTraceResult> => {
+  const harnessDir = join(packageDirectory, 'differential');
+  mkdirSync(harnessDir, { recursive: true });
+  writeFileSync(join(harnessDir, 'sm_trace_harness.c'), renderDifferentialHarness(ir, steps));
+  const production = join(packageDirectory, 'production');
+  const sources = readdirSync(production).filter((name) => name.endsWith('.c')).sort()
+    .map((name) => `../production/${name}`);
+  const executable = process.platform === 'win32' ? 'sm_trace_harness.exe' : 'sm_trace_harness';
+  const compile = await runTool({
+    executable: 'gcc',
+    args: [
+      '-std=c99', '-pedantic-errors', '-Wall', '-Wextra', '-Werror', '-DSM_TRACE_ENABLED',
+      '-I../production', ...sources, 'sm_trace_harness.c', '-lm', '-o', executable,
+    ],
+    cwd: harnessDir,
+    versionArgs: ['--version'],
+    inputFiles: [...sources, 'sm_trace_harness.c'],
+  });
+  if (!compile.available) {
+    return { status: 'NOT_RUN', command: compile.command, frames: [], detail: 'gcc is not available' };
+  }
+  if (compile.command.exitCode !== 0) {
+    return {
+      status: 'COMPILE_FAIL',
+      command: compile.command,
+      frames: [],
+      detail: `sm_trace_harness failed to compile (exit ${compile.command.exitCode}): ${compile.command.stderr.slice(0, 400)}`,
+    };
+  }
+  const run = await runTool({
+    executable: join(harnessDir, executable),
+    args: [],
+    cwd: harnessDir,
+    timeoutMs: 30_000,
+    outputFiles: [],
+  });
+  if (run.command.exitCode !== 0 || run.timedOut) {
+    return {
+      status: 'RUN_FAIL',
+      command: run.command,
+      frames: [],
+      detail: `sm_trace_harness exited with ${run.command.exitCode ?? run.command.signal}`,
+    };
+  }
+  try {
+    const frames = run.command.stdout.trim().split(/\r?\n/).filter(Boolean).map(parseFrame);
+    return { status: 'OK', command: run.command, frames, detail: '' };
+  } catch (error) {
+    return {
+      status: 'RUN_FAIL',
+      command: run.command,
+      frames: [],
+      detail: `unparseable harness output: ${error instanceof Error ? error.message : String(error)}`,
+    };
   }
 };
 
