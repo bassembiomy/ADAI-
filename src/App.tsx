@@ -8246,9 +8246,22 @@ const ADIA = () => {
     return true;
   }, [performValidation]);
 
+  // Validation (it runs the full C generator) depends on the model, not on runtime readouts: `isActive` and
+  // `currentValue` change every simulation frame and must not re-run it.
+  const validationModelSignature = useMemo(
+    () => JSON.stringify([
+      states.map(({ isActive: _isActive, ...rest }) => rest),
+      transitions,
+      junctions,
+      variables.map(({ currentValue: _currentValue, ...rest }) => rest),
+    ]),
+    [states, transitions, junctions, variables]
+  );
+  const performValidationRef = useRef(performValidation);
+  performValidationRef.current = performValidation;
   useEffect(() => {
-    performValidation();
-  }, [states, transitions, junctions, variables, performValidation]);
+    performValidationRef.current();
+  }, [validationModelSignature, layers, hilConfig, tickMs, safetyMode, signalNames, operationSignatures]);
 
   // MODEL VALIDATION (structural checks via validateModel)
   const validateWithAI = useCallback(async () => {
@@ -8283,10 +8296,6 @@ const ADIA = () => {
     [factoryIOEnabled, factoryIOMapping]
   );
   const simulationEventQueueRef = useRef(createSimulationEventQueue());
-  const simulationEvents = useMemo(
-    () => listChartSimulationEvents({ tickMs, states, junctions, transitions, variables, layers, safetyMode, hilConfig }, { signalNames }),
-    [tickMs, states, junctions, transitions, variables, layers, safetyMode, hilConfig, signalNames]
-  );
   const simulationModelKey = useMemo(() => createSimulationModelKey({
     tickMs,
     states,
@@ -8300,6 +8309,13 @@ const ADIA = () => {
     tickMs, states, junctions, transitions, variables, layers,
     safetyMode, hilConfig, simulationIOMappings, signalNames
   ]);
+  // Derived from the model only (the key ignores runtime readouts), so it is not rebuilt on every simulation frame.
+  const simulationEvents = useMemo(
+    () => listChartSimulationEvents({ tickMs, states, junctions, transitions, variables, layers, safetyMode, hilConfig }, { signalNames }),
+    // Model only: simulationModelKey ignores runtime readouts, so this is not rebuilt on every simulation frame.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [simulationModelKey]
+  );
   const previousSimulationModelKeyRef = useRef(simulationModelKey);
   useEffect(() => {
     if (previousSimulationModelKeyRef.current === simulationModelKey) return;
@@ -8509,7 +8525,7 @@ const ADIA = () => {
           }
         }
 
-        const newTime = simulationTimeRef.current + tickMs / 1000;
+        const newTime = ((simulationTicksRef.current + 1) * tickMs) / 1000;
         const frame = await runAppSimulationTick(session, tickMs, {
           readInputs: readFactoryInputs,
           isCurrent: () => lifecycle.isCurrent(operation),
