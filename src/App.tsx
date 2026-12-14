@@ -227,6 +227,7 @@ import type {
   ProjectApplicationDelegate,
 } from './agent/applicationDelegates';
 import { computeViewportBounds, cullElements } from './components/sysml/VirtualizedDiagram';
+import { ToolbarMenu } from './components/ui/ToolbarMenu';
 import { handleHorizontalToolbarWheel } from './utils/toolbarScroll';
 import { LargeModelDiagnostics, loadStoredPerformanceLimits, saveStoredPerformanceLimits } from './components/sysml/LargeModelDiagnostics';
 import { validateLegacyConnectorCandidate } from './services/sysmlCreationRules';
@@ -15417,8 +15418,9 @@ const ADIA = () => {
         <input data-help-feature="app-open" data-help-source="src/App.tsx" type="file" ref={projectImportRef} onChange={handleProjectFileChange} className="hidden" accept=".adia,.json" />
 
         {/* Top Toolbar - Modernized & Unified Semantic Header */}
-        <header data-help-feature="live:App:34ecff87bb82" onWheel={handleHorizontalToolbarWheel} className="h-14 ui-surface bg-[var(--surface-panel)] border-b border-[var(--border-default)] flex items-center px-4 gap-3 shrink-0 overflow-x-auto overflow-y-hidden adia-toolbar-scrollbar">
-          {/* Brand & Project Identity Group */}
+        <header data-help-feature="live:App:34ecff87bb82" className="ui-surface bg-[var(--surface-panel)] border-b border-[var(--border-default)] flex flex-col shrink-0 overflow-hidden">
+          {/* ROW 1: identity, simulation controls, status readouts */}
+          <div className="h-8 flex items-center px-4 gap-3 min-w-0">
           <div className="flex items-center gap-2.5 shrink-0">
             <button data-help-feature="app-asset-manager" data-help-source="src/App.tsx"
               onClick={() => setShowWorkspaceFileDialog(true)}
@@ -15430,7 +15432,7 @@ const ADIA = () => {
               </svg>
             </button>
             <div>
-              <div className="font-bold text-lg tracking-tight text-[var(--text-primary)] flex items-center gap-2">
+              <div className="font-bold text-base leading-tight tracking-tight text-[var(--text-primary)] flex items-center gap-2">
                 <span>ADIA</span>
                 <input data-help-feature="app-project-name" data-help-source="src/App.tsx"
                   type="text"
@@ -15440,13 +15442,12 @@ const ADIA = () => {
                   title="Click to rename project"
                 />
               </div>
-              <div className="text-[10px] text-[var(--text-muted)] font-mono mt-[-2px]">{VERSION}</div>
+              <div className="text-[10px] leading-none text-[var(--text-muted)] font-mono mt-[1px]">{VERSION}</div>
             </div>
           </div>
 
           <Separator orientation="vertical" className="h-6" />
 
-          {/* SIMULATION & VALIDATION GROUP */}
           <div className="flex items-center gap-1.5 ui-card bg-[var(--surface-raised)] border border-[var(--border-default)] rounded-lg p-1 shrink-0">
             {/* Sim tick rate control */}
             <div className="flex items-center gap-1 px-1.5 text-xs text-[var(--text-secondary)]">
@@ -15455,6 +15456,8 @@ const ADIA = () => {
               <span className="text-[10px] text-[var(--text-muted)]">ms</span>
             </div>
 
+            
+            
             {(diagramMode as DiagramMode) !== 'xbridges' && (diagramMode as DiagramMode) !== 'hil' && (
               <>
                 <Separator orientation="vertical" className="h-4" />
@@ -15534,271 +15537,14 @@ const ADIA = () => {
                   Validate
                 </Button>
 
-                <Button data-help-feature="app-validate-ai" data-help-source="src/App.tsx"
-                  variant="ghost"
-                  size="sm"
-                  onClick={validateWithAI}
-                  disabled={isAiValidating}
-                  className="h-7 px-2 text-xs text-amber-500 hover:text-amber-400 hover:bg-amber-500/10 whitespace-nowrap"
-                  title="Validate logic with AI"
-                >
-                  {isAiValidating ? (
-                    <svg className="animate-spin mr-1 h-3.5 w-3.5 text-amber-500" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-                    </svg>
-                  ) : (
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="mr-1">
-                      <path d="M12 2a10 10 0 1 0 10 10H12V2z" />
-                      <path d="M12 2a10 10 0 0 1 10 10" opacity="0.5" />
-                      <circle cx="12" cy="12" r="2" />
-                    </svg>
-                  )}
-                  {isAiValidating ? 'Analyzing...' : 'AI Check'}
-                </Button>
+                
               </>
             )}
-
-            <Separator orientation="vertical" className="h-4" />
-
-            <div className="flex items-center gap-1.5 px-1.5 py-0.5">
-              <Checkbox data-help-feature="app-safety-mode" data-help-source="src/App.tsx"
-                checked={safetyMode}
-                onCheckedChange={(c) => setSafetyMode(c as boolean)}
-                id="safety-mode"
-                className="h-3.5 w-3.5 rounded border-[var(--border-strong)] data-[state=checked]:bg-red-500 data-[state=checked]:border-red-500"
-              />
-              <Label htmlFor="safety-mode" className={`text-xs cursor-pointer select-none whitespace-nowrap ${safetyMode ? "text-red-500 font-semibold" : "text-[var(--text-secondary)]"}`}>
-                Safety
-              </Label>
-            </div>
-          </div>
-
-          <Separator orientation="vertical" className="h-6" />
-
-          {/* CODE GENERATION & PROJECT I/O GROUP */}
-          <div className="flex items-center gap-1 ui-card bg-[var(--surface-raised)] border border-[var(--border-default)] rounded-lg p-1 shrink-0">
-            {/* Generate C/H Button - Primary Accent */}
-            <Button data-help-feature="app-generate-code" data-help-source="src/App.tsx"
-              variant="outline"
-              size="sm"
-              onClick={generateCode}
-              disabled={isGenerating}
-              className="h-7 px-2.5 text-xs font-semibold whitespace-nowrap bg-orange-500/10 border-orange-500/30 text-orange-500 hover:bg-orange-500/20 hover:text-orange-600 disabled:opacity-50 disabled:cursor-wait"
-              title="Generate C/H Embedded Code"
-            >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="mr-1">
-                <polyline points="16 18 22 12 16 6" />
-                <polyline points="8 6 2 12 8 18" />
-              </svg>
-              {isGenerating ? 'Generating...' : 'Generate C/H'}
-            </Button>
-
-            <Button data-help-feature="app-generate-autosar" data-help-source="src/App.tsx"
-              variant="outline"
-              size="sm"
-              onClick={generateAutosarCode}
-              disabled={isGenerating}
-              className="h-7 px-2.5 text-xs font-semibold whitespace-nowrap bg-orange-500/10 border-orange-500/30 text-orange-500 hover:bg-orange-500/20 hover:text-orange-600 disabled:opacity-50 disabled:cursor-wait"
-              title="Generate AUTOSAR Classic SWC (MISRA C, ARXML, RTE)"
-            >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="mr-1">
-                <rect x="3" y="3" width="18" height="18" rx="2" />
-                <path d="M3 9h18M9 21V9" />
-              </svg>
-              Generate AUTOSAR
-            </Button>
-
-            <Separator orientation="vertical" className="h-4" />
-
-            <Button data-help-feature="app-save" data-help-source="src/App.tsx"
-              variant="ghost"
-              size="sm"
-              onClick={() => saveUnifiedProject(false)}
-              disabled={pendingHydrationSequenceRef.current !== hydrationCommitSequence}
-              className="h-7 px-2 text-xs text-[var(--text-secondary)] hover:text-[#f97316] hover:bg-[var(--surface-panel)] whitespace-nowrap transition-colors"
-              title="Save ADIA project (.adia)"
-            >
-              <Save size={13} className="mr-1 text-[var(--text-muted)]" />
-              Save
-            </Button>
-
-            <Button data-help-feature="app-save" data-help-source="src/App.tsx"
-              variant="ghost"
-              size="sm"
-              onClick={() => saveUnifiedProject(true)}
-              disabled={pendingHydrationSequenceRef.current !== hydrationCommitSequence}
-              className="h-7 px-2 text-xs text-[var(--text-secondary)] hover:text-[#f97316] hover:bg-[var(--surface-panel)] whitespace-nowrap transition-colors"
-              title="Save ADIA project as new file (.adia)"
-            >
-              Save As
-            </Button>
-
-            <Button data-help-feature="app-open" data-help-source="src/App.tsx"
-              variant="ghost"
-              size="sm"
-              onClick={handleOpenProjectDialog}
-              className="h-7 px-2 text-xs text-[var(--text-secondary)] hover:text-[#f97316] hover:bg-[var(--surface-panel)] whitespace-nowrap transition-colors"
-              title="Open ADIA project (.adia)"
-            >
-              <FolderOpen size={13} className="mr-1 text-[var(--text-muted)]" />
-              Open
-            </Button>
-
-            <Button data-help-feature="app-module-export" data-help-source="src/App.tsx"
-              variant="ghost"
-              size="sm"
-              onClick={handleExportProject}
-              className="h-7 px-2 text-xs text-[var(--text-secondary)] hover:text-[#f97316] hover:bg-[var(--surface-panel)] whitespace-nowrap transition-colors"
-              title="Choose which modules/files to save (.adia)"
-            >
-              Save Selected…
-            </Button>
-
-            <Button data-help-feature="app-report-generate" data-help-source="src/App.tsx"
-              variant="ghost"
-              size="sm"
-              onClick={() => setShowReportDialog(true)}
-              className="h-7 px-2 text-xs text-[var(--text-secondary)] hover:text-[#f97316] hover:bg-[var(--surface-panel)] whitespace-nowrap transition-colors"
-              title="Generate Engineering Report"
-            >
-              Report
-            </Button>
-          </div>
-
-          <Separator orientation="vertical" className="h-6" />
-
-          {/* ENGINEERING TOOLS & GATEWAYS GROUP */}
-          <div className="flex items-center gap-1 ui-card bg-[var(--surface-raised)] border border-[var(--border-default)] rounded-lg p-1 shrink-0">
-            <Button data-help-feature="app-panel-toggle" data-help-source="src/App.tsx"
-              variant="ghost"
-              size="sm"
-              onClick={() => toggleWindow('hmi')}
-              className="h-7 px-2 text-xs text-[var(--text-secondary)] hover:text-[#f97316] hover:bg-[var(--surface-panel)] whitespace-nowrap transition-colors"
-              title="Open HMI Dashboard Panel"
-            >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="mr-1 text-orange-400">
-                <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
-                <line x1="8" y1="21" x2="16" y2="21"></line>
-                <line x1="12" y1="17" x2="12" y2="21"></line>
-              </svg>
-              HMI Panel
-            </Button>
-
-            <Button data-help-feature="app-panel-toggle" data-help-source="src/App.tsx"
-              variant="ghost"
-              size="sm"
-              onClick={() => toggleWindow('pid')}
-              className="h-7 px-2 text-xs text-[var(--text-secondary)] hover:text-[#f97316] hover:bg-[var(--surface-panel)] whitespace-nowrap transition-colors"
-              title="PID Controller Tuner"
-            >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="mr-1 text-sky-400">
-                <path d="M20.24 12.24a6 6 0 0 0-8.49-8.49L5 10.5V19h8.5z"></path>
-                <line x1="16" y1="8" x2="2" y2="22"></line>
-                <line x1="17.5" y1="15" x2="9" y2="15"></line>
-              </svg>
-              PID Tuner
-            </Button>
-
-            <Button data-help-feature="app-panel-toggle" data-help-source="src/App.tsx"
-              variant="ghost"
-              size="sm"
-              onClick={() => toggleWindow('doe')}
-              className="h-7 px-2 text-xs text-[var(--text-secondary)] hover:text-[#f97316] hover:bg-[var(--surface-panel)] whitespace-nowrap transition-colors"
-              title="Design of Experiments (Response Surface Methodology)"
-            >
-              DOE (RSM)
-            </Button>
-
-            <Separator orientation="vertical" className="h-4" />
-
-            <Button data-help-feature="app-gateway-factory" data-help-source="src/App.tsx"
-              variant="ghost"
-              size="sm"
-              onClick={() => setShowFactoryIOGateway(true)}
-              className={`h-7 px-2 text-xs text-[var(--text-secondary)] hover:text-[#f97316] hover:bg-[var(--surface-panel)] whitespace-nowrap transition-colors ${
-                factoryIOEnabled ? 'text-indigo-400 bg-indigo-500/10' : ''
-              }`}
-              title="Factory I/O Gateway Connection"
-            >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className={`mr-1 ${factoryIOEnabled ? 'text-indigo-400' : 'text-[var(--text-muted)]'}`}>
-                <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
-                <polyline points="3.27 6.96 12 12.01 20.73 6.96" />
-                <line x1="12" y1="22.08" x2="12" y2="12" />
-              </svg>
-              Factory I/O
-              {factoryIOEnabled && <span className="w-1.5 h-1.5 rounded-full bg-indigo-400 ml-1"></span>}
-            </Button>
-
-            <Button data-help-feature="app-gateway-3dx" data-help-source="src/App.tsx"
-              id="3dx-toolbar-btn"
-              variant="ghost"
-              size="sm"
-              onClick={() => setShow3DXGateway(true)}
-              className="h-7 px-2 text-xs text-[var(--text-secondary)] hover:text-[#f97316] hover:bg-[var(--surface-panel)] whitespace-nowrap transition-colors"
-              title="Connect to 3DEXPERIENCE Platform"
-            >
-              <Cloud size={13} className="mr-1 text-cyan-400" />
-              3DEXPERIENCE
-            </Button>
-
-            <Button data-help-feature="app-sysml-diagnostics" data-help-source="src/App.tsx"
-              id="sysml-diagnostics-toolbar-btn"
-              variant="ghost"
-              size="sm"
-              onClick={() => setShowSysmlDiagnostics(true)}
-              className="h-7 px-2 text-xs text-[var(--text-secondary)] hover:text-[#f97316] hover:bg-[var(--surface-panel)] whitespace-nowrap transition-colors"
-              title="SysML Performance Diagnostics & Limits"
-            >
-              <Gauge size={13} className="mr-1 text-orange-400" />
-              Diagnostics
-            </Button>
           </div>
 
           <div className="flex-1 min-w-4" />
 
-          {/* HELP & STATUS GROUP */}
-          <div className="flex items-center gap-2 shrink-0">
-            <Button data-help-feature="app-help-open" data-help-source="src/App.tsx"
-              variant="ghost"
-              size="sm"
-              onClick={() => handleOpenHelp()}
-              className="h-7 px-2 text-xs text-[var(--text-secondary)] hover:text-[#f97316] hover:bg-[var(--surface-panel)] whitespace-nowrap transition-colors"
-              title="Help for this workspace (F1)"
-            >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="mr-1 text-emerald-400">
-                <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
-                <circle cx="12" cy="12" r="10" />
-                <line x1="12" y1="17" x2="12.01" y2="17" />
-              </svg>
-              Help
-            </Button>
-
-            {/* Theme Switcher Button */}
-            <button data-help-feature="app-theme" data-help-source="src/App.tsx"
-              id="adia-theme-toggle-btn"
-              type="button"
-              title={currentTheme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-              onClick={() => {
-                const next = toggleTheme();
-                setCurrentTheme(next);
-              }}
-              className="ui-control ui-focus-ring h-7 px-2.5 flex items-center gap-1.5 text-xs font-semibold rounded-md border border-[var(--border-default)] transition-all duration-200 shadow-sm cursor-pointer"
-            >
-              {currentTheme === 'dark' ? (
-                <>
-                  <Sun className="w-3.5 h-3.5 text-amber-400" />
-                  <span className="hidden sm:inline font-mono font-bold">Light</span>
-                </>
-              ) : (
-                <>
-                  <Moon className="w-3.5 h-3.5 text-[var(--text-primary)]" />
-                  <span className="hidden sm:inline font-mono font-bold">Dark</span>
-                </>
-              )}
-            </button>
-
-            {/* Status indicators */}
+          {/* Status indicators */}
             <div className="flex items-center gap-3 ui-card bg-[var(--surface-raised)] border border-[var(--border-default)] rounded-lg px-2.5 py-1 text-xs">
               <div className="flex items-center gap-1.5">
                 <div className={`w-2 h-2 rounded-full ${isRunning ? 'bg-emerald-400 animate-pulse' : 'bg-zinc-500'}`} />
@@ -15832,6 +15578,245 @@ const ADIA = () => {
                 V: <span className="text-[var(--text-primary)] font-semibold">{variables.length}</span>
               </div>
             </div>
+          
+          </div>
+
+          {/* ROW 2: actions and menus */}
+          <div className="h-8 flex items-center px-4 gap-2 min-w-0 border-t border-[var(--border-default)]">
+            <Button data-help-feature="app-generate-code" data-help-source="src/App.tsx"
+              variant="outline"
+              size="sm"
+              onClick={generateCode}
+              disabled={isGenerating}
+              className="h-7 px-2.5 text-xs font-semibold whitespace-nowrap bg-orange-500/10 border-orange-500/30 text-orange-500 hover:bg-orange-500/20 hover:text-orange-600 disabled:opacity-50 disabled:cursor-wait"
+              title="Generate C/H Embedded Code"
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="mr-1">
+                <polyline points="16 18 22 12 16 6" />
+                <polyline points="8 6 2 12 8 18" />
+              </svg>
+              {isGenerating ? 'Generating...' : 'Generate C/H'}
+            </Button>
+            <Button data-help-feature="app-save" data-help-source="src/App.tsx"
+              variant="ghost"
+              size="sm"
+              onClick={() => saveUnifiedProject(false)}
+              disabled={pendingHydrationSequenceRef.current !== hydrationCommitSequence}
+              className="h-7 px-2 text-xs text-[var(--text-secondary)] hover:text-[#f97316] hover:bg-[var(--surface-panel)] whitespace-nowrap transition-colors"
+              title="Save ADIA project (.adia)"
+            >
+              <Save size={13} className="mr-1 text-[var(--text-muted)]" />
+              Save
+            </Button>
+            <Button data-help-feature="app-open" data-help-source="src/App.tsx"
+              variant="ghost"
+              size="sm"
+              onClick={handleOpenProjectDialog}
+              className="h-7 px-2 text-xs text-[var(--text-secondary)] hover:text-[#f97316] hover:bg-[var(--surface-panel)] whitespace-nowrap transition-colors"
+              title="Open ADIA project (.adia)"
+            >
+              <FolderOpen size={13} className="mr-1 text-[var(--text-muted)]" />
+              Open
+            </Button>
+            <Separator orientation="vertical" className="h-4" />
+            <ToolbarMenu label="File">
+              <Button data-help-feature="app-save" data-help-source="src/App.tsx"
+              variant="ghost"
+              size="sm"
+              onClick={() => saveUnifiedProject(true)}
+              disabled={pendingHydrationSequenceRef.current !== hydrationCommitSequence}
+              className="h-7 px-2 text-xs text-[var(--text-secondary)] hover:text-[#f97316] hover:bg-[var(--surface-panel)] whitespace-nowrap transition-colors"
+              title="Save ADIA project as new file (.adia)"
+            >
+              Save As
+            </Button>
+              <Button data-help-feature="app-module-export" data-help-source="src/App.tsx"
+              variant="ghost"
+              size="sm"
+              onClick={handleExportProject}
+              className="h-7 px-2 text-xs text-[var(--text-secondary)] hover:text-[#f97316] hover:bg-[var(--surface-panel)] whitespace-nowrap transition-colors"
+              title="Choose which modules/files to save (.adia)"
+            >
+              Save Selected…
+            </Button>
+              <Button data-help-feature="app-report-generate" data-help-source="src/App.tsx"
+              variant="ghost"
+              size="sm"
+              onClick={() => setShowReportDialog(true)}
+              className="h-7 px-2 text-xs text-[var(--text-secondary)] hover:text-[#f97316] hover:bg-[var(--surface-panel)] whitespace-nowrap transition-colors"
+              title="Generate Engineering Report"
+            >
+              Report
+            </Button>
+            </ToolbarMenu>
+            <ToolbarMenu label="Code">
+              <Button data-help-feature="app-generate-autosar" data-help-source="src/App.tsx"
+              variant="outline"
+              size="sm"
+              onClick={generateAutosarCode}
+              disabled={isGenerating}
+              className="h-7 px-2.5 text-xs font-semibold whitespace-nowrap bg-orange-500/10 border-orange-500/30 text-orange-500 hover:bg-orange-500/20 hover:text-orange-600 disabled:opacity-50 disabled:cursor-wait"
+              title="Generate AUTOSAR Classic SWC (MISRA C, ARXML, RTE)"
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="mr-1">
+                <rect x="3" y="3" width="18" height="18" rx="2" />
+                <path d="M3 9h18M9 21V9" />
+              </svg>
+              Generate AUTOSAR
+            </Button>
+              <Button data-help-feature="app-validate-ai" data-help-source="src/App.tsx"
+                  variant="ghost"
+                  size="sm"
+                  onClick={validateWithAI}
+                  disabled={isAiValidating}
+                  className="h-7 px-2 text-xs text-amber-500 hover:text-amber-400 hover:bg-amber-500/10 whitespace-nowrap"
+                  title="Validate logic with AI"
+                >
+                  {isAiValidating ? (
+                    <svg className="animate-spin mr-1 h-3.5 w-3.5 text-amber-500" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                    </svg>
+                  ) : (
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="mr-1">
+                      <path d="M12 2a10 10 0 1 0 10 10H12V2z" />
+                      <path d="M12 2a10 10 0 0 1 10 10" opacity="0.5" />
+                      <circle cx="12" cy="12" r="2" />
+                    </svg>
+                  )}
+                  {isAiValidating ? 'Analyzing...' : 'AI Check'}
+                </Button>
+              <div className="flex items-center gap-1.5 px-1.5 py-0.5">
+              <Checkbox data-help-feature="app-safety-mode" data-help-source="src/App.tsx"
+                checked={safetyMode}
+                onCheckedChange={(c) => setSafetyMode(c as boolean)}
+                id="safety-mode"
+                className="h-3.5 w-3.5 rounded border-[var(--border-strong)] data-[state=checked]:bg-red-500 data-[state=checked]:border-red-500"
+              />
+              <Label htmlFor="safety-mode" className={`text-xs cursor-pointer select-none whitespace-nowrap ${safetyMode ? "text-red-500 font-semibold" : "text-[var(--text-secondary)]"}`}>
+                Safety
+              </Label>
+              </div>
+            </ToolbarMenu>
+            <ToolbarMenu label="Tools">
+              <Button data-help-feature="app-panel-toggle" data-help-source="src/App.tsx"
+              variant="ghost"
+              size="sm"
+              onClick={() => toggleWindow('hmi')}
+              className="h-7 px-2 text-xs text-[var(--text-secondary)] hover:text-[#f97316] hover:bg-[var(--surface-panel)] whitespace-nowrap transition-colors"
+              title="Open HMI Dashboard Panel"
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="mr-1 text-orange-400">
+                <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
+                <line x1="8" y1="21" x2="16" y2="21"></line>
+                <line x1="12" y1="17" x2="12" y2="21"></line>
+              </svg>
+              HMI Panel
+            </Button>
+<Button data-help-feature="app-panel-toggle" data-help-source="src/App.tsx"
+              variant="ghost"
+              size="sm"
+              onClick={() => toggleWindow('pid')}
+              className="h-7 px-2 text-xs text-[var(--text-secondary)] hover:text-[#f97316] hover:bg-[var(--surface-panel)] whitespace-nowrap transition-colors"
+              title="PID Controller Tuner"
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="mr-1 text-sky-400">
+                <path d="M20.24 12.24a6 6 0 0 0-8.49-8.49L5 10.5V19h8.5z"></path>
+                <line x1="16" y1="8" x2="2" y2="22"></line>
+                <line x1="17.5" y1="15" x2="9" y2="15"></line>
+              </svg>
+              PID Tuner
+            </Button>
+<Button data-help-feature="app-panel-toggle" data-help-source="src/App.tsx"
+              variant="ghost"
+              size="sm"
+              onClick={() => toggleWindow('doe')}
+              className="h-7 px-2 text-xs text-[var(--text-secondary)] hover:text-[#f97316] hover:bg-[var(--surface-panel)] whitespace-nowrap transition-colors"
+              title="Design of Experiments (Response Surface Methodology)"
+            >
+              DOE (RSM)
+            </Button>
+<Button data-help-feature="app-gateway-factory" data-help-source="src/App.tsx"
+              variant="ghost"
+              size="sm"
+              onClick={() => setShowFactoryIOGateway(true)}
+              className={`h-7 px-2 text-xs text-[var(--text-secondary)] hover:text-[#f97316] hover:bg-[var(--surface-panel)] whitespace-nowrap transition-colors ${
+                factoryIOEnabled ? 'text-indigo-400 bg-indigo-500/10' : ''
+              }`}
+              title="Factory I/O Gateway Connection"
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className={`mr-1 ${factoryIOEnabled ? 'text-indigo-400' : 'text-[var(--text-muted)]'}`}>
+                <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
+                <polyline points="3.27 6.96 12 12.01 20.73 6.96" />
+                <line x1="12" y1="22.08" x2="12" y2="12" />
+              </svg>
+              Factory I/O
+              {factoryIOEnabled && <span className="w-1.5 h-1.5 rounded-full bg-indigo-400 ml-1"></span>}
+            </Button>
+<Button data-help-feature="app-gateway-3dx" data-help-source="src/App.tsx"
+              id="3dx-toolbar-btn"
+              variant="ghost"
+              size="sm"
+              onClick={() => setShow3DXGateway(true)}
+              className="h-7 px-2 text-xs text-[var(--text-secondary)] hover:text-[#f97316] hover:bg-[var(--surface-panel)] whitespace-nowrap transition-colors"
+              title="Connect to 3DEXPERIENCE Platform"
+            >
+              <Cloud size={13} className="mr-1 text-cyan-400" />
+              3DEXPERIENCE
+            </Button>
+<Button data-help-feature="app-sysml-diagnostics" data-help-source="src/App.tsx"
+              id="sysml-diagnostics-toolbar-btn"
+              variant="ghost"
+              size="sm"
+              onClick={() => setShowSysmlDiagnostics(true)}
+              className="h-7 px-2 text-xs text-[var(--text-secondary)] hover:text-[#f97316] hover:bg-[var(--surface-panel)] whitespace-nowrap transition-colors"
+              title="SysML Performance Diagnostics & Limits"
+            >
+              <Gauge size={13} className="mr-1 text-orange-400" />
+              Diagnostics
+            </Button>
+            </ToolbarMenu>
+            <div className="flex-1 min-w-4" />
+            <Button data-help-feature="app-help-open" data-help-source="src/App.tsx"
+              variant="ghost"
+              size="sm"
+              onClick={() => handleOpenHelp()}
+              className="h-7 px-2 text-xs text-[var(--text-secondary)] hover:text-[#f97316] hover:bg-[var(--surface-panel)] whitespace-nowrap transition-colors"
+              title="Help for this workspace (F1)"
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="mr-1 text-emerald-400">
+                <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
+                <circle cx="12" cy="12" r="10" />
+                <line x1="12" y1="17" x2="12.01" y2="17" />
+              </svg>
+              Help
+            </Button>
+            {/* Theme Switcher Button */}
+            <button data-help-feature="app-theme" data-help-source="src/App.tsx"
+              id="adia-theme-toggle-btn"
+              type="button"
+              title={currentTheme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+              onClick={() => {
+                const next = toggleTheme();
+                setCurrentTheme(next);
+              }}
+              className="ui-control ui-focus-ring h-7 px-2.5 flex items-center gap-1.5 text-xs font-semibold rounded-md border border-[var(--border-default)] transition-all duration-200 shadow-sm cursor-pointer"
+            >
+              {currentTheme === 'dark' ? (
+                <>
+                  <Sun className="w-3.5 h-3.5 text-amber-400" />
+                  <span className="hidden sm:inline font-mono font-bold">Light</span>
+                </>
+              ) : (
+                <>
+                  <Moon className="w-3.5 h-3.5 text-[var(--text-primary)]" />
+                  <span className="hidden sm:inline font-mono font-bold">Dark</span>
+                </>
+              )}
+            </button>
+
+            
+          
           </div>
         </header>
 

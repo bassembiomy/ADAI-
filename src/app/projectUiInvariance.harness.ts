@@ -77,6 +77,14 @@ export async function freshApp(viewport: { width: number; height: number }): Pro
   await page.goto(baseUrl, { waitUntil: 'load', timeout: 120_000 });
   await page.waitForSelector('header input[data-help-feature="app-project-name"]', { timeout: 120_000 });
   await page.waitForTimeout(1500);
+  // The welcome overlay can stay up for a long time on a slow host and would block clicks on header controls; a
+  // user dismisses it the same way (key press / click). It is not part of the toolbar chrome.
+  const overlay = page.locator('[data-testid="welcome-overlay"]');
+  if (await overlay.count() > 0) {
+    await page.keyboard.press('Escape');
+    await overlay.first().click({ position: { x: 10, y: 10 }, force: true }).catch(() => {});
+    await overlay.waitFor({ state: 'detached', timeout: 10_000 }).catch(() => {});
+  }
   return { ctx, page };
 }
 

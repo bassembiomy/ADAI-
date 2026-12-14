@@ -83,8 +83,24 @@ describe('STRESS project really stresses the chrome', () => {
 
 describe('fresh app chrome (baseline)', () => {
   for (const vp of VIEWPORTS) {
-    // The fresh app's own header is wider than the viewport (pre-existing, not caused by any project; reported to the
-    // user separately). The project checks below therefore compare against the fresh app instead of the viewport.
+    // UI-C TIGHTENED (planner, 2026-12-14): the relaxation of 2026-12-13 (fresh header wider than the viewport, project
+    // checks compared only against the fresh app) is removed. The fresh app header must fit and every fixed control
+    // must be fully inside the viewport; see toolbarFits.acceptance.test.ts and the brief "UI-C toolbar fits".
+    it(`@${vp.width}x${vp.height}: [UI-C] the fresh header does not overflow (scrollWidth <= clientWidth)`, () => {
+      const f = fresh.get(vp.width)!;
+      expect(f.header, 'header').toBeTruthy();
+      expect(f.header!.scrollWidth, `fresh header scrollWidth ${f.header!.scrollWidth} vs clientWidth ${f.header!.clientWidth}`).toBeLessThanOrEqual(f.header!.clientWidth);
+      expect(f.header!.box.x + f.header!.box.width, 'fresh header right edge').toBeLessThanOrEqual(vp.width + TOL);
+    });
+
+    it(`@${vp.width}x${vp.height}: [UI-C] every fixed control of the fresh app is fully inside the viewport`, () => {
+      const f = fresh.get(vp.width)!;
+      const outside = f.controls.filter(c => !(c.box.x >= -TOL && c.box.y >= -TOL && c.box.x + c.box.width <= vp.width + TOL
+        && c.box.y + c.box.height <= vp.height + TOL && c.box.width > 0)).map(c => `${c.key}: x=${c.box.x.toFixed(0)} w=${c.box.width.toFixed(0)}`);
+      expect(outside, 'fresh header controls outside the viewport').toEqual([]);
+    });
+    // END UI-C TIGHTENED
+
     it(`@${vp.width}x${vp.height}: every fixed control is present in the fresh app`, () => {
       const f = fresh.get(vp.width)!;
       expect(f.header, 'header').toBeTruthy();
@@ -123,8 +139,8 @@ describe('opening a project never changes the chrome', () => {
           for (const c of f.controls) {
             const b = byKey.get(c.key);
             expect(b, `control ${c.key} present after load`).toBeTruthy();
-            const inVp = (x: Box) => x.x >= -TOL && x.y >= -TOL && x.x + x.width <= vp.width + TOL && x.y + x.height <= vp.height + TOL;
-            if (inVp(c.box)) inViewport(b!, vp, c.key);
+            // UI-C TIGHTENED (2026-12-14): unconditional again (was: only when the fresh control itself was in the viewport).
+            inViewport(b!, vp, c.key);
             if ((['x', 'y', 'width', 'height'] as const).some(k => Math.abs(b![k] - c.box[k]) > TOL)) {
               moved.push(`${c.key}: x ${c.box.x.toFixed(0)}->${b!.x.toFixed(0)} w ${c.box.width.toFixed(0)}->${b!.width.toFixed(0)}`);
             }
