@@ -163,6 +163,7 @@ Follow its "Order" table. Each step's brief, its files and its acceptance are in
 
 ## Log (newest first)
 
+- **2026-12-14 inventory regenerated.** `docs/xbridges-verification/inventory.json` was stale since 2026-11-24 (block-library changes by others: new blocks such as the Robot Vacuum Learning set, plus reordering), which failed the CI step `xbv:inventory` + `git diff --exit-code`. Regenerated with `npm run -s xbv:inventory`; `xbv:report` unchanged. No engine or block change.
 - **2026-11-26 XBV-439 fixed (`2fc4ed13`), D25 recorded, XBV-440 filed.**
   - **Cause:** the rate estimate at pass 1 measured q across different loop values settling (pass 0 moves p and
     s2, pass 1 moves only s by 1e-12), so q = 1e-12 was an artefact; not the q ~ 1 case.

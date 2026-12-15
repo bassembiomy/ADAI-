@@ -24,6 +24,10 @@ function normalizePort(port: Record<string, unknown>, previous?: PortDefinition)
   };
 }
 
+function isFlowDirection(value: unknown): value is 'in' | 'out' | 'inout' {
+  return value === 'in' || value === 'out' || value === 'inout';
+}
+
 function normalizeProperty(property: Record<string, unknown>): PropertyDefinition {
   const multiplicityValue = property.multiplicity;
   const multiplicity = typeof multiplicityValue === 'string'
@@ -202,9 +206,26 @@ export function buildFeatureUpdateCommand(
       }
       if (typeof patch.multiplicity === 'string') next.multiplicity = parseMultiplicity(patch.multiplicity || '1');
       else if (patch.multiplicity && typeof patch.multiplicity === 'object') next.multiplicity = patch.multiplicity as PropertyDefinition['multiplicity'];
+      if (property.kind === 'flow' && isFlowDirection(patch.direction)) next.direction = patch.direction;
       return next;
     });
     return { type: 'updateElement', elementId: owner.id, patch: { properties } };
+  }
+  // A flow property of an InterfaceBlock (SysML 1.6 §9.3.2.7) is edited through its InterfaceBlock.
+  const flowOwner = Object.values(repository.definitions).find(definition =>
+    definition.kind === 'interface' && (definition.properties ?? []).some(property => property.id === elementId));
+  if (flowOwner?.kind === 'interface') {
+    const properties = (flowOwner.properties ?? []).map(property => {
+      if (property.id !== elementId) return property;
+      const next: PropertyDefinition = { ...property };
+      if (typeof patch.name === 'string') next.name = patch.name;
+      if (typeof patch.typeId === 'string') next.typeId = patch.typeId;
+      if (isFlowDirection(patch.direction)) next.direction = patch.direction;
+      if (typeof patch.multiplicity === 'string') next.multiplicity = parseMultiplicity(patch.multiplicity || '1');
+      else if (patch.multiplicity && typeof patch.multiplicity === 'object') next.multiplicity = patch.multiplicity as PropertyDefinition['multiplicity'];
+      return next;
+    });
+    return { type: 'updateElement', elementId: flowOwner.id, patch: { properties } };
   }
   const portOwner = findPortOwner(repository, elementId);
   if (portOwner) {

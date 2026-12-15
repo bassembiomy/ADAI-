@@ -52,6 +52,7 @@ import { resolveActiveSysmlDiagramTarget } from '../../services/sysmlDiagramTarg
 import { resolveInteractionContext } from '../../features/sysml/interactionContext';
 import { migrateV3ToV4 } from '../../engine/sysml/persistence/migrateV3ToV4';
 import type { SysmlRepositoryV4 } from '../../engine/sysml/domain';
+import { toGatewayId } from '../sysml/sysmlCommandAdapter';
 
 export interface CapabilityActionContext {
   activeDiagramId?: string;
@@ -147,9 +148,12 @@ export function resolveCreationContext(
     };
   }
 
-  const canonicalRepo: SysmlRepositoryV4 = (sysml as any)?.elements
+  const isV4Input = Boolean((sysml as any)?.elements);
+  const canonicalRepo: SysmlRepositoryV4 = isV4Input
     ? (sysml as unknown as SysmlRepositoryV4)
     : migrateV3ToV4(sysml);
+  // The gateway of a V3 repository names the root package 'model', not V4's 'pkg-root'.
+  const toOwner = (id: string) => (isV4Input ? id : toGatewayId(id));
 
   const resolved = resolveInteractionContext({
     repository: canonicalRepo,
@@ -160,7 +164,7 @@ export function resolveCreationContext(
 
   if (resolved.status === 'resolved') {
     return {
-      ownerId: resolved.ownerId,
+      ownerId: toOwner(resolved.ownerId),
       diagramId: resolved.diagramId,
     };
   }
@@ -685,13 +689,13 @@ export const AppModelExplorer: React.FC<AppModelExplorerProps> = ({
           type: 'createDiagram',
           ownerId: capabilityOwnerId,
           diagramKind,
-          ...(diagramKind === 'ibd' ? { contextElementId: capabilityOwnerId } : {}),
+          ...(diagramKind === 'ibd' || diagramKind === 'parametric' ? { contextElementId: capabilityOwnerId } : {}),
         });
         acceptResult(res, {
           type: 'createDiagram',
           ownerId: capabilityOwnerId,
           diagramKind,
-          ...(diagramKind === 'ibd' ? { contextElementId: capabilityOwnerId } : {}),
+          ...(diagramKind === 'ibd' || diagramKind === 'parametric' ? { contextElementId: capabilityOwnerId } : {}),
         });
         return;
       }
@@ -866,7 +870,7 @@ export const AppModelExplorer: React.FC<AppModelExplorerProps> = ({
     if (!pendingType) return;
     const diagramId = pendingType.diagramId;
     const metaclass = pendingType.selection.action.payload?.suggestedMetaclass;
-    const elementKind = metaclass === 'InterfaceBlock' ? 'interface' : metaclass === 'ValueType' ? 'valueType' : 'block';
+    const elementKind = metaclass === 'InterfaceBlock' ? 'interface' : metaclass === 'ValueType' ? 'valueType' : metaclass === 'ConstraintBlock' ? 'constraintBlock' : 'block';
     const ownerId = canonicalSysmlRepository?.definitions[pendingType.command.ownerId]?.ownerId || 'model';
     const command: ModelExplorerCommand = { type: 'createElement', ownerId, elementKind };
     const result = createModelExplorerCommandBus(sysmlAdapter).dispatch(command);
@@ -959,6 +963,7 @@ export const AppModelExplorer: React.FC<AppModelExplorerProps> = ({
           isOpen={true}
           impact={pendingImpact.impact}
           impactHash={pendingImpact.impactHash}
+          operationTitle={pendingImpact.command.type === 'delete' ? 'Confirm Delete from Model' : undefined}
           onConfirm={handleConfirmImpact}
           onCancel={() => setPendingImpact(null)}
         />

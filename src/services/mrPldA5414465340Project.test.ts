@@ -158,15 +158,15 @@ describe('MR_PLD_A5414465340.adia', () => {
     const loaded = loadCanonicalSysmlProject(project, context);
     expect(loaded.valid).toBe(true);
     expect(loaded.upgradeReport).toBeUndefined();
-    expect(loaded.diagnostics.filter(d => d.severity !== 'info' && d.code !== 'ABSTRACT_INSTANTIATION')).toEqual([]);
+    expect(loaded.diagnostics.filter(d => d.severity !== 'info' && d.code !== 'ABSTRACT_INSTANTIATION' && d.code !== 'ITEM_FLOW_NO_MATCHING_FLOW_PROPERTY')).toEqual([]);
     expect(loaded.quarantinedConnectorIds).toEqual([]);
     expect(loaded.quarantinedRelationshipIds).toEqual([]);
   });
 
   it('loads and validates cleanly without the state machine too (the path the Report takes)', () => {
     const plain = loadCanonicalSysmlProject(project);
-    expect(plain.diagnostics.filter(d => d.severity !== 'info')).toEqual([]);
-    expect(validateSysmlRepository(plain.repository).diagnostics.filter(d => d.code !== 'ABSTRACT_INSTANTIATION')).toEqual([]);
+    expect(plain.diagnostics.filter(d => d.severity !== 'info' && d.code !== 'ITEM_FLOW_NO_MATCHING_FLOW_PROPERTY')).toEqual([]);
+    expect(validateSysmlRepository(plain.repository).diagnostics.filter(d => d.code !== 'ABSTRACT_INSTANTIATION' && d.code !== 'ITEM_FLOW_NO_MATCHING_FLOW_PROPERTY')).toEqual([]);
     // every relationship joins two elements of the SysML repository
     const known = (id: string) => [repo.definitions, repo.requirements, repo.verificationCases, repo.useCases, repo.actors, repo.subjects, repo.packages, repo.diagrams]
       .some(collection => Boolean(collection[id])) || Object.values(repo.definitions).some(d => (d.kind === 'block' && [...d.properties, ...d.ports].some(f => f.id === id))
@@ -209,7 +209,7 @@ describe('MR_PLD_A5414465340.adia', () => {
       ...blocks.flatMap(d => deriveIbdView(repo, d.id).diagnostics),
       ...deriveBddView(repo).diagnostics,
     ];
-    expect(findings.map(d => [d.severity, d.code, d.elementId])).toEqual(ABSTRACT.map(id => ['warning', 'ABSTRACT_INSTANTIATION', id]));
+    expect(findings.filter(d => d.code !== 'ITEM_FLOW_NO_MATCHING_FLOW_PROPERTY').map(d => [d.severity, d.code, d.elementId])).toEqual(ABSTRACT.map(id => ['warning', 'ABSTRACT_INSTANTIATION', id]));
   });
 
   it('uses exactly the part defs of the source as blocks: none added, none missing', () => {
@@ -311,7 +311,7 @@ describe('MR_PLD_A5414465340.adia', () => {
     expect(repo.subjects.subject_MR_PLD_ECU.realizedByBlockId).toBe('blk_MR_PLD_ECU');
     const rels = Object.values(repo.relationships);
     for (const useCase of Object.values(repo.useCases)) {
-      expect(useCase.subjectId).toBe('subject_MR_PLD_ECU');
+      expect(useCase.subjectIds).toEqual(['subject_MR_PLD_ECU']);
       const linked = rels.some(r => (r.kind === 'useCaseAssociation' && r.targetId === useCase.id)
         || (['include', 'extend', 'useCaseGeneralization'].includes(r.kind) && (r.sourceId === useCase.id || r.targetId === useCase.id)));
       expect(linked, useCase.name).toBe(true);

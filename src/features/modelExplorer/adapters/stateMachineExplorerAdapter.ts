@@ -24,6 +24,7 @@ import type {
   StateMachineDiagramData,
   PseudostateKind,
 } from '../../../types/sm_types';
+import { checkTransitionEndpoints } from '../../../utils/stateMachine/smPseudostateRules';
 import {
   type StateMachineExplorerSnapshot,
   analyzeStateMove,
@@ -71,6 +72,10 @@ const STATE_MACHINE_CHILDREN: Record<string, readonly string[]> = {
   stateMachine: ['region'],
   region: [
     'state',
+    // UML 2.5.1 §14.5.6 pseudostates and §14.5.4 FinalState (Cameo palette: Initial, Final State, Choice, Junction).
+    'initial',
+    'final',
+    'choice',
     'junction',
     'xBridgesState',
   ],
@@ -256,7 +261,11 @@ export function createStateMachineExplorerAdapter(harness: StateMachineAdapterHa
             const sourceName = source?.name ?? trans.sourceId;
             const targetName = target?.name ?? trans.targetId;
 
-            let transLabel = trans.condition ? `[${trans.condition}]` : (trans.action ? `/ ${trans.action}` : `Transition`);
+            const triggerText = trans.trigger
+              ? (trans.trigger.signalId ?? trans.trigger.operationId ?? trans.trigger.expression ?? trans.trigger.kind)
+              : '';
+            const behaviour = `${triggerText}${trans.condition ? ` [${trans.condition}]` : ''}${trans.action ? ` / ${trans.action}` : ''}`.trim();
+            const transLabel = trans.name?.trim() || behaviour || 'Transition';
             registerNode({
               nodeId: `sm:transition:${trans.id}`,
               semanticId: trans.id,
@@ -314,13 +323,15 @@ export function createStateMachineExplorerAdapter(harness: StateMachineAdapterHa
 
         const allowedChildren = STATE_MACHINE_CHILDREN[kind] ?? [];
         for (const childKind of allowedChildren) {
-          const hasRegion = childKind === 'region' && kind === 'state' && snapshot.layers.some(l => l.parentStateId === id);
+          // UML 2.5.1 §14.2.3.4.3: a state may own several regions (orthogonal state); Cameo "Add Region".
+          const hasInitial = childKind === 'initial' && kind === 'region'
+            && snapshot.junctions.some(j => j.type === 'initial' && (snapshot.layers.find(l => l.id === id)?.junctionIds ?? []).includes(j.id));
           caps.push({
             id: `create:${childKind}`,
             kind: 'createElement',
-            label: getElementKindLabel(childKind),
-            enabled: !hasRegion,
-            ...(hasRegion ? { reason: 'The state already has a region.' } : {}),
+            label: childKind === 'region' && kind === 'state' && snapshot.layers.some(l => l.parentStateId === id) ? 'Add Region' : getElementKindLabel(childKind),
+            enabled: !hasInitial,
+            ...(hasInitial ? { reason: 'A region has at most one initial pseudostate.' } : {}),
             elementKind: childKind,
           });
         }
@@ -459,13 +470,33 @@ export function createStateMachineExplorerAdapter(harness: StateMachineAdapterHa
             });
             return { committed: false, revision, diagnostics };
           }
-          if (command.elementKind === 'region' && snapshot.layers.some(l => l.parentStateId === command.ownerId)) {
+          if (command.elementKind === 'region' && !state) {
             diagnostics.push({
-              code: 'STATE_REGION_EXISTS',
+              code: 'REGION_OWNER_NOT_STATE',
               severity: 'error',
-              message: 'The state already has a region.',
+              message: 'A region is added to a state.',
             });
             return { committed: false, revision, diagnostics };
+          }
+          if (command.elementKind === 'initial' && layer
+            && snapshot.junctions.some(j => j.type === 'initial' && layer.junctionIds.includes(j.id))) {
+            diagnostics.push({
+              code: 'REGION_HAS_INITIAL',
+              severity: 'error',
+              message: 'A region has at most one initial pseudostate.',
+            });
+            return { committed: false, revision, diagnostics };
+          }
+          return { committed: false, revision, diagnostics: [] };
+        }
+
+        case 'createRelationship': {
+          if (command.relationshipKind === 'transition') {
+            const violation = checkTransitionEndpoints(command.sourceId, command.targetId, snapshot);
+            if (violation) {
+              diagnostics.push({ code: violation.code, severity: 'error', message: violation.message });
+              return { committed: false, revision, diagnostics };
+            }
           }
           return { committed: false, revision, diagnostics: [] };
         }
@@ -527,11 +558,15 @@ export function createStateMachineExplorerAdapter(harness: StateMachineAdapterHa
       switch (command.type) {
         case 'createElement': {
           const ownerId = command.ownerId;
-          if (command.elementKind === 'state') {
-            const name = command.name ?? generateUniqueName('State', existingNames);
-            const stateId = generateId('state');
+          if (command.elementKind === 'state' || command.elementKind === 'final') {
+            // UML 2.5.1 §14.5.4 FinalState: ADIA's terminal state (Is Terminal State), drawn as a final state.
+            const isFinal = command.elementKind === 'final';
+            const name = command.name ?? generateUniqueName(isFinal ? 'Final' : 'State', existingNames);
+            const stateId = generateId(isFinal ? 'final' : 'state');
             // As the canvas creates it: priority steps by 10 within the region, the first state starts the region.
             const regionStates = snapshot.states.filter(s => s.parentId === ownerId);
+            const ownerLayer = snapshot.layers.find(l => l.id === ownerId);
+            const regionHasInitial = snapshot.junctions.some(j => j.type === 'initial' && (ownerLayer?.junctionIds ?? []).includes(j.id));
             const newState: StateData = {
               id: stateId,
               name,
@@ -549,7 +584,8 @@ export function createStateMachineExplorerAdapter(harness: StateMachineAdapterHa
               priority: regionStates.length > 0 ? Math.max(...regionStates.map(s => s.priority)) + 10 : 10,
               isParallel: false,
               regionId: null, // as the canvas creates it: a region label is set only on parallel states
-              autostart: regionStates.length === 0,
+              autostart: !isFinal && !regionHasInitial && regionStates.filter(s => s.isTerminalState !== true).length === 0,
+              ...(isFinal ? { isTerminalState: true } : {}),
             };
 
             const nextLayers = snapshot.layers.map(l => {
@@ -564,7 +600,7 @@ export function createStateMachineExplorerAdapter(harness: StateMachineAdapterHa
               states: [...snapshot.states, newState],
               layers: nextLayers,
             };
-            commitSnapshot(nextSnapshot, `Create state ${name}`);
+            commitSnapshot(nextSnapshot, `Create ${isFinal ? 'final state' : 'state'} ${name}`);
             return {
               committed: true,
               revision: this.getRevision(),
@@ -626,17 +662,6 @@ export function createStateMachineExplorerAdapter(harness: StateMachineAdapterHa
           }
 
           if (command.elementKind === 'region') {
-            if (snapshot.layers.some(l => l.parentStateId === ownerId)) {
-              return {
-                committed: false,
-                revision: this.getRevision(),
-                diagnostics: [{
-                  code: 'STATE_REGION_EXISTS',
-                  severity: 'error',
-                  message: 'The state already has a region; the canvas opens that region when entering the state.',
-                }],
-              };
-            }
             const name = command.name ?? generateUniqueName('Region', existingNames);
             const layerId = generateId('region');
             const newLayer: Layer = {
@@ -675,6 +700,9 @@ export function createStateMachineExplorerAdapter(harness: StateMachineAdapterHa
           // As the canvas creates it: J<n> / H / H*, the junction colour, no parent state, not an autostart.
           const canvasName = pseudoKind === 'history' ? 'H' : pseudoKind === 'deep-history' ? 'H*' : pseudoKind === 'junction' ? `J${snapshot.junctions.length + 1}` : undefined;
           const name = command.name ?? canvasName ?? generateUniqueName(getElementKindLabel(pseudoKind), existingNames);
+          // An initial pseudostate is the region's default entry (UML 2.5.1 §14.5.6 Region::initial_vertex, at most one):
+          // it takes over from a state that was the default entry so the region keeps exactly one.
+          const isInitial = pseudoKind === 'initial';
           const newJunction: JunctionData = {
             id: jId,
             name,
@@ -683,9 +711,10 @@ export function createStateMachineExplorerAdapter(harness: StateMachineAdapterHa
             color: '#ff9900',
             parentId: null,
             type: pseudoKind,
-            autostart: false,
+            autostart: isInitial,
           };
 
+          const ownerLayerOfJunction = snapshot.layers.find(l => l.id === ownerId);
           const nextLayers = snapshot.layers.map(l => {
             if (l.id === ownerId) {
               return { ...l, junctionIds: [...l.junctionIds, jId] };
@@ -695,7 +724,10 @@ export function createStateMachineExplorerAdapter(harness: StateMachineAdapterHa
 
           const nextSnapshot: StateMachineExplorerSnapshot = {
             ...snapshot,
-            junctions: [...snapshot.junctions, newJunction],
+            junctions: [...snapshot.junctions.map(j => isInitial && ownerLayerOfJunction?.junctionIds.includes(j.id) && j.autostart ? { ...j, autostart: false } : j), newJunction],
+            states: isInitial
+              ? snapshot.states.map(st => ownerLayerOfJunction?.stateIds.includes(st.id) && st.autostart ? { ...st, autostart: false } : st)
+              : snapshot.states,
             layers: nextLayers,
           };
           commitSnapshot(nextSnapshot, `Create pseudostate ${name}`);
@@ -749,7 +781,8 @@ export function createStateMachineExplorerAdapter(harness: StateMachineAdapterHa
           const nextStates = snapshot.states.map(s => s.id === command.elementId ? { ...s, name: command.name } : s);
           const nextLayers = snapshot.layers.map(l => l.id === command.elementId ? { ...l, name: command.name } : l);
           const nextJunctions = snapshot.junctions.map(j => j.id === command.elementId ? { ...j, name: command.name } : j);
-          const nextTransitions = snapshot.transitions.map(t => t.id === command.elementId ? { ...t, condition: command.name } : t);
+          // UML 2.5.1 §7.4: a transition's name is its own; the guard (`condition`) is untouched.
+          const nextTransitions = snapshot.transitions.map(t => t.id === command.elementId ? { ...t, name: command.name } : t);
 
           const nextSnapshot: StateMachineExplorerSnapshot = {
             ...snapshot,

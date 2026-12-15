@@ -89,7 +89,9 @@ describe('canonical IBD semantics', () => {
   it('validates item flow existence, direction, and conveyed type', () => {
     const repo = model();
     repo.connectors.c = { id: 'c', kind: 'assembly', ownerId: 'system', sourcePortId: 'aOut', targetPortId: 'bIn', itemFlowId: 'signal' };
-    expect(validateItemFlow(repo, 'c')).toEqual([]);
+    // The ports' InterfaceBlock has no flow property: SysML 1.6 §9.3.2.9 cannot be checked, which is a warning only.
+    expect(validateItemFlow(repo, 'c').filter(d => d.severity === 'error')).toEqual([]);
+    expect(validateItemFlow(repo, 'c').map(d => [d.code, d.severity])).toEqual([['ITEM_FLOW_NO_MATCHING_FLOW_PROPERTY', 'warning']]);
     repo.connectors.c.itemFlowId = 'missing';
     expect(validateItemFlow(repo, 'c').map(d => d.code)).toContain('MISSING_ITEM_FLOW_TYPE');
   });
@@ -249,13 +251,14 @@ describe('Task 5 typed IBD connection semantics', () => {
     expect(badDelegation.diagnostics.map(d => d.code)).toContain('INVALID_DELEGATION_ENDPOINTS');
   });
 
-  it('rejects item flows whose conveyed interface mismatches both endpoint interfaces', () => {
+  it('checks an item flow conveying an InterfaceBlock like any classifier: no INCOMPATIBLE_INTERFACE, a flow-property warning when the ends have none', () => {
     const repo = model();
     repo.definitions.otherIf = { id: 'otherIf', name: 'Other', namespace: [], kind: 'interface', features: [] };
     repo.connectors.c = { id: 'c', kind: 'assembly', ownerId: 'system', sourcePortId: 'aOut', targetPortId: 'bIn', itemFlowId: 'otherIf' };
 
-    const codes = validateItemFlow(repo, 'c').map(d => d.code);
-    expect(codes).toContain('INCOMPATIBLE_INTERFACE');
+    const found = validateItemFlow(repo, 'c');
+    expect(found.map(d => d.code)).not.toContain('INCOMPATIBLE_INTERFACE');
+    expect(found.find(d => d.code === 'ITEM_FLOW_NO_MATCHING_FLOW_PROPERTY')?.severity).toBe('warning');
   });
 
   it('rejects item flows that contradict effective conjugated direction', () => {

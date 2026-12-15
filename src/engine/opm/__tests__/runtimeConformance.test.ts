@@ -943,13 +943,17 @@ describe('OPM runtime conformance (canonical step semantics)', () => {
 
     it('rejects compiler absence when resolving required compiler without valid binary', () => {
       const prev = process.env.ADIA_OPM_CC;
+      const prevPath = process.env.PATH;
       try {
         delete process.env.ADIA_OPM_CC;
+        // No ADIA_OPM_CC and no cc/gcc/clang on PATH: must fail closed.
+        process.env.PATH = '/non/existent/path-dir';
         expect(() => resolveRequiredOpmCompiler('/non/existent/toolchain/path')).toThrow(
           OPM_QUALIFICATION_COMPILER_ERROR,
         );
       } finally {
         if (prev !== undefined) process.env.ADIA_OPM_CC = prev;
+        process.env.PATH = prevPath;
       }
     });
 

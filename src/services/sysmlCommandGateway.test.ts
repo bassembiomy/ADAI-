@@ -2862,7 +2862,7 @@ describe('sysmlCommandGateway Task 1 red phase: BDD/package semantic contracts',
     expect(result.repository.relationships['rel-role'].sourceRole).toBe('safeRole');
   });
 
-  it('rejects relationships with both ends non-navigable atomically', () => {
+  it('warns (UML §11.5.3 allows it) when both association ends are non-navigable', () => {
     const repository = createEmptyRepository();
     const block = (id: string): BlockDefinition => ({
       id, name: id, kind: 'block', namespace: ['model'], ownerId: 'model',
@@ -2881,8 +2881,8 @@ describe('sysmlCommandGateway Task 1 red phase: BDD/package semantic contracts',
       patch: { sourceNavigable: false, targetNavigable: false },
     });
 
-    expect(result.committed).toBe(false);
-    expect(result.diagnostics.some(d => d.code === 'NON_NAVIGABLE_ENDS')).toBe(true);
-    expect(result.repository.relationships['rel-nav']).toMatchObject({ sourceNavigable: true, targetNavigable: true });
+    expect(result.committed).toBe(true);
+    expect(result.diagnostics.some(d => d.code === 'NON_NAVIGABLE_ENDS' && d.severity === 'warning')).toBe(true);
+    expect(result.repository.relationships['rel-nav']).toMatchObject({ sourceNavigable: false, targetNavigable: false });
   });
 });

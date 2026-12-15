@@ -103,6 +103,28 @@ describe('UseCaseWorkspace', () => {
     expect(Object.keys(undone.repository.useCases)).toHaveLength(1);
   });
 
+  it('a Use Case created inside a Subject rectangle is assigned to that Subject in the same command', () => {
+    const { container } = render(<Harness />);
+    const svg = container.querySelector('svg')!;
+    const before = Object.keys(latest.repository.useCases);
+    fireEvent.click(screen.getByRole('button', { name: 'Use Case' }));
+    // Aircraft is at world (400,20) 400x420; the viewport offset is 20, so client = world + 20.
+    fireEvent.pointerDown(svg, { clientX: 620, clientY: 240, button: 0 });
+    const created = Object.keys(latest.repository.useCases).filter(id => !before.includes(id));
+    expect(created).toHaveLength(1);
+    expect(latest.repository.useCases[created[0]].subjectIds).toEqual(['plane']);
+    expect(screen.queryByTestId('subject-proposal')).toBeNull();
+    // One undo removes the use case and its assignment together.
+    const undone = executeSysmlCommand(latest, { type: 'undo' });
+    expect(Object.keys(undone.repository.useCases)).toEqual(before);
+    // Outside every subject: no subject.
+    fireEvent.click(screen.getByRole('button', { name: 'Use Case' }));
+    fireEvent.pointerDown(svg, { clientX: 160, clientY: 500, button: 0 });
+    const outside = Object.keys(latest.repository.useCases).filter(id => !before.includes(id) && id !== created[0]);
+    expect(outside).toHaveLength(1);
+    expect(latest.repository.useCases[outside[0]].subjectIds ?? []).toEqual([]);
+  });
+
   it('draws an association by clicking source then target and reports illegal pairs', () => {
     render(<Harness />);
     fireEvent.click(screen.getByRole('button', { name: 'Association' }));
@@ -133,7 +155,7 @@ describe('UseCaseWorkspace', () => {
 
     expect(screen.queryByTestId('extend-prompt')).toBeNull();
     expect(Object.values(latest.repository.extensionPoints).map(ep => ep.name)).toEqual(['engine failure']);
-    expect(Object.values(latest.repository.relationships)[0]).toMatchObject({ kind: 'extend', sourceId: 'divert', targetId: 'fly', name: 'engine out' });
+    expect(Object.values(latest.repository.relationships)[0]).toMatchObject({ kind: 'extend', sourceId: 'divert', targetId: 'fly', condition: 'engine out' });
     const text = container.textContent ?? '';
     expect(text).toContain('«extend»');
     expect(text).toContain('extension point: engine failure');
@@ -217,10 +239,10 @@ describe('UseCaseWorkspace', () => {
     const proposal = screen.getByTestId('subject-proposal');
     expect(proposal.textContent).toContain('“Fly”');
     expect(proposal.textContent).toContain('“Aircraft”');
-    expect(latest.repository.useCases.fly.subjectId).toBeUndefined();
+    expect(latest.repository.useCases.fly.subjectIds ?? []).toEqual([]);
 
     fireEvent.click(within(proposal).getByRole('button', { name: 'Apply' }));
-    expect(latest.repository.useCases.fly.subjectId).toBe('plane');
+    expect(latest.repository.useCases.fly.subjectIds).toEqual(['plane']);
     expect(screen.queryByTestId('subject-proposal')).toBeNull();
   });
 

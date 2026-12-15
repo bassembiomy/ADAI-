@@ -5,7 +5,15 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { generateMISRACCode } from '../../utils/stateMachineCodeGenerator';
 
-it('applies serial overrides after semantic input reads, persists, and releases to hardware', () => {
+// The harness is compiled with the bundled w64devkit gcc (Windows, npm run provision:hil) when present, else with
+// the host gcc. Without either C compiler the test is skipped with that reason, never reported as passed.
+const BUNDLED_GCC = path.resolve('toolchains/w64devkit/w64devkit/bin/gcc.exe');
+const hostGccRuns = (): boolean => { try { execFileSync('gcc', ['--version'], { stdio: 'ignore' }); return true; } catch { return false; } };
+const COMPILER: { cmd: string; args: string[] } | null = fs.existsSync(BUNDLED_GCC)
+  ? { cmd: BUNDLED_GCC, args: ['-B' + path.dirname(BUNDLED_GCC) + path.sep] }
+  : hostGccRuns() ? { cmd: 'gcc', args: [] } : null;
+
+it.skipIf(!COMPILER)(`applies serial overrides after semantic input reads, persists, and releases to hardware${COMPILER ? '' : ' [skipped: no C compiler (bundled w64devkit gcc or host gcc)]'}`, () => {
   const result = generateMISRACCode({tickMs:10,safetyMode:false,
     states:[{id:'s1',name:'Monitor',parentId:'root',children:[],entry:'',during:'output_value = input_value;',exit:'',isParallel:false,regionId:'MAIN',priority:1,autostart:true}],
     layers:[{id:'root',name:'root',parentStateId:null,stateIds:['s1'],transitionIds:[],junctionIds:[]}],transitions:[],junctions:[],
@@ -31,8 +39,7 @@ void HIL_SendString(const char* str) { (void)str; }
 static void tick(ADIA_Instance_t* instance) { (void)SM_ReadInputs(instance);HIL_ApplyOverrides(instance);(void)SM_Step(instance,SM_TICK_MS);(void)SM_WriteOutputs(instance);printf("%u ",output); }
 int main(void) { ADIA_Instance_t instance; (void)SM_Init(&instance);tick(&instance);HIL_ProcessMessage("adc=321");tick(&instance);tick(&instance);HIL_ProcessMessage("adc_release=1");tick(&instance);return 0; }
 `);
-    const compiler=path.resolve('toolchains/w64devkit/w64devkit/bin/gcc.exe');
-    execFileSync(compiler,['-B'+path.dirname(compiler)+path.sep,'-std=c99','-Wall','-Wextra','-Werror','-I.','sm_mapping.c','sm_core.c','sm_safety.c','sm_user_logic.c','mcal_dio_hil.c','hil_interface.c','harness.c','-o','harness.exe'],{cwd:dir});
+    execFileSync(COMPILER!.cmd,[...COMPILER!.args,'-std=c99','-Wall','-Wextra','-Werror','-I.','sm_mapping.c','sm_core.c','sm_safety.c','sm_user_logic.c','mcal_dio_hil.c','hil_interface.c','harness.c','-o','harness.exe'],{cwd:dir});
     expect(execFileSync(path.join(dir,'harness.exe'),[],{encoding:'utf8'}).trim()).toBe('7 321 321 7');
   } finally { fs.rmSync(dir,{recursive:true,force:true}); }
 },30000);

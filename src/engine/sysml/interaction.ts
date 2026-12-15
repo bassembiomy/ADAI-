@@ -631,11 +631,10 @@ export function validateInteraction(repo: SysmlRepository, interaction: Interact
       } else if (repo.definitions[message.signatureId]?.kind !== 'signal') {
         diagnostics.push(error('MISSING_MESSAGE_SIGNAL', message.id, `${path}.signatureId`, `Signal message ${label} in ${name} references a Signal that does not exist`));
       } else if (target) {
-        // Only when the receiving Block declares receptions at all: a Block with
-        // none has not said what it accepts, so old models stay quiet.
+        // A Block that declares no Reception accepts no Signal (UML 10.3.4); a warning keeps old models loadable.
         const receiver = lifelineBlock(repo, target);
         const received = receiver ? blockReceptions(repo, receiver) : [];
-        if (receiver && received.length > 0 && !received.includes(message.signatureId)) {
+        if (receiver && !received.includes(message.signatureId)) {
           diagnostics.push(warning('SIGNAL_NOT_RECEIVED', message.id, `${path}.signatureId`, `${receiver.name} does not receive the Signal sent by ${label} in ${name}`));
         }
       }

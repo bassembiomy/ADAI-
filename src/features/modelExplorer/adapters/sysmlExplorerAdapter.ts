@@ -156,6 +156,7 @@ const EXECUTABLE_EXPLORER_KINDS = new Set([
   'sharedPart',
   'reference',
   'valueProperty',
+  'constraintProperty',
   'port',
   'fullPort',
   'proxyPort',
@@ -178,6 +179,7 @@ import {
   createStakeholder,
   createActivity,
   createInteraction,
+  createStateMachine,
   createConstraintBlock,
   createInterface,
   createRequirement,
@@ -309,9 +311,13 @@ function toExplorerImpact(result: SysmlCommandResult): ExplorerCommandResult['im
       .map(elementId => `${diagramId}:${elementId}`)
   );
   return {
-    descendants: impact.deletedElementIds.filter(id =>
-      !impact.requestedElementIds.includes(id) && !impact.removedRelationshipIds.includes(id)
-    ),
+    // Cameo lists the Part Properties and Ports deleted with a Block among the deleted descendants.
+    descendants: [
+      ...impact.deletedElementIds.filter(id =>
+        !impact.requestedElementIds.includes(id) && !impact.removedRelationshipIds.includes(id)
+      ),
+      ...(impact.deletedFeatureIds ?? []),
+    ],
     relationships: impact.removedRelationshipIds,
     presentations,
     invalidated: [...impact.unresolvedUsageIds, ...impact.invalidatedEvidenceIds],
@@ -871,7 +877,8 @@ export function createSysmlExplorerAdapter(harness: SysmlExplorerAdapterHarness)
           if (cap.allowed && executable) {
             caps.push({
               id: `create:${cap.metaclass}`,
-              kind: cap.category === 'feature' ? 'createOwnedFeature' : 'createElement',
+              // The tree offers a Constraint Property as an element-creation command (it asks for the ConstraintBlock that types it).
+              kind: cap.category === 'feature' && cap.metaclass !== 'ConstraintProperty' ? 'createOwnedFeature' : 'createElement',
               label: cap.label,
               enabled: true,
               elementKind: cap.metaclass,
@@ -1133,8 +1140,8 @@ export function createSysmlExplorerAdapter(harness: SysmlExplorerAdapterHarness)
           }
 
           const requestedKind = canonicalKindToExplorerKind(command.elementKind);
-          const propertyKind = ['part', 'sharedPart', 'reference', 'valueProperty'].includes(requestedKind)
-            ? requestedKind === 'reference' ? 'reference' : requestedKind === 'valueProperty' ? 'value' : 'part'
+          const propertyKind = ['part', 'sharedPart', 'reference', 'valueProperty', 'constraintProperty'].includes(requestedKind)
+            ? requestedKind === 'reference' ? 'reference' : requestedKind === 'valueProperty' ? 'value' : requestedKind === 'constraintProperty' ? 'constraint' : 'part'
             : undefined;
           const portKind = ({ proxyPort: 'proxyPort', fullPort: 'fullPort', flowPort: 'flowPort' } as Record<string, CanonicalPortKind>)[requestedKind];
           const plan = propertyKind
@@ -1522,6 +1529,26 @@ export function createSysmlExplorerAdapter(harness: SysmlExplorerAdapterHarness)
             return toExplorerResult(result, createdProp ? [createdProp.id] : []);
           }
 
+          if (requestedKind === 'constraintProperty') {
+            const plan = buildCreateOwnedPropertyCommand(repo, {
+              ownerBlockId: ownerId,
+              propertyKind: 'constraint',
+              typeId: command.typeId,
+              name: command.name,
+            });
+            if (!plan.ok || !plan.command) {
+              return {
+                committed: false,
+                revision: repo.revision,
+                diagnostics: plan.diagnostics.map(d => ({ code: d.code, severity: 'error' as const, message: d.message })),
+              };
+            }
+            const result = dispatchCommand(plan.command as SysmlEditorCommand);
+            const updatedBlock = result.repository.definitions[ownerId] as BlockDefinition | undefined;
+            const createdProp = updatedBlock?.properties?.[(updatedBlock.properties?.length ?? 1) - 1];
+            return toExplorerResult(result, createdProp ? [createdProp.id] : []);
+          }
+
           if (requestedKind === 'flowProperty' || requestedKind === 'flow') {
             const typeId = command.typeId;
             const plan = buildCreateOwnedPropertyCommand(repo, {
@@ -1565,6 +1592,24 @@ export function createSysmlExplorerAdapter(harness: SysmlExplorerAdapterHarness)
             }
             const created = dispatchCommand(plan.command as SysmlEditorCommand);
             return toExplorerResult(created, [plan.createdIds[1]]);
+          }
+          // Likewise a State Machine Diagram on a Block creates the StateMachine the Block owns (its classifier
+          // behaviour, UML 2.5.1 §13.2.3) and the diagram owned by that StateMachine, as one undo step.
+          if (command.diagramKind === 'stateMachine' && repo.definitions[command.ownerId]?.kind === 'block') {
+            const machine = createStateMachine({
+              id: generateId('sm'),
+              name: command.name,
+              ownerId: command.ownerId,
+              existingNames: Object.values(repo.definitions).filter(d => d.kind === 'stateMachine').map(d => d.name),
+            });
+            const machineDiagram = createDiagramDefinition({
+              ownerId: machine.id,
+              diagramKind: 'stateMachine',
+              contextElementId: machine.id,
+              existingNames: Object.values(repo.diagrams).map(d => d.name),
+            });
+            const created = dispatchCommand({ type: 'batch', commands: [{ type: 'createElement', element: machine }, { type: 'createDiagram', diagram: machineDiagram }] } as SysmlEditorCommand);
+            return toExplorerResult(created, [machineDiagram.id]);
           }
           const diag = createDiagramDefinition({
             name: command.name,

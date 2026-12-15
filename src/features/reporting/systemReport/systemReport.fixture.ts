@@ -84,7 +84,7 @@ export function richRepository(): SysmlRepository {
   };
   R.actors.actor_driver = { id: 'actor_driver', kind: 'actor', name: 'Driver', namespace: [], ownerId: 'model', isExternal: false, generalizationIds: [] };
   R.subjects.subj_car = { id: 'subj_car', kind: 'subject', name: 'Car', namespace: [], ownerId: 'model' };
-  R.useCases.uc_drive = { id: 'uc_drive', kind: 'useCase', name: 'Drive to work', namespace: [], ownerId: 'model', subjectId: 'subj_car', description: 'The driver commutes.', extensionPointIds: [], behaviorArtifactIds: [] };
+  R.useCases.uc_drive = { id: 'uc_drive', kind: 'useCase', name: 'Drive to work', namespace: [], ownerId: 'model', subjectIds: ['subj_car'], description: 'The driver commutes.', extensionPointIds: [], behaviorArtifactIds: [] };
   rel('rel_uc1', 'useCaseAssociation', 'actor_driver', 'uc_drive');
   R.definitions.ix_checkout = {
     id: 'ix_checkout', kind: 'interaction', name: 'Start Journey', namespace: [],

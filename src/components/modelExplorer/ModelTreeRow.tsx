@@ -83,6 +83,10 @@ export function nodeKindToPresentationRole(kind: string): SemanticPresentationRo
     case 'state_machine':
     case 'region':
     case 'pseudostate':
+    case 'initial':
+    case 'choice':
+    case 'history':
+    case 'deep-history':
     case 'junction':
     case 'transition':
       return 'state';
@@ -144,10 +148,14 @@ export function getNodeKindIcon(kind: string, _domain: string): React.ReactEleme
       return <LayoutGrid {...iconProps} />;
     case 'state':
     case 'pseudostate':
+    case 'initial':
+    case 'choice':
+    case 'history':
+    case 'deep-history':
     case 'junction':
     case 'transition':
-      if (kind === 'pseudostate') return <Disc {...iconProps} />;
-      if (kind === 'junction') return <GitCommit {...iconProps} />;
+      if (kind === 'pseudostate' || kind === 'initial' || kind === 'history' || kind === 'deep-history') return <Disc {...iconProps} />;
+      if (kind === 'junction' || kind === 'choice') return <GitCommit {...iconProps} />;
       if (kind === 'transition') return <ArrowRight {...iconProps} />;
       return <Square {...iconProps} />;
     case 'unit':

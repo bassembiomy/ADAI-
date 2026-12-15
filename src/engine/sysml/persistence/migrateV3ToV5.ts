@@ -669,7 +669,7 @@ export function migrateRepositoryToV5(repo: SysmlRepository, options: MigrateV5O
 }
 
 function isParametricEndConnector(connector: ConnectorUsage): boolean {
-  const end = (value: unknown): boolean => typeof value === 'object' && value !== null && 'propertyId' in (value as object);
+  const end = (value: unknown): boolean => typeof value === 'object' && value !== null && 'propertyId' in (value as object) && !('path' in (value as object));
   return connector.kind === 'binding' && (end(connector.sourceEnd) || end(connector.targetEnd));
 }
 

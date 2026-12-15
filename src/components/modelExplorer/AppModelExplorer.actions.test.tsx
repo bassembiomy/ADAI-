@@ -639,13 +639,15 @@ describe('AppModelExplorer diagram-context creation', () => {
     const row = container.querySelector('.model-tree-row[data-node-id="sysml:element:parametric-1"]');
     expect(row).not.toBeNull();
     fireEvent.contextMenu(row!);
-    fireEvent.click(screen.getByRole('menuitem', { name: /^Proxy Port$/ }));
+    // A Parametric Diagram shows constraint properties, value properties and bindings (SysML 1.6 §10.2), so the
+    // item created from its row is a value property.
+    fireEvent.click(screen.getByRole('menuitem', { name: /^Value Property$/ }));
     expect(screen.queryByRole('dialog', { name: /Select Type/i })).toBeNull();
 
     expect(calls).toHaveLength(2);
     expect(calls[0]).toMatchObject({
       type: 'createOwnedFeature',
-      intent: { ownerBlockId: 'block-1', portKind: 'proxyPort' },
+      intent: { ownerBlockId: 'block-1', propertyKind: 'value' },
     });
     expect(calls[1]).toMatchObject({
       type: 'addToDiagram',

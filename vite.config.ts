@@ -62,6 +62,13 @@ export default defineConfig({
     allowedHosts: ['.e2b.app'],
   },
   test: {
-    exclude: ['**/node_modules/**', '**/dist/**', '**/.worktrees/**', '**/.agents/**', '**/tests/e2e/**', '**/.kilo/**'],
+    exclude: [
+      '**/node_modules/**', '**/dist/**', '**/.worktrees/**', '**/.agents/**', '**/.kilo/**',
+      // Playwright specs (playwright.config testDir './tests'): run with `npx playwright test`.
+      '**/tests/e2e/**', '**/tests/performance/**',
+      // Plain Node test scripts (node:assert + process.exit, or node:test): run with `node <file>` /
+      // `node --test <file>` (npm run test:security, test:project-files, ...), never by vitest.
+      '**/*.test.cjs', '**/*.test.mjs',
+    ],
   },
 });

@@ -49,7 +49,9 @@ export type SMTestOperation =
       invalidValue: unknown;
     }
   | { kind: 'set-timer'; stateId: string; valueMs: number }
-  | { kind: 'repeat-step'; cycles: number; deltaMs?: number };
+  | { kind: 'repeat-step'; cycles: number; deltaMs?: number }
+  /** Stateflow input event wake-up (no time passes): `SM_Dispatch(&instance, eventEnum)`. */
+  | { kind: 'dispatch-event'; eventEnum: string };
 
 export type SMTestExpectation =
   | { kind: 'active-state'; layerId: string; stateId: string }

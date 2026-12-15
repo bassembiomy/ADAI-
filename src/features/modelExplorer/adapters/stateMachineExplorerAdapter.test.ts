@@ -261,13 +261,13 @@ describe('stateMachineExplorerAdapter', () => {
     expect(harness.snapshot!.diagrams!.some(diagram => diagram.id === createdId)).toBe(true);
   });
 
-  it('returns strictly State, Junction, and X-Bridges State as creatable children for regions', () => {
+  it('returns strictly State, the pseudostates (Initial, Final State, Choice, Junction) and X-Bridges State as creatable children for regions', () => {
     const harness = createSmHarness();
     const adapter = createStateMachineExplorerAdapter(harness);
 
     const caps = adapter.capabilities(['root']);
     const createCaps = caps.filter(c => c.kind === 'createElement').map(c => c.elementKind);
-    expect(createCaps).toEqual(['state', 'junction', 'xBridgesState']);
+    expect(createCaps).toEqual(['state', 'initial', 'final', 'choice', 'junction', 'xBridgesState']);
   });
 
   it('creates an X-Bridges state with isXBridges: true', () => {
@@ -325,7 +325,7 @@ describe('stateMachineExplorerAdapter', () => {
     expect(harness.snapshot!.junctions[0]).toMatchObject({ name: 'J1', color: '#ff9900', parentId: null, type: 'junction', autostart: false });
   });
 
-  it('offers no New Region on a state that already has one', () => {
+  it('offers Add Region on a state that already has one (orthogonal state, UML 2.5.1 §14.2.3.4.3)', () => {
     const harness = createSmHarness();
     const adapter = createStateMachineExplorerAdapter(harness);
     adapter.execute({ type: 'createElement', ownerId: 'root', elementKind: 'state', name: 'P' });
@@ -333,10 +333,10 @@ describe('stateMachineExplorerAdapter', () => {
     const region = () => adapter.capabilities([p.id]).find(c => c.id === 'create:region')!;
     expect(region().enabled).toBe(true);
     expect(adapter.execute({ type: 'createElement', ownerId: p.id, elementKind: 'region' }).committed).toBe(true);
-    expect(region().enabled).toBe(false);
-    const again = adapter.execute({ type: 'createElement', ownerId: p.id, elementKind: 'region' });
-    expect(again.committed).toBe(false);
-    expect(again.diagnostics[0].code).toBe('STATE_REGION_EXISTS');
-    expect(harness.snapshot!.layers.filter(l => l.parentStateId === p.id)).toHaveLength(1);
+    expect(region().enabled).toBe(true);
+    expect(region().label).toBe('Add Region');
+    expect(adapter.execute({ type: 'createElement', ownerId: p.id, elementKind: 'region' }).committed).toBe(true);
+    expect(harness.snapshot!.layers.filter(l => l.parentStateId === p.id)).toHaveLength(2);
   });
+
 });

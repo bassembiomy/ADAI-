@@ -20,7 +20,7 @@ import {
   type ConnectionPolicyDiagnostic,
   type SysmlEndpointFamily,
 } from '../../engine/sysml/connectionPolicy';
-import { isUseCaseRelationshipKind } from '../../engine/sysml/useCases';
+import { detectUseCaseCycles, isUseCaseRelationshipKind } from '../../engine/sysml/useCases';
 import { edgeBadgeLabel } from './edgeNotation';
 import { sysmlObjectLabel } from './sysmlDisplayLabel';
 import { rectContainsPoint, type NestingRect } from './packageNestingLayout';
@@ -39,7 +39,7 @@ export interface UseCaseNodeView {
   /** Use cases only: extension points shown in the compartment, in declaration order. */
   extensionPoints: UseCaseExtensionPointView[];
   /** Use cases only: stored subject (may not be on this diagram). */
-  subjectId?: string;
+  subjectIds?: string[];
   /** Actors only: «external» systems are drawn with the same figure and a keyword. */
   isExternal?: boolean;
 }
@@ -122,7 +122,7 @@ export function clipToNode(node: Pick<UseCaseNodeView, 'kind' | 'bounds'>, towar
 function resolveNode(
   repo: SysmlRepository,
   id: string,
-): Pick<UseCaseNodeView, 'kind' | 'label' | 'extensionPoints' | 'subjectId' | 'isExternal'> | undefined {
+): Pick<UseCaseNodeView, 'kind' | 'label' | 'extensionPoints' | 'subjectIds' | 'isExternal'> | undefined {
   const actor = repo.actors?.[id];
   if (actor) return { kind: 'actor', label: sysmlObjectLabel(actor, 'Actor'), extensionPoints: [], isExternal: actor.isExternal };
   const subject = repo.subjects?.[id];
@@ -137,7 +137,7 @@ function resolveNode(
       .map(epId => repo.extensionPoints?.[epId])
       .filter((ep): ep is NonNullable<typeof ep> => Boolean(ep))
       .map(ep => ({ id: ep.id, label: sysmlObjectLabel(ep, 'Extension Point'), ...(ep.location ? { location: ep.location } : {}) }));
-    return { kind: 'useCase', label: sysmlObjectLabel(useCase, 'Use Case'), extensionPoints, subjectId: useCase.subjectId };
+    return { kind: 'useCase', label: sysmlObjectLabel(useCase, 'Use Case'), extensionPoints, subjectIds: useCase.subjectIds ?? [] };
   }
   const requirement = repo.requirements?.[id];
   if (requirement) return { kind: 'requirement', label: sysmlObjectLabel(requirement, 'Requirement'), extensionPoints: [] };
@@ -240,7 +240,7 @@ export function buildUseCaseDiagramView(
       const ep = relationship.extensionPointId ? repo.extensionPoints?.[relationship.extensionPointId] : undefined;
       if (ep) noteLines.push(`extension point: ${sysmlObjectLabel(ep, 'Extension Point')}`);
       else noteLines.push('extension point: (unresolved)');
-      const condition = relationship.name?.trim();
+      const condition = relationship.condition?.trim();
       if (condition) noteLines.push(`[${condition}]`);
     }
 
@@ -294,6 +294,15 @@ export function subjectContaining(rect: Rect, subjects: readonly Pick<UseCaseNod
     .sort((a, b) => a.bounds.width * a.bounds.height - b.bounds.width * b.bounds.height)[0]?.id;
 }
 
+/**
+ * The `subjectIds` a Use Case created at `bounds` starts with (Cameo): the subject rectangle it is created inside,
+ * so the creation and the assignment are one command. Empty when it is created outside every subject.
+ */
+export function subjectIdsForNewUseCase(bounds: Rect, nodes: readonly Pick<UseCaseNodeView, 'id' | 'kind' | 'bounds'>[]): string[] {
+  const subjectId = subjectContaining(bounds, nodes.filter(node => node.kind === 'subject'));
+  return subjectId ? [subjectId] : [];
+}
+
 export interface SubjectAssignmentProposal {
   useCaseId: string;
   /** Subject currently stored on the use case. */
@@ -303,7 +312,7 @@ export interface SubjectAssignmentProposal {
 }
 
 /**
- * Geometry proposes, the gateway commits: the stored `subjectId` changes only
+ * Geometry proposes, the gateway commits: the stored `subjectIds` change only
  * after the user confirms these proposals.
  *  - a use case drawn inside a subject rectangle that is not its subject → assign;
  *  - a use case whose subject is shown on this diagram but which is drawn
@@ -321,10 +330,16 @@ export function proposeSubjectAssignments(
   for (const node of view.nodes) {
     if (node.kind !== 'useCase' || (only && !only.has(node.id))) continue;
     const derived = subjectContaining(node.bounds, subjects);
-    if (derived && derived !== node.subjectId) {
-      proposals.push({ useCaseId: node.id, fromSubjectId: node.subjectId, toSubjectId: derived });
-    } else if (!derived && node.subjectId && shownSubjects.has(node.subjectId)) {
-      proposals.push({ useCaseId: node.id, fromSubjectId: node.subjectId });
+    const stored = node.subjectIds ?? [];
+    // The subject this use case is being moved out of: one stored on it that is also drawn on this diagram.
+    const shownStored = stored.find(id => shownSubjects.has(id) && id !== derived);
+    if (derived && !stored.includes(derived)) {
+      proposals.push({ useCaseId: node.id, fromSubjectId: shownStored, toSubjectId: derived });
+    } else if (derived && shownStored) {
+      // Drawn inside a subject it already has, and also stored under another one that is shown here but not around it.
+      proposals.push({ useCaseId: node.id, fromSubjectId: shownStored });
+    } else if (!derived && shownStored) {
+      proposals.push({ useCaseId: node.id, fromSubjectId: shownStored });
     }
   }
   return proposals;
@@ -335,7 +350,7 @@ export function subjectMemberIds(view: Pick<UseCaseDiagramView, 'nodes'>, subjec
   const subject = view.nodes.find(node => node.id === subjectId && node.kind === 'subject');
   if (!subject) return [];
   return view.nodes
-    .filter(node => node.kind === 'useCase' && node.subjectId === subjectId && rectContainsPoint(subject.bounds, center(node.bounds)))
+    .filter(node => node.kind === 'useCase' && (node.subjectIds ?? []).includes(subjectId) && rectContainsPoint(subject.bounds, center(node.bounds)))
     .map(node => node.id);
 }
 
@@ -402,6 +417,24 @@ export function checkUseCaseConnection(
         correctiveAction: 'Select the existing relationship instead of creating a second one.',
       }],
     };
+  }
+  if (kind === 'include') {
+    // Same rule as the gateway (validateUseCaseElement): an «include» that closes a cycle is not offered.
+    const edges = Object.values(repo.relationships ?? {})
+      .filter(existing => existing.kind === 'include')
+      .map(existing => ({ from: existing.sourceId, to: existing.targetId }));
+    edges.push({ from: sourceId, to: targetId });
+    const cycle = detectUseCaseCycles(edges);
+    if (cycle && cycle.includes(sourceId)) {
+      return {
+        allowed: false,
+        diagnostics: [{
+          code: 'INCLUDE_CYCLE',
+          message: `Include cycle detected: ${cycle.join(' -> ')}`,
+          correctiveAction: 'Refactor the shared behavior into an independent use case.',
+        }],
+      };
+    }
   }
   return decision;
 }

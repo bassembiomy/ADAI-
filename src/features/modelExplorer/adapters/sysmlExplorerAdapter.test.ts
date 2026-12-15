@@ -187,6 +187,9 @@ describe('sysmlExplorerAdapter', () => {
       type: 'createElement',
       element: block,
     });
+    // A part typed by its own owner with lower bound 1 would contain itself forever (UML §11.2), so the part is typed by another Block.
+    const controllerType: BlockDefinition = { ...block, id: 'block-2', name: 'Block2' };
+    harness.executeCommand({ type: 'createElement', element: controllerType });
     // Set up a diagram presentation with elementIds
     harness.state.diagramPresentations = {
       'bdd-1': { elementIds: [], presentations: {} },
@@ -198,7 +201,7 @@ describe('sysmlExplorerAdapter', () => {
     expect(labels).toContain('Proxy Port');
     expect(labels).not.toContain('Region');
 
-    const result = adapter.execute({ type: 'createElement', ownerId: 'block-1', elementKind: 'part', name: 'controller', typeId: block.id });
+    const result = adapter.execute({ type: 'createElement', ownerId: 'block-1', elementKind: 'part', name: 'controller', typeId: controllerType.id });
     expect(result.committed).toBe(true);
     expect(harness.state.diagramPresentations?.['bdd-1']?.elementIds).not.toContain(result.selectedIds?.[0]);
   });
@@ -390,6 +393,7 @@ describe('sysmlExplorerAdapter', () => {
     harness.executeCommand({ type: 'createElement', element: type });
     harness.executeCommand({ type: 'createElement', element: interfaceType });
     harness.executeCommand({ type: 'createElement', element: { id: 'capability-value', name: 'Voltage', kind: 'valueType', namespace: [], ownerId: 'model' } });
+    harness.executeCommand({ type: 'createElement', element: { id: 'capability-constraint', name: 'Ohm', kind: 'constraintBlock', namespace: [], ownerId: 'model', parameters: [], constraints: [] } });
     const adapter = createSysmlExplorerAdapter(harness);
 
     for (const ownerId of ['model', owner.id]) {
@@ -405,6 +409,7 @@ describe('sysmlExplorerAdapter', () => {
           name: `Created ${capability.elementKind}`,
           typeId: ['ProxyPort', 'proxyPort'].includes(capability.elementKind ?? '') ? interfaceType.id
             : ['ValueProperty', 'valueProperty'].includes(capability.elementKind ?? '') ? 'capability-value'
+              : ['ConstraintProperty', 'constraintProperty'].includes(capability.elementKind ?? '') ? 'capability-constraint'
               : ['PartProperty', 'part', 'sharedPart', 'ReferenceProperty', 'reference', 'FullPort', 'fullPort', 'FlowPort', 'flowPort'].includes(capability.elementKind ?? '') ? type.id : undefined,
         });
         expect(result.committed, `${ownerId}:${capability.elementKind} should commit ${JSON.stringify(result)}`).toBe(true);
@@ -558,14 +563,14 @@ describe('sysmlExplorerAdapter', () => {
     expect(harness.state.diagramPresentations?.[id]?.elementIds).toEqual([]);
   });
 
-  it('offers and creates a repository-backed Use Case Diagram under Model and Package owners only', () => {
+  it('offers and creates a repository-backed Use Case Diagram under Model, Package and Block owners (UML Classifier::ownedUseCase)', () => {
     const harness = createTestHarness();
     const adapter = createSysmlExplorerAdapter(harness);
     expect(adapter.capabilities(['model'])).toContainEqual(expect.objectContaining({ kind: 'createDiagram', elementKind: 'useCase' }));
     const packageId = adapter.execute({ type: 'createElement', ownerId: 'model', elementKind: 'package', name: 'Flight' }).selectedIds![0];
     expect(adapter.capabilities([packageId])).toContainEqual(expect.objectContaining({ kind: 'createDiagram', elementKind: 'useCase' }));
     const blockId = adapter.execute({ type: 'createElement', ownerId: packageId, elementKind: 'block', name: 'Aircraft' }).selectedIds![0];
-    expect(adapter.capabilities([blockId]).some(c => c.kind === 'createDiagram' && c.elementKind === 'useCase')).toBe(false);
+    expect(adapter.capabilities([blockId]).some(c => c.kind === 'createDiagram' && c.elementKind === 'useCase')).toBe(true);
 
     const result = adapter.execute({ type: 'createDiagram', ownerId: packageId, diagramKind: 'useCase', name: 'Flight use cases' });
     expect(result.committed).toBe(true);
@@ -573,7 +578,9 @@ describe('sysmlExplorerAdapter', () => {
     expect(harness.state.repository.diagrams[id]).toMatchObject({ id, diagramKind: 'useCase', ownerId: packageId, name: 'Flight use cases' });
 
     const blockOwned = adapter.execute({ type: 'createDiagram', ownerId: blockId, diagramKind: 'useCase' });
-    expect(blockOwned.committed).toBe(false);
+    expect(blockOwned.committed).toBe(true);
+    const requirementId = adapter.execute({ type: 'createElement', ownerId: packageId, elementKind: 'requirement', name: 'R' }).selectedIds![0];
+    expect(adapter.execute({ type: 'createDiagram', ownerId: requirementId, diagramKind: 'useCase' }).committed).toBe(false);
   });
 
   it('offers Show Contents for a Package on a Package Diagram and presents owned members', () => {
@@ -688,6 +695,27 @@ describe('sysmlExplorerAdapter', () => {
     });
     expect(result.impact?.invalidated).toEqual([]);
     expect(result.impactHash).toEqual(expect.any(String));
+  });
+
+  it('lists the Part Properties and Ports deleted with a Block in the delete confirmation (Cameo)', () => {
+    const repository = createEmptyRepository();
+    repository.definitions.vehicle = {
+      id: 'vehicle', name: 'Vehicle', kind: 'block', namespace: [], ownerId: 'model', isAbstract: false, isLeaf: false,
+      properties: [{ id: 'vehicle-prop1', name: 'prop1', kind: 'part', multiplicity: { lower: 1, upper: 1, ordered: false, unique: true } }],
+      ports: [{ id: 'vehicle-p1', name: 'p1', kind: 'standard', direction: 'inout', isConjugated: false, multiplicity: { lower: 1, upper: 1, ordered: false, unique: true } }],
+      operations: [], constraints: [],
+    } as any;
+    repository.requirements.req = {
+      id: 'req', name: 'Req', kind: 'requirement', namespace: [], ownerId: 'model', requirementId: 'REQ-1', text: 't', status: 'draft', version: '1.0',
+    } as RequirementDefinition;
+    repository.relationships.sat = { id: 'sat', kind: 'satisfy', sourceId: 'vehicle', targetId: 'req' } as SysmlRelationship;
+    const adapter = createSysmlExplorerAdapter(createTestHarness(createSysmlGatewayState(repository)));
+
+    const result = adapter.execute({ type: 'delete', elementIds: ['vehicle'] });
+
+    expect(result.committed).toBe(false);
+    expect(result.impact?.descendants).toEqual(['vehicle-p1', 'vehicle-prop1']);
+    expect(result.impact?.relationships).toEqual(['sat']);
   });
 
   it('copies and pastes a Block with owned PartProperty, preserving internal references', () => {

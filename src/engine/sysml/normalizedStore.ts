@@ -221,6 +221,9 @@ function unindexEntity(store: NormalizedSysmlStore, id: string, entity: SysmlEnt
   if ('subjectId' in entity && typeof entity.subjectId === 'string') {
     removeFromIndex(indexes.subjectId, entity.subjectId, id);
   }
+  if ('subjectIds' in entity && Array.isArray(entity.subjectIds)) {
+    for (const subjectId of entity.subjectIds) removeFromIndex(indexes.subjectId, subjectId, id);
+  }
 
   // useCaseId
   if ('useCaseId' in entity && typeof entity.useCaseId === 'string') {
@@ -294,6 +297,9 @@ function indexEntity(
   // subjectId
   if ('subjectId' in entity && typeof entity.subjectId === 'string') {
     addToIndex(indexes.subjectId, entity.subjectId, id);
+  }
+  if ('subjectIds' in entity && Array.isArray(entity.subjectIds)) {
+    for (const subjectId of entity.subjectIds) addToIndex(indexes.subjectId, subjectId, id);
   }
 
   // useCaseId
@@ -774,7 +780,7 @@ export function projectNormalizedDiagram(
   // Helper to project a definition
   const projectDef = (def: SysmlDefinition | ActorDefinition | SubjectDefinition | UseCaseDefinition) => {
     const coords = coordinatesFor(def.id);
-    const dependencyKey = def.kind === 'block'
+    const dependencyKey = def.kind === 'block' || def.kind === 'interface'
       ? `${(def.properties ?? []).map(property => `${property.typeId}:${store.definitions.get(property.typeId)?.name ?? property.typeId}`).join('|')}::satisfies:${(satisfiedReqIdsBySource.get(def.id) ?? []).slice().sort().join('|')}`
       : undefined;
     const cached = entityCache.blocks.get(def.id);
@@ -812,6 +818,7 @@ export function projectNormalizedDiagram(
           kind: prop.kind,
           type: store.definitions.get(prop.typeId)?.name ?? prop.typeId,
           typeId: prop.typeId,
+          ...(prop.kind === 'flow' ? { direction: prop.direction ?? 'inout' } : {}),
           multiplicity: formatMultiplicityText(prop.multiplicity),
           unit: (prop as any).unit,
           dimension: (prop as any).dimension,
@@ -833,7 +840,18 @@ export function projectNormalizedDiagram(
         y: coords?.y ?? 0,
         width: coords?.width ?? 140,
         height: coords?.height ?? 80,
-        properties: [],
+        // An InterfaceBlock's flow properties (SysML 1.6 §9.3.2.7).
+        properties: def.kind === 'interface'
+          ? (def.properties ?? []).map(prop => ({
+              id: prop.id,
+              name: prop.name,
+              kind: prop.kind,
+              direction: prop.direction ?? 'inout',
+              type: store.definitions.get(prop.typeId)?.name ?? prop.typeId,
+              typeId: prop.typeId,
+              multiplicity: formatMultiplicityText(prop.multiplicity),
+            }))
+          : [],
         operations: [],
         constraints: [],
         ports: [],
@@ -863,6 +881,7 @@ export function projectNormalizedDiagram(
       assignedTo: req.owner,
       source: req.source,
       rationale: req.rationale,
+      attachedFiles: req.attachments,
       version: req.version,
       baselineId: req.baselineId,
       x: coords?.x ?? 0,

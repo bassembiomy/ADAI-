@@ -1,3 +1,4 @@
+import { portFilesToC90 } from './stateMachine/smC90Portability';
 import { v4 as uuidv4 } from 'uuid';
 import { 
   VariableType, VariableDef, StateData, JunctionData, TransitionData, Layer, ErrorItem 
@@ -2907,9 +2908,13 @@ export const generateMISRACCode = (
     includeVerificationPackage?: boolean;
     legacyFlatLayout?: boolean;
     requirementLinks?: ReadonlyMap<string, readonly string[]>;
+    /** SysML Signal id -> name, so signal triggers of transitions become SM_EVT_SIG_<NAME> events. */
+    signalNames?: ReadonlyMap<string, string>;
+    /** Operations of the state machine's context block (call trigger validation). */
+    operationSignatures?: readonly string[];
   } = {},
 ): { files: { name: string; content: string }[]; errors: ErrorItem[]; warnings: string[] } => {
-  const frontEnd = runSmFrontEnd(chart, { requirementLinks: options.requirementLinks });
+  const frontEnd = runSmFrontEnd(chart, { requirementLinks: options.requirementLinks, signalNames: options.signalNames, operationSignatures: options.operationSignatures });
   const { errors, warnings } = frontEnd;
   const built = { ir: frontEnd.ir };
 
@@ -2920,7 +2925,7 @@ export const generateMISRACCode = (
   const hilWarnings: string[] = [];
   const hilErrors: string[] = [];
   const hilFiles = chart.hilConfig?.enabled === true
-    ? generateHALCode(chart.hilConfig, chart.variables, hilWarnings, options.includeTestShims === true ? undefined : hilErrors)
+    ? generateHALCode(chart.hilConfig, chart.variables, hilWarnings, options.includeTestShims === true ? undefined : hilErrors, built.ir.verification.cStandard)
     : [];
   if (hilErrors.length > 0) {
     return { files: [], errors: hilErrors.map(message => ({ id: uuidv4(), type: 'error' as const, message, timestamp: new Date(), source: 'HIL Production Validator' })), warnings: [...warnings, ...hilWarnings] };
@@ -2969,8 +2974,9 @@ export const generateMISRACCode = (
         ...file,
         name: file.name.slice('production/'.length),
       }));
+  const outputFiles = [...combinedFiles, ...flatAliases];
   return {
-    files: [...combinedFiles, ...flatAliases].map((file) => {
+    files: (built.ir.verification.cStandard === 'c90' ? portFilesToC90(outputFiles) : outputFiles).map((file) => {
       if (options.includeTestShims === true && file.name.endsWith('integration_manifest.json')) {
         const manifest = JSON.parse(file.content);
         return { ...file, content: JSON.stringify({ ...manifest, flashBlocked: true, blockReasons: [...new Set([...(manifest.blockReasons ?? []), 'SIMULATION_TEST_SHIMS'])] }, null, 2) + '\n' };

@@ -5,16 +5,16 @@ import { transitionRequirementStatus } from '../engine/sysml/requirements';
 /** The fields a RequirementDefinition really stores (plus its name and owning package). */
 const REQUIREMENT_FIELDS = new Set([
   'name', 'ownerId', 'requirementId', 'text', 'status', 'version', 'baselineId', 'source', 'rationale',
-  'owner', 'risk', 'priority', 'copiedFromId',
+  'owner', 'risk', 'priority', 'copiedFromId', 'attachments',
 ]);
 /** BlockData names the property panels use, mapped to the RequirementDefinition field they project. */
-const BLOCK_KEY_TO_REQUIREMENT_FIELD: Record<string, string> = { reqId: 'requirementId', description: 'text', assignedTo: 'owner' };
+const BLOCK_KEY_TO_REQUIREMENT_FIELD: Record<string, string> = { reqId: 'requirementId', description: 'text', assignedTo: 'owner', attachedFiles: 'attachments' };
 const LOWERCASE_ENUM_FIELDS = new Set(['status', 'risk', 'priority']);
 
 /**
  * Turns a BlockData-style edit of a requirement into a patch of RequirementDefinition fields:
  * reqId/description/assignedTo become requirementId/text/owner, enum values are stored lowercase,
- * and keys the requirement does not have (verificationMethod, attachedFiles, ...) are not written.
+ * and keys the requirement does not have (verificationMethod, layerId, ...) are not written.
  */
 export function toRequirementPatch(patch: Record<string, unknown>): Record<string, unknown> {
   const result: Record<string, unknown> = {};

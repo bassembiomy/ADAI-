@@ -1,4 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
+import { openDefaultDiagram, createPackageDiagram } from './sysmlNavigation';
 
 async function openModeler(page: Page) {
   await page.goto('/');
@@ -55,7 +56,7 @@ async function createSatisfyFromTree(page: Page, source: Locator) {
 test.describe('SysML Model Explorer deletion and rejected-command feedback', () => {
   test('shows gateway diagnostics and confirms Block deletion with owned feature and relationship impact', async ({ page }) => {
     await openModeler(page);
-    await page.getByRole('button', { name: 'SysML BDD' }).click();
+    await openDefaultDiagram(page, 'bdd');
 
     const vehicle = await createBlock(page, 'Vehicle');
     await createBlock(page, 'Motor');
@@ -64,11 +65,17 @@ test.describe('SysML Model Explorer deletion and rejected-command feedback', () 
     await filterTree(page, 'Vehicle');
     await vehicle.row.click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Part Property', exact: true }).click();
-    await filterTree(page, 'part');
-    await expect.poll(async () => page.locator('.model-tree-row[data-kind="part"]').count())
+    // The Part Property is an owned property of Vehicle; the containment-tree filter finds it by its name
+    // (Cameo quick filter: every named element, owned features included).
+    const vehicleProperties = () => page.evaluate(id => ((window as any).__sysmlRepository.definitions[id]?.properties ?? [])
+      .map((p: any) => ({ id: p.id, name: p.name })), vehicle.id);
+    await expect.poll(async () => (await vehicleProperties()).length).toBe(1);
+    const [partProperty] = await vehicleProperties();
+    await filterTree(page, partProperty.name);
+    await expect.poll(async () => page.locator(`.model-tree-row[data-kind="PartProperty"][data-semantic-id="${partProperty.id}"]`).count())
       .toBe(1);
 
-    await page.getByRole('button', { name: 'Requirements', exact: true }).click();
+    await openDefaultDiagram(page, 'requirements');
     await filterTree(page, 'Requirement');
     const idsBeforeRequirement = new Set(await semanticIdsInTree(page));
     await page.getByRole('button', { name: '+ Requirement', exact: true }).click();
@@ -98,7 +105,7 @@ test.describe('SysML Model Explorer deletion and rejected-command feedback', () 
     // and Requirements presentation must appear in the gateway impact confirmation.
     await vehicle.row.click({ button: 'right' });
     await page.getByRole('menuitem', { name: /^Delete from Model/ }).click();
-    const impactDialog = page.getByRole('dialog', { name: 'Confirm Structural Move' });
+    const impactDialog = page.getByRole('dialog', { name: 'Confirm Delete from Model' });
     await expect(impactDialog).toBeVisible();
     await expect(impactDialog.getByText(/Included Descendant Elements \(1\)/)).toBeVisible();
     await expect(impactDialog.getByText(/Affected Relationships \(1\)/)).toBeVisible();
@@ -107,8 +114,9 @@ test.describe('SysML Model Explorer deletion and rejected-command feedback', () 
     await impactDialog.getByRole('button', { name: 'Confirm', exact: true }).click();
 
     await expect(vehicle.row).toHaveCount(0);
-    await filterTree(page, 'part');
-    await expect(page.locator('.model-tree-row[data-kind="part"]')).toHaveCount(0);
+    await filterTree(page, partProperty.name);
+    await expect(page.locator(`.model-tree-row[data-semantic-id="${partProperty.id}"]`)).toHaveCount(0);
+    expect(await page.evaluate(id => Boolean((window as any).__sysmlRepository.definitions[id]), vehicle.id)).toBe(false);
     await filterTree(page, 'Requirement');
     await expect(requirementRow).toHaveCount(1);
     await expect(satisfyLink).toHaveCount(0);

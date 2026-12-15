@@ -17,9 +17,22 @@ const devTarget = resolveTargetExecutable({
   projectDir: 'C:\\Project',
   isPackaged: false,
 });
-assert.ok(
-  typeof devTarget === 'string' && (devTarget.includes('electron.exe') || devTarget.includes('ADIA.exe') || devTarget.includes('node.exe')),
-  `Expected valid executable path, got: ${devTarget}`
-);
+// The dev fallback returns the first executable that really exists: the built ADIA.exe, the given electronPath,
+// the installed electron binary (`require('electron')`, named `electron` without `.exe` off Windows), else execPath.
+// The Windows paths above do not exist on Linux/macOS, so the expected value is derived from the same prerequisites.
+const fs = require('fs');
+const path = require('path');
+let installedElectron = null;
+try {
+  const e = require('electron');
+  if (typeof e === 'string' && fs.existsSync(e)) installedElectron = e;
+} catch {}
+const builtApp = path.resolve(__dirname, '../out/ADIA-win32-x64/ADIA.exe');
+const expectedDevTarget = fs.existsSync(builtApp)
+  ? builtApp
+  : fs.existsSync('C:\\Project\\node_modules\\electron\\dist\\electron.exe')
+    ? 'C:\\Project\\node_modules\\electron\\dist\\electron.exe'
+    : installedElectron || 'C:\\Node\\node.exe';
+assert.strictEqual(devTarget, expectedDevTarget, `Expected ${expectedDevTarget}, got: ${devTarget}`);
 
 console.log('All register_file_association tests PASSED.');

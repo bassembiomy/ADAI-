@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { openDefaultDiagram, createPackageDiagram } from './sysmlNavigation';
 
 test.describe('SysML Cameo-style existing element presentation', () => {
   test('displays an existing repository Block and connects it to a Requirement', async ({ page }) => {
@@ -11,12 +12,12 @@ test.describe('SysML Cameo-style existing element presentation', () => {
       await intro.first().waitFor({ state: 'detached', timeout: 10000 }).catch(() => {});
     }
 
-    await page.getByRole('button', { name: 'SysML BDD' }).click();
+    await openDefaultDiagram(page, 'bdd');
     await page.getByRole('button', { name: 'Block', exact: true }).click();
     const blockItem = page.locator('[role="treeitem"]:has-text("Block")').last();
     await expect(blockItem).toBeVisible({ timeout: 15000 });
 
-    await page.getByRole('button', { name: 'Requirements', exact: true }).click();
+    await openDefaultDiagram(page, 'requirements');
     const treeRows = page.locator('.model-tree-row[data-semantic-id]');
     const existingIds = new Set(await treeRows.evaluateAll(rows => rows.map(row => row.getAttribute('data-semantic-id'))));
     await page.getByRole('button', { name: '+ Requirement', exact: true }).click();

@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { openDefaultDiagram, createPackageDiagram, openNewBlockIbd } from './sysmlNavigation';
 
 /**
  * Task 7 — SysML BDD, Package Diagram, and Navigation Parity Browser Gate
@@ -63,7 +64,12 @@ async function reloadAndReopenProject(page: import('@playwright/test').Page, sav
   await page.reload();
   await page.waitForLoadState('domcontentloaded');
   await dismissOverlay(page);
+  await page.waitForFunction(() => Boolean((window as any).__adiaTestHooks?.getRenderedHydrationSequence), null, { timeout: 30000 });
+  const sequenceBefore = await page.evaluate(() => (window as any).__adiaTestHooks.getRenderedHydrationSequence());
   await page.locator('input[type="file"][accept=".adia,.json"]').setInputFiles(savedPath);
+  // The file is read and hydrated asynchronously: wait until the reopened project is committed and rendered.
+  await expect.poll(() => page.evaluate(() => (window as any).__adiaTestHooks.getRenderedHydrationSequence()), { timeout: 15000 })
+    .toBeGreaterThan(sequenceBefore);
 }
 
 test.describe('SysML BDD, Package Diagram, and Navigation Parity E2E Gate', () => {
@@ -78,7 +84,7 @@ test.describe('SysML BDD, Package Diagram, and Navigation Parity E2E Gate', () =
     await page.evaluate(() => {
       const execute = (window as any).__sysmlExecuteCommand;
       execute({
-        type: 'createAndPresent', diagramId: 'bdd',
+        type: 'createAndPresent', diagramId: 'adia-default-bdd',
         element: {
           id: 'bdd-assign-controller', name: 'Controller', kind: 'block', namespace: [], ownerId: 'model',
           isAbstract: false, isLeaf: false, properties: [], ports: [], operations: [], constraints: [],
@@ -86,7 +92,7 @@ test.describe('SysML BDD, Package Diagram, and Navigation Parity E2E Gate', () =
         presentation: { x: 180, y: 160, width: 220, height: 150 },
       });
       execute({
-        type: 'createAndPresent', diagramId: 'requirements',
+        type: 'createAndPresent', diagramId: 'adia-default-requirements',
         element: {
           id: 'bdd-assign-req', name: 'Controller shall regulate output', kind: 'requirement', namespace: [], ownerId: 'model',
           requirementId: 'REQ-BDD-001', text: 'Controller shall regulate output.', status: 'draft', version: '1.0',
@@ -130,7 +136,7 @@ test.describe('SysML BDD, Package Diagram, and Navigation Parity E2E Gate', () =
       const execute = (window as any).__sysmlExecuteCommand;
       execute({
         type: 'createAndPresent',
-        diagramId: 'bdd',
+        diagramId: 'adia-default-bdd',
         element: {
           id: 'blk-engine',
           name: 'Engine',
@@ -148,7 +154,7 @@ test.describe('SysML BDD, Package Diagram, and Navigation Parity E2E Gate', () =
       });
       execute({
         type: 'createAndPresent',
-        diagramId: 'bdd',
+        diagramId: 'adia-default-bdd',
         element: {
           id: 'blk-controller',
           name: 'Controller',
@@ -166,7 +172,7 @@ test.describe('SysML BDD, Package Diagram, and Navigation Parity E2E Gate', () =
       });
       execute({
         type: 'createOwnedFeature',
-        diagramId: 'bdd',
+        diagramId: 'adia-default-bdd',
         intent: {
           featureKind: 'property',
           featureId: 'prop-ctrl',
@@ -297,7 +303,7 @@ test.describe('SysML BDD, Package Diagram, and Navigation Parity E2E Gate', () =
       const execute = (window as any).__sysmlExecuteCommand;
       execute({
         type: 'createAndPresent',
-        diagramId: 'bdd',
+        diagramId: 'adia-default-bdd',
         element: {
           id: 'blk-chassis',
           name: 'Chassis',
@@ -315,7 +321,7 @@ test.describe('SysML BDD, Package Diagram, and Navigation Parity E2E Gate', () =
       });
       execute({
         type: 'createAndPresent',
-        diagramId: 'bdd',
+        diagramId: 'adia-default-bdd',
         element: {
           id: 'blk-wheel',
           name: 'Wheel',
@@ -333,12 +339,9 @@ test.describe('SysML BDD, Package Diagram, and Navigation Parity E2E Gate', () =
       });
     });
 
-    // Enter Chassis block into its IBD context via tree double-click
-    await filterTree(page, 'Chassis');
-    const chassisRow = page.locator('[data-semantic-id="blk-chassis"]').first();
-    await expect(chassisRow).toBeVisible();
-    await chassisRow.dblclick();
-    await page.waitForTimeout(400);
+    // Enter Chassis block into its IBD context: create its IBD from the tree (a double-click on a Block that owns no
+    // IBD does not create one in Cameo).
+    await openNewBlockIbd(page, 'blk-chassis');
 
     // Check diagram mode is now IBD
     await expect.poll(async () => {
@@ -350,26 +353,19 @@ test.describe('SysML BDD, Package Diagram, and Navigation Parity E2E Gate', () =
     await expect(partBtn).toBeVisible({ timeout: 5000 });
     await partBtn.click();
 
-    // Verify TypeSelectionPrompt opens
-    const typeDialog = page.locator('[role="dialog"][aria-labelledby="type-selection-title"]');
-    await expect(typeDialog).toBeVisible({ timeout: 5000 });
-
-    // Owner chooser should NOT exist
+    // The IBD "Part" tool no longer opens a type chooser: the part is created directly in the opened Block, and no
+    // owner chooser appears. Its type is then set in the Properties panel ("Type"), as in Cameo's Specification.
+    await expect(page.locator('[role="dialog"][aria-labelledby="type-selection-title"]')).toHaveCount(0);
     await expect(page.locator('text="Select Owner"')).toHaveCount(0);
+    const typeSelect = page.locator('select#field-typeId');
+    await expect(typeSelect).toBeVisible();
+    await typeSelect.selectOption({ label: 'Wheel' });
 
-    // Select Wheel candidate and confirm
-    const wheelBtn = typeDialog.locator('button:has-text("Wheel")').first();
-    await wheelBtn.click();
-    const confirmBtn = typeDialog.locator('button:has-text("Confirm")').first();
-    await confirmBtn.click();
-    await page.waitForTimeout(400);
-
-    // Verify Part was created in repository with blk-chassis as owner
+    // Verify the Part Property was created as an owned property of blk-chassis, typed by Wheel
     await expect.poll(async () => {
       return page.evaluate(() => {
         const repo = (window as any).__sysmlRepository;
-        const usages = Object.values(repo?.usages ?? {}) as any[];
-        return usages.some(u => u.kind === 'part' && u.typeId === 'blk-wheel' && u.ownerId === 'blk-chassis');
+        return (repo?.definitions?.['blk-chassis']?.properties ?? []).some((p: any) => p.typeId === 'blk-wheel');
       });
     }).toBe(true);
 
@@ -465,9 +461,14 @@ test.describe('SysML BDD, Package Diagram, and Navigation Parity E2E Gate', () =
       });
     });
 
-    // Enter blk-motor
+    // Enter blk-motor. Cameo: a Block's IBD is created explicitly (here through the gateway, as the tree "Internal
+    // Block Diagram" action does); a double-click on the Block then opens that owned IBD.
+    await page.evaluate(() => (window as any).__sysmlExecuteCommand({
+      type: 'createDiagram',
+      diagram: { id: 'ibd-motor', name: 'Motor IBD', kind: 'diagram', diagramKind: 'ibd', namespace: [], ownerId: 'blk-motor', contextElementId: 'blk-motor' },
+    }));
     await page.locator('g[data-semantic-id="blk-motor"]').first().dblclick();
-    await page.waitForTimeout(300);
+    await expect.poll(async () => page.evaluate(() => (window as any).__adiaTestHooks?.getActiveDiagramId?.())).toBe('ibd-motor');
     expect(await page.evaluate(() => (window as any).__adiaTestHooks?.getDiagramMode?.())).toBe('ibd');
 
     // Click Root breadcrumb
@@ -512,6 +513,18 @@ test.describe('SysML BDD, Package Diagram, and Navigation Parity E2E Gate', () =
           kind: 'package',
           namespace: [],
           ownerId: 'pkg-parent',
+        },
+      });
+      // A Package outside ParentPackage: a Package may not import its own descendants or ancestors, and an Element
+      // Import may not import an element its namespace already owns (UML 2.5 namespace membership, engine review).
+      execute({
+        type: 'createElement',
+        element: {
+          id: 'pkg-lib',
+          name: 'LibraryPackage',
+          kind: 'package',
+          namespace: [],
+          ownerId: 'model',
         },
       });
       execute({
@@ -563,6 +576,17 @@ test.describe('SysML BDD, Package Diagram, and Navigation Parity E2E Gate', () =
         diagramId: 'diag-pkg-test',
         elementIds: ['pkg-parent'],
       });
+      execute({
+        type: 'addToDiagram',
+        diagramId: 'diag-pkg-test',
+        elementIds: ['pkg-lib'],
+      });
+      execute({
+        type: 'updatePresentation',
+        diagramId: 'diag-pkg-test',
+        elementId: 'pkg-lib',
+        presentation: { x: 820, y: 60, width: 220, height: 140 },
+      });
     });
 
     // Check relationship buttons on Package Diagram toolbar: Generalization, Package Import, Access, Element Import, Package Merge, Dependency
@@ -594,9 +618,9 @@ test.describe('SysML BDD, Package Diagram, and Navigation Parity E2E Gate', () =
     // The resulting semantic relationship and its canvas projection must both exist.
     const relationshipGestures = [
       { label: 'Generalization', kind: 'generalization', source: 'blk-derived', target: 'blk-base' },
-      { label: 'Package Import', kind: 'packageImport', source: 'pkg-parent', target: 'pkg-sub' },
-      { label: 'Access', kind: 'packageImport', source: 'pkg-sub', target: 'pkg-parent', visibility: 'private' },
-      { label: 'Element Import', kind: 'elementImport', source: 'pkg-parent', target: 'blk-base' },
+      { label: 'Package Import', kind: 'packageImport', source: 'pkg-parent', target: 'pkg-lib' },
+      { label: 'Access', kind: 'packageImport', source: 'pkg-sub', target: 'pkg-lib', visibility: 'private' },
+      { label: 'Element Import', kind: 'elementImport', source: 'pkg-lib', target: 'blk-base' },
       { label: 'Package Merge', kind: 'packageMerge', source: 'pkg-parent', target: 'pkg-sub' },
       { label: 'Dependency', kind: 'dependency', source: 'blk-derived', target: 'blk-base' },
     ] as const;
@@ -658,7 +682,7 @@ test.describe('SysML BDD, Package Diagram, and Navigation Parity E2E Gate', () =
       for (const [id, name, x] of [['blk-alpha', 'Alpha', 120], ['blk-beta', 'Beta', 420]]) {
         execute({
           type: 'createAndPresent',
-          diagramId: 'bdd',
+          diagramId: 'adia-default-bdd',
           element: {
             id,
             name,
@@ -697,10 +721,23 @@ test.describe('SysML BDD, Package Diagram, and Navigation Parity E2E Gate', () =
     await page.locator('button:has-text("Root")').first().click();
     await expect.poll(async () => page.evaluate(() => (window as any).__adiaTestHooks?.getDiagramMode?.())).toBe('bdd');
 
+    // W6 / Cameo: a double-click on a Block that owns no IBD opens its Specification and creates no diagram.
+    const diagramCount = () => page.evaluate(() => Object.keys((window as any).__sysmlRepository.diagrams).length);
+    const diagramsBefore = await diagramCount();
     await filterTree(page, 'Beta');
     await page.locator('[data-semantic-id="blk-beta"]').first().dblclick();
-    await expect.poll(async () => page.evaluate(() => (window as any).__adiaTestHooks?.getDiagramMode?.())).toBe('ibd');
-    await expect.poll(async () => page.evaluate(() => (window as any).__adiaTestHooks?.getActiveDiagramId?.())).toBe('blk-beta');
+    await page.waitForTimeout(300);
+    expect(await diagramCount()).toBe(diagramsBefore);
+    expect(await page.evaluate(() => (window as any).__adiaTestHooks?.getDiagramMode?.())).toBe('bdd');
+
+    // The IBD is created explicitly from the Block's context menu; it is then a real diagram owned by the Block.
+    await filterTree(page, '');
+    await openNewBlockIbd(page, 'blk-beta');
+    await expect.poll(async () => page.evaluate(() => {
+      const id = (window as any).__adiaTestHooks?.getActiveDiagramId?.();
+      const diagram = (window as any).__sysmlRepository.diagrams[id];
+      return diagram ? `${diagram.diagramKind}:${diagram.ownerId}:${diagram.contextElementId}` : id;
+    })).toBe('ibd:blk-beta:blk-beta');
     expect(await page.evaluate(() => (window as any).__adiaTestHooks?.getNavigationStack?.())).toEqual(
       expect.arrayContaining([expect.objectContaining({ diagramKind: 'bdd' })]),
     );
@@ -810,7 +847,6 @@ test.describe('SysML BDD, Package Diagram, and Navigation Parity E2E Gate', () =
     // 5. Saves/reloads using existing helpers and asserts both [data-diagram-id] tabs and active exact ID survive
     const saved = await saveProject(page, 'bdd-a-b-workspace.adia');
     await reloadAndReopenProject(page, saved);
-    await page.waitForTimeout(400);
 
     const tabA = page.locator(`[data-diagram-id="${diagramIdA}"]`);
     const tabB = page.locator(`[data-diagram-id="${diagramIdB}"]`);
@@ -848,12 +884,8 @@ test.describe('SysML BDD, Package Diagram, and Navigation Parity E2E Gate', () =
     await page.locator(`[data-diagram-id="${diagramIdB}"]`).first().click();
     await expect.poll(() => page.evaluate(() => (window as any).__adiaTestHooks?.getActiveDiagramId?.())).toBe(diagramIdB);
 
-    // Enter blk-beta-b
-    await filterTree(page, 'BlockBetaB');
-    const blockBRow = page.locator('.model-tree-row[data-semantic-id="blk-beta-b"]').first();
-    await expect(blockBRow).toBeVisible();
-    await blockBRow.dblclick();
-    await expect.poll(() => page.evaluate(() => (window as any).__adiaTestHooks?.getDiagramMode?.())).toBe('ibd');
+    // Enter blk-beta-b: create its IBD from the tree (a double-click on a Block that owns no IBD does not create one)
+    await openNewBlockIbd(page, 'blk-beta-b');
 
     // Click Root breadcrumb
     const rootBreadcrumb = page.locator('button:has-text("Root")').first();
@@ -898,24 +930,23 @@ test.describe('SysML BDD, Package Diagram, and Navigation Parity E2E Gate', () =
     });
     expect(result.committed).toBe(true);
 
-    // 3. Open the diagram and verify activeDiagramId
-    await page.evaluate((id) => {
-      (window as any).__adiaTestHooks?.openExactDiagram?.(id);
-    }, 'pkg-diag-powertrain');
-
-    const activeId = await page.evaluate(() => (window as any).__adiaTestHooks?.getActiveDiagramId?.());
-    expect(activeId).toBe('pkg-diag-powertrain');
+    // 3. Open the diagram from its containment-tree row (double-click) and verify activeDiagramId
+    const openFromTree = async () => {
+      await filterTree(page, 'Powertrain');
+      const row = page.locator('.model-tree-row[data-semantic-id="pkg-diag-powertrain"]').first();
+      await expect(row).toBeVisible();
+      await row.dblclick();
+      await expect.poll(() => page.evaluate(() => (window as any).__adiaTestHooks?.getActiveDiagramId?.())).toBe('pkg-diag-powertrain');
+      expect(await page.evaluate(() => (window as any).__adiaTestHooks?.getDiagramMode?.())).toBe('package');
+    };
+    await openFromTree();
 
     // 4. Save and reload project
     const savedPath = await saveProject(page, 'pkg-diag-test.adia');
     await reloadAndReopenProject(page, savedPath);
 
     // 5. Open the restored diagram and verify
-    await page.evaluate((id) => {
-      (window as any).__adiaTestHooks?.openExactDiagram?.(id);
-    }, 'pkg-diag-powertrain');
-
-    const restoredId = await page.evaluate(() => (window as any).__adiaTestHooks?.getActiveDiagramId?.());
-    expect(restoredId).toBe('pkg-diag-powertrain');
+    expect(await page.evaluate(() => (window as any).__sysmlRepository.diagrams['pkg-diag-powertrain']?.ownerId)).toBe('pkg-powertrain');
+    await openFromTree();
   });
 });

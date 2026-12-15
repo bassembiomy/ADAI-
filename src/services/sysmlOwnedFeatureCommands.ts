@@ -34,7 +34,7 @@ export interface CreateOwnedPortIntent {
 export interface CreateOwnedPropertyIntent {
   ownerBlockId?: string;
   activeBlockId?: string;
-  propertyKind: 'part' | 'reference' | 'value' | 'flow';
+  propertyKind: 'part' | 'reference' | 'value' | 'flow' | 'constraint';
   typeId?: string;
   name?: string;
   diagramId?: string;
@@ -56,11 +56,13 @@ export type OwnedFeatureIntent =
   | {
       featureKind: 'property';
       ownerBlockId: string;
-      propertyKind: 'part' | 'reference' | 'value' | 'flow';
+      propertyKind: 'part' | 'reference' | 'value' | 'flow' | 'constraint';
       /** Omitted: value/flow stay untyped; part/reference get a new Block type. */
       typeId?: string;
       name?: string;
       featureId?: string;
+      /** Flow properties only (SysML 1.6 §9.3.2.7); omitted → 'inout'. */
+      direction?: 'in' | 'out' | 'inout';
     };
 
 export interface CreateOwnedFeatureCommand {
@@ -154,6 +156,7 @@ export function createPropertyDefinitionFromIntent(
     kind: intent.propertyKind,
     typeId: intent.typeId ?? '',
     multiplicity: { lower: 1, upper: 1, ordered: false, unique: true },
+    ...(intent.propertyKind === 'flow' ? { direction: intent.direction ?? 'inout' } : {}),
   };
 }
 
@@ -250,6 +253,11 @@ export function isCompatiblePortType(definition: SysmlDefinition | undefined, po
   }
 }
 
+/** A value property is typed by a DataType: a ValueType or an Enumeration (SysML 1.6 §8.3.2.15, Cameo "values"). */
+export function isValuePropertyTypeKind(definition: SysmlDefinition | undefined): boolean {
+  return isValueTypeDefinitionKind(definition) || definition?.kind === 'enumeration';
+}
+
 /** Property type compatibility by semantic kind. */
 export function isCompatiblePropertyType(
   definition: SysmlDefinition | undefined,
@@ -260,9 +268,12 @@ export function isCompatiblePropertyType(
     case 'reference':
       return isBlockDefinitionKind(definition);
     case 'value':
-      return isValueTypeDefinitionKind(definition);
+      return isValuePropertyTypeKind(definition);
     case 'flow':
       return isTypeBearingDefinition(definition);
+    case 'constraint':
+      // SysML 1.6 §10.3.1.1: a constraint property is typed by a ConstraintBlock.
+      return definition?.kind === 'constraintBlock';
   }
 }
 
@@ -273,7 +284,7 @@ export function suggestedMetaclassForPortKind(portKind: CanonicalPortKind): stri
 
 /** Canonical metaclass suggested when no compatible type exists yet. */
 export function suggestedMetaclassForPropertyKind(propertyKind: CreateOwnedPropertyIntent['propertyKind']): string {
-  return propertyKind === 'value' ? 'ValueType' : 'Block';
+  return propertyKind === 'value' ? 'ValueType' : propertyKind === 'constraint' ? 'ConstraintBlock' : 'Block';
 }
 
 export function getCompatiblePortCandidates(repo: SysmlRepository, portKind: CanonicalPortKind): TypeCandidate[] {
@@ -414,6 +425,15 @@ export function buildCreateOwnedPropertyCommand(repo: SysmlRepository, intent: C
   // Direct creation without a type: the gateway creates the feature in the
   // owner block and, for part/reference properties, a dedicated Block type
   // in the same atomic transaction. The type can be changed in the inspector.
+  if (!intent.typeId && intent.propertyKind === 'constraint') {
+    // A constraint property needs a ConstraintBlock to be of any use: ask for one (never silently create or pick).
+    return {
+      ok: false,
+      diagnostics: [{ code: 'TYPE_NOT_FOUND', message: 'Choose the ConstraintBlock that types the constraint property.', elementId: resolvedOwnerId }],
+      candidates,
+      action: { kind: 'CreateNewType', payload: { suggestedMetaclass: 'ConstraintBlock' } },
+    };
+  }
   if (!intent.typeId) {
     return {
       ok: true,
@@ -463,13 +483,27 @@ export function buildCreateOwnedPropertyCommand(repo: SysmlRepository, intent: C
     };
   }
 
-  if (intent.propertyKind === 'value' && typeDef.kind !== 'valueType') {
+  if (intent.propertyKind === 'constraint' && typeDef.kind !== 'constraintBlock') {
     return {
       ok: false,
       diagnostics: [
         {
           code: 'INVALID_PROPERTY_TYPE',
-          message: `Value property must be typed by a ValueType, but "${typeDef.name}" is a ${typeDef.kind}.`,
+          message: `Constraint property must be typed by a ConstraintBlock, but "${typeDef.name}" is a ${typeDef.kind}.`,
+          elementId: resolvedOwnerId,
+        },
+      ],
+      candidates,
+    };
+  }
+
+  if (intent.propertyKind === 'value' && !isValuePropertyTypeKind(typeDef)) {
+    return {
+      ok: false,
+      diagnostics: [
+        {
+          code: 'INVALID_PROPERTY_TYPE',
+          message: `Value property must be typed by a ValueType or Enumeration, but "${typeDef.name}" is a ${typeDef.kind}.`,
           elementId: resolvedOwnerId,
         },
       ],
@@ -563,6 +597,7 @@ const PROPERTY_KIND_TO_TYPED_FEATURE_KIND: Record<CreateOwnedPropertyIntent['pro
   // vocabulary; it reuses the legacy-flow member while candidates stay
   // type-bearing definitions and the validator stays authoritative.
   flow: 'flowPort',
+  constraint: 'constraintProperty',
 };
 
 export type OwnedPortCreationPlan =

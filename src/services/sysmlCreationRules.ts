@@ -57,7 +57,8 @@ export function validateLegacyRelationshipCandidate(
   const target = legacyConnectionEndpoint(model.blocks, model.parts, candidate.targetId, model.states);
   const type: string = candidate.type === 'derive' ? 'deriveReqt' : candidate.type;
   if (!source || !target) codes.push('MISSING_RELATIONSHIP_ENDPOINT');
-  if (candidate.sourceId === candidate.targetId) codes.push('SELF_RELATIONSHIP');
+  const reflexiveAllowed = ['association', 'composition', 'aggregation', 'sharedAggregation'].includes(type);
+  if (candidate.sourceId === candidate.targetId && !reflexiveAllowed) codes.push('SELF_RELATIONSHIP');
   if (model.relationships.some(existing => existing.id !== candidate.id && existing.sourceId === candidate.sourceId && existing.targetId === candidate.targetId && normalize(existing.type) === type)) codes.push('DUPLICATE_RELATIONSHIP');
 
   const sourceReq = source?.family === 'requirement';
@@ -69,7 +70,8 @@ export function validateLegacyRelationshipCandidate(
   if (type === 'composition') {
     // Retain this legacy compatibility code alongside the central primary code.
     if (source && target && source.family !== 'unknown' && target.family !== 'unknown' && (source.family !== 'block' || target.family !== 'block')) codes.push('INVALID_COMPOSITION_ENDPOINTS');
-    if (createsCycle(model.relationships, candidate, 'composition')) codes.push('COMPOSITION_CYCLE');
+    // A composition cycle is illegal only when every part end is mandatory (UML §11.5.3.1); the multiplicity is chosen
+    // after drawing, so the gateway judges it (COMPOSITE_CONTAINMENT_CYCLE), not the picker.
   }
   if (type === 'requirementContainment') {
     if (!sourceReq || !targetReq) codes.push('INVALID_REQUIREMENT_CONTAINMENT_ENDPOINT');
@@ -93,6 +95,8 @@ export function validateLegacyRelationshipCandidate(
     if (existingMasters.length > 0) codes.push('MULTIPLE_MASTERS_FOR_COPY');
   }
   if (type === 'generalization' && source && target && !['block', 'interfaceBlock', 'interface', 'valueType', 'enumeration'].includes(source.family)) codes.push('INVALID_GENERALIZATION_ENDPOINTS');
+  // UML §9.9.7 non_final_parents: an isLeaf Classifier cannot be the general of a Generalization.
+  if (type === 'generalization' && model.blocks.find(block => block.id === candidate.targetId)?.isLeaf) codes.push('LEAF_SPECIALIZATION');
 
   if (['generalization', 'deriveReqt', 'copy'].includes(type) && createsCycle(model.relationships, candidate, type)) codes.push('RELATIONSHIP_CYCLE');
   return result(codes);
@@ -217,9 +221,39 @@ function withCandidateRelationship(repo: SysmlRepository, candidate: SysmlRelati
   return { ...repo, relationships: { ...repo.relationships, [candidate.id]: candidate } };
 }
 
+/**
+ * UML 2.5.1 §11.5.3.1 / §9.5.3: composition is acyclic at instance level, so a cycle of compositions between Blocks
+ * is illegal only when every part end in it is mandatory (lower >= 1): that would need an infinite instance tree.
+ * A cycle with an optional end (A◆B, B◆A[0..1]) is legal, as in Cameo. A missing end multiplicity reads as 1..1, the
+ * multiplicity the part property created for the composition gets.
+ */
+function compositeContainmentCycle(
+  repo: SysmlRepository, candidate: SysmlRelationship,
+): 'COMPOSITE_CONTAINMENT_CYCLE' | 'COMPOSITE_SELF_CONTAINMENT' | undefined {
+  const lowerOf = (relationship: SysmlRelationship) => relationship.targetMultiplicity?.lower ?? 1;
+  if (lowerOf(candidate) < 1) return undefined;
+  if (candidate.sourceId === candidate.targetId) return 'COMPOSITE_SELF_CONTAINMENT';
+  const adjacency = new Map<string, string[]>();
+  for (const relationship of Object.values(repo.relationships)) {
+    if (relationship.kind !== 'composition' || relationship.id === candidate.id || lowerOf(relationship) < 1) continue;
+    adjacency.set(relationship.sourceId, [...(adjacency.get(relationship.sourceId) ?? []), relationship.targetId]);
+  }
+  const queue = [candidate.targetId];
+  const visited = new Set<string>();
+  while (queue.length) {
+    const current = queue.shift()!;
+    if (current === candidate.sourceId) return 'COMPOSITE_CONTAINMENT_CYCLE';
+    if (visited.has(current)) continue;
+    visited.add(current);
+    queue.push(...(adjacency.get(current) ?? []));
+  }
+  return undefined;
+}
+
 function canonicalRelationshipCycle(
   repo: SysmlRepository, candidate: SysmlRelationship,
-): 'RELATIONSHIP_CYCLE' | 'REQUIREMENT_CONTAINMENT_CYCLE' | undefined {
+): 'RELATIONSHIP_CYCLE' | 'REQUIREMENT_CONTAINMENT_CYCLE' | 'COMPOSITE_CONTAINMENT_CYCLE' | 'COMPOSITE_SELF_CONTAINMENT' | undefined {
+  if (candidate.kind === 'composition') return compositeContainmentCycle(repo, candidate);
   const kinds = new Set<SysmlRelationship['kind']>([
     'sharedAggregation', 'composition', 'generalization', 'deriveReqt', 'copy',
     'requirementContainment',
@@ -263,7 +297,7 @@ export function validateCanonicalRelationshipCandidate(
     return result(decision.allowed ? [] : [decision.code ?? 'INVALID_PACKAGE_RELATIONSHIP']);
   }
   const codes: string[] = [];
-  if (candidate.sourceId === candidate.targetId) codes.push('SELF_RELATIONSHIP');
+  if (candidate.sourceId === candidate.targetId && !['association', 'composition', 'sharedAggregation'].includes(candidate.kind)) codes.push('SELF_RELATIONSHIP');
   if (!canonicalElementExists(repo, candidate.sourceId, context) || !canonicalElementExists(repo, candidate.targetId, context)) {
     codes.push('MISSING_RELATIONSHIP_ENDPOINT');
   }
@@ -278,7 +312,9 @@ export function validateCanonicalRelationshipCandidate(
   const decision = classifyRelationship(withCandidateRelationship(repo, candidate), candidate.id, context);
   for (const entry of decision.diagnostics) codes.push(parsePolicyDiagnostic(entry).code);
 
-  const cycle = canonicalRelationshipCycle(repo, candidate);
+  // A reflexive association / composition is legal (UML §11.5.3); an infinite composite is reported by validation (lower bound ≥ 1).
+  const cycle = candidate.sourceId === candidate.targetId && (candidate.kind === 'composition' || candidate.kind === 'sharedAggregation')
+    ? undefined : canonicalRelationshipCycle(repo, candidate);
   if (cycle) codes.push(cycle);
   return result(codes);
 }
@@ -290,7 +326,7 @@ export function validateCanonicalConnectorCandidate(
   const codes: string[] = [];
   if (candidate.sourcePortId === candidate.targetPortId) codes.push('SELF_CONNECTOR');
   const staged = { ...repo, connectors: { ...repo.connectors, [candidate.id]: candidate } };
-  for (const diagnostic of validateConnector(staged, candidate.id)) codes.push(diagnostic.code);
+  for (const diagnostic of validateConnector(staged, candidate.id)) if (diagnostic.severity !== 'warning') codes.push(diagnostic.code);
   return result(codes);
 }
 

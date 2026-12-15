@@ -2,7 +2,7 @@ import type { ConnectorUsage, SysmlRepository } from '../engine/sysml/model';
 import type { SysmlDiagnostic } from '../engine/sysml/validation';
 import { createIbdConnector } from '../engine/sysml/ibd';
 import { isParametricBinding } from '../engine/sysml/parametric';
-import { connectorEndAsPath, connectorEndKey, type ConnectorEnd, type ConnectorSide } from '../engine/sysml/connectorEnds';
+import { connectorEndAsPath, connectorEndKey, isConnectorEnd, valuePropertyOfSymbolId, type ConnectorEnd, type ConnectorSide } from '../engine/sysml/connectorEnds';
 import { pathEndpointOf } from '../features/sysml/pathConnectorProjection';
 import { pathEndOf, toPathSpec } from './sysmlIbdConnectorCommands';
 import type { SysmlEditorCommand } from './sysmlCommandGateway';
@@ -35,6 +35,8 @@ export function connectorEditorValue(repo: SysmlRepository, connectorId: string)
     ownerId: connector.ownerId,
     sourcePortId: editorEndId(repo, connector, 'source'),
     targetPortId: editorEndId(repo, connector, 'target'),
+    ...(connectorEndAsPath(repo, connector, 'source') ? { sourceEnd: connectorEndAsPath(repo, connector, 'source') } : {}),
+    ...(connectorEndAsPath(repo, connector, 'target') ? { targetEnd: connectorEndAsPath(repo, connector, 'target') } : {}),
     itemFlowId: connector.itemFlowId,
     sourceParameterId: connector.sourceParameterId,
     targetParameterId: connector.targetParameterId,
@@ -56,6 +58,9 @@ function endFromEditorId(repo: SysmlRepository, contextId: string, editorId: str
   const at = editorId.indexOf(END_SEPARATOR);
   const occurrenceId = at < 0 ? editorId : editorId.slice(0, at);
   const portId = at < 0 ? '' : editorId.slice(at + END_SEPARATOR.length);
+  // A value property symbol (`sysSpeed`, `motor/speed`) is an end of its own.
+  const valueProperty = !portId ? valuePropertyOfSymbolId(repo, contextId, occurrenceId) : undefined;
+  if (valueProperty) return { end: valueProperty.end, diagnostics: [] };
   const spec = toPathSpec(repo, contextId, { occurrenceId: occurrenceId || null, ...(portId ? { portDefinitionId: portId } : {}) });
   return spec.ok ? { end: pathEndOf(spec.spec), diagnostics: [] } : { diagnostics: spec.diagnostics };
 }
@@ -83,12 +88,30 @@ export function buildConnectorUpdateCommand(
   const endsEditable = !isParametricBinding(stored);
   const sourceChanged = endsEditable && editorValue.sourcePortId !== editorEndId(repo, stored, 'source');
   const targetChanged = endsEditable && editorValue.targetPortId !== editorEndId(repo, stored, 'target');
-  if (sourceChanged || targetChanged) {
+  // The bound-property pickers of the editor write the end's propertyId (SysML 1.6 §8.3.2.3).
+  const propertyChanged = (side: ConnectorSide): boolean => {
+    const edited = side === 'source' ? editorValue.sourceEnd : editorValue.targetEnd;
+    if (!endsEditable || !isConnectorEnd(edited)) return false;
+    return (edited.propertyId ?? undefined) !== (connectorEndAsPath(repo, stored, side)?.propertyId ?? undefined);
+  };
+  const sourcePropertyChanged = propertyChanged('source');
+  const targetPropertyChanged = propertyChanged('target');
+  if (sourceChanged || targetChanged || sourcePropertyChanged || targetPropertyChanged) {
     const resolve = (side: ConnectorSide, changed: boolean) => changed
       ? endFromEditorId(repo, stored.ownerId, side === 'source' ? editorValue.sourcePortId : editorValue.targetPortId)
       : { end: connectorEndAsPath(repo, stored, side), diagnostics: [] as SysmlDiagnostic[] };
-    const source = resolve('source', sourceChanged);
-    const target = resolve('target', targetChanged);
+    const withProperty = (side: ConnectorSide, resolved: { end?: ConnectorEnd; diagnostics: SysmlDiagnostic[] }, changed: boolean) => {
+      if (!changed || !resolved.end) return resolved;
+      const edited = (side === 'source' ? editorValue.sourceEnd : editorValue.targetEnd) as ConnectorEnd;
+      return { ...resolved, end: edited.propertyId ? { path: [...resolved.end.path], propertyId: edited.propertyId } : { path: [...resolved.end.path] } };
+    };
+    const source = withProperty('source', resolve('source', sourceChanged), sourcePropertyChanged);
+    const target = withProperty('target', resolve('target', targetChanged), targetPropertyChanged);
+    if (sourcePropertyChanged || targetPropertyChanged) {
+      // The bound properties now live on the ends; the legacy parameter ids would contradict them.
+      patch.sourceParameterId = undefined;
+      patch.targetParameterId = undefined;
+    }
     const diagnostics = [...source.diagnostics, ...target.diagnostics];
     if (diagnostics.length > 0 || !source.end || !target.end) {
       return { ok: false, diagnostics: diagnostics.length > 0 ? diagnostics : [{ code: 'MISSING_CONNECTOR_ENDPOINT', severity: 'error', elementId: connectorId, message: 'A connector end cannot be resolved.' }] };

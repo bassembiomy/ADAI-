@@ -17,6 +17,7 @@ import {
   USE_CASE_SIZE,
   buildUseCaseDiagramView,
   proposeSubjectAssignments,
+  subjectIdsForNewUseCase,
   subjectMemberIds,
   useCaseMinHeight,
   withBoundsOverrides,
@@ -246,7 +247,12 @@ export function UseCaseWorkspace({
 
   // Proposals go stale once the repository already agrees with them.
   const liveProposals = useMemo(
-    () => proposals.filter(p => repository.useCases[p.useCaseId] && repository.useCases[p.useCaseId].subjectId !== p.toSubjectId),
+    () => proposals.filter(p => {
+      const useCase = repository.useCases[p.useCaseId];
+      if (!useCase) return false;
+      const stored = useCase.subjectIds ?? [];
+      return (p.toSubjectId ? !stored.includes(p.toSubjectId) : false) || (p.fromSubjectId ? stored.includes(p.fromSubjectId) : false);
+    }),
     [proposals, repository],
   );
 
@@ -294,18 +300,23 @@ export function UseCaseWorkspace({
   const placeElement = useCallback((which: CreationTool, world: Point) => {
     const existing = (record: Record<string, { name: string }> | undefined) => Object.values(record ?? {}).map(item => item.name);
     const size = which === 'actor' ? ACTOR_SIZE : which === 'subject' ? SUBJECT_SIZE : USE_CASE_SIZE;
+    const presentationBounds = { x: snap(world.x - size.width / 2), y: snap(world.y - size.height / 2), width: size.width, height: size.height };
     const element = which === 'actor'
       ? createActor({ ownerId, existingNames: existing(repository.actors) })
       : which === 'subject'
         ? createSubject({ ownerId, existingNames: existing(repository.subjects) })
-        : createUseCase({ ownerId, existingNames: existing(repository.useCases) });
-    const presentationBounds = { x: snap(world.x - size.width / 2), y: snap(world.y - size.height / 2), width: size.width, height: size.height };
+        : (() => {
+          const useCase = createUseCase({ ownerId, existingNames: existing(repository.useCases) });
+          // A use case created inside a subject's boundary belongs to that subject, in the same command (one undo).
+          const subjectIds = subjectIdsForNewUseCase(presentationBounds, view.nodes);
+          return subjectIds.length > 0 ? { ...useCase, subjectIds } : useCase;
+        })();
     const result = execute({ type: 'createAndPresent', element, diagramId, presentation: presentationBounds }, `The ${which} could not be created.`);
     if (result.committed) {
       setSelected([element.id]);
       setTool('select');
     }
-  }, [diagramId, execute, ownerId, repository]);
+  }, [diagramId, execute, ownerId, repository, view.nodes]);
 
   const addExisting = useCallback((elementId: string) => {
     if (!elementId) return;
@@ -571,7 +582,11 @@ export function UseCaseWorkspace({
   const selectedElement = singleId
     ? (repository.actors[singleId] ?? repository.subjects[singleId] ?? repository.useCases[singleId] ?? repository.requirements[singleId] ?? repository.relationships[singleId])
     : undefined;
-  const currentName = (selectedElement as { name?: string } | undefined)?.name ?? '';
+  const isExtendEdge = singleEdge?.relationshipKind === 'extend';
+  // The «extend» inspector edits Extend::condition, not the relationship name.
+  const currentName = isExtendEdge
+    ? ((selectedElement as { condition?: string } | undefined)?.condition ?? '')
+    : (selectedElement as { name?: string } | undefined)?.name ?? '';
   const draftValue = nameDraft && nameDraft.id === singleId ? nameDraft.value : currentName;
   const canRenameNode = Boolean(singleNode && singleNode.kind !== 'requirement');
   const commitName = () => {
@@ -579,7 +594,7 @@ export function UseCaseWorkspace({
     const value = nameDraft.value.trim();
     setNameDraft(null);
     if (value === currentName || (singleNode && !value)) return;
-    execute({ type: 'updateElement', elementId: singleId, patch: { name: value } }, 'The name could not be changed.');
+    execute({ type: 'updateElement', elementId: singleId, patch: isExtendEdge ? { condition: value } : { name: value } }, isExtendEdge ? 'The condition could not be changed.' : 'The name could not be changed.');
   };
 
   const blockChoices = useMemo(
@@ -836,7 +851,7 @@ export function UseCaseWorkspace({
                     className="rounded border border-neutral-700 bg-neutral-950 px-1 py-0.5"
                   />
                   <button data-help-feature="ui:sysml/UseCaseWorkspace:40def99da961" data-help-source="src/components/sysml/UseCaseWorkspace.tsx" type="button" className="rounded border border-neutral-600 px-2 py-0.5" onClick={addExtensionPoint}>Add extension point</button>
-                  {singleNode.subjectId && <span className="text-neutral-400">Subject: {nameOf(singleNode.subjectId)}</span>}
+                  {(singleNode.subjectIds?.length ?? 0) > 0 && <span className="text-neutral-400">{singleNode.subjectIds!.length > 1 ? 'Subjects' : 'Subject'}: {singleNode.subjectIds!.map(nameOf).join(', ')}</span>}
                 </>
               )}
               {selectedUseCase && (

@@ -40,6 +40,10 @@ export interface SemanticRuntime {
   xBridgesByStateId: Record<string, XBRuntime>;
   error: SemanticRuntimeError | null;
   traceSequence: number;
+  /** Event of the current event wake-up (enumerator name); null on ticks. */
+  currentEvent: string | null;
+  changePrev: boolean[];
+  changeEdge: boolean[];
 }
 
 interface StepContext {
@@ -305,8 +309,18 @@ const transitionIsEnabled = (
   const timerMs = timerState === undefined
     ? 0
     : context.runtime.stateTimersMs[timerState.activityIndex];
+  if (
+    transition.eventEnum !== undefined
+    && transition.eventEnum !== context.runtime.currentEvent
+  ) return false;
+  if (
+    transition.changeIndex !== undefined
+    && context.runtime.changeEdge[transition.changeIndex] !== true
+  ) return false;
   const temporal = transition.temporalThresholdMs !== null
-    && timerMs >= transition.temporalThresholdMs;
+    && (transition.temporalComparison === 'eq'
+      ? timerMs === transition.temporalThresholdMs
+      : timerMs >= transition.temporalThresholdMs);
   switch (transition.triggerMode) {
     case 'condition': return guard;
     case 'after': return temporal;
@@ -723,7 +737,7 @@ const executeState = (
   );
 
   const xBridges = context.runtime.xBridgesByStateId[stateId];
-  if (xBridges !== undefined) {
+  if (xBridges !== undefined && context.runtime.currentEvent === null) {
     const faults = stepXBState(
       xBridges,
       context.runtime.data,
@@ -946,9 +960,35 @@ export const createRuntime = (ir: SemanticModel): SemanticRuntime => {
     ),
     error: null,
     traceSequence: 0,
+    currentEvent: null,
+    changePrev: (ir.changeTriggers ?? []).map(() => false),
+    changeEdge: (ir.changeTriggers ?? []).map(() => false),
   };
   restoreDataDefaults(runtime);
   return runtime;
+};
+
+const initializeChangeTriggers = (runtime: SemanticRuntime): void => {
+  const triggers = runtime.ir.changeTriggers ?? [];
+  runtime.changePrev = triggers.map(() => false);
+  runtime.changeEdge = triggers.map(() => false);
+  runtime.currentEvent = null;
+  try {
+    triggers.forEach((trigger, index) => {
+      runtime.changePrev[index] = Boolean(evaluateExpression(runtime, trigger.expression));
+    });
+  } catch {
+    // an evaluation error here surfaces on the first wake-up
+  }
+};
+
+const sampleChangeTriggers = (runtime: SemanticRuntime): void => {
+  const triggers = runtime.ir.changeTriggers ?? [];
+  triggers.forEach((trigger, index) => {
+    const current = Boolean(evaluateExpression(runtime, trigger.expression));
+    runtime.changeEdge[index] = current && !runtime.changePrev[index];
+    runtime.changePrev[index] = current;
+  });
 };
 
 export const initializeRuntime = (
@@ -969,6 +1009,7 @@ export const initializeRuntime = (
   } catch (error) {
     latchEvaluationError(runtime, error);
   }
+  initializeChangeTriggers(runtime);
   return createTraceFrame(context, 0);
 };
 
@@ -997,6 +1038,7 @@ export const stepRuntime = (
 
   try {
     incrementActiveTimers(runtime, timing.logicalMs);
+    sampleChangeTriggers(runtime);
     executeLayer(context, runtime.ir.rootLayerId);
     if ((runtime.error as SemanticRuntimeError | null)?.code === 'XBRIDGES_NUMERIC') {
       enterFaultConfiguration(context);
@@ -1005,6 +1047,30 @@ export const stepRuntime = (
     latchEvaluationError(runtime, error);
   }
   return createTraceFrame(context, elapsedMs);
+};
+
+export const dispatchRuntime = (
+  runtime: SemanticRuntime,
+  enumName: string,
+): SemanticTraceFrame => {
+  if (!(runtime.ir.events ?? []).some((event) => event.enumName === enumName)) {
+    throw new RangeError(`unknown simulation event '${enumName}'`);
+  }
+  const context: StepContext = { runtime, actions: [] };
+  if (runtime.error !== null) return createTraceFrame(context, 0);
+  runtime.currentEvent = enumName;
+  try {
+    sampleChangeTriggers(runtime);
+    executeLayer(context, runtime.ir.rootLayerId);
+    if ((runtime.error as SemanticRuntimeError | null)?.code === 'XBRIDGES_NUMERIC') {
+      enterFaultConfiguration(context);
+    }
+  } catch (error) {
+    latchEvaluationError(runtime, error);
+  } finally {
+    runtime.currentEvent = null;
+  }
+  return createTraceFrame(context, 0);
 };
 
 export const snapshotRuntime = (runtime: SemanticRuntime): SemanticTraceFrame =>
@@ -1039,6 +1105,7 @@ export const resetRuntime = (
   } catch (error) {
     latchEvaluationError(runtime, error);
   }
+  initializeChangeTriggers(runtime);
   return createTraceFrame(context, 0);
 };
 

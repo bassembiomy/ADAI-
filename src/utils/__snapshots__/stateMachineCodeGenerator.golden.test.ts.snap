@@ -141,8 +141,10 @@ static void SM_Exit_State(ADIA_Instance_t *instance, SM_Node_t state, bool recor
 {
     if (record_containing_layer) {
         switch (state) {
-            case SM_ST_ORDINARY: SM_Record_Layer_History(instance, SM_LYR_ROOT_IDX); break;
-            case SM_ST_CONTROLLER: SM_Record_Layer_History(instance, SM_LYR_ROOT_IDX); break;
+            case SM_ST_ORDINARY:
+            case SM_ST_CONTROLLER:
+                SM_Record_Layer_History(instance, SM_LYR_ROOT_IDX);
+                break;
             default: break;
         }
     }
@@ -1095,8 +1097,10 @@ static void SM_Exit_State(ADIA_Instance_t *instance, SM_Node_t state, bool recor
 {
     if (record_containing_layer) {
         switch (state) {
-            case SM_ST_S1: SM_Record_Layer_History(instance, SM_LYR_ROOT_IDX); break;
-            case SM_ST_S2: SM_Record_Layer_History(instance, SM_LYR_ROOT_IDX); break;
+            case SM_ST_S1:
+            case SM_ST_S2:
+                SM_Record_Layer_History(instance, SM_LYR_ROOT_IDX);
+                break;
             default: break;
         }
     }
@@ -1511,8 +1515,9 @@ static bool SM_Is_Direct_Layer_Child(uint32_t layer_index, SM_Node_t state)
     switch (layer_index) {
         case SM_LYR_ROOT_IDX:
             switch (state) {
-                case SM_ST_S1: return true;
-                case SM_ST_S2: return true;
+                case SM_ST_S1:
+                case SM_ST_S2:
+                    return true;
                 default: return false;
             }
         default: return false;
@@ -1524,8 +1529,9 @@ static bool SM_Is_Layer_Descendant(uint32_t layer_index, SM_Node_t state)
     switch (layer_index) {
         case SM_LYR_ROOT_IDX:
             switch (state) {
-                case SM_ST_S1: return true;
-                case SM_ST_S2: return true;
+                case SM_ST_S1:
+                case SM_ST_S2:
+                    return true;
                 default: return false;
             }
         default: return false;
@@ -1800,9 +1806,9 @@ Evidence labels describe only the checks actually recorded for this generated pa
 | Metric | Value |
 |---|---:|
 | Files measured | 10 |
-| Total lines | 852 |
-| Functional lines | 738 |
-| Comment/blank density | 13.4% |
+| Total lines | 856 |
+| Functional lines | 742 |
+| Comment/blank density | 13.3% |
 
 ## X-Bridges static code-generation metrics
 

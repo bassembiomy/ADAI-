@@ -94,8 +94,27 @@ export interface JunctionData {
   autostart?: boolean;
 }
 
+/**
+ * UML 2.5.1 §14.2.3.8 Transition::trigger. The event that fires a transition, separate from its guard
+ * (`condition`) and its effect (`action`): a signal reception, an operation call, a change of a Boolean expression
+ * or a time (after / at) event. Absent = a completion transition / the legacy guard-only form.
+ */
+export interface TransitionTrigger {
+  kind: 'signal' | 'call' | 'change' | 'time';
+  /** SysML Signal (SignalEvent) the transition reacts to. */
+  signalId?: string;
+  /** Operation (CallEvent) the transition reacts to. */
+  operationId?: string;
+  /** ChangeEvent condition (`when(expr)`) or TimeEvent expression (`after(expr)` / `at(expr)`). */
+  expression?: string;
+}
+
 export interface TransitionData {
   id: string;
+  /** NamedElement::name (UML 2.5.1 §7.4); never the guard. Optional: older files have no names on transitions. */
+  name?: string;
+  /** Transition::trigger (UML 2.5.1 §14.2.3.8). */
+  trigger?: TransitionTrigger;
   sourceId: string;
   targetId: string;
   condition: string;

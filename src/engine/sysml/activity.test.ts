@@ -34,9 +34,9 @@ const codes = (repo: SysmlRepository, activity: ActivityDefinition, severity?: '
   validateActivity(repo, activity).filter(d => !severity || d.severity === severity).map(d => d.code).sort();
 
 describe('activity rules: initial and final nodes', () => {
-  it('allows at most one initial node and warns when there is none', () => {
+  it('allows more than one initial node (UML §15.3.3.4) and warns when there is none', () => {
     const two = repoWith({ nodes: [node('i1', 'initial'), node('i2', 'initial')] });
-    expect(codes(two.repo, two.activity, 'error')).toContain('MULTIPLE_INITIAL_NODES');
+    expect(codes(two.repo, two.activity, 'error')).toEqual([]);
 
     const none = repoWith({ nodes: [node('a', 'action')] });
     expect(codes(none.repo, none.activity)).toContain('ACTIVITY_NO_INITIAL_NODE');

@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { openDefaultDiagram, createPackageDiagram, openNewBlockIbd } from './sysmlNavigation';
 
 async function dismissOverlay(page: import('@playwright/test').Page) {
   const intro = page.locator('[data-testid="welcome-overlay"]');
@@ -22,7 +23,7 @@ test.describe('Requirements persistence across BDD/IBD navigation', () => {
     await dismissOverlay(page);
 
     // 1. Go to Requirements diagram
-    await page.locator('button:has-text("Requirements")').first().click();
+    await openDefaultDiagram(page, 'requirements');
     await page.waitForTimeout(300);
 
     // 2. Add a Requirement
@@ -35,7 +36,7 @@ test.describe('Requirements persistence across BDD/IBD navigation', () => {
     await expect(reqNode).toBeVisible({ timeout: 5000 });
 
     // 3. Go to BDD
-    await page.locator('button:has-text("SysML BDD")').first().click();
+    await openDefaultDiagram(page, 'bdd');
     await page.waitForTimeout(300);
 
     // 4. Add a Block
@@ -48,11 +49,12 @@ test.describe('Requirements persistence across BDD/IBD navigation', () => {
     await expect(blockNode).toBeVisible();
 
     // Double click the Block to enter its IBD
-    await blockNode.dblclick();
+    // Enter the Block's IBD. Cameo: a double-click on a Block that owns no IBD opens its Specification, so the IBD is
+    // created explicitly from the Block's context menu (which opens it).
+    const blockId = await blockNode.getAttribute('data-semantic-id');
+    if (!blockId) throw new Error('Block has no semantic id');
+    await openNewBlockIbd(page, blockId);
     const ibdTitle = page.locator('#adia-diagram-canvas').getByText(/ibd \[Block/i);
-    if (!await ibdTitle.isVisible()) {
-      await blockNode.dblclick({ position: { x: 50, y: 30 } });
-    }
     await expect(ibdTitle).toBeVisible({ timeout: 10000 });
 
     // 5. Add a Part in IBD
@@ -76,7 +78,7 @@ test.describe('Requirements persistence across BDD/IBD navigation', () => {
     await page.waitForTimeout(500);
 
     // 6. Click Requirements diagram tab directly from IBD
-    await page.locator('button:has-text("Requirements")').first().click();
+    await openDefaultDiagram(page, 'requirements');
     await page.waitForTimeout(500);
 
     // Verify requirement is visible on canvas
@@ -93,7 +95,7 @@ test.describe('Requirements persistence across BDD/IBD navigation', () => {
     await dismissOverlay(page);
 
     // 1. Go to Requirements diagram
-    await page.locator('button:has-text("Requirements")').first().click();
+    await openDefaultDiagram(page, 'requirements');
     await page.waitForTimeout(300);
 
     // 2. Add a Requirement
@@ -106,7 +108,7 @@ test.describe('Requirements persistence across BDD/IBD navigation', () => {
     await expect(reqNode).toBeVisible({ timeout: 5000 });
 
     // 3. Go to BDD
-    await page.locator('button:has-text("SysML BDD")').first().click();
+    await openDefaultDiagram(page, 'bdd');
     await page.waitForTimeout(300);
 
     // 4. Add a Block
@@ -119,11 +121,12 @@ test.describe('Requirements persistence across BDD/IBD navigation', () => {
     await expect(blockNode).toBeVisible();
 
     // Double click the Block to enter its IBD
-    await blockNode.dblclick();
+    // Enter the Block's IBD. Cameo: a double-click on a Block that owns no IBD opens its Specification, so the IBD is
+    // created explicitly from the Block's context menu (which opens it).
+    const blockId = await blockNode.getAttribute('data-semantic-id');
+    if (!blockId) throw new Error('Block has no semantic id');
+    await openNewBlockIbd(page, blockId);
     const ibdTitle = page.locator('#adia-diagram-canvas').getByText(/ibd \[Block/i);
-    if (!await ibdTitle.isVisible()) {
-      await blockNode.dblclick({ position: { x: 50, y: 30 } });
-    }
     await expect(ibdTitle).toBeVisible({ timeout: 10000 });
 
     // 5. Add a Part in IBD
@@ -153,7 +156,7 @@ test.describe('Requirements persistence across BDD/IBD navigation', () => {
     await page.waitForTimeout(500);
 
     // 7. Click Requirements tab
-    await page.locator('button:has-text("Requirements")').first().click();
+    await openDefaultDiagram(page, 'requirements');
     await page.waitForTimeout(500);
 
     // Verify requirement is visible on canvas

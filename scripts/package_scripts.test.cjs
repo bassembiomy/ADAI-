@@ -11,8 +11,10 @@ const forge = fs.readFileSync(path.join(root, 'forge.config.cjs'), 'utf8');
 assert.equal(pkg.scripts.start, 'npm run build:offline && electron-forge start');
 assert.equal(pkg.scripts['build:offline'], 'npm run build:sm-runtime && tsc && vite build && npm run build:electron');
 assert.equal(pkg.scripts['start:prebuilt'], 'electron-forge start');
-assert.equal(pkg.scripts['provision:hil'], 'node scripts/provision_hil_toolchains.cjs');
-assert.equal(pkg.scripts['test:hil:bundle'], 'node scripts/verify_bundled_hil_toolchains.cjs');
+// HIL runtime provisioning/verification added on purpose in 4fa01c43 (HIL runtime).
+assert.equal(pkg.scripts['provision:hil'], 'node scripts/provision_hil_toolchains.cjs && node scripts/provision_hil_runtime.cjs');
+assert.equal(pkg.scripts['provision:hil:runtime'], 'node scripts/provision_hil_runtime.cjs');
+assert.equal(pkg.scripts['test:hil:bundle'], 'node scripts/verify_bundled_hil_toolchains.cjs && node scripts/verify_hil_runtime.cjs');
 assert.match(pkg.scripts.package, /^npm run test:hil:bundle &&/);
 assert.match(pkg.scripts.make, /^npm run test:hil:bundle &&/);
 assert.match(pkg.scripts['test:hil:env'], /--strict/);

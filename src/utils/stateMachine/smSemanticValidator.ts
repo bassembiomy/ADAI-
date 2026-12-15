@@ -1,4 +1,12 @@
 import { cDataMemberName } from './smCIdentifierPolicy';
+import { isTrivialGuard } from './smPseudostateRules';
+import {
+  eventEnumName,
+  parseTimeTrigger,
+  resolveEventName,
+  unwrapChangeExpression,
+} from './smEventTriggers';
+import { resolveCallTriggerOperation } from './smCallTriggerOperations';
 import type {
   JunctionData,
   StateData,
@@ -1045,6 +1053,184 @@ const validateTickPeriod = (
     'TICK_MS_UNSUPPORTED',
     `Tick period '${model.tickMs}' must be a positive integer number of milliseconds no greater than UINT32_MAX.`,
   )];
+};
+
+const warning = (
+  code: string,
+  message: string,
+  elementId?: string,
+): ModelDiagnostic => ({
+  code,
+  message,
+  elementId,
+  severity: 'warning',
+});
+
+/**
+ * UML 2.5.1 §14.5.6 Pseudostate (initial) and §14.5.4 FinalState well-formedness, and §14.2.3.8 Transition::trigger.
+ *  - an initial pseudostate has no incoming transition, at most one outgoing transition, and that transition has no
+ *    trigger and no guard (§14.5.11 initial_transition);
+ *  - a final state has no outgoing transition (FinalState::no_outgoing_transitions);
+ *  - a trigger names what it reacts to.
+ */
+export const validatePseudostates = (
+  model: StateMachineModelV4,
+  options: { signalNames?: ReadonlyMap<string, string>; operationSignatures?: readonly string[] } = {},
+): ModelDiagnostic[] => {
+  const diagnostics: ModelDiagnostic[] = [];
+  const statesById = new Map(model.states.map((state) => [state.id, state]));
+  for (const junction of model.junctions) {
+    if (junction.type !== 'initial') continue;
+    const incoming = model.transitions.filter((t) => t.targetId === junction.id);
+    const outgoing = model.transitions.filter((t) => t.sourceId === junction.id);
+    for (const transition of incoming) {
+      diagnostics.push(diagnostic(
+        'INITIAL_HAS_INCOMING',
+        `Initial pseudostate '${junction.id}' cannot be the target of transition '${transition.id}'.`,
+        transition.id,
+      ));
+    }
+    if (outgoing.length > 1) {
+      diagnostics.push(diagnostic(
+        'INITIAL_MULTIPLE_OUTGOING',
+        `Initial pseudostate '${junction.id}' can have at most one outgoing transition (has ${outgoing.length}).`,
+        junction.id,
+      ));
+    }
+    for (const transition of outgoing) {
+      if (!isTrivialGuard(transition.condition) || transition.trigger !== undefined) {
+        diagnostics.push(diagnostic(
+          'INITIAL_TRANSITION_GUARDED',
+          `The transition '${transition.id}' out of initial pseudostate '${junction.id}' cannot have a guard or a trigger.`,
+          transition.id,
+        ));
+      }
+    }
+  }
+  for (const state of model.states) {
+    if (state.isTerminalState !== true) continue;
+    for (const transition of model.transitions) {
+      if (transition.sourceId === state.id && transition.isInternal !== true && transition.type !== 'internal') {
+        diagnostics.push(diagnostic(
+          'FINAL_STATE_HAS_OUTGOING',
+          `Final state '${state.name}' cannot have the outgoing transition '${transition.id}'.`,
+          transition.id,
+        ));
+      }
+    }
+  }
+  const triggerSymbols = new Set<string>();
+  const triggerSymbolTypes = new Map<string, SemanticValueType>();
+  for (const variable of model.variables) {
+    triggerSymbols.add(variable.id);
+    triggerSymbols.add(variable.name);
+    const type = variable.type === 'bool' ? 'boolean' : 'number';
+    triggerSymbolTypes.set(variable.id, type);
+    triggerSymbolTypes.set(variable.name, type);
+  }
+  // enumerator -> distinct source keys (signal id / operation id), per kind, for TRIGGER_EVENT_NAME_CLASH
+  const enumSources = new Map<string, Map<string, string>>();
+  for (const transition of model.transitions) {
+    const trigger = transition.trigger;
+    if (trigger === undefined) continue;
+    const missing = trigger.kind === 'signal' ? trigger.signalId
+      : trigger.kind === 'call' ? trigger.operationId
+      : trigger.expression;
+    if (missing === undefined || missing.trim().length === 0) {
+      diagnostics.push(diagnostic(
+        'TRIGGER_INCOMPLETE',
+        `The ${trigger.kind} trigger of transition '${transition.id}' does not name its ${trigger.kind === 'signal' ? 'signal' : trigger.kind === 'call' ? 'operation' : 'expression'}.`,
+        transition.id,
+      ));
+      continue;
+    }
+    const sourceJunction = model.junctions.find((j) => j.id === transition.sourceId);
+    if (!statesById.has(transition.sourceId) && sourceJunction === undefined) continue;
+    if (sourceJunction !== undefined) {
+      // an initial pseudostate already reports INITIAL_TRANSITION_GUARDED
+      if (sourceJunction.type !== 'initial') {
+        diagnostics.push(diagnostic(
+          'TRIGGER_ON_PSEUDOSTATE',
+          `The ${trigger.kind} trigger of transition '${transition.id}' leaves the pseudostate '${sourceJunction.id}'; only the first segment (state to junction) may carry a trigger (UML 2.5.1 §14.5.11).`,
+          transition.id,
+        ));
+      }
+      continue;
+    }
+    if (trigger.kind === 'signal' || trigger.kind === 'call') {
+      const resolved = resolveEventName(trigger, options.signalNames);
+      if (resolved === undefined) continue;
+      if (!resolved.ok) {
+        diagnostics.push(diagnostic(
+          resolved.code,
+          `Transition '${transition.id}': ${resolved.message}`,
+          transition.id,
+        ));
+        continue;
+      }
+      const enumName = eventEnumName(trigger.kind, resolved.name);
+      const key = `${trigger.kind}:${trigger.kind === 'signal' ? (trigger.signalId ?? '').trim() : resolved.name}`;
+      if (trigger.kind === 'call' && options.operationSignatures !== undefined
+        && resolveCallTriggerOperation(trigger.operationId ?? '', options.operationSignatures).status === 'unknown') {
+        diagnostics.push(warning(
+          'TRIGGER_CALL_UNKNOWN_OPERATION',
+          `Transition '${transition.id}': the call trigger names '${(trigger.operationId ?? '').trim()}', which is not an operation of the state machine's context block.`,
+          transition.id,
+        ));
+      }
+      const sources = enumSources.get(enumName) ?? new Map<string, string>();
+      if (!sources.has(key)) sources.set(key, transition.id);
+      enumSources.set(enumName, sources);
+    } else if (trigger.kind === 'change') {
+      const inner = unwrapChangeExpression(trigger.expression ?? '');
+      let failure: string | null = null;
+      if (inner === null) {
+        failure = `'${(trigger.expression ?? '').trim()}' is not a when(<Boolean expression>) trigger.`;
+      } else {
+        try {
+          const parsed = parseCondition(inner, triggerSymbols);
+          if (inferExpressionType(parsed, triggerSymbolTypes) !== 'boolean') {
+            failure = `'${inner}' is not a Boolean expression.`;
+          }
+        } catch (error) {
+          failure = `'${inner}' is invalid: ${String(error)}`;
+        }
+      }
+      if (failure !== null) {
+        diagnostics.push(diagnostic(
+          'TRIGGER_CHANGE_MALFORMED',
+          `The change trigger of transition '${transition.id}' is malformed: ${failure}`,
+          transition.id,
+        ));
+      }
+    } else if (trigger.kind === 'time') {
+      if (transition.type === 'after' || transition.type === 'and' || transition.type === 'or' || transition.afterTicks !== null) {
+        diagnostics.push(diagnostic(
+          'TRIGGER_TIME_CONFLICT',
+          `Transition '${transition.id}' has a time trigger and also a legacy after() timer (type '${transition.type}'); use one of them.`,
+          transition.id,
+        ));
+      }
+      const parsed = parseTimeTrigger(trigger.expression ?? '', model.tickMs);
+      if (!parsed.ok) {
+        diagnostics.push(diagnostic(
+          parsed.code,
+          `The time trigger of transition '${transition.id}': ${parsed.message}`,
+          transition.id,
+        ));
+      }
+    }
+  }
+  for (const [enumName, sources] of enumSources) {
+    if (sources.size < 2) continue;
+    const keys = [...sources.keys()].map((key) => key.slice(key.indexOf(':') + 1));
+    diagnostics.push(diagnostic(
+      'TRIGGER_EVENT_NAME_CLASH',
+      `The events ${keys.map((key) => `'${key}'`).join(' and ')} map to the same C enumerator ${enumName}.`,
+      [...sources.values()][1],
+    ));
+  }
+  return diagnostics;
 };
 
 export const validateModelStructure = (

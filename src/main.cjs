@@ -10,6 +10,7 @@ const { removeLegacyTestShims } = require('./security/hilWorkspaceCleanup.cjs');
 const { evaluateFlashRequest } = require('./security/hilFlashPolicy.cjs');
 const { inspectElf } = require('./security/elfInspector.cjs');
 const asarGuard = require('./security/asarGuard.cjs');
+const requirementAttachments = require('./projectFiles/requirementAttachments.cjs');
 
 // GPU rasterization and zero-copy texture upload for smoother rendering
 app.commandLine.appendSwitch('enable-gpu-rasterization');
@@ -184,6 +185,11 @@ function createWindow() {
   app.on('web-contents-created', (event, contents) => {
     // Prevent navigation to untrusted URLs
     contents.on('will-navigate', (event, url) => {
+      if (requirementAttachments.kindOfName(url.split(/[?#]/)[0])) {
+        event.preventDefault();
+        console.warn('Blocked navigation to document:', url);
+        return;
+      }
       const allowed = ['http://localhost:3000', 'http://127.0.0.1:3000', 'file://'];
       if (app.isPackaged) {
         if (!url.startsWith('file://')) {
@@ -204,7 +210,11 @@ function createWindow() {
       const trustedDomains = ['3dexperience.3ds.com', 'iam.3dexperience.3ds.com'];
       try {
         const parsed = new URL(url);
-        
+        // PDF/Word attachments open through requirement-attachment-open, never in a window that has the preload bridge.
+        if (parsed.protocol === 'file:' && requirementAttachments.kindOfName(decodeURIComponent(parsed.pathname))) {
+          return { action: 'deny' };
+        }
+
         // Allow opening new windows for project workspace (development or production local file)
         const isLocalDev = parsed.origin.startsWith('http://localhost:') || parsed.origin.startsWith('http://127.0.0.1:');
         const isLocalFile = parsed.protocol === 'file:';
@@ -371,6 +381,30 @@ ipcMain.handle('pattern-store-list', async (_event, filter) => {
     }
   }
   return results.sort((a, b) => a.id.localeCompare(b.id));
+});
+
+// Requirement attachments (PDF / Word copied next to the project)
+ipcMain.handle('requirement-attachment-pick', async (event, { projectPath, reqId } = {}) => {
+  try {
+    const { canceled, filePaths } = await dialog.showOpenDialog({
+      title: 'Attach a PDF or Word file',
+      filters: [{ name: 'PDF / Word', extensions: ['pdf', 'docx', 'doc'] }],
+      properties: ['openFile'],
+    });
+    if (canceled || !filePaths.length) return { ok: false, canceled: true };
+    const attachment = requirementAttachments.pickAttachment({ projectFilePath: typeof projectPath === 'string' ? projectPath : '', reqId: String(reqId ?? ''), sourcePath: filePaths[0] });
+    return { ok: true, attachment };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'Could not attach the file' };
+  }
+});
+
+ipcMain.handle('requirement-attachment-open', async (event, { projectPath, relPath, absPath } = {}) => {
+  const { shell } = require('electron');
+  const full = requirementAttachments.resolveOpenTarget({ projectFilePath: projectPath, relPath, absPath });
+  if (!full || !fs.existsSync(full)) return { ok: false, error: 'The attached file was not found' };
+  const error = await shell.openPath(full);
+  return error ? { ok: false, error } : { ok: true };
 });
 
 // IPC Handlers for Project persistence

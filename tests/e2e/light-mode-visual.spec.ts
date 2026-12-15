@@ -62,6 +62,8 @@ test.describe('Application-Wide Light Mode Visual & Functional Verification', ()
       localStorage.setItem('adia-theme', 'light');
     });
 
+    // DOE (RSM) lives in the header Tools menu
+    await page.locator('header button[aria-haspopup="menu"]', { hasText: 'Tools' }).click();
     const doeBtn = page.getByRole('button', { name: 'DOE (RSM)', exact: true });
     if (await doeBtn.isVisible()) {
       await doeBtn.click();

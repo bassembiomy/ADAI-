@@ -22,10 +22,10 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 20
+      - name: Setup Node.js 24
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: '24.13.0'
           cache: 'npm'
 
       - name: Install dependencies
@@ -42,6 +42,10 @@ jobs:
 
       - name: Build Application
         run: npm run build
+        env:
+          # build:electron only compiles V8 bytecode with Electron's engine; as Node it needs no
+          # X display or Chromium sandbox (the runner has neither configured), same V8 for the app.
+          ELECTRON_RUN_AS_NODE: '1'
 
       - name: Upload DOE Validation Artifacts
         if: always()

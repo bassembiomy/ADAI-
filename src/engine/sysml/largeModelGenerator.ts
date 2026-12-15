@@ -309,6 +309,12 @@ export function generateSysmlModel(options: GeneratorOptions): LargeModelResult 
     allElementIds.push(id);
   }
 
+  // UML §9.9.7: a leaf Block cannot be the general of a Generalization, so a generalized Block is not generated as a leaf.
+  for (const rel of Object.values(relationships)) {
+    const general = rel.kind === 'generalization' ? definitions[rel.targetId] : undefined;
+    if (general?.kind === 'block') general.isLeaf = false;
+  }
+
   // 9. Generate Diagram Presentations
   const diagramPresentations: Record<string, { elementIds: string[] }> = {};
   const totalElements = allElementIds.length + partCount;
@@ -702,6 +708,12 @@ export function generateScalabilityFixture(options: ScalabilityFixtureOptions): 
       sourceMultiplicity: DEFAULT_MULTIPLICITY,
       targetMultiplicity: DEFAULT_MULTIPLICITY,
     };
+  }
+
+  // UML §9.9.7: a leaf Block cannot be the general of a Generalization, so a generalized Block is not generated as a leaf.
+  for (const rel of Object.values(relationships)) {
+    const general = rel.kind === 'generalization' ? definitions[rel.targetId] : undefined;
+    if (general?.kind === 'block') general.isLeaf = false;
   }
 
   // 10. State Machine Entities

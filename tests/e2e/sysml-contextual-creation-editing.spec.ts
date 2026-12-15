@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { openDefaultDiagram, createPackageDiagram, openNewBlockIbd } from './sysmlNavigation';
 
 async function openModeler(page: import('@playwright/test').Page) {
   await page.goto('/', { waitUntil: 'domcontentloaded' });
@@ -51,7 +52,7 @@ test.describe('SysML Contextual Creation and Editing E2E Gate', () => {
 
   test('1. Creates a standard port from a selected BDD Block sharing semantic identity in tree and block feature list', async ({ page }) => {
     // Switch to SysML BDD
-    await page.locator('button:has-text("SysML BDD")').first().click();
+    await openDefaultDiagram(page, 'bdd');
     await page.waitForTimeout(300);
 
     // Create a Block on canvas
@@ -59,7 +60,7 @@ test.describe('SysML Contextual Creation and Editing E2E Gate', () => {
       const execute = (window as any).__sysmlExecuteCommand;
       execute({
         type: 'createAndPresent',
-        diagramId: 'bdd',
+        diagramId: 'adia-default-bdd',
         element: {
           id: 'blk-vehicle',
           name: 'Vehicle',
@@ -122,7 +123,7 @@ test.describe('SysML Contextual Creation and Editing E2E Gate', () => {
 
   test('2. Contextual Part creation in active Block IBD and relationship property editing with persistence', async ({ page }) => {
     // Switch to SysML BDD
-    await page.locator('button:has-text("SysML BDD")').first().click();
+    await openDefaultDiagram(page, 'bdd');
     await page.waitForTimeout(300);
 
     // Create container Block Chassis, component Block Wheel, and an association between them
@@ -130,7 +131,7 @@ test.describe('SysML Contextual Creation and Editing E2E Gate', () => {
       const execute = (window as any).__sysmlExecuteCommand;
       execute({
         type: 'createAndPresent',
-        diagramId: 'bdd',
+        diagramId: 'adia-default-bdd',
         element: {
           id: 'blk-chassis',
           name: 'Chassis',
@@ -148,7 +149,7 @@ test.describe('SysML Contextual Creation and Editing E2E Gate', () => {
       });
       execute({
         type: 'createAndPresent',
-        diagramId: 'bdd',
+        diagramId: 'adia-default-bdd',
         element: {
           id: 'blk-wheel',
           name: 'Wheel',
@@ -190,45 +191,43 @@ test.describe('SysML Contextual Creation and Editing E2E Gate', () => {
       });
       execute({
         type: 'addToDiagram',
-        diagramId: 'bdd',
+        diagramId: 'adia-default-bdd',
         elementIds: ['rel-chassis-wheel'],
       });
     });
 
-    // Enter Chassis block into its IBD context via tree double-click
-    await filterTree(page, 'Chassis');
-    const chassisRow = page.locator('[data-semantic-id="blk-chassis"]').first();
-    await expect(chassisRow).toBeVisible();
-    await chassisRow.dblclick();
-    await page.waitForTimeout(400);
+    // Enter Chassis block into its IBD context: create its IBD from the tree (a double-click on a Block that owns no
+    // IBD does not create one in Cameo).
+    await openNewBlockIbd(page, 'blk-chassis');
 
     // Confirm diagram mode is IBD
     await expect.poll(async () => {
       return page.evaluate(() => (window as any).__adiaTestHooks?.getDiagramMode?.());
     }).toBe('ibd');
 
-    // Create Part inside IBD
+    // Create Part inside IBD. The IBD "Part" tool no longer opens a type chooser: the part is created directly in the
+    // opened Block (no owner chooser) and then typed in its Properties panel, as in Cameo's Specification "Type" field.
     const partBtn = page.getByRole('button', { name: 'Part', exact: true }).first();
     await expect(partBtn).toBeVisible({ timeout: 5000 });
     await partBtn.click();
+    const typeSelect = page.locator('select#field-typeId');
+    await expect(typeSelect).toBeVisible();
+    await typeSelect.selectOption({ label: 'Wheel' });
 
-    // TypeSelectionPrompt opens; select Wheel and confirm
-    const typeDialog = page.locator('[role="dialog"][aria-labelledby="type-selection-title"]');
-    await expect(typeDialog).toBeVisible({ timeout: 5000 });
-    await typeDialog.getByRole('button', { name: /Wheel/ }).click();
-    const confirmType = typeDialog.getByRole('button', { name: 'Confirm' });
-    await expect(confirmType).toBeEnabled();
-    await confirmType.click();
-    await expect(typeDialog).toBeHidden({ timeout: 5000 });
-    await page.waitForTimeout(400);
+    // No owner chooser and no type chooser appear.
+    await expect(page.locator('text="Select Owner"')).toHaveCount(0);
+    await expect(page.locator('[role="dialog"][aria-labelledby="type-selection-title"]')).toHaveCount(0);
 
-    // Confirm Part usage created with Chassis as owner
-    const createdPart = await page.evaluate(() => {
+    // Confirm the Part Property is created as an owned property of Chassis, typed by Wheel (a part is the Block's
+    // property; there is no separate usage record).
+    const findPart = () => page.evaluate(() => {
       const repo = (window as any).__sysmlRepository;
-      return Object.values(repo.usages).find((u: any) => u.kind === 'part' && u.typeId === 'blk-wheel' && u.name.startsWith('part_')) as any;
+      return (repo.definitions['blk-chassis']?.properties ?? [])
+        .find((p: any) => p.typeId === 'blk-wheel' && String(p.name).startsWith('part_')) ?? null;
     });
-    expect(createdPart).toBeDefined();
-    expect(createdPart.ownerId).toBe('blk-chassis');
+    await expect.poll(findPart).not.toBeNull();
+    const createdPart = await findPart();
+    expect(await page.evaluate(() => (window as any).__adiaTestHooks?.getDiagramMode?.())).toBe('ibd');
 
     // Return to BDD via Root breadcrumb
     await page.locator('button:has-text("Root")').first().click();
@@ -270,19 +269,20 @@ test.describe('SysML Contextual Creation and Editing E2E Gate', () => {
     // Step 3: Exercise persistence by saving and reloading project
     const saved = await saveProject(page, 'sysml-contextual-creation.adia');
     await reloadAndReopenProject(page, saved);
-    await page.waitForTimeout(300);
+    // The project file is read asynchronously: wait until the reopened repository holds the saved relationship.
+    await expect.poll(() => page.evaluate(() => Boolean((window as any).__sysmlRepository?.relationships?.['rel-chassis-wheel'])), { timeout: 15000 }).toBe(true);
 
     // Verify after reload that repository state survives
     const reloaded = await page.evaluate(() => {
       const repo = (window as any).__sysmlRepository;
       return {
-        part: Object.values(repo.usages).find((u: any) => u.kind === 'part' && u.typeId === 'blk-wheel' && u.name.startsWith('part_')) as any,
+        part: (repo.definitions['blk-chassis']?.properties ?? []).find((p: any) => p.typeId === 'blk-wheel' && String(p.name).startsWith('part_')) as any,
         rel: repo.relationships['rel-chassis-wheel'],
       };
     });
 
     expect(reloaded.part).toBeDefined();
-    expect(reloaded.part.ownerId).toBe('blk-chassis');
+    expect(reloaded.part.id).toBe(createdPart.id);
     expect(reloaded.rel).toBeDefined();
     expect(reloaded.rel.sourceRole).toBe('vehicleBody');
     expect(reloaded.rel.targetRole).toBe('rollingTires');
@@ -291,12 +291,12 @@ test.describe('SysML Contextual Creation and Editing E2E Gate', () => {
   });
 
   test('3. Dragging a typed Block property onto its type Block creates a visible BDD association', async ({ page }) => {
-    await page.locator('button:has-text("SysML BDD")').first().click();
+    await openDefaultDiagram(page, 'bdd');
     await page.waitForTimeout(300);
     await page.evaluate(() => {
       const execute = (window as any).__sysmlExecuteCommand;
       execute({
-        type: 'createAndPresent', diagramId: 'bdd',
+        type: 'createAndPresent', diagramId: 'adia-default-bdd',
         element: {
           id: 'bdd-owner', name: 'Vehicle', kind: 'block', namespace: [], ownerId: 'model',
           isAbstract: false, isLeaf: false, properties: [], ports: [], operations: [], constraints: [],
@@ -304,7 +304,7 @@ test.describe('SysML Contextual Creation and Editing E2E Gate', () => {
         presentation: { x: 140, y: 140, width: 220, height: 180 },
       });
       execute({
-        type: 'createAndPresent', diagramId: 'bdd',
+        type: 'createAndPresent', diagramId: 'adia-default-bdd',
         element: {
           id: 'bdd-target', name: 'Engine', kind: 'block', namespace: [], ownerId: 'model',
           isAbstract: false, isLeaf: false, properties: [], ports: [], operations: [], constraints: [],

@@ -31,6 +31,13 @@ const resolveStateEnum = (ir: SemanticModel, stateId: string): string => {
   return `SM_ST_${toCIdentifier(stateId).toUpperCase()}`;
 };
 
+/** Failure messages name states and variables the way the model does, never by repository id. */
+const messageText = (text: string): string => text.replace(/[\\"]/g, '_').replace(/[\r\n]+/g, ' ');
+const stateLabel = (ir: SemanticModel, stateId: string): string =>
+  messageText(ir.states[stateId]?.name ?? ir.states[stateId]?.enumName ?? toCIdentifier(stateId));
+const variableLabel = (ir: SemanticModel, variableId: string): string =>
+  messageText(ir.variables[variableId]?.name ?? toCIdentifier(variableId));
+
 const resolveStateIndex = (ir: SemanticModel, stateId: string): string => {
   const states = Object.values(ir.states).sort((a, b) => a.activityIndex - b.activityIndex);
   const idx = states.findIndex((s) => s.id === stateId);
@@ -96,6 +103,8 @@ const renderOperation = (
       const delta = op.deltaMs !== undefined ? String(op.deltaMs) : 'SM_TICK_MS';
       return `    {\n        size_t cycle;\n        for (cycle = 0; cycle < ${op.cycles}; cycle++) {\n            (void)SM_Step(&instance, ${delta});\n        }\n        (void)SM_Sync_IO(&instance);\n    }`;
     }
+    case 'dispatch-event':
+      return `    (void)SM_Dispatch(&instance, ${op.eventEnum});\n    (void)SM_Sync_IO(&instance);`;
     default:
       return assertNever(op);
   }
@@ -108,11 +117,11 @@ const renderExpectation = (
   switch (exp.kind) {
     case 'active-state': {
       const enumVal = resolveStateEnum(ir, exp.stateId);
-      return `    ADIA_AssertBool(true, SM_IsStateActive(&instance, ${enumVal}), "${exp.stateId} should be active", __FILE__, (unsigned long)__LINE__);`;
+      return `    ADIA_AssertBool(true, SM_IsStateActive(&instance, ${enumVal}), "${stateLabel(ir, exp.stateId)} should be active", __FILE__, (unsigned long)__LINE__);`;
     }
     case 'inactive-state': {
       const enumVal = resolveStateEnum(ir, exp.stateId);
-      return `    ADIA_AssertBool(false, SM_IsStateActive(&instance, ${enumVal}), "${exp.stateId} should be inactive", __FILE__, (unsigned long)__LINE__);`;
+      return `    ADIA_AssertBool(false, SM_IsStateActive(&instance, ${enumVal}), "${stateLabel(ir, exp.stateId)} should be inactive", __FILE__, (unsigned long)__LINE__);`;
     }
     case 'active-slot': {
       const enumVal = resolveStateEnum(ir, exp.stateId);
@@ -121,13 +130,13 @@ const renderExpectation = (
     case 'variable': {
       const varId = ir.variables[exp.variableId]?.cName ?? cDataMemberName(exp.variableId);
       if (typeof exp.value === 'boolean') {
-        return `    ADIA_AssertBool(${exp.value ? 'true' : 'false'}, instance.data.${varId}, "${exp.variableId} value", __FILE__, (unsigned long)__LINE__);`;
+        return `    ADIA_AssertBool(${exp.value ? 'true' : 'false'}, instance.data.${varId}, "${variableLabel(ir, exp.variableId)} value", __FILE__, (unsigned long)__LINE__);`;
       }
       if (typeof exp.value === 'number') {
         if (Number.isInteger(exp.value)) {
-          return `    ADIA_AssertU32((uint32_t)${exp.value}, (uint32_t)instance.data.${varId}, "${exp.variableId} value", __FILE__, (unsigned long)__LINE__);`;
+          return `    ADIA_AssertU32((uint32_t)${exp.value}, (uint32_t)instance.data.${varId}, "${variableLabel(ir, exp.variableId)} value", __FILE__, (unsigned long)__LINE__);`;
         }
-        return `    ADIA_AssertDouble(${exp.value}, (double)instance.data.${varId}, 0.001, "${exp.variableId} value", __FILE__, (unsigned long)__LINE__);`;
+        return `    ADIA_AssertDouble(${exp.value}, (double)instance.data.${varId}, 0.001, "${variableLabel(ir, exp.variableId)} value", __FILE__, (unsigned long)__LINE__);`;
       }
       return `    /* variable expectation ${exp.variableId} */`;
     }
@@ -135,9 +144,9 @@ const renderExpectation = (
       const idx = resolveStateIndex(ir, exp.stateId);
       const tol = exp.toleranceMs !== undefined ? exp.toleranceMs : 0;
       if (tol > 0) {
-        return `    ADIA_AssertDouble((double)${exp.expectedMs}, (double)instance.state_timers[${idx}], ${tol}, "${exp.stateId} timer", __FILE__, (unsigned long)__LINE__);`;
+        return `    ADIA_AssertDouble((double)${exp.expectedMs}, (double)instance.state_timers[${idx}], ${tol}, "${stateLabel(ir, exp.stateId)} timer", __FILE__, (unsigned long)__LINE__);`;
       }
-      return `    ADIA_AssertU32((uint32_t)${exp.expectedMs}, instance.state_timers[${idx}], "${exp.stateId} timer", __FILE__, (unsigned long)__LINE__);`;
+      return `    ADIA_AssertU32((uint32_t)${exp.expectedMs}, instance.state_timers[${idx}], "${stateLabel(ir, exp.stateId)} timer", __FILE__, (unsigned long)__LINE__);`;
     }
     case 'error': {
       const code = exp.code ? exp.code : 'SM_ERR_NONE';

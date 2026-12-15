@@ -21,6 +21,31 @@ export function allocationCompartmentHeight(block: Pick<BlockData, 'allocatedFro
   return lines === 0 ? 0 : 8 + lines * 12;
 }
 
+/**
+ * Rows of the `flow properties` compartment (SysML 1.6 §9.3.1.1, Cameo notation) of a Block or InterfaceBlock:
+ * `direction name : Type`. Empty when it owns no flow property.
+ */
+export function flowPropertyCompartmentLines(block: Pick<BlockData, 'properties'> & Partial<Pick<BlockData, 'inheritedFlowProperties'>>): string[] {
+  const row = (property: NonNullable<BlockData['properties']>[number], prefix: string) =>
+    `${prefix}${property.direction ?? 'inout'} ${property.name} : ${property.type || property.typeId || ''}`.trimEnd();
+  return [
+    ...(block.properties ?? []).filter(property => property.kind === 'flow').map(property => row(property, '')),
+    // Cameo marks inherited features with a leading '^'.
+    ...(block.inheritedFlowProperties ?? []).map(property => row(property, '^')),
+  ];
+}
+
+/** Vertical space of the flow properties compartment: a header row plus one row per flow property (0 when empty). */
+export function flowPropertyCompartmentHeight(block: Pick<BlockData, 'properties'> & Partial<Pick<BlockData, 'inheritedFlowProperties'>>): number {
+  const lines = flowPropertyCompartmentLines(block).length;
+  return lines === 0 ? 0 : 8 + (lines + 1) * 12;
+}
+
+/** The properties listed in the property compartment: flow properties have their own compartment. */
+export function listedProperties(block: Pick<BlockData, 'properties'>): BlockData['properties'] {
+  return (block.properties ?? []).filter(property => property.kind !== 'flow');
+}
+
 const MAX_COMPARTMENT_LINE = 44;
 const clip = (text: string): string => {
   const single = text.replace(/\s+/g, ' ').trim();
@@ -52,9 +77,9 @@ export function blockCompartmentLines(block: CompartmentSource): string[] {
 }
 
 /** Vertical space all bottom compartments occupy (0 when empty). */
-export function blockCompartmentHeight(block: CompartmentSource): number {
+export function blockCompartmentHeight(block: CompartmentSource & Partial<Pick<BlockData, 'properties'>>): number {
   const lines = blockCompartmentLines(block).length;
-  return lines === 0 ? 0 : 8 + lines * 12;
+  return (lines === 0 ? 0 : 8 + lines * 12) + flowPropertyCompartmentHeight({ properties: block.properties ?? [] });
 }
 
 /** Vertical space of an operations / constraints compartment with `lineCount` rows (0 when empty); every row is drawn. */
@@ -63,23 +88,32 @@ export function featureCompartmentHeight(lineCount: number): number {
 }
 
 /**
+ * The keyword of a BDD block header. An InterfaceBlock is «interfaceBlock» (SysML 1.6 §9.3.2.11, as Cameo shows it);
+ * the stored stereotype stays 'interface'.
+ */
+export function blockKeyword(block: Pick<BlockData, 'stereotype'>): string {
+  return block.stereotype === 'interface' ? '«interfaceBlock»' : `«${block.stereotype}»`;
+}
+
+/**
  * Computes a safe minimum SVG frame for a legacy SysML block. The renderer
  * uses fixed-size text rows, so the frame must grow with the longest visible
  * row and with the number of rows that can be rendered.
  */
 export function computeBlockDisplayBounds(block: BlockData): BlockDisplayBounds {
-  const propertyLines = block.properties.map(property =>
+  const propertyLines = listedProperties(block).map(property =>
     `${formatLegacyProperty(property)}${property.defaultValue ? ` = ${property.defaultValue}` : ''}`,
   );
   const operationLines = block.operations;
   const constraintLines = (block.constraints ?? []).map(constraint => `{${constraint}}`);
   const visibleLines = [
     block.isAbstract ? `${block.name} {abstract}` : block.name,
-    `«${block.stereotype}»`,
+    blockKeyword(block),
     ...propertyLines,
     ...operationLines,
     ...constraintLines,
     ...blockCompartmentLines(block),
+    ...flowPropertyCompartmentLines(block),
   ];
   const longestLine = visibleLines.reduce((max, line) => Math.max(max, line.length), 0);
   const width = Math.max(block.width || 150, Math.ceil(longestLine * 6.2 + 20));

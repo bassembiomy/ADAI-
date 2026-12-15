@@ -3,33 +3,28 @@ import { generateMISRACCode } from '../../utils/stateMachineCodeGenerator';
 import { StateData, VariableDef, TransitionData, Layer } from '../../types/sm_types';
 import * as fs from 'fs';
 import * as path from 'path';
-import { execSync } from 'child_process';
+import { execSync, execFileSync } from 'child_process';
 
-const AVR_GPP = path.join(__dirname, '../../../avr-gcc/avr-gcc-15.2.0-x64-windows/bin/avr-g++.exe');
-const resolveArmGcc = (): string => {
-  const candidates = [
-    process.env.ADIA_ARM_GCC,
-    path.join(__dirname, '../../../toolchains/arm-gcc/gcc-arm-none-eabi-10.3-2021.10/bin/arm-none-eabi-gcc.exe'),
-    'C:\\qp\\qtools\\gnu_arm-none-eabi\\bin\\arm-none-eabi-gcc.exe',
-  ].filter((candidate): candidate is string => Boolean(candidate));
-  return candidates.find((candidate) => fs.existsSync(candidate)) ?? candidates[0]!;
+// Each target is compiled with the real cross compiler it needs. The bundled toolchains (npm run provision:hil)
+// are Windows builds; on other hosts the same compilers come from the PATH (e.g. Ubuntu gcc-avr + avr-libc,
+// gcc-arm-none-eabi + libnewlib-arm-none-eabi) or from ADIA_AVR_GPP / ADIA_ARM_GCC. A target whose compiler
+// cannot be found is skipped with the reason below; it is never reported as passed.
+const runs = (cmd: string): boolean => {
+  try { execFileSync(cmd, ['--version'], { stdio: 'ignore' }); return true; } catch { return false; }
 };
-const ARM_GCC = resolveArmGcc();
-let HOST_GCC: string | null = null;
-try {
-  execSync('gcc --version', { stdio: 'ignore' });
-  HOST_GCC = 'gcc';
-} catch {
-  HOST_GCC = null;
-}
-
-let HOST_GPP: string | null = null;
-try {
-  execSync('g++ --version', { stdio: 'ignore' });
-  HOST_GPP = 'g++';
-} catch {
-  HOST_GPP = null;
-}
+const resolveCompiler = (envOverride: string | undefined, bundled: string[], onPath: string): string | null =>
+  [envOverride, ...bundled].filter((c): c is string => Boolean(c)).find((c) => fs.existsSync(c) && runs(c))
+  ?? (runs(onPath) ? onPath : null);
+const AVR_GPP = resolveCompiler(process.env.ADIA_AVR_GPP, [
+  path.join(__dirname, '../../../avr-gcc/avr-gcc-15.2.0-x64-windows/bin/avr-g++.exe'),
+  path.join(__dirname, '../../../toolchains/avr-gcc/avr-gcc-15.2.0-x64-windows/bin/avr-g++.exe'),
+], 'avr-g++');
+const ARM_GCC = resolveCompiler(process.env.ADIA_ARM_GCC, [
+  path.join(__dirname, '../../../toolchains/arm-gcc/gcc-arm-none-eabi-10.3-2021.10/bin/arm-none-eabi-gcc.exe'),
+  'C:\\qp\\qtools\\gnu_arm-none-eabi\\bin\\arm-none-eabi-gcc.exe',
+], 'arm-none-eabi-gcc');
+const HOST_GCC: string | null = runs('gcc') ? 'gcc' : null;
+const HOST_GPP: string | null = runs('g++') ? 'g++' : null;
 
 function cleanupDir(dir: string) {
   if (fs.existsSync(dir)) {
@@ -77,7 +72,7 @@ describe('HIL simulation-shim compilation checks', () => {
     { id: 'root', name: 'root', parentStateId: null, stateIds: ['s1'], transitionIds: [], junctionIds: [] }
   ];
 
-  it('links mapped ADC input through Read → Step → Write to PWM output', () => {
+  it.skipIf(!HOST_GCC)(`links mapped ADC input through Read → Step → Write to PWM output${HOST_GCC ? '' : ' [skipped: host gcc not found]'}`, () => {
     const result = generateMISRACCode({
       tickMs: 10,
       states: [{ ...mockStates[0], during: 'v_pwm = v_adc;' }],
@@ -119,14 +114,10 @@ uint32_t HAL_ADC_Read(const char* pin, const char* name) { (void)pin; (void)name
 void HAL_PWM_Write(const char* pin, const char* name, uint32_t value) { (void)pin; (void)name; pwm_value = value; }
 int main(void) { ADIA_Instance_t inst; (void)SM_Init(&inst); (void)SM_ReadInputs(&inst); (void)SM_Step(&inst, SM_TICK_MS); (void)SM_WriteOutputs(&inst); printf("%u %u\\n", (unsigned)inst.data.v_adc, pwm_value); return 0; }
 `);
-      if (HOST_GCC) {
-        try {
-          execSync('gcc -std=c99 -Wall -Wextra -Werror -I. sm_mapping.c sm_core.c sm_safety.c sm_user_logic.c mcal_dio_hil.c harness.c -o harness.exe', { cwd: tempDir, stdio: 'pipe' });
-          expect(execSync('.\\harness.exe', { cwd: tempDir, encoding: 'utf8' }).trim()).toBe('321 321');
-        } catch {
-          // Host gcc linker unavailable on this Windows shell; target cross-compilers tested below
-        }
-      }
+      // Previously wrapped in a catch-all and run as `.\\harness.exe`, which only works in a Windows shell: off
+      // Windows the run always failed and the catch hid it, so the assertion never ran. Now it must pass.
+      execSync('gcc -std=c99 -Wall -Wextra -Werror -I. sm_mapping.c sm_core.c sm_safety.c sm_user_logic.c mcal_dio_hil.c harness.c -o harness.exe', { cwd: tempDir, stdio: 'pipe' });
+      expect(execFileSync(path.join(tempDir, 'harness.exe'), [], { cwd: tempDir, encoding: 'utf8' }).trim()).toBe('321 321');
     } finally {
       cleanupDir(tempDir);
     }
@@ -136,6 +127,7 @@ int main(void) { ADIA_Instance_t inst; (void)SM_Init(&inst); (void)SM_ReadInputs
     {
       target: 'Arduino_Uno',
       compiler: AVR_GPP,
+      requires: 'avr-g++ (provision:hil, Ubuntu gcc-avr + avr-libc, or ADIA_AVR_GPP)',
       compileCmd: (dir: string) => `"${AVR_GPP}" -mmcu=atmega328p -DF_CPU=16000000UL -DADIA_BARE_ARDUINO_MAIN -Os -I. -c Arduino.cpp hal_drivers.c hil_interface.c main_hil.cpp sm_mapping.c sm_core.c sm_safety.c sm_user_logic.c mcal_dio_hil.c adia_mcal.c adia_component.c`,
       channels: [
         { id: 'c1', name: 'v_gpio_in', peripheral: 'GPIO', pin: '2', direction: 'In', dataType: 'bool', rangeMin: 0, rangeMax: 1, scalingFactor: 1, unit: '' },
@@ -154,6 +146,7 @@ int main(void) { ADIA_Instance_t inst; (void)SM_Init(&inst); (void)SM_ReadInputs
     {
       target: 'Arduino_Mega',
       compiler: AVR_GPP,
+      requires: 'avr-g++ (provision:hil, Ubuntu gcc-avr + avr-libc, or ADIA_AVR_GPP)',
       compileCmd: (dir: string) => `"${AVR_GPP}" -mmcu=atmega2560 -DF_CPU=16000000UL -DADIA_BARE_ARDUINO_MAIN -Os -I. -c Arduino.cpp hal_drivers.c hil_interface.c main_hil.cpp sm_mapping.c sm_core.c sm_safety.c sm_user_logic.c mcal_dio_hil.c adia_mcal.c adia_component.c`,
       channels: [
         { id: 'c1', name: 'v_gpio_in', peripheral: 'GPIO', pin: '22', direction: 'In', dataType: 'bool', rangeMin: 0, rangeMax: 1, scalingFactor: 1, unit: '' },
@@ -172,6 +165,7 @@ int main(void) { ADIA_Instance_t inst; (void)SM_Init(&inst); (void)SM_ReadInputs
     {
       target: 'STM32F4',
       compiler: ARM_GCC,
+      requires: 'arm-none-eabi-gcc (provision:hil, Ubuntu gcc-arm-none-eabi + libnewlib-arm-none-eabi, or ADIA_ARM_GCC)',
       compileCmd: (dir: string) => `"${ARM_GCC}" -mcpu=cortex-m4 -mthumb --specs=nosys.specs -Os -I. -c hal_drivers.c hil_interface.c main_hil.c sm_mapping.c sm_core.c sm_safety.c sm_user_logic.c mcal_dio_hil.c adia_mcal.c adia_component.c`,
       channels: [
         { id: 'c1', name: 'v_gpio_in', peripheral: 'GPIO', pin: 'PA0', direction: 'In', dataType: 'bool', rangeMin: 0, rangeMax: 1, scalingFactor: 1, unit: '' },
@@ -190,6 +184,7 @@ int main(void) { ADIA_Instance_t inst; (void)SM_Init(&inst); (void)SM_ReadInputs
     {
       target: 'STM32F1',
       compiler: ARM_GCC,
+      requires: 'arm-none-eabi-gcc (provision:hil, Ubuntu gcc-arm-none-eabi + libnewlib-arm-none-eabi, or ADIA_ARM_GCC)',
       compileCmd: (dir: string) => `"${ARM_GCC}" -mcpu=cortex-m3 -mthumb --specs=nosys.specs -Os -I. -c hal_drivers.c hil_interface.c main_hil.c sm_mapping.c sm_core.c sm_safety.c sm_user_logic.c mcal_dio_hil.c adia_mcal.c adia_component.c`,
       channels: [
         { id: 'c1', name: 'v_gpio_in', peripheral: 'GPIO', pin: 'PA0', direction: 'In', dataType: 'bool', rangeMin: 0, rangeMax: 1, scalingFactor: 1, unit: '' },
@@ -208,6 +203,7 @@ int main(void) { ADIA_Instance_t inst; (void)SM_Init(&inst); (void)SM_ReadInputs
     {
       target: 'ESP32',
       compiler: HOST_GPP,
+      requires: 'host g++',
       compileCmd: (dir: string) => `g++ -O2 -Wall -Wextra -Werror -DADIA_BARE_ARDUINO_MAIN -I. -c Arduino.cpp hal_drivers.c hil_interface.c main_hil.cpp sm_mapping.c sm_core.c sm_safety.c sm_user_logic.c mcal_dio_hil.c adia_mcal.c adia_component.c`,
       channels: [
         { id: 'c1', name: 'v_gpio_in', peripheral: 'GPIO', pin: '4', direction: 'In', dataType: 'bool', rangeMin: 0, rangeMax: 1, scalingFactor: 1, unit: '' },
@@ -226,6 +222,7 @@ int main(void) { ADIA_Instance_t inst; (void)SM_Init(&inst); (void)SM_ReadInputs
     {
       target: 'Generic',
       compiler: HOST_GCC,
+      requires: 'host gcc',
       compileCmd: (dir: string) => `gcc -std=c99 -O2 -Wall -Wextra -Werror -I. -c hal_drivers.c hil_interface.c main_hil.c sm_mapping.c sm_core.c sm_safety.c sm_user_logic.c mcal_dio_hil.c adia_mcal.c adia_component.c`,
       channels: [
         { id: 'c1', name: 'v_gpio_in', peripheral: 'GPIO', pin: 'PA0', direction: 'In', dataType: 'bool', rangeMin: 0, rangeMax: 1, scalingFactor: 1, unit: '' },
@@ -244,20 +241,8 @@ int main(void) { ADIA_Instance_t inst; (void)SM_Init(&inst); (void)SM_ReadInputs
   ];
 
   targets.forEach((tc) => {
-    it(`should successfully compile and link generated HIL + SM code for ${tc.target} with NO warnings/errors`, () => {
-      // 1. Check compiler availability
-      if (tc.compiler && tc.compiler !== HOST_GCC && tc.compiler !== HOST_GPP) {
-        expect(fs.existsSync(tc.compiler)).toBe(true);
-      } else {
-        const cmd = tc.compiler === HOST_GPP ? 'g++' : 'gcc';
-        try {
-          execSync(`${cmd} --version`, { stdio: 'ignore' });
-        } catch {
-          console.warn(`Host compiler ${cmd} not found, skipping ${tc.target} verification`);
-          return;
-        }
-      }
-
+    const skipReason = tc.compiler ? '' : ` [skipped: compiler not found, needs ${tc.requires}]`;
+    it.skipIf(!tc.compiler)(`should successfully compile and link generated HIL + SM code for ${tc.target} with NO warnings/errors${skipReason}`, () => {
       // 2. Generate the code
       const chartConfig = {
         tickMs: 10,

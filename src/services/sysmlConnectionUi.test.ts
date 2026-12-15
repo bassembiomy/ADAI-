@@ -93,14 +93,14 @@ describe('SysML connection UI admission', () => {
     );
   });
 
-  it('returns satisfy, refine, and trace from Block to Requirement', () => {
+  it('returns satisfy, verify, refine, and trace from Block to Requirement', () => {
     const state = { ...model(), blocks: [block('whole', 'block'), block('part', 'requirement')] };
-    expect(getCanvasRelationshipKinds(state, 'whole', 'part', 'requirements')).toEqual(['satisfy', 'refine', 'trace']);
+    expect(getCanvasRelationshipKinds(state, 'whole', 'part', 'requirements')).toEqual(['satisfy', 'verify', 'refine', 'trace']);
   });
 
-  it('returns verify, refine, and trace from TestCase to Requirement', () => {
+  it('returns satisfy, verify, refine, and trace from TestCase to Requirement', () => {
     const state = { ...model(), blocks: [block('whole', 'testCase'), block('part', 'requirement')] };
-    expect(getCanvasRelationshipKinds(state, 'whole', 'part', 'requirements')).toEqual(['verify', 'refine', 'trace']);
+    expect(getCanvasRelationshipKinds(state, 'whole', 'part', 'requirements')).toEqual(['satisfy', 'verify', 'refine', 'trace']);
   });
 
   it('returns satisfy, verify, refine, and trace from State to Requirement', () => {

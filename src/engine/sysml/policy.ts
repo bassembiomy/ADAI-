@@ -5,11 +5,12 @@ import type {
   SysmlRelationship,
 } from './model';
 import type { SysmlDiagnostic } from './validation';
+import { isRequirementRelationKind, requirementRelationEndsLegal } from './requirementEndpoints';
 import { classifyCanonicalEndpoint, evaluateSysmlConnection, type ConnectionEndpoint } from './connectionPolicy';
 import { validateElementImport, validatePackageImport, validatePackageMerge } from './capabilities/packagePolicy';
 import { resolveRepositoryEndpoint, resolveSemanticEndpoint, type SemanticEndpointContext } from './semanticEndpointIndex';
 import { effectiveSupertypeIds } from './services/supertypes';
-import { findPortOwner, findPropertyOwner, isPartProperty, linkedPropertyIds, PATH_SEPARATOR, resolveOccurrenceKey } from './partOccurrences';
+import { findInterfaceFlowOwner, findPortOwner, findPropertyOwner, isPartProperty, linkedPropertyIds, PATH_SEPARATOR, resolveOccurrenceKey } from './partOccurrences';
 
 export interface InheritedFeature {
   featureId: string;
@@ -218,34 +219,10 @@ function elementExists(repo: SysmlRepository, id: string, context?: SemanticEndp
 }
 
 function requirementDirectionValid(repo: SysmlRepository, relationship: SysmlRelationship, context?: SemanticEndpointContext): { valid: boolean; code: string } {
-  const sourceReq = Boolean(repo.requirements[relationship.sourceId]);
-  const targetReq = Boolean(repo.requirements[relationship.targetId]);
-  switch (relationship.kind) {
-    case 'requirementContainment':
-      return sourceReq && targetReq
-        ? { valid: true, code: '' }
-        : { valid: false, code: 'INVALID_REQUIREMENT_CONTAINMENT_ENDPOINT' };
-    case 'deriveReqt':
-    case 'copy':
-      return sourceReq && targetReq
-        ? { valid: true, code: '' }
-        : { valid: false, code: 'INVALID_REQUIREMENT_RELATION_DIRECTION' };
-    case 'satisfy':
-    case 'refine':
-      return !sourceReq && targetReq
-        ? { valid: true, code: '' }
-        : { valid: false, code: 'INVALID_REQUIREMENT_RELATION_DIRECTION' };
-    case 'verify':
-      return (Boolean(repo.verificationCases[relationship.sourceId]) || resolveRepositoryEndpoint(repo, relationship.sourceId)?.family === 'interaction' || ['simulationTarget', 'state'].includes(context?.externalEndpoints?.get(relationship.sourceId)?.family ?? '')) && targetReq
-        ? { valid: true, code: '' }
-        : { valid: false, code: 'INVALID_REQUIREMENT_RELATION_DIRECTION' };
-    case 'trace':
-      return sourceReq || targetReq
-        ? { valid: true, code: '' }
-        : { valid: false, code: 'INVALID_REQUIREMENT_RELATION_DIRECTION' };
-    default:
-      return { valid: true, code: '' };
-  }
+  if (!isRequirementRelationKind(relationship.kind)) return { valid: true, code: '' };
+  const end = (id: string) => ({ isRequirement: Boolean(repo.requirements[id]), known: resolveSemanticEndpoint(repo, id, context) !== undefined });
+  if (requirementRelationEndsLegal(relationship.kind, end(relationship.sourceId), end(relationship.targetId))) return { valid: true, code: '' };
+  return { valid: false, code: relationship.kind === 'requirementContainment' ? 'INVALID_REQUIREMENT_CONTAINMENT_ENDPOINT' : 'INVALID_REQUIREMENT_RELATION_DIRECTION' };
 }
 
 function canonicalConnectionEndpoint(repo: SysmlRepository, id: string, context?: SemanticEndpointContext): ConnectionEndpoint {
@@ -344,6 +321,11 @@ export function classifyRelationship(repo: SysmlRepository, relationshipId: stri
     const primaryCode = decision.diagnostics[0]?.code;
     if (!decision.allowed && primaryCode !== 'UNKNOWN_STEREOTYPE_FAMILY' && relationship.kind === 'generalization') diagnostics.push(`INVALID_GENERALIZATION_ENDPOINTS: Generalization ${relationshipId} has incompatible endpoint families`);
     if (!decision.allowed && primaryCode !== 'UNKNOWN_STEREOTYPE_FAMILY' && relationship.kind === 'composition') diagnostics.push(`INVALID_COMPOSITION_ENDPOINTS: Composition ${relationshipId} must connect Block-family endpoints`);
+    // UML §9.9.7 non_final_parents: an isLeaf Block cannot be the general of a Generalization.
+    if (relationship.kind === 'generalization') {
+      const general = repo.definitions[relationship.targetId];
+      if (general?.kind === 'block' && general.isLeaf) diagnostics.push(`LEAF_SPECIALIZATION: Leaf block ${general.name} cannot be specialized`);
+    }
     diagnostics.sort();
     return { allowed: diagnostics.length === 0, diagram: 'bdd', ownership, diagnostics };
   }
@@ -389,7 +371,7 @@ export function classifyRelationship(repo: SysmlRepository, relationshipId: stri
 /** A Block property id (any kind), a property path of a part, or a Block port id. */
 export function isFeatureReference(repo: SysmlRepository, id: string): boolean {
   if (id.includes(PATH_SEPARATOR)) return Boolean(resolveOccurrenceKey(repo, id));
-  if (findPropertyOwner(repo, id)) return true;
+  if (findPropertyOwner(repo, id) || findInterfaceFlowOwner(repo, id)) return true;
   return Boolean(findPortOwner(repo, id));
 }
 

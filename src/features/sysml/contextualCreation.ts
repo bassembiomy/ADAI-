@@ -229,7 +229,7 @@ export function buildOwnedElementPlan(
         id: `uc_${Date.now()}_${uid}`,
         name: intent.name ?? 'UseCase',
         kind: 'useCase',
-        subjectId: '',
+        subjectIds: [],
         extensionPointIds: [],
         behaviorArtifactIds: [],
         ownerId,
