@@ -1151,6 +1151,9 @@ export const compileAndRunPackageTrace = async (
     args: [],
     cwd: harnessDir,
     timeoutMs: 30_000,
+    // A frame of an X-Bridges model is several KB; the default 1 MB stdout cap truncated the trace mid-line
+    // ("invalid C trace line") after ~110 frames. Size the cap by the number of frames (>= 64 MB floor).
+    maxBufferBytes: Math.max(64 * 1024 * 1024, (steps.length + 1) * 256 * 1024),
     outputFiles: [],
   });
   if (run.command.exitCode !== 0 || run.timedOut) {

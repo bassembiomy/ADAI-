@@ -3844,7 +3844,9 @@ const renderDirectEvaluation = (
   member: string,
   forceEvaluation = false,
   minorStage = false,
+  onlyOperationId: string | null = null,
 ): string[] => xb.executionOrder.flatMap((operationId, operationIndex) => {
+  if (onlyOperationId !== null && operationId !== onlyOperationId) return [];
   const operation = xb.operations[operationId];
   if (operation === undefined) {
     throw new Error(
@@ -4955,11 +4957,15 @@ const renderSolverSubstep = (
         '    }',
       ];
     }),
-    ...renderDirectEvaluation(state, xb, layout, member).map((line) => `    ${line}`),
     ...xb.executionOrder.flatMap((operationId, operationIndex) => {
       const operation = xb.operations[operationId];
+      // Execution order (simulator): every direct block is evaluated at its position, so a consumer (e.g. an Outport)
+      // placed after a stateful direct-feedthrough block (PID, ...) reads this step's output of that block.
       if (!operation?.stateful || !operation.directFeedthrough || operation.type === 'RELAY'
-        || operation.type === 'STATE_SPACE' || operation.type === 'DISCRETE_TRANSFER_FUNCTION') return [];
+        || operation.type === 'STATE_SPACE' || operation.type === 'DISCRETE_TRANSFER_FUNCTION') {
+        return renderDirectEvaluation(state, xb, layout, member, false, false, operationId)
+          .map((line) => `    ${line}`);
+      }
       const outputs = renderTransactionalStateAndOutputs(
         state,
         operation,

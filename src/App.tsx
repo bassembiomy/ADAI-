@@ -1,4 +1,5 @@
 import { transitionConflictKey } from './utils/stateMachine/smTransitionConflictKey';
+import { auditGeneratedFiles } from './utils/stateMachine/smGeneratedCodeAudit';
 import { toLegacyCompatibleResult } from './engine/doe/legacyCompatible';
 import React, { useState, useRef, useEffect, useCallback, useMemo, MouseEvent, KeyboardEvent, ChangeEvent, Profiler, startTransition, lazy, Suspense } from 'react';
 import { recordRenderCommit, resetProjectLoadTelemetry } from './features/sysml/performance/renderTelemetry';
@@ -13279,12 +13280,11 @@ const ADIA = () => {
         const auditErrors: string[] = [];
 
         // Check for dangling targets (#error)
-        files.forEach(f => {
-          if (f.content.includes('#error')) {
-            validationPassed = false;
-            auditErrors.push(`Dangling transition target in ${f.name}`);
-          }
-        });
+        const danglingErrors = auditGeneratedFiles(files);
+        if (danglingErrors.length > 0) {
+          validationPassed = false;
+          auditErrors.push(...danglingErrors);
+        }
 
         // Validate model constraints using validateModel
         if (!validateModel()) {
