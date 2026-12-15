@@ -1,6 +1,5 @@
-import type { TransitionTrigger } from '../../types/sm_types';
-import { parseTimeTrigger, unwrapChangeExpression } from './smEventTriggers';
 import { toCIdentifier } from './smExpressions';
+import { createDrivePlanner } from './smTestDrivePlanner';
 import { createRuntime, dispatchRuntime, initializeRuntime, stepRuntime } from './smInterpreter';
 import type {
   ActionNode,
@@ -237,20 +236,9 @@ export const buildSMTestManifest = (ir: SemanticModel): SMTestManifest => {
     return a.id.localeCompare(b.id);
   });
 
-  const findTriggerVar = (t?: SemanticTransition): string | undefined => {
-    if (!ir.variables) return undefined;
-    if (t?.guardSource && ir.variables[t.guardSource]) return t.guardSource;
-    if (ir.variables['x']) return 'x';
-    const boolVar = Object.values(ir.variables).find((v) => v.type === 'bool');
-    if (boolVar) return boolVar.id;
-    return Object.keys(ir.variables)[0];
-  };
-
-  const initialStateId = rootLayer?.defaultEntryId ?? defaultState?.id;
   const notApplicable = (reason: string): SMApplicability => ({ status: 'not-applicable', reason });
-  // The cases are only generated where the reference interpreter confirms what they expect from the initial
-  // configuration: a source that is not active there, a transition shadowed by a higher-priority one, or a
-  // constant guard cannot be driven by this fixed operation sequence.
+  // The cases are only generated where the reference interpreter confirms what they expect: every sequence of a case
+  // is replayed on the interpreter, which also supplies the expected values.
   const oracleVerdict = (
     operations: readonly SMTestOperation[],
     expectations: readonly SMTestExpectation[],
@@ -261,231 +249,33 @@ export const buildSMTestManifest = (ir: SemanticModel): SMTestManifest => {
       ? { status: 'applicable' }
       : {
         status: 'not-applicable',
-        reason: `Not automatically covered: driven from the initial configuration, the reference interpreter has ${contradiction} (the source is not active at initialization, the transition is shadowed by a higher-priority one, or its guard is constant).`,
+        reason: `Not automatically covered: the reference interpreter has ${contradiction} after the generated sequence.`,
       };
   };
 
-  const activeAfter = (operations: readonly SMTestOperation[]): string => {
-    const oracle = runOracle(ir, operations);
-    return oracle === null ? '' : [...oracle.active].sort().join(',');
-  };
+  /** Driving sequences (reach the source, satisfy the guard, deliver the trigger) found with the interpreter. */
+  const planner = createDrivePlanner(ir);
 
-  /**
-   * Operations that bring the machine into a configuration where `stateId` is active, found by firing guard variables
-   * on the interpreter (breadth first, depth <= 3). A source that is active after SM_Init needs no setup; a source no
-   * sequence reaches yields null (the case is then judged from the initial configuration).
-   */
-  const setupPrefixFor = (stateId: string | undefined): SMTestOperation[] | null => {
-    const base: SMTestOperation[] = [{ kind: 'init' }];
-    if (stateId === undefined || ir.states[stateId] === undefined) return null;
-    const isActive = (operations: readonly SMTestOperation[]) => runOracle(ir, operations)?.active.has(stateId) === true;
-    if (isActive(base)) return base;
-    const guardVars = [...new Set(
-      Object.values(ir.transitions)
-        .map((tr) => tr.guardSource)
-        .filter((g) => g !== '' && ir.variables[g] !== undefined && ir.variables[g].type === 'bool'),
-    )].sort();
-    const seen = new Set<string>([activeAfter(base)]);
-    let frontier: SMTestOperation[][] = [base];
-    for (let depth = 0; depth < 3; depth += 1) {
-      const next: SMTestOperation[][] = [];
-      for (const prefix of frontier) {
-        for (const g of guardVars) {
-          const candidate: SMTestOperation[] = [
-            ...prefix,
-            { kind: 'set-variable', variableId: g, value: true },
-            { kind: 'step', deltaMs: ir.tickMs },
-            { kind: 'set-variable', variableId: g, value: false },
-          ];
-          if (isActive(candidate)) return candidate;
-          const key = activeAfter(candidate);
-          if (!seen.has(key)) {
-            seen.add(key);
-            next.push(candidate);
-          }
-        }
-      }
-      frontier = next;
-    }
-    return null;
-  };
-
-  const findVariableByName = (name: string) =>
-    Object.values(ir.variables).find((v) => v.name === name || v.id === name);
-
-  /**
-   * Cases of a transition with an executable trigger (UML 2.5.1 §14.2.3.8). The machine is driven from its initial
-   * state, so a transition whose source is not the initial state is reported as not automatically covered.
-   */
-  const triggeredTransitionCases = (t: SemanticTransition, trigger: TransitionTrigger): SMTestCase[] => {
+  for (const t of sortedTransitions) {
     const src = ir.states[t.sourceStateId];
     const dst = ir.states[t.destinationStateId];
     const srcName = toCIdentifier(src ? src.id : t.sourceStateId).toUpperCase();
     const dstName = toCIdentifier(dst ? dst.id : t.destinationStateId).toUpperCase();
     const label = `Transition from ${src ? src.name : srcName} to ${dst ? dst.name : dstName}`;
-    const fromInitial = src !== undefined && src.id === initialStateId;
-    const tick = ir.tickMs;
-
-    const trueExpectations: SMTestExpectation[] = [];
-    if (dst) {
-      trueExpectations.push({ kind: 'active-state', layerId: dst.layerId, stateId: dst.id });
-      trueExpectations.push(...extractVariableExpectationsFromActions(dst.entryActions));
-    }
-    if (src) trueExpectations.push({ kind: 'inactive-state', stateId: src.id });
-    trueExpectations.push({ kind: 'transition-fired', transitionId: t.id });
-    trueExpectations.push(...extractVariableExpectationsFromActions(t.actions));
-    const falseExpectations: SMTestExpectation[] = [];
-    if (src) falseExpectations.push({ kind: 'active-state', layerId: src.layerId, stateId: src.id });
-    if (dst) falseExpectations.push({ kind: 'inactive-state', stateId: dst.id });
-
-    const testCase = (
-      kind: 'TRUE' | 'FALSE',
-      name: string,
-      applicability: SMApplicability,
-      operations: SMTestOperation[],
-      expectations: SMTestExpectation[],
-      generatedFunctions: readonly string[],
-    ): SMTestCase => {
-      const id = `SM-TC-TRANS-${srcName}-${dstName}-${kind}`;
-      return {
-        id,
-        suite: 'transitions',
-        name,
-        applicability,
-        operations,
-        expectations,
-        traceability: makeTraceability(
-          id,
-          [t.sourceStateId, t.destinationStateId],
-          [t.id],
-          kind === 'TRUE' ? ['TEST-TRANS-001', 'TEST-TRANS-002'] : ['TEST-TRANS-003'],
-          generatedFunctions,
-        ),
-      };
-    };
-    const bothNotApplicable = (reason: string): SMTestCase[] => [
-      testCase('TRUE', `${label} fires on its trigger`, notApplicable(reason), [], [], ['SM_Step']),
-      testCase('FALSE', `${label} blocked without its trigger`, notApplicable(reason), [], [], ['SM_Step']),
-    ];
-    const notFromInitial = 'Not automatically covered: the source state is not the initial state, and the generated test drives the chart from its initial state only.';
-
-    if (trigger.kind === 'signal' || trigger.kind === 'call') {
-      if (!fromInitial) return bothNotApplicable(notFromInitial);
-      if (t.eventEnum === undefined) {
-        return bothNotApplicable('Not automatically covered: the event of this trigger has no generated enumerator.');
-      }
-      const guardVar = t.guardSource && ir.variables[t.guardSource] ? t.guardSource : undefined;
-      const trueOps: SMTestOperation[] = [{ kind: 'init' }];
-      const triggerVar = findTriggerVar(t);
-      if (triggerVar) trueOps.push({ kind: 'set-variable', variableId: triggerVar, value: true });
-      trueOps.push({ kind: 'dispatch-event', eventEnum: t.eventEnum });
-      const falseCase = guardVar === undefined
-        ? testCase('FALSE', `${label} blocked without its trigger`, notApplicable('Not automatically covered: the transition has no guard variable to block the event.'), [], [], ['SM_Dispatch'])
-        : testCase('FALSE', `${label} blocked when its guard is false`, { status: 'applicable' }, [
-          { kind: 'init' },
-          { kind: 'set-variable', variableId: guardVar, value: false },
-          { kind: 'dispatch-event', eventEnum: t.eventEnum },
-        ], falseExpectations, ['SM_Dispatch']);
-      return [
-        testCase('TRUE', `${label} fires when its event is dispatched`, { status: 'applicable' }, trueOps, trueExpectations, ['SM_Dispatch']),
-        falseCase,
-      ];
-    }
-
-    if (trigger.kind === 'time') {
-      const parsed = parseTimeTrigger(trigger.expression ?? '', tick);
-      if (!fromInitial) return bothNotApplicable(notFromInitial);
-      if (!parsed.ok || parsed.kind !== 'after') {
-        return bothNotApplicable('Not automatically covered: only after(<n> <unit>) time triggers are driven automatically.');
-      }
-      const onCycles = Math.ceil(parsed.thresholdMs / tick) + 1;
-      const offCycles = Math.max(0, Math.floor(parsed.thresholdMs / tick) - 1);
-      const timeGuardVar = t.guardSource && ir.variables[t.guardSource] ? t.guardSource : undefined;
-      const holdGuard: SMTestOperation[] = timeGuardVar === undefined
-        ? []
-        : [{ kind: 'set-variable', variableId: timeGuardVar, value: true }];
-      return [
-        testCase('TRUE', `${label} fires after its time threshold`, { status: 'applicable' }, [
-          { kind: 'init' },
-          ...holdGuard,
-          { kind: 'repeat-step', cycles: onCycles, deltaMs: tick },
-        ], trueExpectations, ['SM_Step']),
-        testCase('FALSE', `${label} blocked before its time threshold`, { status: 'applicable' }, [
-          { kind: 'init' },
-          ...holdGuard,
-          { kind: 'repeat-step', cycles: offCycles, deltaMs: tick },
-        ], falseExpectations, ['SM_Step']),
-      ];
-    }
-
-    // change trigger: `when(<bool var>)` or `when(<var> <cmp> <const>)`, driven by a rising edge.
-    if (!fromInitial) return bothNotApplicable(notFromInitial);
-    const inner = unwrapChangeExpression(trigger.expression ?? '');
-    const boolMatch = inner !== null ? /^([A-Za-z_][A-Za-z0-9_]*)$/.exec(inner) : null;
-    const compareMatch = inner !== null ? /^([A-Za-z_][A-Za-z0-9_]*)\s*(>=|<=|==|!=|>|<)\s*(-?[0-9]+(?:\.[0-9]+)?)$/.exec(inner) : null;
-    let variableName: string | undefined;
-    let offValue: boolean | number | undefined;
-    let onValue: boolean | number | undefined;
-    if (boolMatch !== null && findVariableByName(boolMatch[1])?.type === 'bool') {
-      variableName = findVariableByName(boolMatch[1])?.id;
-      offValue = false;
-      onValue = true;
-    } else if (compareMatch !== null && findVariableByName(compareMatch[1]) !== undefined) {
-      const constant = Number(compareMatch[3]);
-      variableName = findVariableByName(compareMatch[1])?.id;
-      const [off, on] = ({
-        '>': [constant, constant + 1],
-        '>=': [constant - 1, constant],
-        '<': [constant, constant - 1],
-        '<=': [constant + 1, constant],
-        '==': [constant + 1, constant],
-        '!=': [constant, constant + 1],
-      } as Record<string, [number, number]>)[compareMatch[2]];
-      offValue = off;
-      onValue = on;
-    }
-    if (variableName === undefined || offValue === undefined || onValue === undefined) {
-      return bothNotApplicable('Not automatically covered: the change expression is not <bool variable> or <variable> <comparison> <constant>.');
-    }
-    const changeGuardVar = t.guardSource && ir.variables[t.guardSource] && t.guardSource !== variableName ? t.guardSource : undefined;
-    const holdChangeGuard: SMTestOperation[] = changeGuardVar === undefined
-      ? []
-      : [{ kind: 'set-variable', variableId: changeGuardVar, value: true }];
-    return [
-      testCase('TRUE', `${label} fires on a rising edge of its change condition`, { status: 'applicable' }, [
-        { kind: 'init' },
-        ...holdChangeGuard,
-        { kind: 'set-variable', variableId: variableName, value: offValue },
-        { kind: 'step', deltaMs: tick },
-        { kind: 'set-variable', variableId: variableName, value: onValue },
-        { kind: 'step', deltaMs: tick },
-      ], trueExpectations, ['SM_Step']),
-      testCase('FALSE', `${label} blocked while its change condition is false`, { status: 'applicable' }, [
-        { kind: 'init' },
-        ...holdChangeGuard,
-        { kind: 'set-variable', variableId: variableName, value: offValue },
-        { kind: 'step', deltaMs: tick },
-      ], falseExpectations, ['SM_Step']),
-    ];
-  };
-
-  for (const t of sortedTransitions) {
-    if (t.trigger !== undefined) {
-      cases.push(...triggeredTransitionCases(t, t.trigger));
-      continue;
-    }
-    const src = ir.states[t.sourceStateId];
-    const dst = ir.states[t.destinationStateId];
-    const srcName = toCIdentifier(src ? src.id : t.sourceStateId).toUpperCase();
-    const dstName = toCIdentifier(dst ? dst.id : t.destinationStateId).toUpperCase();
-    const triggerVar = findTriggerVar(t);
-
-    // An `after(<n> ticks)` transition (no trigger object) fires only once the source state has been active that long.
-    const afterTransition = t.triggerMode === 'after' && t.temporalThresholdMs !== null && t.temporalThresholdMs > 0;
-    const thresholdMs = t.temporalThresholdMs ?? 0;
-    // A source that is not active after SM_Init (a history / nested state) is first brought up by firing the guards
-    // that lead to it, the way a user drives the chart.
-    const setup = setupPrefixFor(src?.id) ?? [{ kind: 'init' } as SMTestOperation];
+    const driven = planner.driveTransition(t);
+    const trigger = t.eventEnum !== undefined
+      ? 'event'
+      : t.changeIndex !== undefined ? 'change' : (t.temporalThresholdMs ?? 0) > 0 ? 'time' : 'plain';
+    const trueName = {
+      event: `${label} fires when its event is dispatched`,
+      change: `${label} fires on a rising edge of its change condition`,
+      time: `${label} fires after its time threshold`,
+      plain: `${label} fires when condition is met`,
+    }[trigger];
+    const falseName = trigger === 'plain'
+      ? `${label} blocked when condition is false`
+      : `${label} blocked when its guard is false or its trigger is absent`;
+    const generated = [trigger === 'event' ? 'SM_Dispatch' : 'SM_Step'];
 
     // TRUE case: Transition fires
     const trueExpectations: SMTestExpectation[] = [];
@@ -496,25 +286,18 @@ export const buildSMTestManifest = (ir: SemanticModel): SMTestManifest => {
         stateId: dst.id,
       });
       // Extract entry actions from target state
-      trueExpectations.push(...extractVariableExpectationsFromActions(dst.entryActions));
+      // An internal transition does not enter its state: no entry action runs.
+      if (t.kind !== 'internal-action') trueExpectations.push(...extractVariableExpectationsFromActions(dst.entryActions));
     }
     const sourceExpectationAt = trueExpectations.length;
     trueExpectations.push({ kind: 'transition-fired', transitionId: t.id });
     trueExpectations.push(...extractVariableExpectationsFromActions(t.actions));
 
-    const trueOps: SMTestOperation[] = [...setup];
-    if (triggerVar) {
-      trueOps.push({ kind: 'set-variable', variableId: triggerVar, value: true });
-    }
-    const trueFiring: SMTestOperation = afterTransition
-      ? { kind: 'repeat-step', cycles: Math.ceil(thresholdMs / ir.tickMs) + 1, deltaMs: ir.tickMs }
-      : { kind: 'step', deltaMs: ir.tickMs };
-    trueOps.push(trueFiring);
-
+    const trueOps: SMTestOperation[] = driven.trueOps ?? [];
     // What the source does is read from the interpreter's configuration after the firing step: a source the route
     // leaves is inactive, one it re-enters (self, ancestor destination) is active again, and an internal / inner
     // transition keeps it (UML 2.5.1 §14.2.3.8.2). Junction segments carry no exit list, so the interpreter decides.
-    const trueOracle = runOracle(ir, trueOps);
+    const trueOracle = driven.trueOps === null ? null : runOracle(ir, trueOps);
     let sourceExpectation: SMTestExpectation | null = null;
     if (src && trueOracle !== null) {
       if (!trueOracle.active.has(src.id)) {
@@ -530,10 +313,12 @@ export const buildSMTestManifest = (ir: SemanticModel): SMTestManifest => {
       sourceExpectation = { kind: 'inactive-state', stateId: src.id };
     }
     if (sourceExpectation !== null) trueExpectations.splice(sourceExpectationAt, 0, sourceExpectation);
-    const trueApplicability = oracleVerdict(trueOps, trueExpectations);
+    const trueApplicability: SMApplicability = driven.trueOps === null
+      ? notApplicable('Not automatically covered: no sequence of operations makes the reference interpreter fire this transition (a higher-priority transition shadows it, or its guard cannot be satisfied).')
+      : oracleVerdict(trueOps, trueExpectations);
     if (trueApplicability.status === 'applicable' && trueOracle !== null) {
       // Entry / exit / transition actions with computed values: assert every variable the firing step changed.
-      const before = runOracle(ir, trueOps.slice(0, -1));
+      const before = runOracle(ir, trueOps.slice(0, trueOps.length - driven.trueTriggerLength));
       const expected = new Set(
         trueExpectations.flatMap((e) => (e.kind === 'variable' ? [e.variableId] : [])),
       );
@@ -543,20 +328,21 @@ export const buildSMTestManifest = (ir: SemanticModel): SMTestManifest => {
         }
       }
     }
+    const trueApplicable = trueApplicability.status === 'applicable';
 
     cases.push({
       id: `SM-TC-TRANS-${srcName}-${dstName}-TRUE`,
       suite: 'transitions',
-      name: `Transition from ${src ? src.name : srcName} to ${dst ? dst.name : dstName} fires when condition is met`,
+      name: trueName,
       applicability: trueApplicability,
-      operations: trueOps,
-      expectations: trueExpectations,
+      operations: trueApplicable ? trueOps : [],
+      expectations: trueApplicable ? trueExpectations : [],
       traceability: makeTraceability(
         `SM-TC-TRANS-${srcName}-${dstName}-TRUE`,
         [t.sourceStateId, t.destinationStateId],
         [t.id],
         ['TEST-TRANS-001', 'TEST-TRANS-002'],
-        ['SM_Step'],
+        generated,
       ),
     });
 
@@ -576,98 +362,95 @@ export const buildSMTestManifest = (ir: SemanticModel): SMTestManifest => {
         stateId: dst.id,
       });
     }
-
-    const falseOps: SMTestOperation[] = [...setup];
-    if (triggerVar) {
-      falseOps.push({ kind: 'set-variable', variableId: triggerVar, value: false });
+    let falseOps: SMTestOperation[] = [];
+    let falseApplicability: SMApplicability = notApplicable('Not automatically covered: no sequence of operations keeps this transition from firing while its source stays active.');
+    for (const candidate of driven.falseCandidates) {
+      const verdict = oracleVerdict(candidate, falseExpectations);
+      if (verdict.status === 'applicable') {
+        falseOps = candidate;
+        falseApplicability = verdict;
+        break;
+      }
     }
-    if (afterTransition) {
-      falseOps.push({
-        kind: 'repeat-step',
-        cycles: Math.max(0, Math.floor(thresholdMs / ir.tickMs) - 1),
-        deltaMs: ir.tickMs,
-      });
-    } else {
-      falseOps.push({ kind: 'step', deltaMs: ir.tickMs });
-    }
+    const falseApplicable = falseApplicability.status === 'applicable';
 
     cases.push({
       id: `SM-TC-TRANS-${srcName}-${dstName}-FALSE`,
       suite: 'transitions',
-      name: `Transition from ${src ? src.name : srcName} to ${dst ? dst.name : dstName} blocked when condition is false`,
-      applicability: oracleVerdict(falseOps, falseExpectations),
-      operations: falseOps,
-      expectations: falseExpectations,
+      name: falseName,
+      applicability: falseApplicability,
+      operations: falseApplicable ? falseOps : [],
+      expectations: falseApplicable ? falseExpectations : [],
       traceability: makeTraceability(
         `SM-TC-TRANS-${srcName}-${dstName}-FALSE`,
         [t.sourceStateId, t.destinationStateId],
         [t.id],
         ['TEST-TRANS-003'],
-        ['SM_Step'],
+        generated,
       ),
     });
   }
 
   // 3. Actions Suite
+  // An entry / exit / during case drives the model so that the LAST operation runs the action (the interpreter reports
+  // `entry:` / `exit:` / `during:` labels per frame): into the state for entry, out of it for exit.
+  const drivenActionCase = (
+    kind: 'entry' | 'exit' | 'during',
+    s: SemanticState,
+    expectations: readonly SMTestExpectation[],
+  ): { operations: SMTestOperation[]; applicability: SMApplicability } => {
+    const label = `${kind}:${s.enumName.replace(/^SM_ST_/, '')}`;
+    let first: SMApplicability | null = null;
+    for (const candidate of planner.sequencesRunning(label)) {
+      const verdict = oracleVerdict(candidate, expectations);
+      if (verdict.status === 'applicable') return { operations: candidate, applicability: verdict };
+      first = first ?? verdict;
+    }
+    // No sequence runs the action (the state is never entered / left, or the action never runs): the case still
+    // checks, from the initial configuration, that the expected values hold.
+    const fallback: SMTestOperation[] = [{ kind: 'init' }, { kind: 'step' }];
+    const fallbackVerdict = oracleVerdict(fallback, expectations);
+    if (fallbackVerdict.status === 'applicable') return { operations: fallback, applicability: fallbackVerdict };
+    return {
+      operations: [],
+      applicability: first ?? notApplicable(`Not automatically covered: no sequence of operations makes the reference interpreter run the ${kind} action of this state.`),
+    };
+  };
   for (const s of states) {
     const sName = toCIdentifier(s.id).toUpperCase();
-    if (s.entryActions.length > 0) {
-      const incoming = sortedTransitions.find((t) => t.destinationStateId === s.id);
-      const incomingTrigger = incoming ? findTriggerVar(incoming) : undefined;
-      const ops: SMTestOperation[] = [{ kind: 'init' }];
-      if (incomingTrigger) {
-        ops.push({ kind: 'set-variable', variableId: incomingTrigger, value: true });
-      }
-      ops.push({ kind: 'step' });
+    const actionCase = (
+      kind: 'entry' | 'exit' | 'during',
+      suffix: string,
+      title: string,
+      expectations: readonly SMTestExpectation[],
+      requirement: string,
+    ) => {
+      const driven = drivenActionCase(kind, s, expectations);
+      const applicable = driven.applicability.status === 'applicable';
       cases.push({
-        id: `SM-TC-ACT-${sName}-ENTRY`,
+        id: `SM-TC-ACT-${sName}-${suffix}`,
         suite: 'actions',
-        name: `Entry action execution on state ${s.name}`,
-        applicability: oracleVerdict(ops, extractVariableExpectationsFromActions(s.entryActions)),
-        operations: ops,
-        expectations: extractVariableExpectationsFromActions(s.entryActions),
+        name: `${title} on state ${s.name}`,
+        applicability: driven.applicability,
+        operations: driven.operations,
+        expectations: applicable ? expectations : [],
         traceability: makeTraceability(
-          `SM-TC-ACT-${sName}-ENTRY`,
+          `SM-TC-ACT-${sName}-${suffix}`,
           [s.id],
           [],
-          ['TEST-ACT-001'],
+          [requirement],
           ['SM_Step'],
         ),
       });
+    };
+    if (s.entryActions.length > 0) {
+      actionCase('entry', 'ENTRY', 'Entry action execution', extractVariableExpectationsFromActions(s.entryActions), 'TEST-ACT-001');
     }
     if (s.exitActions.length > 0) {
-      cases.push({
-        id: `SM-TC-ACT-${sName}-EXIT`,
-        suite: 'actions',
-        name: `Exit action execution on state ${s.name}`,
-        applicability: oracleVerdict([{ kind: 'init' }, { kind: 'step' }], extractVariableExpectationsFromActions(s.exitActions)),
-        operations: [{ kind: 'init' }, { kind: 'step' }],
-        expectations: extractVariableExpectationsFromActions(s.exitActions),
-        traceability: makeTraceability(
-          `SM-TC-ACT-${sName}-EXIT`,
-          [s.id],
-          [],
-          ['TEST-ACT-002'],
-          ['SM_Step'],
-        ),
-      });
+      actionCase('exit', 'EXIT', 'Exit action execution', extractVariableExpectationsFromActions(s.exitActions), 'TEST-ACT-002');
     }
     if (s.duringActions.length > 0) {
-      cases.push({
-        id: `SM-TC-ACT-${sName}-DURING`,
-        suite: 'actions',
-        name: `During action execution on state ${s.name}`,
-        applicability: oracleVerdict([{ kind: 'init' }, { kind: 'step' }], extractVariableExpectationsFromActions(s.duringActions)),
-        operations: [{ kind: 'init' }, { kind: 'step' }],
-        expectations: extractVariableExpectationsFromActions(s.duringActions),
-        traceability: makeTraceability(
-          `SM-TC-ACT-${sName}-DURING`,
-          [s.id],
-          [],
-          ['TEST-ACT-003'],
-          ['SM_Step'],
-        ),
-      });
+      actionCase('during', 'DURING', 'During action execution', extractVariableExpectationsFromActions(s.duringActions), 'TEST-ACT-003');
     }
   }
 
