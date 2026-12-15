@@ -338,9 +338,12 @@ async function compileWithBuiltInRecipe(
     return fail('Target compilation found no C sources to compile.', null, reportedVersion, ['No .c sources in package']);
   }
 
+  // A relocatable (-r) link places no sections, so the pack's final-link linker script (-T...) does not apply
+  // (and the script is not part of the generated package); all other linker flags are kept.
+  const relocatableLinkerFlags = manifest.buildRecipes.linkerFlags.filter((flag) => !/^-T/.test(flag));
   const linked = await runTool({
     executable: recipe.executable,
-    args: [...flags, '-r', ...objects, ...manifest.buildRecipes.linkerFlags, '-o', recipe.outputPath],
+    args: [...flags, '-r', ...objects, ...relocatableLinkerFlags, '-o', recipe.outputPath],
     cwd: request.sourceDir,
     timeoutMs,
   });
