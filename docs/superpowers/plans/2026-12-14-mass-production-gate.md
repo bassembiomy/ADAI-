@@ -193,3 +193,9 @@ Even with every test above green, "mass production" is **not** reached by code a
   cppcheck --xml + misra addon path: works, 0 findings on the fixture (misra-analysis PASS). MPG acceptance: 125/125 green (MPG-9 included).
   Open (Opus decides, not touched): clang-tidy on generated C: bugprone-branch-clone sm_core.c:78, sm_safety.c:20, sm_safety.c:33; bugprone-easily-swappable-parameters sm_safety.c:15 (SM_Is_Direct_Layer_Child), sm_safety.c:28 (SM_Is_Layer_Descendant).
   CI: new `mass-production-gate-linux` job (ubuntu-latest): removes packages.microsoft.com apt sources, apt installs cppcheck/clang-tidy/gcc-avr/avr-libc/python3, downloads the pinned Arm 10.3-2021.10 toolchain with sha256 check, logs tool versions, runs MPG acceptance + `verify:sm:codegen` (red until the clang-tidy findings are decided; avr-gcc 14.1.0 pin is not met by apt avr-gcc, only matters for avr targets). Windows job kept unchanged.
+
+### Deviation: clang-tidy `bugprone-easily-swappable-parameters` (2026-12-15)
+Excluded in the built-in clang-tidy config (`smAnalysisRunner.ts`, `-bugprone-easily-swappable-parameters`). It is a
+style heuristic, not a MISRA C:2012 rule; the flagged parameters (`SM_Is_Direct_Layer_Child`,
+`SM_Is_Layer_Descendant`) are generated internal layer ids whose call sites are produced and checked by the
+generator. The generated API is unchanged. `bugprone-branch-clone` is fixed in the generator (grouped case labels).

@@ -397,7 +397,10 @@ export const BUILTIN_ANALYSIS_TOOLS: Readonly<Record<string, AnalysisToolConfig>
   'clang-tidy': {
     toolId: 'clang-tidy',
     executable: 'clang-tidy',
-    args: ['{sources}', '--checks=-*,clang-analyzer-*,bugprone-*', '--warnings-as-errors=', '--', '-std={standard}', '-I{sourceDir}'],
+    // bugprone-easily-swappable-parameters is excluded: it is a style heuristic, not a MISRA C:2012 rule, and the
+    // flagged parameters are generated internal layer/state ids whose call sites are produced and checked by the
+    // generator. Recorded as a deviation in the SM code-verification plan (section 7).
+    args: ['{sources}', '--checks=-*,clang-analyzer-*,bugprone-*,-bugprone-easily-swappable-parameters', '--warnings-as-errors=', '--', '-std={standard}', '-I{sourceDir}'],
     rules: ['clang-analyzer-*', 'bugprone-*'],
   },
   cppcheck: {

@@ -549,8 +549,7 @@ const renderExitFunctions = (
     '{',
     '    if (record_containing_layer) {',
     '        switch (state) {',
-    ...orderedStates(ir).map((state) =>
-      `            case ${stateNode(ir, state.id)}: SM_Record_Layer_History(instance, ${layerMacro(ir.layers[state.layerId])}); break;`),
+    ...groupedHistoryCases(ir),
     '            default: break;',
     '        }',
     '    }',
@@ -1236,6 +1235,32 @@ export const renderSafetyHeader = (
   '#endif /* SM_SAFETY_H */',
 );
 
+/**
+ * Emits one `return true;` body for all labels (grouped labels only, no code between labels), so identical
+ * branches are not cloned (clang-tidy bugprone-branch-clone) and no implicit fall-through is introduced.
+ */
+const groupedReturnTrueCases = (nodes: readonly string[]): string[] => (nodes.length === 0
+  ? []
+  : [
+      ...nodes.map((node) => `                case ${node}:`),
+      '                    return true;',
+    ]);
+
+/** Records layer history per owning layer: states of one layer share a single case body. */
+const groupedHistoryCases = (ir: SemanticModel): string[] => {
+  const byLayer = new Map<string, string[]>();
+  for (const state of orderedStates(ir)) {
+    const macro = layerMacro(ir.layers[state.layerId]);
+    byLayer.set(macro, [...(byLayer.get(macro) ?? []), stateNode(ir, state.id)]);
+  }
+  const out: string[] = [];
+  byLayer.forEach((nodes, macro) => {
+    nodes.forEach((node) => out.push(`            case ${node}:`));
+    out.push(`                SM_Record_Layer_History(instance, ${macro});`, '                break;');
+  });
+  return out;
+};
+
 export const renderSafetySource = (
   ir: SemanticModel,
   options: CGeneratorOptions = {},
@@ -1249,16 +1274,14 @@ export const renderSafetySource = (
   const directChildCases = layers.map((layer) => lines(
     `        case ${layerMacro(layer)}:`,
     '            switch (state) {',
-    ...layer.children.map((stateId) =>
-      `                case ${stateNode(ir, stateId)}: return true;`),
+    ...groupedReturnTrueCases(layer.children.map((stateId) => stateNode(ir, stateId))),
     '                default: return false;',
     '            }',
   ).trimEnd());
   const descendantCases = layers.map((layer) => lines(
     `        case ${layerMacro(layer)}:`,
     '            switch (state) {',
-    ...descendantsOfLayer(ir, layer.id).map((state) =>
-      `                case ${stateNode(ir, state.id)}: return true;`),
+    ...groupedReturnTrueCases(descendantsOfLayer(ir, layer.id).map((state) => stateNode(ir, state.id))),
     '                default: return false;',
     '            }',
   ).trimEnd());
