@@ -141,6 +141,8 @@ describe('CALL-OP — transition properties wiring in App.tsx', () => {
   it('the context block comes from the repository, and Validate / Generate C/H receive its operations', () => {
     const source = app();
     expect(source).toMatch(/\bresolveCallTriggerContext\(/);
-    expect(source).toMatch(/generateMISRACCode\([\s\S]{0,400}?\{ signalNames, operationSignatures \}\)/);
+    // Validate (diagnostics only) and Generate C/H (in a web worker) both pass the signals and operations.
+    expect(source).toMatch(/generateMISRACCode\([\s\S]{0,400}?\{ signalNames, operationSignatures, diagnosticsOnly: true \}\)/);
+    expect(source).toMatch(/generateMISRACCodeOffThread\(chart, \{ signalNames, operationSignatures \}\)/);
   });
 });

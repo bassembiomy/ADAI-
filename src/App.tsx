@@ -72,6 +72,7 @@ import { dragCopyStates } from './utils/stateMachineDragCopy';
 import { createStateMachineClipboard, pasteStateMachineClipboard, StateMachineClipboardData } from './utils/stateMachineClipboard';
 import { pruneStateHierarchy, pruneMultipleStatesHierarchy, countDescendants } from './utils/stateMachine/smStatePruner';
 import { generateMISRACCode, getCTimeType, validateInitialValue } from './utils/stateMachineCodeGenerator';
+import { generateMISRACCodeOffThread } from './services/smCodegenWorkerClient';
 import { generateAutosarSwc, toAutosarSwcName } from './utils/stateMachine/autosar/autosarSwcGenerator';
 import { buildAutosarReportSection } from './utils/stateMachine/autosar/autosarReport';
 import { applyAutostartEdit, canTransitionBeInternal, findPartiallyParallelRegions, findUnreachableStates, partiallyParallelRegionMessage } from './utils/stateMachine/smOrthogonalRegions';
@@ -13261,7 +13262,8 @@ const ADIA = () => {
     try {
       const chart = { tickMs, states, junctions, transitions, variables, layers, safetyMode, hilConfig };
       // REQ-ENGINE-003: TS template literals ensure safe string concatenation
-      let { files, errors: validationErrors, warnings } = generateMISRACCode(chart, { signalNames, operationSignatures });
+      // In a web worker: planning the generated unit tests takes minutes on large charts.
+      let { files, errors: validationErrors, warnings } = await generateMISRACCodeOffThread(chart, { signalNames, operationSignatures });
 
       if (validationErrors.length > 0) {
         setCodegenErrors(validationErrors);

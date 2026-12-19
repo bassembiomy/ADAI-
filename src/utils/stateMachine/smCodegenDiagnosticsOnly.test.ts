@@ -56,6 +56,6 @@ describe('generateMISRACCode diagnosticsOnly (live validation)', () => {
     const validation = app.slice(app.indexOf('const performValidation = useCallback'), app.indexOf('const validateModel = useCallback'));
     expect(validation).toMatch(/generateMISRACCode\([\s\S]{0,400}?\{ signalNames, operationSignatures, diagnosticsOnly: true \}\)/);
     const generate = app.slice(app.indexOf('const generateCode = useCallback'));
-    expect(generate).toMatch(/generateMISRACCode\(chart, \{ signalNames, operationSignatures \}\)/);
+    expect(generate).toMatch(/generateMISRACCodeOffThread\(chart, \{ signalNames, operationSignatures \}\)/);
   });
 });
