@@ -2912,6 +2912,8 @@ export const generateMISRACCode = (
     signalNames?: ReadonlyMap<string, string>;
     /** Operations of the state machine's context block (call trigger validation). */
     operationSignatures?: readonly string[];
+    /** Errors and warnings only (live validation): the unit-test package is not planned or rendered. */
+    diagnosticsOnly?: boolean;
   } = {},
 ): { files: { name: string; content: string }[]; errors: ErrorItem[]; warnings: string[] } => {
   const frontEnd = runSmFrontEnd(chart, { requirementLinks: options.requirementLinks, signalNames: options.signalNames, operationSignatures: options.operationSignatures });
@@ -2948,6 +2950,7 @@ export const generateMISRACCode = (
     reportSourceFiles: [...hilFiles, ...testShimFiles],
     verificationEvidence: options.verificationEvidence,
     includeVerificationPackage,
+    diagnosticsOnly: options.diagnosticsOnly,
   });
   const files = rendered.files.map((file) => {
     if (!file.name.endsWith('sm_testing_report.md') || chart.hilConfig?.enabled !== true) {

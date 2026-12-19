@@ -54,6 +54,12 @@ export interface CGeneratorOptions {
    * the AUTOSAR software component.
    */
   platform?: 'generic' | 'autosar';
+  /**
+   * The caller reads errors and warnings only (the editor's live validation): the generated unit-test package,
+   * whose planning drives the reference interpreter through every transition, is not rendered. Errors, warnings and
+   * every other file are those of the same call without this option.
+   */
+  diagnosticsOnly?: boolean;
 }
 
 
@@ -2144,10 +2150,11 @@ const generateCArtifactsUnguarded = (
   ].filter((file) => /\.(?:c|h|cpp|ino)$/i.test(file.name));
 
   if (options.includeVerificationPackage) {
-    const manifest = buildSMTestManifest(ir);
-    const testPackage = renderSMCTestPackage(ir, manifest, {
-      standard: ir.verification.cStandard,
-    });
+    const testPackage = options.diagnosticsOnly === true
+      ? []
+      : renderSMCTestPackage(ir, buildSMTestManifest(ir), {
+        standard: ir.verification.cStandard,
+      });
 
     const productionFiles: GeneratedCFile[] = implementationFiles.map((file) => ({
       name: `production/${file.name}`,

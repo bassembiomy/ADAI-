@@ -8215,7 +8215,7 @@ const ADIA = () => {
       layers,
       safetyMode,
       hilConfig: { ...hilConfig, enabled: false }
-    }, { signalNames, operationSignatures });
+    }, { signalNames, operationSignatures, diagnosticsOnly: true });
     if (genRes.errors && genRes.errors.length > 0) {
       newErrors.push(...genRes.errors);
     }

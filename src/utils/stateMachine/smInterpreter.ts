@@ -56,18 +56,37 @@ interface SelectedTransition {
   route: SemanticTransitionRoute;
 }
 
-const orderedStates = (ir: SemanticModel): SemanticState[] =>
-  Object.values(ir.states).sort(
+// The semantic model is immutable (smSemanticBuilder freezes it), so each order is computed once per model; the
+// interpreter asks for it at every step.
+const memoByRecord = <K extends object, V>(compute: (record: K) => V): ((record: K) => V) => {
+  const cache = new WeakMap<K, V>();
+  return (record) => {
+    let value = cache.get(record);
+    if (value === undefined) {
+      value = compute(record);
+      cache.set(record, value);
+    }
+    return value;
+  };
+};
+
+const statesInOrder = memoByRecord((states: SemanticModel['states']): readonly SemanticState[] =>
+  Object.values(states).sort(
     (left, right) =>
       left.activityIndex - right.activityIndex || left.id.localeCompare(right.id),
-  );
+  ));
+const orderedStates = (ir: SemanticModel): readonly SemanticState[] => statesInOrder(ir.states);
 
-const orderedLayers = (ir: SemanticModel): SemanticLayer[] =>
-  Object.values(ir.layers).sort((left, right) => {
+const layersInOrder = memoByRecord((layers: SemanticModel['layers']): readonly SemanticLayer[] =>
+  Object.values(layers).sort((left, right) => {
     const leftSlot = left.activeSlot ?? Number.MAX_SAFE_INTEGER;
     const rightSlot = right.activeSlot ?? Number.MAX_SAFE_INTEGER;
     return leftSlot - rightSlot || left.id.localeCompare(right.id);
-  });
+  }));
+const orderedLayers = (ir: SemanticModel): readonly SemanticLayer[] => layersInOrder(ir.layers);
+
+const variableIdsInOrder = memoByRecord((variables: SemanticModel['variables']): readonly string[] =>
+  Object.keys(variables).sort((left, right) => left.localeCompare(right)));
 
 const stateActionLabel = (state: SemanticState): string =>
   state.enumName.replace(/^SM_ST_/, '');
@@ -176,8 +195,7 @@ const runActions = (
 
 const restoreDataDefaults = (runtime: SemanticRuntime): void => {
   const defaults: Record<string, number | boolean> = {};
-  for (const id of Object.keys(runtime.ir.variables).sort((left, right) =>
-    left.localeCompare(right))) {
+  for (const id of variableIdsInOrder(runtime.ir.variables)) {
     defaults[id] = runtime.ir.variables[id].initialValue;
   }
   runtime.data = defaults;
@@ -842,8 +860,7 @@ const createTraceFrame = (
     .filter((state) => runtime.stateActive[state.activityIndex])
     .map((state) => state.id);
   const data: Record<string, number | boolean> = {};
-  for (const id of Object.keys(runtime.ir.variables).sort((left, right) =>
-    left.localeCompare(right))) {
+  for (const id of variableIdsInOrder(runtime.ir.variables)) {
     data[id] = runtime.data[id];
   }
   const stateTimersMs: Record<string, number> = {};
