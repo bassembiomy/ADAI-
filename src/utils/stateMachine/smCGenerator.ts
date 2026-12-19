@@ -1,4 +1,5 @@
 import { portFilesToC90 } from './smC90Portability';
+import { withFloatTests } from './smFloatTests';
 import { cDataMemberName, cMcalChannelMacro, cStateActionSymbol, cStateIndexSymbol, limitCIdentifierLength } from './smCIdentifierPolicy';
 import type { ErrorItem } from '../../types/sm_types';
 import type { ModelDiagnostic } from './smModel';
@@ -1532,7 +1533,7 @@ const renderGuardedArithmetic = (): string[] => [
   'double SM_Coerce_Integer(ADIA_Instance_t *instance, double value, double minimum, double maximum, bool fault_on_overflow)',
   '{',
   '    double result = 0.0;',
-  '    if (isfinite(value) == 0) {',
+  '    if (SM_isfinite(value) == 0) {',
   '        SM_Latch_Arithmetic(instance);',
   '    } else if ((value < minimum) || (value > maximum)) {',
   '        if (fault_on_overflow) {',
@@ -1551,7 +1552,7 @@ const renderGuardedArithmetic = (): string[] => [
   'double SM_Coerce_Real(ADIA_Instance_t *instance, double value, bool single_precision, bool fault_on_overflow)',
   '{',
   '    double result = 0.0;',
-  '    if (isfinite(value) == 0) {',
+  '    if (SM_isfinite(value) == 0) {',
   '        SM_Latch_Arithmetic(instance);',
   '    } else if (single_precision && (fabs(value) > (double)FLT_MAX)) {',
   '        if (fault_on_overflow) {',
@@ -1722,7 +1723,7 @@ export const renderCoreSource = (
     '    }',
     '}',
   ).trimEnd();
-  return lines(
+  return withFloatTests(lines(
     '#include <float.h>',
     '#include <limits.h>',
     '#include <math.h>',
@@ -2092,7 +2093,7 @@ export const renderCoreSource = (
     '    return SM_ERR_NONE;',
     '}',
     '#endif',
-  );
+  ));
 };
 
 export const renderTestingReport = (

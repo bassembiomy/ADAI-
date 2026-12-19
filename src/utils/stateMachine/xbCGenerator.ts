@@ -15,6 +15,7 @@ import type {
   XBNumericType,
   XBShape,
 } from './xbNumeric';
+import { withFloatTests } from './smFloatTests';
 import { renderCMatrixInverseGaussJordan } from './xbStaticMatrix';
 import { synthesizeTransferFunctionStateSpace } from './xbSemanticBuilder';
 
@@ -558,6 +559,9 @@ let f32Depth = 0;
 const F32_KEEP_DOUBLE = '__XB_KEEP_DOUBLE__';
 /** A `double` that stays double even in float32 mode (fixed-point reads, float64 destinations). */
 const keepDouble = (): string => (f32Mode ? F32_KEEP_DOUBLE : 'double');
+/** Prefix of a <math.h> style call whose argument stays `double` in float32 mode, so it keeps the `double` name. */
+const F32_KEEP_CALL = '__XB_KEEP_CALL__';
+const keepDoubleCall = (name: string): string => (f32Mode ? `${F32_KEEP_CALL}${name}` : name);
 
 const floatPrecisionOf = (type: XBNumericType): 'float16' | 'float32' | 'float64' | null => {
   if (type.kind === 'float') return type.precision;
@@ -605,6 +609,8 @@ const f32Lines = (lines: readonly string[]): string[] => lines.map((line) => lin
   .replace(/\bdouble\b/g, 'float')
   .replace(new RegExp(F32_KEEP_DOUBLE, 'g'), 'double')
   .replace(F32_LIBM_PATTERN, (_match, name: string) => `${name}f(`)
+  .replace(/\bSM_(isfinite|isnan|isinf|signbit)\(/g, 'SM_F32_$1(')
+  .replace(new RegExp(F32_KEEP_CALL, 'g'), '')
   .replace(F32_LITERAL_PATTERN, '$1f'));
 
 /**
@@ -804,19 +810,19 @@ const renderSignalElementWrite = (
   if (precision === 'float32' && f32Mode) return [
     // float32 compute: the value is already a float, no double round trip; the non-finite fault check is kept.
     `        const float ${valueName} = (float)(${expression});`,
-    `        if (!isfinite(${valueName})) {`, `            ${destination} = ${boundaryInput ? '0.0F' : valueName};`,
+    `        if (!SM_isfinite(${valueName})) {`, `            ${destination} = ${boundaryInput ? '0.0F' : valueName};`,
     ...faultLines, '        } else {', `            ${destination} = ${valueName};`, '        }',
   ];
   if (precision === 'float32') return [
     `        const double ${valueName} = (double)(${expression});`,
-    `        if (!isfinite(${valueName})) {`, `            ${destination} = ${boundaryInput ? '0.0F' : `(float)${valueName}`};`,
+    `        if (!SM_isfinite(${valueName})) {`, `            ${destination} = ${boundaryInput ? '0.0F' : `(float)${valueName}`};`,
     ...faultLines, `        } else if (fabs(${valueName}) > (double)FLT_MAX) {`,
     `            ${destination} = ${boundaryInput ? '0.0F' : `((${valueName} < 0.0) ? -INFINITY : INFINITY)`};`, ...faultLines,
     '        } else {', `            ${destination} = (float)${valueName};`, '        }',
   ];
   if (precision === 'float64') return [
     `        const ${keepDouble()} ${valueName} = (${keepDouble()})(${expression});`,
-    `        if (!isfinite(${valueName})) {`, `            ${destination} = ${boundaryInput ? '0.0' : valueName};`, ...faultLines,
+    `        if (!${keepDoubleCall('SM_isfinite')}(${valueName})) {`, `            ${destination} = ${boundaryInput ? '0.0' : valueName};`, ...faultLines,
     `        } else {`, `            ${destination} = ${valueName};`, '        }',
   ];
   if (signal.numericType.kind === 'fixed') {
@@ -977,7 +983,7 @@ const renderSignalWrite = (
     return [
       // float32 compute: the value is already a float, no double round trip; the non-finite fault check is kept.
       `    const float ${valueName} = (float)(${expression});`,
-      `    if (!isfinite(${valueName})) {`,
+      `    if (!SM_isfinite(${valueName})) {`,
       `        instance->${member}.${field} = ${boundaryInput ? '0.0F' : valueName};`,
       ...faultLines,
       '    } else {',
@@ -988,7 +994,7 @@ const renderSignalWrite = (
   if (precision === 'float32') {
     return [
       `    const double ${valueName} = (double)(${expression});`,
-      `    if (!isfinite(${valueName})) {`,
+      `    if (!SM_isfinite(${valueName})) {`,
       `        instance->${member}.${field} = ${boundaryInput ? '0.0F' : `(float)${valueName}`};`,
       ...faultLines,
       `    } else if (fabs(${valueName}) > (double)FLT_MAX) {`,
@@ -1002,7 +1008,7 @@ const renderSignalWrite = (
   if (precision === 'float64') {
     return [
       `    const ${keepDouble()} ${valueName} = (${keepDouble()})(${expression});`,
-      `    if (!isfinite(${valueName})) {`,
+      `    if (!${keepDoubleCall('SM_isfinite')}(${valueName})) {`,
       `        instance->${member}.${field} = ${boundaryInput ? '0.0' : valueName};`,
       ...faultLines,
       `    } else {`, `        instance->${member}.${field} = ${valueName};`, '    }',
@@ -1362,7 +1368,7 @@ const emitSaturation: OperationEmitter = (...args) => (heldModeStage ? emitSatur
 const deadzoneExpression = (u: string, region: string, operation: XBSemanticOperation): string => {
   const upper = cNumber(scalarParameter(operation, ['upperLimit', 'start'], 0.5));
   const lower = cNumber(scalarParameter(operation, ['lowerLimit', 'end'], -0.5));
-  return `(isnan(${u}) ? ${u} : ((${region} > ${upper}) ? (${u} - ${upper}) : ((${region} < ${lower}) ? (${u} - ${lower}) : 0.0)))`;
+  return `(SM_isnan(${u}) ? ${u} : ((${region} > ${upper}) ? (${u} - ${upper}) : ((${region} < ${lower}) ? (${u} - ${lower}) : 0.0)))`;
 };
 const emitDeadzoneCurrent = emitElementwise((inputs, operation) => deadzoneExpression(inputs[0] ?? '0.0', inputs[0] ?? '0.0', operation));
 const emitDeadzoneHeld = heldRegionEmitter(deadzoneExpression);
@@ -1523,6 +1529,7 @@ const emitMax: OperationEmitter = (state, operation, operationIndex, layout, mem
   const isFloat = output.numericType.kind === 'float32' || output.numericType.kind === 'float16';
   const cType = isFloat ? 'float' : 'double';
   const zeroConst = isFloat ? '0.0f' : '0.0';
+  const test = isFloat ? 'SM_F32_' : 'SM_';
   const initExpr = signalElementRealExpression(state, inputId, layout, member, '0U');
   const loopExpr = signalElementRealExpression(state, inputId, layout, member, 'xb_i');
   return [
@@ -1530,7 +1537,7 @@ const emitMax: OperationEmitter = (state, operation, operationIndex, layout, mem
     `        ${cType} xb_max_val = ((${cType})(${initExpr}));`,
     `        for (uint32_t xb_i = 1U; xb_i < ${count}U; ++xb_i) {`,
     `            const ${cType} xb_val = ((${cType})(${loopExpr}));`,
-    `            if (isnan(xb_val) || xb_val > xb_max_val || (xb_val == ${zeroConst} && xb_max_val == ${zeroConst} && !signbit(xb_val) && signbit(xb_max_val))) {`,
+    `            if (${test}isnan(xb_val) || xb_val > xb_max_val || (xb_val == ${zeroConst} && xb_max_val == ${zeroConst} && !${test}signbit(xb_val) && ${test}signbit(xb_max_val))) {`,
     '                xb_max_val = xb_val;',
     '            }',
     '        }',
@@ -2068,7 +2075,7 @@ const emitConversion: OperationEmitter = (
         `        ${resultName}.real_value = ${reinterpretationSidecars.real};`,
         `        ${resultName}.stored_integer = INT64_C(0);`,
         `        ${resultName}.quantization_error = 0.0;`,
-        `        ${resultName}.fault = isfinite(${reinterpretationSidecars.real})`,
+        `        ${resultName}.fault = SM_isfinite(${reinterpretationSidecars.real})`,
         '            ? SM_XB_FAULT_OVERFLOW',
         '            : SM_XB_FAULT_NON_FINITE;',
         `        ${resultName}.has_stored_integer = false;`,
@@ -2425,7 +2432,7 @@ static int32_t SM_XB_ToInt32(double value)
 {
     double residue;
     uint32_t bits;
-    if (!isfinite(value) || (value == 0.0)) {
+    if (!SM_isfinite(value) || (value == 0.0)) {
         return INT32_C(0);
     }
     residue = fmod(trunc(value), 4294967296.0);
@@ -2464,7 +2471,7 @@ const shiftHelper = (name: string, left: boolean): string => `static double ${na
     double count;
     uint32_t shifted = UINT32_C(0);
     (void)shifted;
-    if (!isfinite(value) || !isfinite(amount)) {
+    if (!SM_isfinite(value) || !SM_isfinite(amount)) {
         return (double)NAN;
     }
     count = trunc(amount);
@@ -2527,6 +2534,10 @@ const stateSlotElementRealExpression = (
 const stateTempType = (slot: XBSemanticStateSlot): string =>
   (f32Mode && floatPrecisionOf(slot.numericType) === 'float64' ? F32_KEEP_DOUBLE : 'double');
 
+/** SM_isfinite for a value of `stateTempType(slot)`. */
+const stateFiniteTest = (slot: XBSemanticStateSlot): string =>
+  (floatPrecisionOf(slot.numericType) === 'float64' ? keepDoubleCall('SM_isfinite') : 'SM_isfinite');
+
 const renderStateSlotElementAssignment = (
   state: SemanticState,
   slot: XBSemanticStateSlot,
@@ -2553,7 +2564,7 @@ const renderStateSlotElementAssignment = (
     const value = `xb_state_${toCIdentifier(name)}_value`;
     return [
       `    const ${stateTempType(slot)} ${value} = (${stateTempType(slot)})(${expression});`,
-      `    if (!isfinite(${value})) {`, ...faultLines, '    } else {',
+      `    if (!${stateFiniteTest(slot)}(${value})) {`, ...faultLines, '    } else {',
       `        ${field} = (${numericCType(slot.numericType)})${value};`, '    }',
     ];
   }
@@ -2593,7 +2604,7 @@ const renderStateSlotAssignment = (
     const value = `xb_state_${toCIdentifier(name)}_value`;
     return [
       `    const ${stateTempType(slot)} ${value} = (${stateTempType(slot)})(${expression});`,
-      `    if (!isfinite(${value})) {`, ...faultLines, '    } else {',
+      `    if (!${stateFiniteTest(slot)}(${value})) {`, ...faultLines, '    } else {',
       `        ${field} = (${numericCType(slot.numericType)})${value};`, '    }',
     ];
   }
@@ -2970,7 +2981,7 @@ const renderStateOutputsInner = (
     const inputSignalId = operation.inputSignalIds[0];
     if (prevSlot !== undefined && outputSignalId !== undefined && inputSignalId !== undefined) {
       const outputSignal = requireSignal(state, outputSignalId);
-      const isnanFn = 'isnan';
+      const isnanFn = 'SM_isnan';
       const nanVal = '((double)NAN)';
 
       const rising = cNumber(scalarParameter(operation, ['risingSlewRate', 'risingLimit'], 1));
@@ -4300,7 +4311,7 @@ const renderDiscreteStateUpdates = (
         `        if (${prefix}_rst != 0.0) {`,
         `            ${prefix}_next_val = 0.0;`,
         `        } else if (${prefix}_rising && (${prefix}_en != 0.0)) {`,
-        `            const uint32_t ${prefix}_raw = isfinite(${prefix}_data) ? (uint32_t)(int32_t)${prefix}_data : 0U;`,
+        `            const uint32_t ${prefix}_raw = SM_isfinite(${prefix}_data) ? (uint32_t)(int32_t)${prefix}_data : 0U;`,
         `            ${prefix}_next_val = (double)(${prefix}_raw & ${maskHex});`,
         `        }`,
         `        const double ${prefix}_next_last_clk = (${prefix}_clk != 0.0) ? 1.0 : 0.0;`,
@@ -4459,7 +4470,7 @@ const renderDiscreteStateUpdates = (
         );
       }
       case 'RATE_LIMITER': {
-        const isnanFn = 'isnan';
+        const isnanFn = 'SM_isnan';
         const nanVal = '((double)NAN)';
 
         const rising = cNumber(scalarParameter(operation, ['risingSlewRate', 'risingLimit'], 1));
@@ -5176,7 +5187,7 @@ const NUMERIC_HELPERS = `#define SM_XB_MAX_SAFE_INTEGER 9007199254740991.0
 
 bool SM_XB_Truth(double value)
 {
-    return !isnan(value) && (value != 0.0);
+    return !SM_isnan(value) && (value != 0.0);
 }
 
 static SM_XB_NumericResult_t SM_XB_DefaultResult(double value)
@@ -5249,7 +5260,7 @@ SM_XB_NumericResult_t SM_XB_ConvertFixed(
     int64_t stored_integer;
     bool overflowed;
 
-    if (!isfinite(value)) {
+    if (!SM_isfinite(value)) {
         result.fault = SM_XB_FAULT_NON_FINITE;
         return result;
     }
@@ -5258,7 +5269,7 @@ SM_XB_NumericResult_t SM_XB_ConvertFixed(
         return result;
     }
     scale = ldexp(1.0, (int)fraction_length);
-    if (!isfinite(scale) || (scale == 0.0)) {
+    if (!SM_isfinite(scale) || (scale == 0.0)) {
         result.fault = SM_XB_FAULT_OVERFLOW;
         return result;
     }
@@ -5271,7 +5282,7 @@ SM_XB_NumericResult_t SM_XB_ConvertFixed(
         : (double)(modulus - UINT64_C(1));
     scaled = value * scale;
 
-    if (!isfinite(scaled) || (fabs(scaled) > SM_XB_MAX_SAFE_INTEGER)) {
+    if (!SM_isfinite(scaled) || (fabs(scaled) > SM_XB_MAX_SAFE_INTEGER)) {
         stored_integer = scaled < 0.0
             ? (int64_t)minimum
             : (int64_t)maximum;
@@ -5317,7 +5328,7 @@ SM_XB_NumericResult_t SM_XB_ConvertFixed(
 SM_XB_NumericResult_t SM_XB_ConvertBoolean(double value)
 {
     SM_XB_NumericResult_t result = SM_XB_DefaultResult(value);
-    if (!isfinite(value)) {
+    if (!SM_isfinite(value)) {
         result.real_value = 0.0;
         result.fault = SM_XB_FAULT_NON_FINITE;
         return result;
@@ -5347,7 +5358,7 @@ SM_XB_NumericResult_t SM_XB_ConvertFloat32(double value)
 #if SM_XB_SUPPORTS_FLOAT32
     SM_XB_NumericResult_t result = SM_XB_DefaultResult(value);
     float converted;
-    if (!isfinite(value)) {
+    if (!SM_isfinite(value)) {
         result.fault = SM_XB_FAULT_NON_FINITE;
         return result;
     }
@@ -5360,7 +5371,7 @@ SM_XB_NumericResult_t SM_XB_ConvertFloat32(double value)
     converted = (float)value;
     result.real_value = (double)converted;
     result.quantization_error = fabs(value - result.real_value);
-    if (!isfinite(result.real_value)) {
+    if (!SM_isfinite(result.real_value)) {
         result.fault = SM_XB_FAULT_NON_FINITE;
     }
     return result;
@@ -5373,7 +5384,7 @@ SM_XB_NumericResult_t SM_XB_ConvertFloat64(double value)
 {
 #if SM_XB_SUPPORTS_FLOAT64
     SM_XB_NumericResult_t result = SM_XB_DefaultResult(value);
-    if (!isfinite(value)) {
+    if (!SM_isfinite(value)) {
         result.fault = SM_XB_FAULT_NON_FINITE;
         return result;
     }
@@ -5438,7 +5449,7 @@ const renderXBSourceRaw = (
     ...wrappers,
   );
   validateGeneratedCAST(cCode);
-  return cCode;
+  return withFloatTests(cCode);
 };
 
 // C99 5.2.4.1: only 63 initial characters of an internal identifier are significant. Every generated identifier

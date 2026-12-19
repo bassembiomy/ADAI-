@@ -17,6 +17,9 @@ import {
 import { renderCTestRuntimeFiles } from './smCTestRuntimeRenderer';
 import type { GeneratedCFile } from './smCGenerator';
 
+/** Decimal milliseconds; `U` above INT32_MAX, where C90 warns about an unsuffixed decimal if `long` has 32 bits. */
+const u32Literal = (value: number): string => (value > 0x7fffffff ? `${value}U` : `${value}`);
+
 export interface CTestSuiteRenderOptions {
   standard?: SMCStandard;
 }
@@ -97,7 +100,7 @@ const renderOperation = (
     }
     case 'set-timer': {
       const idx = resolveStateIndex(ir, op.stateId);
-      return `    instance.state_timers[${idx}] = (uint32_t)${op.valueMs};`;
+      return `    instance.state_timers[${idx}] = (uint32_t)${u32Literal(op.valueMs)};`;
     }
     case 'repeat-step': {
       const delta = op.deltaMs !== undefined ? String(op.deltaMs) : 'SM_TICK_MS';
@@ -144,9 +147,9 @@ const renderExpectation = (
       const idx = resolveStateIndex(ir, exp.stateId);
       const tol = exp.toleranceMs !== undefined ? exp.toleranceMs : 0;
       if (tol > 0) {
-        return `    ADIA_AssertDouble((double)${exp.expectedMs}, (double)instance.state_timers[${idx}], ${tol}, "${stateLabel(ir, exp.stateId)} timer", __FILE__, (unsigned long)__LINE__);`;
+        return `    ADIA_AssertDouble((double)${u32Literal(exp.expectedMs)}, (double)instance.state_timers[${idx}], ${tol}, "${stateLabel(ir, exp.stateId)} timer", __FILE__, (unsigned long)__LINE__);`;
       }
-      return `    ADIA_AssertU32((uint32_t)${exp.expectedMs}, instance.state_timers[${idx}], "${stateLabel(ir, exp.stateId)} timer", __FILE__, (unsigned long)__LINE__);`;
+      return `    ADIA_AssertU32((uint32_t)${u32Literal(exp.expectedMs)}, instance.state_timers[${idx}], "${stateLabel(ir, exp.stateId)} timer", __FILE__, (unsigned long)__LINE__);`;
     }
     case 'error': {
       const code = exp.code ? exp.code : 'SM_ERR_NONE';

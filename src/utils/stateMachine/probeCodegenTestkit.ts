@@ -108,7 +108,7 @@ export const runGeneratedC = (pkgDir: string, session: AppSimulationSession, tic
   const sources = readdirSync(join(pkgDir, 'production')).filter((n) => n.endsWith('.c')).map((n) => join(pkgDir, 'production', n));
   const exe = join(pkgDir, 'probe_harness');
   execFileSync('gcc', ['-std=c11', '-O0', `-I${join(pkgDir, 'production')}`, ...sources, join(pkgDir, 'probe_harness.c'), '-lm', '-o', exe]);
-  const lines = execFileSync(exe, { maxBuffer: 1 << 28 }).toString().trim().split('\n');
+  const lines = execFileSync(exe, { maxBuffer: 1 << 28 }).toString().trim().split(/\r?\n/); // a Windows C runtime writes CRLF
   return lines.map((line) => {
     const f = line.split('|');
     return {

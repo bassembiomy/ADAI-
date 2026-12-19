@@ -581,7 +581,7 @@ ${body}
     throw new Error(`[${label}] compilation failed:\n${stderr.slice(0, 4000)}`);
   }
   const output = execFileSync(exe, [], { cwd: workspace.directory, stdio: 'pipe' }).toString();
-  return output.split('\n').filter((line) => line.startsWith('SNAP')).map((line) => {
+  return output.split(/\r?\n/).filter((line) => line.startsWith('SNAP')).map((line) => {
     const snap: Snapshot = { active: [], data: {}, timers: {} };
     for (const field of line.split('|').slice(1)) {
       const [tag, rest] = [field.slice(0, 2), field.slice(2)];

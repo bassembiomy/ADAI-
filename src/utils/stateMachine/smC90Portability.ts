@@ -5,6 +5,7 @@
  * `sm_c90_types.h`, provides width-correct fixed-width typedefs chosen with <limits.h> (uint32_t must be 32 bits on
  * LP64 hosts, where `unsigned long` is 64 bits) and C90 replacements for the C99 math classification macros.
  */
+import { floatTestsToC90 } from './smFloatTests';
 
 export interface C90File {
   name: string;
@@ -111,6 +112,7 @@ export const portFileToC90 = (content: string): string => {
   result = result.replace(/\bUINT64_C\((\d+)\)/g, '((uint64_t)$1)');
   result = result.replace(/\bINT64_C\((\d+)\)/g, '((int64_t)$1)');
   result = result.replace(/\bUINT32_MAX\b/g, 'SM_UINT32_MAX');
+  result = floatTestsToC90(result);
   result = result.replace(/\bisnan\(/g, 'SM_ISNAN(');
   result = result.replace(/\bisfinite\(/g, 'SM_ISFINITE(');
   result = result.replace(/\bisinf\(/g, 'SM_ISINF(');

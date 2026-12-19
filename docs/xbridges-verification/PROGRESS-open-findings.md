@@ -163,6 +163,15 @@ Follow its "Order" table. Each step's brief, its files and its acceptance are in
 
 ## Log (newest first)
 
+- 2026-12-19: Windows gcc (pinned w64devkit 14.1.0) triage of the code-generation suites. Cause of the 341
+  `-Wfloat-conversion` failures (xbCodeParity, xbCodeParityB, xbParityFindings, autosarSwcGenerator): no double arithmetic
+  reached a float; mingw-w64 expands the type-generic `isfinite` / `isnan` / `signbit` macros to a `float` call that takes
+  the `double`. The generated C now uses comparisons (`smFloatTests.ts`: `SM_isfinite(x)` = `fabs(x) <= DBL_MAX`,
+  `SM_F32_*` for float; C90 output unchanged). `4294967295` in the generated timing test gets `U` (C90 with 32-bit
+  `long`). Test kits read CRLF from a Windows program (probeCodegenTestkit, smSimulatorTriggerParity). Hash golden
+  re-baselined after a line diff. Left for the host, not the generator: clang, clang-tidy, avr-gcc, `-lasan` / `-lubsan`,
+  `/dev/null`, a POSIX shebang (MPG-7), and WaveformGen float32 near sin(k pi), where mingw-w64 `sin` (x87 `fsin`) is
+  wrong in the 5th digit while V8 and the exact value agree. Run these on Linux with gcc + clang.
 - **2026-12-14 inventory regenerated.** `docs/xbridges-verification/inventory.json` was stale since 2026-11-24 (block-library changes by others: new blocks such as the Robot Vacuum Learning set, plus reordering), which failed the CI step `xbv:inventory` + `git diff --exit-code`. Regenerated with `npm run -s xbv:inventory`; `xbv:report` unchanged. No engine or block change.
 - **2026-11-26 XBV-439 fixed (`2fc4ed13`), D25 recorded, XBV-440 filed.**
   - **Cause:** the rate estimate at pass 1 measured q across different loop values settling (pass 0 moves p and
