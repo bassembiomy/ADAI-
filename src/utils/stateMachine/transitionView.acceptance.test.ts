@@ -18,6 +18,8 @@ import {
   orderBadgePosition,
   formatTransitionLabel,
   executionOrderRank,
+  triggerLabelText,
+  parseTransitionLabel,
 } from './transitionView';
 import type { TransitionData } from '../../types/sm_types';
 
@@ -194,5 +196,85 @@ describe('execution order is shown 1-based, Stateflow style', () => {
   });
   it('returns null when the source has a single outgoing transition (no number drawn)', () => {
     expect(executionOrderRank(ts, 'c')).toBeNull();
+  });
+});
+
+describe('change triggers already stored as when(...) are not wrapped twice', () => {
+  it('shows the stored when(...) text as-is', () => {
+    expect(triggerLabelText({ kind: 'change', expression: 'when(x > 10)' }, () => undefined)).toBe('when(x > 10)');
+    expect(triggerLabelText({ kind: 'change', expression: 'x > 10' }, () => undefined)).toBe('when(x > 10)');
+  });
+});
+
+describe('inline label editing: parseTransitionLabel maps typed text back to the panel fields', () => {
+  const ctx = {
+    signals: [{ id: 'sig1', name: 'evStart' }, { id: 'sig2', name: 'evStop' }],
+    operations: ['reset()', 'setSpeed(v: Real)'],
+    currentCondition: 'true',
+  };
+  const ok = (text: string, c: Parameters<typeof parseTransitionLabel>[1] = ctx) => {
+    const r = parseTransitionLabel(text, c);
+    if (!r.ok) throw new Error(r.error);
+    return r.patch;
+  };
+
+  it('parses signal event, guard and action', () => {
+    expect(ok('evStart[speed > 3]\n/x = 1')).toEqual({
+      trigger: { kind: 'signal', signalId: 'sig1' }, condition: 'speed > 3', action: 'x = 1',
+      type: 'condition', afterTicks: null,
+    });
+    // Single-line form is accepted too.
+    expect(ok('evStart[speed > 3]/x = 1').action).toBe('x = 1');
+  });
+
+  it('resolves an operation by name to its signature (call trigger)', () => {
+    expect(ok('setSpeed').trigger).toEqual({ kind: 'call', operationId: 'setSpeed(v: Real)' });
+    expect(ok('reset()').trigger).toEqual({ kind: 'call', operationId: 'reset()' });
+  });
+
+  it('parses change and time events as stored by the Properties panel', () => {
+    expect(ok('when(x > 10)').trigger).toEqual({ kind: 'change', expression: 'when(x > 10)' });
+    expect(ok('after(5 s)').trigger).toEqual({ kind: 'time', expression: 'after(5 s)' });
+    expect(ok('at(2 s)[a]')).toMatchObject({ trigger: { kind: 'time', expression: 'at(2 s)' }, condition: 'a' });
+  });
+
+  it('maps after(<integer>) to the legacy tick timer the label shows', () => {
+    expect(ok('after(5)')).toEqual({ trigger: undefined, condition: 'true', action: '', type: 'after', afterTicks: 5 });
+    expect(ok('after(5)[a]')).toMatchObject({ trigger: undefined, type: 'and', afterTicks: 5, condition: 'a' });
+    expect(ok('[a] || after(5)')).toMatchObject({ trigger: undefined, type: 'or', afterTicks: 5, condition: 'a' });
+  });
+
+  it('keeps the current trigger untouched when its text is unchanged', () => {
+    const current = { kind: 'time' as const, expression: 'after(5)' };
+    expect(ok('after(5)/go()', { ...ctx, currentTrigger: current, currentTriggerText: 'after(5)' }))
+      .toMatchObject({ trigger: current, type: 'condition', afterTicks: null, action: 'go()' });
+  });
+
+  it('keeps multi-line actions and brackets inside the action', () => {
+    expect(ok('[go]\n/a = b[1];\nc = 2;').action).toBe('a = b[1];\nc = 2;');
+    expect(ok('[x / 2 > 1]/y = 0')).toMatchObject({ condition: 'x / 2 > 1', action: 'y = 0' });
+  });
+
+  it('ignores the «local» marker (internal kind is not edited from the label)', () => {
+    expect(ok('«local» [c]')).toMatchObject({ trigger: undefined, condition: 'c' });
+  });
+
+  it('an empty guard keeps a blank or true condition, never inventing one', () => {
+    expect(ok('evStop').condition).toBe('true');
+    expect(ok('evStop', { ...ctx, currentCondition: '' }).condition).toBe('');
+    expect(ok('evStop', { ...ctx, currentCondition: 'old' }).condition).toBe('true');
+    expect(ok('')).toEqual({ trigger: undefined, condition: 'true', action: '', type: 'condition', afterTicks: null });
+  });
+
+  it('round-trips what formatTransitionLabel shows', () => {
+    const lines = formatTransitionLabel({ triggerText: 'evStart', condition: 'a && b', action: 'n = n + 1;\nm = 0;', type: 'condition', afterTicks: null });
+    expect(ok(lines.join('\n'))).toMatchObject({ condition: 'a && b', action: 'n = n + 1;\nm = 0;', trigger: { kind: 'signal', signalId: 'sig1' } });
+  });
+
+  it('rejects unknown events and unbalanced brackets without inventing model elements', () => {
+    const r1 = parseTransitionLabel('evNope[a]', ctx);
+    expect(r1.ok).toBe(false);
+    if (!r1.ok) expect(r1.error).toMatch(/evNope/);
+    expect(parseTransitionLabel('evStart[a', ctx).ok).toBe(false);
   });
 });

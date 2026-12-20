@@ -54,9 +54,10 @@ import { LiveFpsMonitor } from './components/LiveFpsMonitor';
 import {
   VariableType, VariableDef, VariableOverflowPolicy, StateData, JunctionData, TransitionData, TransitionTrigger, Layer, ErrorItem
 } from './types/sm_types';
+import { emptyHistory, pushSnapshot, undoSnapshot, redoSnapshot, type SnapshotHistory } from './utils/stateMachine/undoHistory';
 import {
   arrowHead, executionOrderRank, applyAnchors as applyTransitionAnchors, formatTransitionLabel, labelOffsetFromDrop,
-  labelPosition, nearestBorderAnchor, quadPoint, orderBadgePosition, triggerLabelText,
+  labelPosition, nearestBorderAnchor, parseTransitionLabel, quadPoint, orderBadgePosition, triggerLabelText,
 } from './utils/stateMachine/transitionView';
 import {
   calculateControlPointFromMidpoint,
@@ -4958,8 +4959,9 @@ const ADIA = () => {
   const [isAiValidating, setIsAiValidating] = useState(false);
 
   // History state for Undo/Redo
-  const [history, setHistory] = useState<string[]>([]);
-  const [historyIndex, setHistoryIndex] = useState(-1);
+  // Set on mousedown of a drag/resize; the undo snapshot is taken on the first actual movement.
+  const historySnapshotPendingRef = useRef(false);
+  const [smHistory, setSmHistory] = useState<SnapshotHistory>(emptyHistory);
 
   // REQ-ENGINE-004: Generation log with checksums
   const [generationLog, setGenerationLog] = useState<string[]>([]);
@@ -7174,8 +7176,7 @@ const ADIA = () => {
         setLayerPath(['Root']);
       }
       setSelectedIds([]);
-      setHistory([]);
-      setHistoryIndex(-1);
+      setSmHistory(emptyHistory());
 
       setHydrationCommitSequence(hydrationSequence);
       addError('info', 'Unified ADIA Project imported successfully');
@@ -7190,7 +7191,7 @@ const ADIA = () => {
     setHilConfig,
     setHeaders, setData, setActiveModel, setTaguchiConfig, setResults, setManagedWindows,
     setIsRunning, setActiveStates, setStateTimers, setTraceHistory, setScopeData, setSimulationTime,
-    setSelectedIds, setHistory, setHistoryIndex, setCurrentLayerId, setLayerStack, setLayerPath, addError,
+    setSelectedIds, setSmHistory, setCurrentLayerId, setLayerStack, setLayerPath, addError,
     setCurrentProjectName, setOpenTabs, setWorkspaceFiles, setOpenTabIds, setActiveFileId, setDiagramModeState
   ]);
 
@@ -7778,14 +7779,9 @@ const ADIA = () => {
       }),
       // SysML history is owned by the canonical gateway patch history.
     });
-    setHistory(prev => {
-      const newHistory = prev.slice(0, historyIndex + 1);
-      newHistory.push(snapshot);
-      if (newHistory.length > 50) newHistory.shift(); // Limit history size
-      return newHistory;
-    });
-    setHistoryIndex(prev => Math.min(prev + 1, 49));
-  }, [states, junctions, transitions, layers, variables, tickMs, safetyMode, hilConfig, historyIndex]);
+    // Must be called BEFORE the change it records: the snapshot is the state undo returns to.
+    setSmHistory(prev => pushSnapshot(prev, snapshot));
+  }, [states, junctions, transitions, layers, variables, tickMs, safetyMode, hilConfig]);
 
   const undo = useCallback(() => {
     if ((sysmlGatewayStateRef.current.patchHistory?.past.length ?? 0) > 0) {
@@ -7795,13 +7791,19 @@ const ADIA = () => {
         return;
       }
     }
-    if (diagramMode === 'statemachine' && historyIndex > 0) {
-      const prevSnapshot = JSON.parse(history[historyIndex - 1]);
+    if (diagramMode === 'statemachine') {
+      const current = JSON.stringify(createPersistedAppSimulationModel({
+        tickMs, states, junctions, transitions, layers, variables, safetyMode, hilConfig,
+      }));
+      const step = undoSnapshot(smHistory, current);
+      if (!step) return;
+      const prevSnapshot = JSON.parse(step.restore);
       applyStateMachineSnapshot(prevSnapshot);
-      setHistoryIndex(prev => prev - 1);
+      setSmHistory(step.history);
       addError('info', 'Undo');
     }
-  }, [diagramMode, handleExecuteSysmlCommand, history, historyIndex, addError, applyStateMachineSnapshot]);
+  }, [diagramMode, handleExecuteSysmlCommand, smHistory, addError, applyStateMachineSnapshot,
+    tickMs, states, junctions, transitions, layers, variables, safetyMode, hilConfig]);
 
   const redo = useCallback(() => {
     if ((sysmlGatewayStateRef.current.patchHistory?.future.length ?? 0) > 0) {
@@ -7811,13 +7813,15 @@ const ADIA = () => {
         return;
       }
     }
-    if (diagramMode === 'statemachine' && historyIndex < history.length - 1) {
-      const nextSnapshot = JSON.parse(history[historyIndex + 1]);
+    if (diagramMode === 'statemachine') {
+      const step = redoSnapshot(smHistory);
+      if (!step) return;
+      const nextSnapshot = JSON.parse(step.restore);
       applyStateMachineSnapshot(nextSnapshot);
-      setHistoryIndex(prev => prev + 1);
+      setSmHistory(step.history);
       addError('info', 'Redo');
     }
-  }, [diagramMode, handleExecuteSysmlCommand, history, historyIndex, addError, applyStateMachineSnapshot]);
+  }, [diagramMode, handleExecuteSysmlCommand, smHistory, addError, applyStateMachineSnapshot]);
 
   const handleCommitStateMachineSnapshot = useCallback((snapshot: any, description: string) => {
     addToHistory();
@@ -10746,7 +10750,7 @@ const ADIA = () => {
       setIsResizing(true);
       setResizeHandle(handle);
       setResizeStart({ id, x: packageNode.x, y: packageNode.y, w: packageNode.width, h: packageNode.height, mx: worldX, my: worldY, type: 'package' });
-      addToHistory();
+      historySnapshotPendingRef.current = true;
       return;
     }
 
@@ -10759,7 +10763,7 @@ const ADIA = () => {
       } else {
         setResizeStart({ id: block.id, x: block.x, y: block.y, w: block.width, h: block.height, mx: worldX, my: worldY, type: 'block' });
       }
-      addToHistory();
+      historySnapshotPendingRef.current = true;
       return;
     }
 
@@ -10768,7 +10772,7 @@ const ADIA = () => {
       setIsResizing(true);
       setResizeHandle(handle);
       setResizeStart({ id: part.id, x: part.x, y: part.y, w: part.width, h: part.height, mx: worldX, my: worldY, type: 'part' });
-      addToHistory();
+      historySnapshotPendingRef.current = true;
       return;
     }
 
@@ -10777,9 +10781,9 @@ const ADIA = () => {
       setIsResizing(true);
       setResizeHandle(handle);
       setResizeStart({ id: state.id, x: state.x, y: state.y, w: state.width, h: state.height, mx: worldX, my: worldY, type: 'state' });
-      addToHistory();
+      historySnapshotPendingRef.current = true;
     }
-  }, [sysmlCanvasView, states, view, addToHistory, uiZoom, diagramMode, currentLayerId]);
+  }, [sysmlCanvasView, states, view, uiZoom, diagramMode, currentLayerId]);
 
   // Canvas navigation (pan / zoom / fit) is handled in the capture phase by
   // handleNavigationMouseDownCapture, so it works over symbols too.
@@ -10799,6 +10803,7 @@ const ADIA = () => {
         setConnectorSource(null);
       }
       setSelectedIds([]);
+      historySnapshotPendingRef.current = false; // a stale drag flag must never snapshot on an empty-canvas click
     }
   }, [isCreatingTransition, isCreatingConnector, setIsCreatingTransition, setTransitionSourceId, setIsCreatingConnector, setConnectorSource, setSelectedIds, canvasRef]);
 
@@ -11085,6 +11090,7 @@ const ADIA = () => {
     }
 
     if (isResizing && resizeStart && resizeHandle) {
+      if (historySnapshotPendingRef.current) { historySnapshotPendingRef.current = false; addToHistory(); }
       const dx = worldX - resizeStart.mx;
       const dy = worldY - resizeStart.my;
 
@@ -11209,6 +11215,7 @@ const ADIA = () => {
     }
 
     if (isDragging || pendingBlockGesture?.moved) {
+      if (historySnapshotPendingRef.current) { historySnapshotPendingRef.current = false; addToHistory(); }
       pendingDragPointRef.current = { x: worldX, y: worldY };
       if (dragRafRef.current === null) {
         dragRafRef.current = requestAnimationFrame(() => {
@@ -11341,6 +11348,7 @@ const ADIA = () => {
     }
     pendingDragPointRef.current = null;
     pendingBddBlockGestureRef.current = null;
+    historySnapshotPendingRef.current = false;
     if (isDragging || pendingBlockGesture?.moved) {
       isDraggingRef.current = false;
       setIsDragging(false);
@@ -11708,7 +11716,7 @@ const ADIA = () => {
       }
     }
 
-    addToHistory(); // Save state before dragging
+    historySnapshotPendingRef.current = true; // snapshot on the first actual movement
     setIsDragging(true);
 
     // For dragging, we track the mouse position relative to world
@@ -11769,7 +11777,7 @@ const ADIA = () => {
       }
     }
 
-    addToHistory(); // Save state before dragging
+    historySnapshotPendingRef.current = true; // snapshot on the first actual movement
     setIsDragging(true);
     setDiagramDragOffset({ x: worldX, y: worldY });
   }, [isCreatingTransition, transitionSourceId, junctions, view, createTransition, selectedIds, addToHistory, uiZoom, currentLayerId]);
@@ -11974,6 +11982,7 @@ const ADIA = () => {
       if (!isDragging) {
         if (mode === 'handle' || isDragThresholdExceeded(dx, dy, 3)) {
           isDragging = true;
+          addToHistory(); // snapshot BEFORE the first change, so one Ctrl+Z undoes the whole drag
           setSelectedIds(prev => prev.includes(transitionId) ? prev : [transitionId]);
         } else {
           return;
@@ -12011,7 +12020,7 @@ const ADIA = () => {
       document.removeEventListener('mouseup', handleMouseUp);
 
       if (isDragging) {
-        addToHistory();
+        // history was snapshotted when the drag started
       } else if (mode === 'curve' || mode === 'label') {
         if (ctrlPressed) {
           setSelectedIds(prev => prev.includes(transitionId) ? prev.filter(id => id !== transitionId) : [...prev, transitionId]);
@@ -12025,7 +12034,32 @@ const ADIA = () => {
     document.addEventListener('mouseup', handleMouseUp);
   }, [transitions, states, junctions, view, updateTransition, uiZoom, addToHistory]);
 
+  // Inline label editor (view state only; never saved with the project).
+  const [labelEditor, setLabelEditor] = useState<{ id: string; error: string | null } | null>(null);
+  const labelEditorDone = useRef(false);
+
+  /** Applies the typed label; returns an error message, or null on success. */
+  const commitTransitionLabel = useCallback((transitionId: string, text: string): string | null => {
+    const transition = transitions.find(t => t.id === transitionId);
+    if (!transition) return null;
+    const signals = Object.values(canonicalSysmlRepository.definitions)
+      .filter(d => d.kind === 'signal')
+      .map(d => ({ id: d.id, name: d.name }));
+    const result = parseTransitionLabel(text, {
+      signals,
+      operations: [...(callTriggerContext?.operations ?? [])],
+      currentCondition: transition.condition,
+      currentTrigger: transition.trigger,
+      currentTriggerText: triggerLabelText(transition.trigger, id => canonicalSysmlRepository.definitions[id]?.name),
+    });
+    if (!result.ok) return result.error;
+    addToHistory();
+    updateTransition(transitionId, result.patch);
+    return null;
+  }, [transitions, canonicalSysmlRepository, callTriggerContext, updateTransition, addToHistory]);
+
   const resetTransitionCurve = useCallback((transitionId: string) => {
+    addToHistory();
     updateTransition(transitionId, {
       controlPoint: undefined,
       hasControlPoint: false,
@@ -12033,7 +12067,6 @@ const ADIA = () => {
       sourceAnchor: undefined,
       targetAnchor: undefined
     });
-    addToHistory();
     addError('info', 'Reset transition curve');
   }, [updateTransition, addToHistory, addError]);
 
@@ -13717,7 +13750,8 @@ const ADIA = () => {
       const midPt = quadPoint(sp, cp, tp, 0.5);
       const badgePos = orderBadgePosition(sp, cp, tp, 8 / view.scale);
       const [arrowTip, arrowLeft, arrowRight] = arrowHead(sp, cp, tp, 10 / view.scale, 4 / view.scale);
-      const showEndHandles = isSelected && !isSelfLoop;
+      const isEditingLabel = labelEditor?.id === transition.id;
+      const showEndHandles = isSelected && !isSelfLoop && !isEditingLabel;
       const endHandleSize = Math.max(6, 8 / view.scale);
 
       return (
@@ -13767,7 +13801,7 @@ const ADIA = () => {
           )}
 
           {/* Plain-text label, independently draggable */}
-          {(labelLines.length > 0 || hasError || hasWarning) && (
+          {!isEditingLabel && (labelLines.length > 0 || hasError || hasWarning || isSelected || isHovered) && (
             <text data-help-feature="app-sm-curve" data-help-source="src/App.tsx"
               x={labelPos.x}
               y={transition.labelOffset ? labelPos.y : labelPos.y - (Math.max(labelLines.length, 1) - 1) * labelFont * 1.2}
@@ -13782,7 +13816,8 @@ const ADIA = () => {
               onMouseDown={(e: MouseEvent<SVGTextElement>) => startTransitionDrag(transition.id, e, 'label')}
               onDoubleClick={(e: MouseEvent<SVGTextElement>) => {
                 e.stopPropagation();
-                resetTransitionCurve(transition.id);
+                labelEditorDone.current = false;
+                setLabelEditor({ id: transition.id, error: null });
               }}
               onMouseEnter={() => setHoveredTransitionId(transition.id)}
               onMouseLeave={() => setHoveredTransitionId(prev => prev === transition.id ? null : prev)}
@@ -13792,7 +13827,7 @@ const ADIA = () => {
                   {i === 0 && hasError ? '\u25CF ' : (i === 0 && hasWarning ? '\u26A0 ' : '')}{line}
                 </tspan>
               ))}
-              {labelLines.length === 0 && <tspan x={labelPos.x}>{hasError ? '\u25CF' : '\u26A0'}</tspan>}
+              {labelLines.length === 0 && <tspan x={labelPos.x}>{hasError ? '\u25CF' : (hasWarning ? '\u26A0' : '[ ]')}</tspan>}
             </text>
           )}
 
@@ -13816,7 +13851,7 @@ const ADIA = () => {
           ))}
 
           {/* Control point handle (when selected or hovered) */}
-          {(isSelected || isHovered) && (
+          {(isSelected || isHovered) && !isEditingLabel && (
             <g>
               <circle
                 cx={midPt.x}
@@ -13850,7 +13885,86 @@ const ADIA = () => {
         </g>
       );
     });
-  }, [currentTransitions, states, junctions, view, selectedIds, hoveredTransitionId, firedTransitions, startTransitionDrag, resetTransitionCurve, errors, transitions]);
+  }, [currentTransitions, states, junctions, view, selectedIds, hoveredTransitionId, firedTransitions, startTransitionDrag, resetTransitionCurve, errors, transitions, labelEditor, commitTransitionLabel]);
+
+  // Label editor overlay: drawn after all states, transitions and junctions so nothing covers it.
+  const renderTransitionLabelEditor = useCallback((): React.ReactNode => {
+    if (!labelEditor) return null;
+    const transition = currentTransitions.find(t => t.id === labelEditor.id);
+    if (!transition) return null;
+    const endpoints = resolveTransitionEndpoints(transition, states, junctions);
+    if (!endpoints) return null;
+    const { sp, tp, isSelfLoop } = endpoints;
+    const cp = transition.controlPoint || getDefaultControlPoint(sp, tp, isSelfLoop);
+    const labelLines = formatTransitionLabel({
+      triggerText: triggerLabelText(transition.trigger, id => canonicalSysmlRepository.definitions[id]?.name),
+      condition: transition.condition,
+      type: transition.type,
+      afterTicks: transition.afterTicks,
+      action: transition.action,
+      isInternal: transition.isInternal,
+    });
+    const labelPos = labelPosition(sp, cp, tp, transition.labelOffset, 10 / view.scale);
+    const editorText = labelLines.join('\n');
+    const editorWidth = Math.max(140, Math.max(1, ...labelLines.map(l => l.length)) * 7 + 24) / view.scale;
+    const editorHeight = (Math.max(1, labelLines.length) * 16 + 12) / view.scale;
+    const editorError = labelEditor.error;
+    const foWidth = editorError ? Math.max(editorWidth, 260 / view.scale) : editorWidth;
+    const errorLines = editorError ? Math.ceil((editorError.length * 6.2) / (foWidth * view.scale - 8)) : 0;
+    const foHeight = editorHeight + (editorError ? (errorLines * 14 + 4) / view.scale : 0);
+    return (
+      <foreignObject x={labelPos.x - foWidth / 2} y={labelPos.y - editorHeight / 2} width={foWidth} height={foHeight}>
+        <textarea
+          autoFocus
+          defaultValue={editorText}
+          spellCheck={false}
+          ref={el => { if (el && !el.dataset.focused) { el.dataset.focused = '1'; el.focus(); el.select(); } }}
+          onChange={() => { if (labelEditor?.error) setLabelEditor({ id: transition.id, error: null }); }}
+          onMouseDown={e => e.stopPropagation()}
+          onDoubleClick={e => e.stopPropagation()}
+          onKeyDown={e => {
+            e.stopPropagation();
+            if (e.key === 'Escape') {
+              labelEditorDone.current = true;
+              setLabelEditor(null);
+            } else if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault();
+              const error = commitTransitionLabel(transition.id, e.currentTarget.value);
+              if (error === null) {
+                labelEditorDone.current = true;
+                setLabelEditor(null);
+              } else {
+                setLabelEditor({ id: transition.id, error });
+              }
+            }
+          }}
+          onBlur={e => {
+            if (labelEditorDone.current || labelEditor?.error) return;
+            const error = commitTransitionLabel(transition.id, e.currentTarget.value);
+            if (error === null) {
+              labelEditorDone.current = true;
+              setLabelEditor(null);
+            } else {
+              setLabelEditor({ id: transition.id, error });
+            }
+          }}
+          style={{
+            width: foWidth, height: editorHeight, display: 'block', boxSizing: 'border-box', resize: 'none', overflow: 'hidden',
+            font: `${11 / view.scale}px ui-monospace, SFMono-Regular, Menlo, monospace`,
+            lineHeight: 1.3, padding: `${2 / view.scale}px ${4 / view.scale}px`,
+            background: 'var(--bg-panel, #242424)', color: 'var(--text-primary, #e0e0e0)',
+            border: `${1 / view.scale}px solid ${labelEditor?.error ? 'var(--sysml-sem-error, #f87171)' : 'var(--border-med, #424242)'}`,
+            borderRadius: 3 / view.scale, outline: 'none',
+          }}
+        />
+        {labelEditor?.error && (
+          <div style={{ fontSize: 10 / view.scale, lineHeight: '14px', color: 'var(--sysml-sem-error, #f87171)', background: 'var(--bg-panel, #242424)', whiteSpace: 'normal', overflowWrap: 'anywhere', padding: `${1 / view.scale}px ${4 / view.scale}px` }}>
+            {labelEditor.error}
+          </div>
+        )}
+      </foreignObject>
+    );
+  }, [labelEditor, currentTransitions, states, junctions, view, canonicalSysmlRepository, commitTransitionLabel]);
 
   const renderPackages = useCallback((): React.ReactNode => {
     if (diagramMode === 'ibd') return null;
@@ -17030,6 +17144,7 @@ const ADIA = () => {
                         <g style={{ pointerEvents: 'all' }}>
                           {renderJunctions()}
                         </g>
+                        {renderTransitionLabelEditor()}
                       </>
                     ) : (diagramMode === 'bdd' || diagramMode === 'requirements' || diagramMode === 'package') ? (
                       <>

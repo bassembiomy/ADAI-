@@ -2,7 +2,7 @@
  * Pure geometry + text helpers for the Stateflow-style transition view.
  * The transition path is the quadratic Bezier B(t) = (1-t)^2 sp + 2(1-t)t cp + t^2 tp.
  */
-import type { Point, BorderAnchor, BorderSide, TransitionData } from '../../types/sm_types';
+import type { Point, BorderAnchor, BorderSide, TransitionData, TransitionTrigger } from '../../types/sm_types';
 
 export type { BorderAnchor, BorderSide };
 
@@ -137,7 +137,11 @@ export function triggerLabelText(
   switch (trigger.kind) {
     case 'signal': return trigger.signalId ? (resolveSignalName(trigger.signalId) ?? trigger.signalId) : '';
     case 'call': return trigger.operationId ? trigger.operationId.split('(')[0].trim() : '';
-    case 'change': return trigger.expression ? `when(${trigger.expression})` : '';
+    case 'change': {
+      const e = (trigger.expression ?? '').trim();
+      if (!e) return '';
+      return e.startsWith('when(') ? e : `when(${e})`;
+    }
     case 'time': {
       const e = (trigger.expression ?? '').trim();
       if (!e) return '';
@@ -177,4 +181,99 @@ export function executionOrderRank(
     .sort((a, b) => a.t.order - b.t.order || a.index - b.index);
   if (outgoing.length <= 1) return null;
   return outgoing.findIndex(x => x.t.id === id) + 1;
+}
+
+export interface ParseLabelContext {
+  signals: Array<{ id: string; name: string }>;
+  /** Operation signatures a call trigger can name. */
+  operations: string[];
+  currentCondition: string;
+  currentTrigger?: TransitionTrigger;
+  currentTriggerText?: string;
+}
+
+export interface ParsedLabelPatch {
+  trigger: TransitionTrigger | undefined;
+  condition: string;
+  action: string;
+  type: TransitionData['type'];
+  afterTicks: number | null;
+}
+
+export type ParseLabelResult = { ok: true; patch: ParsedLabelPatch } | { ok: false; error: string };
+
+const isBalanced = (text: string): boolean => {
+  const stack: string[] = [];
+  for (const ch of text) {
+    if (ch === '[' || ch === '(') stack.push(ch);
+    else if (ch === ']' || ch === ')') {
+      if (stack.pop() !== (ch === ']' ? '[' : '(')) return false;
+    }
+  }
+  return stack.length === 0;
+};
+
+/** Maps text typed into the label editor back to the transition fields the Properties panel edits. */
+export function parseTransitionLabel(text: string, ctx: ParseLabelContext): ParseLabelResult {
+  let src = text.trim();
+  if (src.startsWith('«local»')) src = src.slice('«local»'.length);
+
+  // Split the action at the first '/' outside brackets and parentheses.
+  let depth = 0;
+  let slash = -1;
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (ch === '[' || ch === '(') depth++;
+    else if (ch === ']' || ch === ')') depth = Math.max(0, depth - 1);
+    else if (ch === '/' && depth === 0) { slash = i; break; }
+  }
+  const headerRaw = slash >= 0 ? src.slice(0, slash) : src;
+  const action = slash >= 0
+    ? src.slice(slash + 1).split('\n').map(l => l.trim()).filter(Boolean).join('\n')
+    : '';
+  const header = headerRaw.replace(/\s+/g, ' ').trim();
+
+  if (!isBalanced(header)) return { ok: false, error: `Unbalanced brackets in "${header}"` };
+
+  const keepCondition = (guard: string): string =>
+    guard !== '' ? guard : (ctx.currentCondition.trim() === '' || ctx.currentCondition.trim() === 'true' ? ctx.currentCondition : 'true');
+  const done = (patch: ParsedLabelPatch): ParseLabelResult => ({ ok: true, patch });
+
+  const orMatch = /^\[(.*)\]\s*\|\|\s*after\(\s*(\d+)\s*\)$/.exec(header);
+  if (orMatch) {
+    return done({ trigger: undefined, condition: keepCondition(orMatch[1].trim()), action, type: 'or', afterTicks: Number(orMatch[2]) });
+  }
+
+  // Trailing [guard]: find its matching '['.
+  let event = header;
+  let guard = '';
+  if (header.endsWith(']')) {
+    let d = 0;
+    let open = -1;
+    for (let i = header.length - 1; i >= 0; i--) {
+      if (header[i] === ']') d++;
+      else if (header[i] === '[') { d--; if (d === 0) { open = i; break; } }
+    }
+    if (open >= 0) {
+      guard = header.slice(open + 1, -1).trim();
+      event = header.slice(0, open).trim();
+    }
+  }
+  const condition = keepCondition(guard);
+  const plain = (trigger: TransitionTrigger | undefined): ParseLabelResult =>
+    done({ trigger, condition, action, type: 'condition', afterTicks: null });
+
+  if (event === '') return plain(undefined);
+  if (ctx.currentTriggerText && event === ctx.currentTriggerText) return plain(ctx.currentTrigger);
+  const ticks = /^after\(\s*(\d+)\s*\)$/.exec(event);
+  if (ticks) {
+    return done({ trigger: undefined, condition, action, type: guard ? 'and' : 'after', afterTicks: Number(ticks[1]) });
+  }
+  if (event.startsWith('when(')) return plain({ kind: 'change', expression: event });
+  if (/^(after|at)\(/.test(event)) return plain({ kind: 'time', expression: event });
+  const signal = ctx.signals.find(sg => sg.name === event);
+  if (signal) return plain({ kind: 'signal', signalId: signal.id });
+  const operation = ctx.operations.find(sig => sig === event || sig.split('(')[0].trim() === event);
+  if (operation) return plain({ kind: 'call', operationId: operation });
+  return { ok: false, error: `"${event}" is not a signal or operation` };
 }
