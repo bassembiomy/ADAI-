@@ -55,6 +55,10 @@ import {
   VariableType, VariableDef, VariableOverflowPolicy, StateData, JunctionData, TransitionData, TransitionTrigger, Layer, ErrorItem
 } from './types/sm_types';
 import {
+  arrowHead, executionOrderRank, applyAnchors as applyTransitionAnchors, formatTransitionLabel, labelOffsetFromDrop,
+  labelPosition, nearestBorderAnchor, quadPoint, orderBadgePosition, triggerLabelText,
+} from './utils/stateMachine/transitionView';
+import {
   calculateControlPointFromMidpoint,
   screenToWorld,
   isDragThresholdExceeded,
@@ -490,6 +494,45 @@ const getJunctionEdgePoint = (junction: { x: number; y: number }, target: { x: n
   const edgeX = jx + (dx / distance) * radius;
   const edgeY = jy + (dy / distance) * radius;
   return { x: edgeX, y: edgeY };
+};
+
+
+/** Endpoints of a transition: automatic edge points, or the stored border anchors on state ends. */
+const resolveTransitionEndpoints = (
+  transition: TransitionData,
+  states: StateData[],
+  junctions: JunctionData[],
+): { sp: Point; tp: Point; isSelfLoop: boolean; sourceState?: StateData; targetState?: StateData } | null => {
+  const sourceState = states.find(s => s.id === transition.sourceId);
+  const sourceJunction = junctions.find(j => j.id === transition.sourceId);
+  const targetState = states.find(s => s.id === transition.targetId);
+  const targetJunction = junctions.find(j => j.id === transition.targetId);
+  let sp: Point, tp: Point;
+  if (sourceState && targetState) {
+    if (sourceState.id === targetState.id) {
+      sp = { x: sourceState.x + sourceState.width / 2 - 15, y: sourceState.y };
+      tp = { x: sourceState.x + sourceState.width / 2 + 15, y: sourceState.y };
+    } else {
+      sp = getEdgePoint(sourceState, targetState);
+      tp = getEdgePoint(targetState, sourceState);
+    }
+  } else if (sourceState && targetJunction) {
+    sp = getEdgePoint(sourceState, { x: targetJunction.x - 8, y: targetJunction.y - 8, width: 16, height: 16 });
+    tp = getJunctionEdgePoint(targetJunction, { x: sourceState.x, y: sourceState.y });
+  } else if (sourceJunction && targetState) {
+    sp = getJunctionEdgePoint(sourceJunction, { x: targetState.x, y: targetState.y });
+    tp = getEdgePoint(targetState, { x: sourceJunction.x - 8, y: sourceJunction.y - 8, width: 16, height: 16 });
+  } else if (sourceJunction && targetJunction) {
+    sp = getJunctionEdgePoint(sourceJunction, targetJunction);
+    tp = getJunctionEdgePoint(targetJunction, sourceJunction);
+  } else {
+    return null;
+  }
+  const isSelfLoop = !!(sourceState && targetState && sourceState.id === targetState.id);
+  if (!isSelfLoop) {
+    ({ sp, tp } = applyTransitionAnchors(sp, tp, transition, { source: sourceState, target: targetState }));
+  }
+  return { sp, tp, isSelfLoop, sourceState, targetState };
 };
 
 
@@ -11908,7 +11951,7 @@ const ADIA = () => {
   const startTransitionDrag = useCallback((
     transitionId: string,
     e: MouseEvent<SVGElement>,
-    mode: 'curve' | 'handle'
+    mode: 'curve' | 'handle' | 'label' | 'source-end' | 'target-end'
   ) => {
     e.stopPropagation();
     const transition = transitions.find(t => t.id === transitionId);
@@ -11919,33 +11962,10 @@ const ADIA = () => {
     const ctrlPressed = e.ctrlKey;
     let isDragging = false;
 
-    // Calculate source and target points for curve mode
-    const sourceState = states.find(s => s.id === transition.sourceId);
-    const sourceJunction = junctions.find(j => j.id === transition.sourceId);
-    const targetState = states.find(s => s.id === transition.targetId);
-    const targetJunction = junctions.find(j => j.id === transition.targetId);
-
-    let sp: Point = { x: 0, y: 0 };
-    let tp: Point = { x: 0, y: 0 };
-
-    if (sourceState && targetState) {
-      if (sourceState.id === targetState.id) {
-        sp = { x: sourceState.x + sourceState.width / 2 - 15, y: sourceState.y };
-        tp = { x: sourceState.x + sourceState.width / 2 + 15, y: sourceState.y };
-      } else {
-        sp = getEdgePoint(sourceState, targetState);
-        tp = getEdgePoint(targetState, sourceState);
-      }
-    } else if (sourceState && targetJunction) {
-      sp = getEdgePoint(sourceState, { x: targetJunction.x - 8, y: targetJunction.y - 8, width: 16, height: 16 });
-      tp = getJunctionEdgePoint(targetJunction, { x: sourceState.x, y: sourceState.y });
-    } else if (sourceJunction && targetState) {
-      sp = getJunctionEdgePoint(sourceJunction, { x: targetState.x, y: targetState.y });
-      tp = getEdgePoint(targetState, { x: sourceJunction.x - 8, y: sourceJunction.y - 8, width: 16, height: 16 });
-    } else if (sourceJunction && targetJunction) {
-      sp = getJunctionEdgePoint(sourceJunction, targetJunction);
-      tp = getJunctionEdgePoint(targetJunction, sourceJunction);
-    }
+    const endpoints = resolveTransitionEndpoints(transition, states, junctions);
+    if (!endpoints) return;
+    const { sp, tp, isSelfLoop } = endpoints;
+    const cpNow = transition.controlPoint || getDefaultControlPoint(sp, tp, isSelfLoop);
 
     const handleMouseMove = (moveEvent: any) => {
       const dx = moveEvent.clientX - startClientX;
@@ -11965,12 +11985,20 @@ const ADIA = () => {
 
       const cursorWorld = screenToWorld(moveEvent.clientX, moveEvent.clientY, rect, view, uiZoom);
 
-      let newControlPoint: Point;
-      if (mode === 'handle') {
-        newControlPoint = cursorWorld;
-      } else {
-        newControlPoint = calculateControlPointFromMidpoint(sp, tp, cursorWorld);
+      if (mode === 'label') {
+        updateTransition(transitionId, { labelOffset: labelOffsetFromDrop(sp, cpNow, tp, cursorWorld) });
+        return;
       }
+      if (mode === 'source-end' || mode === 'target-end') {
+        const stateRect = mode === 'source-end' ? endpoints.sourceState : endpoints.targetState;
+        if (!stateRect || isSelfLoop) return;
+        const anchor = nearestBorderAnchor(stateRect, cursorWorld);
+        updateTransition(transitionId, mode === 'source-end' ? { sourceAnchor: anchor } : { targetAnchor: anchor });
+        return;
+      }
+
+      let newControlPoint: Point;
+      newControlPoint = calculateControlPointFromMidpoint(sp, tp, cursorWorld);
 
       updateTransition(transitionId, {
         controlPoint: newControlPoint,
@@ -11984,7 +12012,7 @@ const ADIA = () => {
 
       if (isDragging) {
         addToHistory();
-      } else if (mode === 'curve') {
+      } else if (mode === 'curve' || mode === 'label') {
         if (ctrlPressed) {
           setSelectedIds(prev => prev.includes(transitionId) ? prev.filter(id => id !== transitionId) : [...prev, transitionId]);
         } else {
@@ -12000,7 +12028,10 @@ const ADIA = () => {
   const resetTransitionCurve = useCallback((transitionId: string) => {
     updateTransition(transitionId, {
       controlPoint: undefined,
-      hasControlPoint: false
+      hasControlPoint: false,
+      labelOffset: undefined,
+      sourceAnchor: undefined,
+      targetAnchor: undefined
     });
     addToHistory();
     addError('info', 'Reset transition curve');
@@ -13650,36 +13681,9 @@ const ADIA = () => {
 
   const renderTransitions = useCallback((): React.ReactNode => {
     return currentTransitions.map(transition => {
-      const sourceState = states.find(s => s.id === transition.sourceId);
-      const sourceJunction = junctions.find(j => j.id === transition.sourceId);
-      const targetState = states.find(s => s.id === transition.targetId);
-      const targetJunction = junctions.find(j => j.id === transition.targetId);
-
-      if ((!sourceState && !sourceJunction) || (!targetState && !targetJunction)) return null;
-
-      let sp: Point, tp: Point;
-      if (sourceState && targetState) {
-        if (sourceState.id === targetState.id) {
-          sp = { x: sourceState.x + sourceState.width / 2 - 15, y: sourceState.y };
-          tp = { x: sourceState.x + sourceState.width / 2 + 15, y: sourceState.y };
-        } else {
-          sp = getEdgePoint(sourceState, targetState);
-          tp = getEdgePoint(targetState, sourceState);
-        }
-      } else if (sourceState && targetJunction) {
-        sp = getEdgePoint(sourceState, { x: targetJunction.x - 8, y: targetJunction.y - 8, width: 16, height: 16 });
-        tp = getJunctionEdgePoint(targetJunction, { x: sourceState.x, y: sourceState.y });
-      } else if (sourceJunction && targetState) {
-        sp = getJunctionEdgePoint(sourceJunction, { x: targetState.x, y: targetState.y });
-        tp = getEdgePoint(targetState, { x: sourceJunction.x - 8, y: sourceJunction.y - 8, width: 16, height: 16 });
-      } else if (sourceJunction && targetJunction) {
-        sp = getJunctionEdgePoint(sourceJunction, targetJunction);
-        tp = getJunctionEdgePoint(targetJunction, sourceJunction);
-      } else {
-        return null;
-      }
-
-      const isSelfLoop = !!(sourceState && targetState && sourceState.id === targetState.id);
+      const endpoints = resolveTransitionEndpoints(transition, states, junctions);
+      if (!endpoints) return null;
+      const { sp, tp, isSelfLoop } = endpoints;
       const cp = transition.controlPoint || getDefaultControlPoint(sp, tp, isSelfLoop);
 
       const path = `M ${sp.x} ${sp.y} Q ${cp.x} ${cp.y} ${tp.x} ${tp.y}`;
@@ -13688,22 +13692,33 @@ const ADIA = () => {
       const isFired = !!firedTransitions[transition.id];
 
       // Scale stroke width and hit areas with zoom level
-      const strokeWidth = isSelected ? 3 / view.scale : 2 / view.scale;
+      const strokeWidth = isSelected ? 2 / view.scale : 1.5 / view.scale;
       const hitAreaWidth = Math.max(16, 20 / view.scale);
       const handleRadius = Math.max(6, 8 / view.scale);
       const handleStrokeWidth = Math.max(1.5, 2 / view.scale);
+      const strokeColor = isFired ? '#ffffff' : (isSelected ? '#f97316' : (isHovered ? '#fb923c' : '#666'));
 
-      // Build label
-      const parts: string[] = [];
-      if (transition.isInternal) parts.push(`«local»`);
-      if (transition.type === 'condition') parts.push(`[${transition.condition || 'true'}]`);
-      else if (transition.type === 'after') parts.push(`after(${transition.afterTicks || '?'})`);
-      else if (transition.type === 'and') parts.push(`[${transition.condition}] && after(${transition.afterTicks})`);
-      else if (transition.type === 'or') parts.push(`[${transition.condition}] || after(${transition.afterTicks})`);
-
-      if (transition.action) parts.push(`/${transition.action.substring(0, 15)}${transition.action.length > 15 ? '...' : ''}`);
-      const labelText = parts.length > 0 ? parts.join(' ') : 'default';
-      const priorityText = `(${transition.order})`;
+      // Stateflow-style label: event[guard] then /action, plain text beside the curve.
+      const signalName = (id: string) => canonicalSysmlRepository.definitions[id]?.name;
+      const labelLines = formatTransitionLabel({
+        triggerText: triggerLabelText(transition.trigger, signalName),
+        condition: transition.condition,
+        type: transition.type,
+        afterTicks: transition.afterTicks,
+        action: transition.action,
+        isInternal: transition.isInternal,
+      });
+      const labelPos = labelPosition(sp, cp, tp, transition.labelOffset, 10 / view.scale);
+      const hasWarning = errors.some(e => e.elementId === transition.id && e.source === 'Validation' && e.type === 'warning');
+      const hasError = errors.some(e => e.elementId === transition.id && e.source === 'Validation' && e.type === 'error');
+      const labelColor = isSelected ? '#f97316' : (hasError ? 'var(--sysml-sem-error, #f87171)' : (hasWarning ? 'var(--sysml-sem-warning, #fbbf24)' : 'var(--text-secondary, #a0a0a0)'));
+      const labelFont = 11 / view.scale;
+      const orderRank = executionOrderRank(transitions, transition.id);
+      const midPt = quadPoint(sp, cp, tp, 0.5);
+      const badgePos = orderBadgePosition(sp, cp, tp, 8 / view.scale);
+      const [arrowTip, arrowLeft, arrowRight] = arrowHead(sp, cp, tp, 10 / view.scale, 4 / view.scale);
+      const showEndHandles = isSelected && !isSelfLoop;
+      const endHandleSize = Math.max(6, 8 / view.scale);
 
       return (
         <g key={transition.id}>
@@ -13725,55 +13740,88 @@ const ADIA = () => {
             style={{ cursor: 'grab' }}
           />
 
-          {/* Main path - scaled for zoom with responsive highlight */}
+          {/* Main path: thin smooth curve */}
           <path
             d={path}
             fill="none"
-            stroke={isFired ? '#ffffff' : (isSelected ? '#f97316' : (isHovered ? '#fb923c' : '#666'))}
-            strokeWidth={isFired ? strokeWidth * 2 : (isSelected || isHovered ? strokeWidth * 1.3 : strokeWidth)}
+            stroke={strokeColor}
+            strokeWidth={isFired ? strokeWidth * 2 : strokeWidth}
             strokeDasharray={transition.condition === 'true' && !transition.afterTicks ? '5,3' : undefined}
             style={{ transition: 'stroke 0.1s, stroke-width 0.1s', pointerEvents: 'none' }}
           />
 
-          {/* Arrowhead - scaled with transform */}
-          <path
-            d={`M ${tp.x} ${tp.y} L ${tp.x - 10} ${tp.y - 4} L ${tp.x - 10} ${tp.y + 4} Z`}
-            fill={isSelected ? '#f97316' : (isHovered ? '#fb923c' : '#666')}
-            transform={`rotate(${Math.atan2(tp.y - sp.y, tp.x - sp.x) * 180 / Math.PI}, ${tp.x}, ${tp.y})`}
+          {/* Arrowhead aligned with the curve tangent at the target */}
+          <polygon
+            points={`${arrowTip.x},${arrowTip.y} ${arrowLeft.x},${arrowLeft.y} ${arrowRight.x},${arrowRight.y}`}
+            fill={isFired ? '#ffffff' : (isSelected ? '#f97316' : (isHovered ? '#fb923c' : '#666'))}
             style={{ transition: 'fill 0.1s', pointerEvents: 'none' }}
           />
 
-          {/* Transition label - non-blocking pointer events */}
-          <foreignObject
-            x={cp.x - 75}
-            y={cp.y - 15}
-            width="150"
-            height="30"
-            style={{ pointerEvents: 'none' }}
-          >
-            {(() => {
-              const hasWarning = errors.some(e => e.elementId === transition.id && e.source === 'Validation' && e.type === 'warning');
-              const hasError = errors.some(e => e.elementId === transition.id && e.source === 'Validation' && e.type === 'error');
-              const borderColor = hasError ? 'border-red-500/50 hover:border-red-500' : (hasWarning ? 'border-amber-500/50 hover:border-amber-500' : 'border-[#333]');
-              const textColor = isSelected ? '#f97316' : (hasError ? '#f87171' : (hasWarning ? '#fbbf24' : '#a0a0a0'));
-              return (
-                <div className={`px-2 py-1 bg-[#0a0a0a] border ${borderColor} rounded text-[10px] font-mono text-center flex items-center justify-center gap-1`}
-                  style={{ color: textColor, pointerEvents: 'none' }}>
-                  {hasError && <span title="Error on transition" className="text-red-500 animate-pulse font-sans">🔴</span>}
-                  {!hasError && hasWarning && <span title="Warning: Unguarded & untimed transition" className="text-amber-500 animate-pulse font-sans">⚠️</span>}
-                  <span className="text-amber-400">{priorityText}</span> {labelText}
-                </div>
-              );
-            })()}
-          </foreignObject>
+          {/* Execution order number near the source end (only when the source has several outgoing transitions) */}
+          {orderRank !== null && (
+            <text x={badgePos.x} y={badgePos.y} textAnchor="middle" dominantBaseline="middle"
+              fontSize={10 / view.scale} fontFamily="ui-monospace, monospace" fill="var(--text-secondary, #a0a0a0)"
+              style={{ pointerEvents: 'none', userSelect: 'none' }}>
+              {orderRank}
+            </text>
+          )}
+
+          {/* Plain-text label, independently draggable */}
+          {(labelLines.length > 0 || hasError || hasWarning) && (
+            <text data-help-feature="app-sm-curve" data-help-source="src/App.tsx"
+              x={labelPos.x}
+              y={transition.labelOffset ? labelPos.y : labelPos.y - (Math.max(labelLines.length, 1) - 1) * labelFont * 1.2}
+              textAnchor="middle"
+              fontSize={labelFont}
+              fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+              fill={labelColor}
+              style={{
+                cursor: 'move', pointerEvents: 'all', userSelect: 'none',
+                stroke: 'var(--bg-main, #181818)', strokeWidth: 3 / view.scale, strokeLinejoin: 'round', paintOrder: 'stroke',
+              }}
+              onMouseDown={(e: MouseEvent<SVGTextElement>) => startTransitionDrag(transition.id, e, 'label')}
+              onDoubleClick={(e: MouseEvent<SVGTextElement>) => {
+                e.stopPropagation();
+                resetTransitionCurve(transition.id);
+              }}
+              onMouseEnter={() => setHoveredTransitionId(transition.id)}
+              onMouseLeave={() => setHoveredTransitionId(prev => prev === transition.id ? null : prev)}
+            >
+              {labelLines.map((line, i) => (
+                <tspan key={i} x={labelPos.x} dy={i === 0 ? 0 : labelFont * 1.2}>
+                  {i === 0 && hasError ? '\u25CF ' : (i === 0 && hasWarning ? '\u26A0 ' : '')}{line}
+                </tspan>
+              ))}
+              {labelLines.length === 0 && <tspan x={labelPos.x}>{hasError ? '\u25CF' : '\u26A0'}</tspan>}
+            </text>
+          )}
+
+          {/* Endpoint handles: slide the end along the state border */}
+          {showEndHandles && ([['source-end', sp, endpoints.sourceState], ['target-end', tp, endpoints.targetState]] as const).map(([endMode, pt, st]) => st && (
+            <rect key={endMode}
+              x={pt.x - endHandleSize / 2}
+              y={pt.y - endHandleSize / 2}
+              width={endHandleSize}
+              height={endHandleSize}
+              fill="#f97316"
+              stroke="#0a0a0a"
+              strokeWidth={handleStrokeWidth / 2}
+              cursor="crosshair"
+              onMouseDown={(e: MouseEvent<SVGRectElement>) => startTransitionDrag(transition.id, e, endMode)}
+              onDoubleClick={(e: MouseEvent<SVGRectElement>) => {
+                e.stopPropagation();
+                resetTransitionCurve(transition.id);
+              }}
+            />
+          ))}
 
           {/* Control point handle (when selected or hovered) */}
           {(isSelected || isHovered) && (
             <g>
               <circle
-                cx={cp.x}
-                cy={cp.y}
-                r={handleRadius * 1.6}
+                cx={midPt.x}
+                cy={midPt.y}
+                r={5 / view.scale * 1.6}
                 fill="none"
                 stroke="#f97316"
                 strokeWidth={1 / view.scale}
@@ -13781,9 +13829,9 @@ const ADIA = () => {
                 style={{ pointerEvents: 'none' }}
               />
               <circle data-help-feature="app-sm-curve" data-help-source="src/App.tsx"
-                cx={cp.x}
-                cy={cp.y}
-                r={handleRadius}
+                cx={midPt.x}
+                cy={midPt.y}
+                r={5 / view.scale}
                 fill="#f97316"
                 stroke="#0a0a0a"
                 strokeWidth={handleStrokeWidth}
@@ -13802,7 +13850,7 @@ const ADIA = () => {
         </g>
       );
     });
-  }, [currentTransitions, states, junctions, view, selectedIds, hoveredTransitionId, firedTransitions, startTransitionDrag, resetTransitionCurve, errors]);
+  }, [currentTransitions, states, junctions, view, selectedIds, hoveredTransitionId, firedTransitions, startTransitionDrag, resetTransitionCurve, errors, transitions]);
 
   const renderPackages = useCallback((): React.ReactNode => {
     if (diagramMode === 'ibd') return null;

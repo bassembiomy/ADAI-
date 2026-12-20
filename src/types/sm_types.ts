@@ -109,6 +109,14 @@ export interface TransitionTrigger {
   expression?: string;
 }
 
+export type BorderSide = 'top' | 'right' | 'bottom' | 'left';
+
+/** Position on a state's border: t in [0,1], left->right on top/bottom, top->bottom on left/right. */
+export interface BorderAnchor {
+  side: BorderSide;
+  t: number;
+}
+
 export interface TransitionData {
   id: string;
   /** NamedElement::name (UML 2.5.1 §7.4); never the guard. Optional: older files have no names on transitions. */
@@ -125,6 +133,11 @@ export interface TransitionData {
   hasControlPoint: boolean;
   order: number;
   isInternal?: boolean;
+  /** Label position relative to the curve midpoint (draggable label). */
+  labelOffset?: Point;
+  /** Fixed attachment on the source / target state border (otherwise automatic). */
+  sourceAnchor?: BorderAnchor;
+  targetAnchor?: BorderAnchor;
 }
 
 export interface Layer {
