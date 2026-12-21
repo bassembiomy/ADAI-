@@ -14,6 +14,8 @@ import type { DiagramPresentationInput } from '../../engine/sysml/presentationSt
 import type { StateMachineExplorerSnapshot } from './adapters/stateMachineExplorerAdapter';
 import { getElementKindLabel } from './modelExplorerCapabilities';
 import { diagramMemberIds } from './diagramTreeContext';
+import { MAIN_STATE_MACHINE_ID } from '../../utils/stateMachine/smRootRegion';
+import { appliedStereotypeNames } from '../../engine/sysml/stereotypes';
 import { friendlySysmlKind, hasSysmlReference, resolveSysmlReferenceLabel, sysmlObjectLabel } from '../sysml/sysmlDisplayLabel';
 import type {
   ModelPillar,
@@ -434,6 +436,41 @@ function buildLazyStoreProjection(
     parentNodeId: null,
     ownerSemanticId: null,
     childNodeIds: [],
+/**
+ * State-machine diagrams are owned views: the root diagram hangs directly below Behavior, while nested diagrams stay
+ * under their Region. A lazy tree (`expanded` given) registers only those whose parent row is open.
+ */
+function registerStateMachineDiagrams(
+  nodes: Record<string, ModelTreeNode>,
+  input: UnifiedExplorerInput,
+  expanded?: ReadonlySet<string>,
+) {
+  const behaviorId = 'project:pillar:behavior';
+  for (const diagram of input.stateMachine.diagrams ?? []) {
+    const isRootDiagram = diagram.ownerId === 'root' || diagram.contextRegionId === 'root';
+    const regionNodeId = `sm:region:${diagram.contextRegionId}`;
+    if (expanded && !isRootDiagram && !nodes[regionNodeId]) continue;
+    const parentNodeId = !isRootDiagram && nodes[regionNodeId] ? regionNodeId : behaviorId;
+    if (expanded && !expanded.has(parentNodeId)) {
+      if (nodes[parentNodeId]) nodes[parentNodeId].hasChildren = true;
+      continue;
+    }
+    register(nodes, {
+      nodeId: `sm:diagram:${diagram.id}`,
+      semanticId: diagram.id,
+      domain: 'stateMachine',
+      kind: 'diagram',
+      label: diagram.name,
+      secondaryLabel: '[State Machine]',
+      diagramId: diagram.id,
+      parentNodeId,
+      ownerSemanticId: diagram.ownerId || 'root',
+      childNodeIds: [],
+      hasChildren: false,
+    });
+  }
+}
+
     hasChildren: true,
     readOnly: true,
   });
@@ -696,7 +733,7 @@ function buildLazyStoreProjection(
   // 3. State machine handling
   const rootLayer = input.stateMachine.layers.find(layer => layer.id === 'root') ?? input.stateMachine.layers[0];
   const behaviorId = 'project:pillar:behavior';
-  const machineId = 'sm:machine:main';
+  const machineId = MAIN_STATE_MACHINE_ID;
   if (rootLayer) {
     if (expanded.has(behaviorId)) {
       register(nodes, {
@@ -791,6 +828,8 @@ function buildLazyStoreProjection(
 
 export function buildUnifiedModelProjection(input: UnifiedExplorerInput): ModelTreeProjection {
   if (input.sysmlStore && input.expandedNodeIds) {
+  registerStateMachineDiagrams(nodes, input, expanded);
+
     return buildLazyStoreProjection(input, input.sysmlStore, input.expandedNodeIds);
   }
   const nodes: Record<string, ModelTreeNode> = {};
@@ -1090,7 +1129,7 @@ export function buildUnifiedModelProjection(input: UnifiedExplorerInput): ModelT
 
   const rootLayer = input.stateMachine.layers.find(layer => layer.id === 'root') ?? input.stateMachine.layers[0];
   const behaviorId = 'project:pillar:behavior';
-  const machineId = 'sm:machine:main';
+  const machineId = MAIN_STATE_MACHINE_ID;
   if (rootLayer) {
     register(nodes, {
       nodeId: machineId,
@@ -1158,25 +1197,7 @@ export function buildUnifiedModelProjection(input: UnifiedExplorerInput): ModelT
     projectLayer(rootLayer.id, machineId);
   }
 
-  // State-machine diagrams are owned views: the root diagram hangs directly
-  // below Behavior, while nested diagrams stay under their Region.
-  for (const diagram of input.stateMachine.diagrams ?? []) {
-    const isRootDiagram = diagram.ownerId === 'root' || diagram.contextRegionId === 'root';
-    const regionNodeId = `sm:region:${diagram.contextRegionId}`;
-    register(nodes, {
-      nodeId: `sm:diagram:${diagram.id}`,
-      semanticId: diagram.id,
-      domain: 'stateMachine',
-      kind: 'diagram',
-      label: diagram.name,
-      secondaryLabel: '[State Machine]',
-      diagramId: diagram.id,
-      parentNodeId: !isRootDiagram && nodes[regionNodeId] ? regionNodeId : behaviorId,
-      ownerSemanticId: diagram.ownerId || 'root',
-      childNodeIds: [],
-      hasChildren: false,
-    });
-  }
+  registerStateMachineDiagrams(nodes, input);
 
   registerExternalModels(nodes, input);
 

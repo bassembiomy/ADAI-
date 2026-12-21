@@ -20,6 +20,7 @@ import {
   copyOwnershipForest,
 } from '../../features/modelExplorer/modelExplorerClipboard';
 import {
+  ROOT_STATE_MACHINE_DIAGRAM_ID,
   createStateMachineExplorerAdapter,
   type StateMachineExplorerSnapshot,
 } from '../../features/modelExplorer/adapters/stateMachineExplorerAdapter';
@@ -192,6 +193,16 @@ export function capabilitiesForExplorerNode(
         enabled: true,
       },
     ];
+  }
+  if (node.domain === 'stateMachine' && node.kind === 'diagram') {
+    // What can be created comes from the region the diagram shows; what is done to the row itself is done to the
+    // diagram. The default diagram is always there.
+    const editable = node.semanticId !== ROOT_STATE_MACHINE_DIAGRAM_ID;
+    return capabilities.map(capability => {
+      if (capability.kind === 'rename' || capability.kind === 'delete') return { ...capability, enabled: editable };
+      if (capability.kind === 'move' || capability.kind === 'copy' || capability.kind === 'duplicate') return { ...capability, enabled: false };
+      return capability;
+    });
   }
   if (node.kind !== 'pillar' || !node.virtualKind) return capabilities;
   const allowedDiagramKinds = PILLAR_DIAGRAM_KINDS[node.virtualKind] ?? [];

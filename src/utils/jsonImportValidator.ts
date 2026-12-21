@@ -33,7 +33,7 @@ export function validateImportedJson(data: unknown): ValidationResult {
     'blocks', 'relationships', 'parts', 'connectors', 'interfaceRealizations',
     'hmiComponents', 'vlabNodes', 'vlabEdges', 'globalXBridgesNodes',
     'globalXBridgesEdges', 'entropyNodes', 'entropyEdges', 'workspaceFiles', 'openTabs',
-    'diagramNavigationStack'
+    'diagramNavigationStack', 'stateMachineDiagrams'
   ];
 
   for (const field of arrayFields) {

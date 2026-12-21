@@ -25,6 +25,7 @@ import type {
   PseudostateKind,
 } from '../../../types/sm_types';
 import { checkTransitionEndpoints } from '../../../utils/stateMachine/smPseudostateRules';
+import { MAIN_STATE_MACHINE_ID, createRootRegion } from '../../../utils/stateMachine/smRootRegion';
 import {
   type StateMachineExplorerSnapshot,
   analyzeStateMove,
@@ -60,6 +61,23 @@ export function ensureRootStateMachineDiagram(
       },
     ],
   };
+}
+
+/**
+ * The state-machine diagrams a project file holds, for saving and for reading back: well-formed records whose region
+ * exists. Empty when only the default diagram is there, which every project gets on its own.
+ */
+export function projectStateMachineDiagrams(diagrams: unknown, layers: readonly Layer[]): StateMachineDiagramData[] {
+  if (!Array.isArray(diagrams)) return [];
+  const isText = (value: unknown): value is string => typeof value === 'string' && value !== '';
+  const seen = new Set<string>();
+  const valid = diagrams.filter((d): d is StateMachineDiagramData => {
+    if (!d || !isText(d.id) || !isText(d.name) || !isText(d.ownerId) || seen.has(d.id)) return false;
+    if (d.contextRegionId !== 'root' && !layers.some(layer => layer.id === d.contextRegionId)) return false;
+    seen.add(d.id);
+    return true;
+  });
+  return valid.some(d => d.id !== ROOT_STATE_MACHINE_DIAGRAM_ID) ? valid : [];
 }
 
 export interface StateMachineAdapterHarness {
@@ -365,7 +383,9 @@ export function createStateMachineExplorerAdapter(harness: StateMachineAdapterHa
           });
         }
 
-        const isRoot = id === 'root';
+        // The project's state machine stays under Behavior: deleting it empties it.
+        const isMachine = id === MAIN_STATE_MACHINE_ID;
+        const isRoot = id === 'root' || isMachine;
         caps.push({
           id: 'rename',
           kind: 'rename',
@@ -382,7 +402,7 @@ export function createStateMachineExplorerAdapter(harness: StateMachineAdapterHa
           id: 'delete',
           kind: 'delete',
           label: 'Delete',
-          enabled: !isRoot,
+          enabled: isMachine ? snapshot.states.length + snapshot.junctions.length > 0 : !isRoot,
         });
         caps.push({
           id: 'copy',
@@ -757,6 +777,21 @@ export function createStateMachineExplorerAdapter(harness: StateMachineAdapterHa
         }
 
         case 'delete': {
+          const deletedIds = new Set(command.elementIds);
+          const keptDiagrams = snapshot.diagrams?.filter(d => !deletedIds.has(d.id) || d.id === ROOT_STATE_MACHINE_DIAGRAM_ID);
+          if (deletedIds.has(MAIN_STATE_MACHINE_ID)) {
+            const root = snapshot.layers.find(l => l.id === 'root') ?? snapshot.layers.find(l => !l.parentStateId);
+            const emptyRoot = { ...(root ?? createRootRegion()), stateIds: [], junctionIds: [], transitionIds: [] };
+            commitSnapshot({
+              ...snapshot,
+              states: [],
+              junctions: [],
+              transitions: [],
+              layers: [emptyRoot],
+              diagrams: keptDiagrams?.filter(d => d.contextRegionId === emptyRoot.id || !snapshot.layers.some(l => l.id === d.contextRegionId)),
+            }, 'Delete state machine content');
+            return { committed: true, revision: this.getRevision(), diagnostics: [] };
+          }
           const result = pruneMultipleStatesHierarchy(command.elementIds, snapshot, {
             currentLayerId: 'root',
             layerStack: ['root'],
@@ -768,6 +803,7 @@ export function createStateMachineExplorerAdapter(harness: StateMachineAdapterHa
             layers: result.layers,
             junctions: result.junctions,
             transitions: result.transitions,
+            diagrams: keptDiagrams?.filter(d => !result.deletedLayerIds.includes(d.contextRegionId)),
           };
           commitSnapshot(nextSnapshot, 'Delete elements');
           return {
@@ -790,6 +826,7 @@ export function createStateMachineExplorerAdapter(harness: StateMachineAdapterHa
             layers: nextLayers,
             junctions: nextJunctions,
             transitions: nextTransitions,
+            diagrams: snapshot.diagrams?.map(d => d.id === command.elementId ? { ...d, name: command.name } : d),
           };
           commitSnapshot(nextSnapshot, `Rename ${command.elementId} to ${command.name}`);
           return {

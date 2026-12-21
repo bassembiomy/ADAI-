@@ -82,6 +82,7 @@ import { generateAutosarSwc, toAutosarSwcName } from './utils/stateMachine/autos
 import { buildAutosarReportSection } from './utils/stateMachine/autosar/autosarReport';
 import { applyAutostartEdit, canTransitionBeInternal, findPartiallyParallelRegions, findUnreachableStates, partiallyParallelRegionMessage } from './utils/stateMachine/smOrthogonalRegions';
 import { checkTransitionEndpoints } from './utils/stateMachine/smPseudostateRules';
+import { createRootRegion, ensureRootRegion } from './utils/stateMachine/smRootRegion';
 import { applyStateHistoryChange, getStateHistoryType, type StateHistoryType } from './utils/stateMachine/smHistoryRegion';
 import { findInternalTransitionSyntaxErrors } from './utils/stateMachine/smExpressions';
 import { coerceTypedValue } from './utils/stateMachine/smTypedValue';
@@ -301,7 +302,7 @@ import {
   openDiagramWorkspaceTab,
   type DiagramWorkspaceTab,
 } from './services/sysmlDiagramWorkspace';
-import { ensureRootStateMachineDiagram } from './features/modelExplorer/adapters/stateMachineExplorerAdapter';
+import { ROOT_STATE_MACHINE_DIAGRAM_ID, ensureRootStateMachineDiagram, projectStateMachineDiagrams } from './features/modelExplorer/adapters/stateMachineExplorerAdapter';
 import { createSimRealTimeScheduler } from './utils/stateMachine/simRealTimeScheduler';
 import { resolveCanvasSymbolDiagramTargets, resolveExactDiagramCanvasContext, resolveTreeOpenTarget } from './features/modelExplorer/diagramTreeContext';
 import type { StateMachineDiagramData } from './types/sm_types';
@@ -5753,7 +5754,7 @@ const ADIA = () => {
       setStates(restored.states);
       setJunctions(restored.junctions);
       setTransitions(restored.transitions);
-      setLayers(restored.layers);
+      setLayers(ensureRootRegion(restored));
       setVariables(restored.variables);
       setTickMs(restored.tickMs);
       setSafetyMode(restored.safetyMode);
@@ -5774,7 +5775,7 @@ const ADIA = () => {
     if (!file.data) {
       switch (file.type) {
         case 'statemachine':
-          setStates([]); setJunctions([]); setTransitions([]); setLayers([]); setVariables([]);
+          setStates([]); setJunctions([]); setTransitions([]); setLayers([createRootRegion()]); setVariables([]);
           break;
         case 'bdd':
         case 'requirements':
@@ -6920,7 +6921,8 @@ const ADIA = () => {
       if (importedData.states) setStates(importedData.states);
       if (importedData.junctions) setJunctions(importedData.junctions);
       if (importedData.transitions) setTransitions(importedData.transitions);
-      if (importedData.layers) setLayers(importedData.layers);
+      if (importedData.layers) setLayers(ensureRootRegion(importedData));
+      setSessionStateMachineDiagrams(projectStateMachineDiagrams(importedData.stateMachineDiagrams, importedData.layers ?? []));
       if (importedData.variables) setVariables(importedData.variables);
       if (importedData.view) {
         const v = importedData.view;
@@ -7229,6 +7231,10 @@ const ADIA = () => {
       diagramPresentations: savedSysml.diagramPresentations,
       interfaceRealizations,
       customStereotypes,
+  const savedStateMachineDiagrams = useMemo(
+    () => projectStateMachineDiagrams(sessionStateMachineDiagrams, layers),
+    [sessionStateMachineDiagrams, layers],
+  );
       hmiComponents,
       vlabNodes,
       vlabEdges,
@@ -7243,6 +7249,8 @@ const ADIA = () => {
         data,
         activeModel,
         taguchiConfig,
+      // absent (not an empty list) without added diagrams, so existing files save as before
+      stateMachineDiagrams: savedStateMachineDiagrams.length > 0 ? savedStateMachineDiagrams : undefined,
         results,
       },
       managedWindows,
@@ -7288,6 +7296,7 @@ const ADIA = () => {
     taguchiConfig,
     results,
     managedWindows,
+    savedStateMachineDiagrams,
     workspaceFiles,
     openTabIds,
     activeFileId,
@@ -7853,12 +7862,34 @@ const ADIA = () => {
     const newErrors: ErrorItem[] = [];
     const declaredVarNames = new Set(variables.map(v => v.name));
     const jsKeywords = new Set([
+  // The open region can disappear under the canvas (its state deleted in the tree, undo, another machine opened).
+  // Whatever is drawn in a region that is gone would belong to none and never reach the tree: go back to the root.
+  useEffect(() => {
+    if (diagramMode !== 'statemachine' || layers.some(layer => layer.id === currentLayerId)) return;
+    const root = layers.find(layer => layer.id === 'root') ?? layers.find(layer => !layer.parentStateId);
+    if (!root) return;
+    setCurrentLayerId(root.id);
+    setLayerStack([]);
+    setLayerPath(['Root']);
+  }, [diagramMode, layers, currentLayerId]);
+
       'Math', 'console', 'true', 'false', 'null', 'undefined', 'NaN', 'Infinity',
       'if', 'else', 'for', 'while', 'do', 'switch', 'case', 'default', 'break', 'continue', 'return',
       'var', 'let', 'const', 'function', 'new', 'this', 'try', 'catch', 'finally', 'throw',
       'parseInt', 'parseFloat', 'String', 'Number', 'Boolean', 'Date', 'Array', 'Object', 'RegExp',
       'alert', 'prompt', 'confirm', 'context', 'window', 'document'
     ]);
+    if (snapshot.diagrams) {
+      setSessionStateMachineDiagrams(snapshot.diagrams);
+      // the tab of a diagram deleted in the tree closes with it
+      const isOpenable = (tab: DiagramWorkspaceTab) => tab.kind !== 'stateMachineDiagram'
+        || tab.diagramId === ROOT_STATE_MACHINE_DIAGRAM_ID
+        || snapshot.diagrams.some((diagram: StateMachineDiagramData) => diagram.id === tab.diagramId);
+      setDiagramWorkspace(previous => previous.tabs.every(isOpenable) ? previous : {
+        tabs: previous.tabs.filter(isOpenable),
+        activeTab: previous.activeTab && isOpenable(previous.activeTab) ? previous.activeTab : null,
+      });
+    }
 
     // 1. Syntax Checking
     const uintVars = new Set(variables.filter(v => v.type.startsWith('uint')).map(v => v.name));

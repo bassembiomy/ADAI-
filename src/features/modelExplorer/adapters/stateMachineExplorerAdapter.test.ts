@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   createStateMachineExplorerAdapter,
   ensureRootStateMachineDiagram,
+  projectStateMachineDiagrams,
   type StateMachineExplorerSnapshot,
   type StateMachineAdapterHarness,
 } from './stateMachineExplorerAdapter';
@@ -339,4 +340,67 @@ describe('stateMachineExplorerAdapter', () => {
     expect(harness.snapshot!.layers.filter(l => l.parentStateId === p.id)).toHaveLength(2);
   });
 
+});
+
+describe('projectStateMachineDiagrams', () => {
+  const layers: Layer[] = [{ id: 'root', name: 'Root', parentStateId: null, stateIds: [], transitionIds: [], junctionIds: [] }];
+  const main = { id: 'adia-default-state-machine', name: 'Main', ownerId: 'root', contextRegionId: 'root' };
+  const extra = { id: 'extra', name: 'Extra', ownerId: 'root', contextRegionId: 'root' };
+
+  it('keeps user diagrams with the default one, and nothing when only the default exists', () => {
+    expect(projectStateMachineDiagrams([main, extra], layers)).toEqual([main, extra]);
+    expect(projectStateMachineDiagrams([main], layers)).toEqual([]);
+    expect(projectStateMachineDiagrams(undefined, layers)).toEqual([]);
+  });
+
+  it('drops malformed, duplicate and region-less records', () => {
+    expect(projectStateMachineDiagrams([extra, extra, null, { id: 'x' }, { ...extra, id: 'gone', contextRegionId: 'r9' }], layers)).toEqual([extra]);
+  });
+});
+
+describe('deleting the state machine and its diagrams', () => {
+  const machine = () => createSmHarness({
+    states: [{ id: 's1', name: 'S1', parentId: 'root', children: ['r1'] } as unknown as StateData],
+    junctions: [{ id: 'j1', name: 'J1' } as unknown as JunctionData],
+    transitions: [{ id: 't1', sourceId: 'j1', targetId: 's1' } as unknown as TransitionData],
+    layers: [
+      { id: 'root', name: 'Root', parentStateId: null, stateIds: ['s1'], transitionIds: ['t1'], junctionIds: ['j1'] },
+      { id: 'r1', name: 'R1', parentStateId: 's1', stateIds: [], transitionIds: [], junctionIds: [] },
+    ],
+    diagrams: [
+      { id: 'adia-default-state-machine', name: 'Main', ownerId: 'root', contextRegionId: 'root' },
+      { id: 'extra', name: 'Extra', ownerId: 'root', contextRegionId: 'root' },
+      { id: 'nested', name: 'Nested', ownerId: 'r1', contextRegionId: 'r1' },
+    ],
+  });
+
+  it('empties the machine but keeps its root region, so elements can be created again', () => {
+    const harness = machine();
+    const adapter = createStateMachineExplorerAdapter(harness);
+    expect(adapter.execute({ type: 'delete', elementIds: ['sm:machine:main', 'root', 's1'] }).committed).toBe(true);
+    const after = harness.getSnapshot();
+    expect([after.states, after.junctions, after.transitions]).toEqual([[], [], []]);
+    expect(after.layers).toEqual([{ id: 'root', name: 'Root', parentStateId: null, stateIds: [], transitionIds: [], junctionIds: [] }]);
+    expect(after.diagrams?.map(d => d.id)).toEqual(['adia-default-state-machine', 'extra']);
+    expect(adapter.capabilities(['sm:machine:main']).find(c => c.kind === 'delete')?.enabled).toBe(false);
+
+    const created = adapter.execute({ type: 'createElement', ownerId: 'root', elementKind: 'state' });
+    expect(harness.getSnapshot().layers[0].stateIds).toEqual(created.selectedIds);
+  });
+
+  it('renames and deletes a diagram without touching the model, and never deletes the default one', () => {
+    const harness = machine();
+    const adapter = createStateMachineExplorerAdapter(harness);
+    adapter.execute({ type: 'rename', elementId: 'extra', name: 'Modes' });
+    expect(harness.getSnapshot().diagrams?.[1].name).toBe('Modes');
+    adapter.execute({ type: 'delete', elementIds: ['extra', 'adia-default-state-machine'] });
+    expect(harness.getSnapshot().diagrams?.map(d => d.id)).toEqual(['adia-default-state-machine', 'nested']);
+    expect(harness.getSnapshot().states).toHaveLength(1);
+  });
+
+  it('drops the diagram of a region deleted with its state', () => {
+    const harness = machine();
+    createStateMachineExplorerAdapter(harness).execute({ type: 'delete', elementIds: ['s1'] });
+    expect(harness.getSnapshot().diagrams?.map(d => d.id)).toEqual(['adia-default-state-machine', 'extra']);
+  });
 });
