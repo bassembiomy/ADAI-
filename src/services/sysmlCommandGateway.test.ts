@@ -236,7 +236,22 @@ describe('sysmlCommandGateway', () => {
     expect((undone.repository.definitions['ibd-vehicle'] as BlockDefinition).properties).toHaveLength(0);
   });
 
-  it.each(['proxyPort', 'fullPort', 'flowPort', 'umlPort'] as const)('creates an untyped %s directly on the owner Block', portKind => {
+  it('creates an untyped proxyPort at once, without a refusal (validation flags it until typed)', () => {
+    const repository = createEmptyRepository();
+    repository.definitions['blk-vehicle'] = {
+      id: 'blk-vehicle', name: 'Vehicle', kind: 'block', namespace: [], ownerId: 'model',
+      isAbstract: false, isLeaf: false, properties: [], ports: [], operations: [], constraints: [],
+    };
+    const result = executeSysmlCommand(createSysmlGatewayState(repository), {
+      type: 'createOwnedFeature',
+      intent: { featureKind: 'port', ownerBlockId: 'blk-vehicle', portKind: 'proxyPort', featureId: 'port-new' },
+    });
+    expect(result.committed).toBe(true);
+    // Validation flags it as a warning only, never an error.
+    expect(result.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
+  });
+
+  it.each(['fullPort', 'flowPort', 'umlPort'] as const)('creates an untyped %s directly on the owner Block', portKind => {
     const repository = createEmptyRepository();
     repository.definitions['blk-vehicle'] = {
       id: 'blk-vehicle', name: 'Vehicle', kind: 'block', namespace: [], ownerId: 'model',

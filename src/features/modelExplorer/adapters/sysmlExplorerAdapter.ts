@@ -81,6 +81,10 @@ function explorerKindToMetaclass(kind: string): MetaclassKind {
       return 'Viewpoint';
     case 'stakeholder':
       return 'Stakeholder';
+    case 'profile':
+      return 'Profile';
+    case 'stereotype':
+      return 'Stereotype';
     case 'constraintBlock':
       return 'ConstraintBlock';
     case 'requirement':
@@ -113,6 +117,8 @@ function canonicalKindToExplorerKind(kind: string): string {
     case 'View': return 'view';
     case 'Viewpoint': return 'viewpoint';
     case 'Stakeholder': return 'stakeholder';
+    case 'Profile': return 'profile';
+    case 'Stereotype': return 'stereotype';
     case 'ConstraintBlock': return 'constraintBlock';
     case 'Requirement': return 'requirement';
     case 'TestCase': return 'testCase';
@@ -145,6 +151,8 @@ const EXECUTABLE_EXPLORER_KINDS = new Set([
   'view',
   'viewpoint',
   'stakeholder',
+  'profile',
+  'stereotype',
   'constraintBlock',
   'requirement',
   'testCase',
@@ -177,6 +185,7 @@ import {
   createView,
   createViewpoint,
   createStakeholder,
+  createStereotype,
   createActivity,
   createInteraction,
   createStateMachine,
@@ -202,8 +211,10 @@ import { computeImpactHash, executeSysmlCommand } from '../../../services/sysmlC
 import { buildCreatePartPropertyCommand } from '../../../services/sysmlPropertyCommands';
 import {
   buildCreateInteractionFromContextCommand,
+  buildCreateInteractionFromUseCaseCommand,
   buildRemoveFragmentCommand,
   buildRemoveInteractionConstraintCommand,
+  buildRemoveExecutionSpecificationCommand,
   buildRemoveInteractionMessageCommand,
   buildRemoveInteractionUseCommand,
   buildRemoveLifelineCommand,
@@ -575,6 +586,14 @@ export function createSysmlExplorerAdapter(harness: SysmlExplorerAdapterHarness)
               leaf(parent, constraint.id, 'interactionConstraint', constraint.kind === 'duration' ? 'Duration constraint' : 'Time constraint', constraint.expression.trim() ? `{${constraint.expression.trim()}}` : undefined);
             }
           }
+          const executionSpecifications = def.executionSpecifications ?? [];
+          if (executionSpecifications.length > 0) {
+            const parent = group('executionSpecifications', 'Execution specifications');
+            for (const spec of executionSpecifications) {
+              const lifeline = lifelines.find(candidate => candidate.id === spec.lifelineId);
+              leaf(parent, spec.id, 'executionSpecification', spec.name?.trim() || 'Execution specification', lifeline ? `on ${lifeline.name?.trim() || 'lifeline'}` : undefined);
+            }
+          }
           const invariants = def.stateInvariants ?? [];
           if (invariants.length > 0) {
             const parent = group('invariants', 'State invariants');
@@ -582,6 +601,28 @@ export function createSysmlExplorerAdapter(harness: SysmlExplorerAdapterHarness)
               const lifeline = lifelines.find(candidate => candidate.id === invariant.lifelineId);
               leaf(parent, invariant.id, 'stateInvariant', 'State invariant', lifeline ? `on ${lifeline.name?.trim() || 'lifeline'}` : undefined);
             }
+          }
+        }
+
+        // An InterfaceBlock lists the ProxyPorts it owns (SysML 1.6 §9.3.2.10).
+        if (def.kind === 'interface' && (def.ports ?? []).length > 0) {
+          const portsGroupId = `sysml:group:${def.id}:ports`;
+          registerNode({
+            nodeId: portsGroupId, semanticId: def.id, domain: 'sysml', kind: 'group', label: 'Ports',
+            parentNodeId: defNodeId, childNodeIds: [], hasChildren: true,
+          });
+          for (const port of def.ports ?? []) {
+            registerNode({
+              nodeId: `sysml:element:${port.id}`,
+              semanticId: port.id,
+              domain: 'sysml',
+              kind: 'proxyPort',
+              label: sysmlObjectLabel(port, 'Port'),
+              secondaryLabel: `${port.typeId ? `: ${resolveSysmlReferenceLabel(repo, port.typeId, 'Type')}` : ''}${port.direction ? ` · ${port.direction}` : ''}` || undefined,
+              parentNodeId: portsGroupId,
+              childNodeIds: [],
+              hasChildren: false,
+            });
           }
         }
 
@@ -839,7 +880,7 @@ export function createSysmlExplorerAdapter(harness: SysmlExplorerAdapterHarness)
         // invariants, which have no name) and delete.
         const nested = findInteractionElement(repo, id);
         if (nested) {
-          const nameable = nested.elementKind === 'lifeline' || nested.elementKind === 'message';
+          const nameable = nested.elementKind === 'lifeline' || nested.elementKind === 'message' || nested.elementKind === 'executionSpecification';
           return [
             ...(nameable ? [{ id: 'rename', kind: 'rename' as const, label: 'Rename', enabled: true }] : []),
             { id: 'delete', kind: 'delete' as const, label: 'Delete from Model', enabled: true },
@@ -1336,6 +1377,16 @@ export function createSysmlExplorerAdapter(harness: SysmlExplorerAdapterHarness)
             return toExplorerResult(result, [pkg.id]);
           }
 
+          if (requestedKind === 'profile') {
+            const profile = createPackage({ name: command.name, ownerId, existingNames, stereotype: 'profile' });
+            return toExplorerResult(dispatchCommand({ type: 'createElement', element: profile }), [profile.id]);
+          }
+
+          if (requestedKind === 'stereotype') {
+            const stereotype = createStereotype({ name: command.name, ownerId, existingNames });
+            return toExplorerResult(dispatchCommand({ type: 'createElement', element: stereotype }), [stereotype.id]);
+          }
+
           if (requestedKind === 'block') {
             const blk = createBlock({ name: command.name, ownerId, existingNames });
             const result = dispatchCommand({ type: 'createElement', element: blk });
@@ -1593,6 +1644,34 @@ export function createSysmlExplorerAdapter(harness: SysmlExplorerAdapterHarness)
             const created = dispatchCommand(plan.command as SysmlEditorCommand);
             return toExplorerResult(created, [plan.createdIds[1]]);
           }
+          // A Sequence Diagram on a Use Case creates a scenario: an Interaction owned by the use case (lifeline per
+          // associated actor and subject Block) plus its diagram, one undo step (UML 2.5.1 §18.1.3 ownedBehavior).
+          if (command.diagramKind === 'sequence' && repo.useCases?.[command.ownerId]) {
+            const plan = buildCreateInteractionFromUseCaseCommand(repo, { useCaseId: command.ownerId, name: command.name });
+            if (!plan.ok) {
+              return { committed: false, revision: repo.revision, diagnostics: plan.diagnostics.map(d => ({ code: d.code, severity: 'error' as const, message: d.message })) };
+            }
+            const created = dispatchCommand(plan.command as SysmlEditorCommand);
+            return toExplorerResult(created, [plan.createdIds[1]]);
+          }
+          // Likewise an Activity Diagram on a Use Case: the Activity the use case owns plus its diagram.
+          if (command.diagramKind === 'activity' && repo.useCases?.[command.ownerId]) {
+            const useCase = repo.useCases[command.ownerId];
+            const activity = createActivity({
+              name: command.name ?? `${useCase.name} activity`,
+              ownerId: useCase.id,
+            });
+            activity.namespace = [...(useCase.namespace ?? []), useCase.name];
+            const activityDiagram = createDiagramDefinition({
+              name: command.name,
+              ownerId: activity.id,
+              diagramKind: 'activity',
+              contextElementId: activity.id,
+              existingNames: Object.values(repo.diagrams).map(d => d.name),
+            });
+            const created = dispatchCommand({ type: 'batch', commands: [{ type: 'createElement', element: activity }, { type: 'createDiagram', diagram: activityDiagram }] } as SysmlEditorCommand);
+            return toExplorerResult(created, [activityDiagram.id]);
+          }
           // Likewise a State Machine Diagram on a Block creates the StateMachine the Block owns (its classifier
           // behaviour, UML 2.5.1 §13.2.3) and the diagram owned by that StateMachine, as one undo step.
           if (command.diagramKind === 'stateMachine' && repo.definitions[command.ownerId]?.kind === 'block') {
@@ -1662,6 +1741,7 @@ export function createSysmlExplorerAdapter(harness: SysmlExplorerAdapterHarness)
                 : ref.elementKind === 'fragment' ? buildRemoveFragmentCommand(current, { interactionId, fragmentId: ref.id })
                 : ref.elementKind === 'use' ? buildRemoveInteractionUseCommand(current, { interactionId, useId: ref.id })
                 : ref.elementKind === 'constraint' ? buildRemoveInteractionConstraintCommand(current, { interactionId, constraintId: ref.id })
+                : ref.elementKind === 'executionSpecification' ? buildRemoveExecutionSpecificationCommand(current, { interactionId, executionSpecificationId: ref.id })
                 : buildRemoveStateInvariantCommand(current, { interactionId, invariantId: ref.id });
               last = runInteractionPlan(plan);
               if (!last.committed) return last;

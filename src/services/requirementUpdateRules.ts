@@ -5,7 +5,7 @@ import { transitionRequirementStatus } from '../engine/sysml/requirements';
 /** The fields a RequirementDefinition really stores (plus its name and owning package). */
 const REQUIREMENT_FIELDS = new Set([
   'name', 'ownerId', 'requirementId', 'text', 'status', 'version', 'baselineId', 'source', 'rationale',
-  'owner', 'risk', 'priority', 'copiedFromId', 'attachments',
+  'owner', 'risk', 'priority', 'copiedFromId', 'attachments', 'appliedStereotypeIds',
 ]);
 /** BlockData names the property panels use, mapped to the RequirementDefinition field they project. */
 const BLOCK_KEY_TO_REQUIREMENT_FIELD: Record<string, string> = { reqId: 'requirementId', description: 'text', assignedTo: 'owner', attachedFiles: 'attachments' };

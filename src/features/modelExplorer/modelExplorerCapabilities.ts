@@ -63,6 +63,8 @@ export const SYSML_DIAGRAM_KINDS: Record<string, readonly string[]> = {
   constraintBlock: ['parametric'],
   activity: ['activity'],
   interaction: ['sequence'],
+  // 'sequence' / 'activity' on a Use Case create the scenario (Interaction / Activity it owns) plus its diagram.
+  useCase: ['sequence', 'activity'],
 };
 
 export function allowedDiagramKinds(owner: SemanticElement): DiagramKind[] {
@@ -74,6 +76,7 @@ export function allowedDiagramKinds(owner: SemanticElement): DiagramKind[] {
   if (owner.metaclass === 'ConstraintBlock') return ['parametric'];
   if (owner.metaclass === 'Activity') return ['activity'];
   if (owner.metaclass === 'Interaction') return ['sequence'];
+  if (owner.metaclass === 'UseCase') return ['sequence', 'activity'];
   return [];
 }
 

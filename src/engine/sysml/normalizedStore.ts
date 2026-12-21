@@ -852,9 +852,15 @@ export function projectNormalizedDiagram(
               multiplicity: formatMultiplicityText(prop.multiplicity),
             }))
           : [],
-        operations: [],
-        constraints: [],
-        ports: [],
+        operations: def.kind === 'interface' ? def.operations ?? [] : [],
+        constraints: def.kind === 'interface' ? def.constraints ?? [] : [],
+        // The ProxyPorts of an InterfaceBlock (SysML 1.6 §9.3.2.10).
+        ports: def.kind === 'interface'
+          ? (def.ports ?? []).map(p => ({
+              id: p.id, name: p.name, direction: p.direction, type: p.typeId, kind: p.kind, isConjugated: p.isConjugated,
+              multiplicity: formatMultiplicityText(p.multiplicity),
+            }))
+          : [],
       };
     }
     entityCache.blocks.set(def.id, { entity: def, coords, dependencyKey, result });
@@ -1225,6 +1231,23 @@ export function projectNormalizedDiagram(
         height: coords?.height ?? 100,
       });
     }
+  }
+
+  // UML 2.5.1 §12.3: applied stereotypes ride along on every classifier-like symbol and package (names, in
+  // application order), as in projectLegacyDiagram. Symbols may be cached entity projections, so the field is
+  // set or cleared on every pass.
+  const stereotypeNames = (ids: readonly string[] | undefined): string[] => (ids ?? []).flatMap(id => {
+    const definition = store.definitions.get(id);
+    return definition?.kind === 'stereotype' ? [definition.name] : [];
+  });
+  for (const block of blocks) {
+    const element = (store.definitions.get(block.id) ?? store.requirements.get(block.id) ?? store.verificationCases?.get(block.id)) as { appliedStereotypeIds?: string[] } | undefined;
+    const names = stereotypeNames(element?.appliedStereotypeIds);
+    if (names.length) block.appliedStereotypes = names; else delete block.appliedStereotypes;
+  }
+  for (const pkg of packages) {
+    const names = stereotypeNames((store.packages.get(pkg.id) as { appliedStereotypeIds?: string[] } | undefined)?.appliedStereotypeIds);
+    if (names.length) pkg.appliedStereotypes = names; else delete pkg.appliedStereotypes;
   }
 
   return { packages, blocks, relationships, parts, connectors };

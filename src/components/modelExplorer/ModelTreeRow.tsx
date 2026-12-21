@@ -21,6 +21,7 @@ import {
   Scale,
   Eye,
   Telescope,
+  Tag,
   User,
   ArrowLeftRight,
   Frame,
@@ -168,6 +169,8 @@ export function getNodeKindIcon(kind: string, _domain: string): React.ReactEleme
       return <Telescope {...iconProps} />;
     case 'stakeholder':
       return <User {...iconProps} />;
+    case 'stereotype':
+      return <Tag {...iconProps} />;
     case 'activity':
       return <Workflow {...iconProps} />;
     case 'interaction':
@@ -181,6 +184,7 @@ export function getNodeKindIcon(kind: string, _domain: string): React.ReactEleme
       return <Frame {...iconProps} />;
     case 'interactionConstraint':
     case 'stateInvariant':
+    case 'executionSpecification':
       return <Square {...iconProps} />;
     case 'xbridgesModel':
       return <Workflow {...iconProps} />;

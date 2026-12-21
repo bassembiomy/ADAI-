@@ -9,6 +9,7 @@ import {
 } from './useCases';
 import { validateRepositoryPorts } from './validation/portRules';
 import { validateDefinitionRules } from './validation/definitionRules';
+import { validateStereotypeApplications } from './stereotypes';
 import { activityNestedIds, validateActivities } from './activity';
 import { interactionNestedIds, validateInteractions } from './interaction';
 import { isParametricBinding, validateParametricBinding } from './parametric';
@@ -50,7 +51,7 @@ export function validateSysmlRepository(repo: SysmlRepository, context?: Semanti
   ] as const;
   const nestedFeatures = Object.values(repo.definitions).flatMap(definition =>
     definition.kind === 'block' ? [...definition.properties, ...definition.ports]
-      : definition.kind === 'interface' ? (definition.properties ?? [])
+      : definition.kind === 'interface' ? [...(definition.properties ?? []), ...(definition.ports ?? [])]
       : definition.kind === 'constraintBlock' ? definition.parameters
       : definition.kind === 'activity' ? activityNestedIds(definition).map(id => ({ id }))
       : definition.kind === 'interaction' ? interactionNestedIds(definition).map(id => ({ id })) : []);
@@ -199,6 +200,7 @@ export function validateSysmlRepository(repo: SysmlRepository, context?: Semanti
 
   diagnostics.push(...validateRepositoryPorts(repo));
   diagnostics.push(...validateDefinitionRules(repo));
+  diagnostics.push(...validateStereotypeApplications(repo));
   diagnostics.push(...validateActivities(repo));
   diagnostics.push(...validateInteractions(repo, context));
   for (const connector of Object.values(repo.connectors)) {

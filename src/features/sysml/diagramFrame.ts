@@ -30,6 +30,7 @@ const DEFINITION_METACLASS: Record<string, string> = {
   view: 'View',
   viewpoint: 'Viewpoint',
   stakeholder: 'Stakeholder',
+  stereotype: 'Stereotype',
   activity: 'Activity',
   interaction: 'Interaction',
 };
@@ -37,7 +38,7 @@ const DEFINITION_METACLASS: Record<string, string> = {
 /** Metaclass of the diagram's context element, as shown in the frame header. */
 function contextMetaclass(repo: SysmlRepository, contextId: string): string {
   if (contextId === 'model') return 'Model';
-  if (repo.packages[contextId]) return 'Package';
+  if (repo.packages[contextId]) return repo.packages[contextId].stereotype === 'profile' ? 'Profile' : 'Package';
   const definition = repo.definitions[contextId];
   if (definition) return DEFINITION_METACLASS[definition.kind] ?? 'Element';
   if (repo.requirements[contextId]) return 'Requirement';

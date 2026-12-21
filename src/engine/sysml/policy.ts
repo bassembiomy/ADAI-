@@ -272,10 +272,13 @@ export function classifyRelationship(repo: SysmlRepository, relationshipId: stri
     const diagnostics: string[] = [];
     if (!elementExists(repo, relationship.sourceId, context)) diagnostics.push(`MISSING_RELATIONSHIP_ENDPOINT: Source ${relationship.sourceId} does not exist`);
     if (!elementExists(repo, relationship.targetId, context)) diagnostics.push(`MISSING_RELATIONSHIP_ENDPOINT: Target ${relationship.targetId} does not exist`);
+    const exposedDiagram = relationship.kind === 'expose' ? repo.diagrams[relationship.targetId] : undefined;
     const decision = evaluateSysmlConnection({
       relationshipKind: relationship.kind,
       source: canonicalConnectionEndpoint(repo, relationship.sourceId, context),
-      target: canonicalConnectionEndpoint(repo, relationship.targetId, context),
+      target: exposedDiagram
+        ? { id: exposedDiagram.id, name: exposedDiagram.name, family: 'diagram', ownerId: exposedDiagram.ownerId }
+        : canonicalConnectionEndpoint(repo, relationship.targetId, context),
       diagram: 'package',
     });
     diagnostics.push(...decision.diagnostics.map(diagnostic => `${diagnostic.code}: ${diagnostic.message}`));

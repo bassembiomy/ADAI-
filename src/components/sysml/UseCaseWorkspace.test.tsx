@@ -83,6 +83,24 @@ describe('UseCaseWorkspace', () => {
     expect(container.innerHTML).not.toContain('uc-diagram');
   });
 
+  it('draws applied stereotypes as «A, B» above the use case name and the actor label', () => {
+    const { repo, presentations } = seedRepository();
+    repo.definitions.Safety = { id: 'Safety', kind: 'stereotype', name: 'Safety', namespace: [], ownerId: 'model', extendedMetaclasses: ['Element'] } as never;
+    repo.definitions.Crew = { id: 'Crew', kind: 'stereotype', name: 'Crew', namespace: [], ownerId: 'model', extendedMetaclasses: ['Element'] } as never;
+    (repo.useCases.fly as { appliedStereotypeIds?: string[] }).appliedStereotypeIds = ['Safety', 'Crew'];
+    (repo.actors.pilot as { appliedStereotypeIds?: string[] }).appliedStereotypeIds = ['Crew'];
+    const state = createSysmlGatewayState(repo, undefined, presentations);
+    render(<UseCaseWorkspace repository={state.repository} diagramId={DIAGRAM_ID} diagramPresentations={state.diagramPresentations ?? {}} onExecute={command => executeSysmlCommand(state, command)} />);
+
+    const useCaseText = within(node('useCase', 'Fly')).getAllByText(/./).map(element => element.textContent);
+    expect(useCaseText).toEqual(['«Safety, Crew»', 'Fly']);
+    const actorText = within(node('actor', 'Pilot')).getAllByText(/./).map(element => element.textContent);
+    expect(actorText).toEqual(['«Crew»', 'Pilot']);
+    // Elements without a stereotype draw only their name.
+    expect(within(node('useCase', 'Divert')).queryByTestId('uc-stereotype')).toBeNull();
+    expect(within(node('actor', 'Captain')).queryByTestId('uc-stereotype')).toBeNull();
+  });
+
   it('places an Actor, a Use Case and a Subject from the palette, each as one undoable command', () => {
     const { container } = render(<Harness seeded={false} />);
     expect(screen.getByTestId('usecase-empty')).toBeTruthy();

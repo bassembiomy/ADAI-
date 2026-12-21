@@ -348,12 +348,15 @@ describe('inspector', () => {
     expect(concerns.toCommand!(['Safety'])).toMatchObject({ elementId: 'sk', patch: { concerns: ['Safety'] } });
   });
 
-  it('shows a View its derived Viewpoint and exposed elements read-only', () => {
+  it('shows a View its Viewpoint and exposed elements, and edits them with the View commands', () => {
     const fields = schema('v1').fields;
     const viewpointField = fields.find(f => f.key === 'viewpoint')!;
-    expect(viewpointField.mode).toBe('readOnly');
+    expect(viewpointField.mode).toBe('editable');
     expect(viewpointField.value).toBe('vp');
-    expect(fields.find(f => f.key === 'exposes')!.value).toEqual(['car']);
+    expect(viewpointField.toCommand!('')).toEqual({ type: 'SetViewViewpoint', viewId: 'v1', viewpointId: null });
+    const exposes = fields.find(f => f.key === 'exposes')!;
+    expect(exposes.value).toEqual(['car']);
+    expect(exposes.toCommand!(['car', 'vp'])).toEqual({ type: 'SetViewExposes', viewId: 'v1', elementIds: ['car', 'vp'] });
   });
 
   it('applies an inspector command through the gateway and rejects a dangling stakeholder', () => {

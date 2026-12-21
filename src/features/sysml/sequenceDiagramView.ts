@@ -18,7 +18,7 @@
  *    operands separated by dashed lines with their `[guard]`.
  */
 import type {
-  CombinedFragmentOperator, InteractionDefinition, InteractionMessage, InteractionMessageSort, InteractionUse, StateInvariant, SysmlRepository,
+  CombinedFragment, CombinedFragmentOperator, ExecutionSpecification, InteractionDefinition, InteractionMessage, InteractionMessageSort, InteractionUse, StateInvariant, SysmlRepository,
 } from '../../engine/sysml/model';
 import { FOUND_ENDPOINT, LOST_ENDPOINT, lifelineBlock, lostFoundKind, messageLabel, orderedMessages, pairReplies } from '../../engine/sysml/interaction';
 import { allocationNamesByElement } from '../../engine/sysml/allocation';
@@ -102,6 +102,10 @@ export interface ActivationView {
   lifelineId: string;
   depth: number;
   bounds: Rect;
+  /** Set when the bar is a stored ExecutionSpecification (a model element) rather than derived from a call. */
+  executionSpecificationId?: string;
+  /** The name of the ExecutionSpecification, drawn beside the bar. */
+  label?: string;
 }
 
 export interface FragmentOperandView {
@@ -233,6 +237,11 @@ function representsLabelOf(repo: SysmlRepository, representsId: string): string 
 }
 
 export interface SequenceViewOptions {
+  /**
+   * Per-diagram vertical offsets (pixels) of messages that were placed lower than their slot, by message id.
+   * A message and every slot after it move down by the offset.
+   */
+  messageOffsets?: Record<string, number>;
   /** Also draw an execution bar for each asynchronous call, until the receiver's next message. Off by default. */
   asyncExecutionBars?: boolean;
 }
@@ -247,7 +256,7 @@ export function buildSequenceDiagramView(repo: SysmlRepository, diagramId: strin
   // Vertical slots: messages in order, each followed by the `ref` frames anchored
   // after it (frames whose anchor is gone or absent sit before the first message).
   const messageIds = new Set(sequence.map(message => message.id));
-  type Slot = { kind: 'message'; id: string } | { kind: 'use'; use: InteractionUse } | { kind: 'invariant'; invariant: StateInvariant };
+  type Slot = { kind: 'message'; id: string } | { kind: 'use'; use: InteractionUse } | { kind: 'invariant'; invariant: StateInvariant } | { kind: 'fragment'; fragment: CombinedFragment } | { kind: 'operand'; fragment: CombinedFragment; operandIndex: number };
   const extrasAfter = new Map<string | undefined, Slot[]>();
   const addExtra = (afterMessageId: string | undefined, slot: Slot) => {
     const key = afterMessageId && messageIds.has(afterMessageId) ? afterMessageId : undefined;
@@ -255,6 +264,28 @@ export function buildSequenceDiagramView(repo: SysmlRepository, diagramId: strin
   };
   for (const use of interaction.uses ?? []) addExtra(use.afterMessageId, { kind: 'use', use });
   for (const invariant of interaction.stateInvariants ?? []) addExtra(invariant.afterMessageId, { kind: 'invariant', invariant });
+  // A fragment that encloses no message takes a slot of its own, after the message it is anchored to.
+  for (const fragment of interaction.fragments ?? []) {
+    if (!fragment.operands.some(operand => (operand.messageIds ?? []).some(id => messageIds.has(id)))) addExtra(fragment.afterMessageId, { kind: 'fragment', fragment });
+  }
+  // An empty operand of a fragment that does enclose messages takes a slot of its own, right after the last message of
+  // the closest earlier operand (or the fragment's anchor / the message before its first one), so it has room to click.
+  const sequenceIndexOf = new Map(sequence.map((message, index) => [message.id, index]));
+  for (const fragment of interaction.fragments ?? []) {
+    const own = fragment.operands.flatMap(operand => (operand.messageIds ?? []).filter(id => messageIds.has(id)));
+    if (own.length === 0) continue;
+    let anchor: string | undefined;
+    let anchored = false;
+    fragment.operands.forEach((operand, operandIndex) => {
+      const real = (operand.messageIds ?? []).filter(id => messageIds.has(id)).sort((a, b) => sequenceIndexOf.get(a)! - sequenceIndexOf.get(b)!);
+      if (real.length > 0) { anchor = real[real.length - 1]; anchored = true; return; }
+      if (!anchored) {
+        const first = [...own].sort((a, b) => sequenceIndexOf.get(a)! - sequenceIndexOf.get(b)!)[0];
+        anchor = fragment.afterMessageId && messageIds.has(fragment.afterMessageId) ? fragment.afterMessageId : sequence[sequenceIndexOf.get(first)! - 1]?.id;
+      }
+      addExtra(anchor, { kind: 'operand', fragment, operandIndex });
+    });
+  }
   const slots: Slot[] = [...(extrasAfter.get(undefined) ?? [])];
   for (const message of sequence) {
     slots.push({ kind: 'message', id: message.id });
@@ -263,12 +294,21 @@ export function buildSequenceDiagramView(repo: SysmlRepository, diagramId: strin
   const yOf = new Map<string, number>();
   const useSlotY = new Map<string, number>();
   const invariantSlotY = new Map<string, number>();
+  const fragmentSlotY = new Map<string, number>();
+  const operandSlotY = new Map<string, number>();
+  // A message placed lower than its slot pushes itself and every later slot down.
+  let pushed = 0;
+  let lastY = FIRST_MESSAGE_Y;
   slots.forEach((slot, index) => {
-    if (slot.kind === 'message') yOf.set(slot.id, messageY(index));
-    else if (slot.kind === 'use') useSlotY.set(slot.use.id, messageY(index));
-    else invariantSlotY.set(slot.invariant.id, messageY(index));
+    if (slot.kind === 'message') pushed += Math.max(0, options.messageOffsets?.[slot.id] ?? 0);
+    const y = messageY(index) + pushed;
+    lastY = y;
+    if (slot.kind === 'message') yOf.set(slot.id, y);
+    else if (slot.kind === 'use') useSlotY.set(slot.use.id, y);
+    else if (slot.kind === 'invariant') invariantSlotY.set(slot.invariant.id, y);
+    else if (slot.kind === 'fragment') fragmentSlotY.set(slot.fragment.id, y);
+    else operandSlotY.set(`${slot.fragment.id}:${slot.operandIndex}`, y);
   });
-  const lastY = slots.length > 0 ? messageY(slots.length - 1) : FIRST_MESSAGE_Y;
   const pairing = pairReplies(interaction);
 
   // Lifelines
@@ -307,28 +347,52 @@ export function buildSequenceDiagramView(repo: SysmlRepository, diagramId: strin
   });
   const lifelineById = new Map(lifelines.map(lifeline => [lifeline.id, lifeline]));
 
-  // Execution specifications: call -> reply on the target lifeline
+  // Execution specifications: a stored one is drawn as it is anchored; every other synchronous call keeps its derived bar.
   const activations: ActivationView[] = [];
+  const specsByStart = new Map<string, ExecutionSpecification[]>();
+  // A spec without a start begins at the top of the lifeline, above the first message.
+  const specsFromTop: ExecutionSpecification[] = [];
+  for (const spec of interaction.executionSpecifications ?? []) {
+    if (spec.startMessageId && yOf.has(spec.startMessageId)) specsByStart.set(spec.startMessageId, [...(specsByStart.get(spec.startMessageId) ?? []), spec]);
+    else specsFromTop.push(spec);
+  }
+  const pushBar = (callId: string, replyId: string | undefined, lifelineId: string, startY: number, endY: number, spec?: ExecutionSpecification) => {
+    const target = lifelineById.get(lifelineId);
+    if (!target) return;
+    const depth = activations.filter(bar => bar.lifelineId === lifelineId && bar.bounds.y <= startY && bar.bounds.y + bar.bounds.height >= startY).length;
+    activations.push({
+      callId,
+      ...(replyId ? { replyId } : {}),
+      lifelineId,
+      depth,
+      bounds: { x: target.centerX - ACTIVATION_WIDTH / 2 + depth * ACTIVATION_OFFSET, y: startY, width: ACTIVATION_WIDTH, height: Math.max(endY - startY, 12) },
+      ...(spec ? { executionSpecificationId: spec.id, label: spec.name?.trim() ?? '' } : {}),
+    });
+  };
+  for (const spec of specsFromTop) {
+    const topY = FIRST_MESSAGE_Y - MESSAGE_SPACING / 2;
+    const finishY = spec.finishMessageId ? yOf.get(spec.finishMessageId) : undefined;
+    pushBar(spec.id, finishY !== undefined ? spec.finishMessageId : undefined, spec.lifelineId, topY, finishY ?? topY + MESSAGE_SPACING * 0.6, spec);
+  }
   sequence.forEach((message, sequenceIndex) => {
+    const startY = yOf.get(message.id)!;
+    const stored = specsByStart.get(message.id) ?? [];
+    for (const spec of stored) {
+      const finishY = spec.finishMessageId ? yOf.get(spec.finishMessageId) : undefined;
+      pushBar(message.id, finishY !== undefined ? spec.finishMessageId : undefined, spec.lifelineId, startY, finishY ?? startY + MESSAGE_SPACING * 0.6, spec);
+    }
     const asynchronous = Boolean(options.asyncExecutionBars) && message.sort === 'asynchCall';
     if (message.sort !== 'synchCall' && !asynchronous) return;
     const target = lifelineById.get(message.targetLifelineId);
     if (!target) return;
-    const startY = yOf.get(message.id)!;
+    if (stored.some(spec => spec.lifelineId === target.id)) return;
     const replyId = asynchronous ? undefined : pairing.replyOf.get(message.id);
     // An asynchronous call runs until the receiver sends something next.
     const nextFromReceiver = asynchronous
       ? sequence.slice(sequenceIndex + 1).find(later => later.sourceLifelineId === target.id)
       : undefined;
     const endY = replyId ? yOf.get(replyId)! : nextFromReceiver ? yOf.get(nextFromReceiver.id)! : startY + MESSAGE_SPACING * 0.6;
-    const depth = activations.filter(bar => bar.lifelineId === target.id && bar.bounds.y <= startY && bar.bounds.y + bar.bounds.height >= startY).length;
-    activations.push({
-      callId: message.id,
-      ...(replyId ? { replyId } : {}),
-      lifelineId: target.id,
-      depth,
-      bounds: { x: target.centerX - ACTIVATION_WIDTH / 2 + depth * ACTIVATION_OFFSET, y: startY, width: ACTIVATION_WIDTH, height: Math.max(endY - startY, 12) },
-    });
+    pushBar(message.id, replyId, target.id, startY, endY);
   });
   const rightEdge = (lifelineId: string, y: number): number => {
     const lifeline = lifelineById.get(lifelineId)!;
@@ -376,7 +440,8 @@ export function buildSequenceDiagramView(repo: SysmlRepository, diagramId: strin
     if (isSelf) {
       const x = rightEdge(source.id, y);
       points = [{ x, y }, { x: x + SELF_LOOP_WIDTH, y }, { x: x + SELF_LOOP_WIDTH, y: y + SELF_LOOP_HEIGHT }, { x, y: y + SELF_LOOP_HEIGHT }];
-      labelAt = { x: x + 6, y: y - 6 };
+      // The label sits right of the loop, level with it: clear of the execution bar, the lifeline and the loop itself.
+      labelAt = { x: x + SELF_LOOP_WIDTH + 8, y: y + SELF_LOOP_HEIGHT / 2 + 4 };
     } else {
       const toRight = target.centerX > source.centerX;
       const startX = toRight ? rightEdge(source.id, y) : leftEdge(source.id, y);
@@ -417,22 +482,28 @@ export function buildSequenceDiagramView(repo: SysmlRepository, diagramId: strin
     const xs = covered.length > 0 ? covered.map(lifeline => lifeline.centerX) : lifelines.map(lifeline => lifeline.centerX);
     const left = (xs.length > 0 ? Math.min(...xs) : MARGIN_X + HEAD_WIDTH / 2) - 90 + depth * 12;
     const right = (xs.length > 0 ? Math.max(...xs) : MARGIN_X + HEAD_WIDTH / 2) + 90 - depth * 12;
-    const rows = fragment.operands.map(operand => operand.messageIds.filter(id => messageViewById.has(id)).map(id => messageViewById.get(id)!.y));
+    const realRows = fragment.operands.map(operand => operand.messageIds.filter(id => messageViewById.has(id)).map(id => messageViewById.get(id)!.y));
+    const hasMessages = realRows.some(row => row.length > 0);
+    // An empty operand of a fragment with messages stands at its own slot.
+    const rows = realRows.map((row, index) => row.length === 0 && hasMessages && operandSlotY.has(`${fragment.id}:${index}`) ? [operandSlotY.get(`${fragment.id}:${index}`)!] : row);
     const allYs = rows.flat();
-    const hasMessages = allYs.length > 0;
-    const top = (hasMessages ? Math.min(...allYs) : lastY + 30) - 26 + depth * 6;
+    // An empty fragment is a frame of its own in the slot it was given.
+    const emptyHeight = 40 + 16 * Math.max(0, fragment.operands.length - 1);
+    const emptyY = fragmentSlotY.get(fragment.id) ?? lastY + MESSAGE_SPACING;
+    const top = hasMessages ? Math.min(...allYs) - 26 + depth * 6 : emptyY - emptyHeight / 2;
     const selfExtra = hasMessages && [...own].some(id => messageViewById.get(id)?.isSelf) ? SELF_LOOP_HEIGHT : 0;
-    const bottom = (hasMessages ? Math.max(...allYs) + selfExtra : lastY + 30 + 24) + 26 - depth * 6;
+    const bottom = hasMessages ? Math.max(...allYs) + selfExtra + 26 - depth * 6 : emptyY + emptyHeight / 2;
     // Operand bands: split between the last message of one operand and the first of the next.
     const bands: FragmentOperandView[] = [];
     let cursor = top;
     fragment.operands.forEach((operand, index) => {
       const ys = rows[index];
+      const ownRows = realRows[index];
       const nextYs = rows.slice(index + 1).find(candidate => candidate.length > 0);
       let bandBottom = bottom;
       if (index < fragment.operands.length - 1) {
         if (ys.length > 0 && nextYs) bandBottom = (Math.max(...ys) + Math.min(...nextYs)) / 2;
-        else if (ys.length > 0) bandBottom = Math.max(...ys) + 26;
+        else if (ys.length > 0) bandBottom = Math.max(...ys) + (ownRows.length > 0 ? 26 : 20);
         else bandBottom = Math.min(bottom, cursor + 28);
       }
       bands.push({ index, guardLabel: operand.guard?.trim() ? `[${operand.guard.trim()}]` : '', top: cursor, bottom: Math.max(bandBottom, cursor + 20) });
@@ -530,6 +601,28 @@ export function buildSequenceDiagramView(repo: SysmlRepository, diagramId: strin
   };
 }
 
+/**
+ * A rectangle dragged on the canvas with the Combined Fragment tool, as the fragment it draws: the messages whose rows it
+ * encloses, the lifelines it spans, and (when it encloses no message) the message it sits after.
+ */
+export function selectFragmentRegion(
+  view: Pick<SequenceDiagramView, 'lifelines' | 'messages'>,
+  rect: Rect,
+): { messageIds: string[]; coveredLifelineIds: string[]; afterMessageId?: string } {
+  const inside = view.messages.filter(message => message.y >= rect.y && message.y <= rect.y + rect.height);
+  const spanned = new Set(view.lifelines.filter(lifeline => lifeline.centerX >= rect.x && lifeline.centerX <= rect.x + rect.width).map(lifeline => lifeline.id));
+  for (const message of inside) {
+    for (const id of [message.sourceLifelineId, message.targetLifelineId]) if (view.lifelines.some(lifeline => lifeline.id === id)) spanned.add(id);
+  }
+  const above = view.messages.filter(message => message.y < rect.y);
+  const afterMessageId = inside.length === 0 ? above[above.length - 1]?.id : undefined;
+  return {
+    messageIds: inside.map(message => message.id),
+    coveredLifelineIds: view.lifelines.filter(lifeline => spanned.has(lifeline.id)).map(lifeline => lifeline.id),
+    ...(afterMessageId ? { afterMessageId } : {}),
+  };
+}
+
 /** A message's endpoint names for sentences shown to the user (never ids). */
 export function messageSentence(repo: SysmlRepository, interactionId: string, messageId: string): string {
   const interaction = repo.definitions[interactionId];
@@ -538,4 +631,33 @@ export function messageSentence(repo: SysmlRepository, interactionId: string, me
   if (!message) return 'Message';
   const lifelineName = (id: string) => id === LOST_ENDPOINT ? 'lost' : id === FOUND_ENDPOINT ? 'found' : interaction.lifelines.find(candidate => candidate.id === id)?.name?.trim() || 'Lifeline';
   return `${messageLabel(message)} (${lifelineName(message.sourceLifelineId)} → ${lifelineName(message.targetLifelineId)})`;
+}
+
+/**
+ * The innermost combined fragment under a point of the canvas, with the operand band containing it. The smallest frame
+ * wins, so a fragment nested in an operand beats the one around it.
+ */
+export function operandAtPoint(view: Pick<SequenceDiagramView, 'fragments'>, x: number, y: number): { fragmentId: string; operandIndex: number } | undefined {
+  let best: FragmentView | undefined;
+  for (const fragment of view.fragments) {
+    const { bounds } = fragment;
+    if (x < bounds.x || x > bounds.x + bounds.width || y < bounds.y || y > bounds.y + bounds.height) continue;
+    if (!best || bounds.width * bounds.height < best.bounds.width * best.bounds.height || (bounds.width * bounds.height === best.bounds.width * best.bounds.height && fragment.depth > best.depth)) best = fragment;
+  }
+  if (!best || best.operands.length === 0) return undefined;
+  const band = best.operands.find(operand => y >= operand.top && y < operand.bottom) ?? best.operands[best.operands.length - 1];
+  return { fragmentId: best.id, operandIndex: band.index };
+}
+
+/**
+ * The time anchors of an execution specification drawn at a height: it starts at the last message at or above `y` and
+ * finishes at the first message below it, whatever lifelines they touch. A side without a message has no key.
+ */
+export function executionAnchorsAtY(view: Pick<SequenceDiagramView, 'messages'>, y: number): { startMessageId?: string; finishMessageId?: string } {
+  const above = view.messages.filter(message => message.y <= y);
+  const below = view.messages.find(message => message.y > y);
+  return {
+    ...(above.length > 0 ? { startMessageId: above[above.length - 1].id } : {}),
+    ...(below ? { finishMessageId: below.id } : {}),
+  };
 }

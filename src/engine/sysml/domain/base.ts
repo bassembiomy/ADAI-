@@ -29,6 +29,8 @@ export type MetaclassKind =
   // Packages & Groups
   | 'Package'
   | 'Model'
+  | 'Profile'
+  | 'Stereotype'
   // Classifiers
   | 'Block'
   | 'InterfaceBlock'

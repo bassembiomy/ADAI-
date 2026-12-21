@@ -6,6 +6,7 @@ import { findInterfaceFlowOwner, findPortOwner, findPropertyOwner, PATH_SEPARATO
 import { activityNestedIds, clearActivityReferences } from './activity';
 import { clearInteractionReferences, interactionNestedIds, interactionReferencesTo } from './interaction';
 import { getNestedRequirementIds } from './requirements';
+import { elementsWithApplications } from './stereotypes';
 import { validateSysmlRepository, type SysmlValidationReport } from './validation';
 
 export type SysmlCommand = { kind: 'deleteElements'; elementIds: string[] };
@@ -42,6 +43,8 @@ export interface MutationImpact {
    * so the user should review them before confirming.
    */
   affectedBehaviorElementIds?: string[];
+  /** Elements that apply a deleted Stereotype; the application is removed with it (UML 2.5.1 §12.3.3). */
+  affectedStereotypeApplicationIds?: string[];
   /**
    * Properties and ports of a deleted Block. They live inside the BlockDefinition (not as repository
    * elements), so they are not in `deletedElementIds`; the confirmation lists them as deleted descendants.
@@ -126,7 +129,7 @@ export function computeTouchedProtectedBaselines(
 }
 
 export function impactSeverity(
-  impact: Pick<MutationImpact, 'affectedBaselineIds' | 'deletedElementIds' | 'requestedElementIds' | 'nestedRequirementIds' | 'removedRelationshipIds' | 'unresolvedUsageIds' | 'invalidatedEvidenceIds' | 'affectedRequirementIds' | 'affectedPresentationIds'> & { affectedBehaviorElementIds?: string[] },
+  impact: Pick<MutationImpact, 'affectedBaselineIds' | 'deletedElementIds' | 'requestedElementIds' | 'nestedRequirementIds' | 'removedRelationshipIds' | 'unresolvedUsageIds' | 'invalidatedEvidenceIds' | 'affectedRequirementIds' | 'affectedPresentationIds'> & { affectedBehaviorElementIds?: string[]; affectedStereotypeApplicationIds?: string[] },
   authorizedBaselineIds: readonly string[] = [],
 ): ImpactSeverity {
   const authorized = new Set(authorizedBaselineIds);
@@ -146,7 +149,8 @@ export function impactSeverity(
     impact.invalidatedEvidenceIds.length > 0 ||
     impact.affectedRequirementIds.some(id => !requested.has(id)) ||
     (impact.affectedPresentationIds ?? []).length > 0 ||
-    (impact.affectedBehaviorElementIds ?? []).length > 0;
+    (impact.affectedBehaviorElementIds ?? []).length > 0 ||
+    (impact.affectedStereotypeApplicationIds ?? []).length > 0;
   return needsReview ? 'review' : 'safe';
 }
 
@@ -412,6 +416,11 @@ export function analyzeMutation(repo: SysmlRepository, command: SysmlCommand): M
   if ([...deleted].some(id => repo.packages[id] || repo.diagrams[id]) ||
     [...removedRelationshipIdsSet].some(id => ['packageImport', 'elementImport', 'packageMerge'].includes(repo.relationships[id]?.kind ?? ''))) diagramKinds.add('package');
 
+  // Elements applying a deleted Stereotype lose that application (listed so the user sees them).
+  const stereotypeApplications = [...new Set(elementsWithApplications(repo)
+    .filter(({ element }) => !deleted.has(element.id) && (element.appliedStereotypeIds ?? []).some(id => deleted.has(id)))
+    .map(({ element }) => element.id))].sort();
+
   // Protected-baseline touch set: only baselines whose frozen content (or
   // baselined requirements) intersect this deletion are affected. A protected
   // baseline never joins the cascade; it blocks the mutation until the caller
@@ -431,6 +440,7 @@ export function analyzeMutation(repo: SysmlRepository, command: SysmlCommand): M
     // this list from its coordinates/diagramPresentations before gating.
     affectedPresentationIds: [],
     affectedBehaviorElementIds,
+    ...(stereotypeApplications.length > 0 ? { affectedStereotypeApplicationIds: stereotypeApplications } : {}),
     ...(goneFeatureIds.size > 0 ? { deletedFeatureIds: [...goneFeatureIds].sort() } : {}),
   };
   const severity = impactSeverity(partial);
@@ -583,6 +593,19 @@ export function applyCommand(
         inverseOps.push({ op: 'replace', collection: 'definitions', id: definition.id, path: [key], oldValue: after, value: before });
       }
       if (updated !== definition) next.definitions[definition.id] = updated;
+    }
+  }
+  // An element must not keep applying a deleted Stereotype: the application is removed in the same atomic deletion.
+  if (impact.deletedElementIds.some(id => repo.definitions[id]?.kind === 'stereotype')) {
+    for (const { collection, element } of elementsWithApplications(repo)) {
+      if (removed.has(element.id)) continue;
+      const before = element.appliedStereotypeIds ?? [];
+      const after = before.filter(sId => !removed.has(sId));
+      if (after.length === before.length) continue;
+      const table = (next as unknown as Record<string, Record<string, unknown>>)[collection];
+      table[element.id] = { ...(table[element.id] ?? element), appliedStereotypeIds: after };
+      forwardOps.push({ op: 'replace', collection, id: element.id, path: ['appliedStereotypeIds'], oldValue: before, value: after });
+      inverseOps.push({ op: 'replace', collection, id: element.id, path: ['appliedStereotypeIds'], oldValue: after, value: before });
     }
   }
   // A use case must not keep a deleted subject or extension point (UML UseCase::subject, UseCase::extensionPoint).

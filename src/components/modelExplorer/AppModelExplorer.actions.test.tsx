@@ -34,11 +34,13 @@ it('tree Proxy Port is created directly on the selected block with no type dialo
   expect(row).not.toBeNull();
   fireEvent.contextMenu(row!);
   fireEvent.click(screen.getByRole('menuitem', { name: /^Proxy Port$/ }));
+  // The ProxyPort is added at once, untyped (Cameo practice); validation flags it until an InterfaceBlock types it.
   expect(screen.queryByRole('dialog', { name: /Select Type/i })).toBeNull();
   expect(onExecute).toHaveBeenCalledWith(expect.objectContaining({ type: 'createOwnedFeature', intent: expect.objectContaining({ ownerBlockId: owner.id, portKind: 'proxyPort' }) }));
   const ports = (gateway.repository.definitions[owner.id] as BlockDefinition).ports;
   expect(ports).toHaveLength(1);
-  expect(ports[0]).toMatchObject({ kind: 'proxy', typeId: '' });
+  expect(ports[0]).toMatchObject({ kind: 'proxy' });
+  expect(ports[0].typeId).toBeFalsy();
   expect(Object.values(gateway.repository.definitions).filter(definition => definition.kind === 'interface')).toHaveLength(1);
 }, 15000);
 

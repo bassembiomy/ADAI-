@@ -346,7 +346,6 @@ describe('Task 2 tree/canvas creation parity', () => {
   });
 
   it.each([
-    ['proxyPort', 'proxyPort', 'iface-can'],
     ['fullPort', 'fullPort', 'block-motor'],
     ['flowPort', 'flowPort', 'vt-voltage'],
   ] as const)('tree and canvas %s create directly with equivalent intents', (elementKind, portKind, typeId) => {
@@ -412,7 +411,33 @@ describe('Task 2 tree/canvas creation parity', () => {
     expect(canvasPlan.command.intent.typeId).toBeUndefined();
   });
 
-  it('tree and canvas untyped Proxy Port produce the same owner and kind, and planning does not mutate', () => {
+  it('tree and canvas proxyPort both create at once (untyped) and equivalent typed intents when typed', () => {
+    const repository = createParityFixture();
+    const { adapter, gatewayCommands } = createTreeHarness(repository);
+
+    // Without a type both surfaces create the port at once, with no type selection.
+    const treePreflight = adapter.preflight({ type: 'createElement', ownerId: 'block-vehicle', elementKind: 'proxyPort' });
+    expect(treePreflight.typeSelection).toBeUndefined();
+    const canvasPlan = planOwnedPortCreation(repository, {
+      ownerBlockId: 'block-vehicle', portKind: 'proxyPort', diagramId: 'bdd-1', presentation: { x: 7, y: 8 },
+    });
+    expect(canvasPlan.outcome).toBe('command');
+
+    // With the chosen InterfaceBlock both surfaces create the same typed port.
+    const treeResult = adapter.execute({ type: 'createElement', ownerId: 'block-vehicle', elementKind: 'proxyPort', typeId: 'iface-can' } as ModelExplorerCommand);
+    expect(treeResult.committed).toBe(true);
+    const canvasSelected = planOwnedPortCreation(repository, {
+      ownerBlockId: 'block-vehicle', portKind: 'proxyPort', typeId: 'iface-can', diagramId: 'bdd-1', presentation: { x: 7, y: 8 },
+    });
+    expect(canvasSelected.outcome).toBe('command');
+    const treeCommand = gatewayCommands.find(cmd => cmd.type === 'createOwnedFeature');
+    if (canvasSelected.outcome !== 'command' || treeCommand?.type !== 'createOwnedFeature') throw new Error('expected commands');
+    for (const intent of [treeCommand.intent, canvasSelected.command.intent]) {
+      expect(intent).toMatchObject({ featureKind: 'port', ownerBlockId: 'block-vehicle', portKind: 'proxyPort', typeId: 'iface-can' });
+    }
+  });
+
+  it('untyped Proxy Port planning yields a command on both surfaces and does not mutate by itself', () => {
     const repository = createParityFixture();
     const before = JSON.stringify(repository);
     const { adapter, gatewayCommands } = createTreeHarness(repository);
@@ -421,11 +446,9 @@ describe('Task 2 tree/canvas creation parity', () => {
     expect(canvasPlan.outcome).toBe('command');
     expect(JSON.stringify(repository)).toBe(before);
 
-    const treeResult = adapter.execute({ type: 'createElement', ownerId: 'block-vehicle', elementKind: 'proxyPort' });
-    expect(treeResult.committed).toBe(true);
-    const treeCommand = gatewayCommands.find(cmd => cmd.type === 'createOwnedFeature');
-    if (canvasPlan.outcome !== 'command' || treeCommand?.type !== 'createOwnedFeature') throw new Error('expected commands');
-    expect(treeCommand.intent).toMatchObject({ featureKind: 'port', ownerBlockId: 'block-vehicle', portKind: 'proxyPort' });
-    expect(canvasPlan.command.intent).toMatchObject({ featureKind: 'port', ownerBlockId: 'block-vehicle', portKind: 'proxyPort' });
+    const treePreflight = adapter.preflight({ type: 'createElement', ownerId: 'block-vehicle', elementKind: 'proxyPort' });
+    expect(treePreflight.typeSelection).toBeUndefined();
+    expect(JSON.stringify(repository)).toBe(before);
+    expect(gatewayCommands).toHaveLength(0);
   });
 });

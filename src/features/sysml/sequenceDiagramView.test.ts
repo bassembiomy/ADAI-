@@ -151,13 +151,20 @@ describe('buildSequenceDiagramView', () => {
     expect(view.messages.find(m => m.id === 'm4')!.fragmentIds).toEqual([]);
   });
 
-  it('still frames a fragment that holds no messages yet, below the last message', () => {
-    const view = buildSequenceDiagramView(repoWith({
+  it('still frames a fragment that holds no messages yet: before the first message, or after the message it is anchored to', () => {
+    // WP-D: an empty fragment is positioned by `afterMessageId` (absent = before the first message), no longer always below the last message.
+    const top = buildSequenceDiagramView(repoWith({
       messages: [msg('m1', 1, 'asynchCall', 'a', 'b')],
       fragments: [{ id: 'f', operator: 'opt', operands: [{ messageIds: [] }], coveredLifelineIds: ['a'] }],
     }), DIAGRAM);
-    expect(view.fragments[0].bounds.y).toBeGreaterThan(messageY(0));
-    expect(view.fragments[0].bounds.height).toBeGreaterThan(0);
+    expect(top.fragments[0].bounds.height).toBeGreaterThan(0);
+    expect(top.fragments[0].bounds.y + top.fragments[0].bounds.height).toBeLessThan(top.messages[0].y);
+    const below = buildSequenceDiagramView(repoWith({
+      messages: [msg('m1', 1, 'asynchCall', 'a', 'b')],
+      fragments: [{ id: 'f', operator: 'opt', operands: [{ messageIds: [] }], coveredLifelineIds: ['a'], afterMessageId: 'm1' }],
+    }), DIAGRAM);
+    expect(below.fragments[0].bounds.y).toBeGreaterThan(messageY(0));
+    expect(below.fragments[0].bounds.height).toBeGreaterThan(0);
   });
 
   it('maps a height to the nearest message slot and describes a message without ids', () => {

@@ -23,39 +23,49 @@ export function sysmlCommandToEditorCommand(cmd: SysmlCommand): SysmlEditorComma
     case 'UpdateElement':
       return {
         type: 'updateElement',
-        elementId: cmd.elementId,
+        elementId: toGatewayId(cmd.elementId),
         patch: toGatewayPatch(cmd.patch),
         coalesceKey: `update-element-${cmd.elementId}`,
       };
     case 'RenameElement':
       return {
         type: 'updateElement',
-        elementId: cmd.elementId,
+        elementId: toGatewayId(cmd.elementId),
         patch: { name: cmd.newName },
         coalesceKey: `rename-element-${cmd.elementId}`,
       };
     case 'MoveElement':
       return {
         type: 'moveElements',
-        elementIds: [cmd.elementId],
+        elementIds: [toGatewayId(cmd.elementId)],
         targetOwnerId: toGatewayId(cmd.newOwnerId || GATEWAY_ROOT_ID),
       };
+    case 'ConvertElementKind':
+      return {
+        type: 'convertDefinitionKind',
+        elementId: toGatewayId(cmd.elementId),
+        targetKind: cmd.targetMetaclass === 'InterfaceBlock' ? 'interface' : 'block',
+      };
+    case 'SetViewViewpoint':
+      return { type: 'setViewViewpoint', viewId: cmd.viewId, viewpointId: cmd.viewpointId ? toGatewayId(cmd.viewpointId) : null };
+    case 'SetViewExposes':
+      return { type: 'setViewExposes', viewId: cmd.viewId, elementIds: cmd.elementIds.map(toGatewayId) };
     case 'DeleteElement':
       return {
         type: 'deleteElements',
-        elementIds: [cmd.elementId],
+        elementIds: [toGatewayId(cmd.elementId)],
       };
     case 'UpdateRelationship':
       return {
         type: 'updateElement',
-        elementId: cmd.relationshipId,
+        elementId: toGatewayId(cmd.relationshipId),
         patch: toGatewayPatch(cmd.patch),
         coalesceKey: `update-relationship-${cmd.relationshipId}`,
       };
     case 'DeleteRelationship':
       return {
         type: 'deleteElements',
-        elementIds: [cmd.relationshipId],
+        elementIds: [toGatewayId(cmd.relationshipId)],
       };
     case 'CreateElement':
       return {

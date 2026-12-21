@@ -60,7 +60,7 @@ function fig(inner: string, caption: string, bounds: DiagramRect, accounting: Fi
 const KIND_LABEL: Record<string, string> = {
   block: 'block', valueType: 'value type', interface: 'interface', enumeration: 'enumeration', signal: 'signal',
   constraintBlock: 'constraint block', quantityKind: 'quantity kind', unit: 'unit', view: 'view', viewpoint: 'viewpoint',
-  stakeholder: 'stakeholder', activity: 'activity', interaction: 'interaction', requirement: 'requirement',
+  stakeholder: 'stakeholder', stereotype: 'stereotype', activity: 'activity', interaction: 'interaction', requirement: 'requirement',
   verificationCase: 'verification case', actor: 'actor', subject: 'subject', useCase: 'use case', diagram: 'diagram',
 };
 

@@ -113,7 +113,7 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
 const SEP = ' &#8250; ';
 const dash = '<span class="muted">&#8212;</span>';
 const NON_BLOCK_STEREOTYPES = new Set([
-  'requirement', 'valueType', 'interface', 'view', 'viewpoint', 'stakeholder', 'testCase', 'constraintBlock', 'enumeration', 'signal',
+  'requirement', 'valueType', 'interface', 'view', 'viewpoint', 'stakeholder', 'stereotype', 'testCase', 'constraintBlock', 'enumeration', 'signal',
 ]);
 
 // ---------------------------------------------------------------------------

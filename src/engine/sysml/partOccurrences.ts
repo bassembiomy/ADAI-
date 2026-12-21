@@ -71,6 +71,12 @@ export function findPortOwner(repo: SysmlRepository, portId: string): FeatureOwn
     const feature = block.ports.find(port => port.id === portId);
     if (feature) return { block, feature };
   }
+  // An InterfaceBlock owns ProxyPorts (SysML 1.6 §9.3.2.10); it is returned in the `block` slot (it has `id` and `ports`).
+  for (const definition of Object.values(repo.definitions).sort((a, b) => a.id.localeCompare(b.id))) {
+    if (definition.kind !== 'interface') continue;
+    const feature = (definition.ports ?? []).find(port => port.id === portId);
+    if (feature) return { block: definition as unknown as BlockDefinition, feature };
+  }
   return undefined;
 }
 

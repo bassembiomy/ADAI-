@@ -5,6 +5,11 @@ async function command(page: Page, input: any) {
   expect(result.committed, JSON.stringify(result.diagnostics)).toBe(true);
 }
 
+// A ProxyPort is created at once, untyped (Cameo practice): no type dialog opens; it is typed later in the panel.
+async function expectNoTypeDialog(page: Page) {
+  await expect(page.locator('[role="dialog"][aria-labelledby="type-selection-title"]')).toHaveCount(0);
+}
+
 test.beforeEach(async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto('/');
@@ -20,6 +25,11 @@ test.beforeEach(async ({ page }) => {
       presentation: { x: id === 'port-system' ? 180 : 500, y: 160, width: 220, height: 150 },
     });
   }
+  // An InterfaceBlock is available for typing a ProxyPort later (the Proxy actions create the port untyped).
+  await command(page, { type: 'createAndPresent', diagramId,
+    element: { id: 'port-if', name: 'PortIf', kind: 'interface', namespace: [], ownerId: 'model', features: [], properties: [] },
+    presentation: { x: 900, y: 160, width: 220, height: 150 },
+  });
   await command(page, { type: 'createDiagram', diagram: { id: 'ports-ibd', name: 'Ports IBD', kind: 'diagram', diagramKind: 'ibd', ownerId: 'port-system', contextElementId: 'port-system', namespace: [] } });
   await page.locator('#adia-diagram-canvas g[data-semantic-id="port-system"]').dblclick({ position: { x: 80, y: 50 } });
   await expect.poll(() => page.evaluate(() => (window as any).__adiaTestHooks.getDiagramMode())).toBe('ibd');
@@ -33,9 +43,11 @@ for (const [label, kind] of [['Standard', 'umlPort'], ['Flow', 'flowPort'], ['Pr
   test(`adds ${label} port from the selected IBD Part and displays it on both usages`, async ({ page }) => {
     await page.locator('#adia-diagram-canvas g[data-semantic-id="part-left"]').click({ position: { x: 80, y: 50 } });
     await page.getByTitle(`Add ${label} Port`, { exact: true }).click();
+    await expectNoTypeDialog(page);
     await expect.poll(() => page.evaluate(() => (window as any).__sysmlRepository.definitions['port-component'].ports.length)).toBe(1);
     const port = await page.evaluate(() => (window as any).__sysmlRepository.definitions['port-component'].ports[0]);
     expect(port.portKind).toBe(kind);
+    if (kind === 'proxyPort') expect(port.typeId).toBeFalsy();
     await expect(page.locator(`[data-testid="ibd-connector-endpoint"][data-definition-id="${port.id}"]`)).toHaveCount(2);
     expect(await page.evaluate(() => (window as any).__sysmlRepository.definitions['port-system'].ports.length)).toBe(0);
   });
@@ -145,9 +157,12 @@ test('the Part inspector exposes port creation and editing for a type outside th
   const ports = page.getByText('Block Ports (Component)', { exact: true }).locator('..');
   await expect(ports).toBeVisible();
   await ports.getByRole('button', { name: '+ Proxy', exact: true }).click();
+  await expectNoTypeDialog(page);
   await expect.poll(() => page.evaluate(() => (window as any).__sysmlRepository.definitions['port-component'].ports.length)).toBe(1);
   const name = ports.locator('input[data-help-feature="app-port-name"]');
   await name.fill('command');
+  // Panel text fields commit on Enter or blur (one undo step per edit, not per keystroke).
+  await name.press('Enter');
   await expect.poll(() => page.evaluate(() => (window as any).__sysmlRepository.definitions['port-component'].ports[0].name)).toBe('command');
   await expect(page.locator('[data-testid="ibd-connector-endpoint"]')).toHaveCount(2);
 });

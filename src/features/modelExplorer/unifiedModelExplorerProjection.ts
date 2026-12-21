@@ -166,6 +166,15 @@ const pillarOrder: Array<[ModelPillar, string]> = [
   ['requirements', 'Requirements'],
 ];
 
+/** «Hardware» (Cameo comma form for several) for the stereotypes an element applies; undefined when none. */
+const appliedStereotypeLabel = (repo: SysmlRepository, element: { appliedStereotypeIds?: string[]; kind?: string; stereotype?: string } | undefined): string | undefined => {
+  const names = [
+    ...(element?.kind === 'package' && element.stereotype === 'profile' ? ['profile'] : []),
+    ...appliedStereotypeNames(repo, element?.appliedStereotypeIds),
+  ];
+  return names.length ? `«${names.join(', ')}»` : undefined;
+};
+
 const pillarForSysmlKind = (kind: string): ModelPillar => {
   if (kind === 'requirement' || kind === 'verificationCase') return 'requirements';
   if (kind === 'activity' || kind === 'interaction' || kind === 'useCase') return 'behavior';
@@ -372,6 +381,14 @@ function registerInteractionContent(
       leaf(parent, constraint.id, 'interactionConstraint', constraint.kind === 'duration' ? 'Duration constraint' : 'Time constraint', constraint.expression.trim() ? `{${constraint.expression.trim()}}` : undefined);
     }
   }
+  const executionSpecifications = def.executionSpecifications ?? [];
+  if (executionSpecifications.length > 0) {
+    const parent = group('executionSpecifications', 'Execution specifications');
+    for (const spec of executionSpecifications) {
+      const lifeline = lifelines.find((candidate: any) => candidate.id === spec.lifelineId);
+      leaf(parent, spec.id, 'executionSpecification', spec.name?.trim() || 'Execution specification', lifeline ? `on ${lifeline.name?.trim() || 'lifeline'}` : undefined);
+    }
+  }
   const invariants = def.stateInvariants ?? [];
   if (invariants.length > 0) {
     const parent = group('invariants', 'State invariants');
@@ -419,23 +436,6 @@ function sourcelessUnownedRelationships(input: UnifiedExplorerInput, store: Norm
   return relationships;
 }
 
-function buildLazyStoreProjection(
-  input: UnifiedExplorerInput,
-  store: NormalizedSysmlStore,
-  expanded: ReadonlySet<string>,
-): ModelTreeProjection {
-  const nodes: Record<string, ModelTreeNode> = {};
-  const modelId = 'project:model';
-  register(nodes, {
-    nodeId: modelId,
-    semanticId: 'model',
-    domain: 'project',
-    kind: 'model',
-    virtualKind: 'model',
-    label: store.packages.get('model')?.name?.trim() || input.sysml.packages?.model?.name?.trim() || 'Model',
-    parentNodeId: null,
-    ownerSemanticId: null,
-    childNodeIds: [],
 /**
  * State-machine diagrams are owned views: the root diagram hangs directly below Behavior, while nested diagrams stay
  * under their Region. A lazy tree (`expanded` given) registers only those whose parent row is open.
@@ -471,6 +471,23 @@ function registerStateMachineDiagrams(
   }
 }
 
+function buildLazyStoreProjection(
+  input: UnifiedExplorerInput,
+  store: NormalizedSysmlStore,
+  expanded: ReadonlySet<string>,
+): ModelTreeProjection {
+  const nodes: Record<string, ModelTreeNode> = {};
+  const modelId = 'project:model';
+  register(nodes, {
+    nodeId: modelId,
+    semanticId: 'model',
+    domain: 'project',
+    kind: 'model',
+    virtualKind: 'model',
+    label: store.packages.get('model')?.name?.trim() || input.sysml.packages?.model?.name?.trim() || 'Model',
+    parentNodeId: null,
+    ownerSemanticId: null,
+    childNodeIds: [],
     hasChildren: true,
     readOnly: true,
   });
@@ -536,6 +553,8 @@ function registerStateMachineDiagrams(
       }
     }
 
+    const appliedLabel = appliedStereotypeLabel(input.sysml, entity);
+    if (appliedLabel) secondaryLabel = secondaryLabel ? `${appliedLabel} ${secondaryLabel}` : appliedLabel;
     register(nodes, {
       nodeId: sysmlNodeId(id),
       semanticId: id,
@@ -809,6 +828,8 @@ function registerStateMachineDiagrams(
     }
   }
 
+  registerStateMachineDiagrams(nodes, input, expanded);
+
   registerExternalModels(nodes, input);
 
   // 5. Rebuild children without wiping hasChildren on collapsed nodes
@@ -828,8 +849,6 @@ function registerStateMachineDiagrams(
 
 export function buildUnifiedModelProjection(input: UnifiedExplorerInput): ModelTreeProjection {
   if (input.sysmlStore && input.expandedNodeIds) {
-  registerStateMachineDiagrams(nodes, input, expanded);
-
     return buildLazyStoreProjection(input, input.sysmlStore, input.expandedNodeIds);
   }
   const nodes: Record<string, ModelTreeNode> = {};
@@ -944,7 +963,7 @@ export function buildUnifiedModelProjection(input: UnifiedExplorerInput): ModelT
             const typeName = resolveSysmlReferenceLabel(input.sysml, resolvedPort.definition.typeId, 'Type');
             return `: ${typeName} · ${resolvedPort.effectiveDirection}`;
           })()
-        : undefined,
+        : appliedStereotypeLabel(input.sysml, item),
       badges: item.kind === 'port' && resolvedPort && !hasSysmlReference(input.sysml, resolvedPort.definition.typeId)
         ? [{ kind: 'warning', label: 'Unresolved type' }] : undefined,
       parentNodeId: parentNode,

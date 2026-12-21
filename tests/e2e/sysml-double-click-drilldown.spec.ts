@@ -85,7 +85,9 @@ test.describe('double-click drill-down on a model built in the editor', () => {
     for (const [id, name, x] of [['dd-system', 'System', 160], ['dd-component', 'Component', 560], ['dd-leaf', 'Leaf', 960]] as const) {
       await command(page, { type: 'createAndPresent', diagramId: bdd, element: block(id, name), presentation: { x, y: 240, width: 220, height: 150 } });
     }
-    await command(page, { type: 'createOwnedPort', ownerBlockId: 'dd-component', portKind: 'proxyPort', name: 'p' });
+    // A ProxyPort is never created untyped: it is typed by an InterfaceBlock.
+    await command(page, { type: 'createAndPresent', diagramId: bdd, element: { id: 'dd-if', name: 'DdIf', kind: 'interface', namespace: [], ownerId: 'model', features: [], properties: [] }, presentation: { x: 160, y: 520, width: 220, height: 150 } });
+    await command(page, { type: 'createOwnedPort', ownerBlockId: 'dd-component', portKind: 'proxyPort', name: 'p', typeId: 'dd-if' });
     for (const id of ['dd-left', 'dd-right']) {
       await command(page, { type: 'createOwnedFeature', intent: { featureKind: 'property', ownerBlockId: 'dd-system', propertyKind: 'part', typeId: 'dd-component', featureId: id, name: id.slice(3) } });
     }

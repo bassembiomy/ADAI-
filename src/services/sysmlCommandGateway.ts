@@ -33,6 +33,7 @@ import type {
   ViewDefinition,
   ViewpointDefinition,
   StakeholderDefinition,
+  StereotypeDefinition,
   ConstraintBlockDefinition,
   ActivityDefinition,
   InteractionDefinition,
@@ -41,9 +42,11 @@ import type {
 import { createEmptyRepository, isDefinitionKind } from '../engine/sysml/model';
 import type { MetaclassKind } from '../engine/sysml/domain/base';
 import { evaluateOwnership, resolveSemanticElement } from '../engine/sysml/capabilities/ownershipPolicy';
+import { LEGACY_STEREOTYPES_PROFILE_NAME, migrateLegacyStereotypes, checkStereotypeApplication, elementsWithApplications, EXTENDABLE_METACLASSES, isProfilePackage, appliedStereotypeNames } from '../engine/sysml/stereotypes';
 import { resolvedPropertyUnitSymbol } from '../engine/sysml/units';
 import { allocationNamesByElement } from '../engine/sysml/allocation';
 import { stakeholdersOf, viewpointConcernTexts } from '../engine/sysml/views';
+import { buildSetViewExposesCommand, buildSetViewViewpointCommand } from './sysmlViewCommands';
 import {
   analyzeMutation,
   applyCommand,
@@ -63,6 +66,7 @@ import { interactionNestedIds, planOperationRenames } from '../engine/sysml/inte
 import { serializeRepository, loadRepository, rekeyPresentationState, serializeSysmlProjectState, type V5UpgradeReport } from '../engine/sysml/persistence';
 import { findPropertyOwner, isOccurrenceInContext, resolveOccurrenceKey, resolvePartLike } from '../engine/sysml/partOccurrences';
 import { buildFeatureUpdateCommand } from './sysmlPropertyCommands';
+import { planDefinitionKindConversion } from './sysmlKindConversion';
 import {
   assessLegacyProjectionLoss,
   assessOpmInterchangeLoss,
@@ -231,6 +235,7 @@ export type SysmlElement =
   | ViewDefinition
   | ViewpointDefinition
   | StakeholderDefinition
+  | StereotypeDefinition
   | ActivityDefinition
   | InteractionDefinition
   | StateMachineDefinition
@@ -264,6 +269,9 @@ export type SysmlMutationCommand =
   | { type: 'createOwnedFeature'; intent: OwnedFeatureIntent; diagramId?: string; presentation?: PresentationCoordinates; coalesceKey?: string }
   | { type: 'createOwnedPort'; ownerBlockId: string; portKind: any; typeId?: string; name?: string; diagramId?: string; presentation?: PresentationCoordinates }
   | { type: 'updateElement'; elementId: string; patch: Record<string, unknown>; coalesceKey?: string }
+  | { type: 'convertDefinitionKind'; elementId: string; targetKind: 'interface' | 'block' }
+  | { type: 'setViewViewpoint'; viewId: string; viewpointId: string | null }
+  | { type: 'setViewExposes'; viewId: string; elementIds: string[] }
   | { type: 'deleteElements'; elementIds: string[]; confirmedImpactHash?: string; authorizedBaselineIds?: string[] }
   | { type: 'removeFromDiagram'; diagramId: string; elementIds: string[] }
   | { type: 'updatePresentation'; diagramId: string; elementId: string; presentation: PresentationCoordinates; style?: DiagramElementPresentation['style']; portLayouts?: DiagramElementPresentation['portLayouts']; coalesceKey?: string }
@@ -461,6 +469,7 @@ export function computeImpactHash(impact: MutationImpact): string {
     affBase: [...impact.affectedBaselineIds].sort(),
     affPres: [...(impact.affectedPresentationIds ?? [])].sort(),
     affInt: [...(impact.affectedBehaviorElementIds ?? [])].sort(),
+    ...((impact.affectedStereotypeApplicationIds ?? []).length > 0 ? { affSt: [...impact.affectedStereotypeApplicationIds!].sort() } : {}),
     blocked: [...(impact.blockedBaselineIds ?? [])].sort(),
     severity: (impact as { severity?: string }).severity ?? 'review',
   });
@@ -679,9 +688,15 @@ export function projectLegacyDiagram(
             }))
           : [],
         ...(def.kind === 'interface' && inheritedFlowPropertyData(repository, def.id).length ? { inheritedFlowProperties: inheritedFlowPropertyData(repository, def.id) } : {}),
-        operations: [],
-        constraints: [],
-        ports: [],
+        operations: def.kind === 'interface' ? def.operations ?? [] : [],
+        constraints: def.kind === 'interface' ? def.constraints ?? [] : [],
+        // The ProxyPorts of an InterfaceBlock (SysML 1.6 §9.3.2.10).
+        ports: def.kind === 'interface'
+          ? (def.ports ?? []).map(p => ({
+              id: p.id, name: p.name, direction: p.direction, type: p.typeId, kind: p.kind, isConjugated: p.isConjugated,
+              multiplicity: formatMultiplicityText(p.multiplicity),
+            }))
+          : [],
       });
     }
   }
@@ -859,7 +874,7 @@ export function projectLegacyDiagram(
       sourceId: rel.sourceId,
       targetId: rel.targetId,
       type: legacyType,
-      label: packageRelationshipKeyword(rel) ?? rel.name ?? '',
+      label: [packageRelationshipKeyword(rel) ?? rel.name ?? '', ...(rel.appliedStereotypeIds?.length ? [`«${appliedStereotypeNames(repository, rel.appliedStereotypeIds).join(', ')}»`] : [])].filter(Boolean).join(' '),
       name: rel.name,
       sourceMultiplicity: rel.sourceMultiplicity ? formatMultiplicityText(rel.sourceMultiplicity) : undefined,
       targetMultiplicity: rel.targetMultiplicity ? formatMultiplicityText(rel.targetMultiplicity) : undefined,
@@ -872,6 +887,16 @@ export function projectLegacyDiagram(
       sourceAggregation: rel.sourceAggregation,
       targetAggregation: rel.targetAggregation,
     });
+  }
+
+  // UML 2.5.1 §12.3: applied stereotypes ride along on every classifier-like symbol (names, in application order).
+  for (const block of blocks) {
+    const names = appliedStereotypeNames(repository, (repository.definitions[block.id] ?? repository.requirements[block.id] ?? repository.verificationCases[block.id])?.appliedStereotypeIds);
+    if (names.length) block.appliedStereotypes = names;
+  }
+  for (const pkg of packages) {
+    const names = appliedStereotypeNames(repository, repository.packages[pkg.id]?.appliedStereotypeIds);
+    if (names.length) pkg.appliedStereotypes = names;
   }
 
   return { packages, blocks, relationships, parts, connectors };
@@ -978,7 +1003,7 @@ function repositoryHasSemanticId(repo: SysmlRepository, id: string): boolean {
   if (id.includes('/') && resolveOccurrenceKey(repo, id)) return true;
   return Object.values(repo.definitions).some(definition =>
     (definition.kind === 'block' && [...definition.properties, ...definition.ports].some(feature => feature.id === id))
-    || (definition.kind === 'interface' && (definition.properties ?? []).some(feature => feature.id === id))
+    || (definition.kind === 'interface' && [...(definition.properties ?? []), ...(definition.ports ?? [])].some(feature => feature.id === id))
     // Activity nodes and partitions carry diagram positions keyed by their own id.
     || (definition.kind === 'activity' && activityNestedIds(definition).includes(id))
     || (definition.kind === 'interaction' && interactionNestedIds(definition).includes(id)));
@@ -1136,6 +1161,14 @@ function gateCreateElement(repo: SysmlRepository, element: SysmlElement, context
     }
     return null;
   }
+  if ('kind' in element && element.kind === 'stereotype' && !isProfilePackage(repo, (element as StereotypeDefinition).ownerId)) {
+    return [{
+      code: 'STEREOTYPE_OWNER_NOT_PROFILE',
+      severity: 'error' as const,
+      elementId: element.id,
+      message: 'A Stereotype can only be owned by a Profile (UML 2.5.1 §12.3.3); create a Profile first.',
+    }];
+  }
   const ownership = gateCreateOwnership(repo, element);
   if (ownership) return [ownership];
   if (isBlockElement(element) && element.kind === 'block') {
@@ -1144,6 +1177,35 @@ function gateCreateElement(repo: SysmlRepository, element: SysmlElement, context
       return toGateDiagnostics(element.id, verdict.codes, 'Block');
     }
     return null;
+  }
+  return null;
+}
+
+/** UML 2.5.1 §12.3.3: applied stereotypes must exist and extend the element's metaclass; extended metaclasses must be known. */
+function gateStereotypeUpdate(repo: SysmlRepository, elementId: string, patch: Record<string, unknown>): SysmlDiagnostic[] | null {
+  const applied = patch.appliedStereotypeIds;
+  if (applied !== undefined) {
+    if (!Array.isArray(applied) || applied.some(id => typeof id !== 'string')) {
+      return [{ code: 'STEREOTYPE_NOT_FOUND', severity: 'error', elementId, message: 'appliedStereotypeIds must be a list of Stereotype ids.' }];
+    }
+    const issues = checkStereotypeApplication(repo, elementId, applied as string[]);
+    if (issues.length) return issues.map(issue => ({ code: issue.code, severity: 'error' as const, elementId, message: issue.message }));
+  }
+  const extended = patch.extendedMetaclasses;
+  if (extended !== undefined && repo.definitions[elementId]?.kind === 'stereotype') {
+    const unknown = Array.isArray(extended) ? (extended as unknown[]).filter(name => typeof name !== 'string' || !EXTENDABLE_METACLASSES.includes(name)) : [extended];
+    if (unknown.length) {
+      return [{ code: 'UNKNOWN_EXTENDED_METACLASS', severity: 'error', elementId, message: `A Stereotype can extend ${EXTENDABLE_METACLASSES.join(', ')}; not ${unknown.join(', ')}.` }];
+    }
+    // Shrinking the extension must not leave applications that no longer match.
+    const stereotype = { ...(repo.definitions[elementId] as StereotypeDefinition), extendedMetaclasses: extended as string[] };
+    const staged = { ...repo, definitions: { ...repo.definitions, [elementId]: stereotype } } as SysmlRepository;
+    const broken = elementsWithApplications(staged).flatMap(({ element }) =>
+      (element.appliedStereotypeIds ?? []).includes(elementId)
+        ? checkStereotypeApplication(staged, element.id, [elementId]) : []);
+    if (broken.length) {
+      return broken.map(issue => ({ code: issue.code, severity: 'error' as const, elementId, message: `${issue.message} Remove that application first.` }));
+    }
   }
   return null;
 }
@@ -1174,6 +1236,8 @@ function gateUpdateElement(
   }
   const statusRejection = gateRequirementStatusUpdate(repo, elementId, patch);
   if (statusRejection) return statusRejection;
+  const stereotypeRejection = gateStereotypeUpdate(repo, elementId, patch);
+  if (stereotypeRejection) return stereotypeRejection;
   const definition = repo.definitions[elementId];
   // UML §13.2.3 BehavioredClassifier: the classifierBehavior "must be an ownedBehavior of the classifier".
   const classifierBehaviorId = (patch as { classifierBehaviorId?: unknown }).classifierBehaviorId;
@@ -1188,7 +1252,8 @@ function gateUpdateElement(
       }];
     }
   }
-  if (definition && definition.kind === 'block') {
+  // A Block -> InterfaceBlock conversion is planned by planDefinitionKindConversion; the staged repository is validated below.
+  if (definition && definition.kind === 'block' && patch.kind !== 'interface') {
     const verdict = validateCanonicalBlockUpdate(repo, elementId, patch);
     if (!verdict.valid) {
       return toGateDiagnostics(
@@ -2066,7 +2131,12 @@ function executeSysmlCommandCore(
       currentDiagram = diagramPresentations[targetDiagramId];
     }
 
-    if (!targetDiagramId || (!currentDiagram && !state.repository.definitions?.[targetDiagramId])) {
+    // A Sequence Diagram has no membership list: what it presents is the content of its Interaction, so a message
+    // offset (or any other nested element) is stored without being "added" to the diagram first.
+    const sequenceDiagram = state.repository.diagrams?.[targetDiagramId]?.diagramKind === 'sequence' ? state.repository.diagrams[targetDiagramId] : undefined;
+    const sequenceInteraction = sequenceDiagram ? state.repository.definitions?.[sequenceDiagram.contextElementId ?? sequenceDiagram.ownerId ?? ''] : undefined;
+    const isSequenceNestedElement = sequenceInteraction?.kind === 'interaction' && interactionNestedIds(sequenceInteraction).includes(command.elementId);
+    if (!targetDiagramId || (!currentDiagram && !state.repository.definitions?.[targetDiagramId] && !sequenceDiagram)) {
       return {
         repository: state.repository,
         store,
@@ -2091,7 +2161,7 @@ function executeSysmlCommandCore(
       currentDiagram = { elementIds: [targetDiagramId], presentations: {} };
     }
     const isContextBlock = command.elementId === targetDiagramId;
-    if (!currentDiagram.elementIds.includes(command.elementId) && !isContextBlock) {
+    if (!currentDiagram.elementIds.includes(command.elementId) && !isContextBlock && !isSequenceNestedElement) {
       return {
         repository: state.repository,
         store,
@@ -2112,7 +2182,7 @@ function executeSysmlCommandCore(
         redoStack: state.redoStack,
       };
     }
-    if (isContextBlock && !currentDiagram.elementIds.includes(command.elementId)) {
+    if ((isContextBlock || isSequenceNestedElement) && !currentDiagram.elementIds.includes(command.elementId)) {
       currentDiagram = {
         ...currentDiagram,
         elementIds: [...currentDiagram.elementIds, command.elementId],
@@ -2261,11 +2331,19 @@ function executeSysmlCommandCore(
 
   if (command.type === 'createOwnedFeature') {
     const { intent } = command;
-    // An InterfaceBlock owns only flow properties (SysML 1.6 §9.3.2.7); it is handled as the owner below.
+    // An InterfaceBlock owns flow properties (SysML 1.6 §9.3.2.7) and ProxyPorts (§9.3.2.10); it is handled as the owner below.
     const owner = state.repository.definitions[intent.ownerBlockId] as BlockDefinition | undefined;
-    const ownerIsInterfaceFlow = (owner as unknown as { kind?: string } | undefined)?.kind === 'interface'
+    const ownerKind = (owner as unknown as { kind?: string } | undefined)?.kind;
+    const ownerIsInterfaceFlow = ownerKind === 'interface'
       && intent.featureKind === 'property' && intent.propertyKind === 'flow';
-    if (!owner || (owner.kind !== 'block' && !ownerIsInterfaceFlow)) {
+    const ownerIsInterfacePort = ownerKind === 'interface' && intent.featureKind === 'port';
+    if (intent.featureKind === 'port' && !ownerIsInterfacePort && (!owner || owner.kind !== 'block')) {
+      if (!owner && !elementExistsInRepository(state.repository, intent.ownerBlockId) && intent.ownerBlockId !== 'model') {
+        return reject('ELEMENT_NOT_FOUND', `Owner block "${intent.ownerBlockId}" does not exist.`, intent.ownerBlockId);
+      }
+      return reject('PORT_OWNER_NOT_ALLOWED', `A port can be owned only by a Block or an InterfaceBlock, not by "${owner?.name ?? intent.ownerBlockId}"${owner ? ` (a ${owner.kind})` : ''} (SysML 1.6 Clause 9.3.2).`, intent.ownerBlockId);
+    }
+    if (!owner || (owner.kind !== 'block' && !ownerIsInterfaceFlow && !ownerIsInterfacePort)) {
       return reject('ELEMENT_NOT_FOUND', `Owner block "${intent.ownerBlockId}" does not exist.`, intent.ownerBlockId);
     }
 
@@ -2326,34 +2404,30 @@ function executeSysmlCommandCore(
     let createdTypeBlock: BlockDefinition | undefined;
 
     if (intent.featureKind === 'port') {
-      // Ports of every kind may be created untyped; kind-specific type
-      // constraints apply only once a type is given.
       const typeDef = intent.typeId ? state.repository.definitions[intent.typeId] : undefined;
       if (intent.typeId && !typeDef) {
         return reject('TYPE_NOT_FOUND', `Type "${intent.typeId}" not found in repository.`, intent.ownerBlockId);
       }
-      if (intent.portKind === 'proxyPort' && typeDef) {
-        const isInterfaceBlock =
-          typeDef &&
-          (typeDef.kind === 'interface' ||
-            (typeDef as any).metaclass === 'InterfaceBlock' ||
-            (typeDef as any).stereotype === 'interfaceBlock');
-        if (!isInterfaceBlock) {
-          return reject(
-            'INVALID_PROXY_PORT_TYPE',
-            `ProxyPort must be typed by an InterfaceBlock, but "${typeDef?.name ?? 'unknown'}" is a ${typeDef?.kind ?? 'unknown'}.`,
-            intent.ownerBlockId,
-          );
-        }
+      if (ownerIsInterfacePort && intent.portKind !== 'proxyPort') {
+        return reject(
+          'PORT_KIND_NOT_ALLOWED_ON_INTERFACE_BLOCK',
+          `The InterfaceBlock "${owner.name}" may own only ProxyPorts, not a ${intent.portKind} (SysML 1.6 Clause 9.3.2.10).`,
+          intent.ownerBlockId,
+        );
+      }
+      // An untyped ProxyPort is created at once (Cameo practice) and flagged by validation until typed.
+      if (intent.portKind === 'proxyPort' && typeDef &&typeDef.kind !== 'interface') {
+        return reject(
+          'INVALID_PROXY_PORT_TYPE',
+          `ProxyPort must be typed by an InterfaceBlock, but "${typeDef.name}" is a ${typeDef.kind} (SysML 1.6 Clause 9.3.2.12).`,
+          intent.ownerBlockId,
+        );
       }
       if (intent.portKind === 'fullPort' && typeDef) {
-        const isBlockOrValue =
-          typeDef &&
-          (typeDef.kind === 'block' ||
-            typeDef.kind === 'valueType' ||
-            (typeDef as any).metaclass === 'Block' ||
-            (typeDef as any).metaclass === 'ValueType');
-        if (!isBlockOrValue) {
+        if (typeDef.kind === 'interface') {
+          return reject('INVALID_FULL_PORT_TYPE', `FullPort cannot be typed by the InterfaceBlock "${typeDef.name}"; type it by a Block or ValueType (SysML 1.6 Clause 9.3.2.8).`, intent.ownerBlockId);
+        }
+        if (typeDef.kind !== 'block' && typeDef.kind !== 'valueType') {
           return reject('INVALID_FULL_PORT_TYPE', `FullPort must be typed by a Block or ValueType.`, intent.ownerBlockId);
         }
       }
@@ -2817,6 +2891,38 @@ function executeSysmlCommandCore(
       actionStack: [...(state.actionStack ?? []), 'semantic'],
       redoStack: [],
     };
+  }
+
+  if (command.type === 'setViewViewpoint' || command.type === 'setViewExposes') {
+    if (state.repository.definitions[command.viewId]?.kind !== 'view') {
+      return reject('ELEMENT_NOT_FOUND', `View ${command.viewId} not found`, command.viewId);
+    }
+    const viewCommand = command.type === 'setViewViewpoint'
+      ? buildSetViewViewpointCommand(state.repository, command.viewId, command.viewpointId)
+      : buildSetViewExposesCommand(state.repository, command.viewId, command.elementIds);
+    // Removing the View's own «conform» / «expose» is the edit itself: confirm each deletion's impact here.
+    const confirmed: SysmlEditorCommand = {
+      ...viewCommand,
+      commands: viewCommand.commands.map(sub => {
+        if (sub.type !== 'deleteElements') return sub;
+        const probe = executeSysmlCommandCore(state, sub, activeDiagramId, context);
+        return !probe.committed && probe.impact ? { ...sub, confirmedImpactHash: computeImpactHash(probe.impact) } : sub;
+      }),
+    };
+    return executeSysmlCommandCore(state, confirmed, activeDiagramId, context);
+  }
+
+  if (command.type === 'convertDefinitionKind') {
+    const plan = planDefinitionKindConversion(state.repository, command.elementId, command.targetKind);
+    if (!plan.ok || !plan.patch) {
+      const name = state.repository.definitions[command.elementId]?.name ?? command.elementId;
+      return reject(
+        'INVALID_KIND_CONVERSION',
+        `Cannot convert "${name}" to ${command.targetKind === 'interface' ? 'an InterfaceBlock' : 'a Block'}: ${plan.blockers.join('; ')}.`,
+        command.elementId,
+      );
+    }
+    return executeSysmlCommandCore(state, { type: 'updateElement', elementId: command.elementId, patch: plan.patch }, activeDiagramId, context);
   }
 
   if (command.type === 'updateElement') {
@@ -4019,7 +4125,35 @@ export function buildCanonicalSysmlProjectPayload(
   };
 }
 
+type CanonicalProjectLoad = ReturnType<typeof loadCanonicalSysmlProjectBase>;
+
+/**
+ * Loads a project payload. A file that still carries the pre-model `customStereotypes` name list gets those names as
+ * Stereotypes of a "Legacy stereotypes" Profile (UML 2.5.1 §12.3), reported as an informational diagnostic.
+ */
 export function loadCanonicalSysmlProject(
+  payload: Record<string, unknown>,
+  context?: SemanticEndpointContext,
+): CanonicalProjectLoad {
+  const loaded = loadCanonicalSysmlProjectBase(payload, context);
+  if (!loaded.valid || !Array.isArray(payload.customStereotypes) || payload.customStereotypes.length === 0) return loaded;
+  const migration = migrateLegacyStereotypes(loaded.repository, payload.customStereotypes);
+  if (migration.migratedNames.length === 0) return loaded;
+  const store = fromRepository(migration.repository, loaded.coordinates, loaded.diagramPresentations);
+  return {
+    ...loaded,
+    repository: migration.repository,
+    store,
+    view: getCachedLegacyView(store),
+    diagnostics: [...loaded.diagnostics, {
+      code: 'LEGACY_STEREOTYPES_MIGRATED',
+      severity: 'info' as const,
+      message: `Stereotypes ${migration.migratedNames.join(', ')} were moved into the "${LEGACY_STEREOTYPES_PROFILE_NAME}" Profile; each extends Element.`,
+    }],
+  };
+}
+
+function loadCanonicalSysmlProjectBase(
   payload: Record<string, unknown>,
   context?: SemanticEndpointContext,
 ): {

@@ -19,6 +19,10 @@ export interface DrillDownRequest {
   symbolId: string;
   /** The IBD context Block (the current layer) when the symbol is on an IBD. */
   contextElementId?: string;
+  /** The diagram the user is on; a use case never "drills" into it. */
+  currentDiagramId?: string;
+  /** Presentations per diagram, used to find the Use Case diagrams that show a use case. */
+  diagramPresentations?: Record<string, { elementIds?: string[] } | undefined>;
 }
 
 const byNameThenId = (a: ModelDiagramDefinition, b: ModelDiagramDefinition) =>
@@ -68,8 +72,38 @@ function blockAtPath(repo: SysmlRepository, contextId: string, symbolId: string)
   return typeId;
 }
 
+/**
+ * A Use Case opens what belongs to it (Cameo): explicit diagram references, then the diagrams of the scenarios
+ * (Interactions / Activities) it owns, then diagrams it owns directly, then (off a Use Case diagram) the Use Case
+ * diagrams that present it. The diagram the user is on is never a target. One opens, several choose, none opens
+ * the Specification.
+ */
+function useCaseDecision(repo: SysmlRepository, request: DrillDownRequest): DrillDownDecision {
+  const { symbolId, diagramKind, currentDiagramId, diagramPresentations } = request;
+  const notCurrent = (ids: string[]) => ids.filter(id => id !== currentDiagramId);
+  const scenarioIds = new Set(Object.values(repo.definitions)
+    .filter(definition => definition.ownerId === symbolId && (definition.kind === 'interaction' || definition.kind === 'activity'))
+    .map(definition => definition.id));
+  const scenarioDiagrams = Object.values(repo.diagrams)
+    .filter(diagram => diagram.ownerId && scenarioIds.has(diagram.ownerId))
+    .sort(byNameThenId).map(diagram => diagram.id);
+  const presenting = diagramKind === 'useCase' || diagramKind === 'tree'
+    ? []
+    : Object.values(repo.diagrams)
+      .filter(diagram => diagram.diagramKind === 'useCase' && diagramPresentations?.[diagram.id]?.elementIds?.includes(symbolId))
+      .sort(byNameThenId).map(diagram => diagram.id);
+  const own = [...new Set(notCurrent([
+    ...explicitReferenceTargets(repo, symbolId), ...scenarioDiagrams, ...ownedDiagramIds(repo, symbolId),
+  ]))];
+  // A single scenario opens straight away; the Use Case diagrams that show the use case are offered when there is
+  // a choice to make anyway, or when nothing else belongs to it.
+  const candidates = own.length === 1 ? own : [...new Set([...own, ...notCurrent(presenting)])];
+  return toDecision(candidates) ?? { kind: 'openSpecification', elementId: symbolId };
+}
+
 export function resolveSymbolDrillDown(repo: SysmlRepository, request: DrillDownRequest): DrillDownDecision {
   const { diagramKind, symbolId, contextElementId } = request;
+  if (diagramKind !== 'ibd' && repo.useCases?.[symbolId] && !repo.definitions[symbolId]) return useCaseDecision(repo, request);
   if (diagramKind === 'ibd') {
     if (!contextElementId || symbolId === contextElementId) return { kind: 'none', reason: 'The IBD frame has no next layer.' };
     if (repo.connectors[symbolId]) return { kind: 'none', reason: 'A connector has no next layer.' };

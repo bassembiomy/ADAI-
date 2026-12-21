@@ -9,11 +9,13 @@ export interface Multiplicity {
   unique: boolean;
 }
 
-export interface NamedElement { id: string; name: string; namespace: string[]; ownerId?: string; }
+export interface NamedElement { id: string; name: string; namespace: string[]; ownerId?: string;
+  /** UML 2.5.1 §12.3 applied Stereotypes (ids of `StereotypeDefinition`). Additive; absent in older files. */
+  appliedStereotypeIds?: string[]; }
 export interface PackageDefinition extends NamedElement {
   kind: 'package';
   /** SysML 1.6 §7.3.2.4 «modelLibrary»: a Package of reusable, shareable elements. */
-  stereotype?: 'modelLibrary';
+  stereotype?: 'modelLibrary' | 'profile';
 }
 export interface ModelDiagramDefinition extends NamedElement {
   kind: 'diagram';
@@ -31,7 +33,9 @@ export interface ValueTypeDefinition extends NamedElement {
   /** SysML 1.6 §8.3.2.11: the QuantityKind this ValueType quantifies. */
   quantityKindId?: string;
 }
-export interface InterfaceDefinition extends NamedElement { kind: 'interface'; features: string[]; /** SysML 1.6 §9.3.2.7 FlowProperties of the InterfaceBlock (kind 'flow'). */ properties?: PropertyDefinition[]; }
+export interface InterfaceDefinition extends NamedElement { kind: 'interface'; features: string[]; /** SysML 1.6 §9.3.2.7 FlowProperties of the InterfaceBlock (kind 'flow'). */ properties?: PropertyDefinition[];
+  /** SysML 1.6 §9.3.2.10: ports of an InterfaceBlock are ProxyPorts only. Additive; old files have none. */
+  ports?: PortDefinition[]; operations?: string[]; constraints?: string[]; supertypeIds?: string[]; isAbstract?: boolean; }
 export interface PropertyDefinition { id: string; name: string; kind: 'value' | 'part' | 'reference' | 'flow' | 'constraint'; typeId: string; multiplicity: Multiplicity; /** Flow properties only (SysML 1.6 §9.3.2.7). */ direction?: 'in' | 'out' | 'inout'; unit?: string; dimension?: string; defaultValue?: string; isDerived?: boolean; redefinesId?: string; subsetsId?: string; inheritedFromId?: string; }
 export interface PortDefinition { id: string; name: string; kind: 'standard' | 'proxy' | 'full' | 'flow'; portKind?: 'umlPort' | 'proxyPort' | 'fullPort' | 'flowPort'; appliedStereotypeIds?: string[]; typeId: string; direction: 'in' | 'out' | 'inout'; isConjugated: boolean; multiplicity: Multiplicity; inheritedFromId?: string; ownerPortId?: string; nestedPortPathIds?: string[]; }
 export interface BlockDefinition extends NamedElement {
@@ -58,6 +62,11 @@ export interface ConstraintBlockDefinition extends NamedElement {
   /** Constraint expressions over the parameters, e.g. "F = m * a". */
   constraints: string[];
 }
+/**
+ * UML 2.5.1 §12.3.3 Stereotype: owned by a Profile (a Package with `stereotype: 'profile'`); `extendedMetaclasses`
+ * names the metaclasses it may be applied to ('Element' = any element).
+ */
+export interface StereotypeDefinition extends NamedElement { kind: 'stereotype'; extendedMetaclasses: string[]; }
 /** SysML 1.6 §8.3.2.11 (QUDV): the kind of a measurable quantity, e.g. Length. */
 export interface QuantityKindDefinition extends NamedElement { kind: 'quantityKind'; symbol?: string; description?: string; }
 /** SysML 1.6 §8.3.2.10 (QUDV): a unit of measure, optionally of one QuantityKind. */
@@ -209,6 +218,25 @@ export interface CombinedFragment {
   operator: CombinedFragmentOperator;
   operands: CombinedFragmentOperand[];
   coveredLifelineIds: string[];
+  /**
+   * Where a fragment that encloses no message sits: right after this message (absent = before the first one).
+   * Ignored once an operand holds a message (additive; absent in older files).
+   */
+  afterMessageId?: string;
+}
+/**
+ * UML 2.5.1 §17.12.10 ExecutionSpecification: the period a lifeline spends executing, from the message that starts
+ * it to the one that finishes it. A named model element of the Interaction (additive; absent in older files, which
+ * keep the bar derived from each synchronous call).
+ */
+export interface ExecutionSpecification {
+  id: string;
+  name: string;
+  lifelineId: string;
+  /** Absent = the bar starts at the top of the lifeline, before the first message. */
+  startMessageId?: string;
+  /** Absent = a short bar below the start message. */
+  finishMessageId?: string;
 }
 /**
  * SysML 1.6 Clause 12 Interaction. Lifelines, messages and combined fragments
@@ -226,6 +254,8 @@ export interface InteractionDefinition extends NamedElement {
   stateInvariants?: StateInvariant[];
   /** Time and duration constraints (additive; absent in older files). */
   constraints?: InteractionConstraint[];
+  /** Named execution bars (additive; absent in older files). */
+  executionSpecifications?: ExecutionSpecification[];
 }
 /**
  * UML 2.5.1 §14 StateMachine / SysML 1.6 Clause 13. A State Machine Diagram on a Block creates one of these, owned by the
@@ -238,12 +268,12 @@ export type SysmlDefinition =
   | BlockDefinition | ValueTypeDefinition | InterfaceDefinition
   | EnumerationDefinition | SignalDefinition | ConstraintBlockDefinition
   | QuantityKindDefinition | UnitDefinition
-  | ViewDefinition | ViewpointDefinition | StakeholderDefinition
+  | ViewDefinition | ViewpointDefinition | StakeholderDefinition | StereotypeDefinition
   | ActivityDefinition | InteractionDefinition | StateMachineDefinition;
 
 /** Every `kind` stored in `SysmlRepository.definitions`; routing code must use this, not a hand-written subset. */
 export const DEFINITION_KINDS: ReadonlyArray<SysmlDefinition['kind']> =
-  ['block', 'valueType', 'interface', 'enumeration', 'signal', 'constraintBlock', 'quantityKind', 'unit', 'view', 'viewpoint', 'stakeholder', 'activity', 'interaction', 'stateMachine'];
+  ['block', 'valueType', 'interface', 'enumeration', 'signal', 'constraintBlock', 'quantityKind', 'unit', 'view', 'viewpoint', 'stakeholder', 'stereotype', 'activity', 'interaction', 'stateMachine'];
 
 export function isDefinitionKind(kind: unknown): kind is SysmlDefinition['kind'] {
   return typeof kind === 'string' && (DEFINITION_KINDS as readonly string[]).includes(kind);
@@ -378,6 +408,8 @@ export interface SysmlRelationship {
   sourceAggregation?: 'none' | 'shared' | 'composite';
   targetAggregation?: 'none' | 'shared' | 'composite';
   suspect?: boolean;
+  /** Applied Stereotypes (additive; absent in older files). */
+  appliedStereotypeIds?: string[];
   lastValidatedRevision?: number;
   extensionPointId?: string;
   /** UML Extend::condition (a Constraint in UML, its specification text here); never the relationship name. */

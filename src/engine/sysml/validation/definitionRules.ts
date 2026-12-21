@@ -64,6 +64,12 @@ export function validateDefinitionRules(repo: SysmlRepository, only?: ReadonlySe
       if (conforms.length > 1) {
         diagnostics.push(error('MULTIPLE_VIEWPOINTS', definition.id, 'viewpoint', `View ${definition.name} conforms to ${conforms.length} Viewpoints; it may conform to at most one`));
       }
+      if (conforms.length === 0) {
+        diagnostics.push(warning('VIEW_WITHOUT_VIEWPOINT', definition.id, 'viewpoint', `View ${definition.name} conforms to no Viewpoint; choose the Viewpoint it follows`));
+      }
+      if (!Object.values(repo.relationships).some(relationship => relationship.kind === 'expose' && relationship.sourceId === definition.id)) {
+        diagnostics.push(warning('VIEW_EXPOSES_NOTHING', definition.id, 'exposes', `View ${definition.name} exposes no element, so it shows nothing`));
+      }
     }
     if (definition.kind === 'constraintBlock') {
       const names = new Set<string>();

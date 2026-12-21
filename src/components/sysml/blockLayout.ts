@@ -91,8 +91,13 @@ export function featureCompartmentHeight(lineCount: number): number {
  * The keyword of a BDD block header. An InterfaceBlock is «interfaceBlock» (SysML 1.6 §9.3.2.11, as Cameo shows it);
  * the stored stereotype stays 'interface'.
  */
-export function blockKeyword(block: Pick<BlockData, 'stereotype'>): string {
-  return block.stereotype === 'interface' ? '«interfaceBlock»' : `«${block.stereotype}»`;
+export function blockKeyword(block: Pick<BlockData, 'stereotype'> & Partial<Pick<BlockData, 'appliedStereotypes'>>): string {
+  return keywordWithApplied(block.stereotype === 'interface' ? 'interfaceBlock' : block.stereotype, block.appliedStereotypes);
+}
+
+/** Cameo comma form: «block, Hardware» — the kind keyword first, then the applied stereotypes. */
+export function keywordWithApplied(keyword: string, applied: readonly string[] | undefined): string {
+  return `«${[keyword, ...(applied ?? [])].join(', ')}»`;
 }
 
 /**

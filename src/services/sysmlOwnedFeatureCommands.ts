@@ -208,8 +208,7 @@ export function isInterfaceBlockDefinition(definition: SysmlDefinition | undefin
   const record = definition as DefinitionWithLegacyMarkers;
   return (
     definition.kind === 'interface' ||
-    record.metaclass === 'InterfaceBlock' ||
-    record.stereotype === 'interfaceBlock'
+    record.metaclass === 'InterfaceBlock'
   );
 }
 
@@ -313,7 +312,20 @@ export function buildCreateOwnedPortCommand(repo: SysmlRepository, intent: Creat
     };
   }
   const owner = repo.definitions[resolvedOwnerId] as BlockDefinition | undefined;
-  if (!owner || owner.kind !== 'block') {
+  const ownerKind = (owner as unknown as { kind?: string } | undefined)?.kind;
+  if (owner && ownerKind !== 'block' && ownerKind !== 'interface') {
+    return {
+      ok: false,
+      diagnostics: [
+        {
+          code: 'PORT_OWNER_NOT_ALLOWED',
+          message: `A port can be owned only by a Block or an InterfaceBlock, not by "${owner.name}" (a ${ownerKind}) (SysML 1.6 Clause 9.3.2).`,
+          elementId: resolvedOwnerId,
+        },
+      ],
+    };
+  }
+  if (!owner) {
     return {
       ok: false,
       diagnostics: [
@@ -328,9 +340,22 @@ export function buildCreateOwnedPortCommand(repo: SysmlRepository, intent: Creat
 
   const candidates = getCompatiblePortCandidates(repo, intent.portKind);
 
-  // Direct creation: a port of any kind may be created untyped on the
-  // selected block (SysML 1.6 constrains a port's type only once one is
-  // set). The type is assigned later from the inspector.
+  // SysML 1.6 §9.3.2.10: an InterfaceBlock owns only ProxyPorts.
+  if (ownerKind === 'interface' && intent.portKind !== 'proxyPort') {
+    return {
+      ok: false,
+      diagnostics: [
+        {
+          code: 'PORT_KIND_NOT_ALLOWED_ON_INTERFACE_BLOCK',
+          message: `The InterfaceBlock "${owner!.name}" may own only ProxyPorts, not a ${intent.portKind} (SysML 1.6 Clause 9.3.2.10).`,
+          elementId: resolvedOwnerId,
+        },
+      ],
+    };
+  }
+
+  // A ProxyPort is typed by an InterfaceBlock (SysML 1.6 §9.3.2.12), so it cannot be created without one;
+  // other port kinds may be created untyped and typed later.
   const typeDef = intent.typeId ? repo.definitions[intent.typeId] : undefined;
   if (intent.typeId && !typeDef) {
     return {
@@ -343,7 +368,21 @@ export function buildCreateOwnedPortCommand(repo: SysmlRepository, intent: Creat
         },
       ],
       candidates,
-      action: { kind: 'CreateNewType' },
+      action: { kind: 'CreateNewType', payload: { suggestedMetaclass: suggestedMetaclassForPortKind(intent.portKind) } },
+    };
+  }
+
+  if (intent.portKind === 'fullPort' && typeDef && isInterfaceBlockDefinition(typeDef)) {
+    return {
+      ok: false,
+      diagnostics: [
+        {
+          code: 'INVALID_FULL_PORT_TYPE',
+          message: `FullPort cannot be typed by the InterfaceBlock "${typeDef.name}"; type it by a Block or ValueType (SysML 1.6 Clause 9.3.2.8).`,
+          elementId: intent.ownerBlockId,
+        },
+      ],
+      candidates,
     };
   }
 

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { SysmlRepository, UseCaseRelationshipKind } from '../../engine/sysml/model';
 import type { DiagramPresentation } from '../../engine/sysml/presentationState';
 import { impactSeverity } from '../../engine/sysml/mutations';
+import { appliedStereotypeNames } from '../../engine/sysml/stereotypes';
 import { computeImpactHash, type SysmlCommandResult, type SysmlEditorCommand } from '../../services/sysmlCommandGateway';
 import {
   buildAssignSubjectsCommand,
@@ -41,6 +42,8 @@ export interface UseCaseWorkspaceProps {
   onExecute: (command: SysmlEditorCommand) => SysmlCommandResult;
   /** Double-click: open the diagram elaborating the element, or reveal it. */
   onNavigate?: (elementId: string) => void;
+  /** "New Sequence Diagram" on a selected use case: creates its scenario Interaction and opens the diagram. */
+  onCreateScenario?: (useCaseId: string) => void;
   onSelect?: (ids: string[]) => void;
   authorizedBaselineIds?: readonly string[];
 }
@@ -121,23 +124,33 @@ function dragOverrides(drag: DragState, snapToGrid = false): Record<string, Rect
   ]));
 }
 
-function ActorFigure({ node, selected }: { node: UseCaseNodeView; selected: boolean }) {
+/** «Name1, Name2» for the stereotypes applied to an element, or '' when none resolve. */
+function stereotypeKeyword(repository: SysmlRepository, elementId: string): string {
+  const element = (repository.actors[elementId] ?? repository.useCases[elementId]) as { appliedStereotypeIds?: string[] } | undefined;
+  const names = appliedStereotypeNames(repository, element?.appliedStereotypeIds);
+  return names.length > 0 ? `«${names.join(', ')}»` : '';
+}
+
+function ActorFigure({ node, selected, keyword = '' }: { node: UseCaseNodeView; selected: boolean; keyword?: string }) {
   const { x, y, width, height } = node.bounds;
   const cx = x + width / 2;
   const stroke = selected ? 'var(--sysml-sem-selection)' : 'var(--sysml-block-stroke)';
   const shoulder = y + 34;
   const hip = y + 62;
+  // With a stereotype line above the name the legs are shortened so the two do not collide.
+  const feet = y + (keyword ? 78 : 88);
   return (
     <g>
       <rect x={x} y={y} width={width} height={height} fill="transparent" />
       <circle cx={cx} cy={y + 13} r={10} fill="var(--sysml-block-fill)" stroke={stroke} strokeWidth={selected ? 2 : 1.5} />
-      <path d={`M${cx},${y + 23} L${cx},${hip} M${cx - 20},${shoulder} L${cx + 20},${shoulder} M${cx},${hip} L${cx - 16},${y + 88} M${cx},${hip} L${cx + 16},${y + 88}`} fill="none" stroke={stroke} strokeWidth={selected ? 2 : 1.5} strokeLinecap="round" />
+      <path d={`M${cx},${y + 23} L${cx},${hip} M${cx - 20},${shoulder} L${cx + 20},${shoulder} M${cx},${hip} L${cx - 16},${feet} M${cx},${hip} L${cx + 16},${feet}`} fill="none" stroke={stroke} strokeWidth={selected ? 2 : 1.5} strokeLinecap="round" />
+      {keyword && <text data-testid="uc-stereotype" x={cx} y={y + height - 20} textAnchor="middle" fontSize={10} fill="var(--sysml-block-meta)">{fit(keyword, width + 40, 10)}</text>}
       <text x={cx} y={y + height - 6} textAnchor="middle" fontSize={13} fill="var(--sysml-block-text)">{fit(node.label, width + 40, 13)}</text>
     </g>
   );
 }
 
-function UseCaseEllipse({ node, selected }: { node: UseCaseNodeView; selected: boolean }) {
+function UseCaseEllipse({ node, selected, keyword = '' }: { node: UseCaseNodeView; selected: boolean; keyword?: string }) {
   const { x, y, width, height } = node.bounds;
   const cx = x + width / 2;
   const cy = y + height / 2;
@@ -147,6 +160,7 @@ function UseCaseEllipse({ node, selected }: { node: UseCaseNodeView; selected: b
   return (
     <g>
       <ellipse cx={cx} cy={cy} rx={width / 2} ry={height / 2} fill="var(--sysml-block-fill)" stroke={stroke} strokeWidth={selected ? 2 : 1.5} />
+      {keyword && <text data-testid="uc-stereotype" x={cx} y={nameY - 15} textAnchor="middle" fontSize={10} fill="var(--sysml-block-meta)">{fit(keyword, width * 0.72, 10)}</text>}
       <text x={cx} y={nameY} textAnchor="middle" fontSize={13} fill="var(--sysml-block-text)">{fit(node.label, width * 0.72, 13)}</text>
       {count > 0 && (
         <g>
@@ -211,7 +225,7 @@ function EdgeShape({ edge, selected }: { edge: UseCaseEdgeView; selected: boolea
 }
 
 export function UseCaseWorkspace({
-  repository, diagramId, diagramPresentations, onExecute, onNavigate, onSelect, authorizedBaselineIds = [],
+  repository, diagramId, diagramPresentations, onExecute, onNavigate, onCreateScenario, onSelect, authorizedBaselineIds = [],
 }: UseCaseWorkspaceProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const canvasRef = useRef<HTMLDivElement | null>(null);
@@ -726,8 +740,8 @@ export function UseCaseWorkspace({
                 key={node.id} data-testid={`uc-node-${node.kind}`} data-label={node.label} data-pending-source={pendingSource === node.id || undefined}
                 onPointerDown={event => onNodePointerDown(event, node)} onDoubleClick={() => onNavigate?.(node.id)}
               >
-                {node.kind === 'actor' && <ActorFigure node={node} selected={liveSelection.includes(node.id)} />}
-                {node.kind === 'useCase' && <UseCaseEllipse node={node} selected={liveSelection.includes(node.id)} />}
+                {node.kind === 'actor' && <ActorFigure node={node} selected={liveSelection.includes(node.id)} keyword={stereotypeKeyword(repository, node.id)} />}
+                {node.kind === 'useCase' && <UseCaseEllipse node={node} selected={liveSelection.includes(node.id)} keyword={stereotypeKeyword(repository, node.id)} />}
                 {node.kind === 'requirement' && <RequirementBox node={node} selected={liveSelection.includes(node.id)} />}
                 {pendingSource === node.id && (
                   <rect x={node.bounds.x - 4} y={node.bounds.y - 4} width={node.bounds.width + 8} height={node.bounds.height + 8} fill="none" stroke="var(--sysml-sem-selection)" strokeDasharray="4 3" />
@@ -851,6 +865,9 @@ export function UseCaseWorkspace({
                     className="rounded border border-neutral-700 bg-neutral-950 px-1 py-0.5"
                   />
                   <button data-help-feature="ui:sysml/UseCaseWorkspace:40def99da961" data-help-source="src/components/sysml/UseCaseWorkspace.tsx" type="button" className="rounded border border-neutral-600 px-2 py-0.5" onClick={addExtensionPoint}>Add extension point</button>
+                  {onCreateScenario && (
+                    <button type="button" className="rounded border border-neutral-600 px-2 py-0.5" title="Create a scenario (Interaction owned by this use case) with its Sequence Diagram" onClick={() => onCreateScenario(singleNode.id)}>New Sequence Diagram</button>
+                  )}
                   {(singleNode.subjectIds?.length ?? 0) > 0 && <span className="text-neutral-400">{singleNode.subjectIds!.length > 1 ? 'Subjects' : 'Subject'}: {singleNode.subjectIds!.map(nameOf).join(', ')}</span>}
                 </>
               )}

@@ -40,6 +40,8 @@ export interface BlockData {
   id: string;
   name: string;
   stereotype: string; // 'block', 'requirement', 'interface', 'valueType'
+  /** Names of the user-defined Stereotypes applied (UML 2.5.1 §12.3), shown as «block, Hardware». */
+  appliedStereotypes?: string[];
   x: number;
   y: number;
   width: number;
@@ -107,8 +109,10 @@ export interface PackageData {
   name: string;
   ownerId?: string;
   namespace?: string[];
-  /** Applied Package stereotype keyword, e.g. 'modelLibrary'. */
+  /** Applied Package stereotype keyword, e.g. 'modelLibrary' or 'profile'. */
   stereotype?: string;
+  /** Names of the user-defined Stereotypes applied. */
+  appliedStereotypes?: string[];
   x: number;
   y: number;
   width: number;

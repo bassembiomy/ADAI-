@@ -23,6 +23,7 @@ export const OWNERSHIP_MATRIX: Record<string, readonly MetaclassKind[]> = {
   Model: [
     'Diagram',
     'Package',
+    'Profile',
     'Block',
     'InterfaceBlock',
     'ConstraintBlock',
@@ -51,6 +52,7 @@ export const OWNERSHIP_MATRIX: Record<string, readonly MetaclassKind[]> = {
   Package: [
     'Diagram',
     'Package',
+    'Profile',
     'Block',
     'InterfaceBlock',
     'ConstraintBlock',
@@ -72,6 +74,18 @@ export const OWNERSHIP_MATRIX: Record<string, readonly MetaclassKind[]> = {
     'Activity',
     'Interaction',
     'StateMachine',
+    'Comment',
+    'Rationale',
+    'Constraint',
+  ],
+  // UML 2.5.1 §12.3: a Profile owns its Stereotypes (and the packages and data types that support them).
+  Profile: [
+    'Diagram',
+    'Package',
+    'Profile',
+    'Stereotype',
+    'ValueType',
+    'Enumeration',
     'Comment',
     'Rationale',
     'Constraint',
@@ -305,6 +319,8 @@ export function resolveSemanticElement(
           ? 'Viewpoint'
           : def.kind === 'stakeholder'
           ? 'Stakeholder'
+          : def.kind === 'stereotype'
+          ? 'Stereotype'
           : def.kind === 'constraintBlock'
           ? 'ConstraintBlock'
           : def.kind === 'activity'
@@ -323,7 +339,7 @@ export function resolveSemanticElement(
     return {
       id: pkg.id,
       name: pkg.name,
-      metaclass: 'Package',
+      metaclass: pkg.stereotype === 'profile' ? 'Profile' : 'Package',
       namespace: pkg.namespace ?? [],
       ownerId: pkg.ownerId ?? null,
     } as SemanticElement;

@@ -260,9 +260,20 @@ test.describe('SysML v1.6 Diagram Interaction Corrections End-to-End Gates', () 
     const ownerNode = page.locator(`#adia-diagram-canvas [data-semantic-id="${ownerId}"]`);
     await expect(ownerNode).toBeVisible({ timeout: 10000 });
 
-    // Ports are created untyped from the canvas and the tree, with no type chooser; the type is set afterwards in the
-    // port's Properties panel, as in Cameo (Specification > Type). SysML 1.6 constrains the type per port kind.
-    // 1. Every port kind from the BDD canvas toolbar: created on the selected Block, untyped, no prompt.
+    // An InterfaceBlock created from the tree first: a ProxyPort is never created untyped (SysML 1.6 §9.3.2.10/§9.3.2.12),
+    // so the Proxy action opens the InterfaceBlock type chooser and creates nothing until one is chosen. Standard, Full and
+    // Flow ports are still created untyped with no chooser; their type is set afterwards in the Properties panel.
+    await filterTree(page, '');
+    const defsBefore = new Set(await repoDefinitionIds(page));
+    await page.locator('.model-tree-row[data-semantic-id="model"]').click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Interface Block', exact: true }).click();
+    await expect.poll(async () => (await repoDefinitionIds(page)).filter(id => !defsBefore.has(id)).length).toBe(1);
+    const interfaceId = (await repoDefinitionIds(page)).find(id => !defsBefore.has(id))!;
+    expect(await page.evaluate(id => (window as any).__sysmlRepository.definitions[id]?.kind, interfaceId)).toBe('interface');
+    const interfaceName = await page.evaluate(id => (window as any).__sysmlRepository.definitions[id]?.name, interfaceId);
+
+    // 1. Every port kind from the BDD canvas toolbar: created at once on the selected Block, untyped, with no dialog
+    // (a ProxyPort is typed later in the Properties panel; validation flags it until then).
     const canvasKinds = [['Standard', 'umlPort'], ['Proxy', 'proxyPort'], ['Full', 'fullPort'], ['Flow', 'flowPort']] as const;
     for (const [index, [label, portKind]] of canvasKinds.entries()) {
       await ownerNode.click();
@@ -285,16 +296,7 @@ test.describe('SysML v1.6 Diagram Interaction Corrections End-to-End Gates', () 
     expect(wrongTypeResult.diagnostics.some((d: any) => d.code === 'INVALID_PROXY_PORT_TYPE')).toBe(true);
     await expect.poll(async () => portCount(page, ownerId)).toBe(4);
 
-    // 3. An InterfaceBlock created from the tree, then each port kind from the owner's tree context menu.
-    await filterTree(page, '');
-    const defsBefore = new Set(await repoDefinitionIds(page));
-    await page.locator('.model-tree-row[data-semantic-id="model"]').click({ button: 'right' });
-    await page.getByRole('menuitem', { name: 'Interface Block', exact: true }).click();
-    await expect.poll(async () => (await repoDefinitionIds(page)).filter(id => !defsBefore.has(id)).length).toBe(1);
-    const interfaceId = (await repoDefinitionIds(page)).find(id => !defsBefore.has(id))!;
-    expect(await page.evaluate(id => (window as any).__sysmlRepository.definitions[id]?.kind, interfaceId)).toBe('interface');
-    const interfaceName = await page.evaluate(id => (window as any).__sysmlRepository.definitions[id]?.name, interfaceId);
-
+    // 3. Each port kind from the owner's tree context menu; "Proxy Port" is created at once too, untyped.
     const ownerRow = page.locator(`.model-tree-row[data-node-id="sysml:element:${ownerId}"]`);
     const treeKinds = [[/^Proxy Port$/, 'proxyPort'], [/^Full Port$/, 'fullPort'], [/^Legacy Flow Port$/, 'flowPort'], [/^Port$/, 'umlPort']] as const;
     for (const [index, [menuName, portKind]] of treeKinds.entries()) {
@@ -302,7 +304,9 @@ test.describe('SysML v1.6 Diagram Interaction Corrections End-to-End Gates', () 
       await page.getByRole('menuitem', { name: menuName }).first().click();
       await expect.poll(async () => portCount(page, ownerId)).toBe(5 + index);
       await expect(typeSelectionPrompt(page)).toHaveCount(0);
-      expect((await portsOf(page, ownerId))[4 + index].portKind).toBe(portKind);
+      const created = (await portsOf(page, ownerId))[4 + index];
+      expect(created.portKind).toBe(portKind);
+      expect(created.typeId).toBeFalsy();
     }
 
     // 4. Types are set in the Properties panel. A ProxyPort typed by a Block (not an InterfaceBlock) is refused and
@@ -951,7 +955,7 @@ test.describe('SysML v1.6 Diagram Interaction Corrections End-to-End Gates', () 
     await expect(page.locator(`.model-tree-row[data-node-id="sysml:element:${reqId}"]`)).toHaveCount(1);
     await expect(page.locator(`#adia-diagram-canvas [data-semantic-id="${reqId}"]`)).toBeVisible({ timeout: 10000 });
 
-    // Each Port kind on canvas resolves its own semantic token role. Toolbar ports are created untyped (no prompt).
+    // Each Port kind on canvas resolves its own semantic token role. Standard/Full/Flow toolbar ports are created untyped (no prompt); Proxy asks for an InterfaceBlock.
     await openDefaultDiagram(page, 'bdd');
     const ownerId = await createCanvasBlock(page, 'RoleOwner');
     const typeBlockId = await createCanvasBlock(page, 'RoleType');
@@ -960,6 +964,14 @@ test.describe('SysML v1.6 Diagram Interaction Corrections End-to-End Gates', () 
     const typeBlockName = await page.evaluate(id => (window as any).__sysmlRepository.definitions[id]?.name, typeBlockId);
     const ownerNode = page.locator(`#adia-diagram-canvas [data-semantic-id="${ownerId}"]`);
     await expect(ownerNode).toBeVisible({ timeout: 10000 });
+
+    // A ProxyPort is created at once, untyped; an InterfaceBlock is created from the tree.
+    await filterTree(page, '');
+    const roleDefsBefore = new Set(await repoDefinitionIds(page));
+    await page.locator('.model-tree-row[data-semantic-id="model"]').click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Interface Block', exact: true }).click();
+    await expect.poll(async () => (await repoDefinitionIds(page)).filter(id => !roleDefsBefore.has(id)).length).toBe(1);
+    const roleInterfaceId = (await repoDefinitionIds(page)).find(id => !roleDefsBefore.has(id))!;
 
     for (const [index, kind] of (['Standard', 'Proxy', 'Full', 'Flow'] as const).entries()) {
       await ownerNode.click();

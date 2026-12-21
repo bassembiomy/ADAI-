@@ -76,8 +76,8 @@ export function buildOwnedElementPlan(
   diagramId?: string
 ): ContextualCreationPlan {
   if (intent.metaclass === 'Port') {
-    // Ports of every kind are created directly on the owner block; without
-    // an explicit type they stay untyped until set from the inspector.
+    // Every port kind (an untyped ProxyPort included) is created directly on the owner; the gateway refuses a
+    // kind the owner may not hold, and validation flags an untyped ProxyPort until it is typed.
     return {
       kind: 'command',
       command: {
@@ -161,11 +161,10 @@ export function buildOwnedElementPlan(
   const uid = Math.random().toString(36).slice(2, 8);
 
   switch (intent.metaclass) {
-    case 'Block':
-    case 'InterfaceBlock': {
+    case 'Block': {
       element = {
         id: `blk_${Date.now()}_${uid}`,
-        name: intent.name ?? (intent.metaclass === 'InterfaceBlock' ? 'InterfaceBlock' : 'Block'),
+        name: intent.name ?? 'Block',
         kind: 'block',
         isAbstract: false,
         isLeaf: false,
@@ -173,6 +172,19 @@ export function buildOwnedElementPlan(
         ports: [],
         operations: [],
         constraints: [],
+        ownerId,
+        namespace: [],
+      };
+      break;
+    }
+    case 'InterfaceBlock': {
+      element = {
+        id: `ifb_${Date.now()}_${uid}`,
+        name: intent.name ?? 'InterfaceBlock',
+        kind: 'interface',
+        features: [],
+        properties: [],
+        ports: [],
         ownerId,
         namespace: [],
       };

@@ -7,7 +7,9 @@ export type SysmlEndpointFamily =
   | 'block' | 'interfaceBlock' | 'interface' | 'valueType' | 'enumeration'
   | 'requirement' | 'verificationCase' | 'part' | 'port' | 'valueParameter'
   | 'actor' | 'useCase' | 'subject' | 'state' | 'property'
-  | 'activity' | 'interaction' | 'operation' | 'signal' | 'constraintBlock' | 'package' | 'unit' | 'quantityKind' | 'view' | 'viewpoint' | 'stakeholder' | 'simulationTarget' | 'unknown';
+  | 'activity' | 'interaction' | 'operation' | 'signal' | 'constraintBlock' | 'package' | 'unit' | 'quantityKind' | 'view' | 'viewpoint' | 'stakeholder' | 'simulationTarget'
+  /** A diagram: only a View may point at it (SysML 1.6 §7.3.2: a View may expose any model element). */
+  | 'diagram' | 'unknown';
 
 export interface ConnectionEndpoint {
   id: string;

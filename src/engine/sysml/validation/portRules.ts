@@ -8,6 +8,8 @@ export const PORT_DIAGNOSTICS = {
   PROXY_PORT_TYPE_NOT_INTERFACE_BLOCK: 'INVALID_PROXY_PORT_TYPE',
   INVALID_PROXY_PORT_TYPE: 'INVALID_PROXY_PORT_TYPE',
   PROXY_PORT_TYPE_REQUIRED: 'PROXY_PORT_TYPE_REQUIRED',
+  INVALID_FULL_PORT_TYPE: 'INVALID_FULL_PORT_TYPE',
+  PORT_KIND_NOT_ALLOWED_ON_INTERFACE_BLOCK: 'PORT_KIND_NOT_ALLOWED_ON_INTERFACE_BLOCK',
   PORT_SPECIALIZATION_CONFLICT: 'PROXY_AND_FULL_PORT',
   PROXY_AND_FULL_PORT: 'PROXY_AND_FULL_PORT',
   INVALID_NESTED_PROXY_PORT: 'INVALID_NESTED_PROXY_PORT',
@@ -48,14 +50,39 @@ export function validatePort(port: Port, context: PortValidationContext): SysmlD
     const typeElement = context.getElement(port.typeId);
     const isInterfaceBlock = typeElement && (
       typeElement.metaclass === 'InterfaceBlock' ||
-      (typeElement as any).kind === 'interface' ||
-      (typeElement as any).stereotype === 'interfaceBlock'
+      (typeElement as any).kind === 'interface'
     );
     if (!isInterfaceBlock) {
       diagnostics.push({
         code: PORT_DIAGNOSTICS.INVALID_PROXY_PORT_TYPE,
         severity: 'error',
         message: `ProxyPort "${port.name || port.id}" must be typed by an InterfaceBlock (SysML 1.6 Clause 9.3.2.12).`,
+        elementId: port.id,
+      });
+    }
+  }
+
+  // SysML 1.6 §9.3.2.8: a FullPort is typed by a Block or ValueType, never by an InterfaceBlock.
+  if (port.portKind === 'fullPort' && port.typeId) {
+    const typeElement = context.getElement(port.typeId);
+    if (typeElement && (typeElement.metaclass === 'InterfaceBlock' || (typeElement as any).kind === 'interface')) {
+      diagnostics.push({
+        code: PORT_DIAGNOSTICS.INVALID_FULL_PORT_TYPE,
+        severity: 'error',
+        message: `FullPort "${port.name || port.id}" cannot be typed by the InterfaceBlock "${typeElement.name}"; a FullPort is typed by a Block or ValueType (SysML 1.6 Clause 9.3.2.8).`,
+        elementId: port.id,
+      });
+    }
+  }
+
+  // SysML 1.6 §9.3.2.10: the only ports of an InterfaceBlock are ProxyPorts.
+  if (!isProxy && port.ownerId) {
+    const ownerElement = context.getElement(port.ownerId);
+    if (ownerElement && ownerElement.metaclass === 'InterfaceBlock') {
+      diagnostics.push({
+        code: PORT_DIAGNOSTICS.PORT_KIND_NOT_ALLOWED_ON_INTERFACE_BLOCK,
+        severity: 'error',
+        message: `Port "${port.name || port.id}" is owned by the InterfaceBlock "${ownerElement.name}", which may own only ProxyPorts (SysML 1.6 Clause 9.3.2.10).`,
         elementId: port.id,
       });
     }
@@ -125,8 +152,9 @@ export function validateRepositoryPorts(repo: SysmlRepository): SysmlDiagnostic[
 
   const portsById = new Map<string, { block: BlockDefinition; port: import('../model').PortDefinition }>(
     Object.values(repo.definitions)
-      .filter(isBlockDefinition)
-      .flatMap(block => (block.ports ?? []).map(port => [port.id, { block, port }] as const)),
+      // An InterfaceBlock may own ports (ProxyPorts only); it is checked by validatePort.
+      .filter(definition => isBlockDefinition(definition) || definition.kind === 'interface')
+      .flatMap(block => ((block as BlockDefinition).ports ?? []).map(port => [port.id, { block: block as BlockDefinition, port }] as const)),
   );
 
   const cyclicPortIds = new Set<string>();

@@ -113,8 +113,17 @@ describe('sysmlExplorerAdapter', () => {
     }
   });
 
+  it('a ProxyPort from the tree is created at once, untyped, with no type-selection request', () => {
+    const harness = createTestHarness();
+    const owner: BlockDefinition = { id: 'owner', name: 'Owner', kind: 'block', namespace: [], ownerId: 'model', isAbstract: false, isLeaf: false, properties: [], ports: [], operations: [], constraints: [] };
+    harness.executeCommand({ type: 'createElement', element: owner });
+    const result = createModelExplorerCommandBus(createSysmlExplorerAdapter(harness)).dispatch({ type: 'createElement', ownerId: owner.id, elementKind: 'ProxyPort', name: 'newPort' });
+    expect(result.committed).toBe(true);
+    expect(result.typeSelection).toBeUndefined();
+    expect((harness.state.repository.definitions[owner.id] as BlockDefinition).ports).toHaveLength(1);
+  });
+
   it.each([
-    ['ProxyPort', 'proxyPort'],
     ['FullPort', 'fullPort'],
     ['FlowPort', 'flowPort'],
   ])('creates an untyped %s directly on the owner without a type-selection request', (elementKind, portKind) => {
@@ -1075,7 +1084,7 @@ describe('sysmlExplorerAdapter', () => {
       })
     );
 
-    // 2. ProxyPort without typeId is created untyped on the same owner
+    // 2. ProxyPort without typeId is created at once, untyped (validation flags it until typed)
     const proxyResult = adapter.execute({
       type: 'createElement',
       ownerId: 'block-owner',
@@ -1083,11 +1092,9 @@ describe('sysmlExplorerAdapter', () => {
       name: 'proxyPort1',
     });
     expect(proxyResult.committed).toBe(true);
+    expect(proxyResult.typeSelection).toBeUndefined();
     expect(spy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: 'createOwnedFeature',
-        intent: expect.objectContaining({ featureKind: 'port', ownerBlockId: 'block-owner', portKind: 'proxyPort' }),
-      })
+      expect.objectContaining({ intent: expect.objectContaining({ portKind: 'proxyPort' }) })
     );
   });
 

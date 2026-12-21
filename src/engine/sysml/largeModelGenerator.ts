@@ -186,7 +186,8 @@ export function generateSysmlModel(options: GeneratorOptions): LargeModelResult 
       ports: Array.from({ length: portDefCount }, (_, ptIdx) => ({
         id: `${id}_port${ptIdx + 1}`,
         name: `port_${ptIdx + 1}`,
-        kind: 'full',
+        // A FullPort is never typed by an InterfaceBlock (SysML 1.6 §9.3.2.8): a UML port typed by it is valid.
+        kind: 'standard',
         typeId: `iface_${(ptIdx % interfaceCount) + 1}`,
         direction: ptIdx % 2 === 0 ? 'in' : 'out',
         isConjugated: false,
@@ -599,7 +600,7 @@ export function generateScalabilityFixture(options: ScalabilityFixtureOptions): 
     (definitions[blockId] as BlockDefinition).ports.push({
       id: portId,
       name: `port_${ptNum}`,
-      kind: 'full',
+      kind: 'standard',
       direction,
       typeId,
       isConjugated: false,

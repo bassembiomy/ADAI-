@@ -25,6 +25,7 @@ import type {
   StateMachineDefinition,
   ViewpointDefinition,
   StakeholderDefinition,
+  StereotypeDefinition,
 } from '../../../engine/sysml/model';
 import type {
   Block,
@@ -69,7 +70,7 @@ export function createPackage(options: {
   stereotype?: PackageDefinition['stereotype'];
 }): PackageDefinition {
   const chosenId = options.id ?? generateId('pkg');
-  const baseName = options.stereotype === 'modelLibrary' ? 'ModelLibrary' : 'Package';
+  const baseName = options.stereotype === 'modelLibrary' ? 'ModelLibrary' : options.stereotype === 'profile' ? 'Profile' : 'Package';
   const chosenName = options.name ?? (options.existingNames ? generateUniqueName(baseName, options.existingNames) : baseName);
   const outcome = createSemanticElement(
     {
@@ -234,6 +235,20 @@ export function createStakeholder(options: {
 }): StakeholderDefinition {
   const name = options.name ?? (options.existingNames ? generateUniqueName('Stakeholder', options.existingNames) : 'Stakeholder');
   return { id: options.id ?? generateId('stk'), name, kind: 'stakeholder', namespace: [], ownerId: options.ownerId, concerns: [] };
+}
+
+export function createStereotype(options: {
+  id?: string;
+  name?: string;
+  ownerId: string;
+  existingNames?: Iterable<string>;
+  extendedMetaclasses?: string[];
+}): StereotypeDefinition {
+  const name = options.name ?? (options.existingNames ? generateUniqueName('Stereotype', options.existingNames) : 'Stereotype');
+  return {
+    id: options.id ?? generateId('ste'), name, kind: 'stereotype', namespace: [], ownerId: options.ownerId,
+    extendedMetaclasses: options.extendedMetaclasses ?? [],
+  };
 }
 
 export function createConstraintBlock(options: {
