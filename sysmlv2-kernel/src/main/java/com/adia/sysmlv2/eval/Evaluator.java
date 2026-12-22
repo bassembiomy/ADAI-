@@ -6,6 +6,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -46,8 +47,12 @@ public final class Evaluator {
 	private Writes writes;
 	/** Equalities the model states between features of a usage context. */
 	private Bindings bindings;
+	private Occurrences occurrences;
+	/** The paths of the features read since the last reset, when the model asserts anything. */
+	final Set<List<Element>> read = new LinkedHashSet<>();
 	private final Set<List<Element>> solving = new HashSet<>();
 	private final Map<List<Element>, List<Element>> competing = new HashMap<>();
+	private final Map<Element, List<Element>> redefinitions = new IdentityHashMap<>();
 	/** Features whose reading is to be noticed, and whether one was read since they were set. */
 	private Collection<Element> watched = List.of();
 	private boolean watchedRead;
@@ -67,6 +72,10 @@ public final class Evaluator {
 		Instance result = new Instance(element, parent, "");
 		declared.put(element, result);
 		return result;
+	}
+
+	void occurrences(Occurrences found) {
+		occurrences = found;
 	}
 
 	void bindings(Bindings stated) {
@@ -218,19 +227,19 @@ public final class Evaluator {
 		return value;
 	}
 
-	private static int stepEnd(Ref ref, int start) {
+	static int stepEnd(Ref ref, int start) {
 		int i = start;
 		while (i + 1 < ref.segments.size() && !ref.segments.get(i + 1).chained) i++;
 		return i;
 	}
 
-	private static Element stepTarget(Ref ref, int start) {
+	static Element stepTarget(Ref ref, int start) {
 		Element target = ref.segments.get(stepEnd(ref, start)).target;
 		if (target == null) throw new Undetermined("'" + ref.text + "' is not resolved");
 		return target;
 	}
 
-	private Object member(Object value, Element feature) {
+	Object member(Object value, Element feature) {
 		if (value instanceof List<?> list) {
 			List<Object> result = new ArrayList<>();
 			for (Object item : list) add(result, member(item, feature));
@@ -269,7 +278,21 @@ public final class Evaluator {
 				}
 			}
 		}
+		if (owner != null && occurrences != null && occurrences.isUsedDefinitionContent(owner)) {
+			return inEveryUse(target);
+		}
 		return feature(target, instance(owner == null ? target : owner));
+	}
+
+	/** A member of a definition named from outside it has a value only if every use agrees on it. */
+	private Object inEveryUse(Element target) {
+		List<Object> values = new ArrayList<>();
+		for (Object context : occurrences.of(target.owner)) {
+			if (context instanceof Undetermined unknown) throw unknown;
+			values.add(member(context, target));
+		}
+		if (values.size() == 1) return values.get(0);
+		return agreed(target, values);
 	}
 
 	/** The value on which the last step of a chain such as a.b.f is selected. */
@@ -313,6 +336,13 @@ public final class Evaluator {
 	}
 
 	private List<Element> competing(Element within, Element root) {
+		List<Element> found = redefinitions.computeIfAbsent(within, this::valuedRedefinitions).stream()
+				.filter(child -> child != root && resolver.redefinesOrIs(child, root)).toList();
+		return found.stream().filter(c -> found.stream().noneMatch(other -> other != c && overrides(other, c))).toList();
+	}
+
+	/** The redefinitions with a value among the features of an element and of its generals. */
+	private List<Element> valuedRedefinitions(Element within) {
 		List<Element> found = new ArrayList<>();
 		List<Element> pending = new ArrayList<>(List.of(within));
 		Set<Element> seen = new HashSet<>();
@@ -320,12 +350,11 @@ public final class Evaluator {
 			Element type = pending.get(i);
 			if (type.isLibrary || !seen.add(type)) continue;
 			for (Element child : type.children) {
-				if (child.isFeature() && child.value != null && child != root
-						&& resolver.redefinesOrIs(child, root)) found.add(child);
+				if (child.isFeature() && child.value != null && !resolver.redefinedFeatures(child).isEmpty()) found.add(child);
 			}
 			pending.addAll(resolver.generals(type));
 		}
-		return found.stream().filter(c -> found.stream().noneMatch(other -> other != c && overrides(other, c))).toList();
+		return found;
 	}
 
 	private boolean overrides(Element redefinition, Element other) {
@@ -342,6 +371,7 @@ public final class Evaluator {
 	Object feature(Element feature, Instance owner) {
 		String path = owner.path.isEmpty() ? String.valueOf(feature.name) : owner.path + "." + feature.name;
 		touched.add(feature);
+		if (bindings != null && bindings.hasAssertions()) read.add(path(feature, owner));
 		if (!watchedRead) watchedRead = watched.stream().anyMatch(w -> resolver.redefinesOrIs(feature, w));
 		Object override = override(feature, owner, path);
 		if (override != null) return override;
@@ -393,21 +423,28 @@ public final class Evaluator {
 	private record Member(Element feature, Instance owner) {
 	}
 
-	/**
-	 * The value a feature shares with the features bound to it, or null when nothing but its own
-	 * value matters.
-	 */
-	private Object shared(Element feature, Instance owner) {
+	/** The path of features that identifies a feature of an occurrence. */
+	private List<Element> path(Element feature, Instance owner) {
 		List<Element> path = new ArrayList<>();
 		for (Instance i = owner; i != null; i = i.parent) {
 			if (i.element.owner != null && !i.element.isNamespaceOnly()) path.add(Bindings.canonical(resolver, i.element));
 		}
 		Collections.reverse(path);
 		path.add(Bindings.canonical(resolver, feature));
+		return path;
+	}
+
+	/**
+	 * The value a feature shares with the features bound to it, or null when nothing but its own
+	 * value matters.
+	 */
+	private Object shared(Element feature, Instance owner) {
+		List<Element> path = path(feature, owner);
 		String reason = bindings.unknown(path);
 		if (reason != null) throw new Undetermined(reason);
 		Bindings.Group group = bindings.group(path);
 		if (group == null) return null;
+		if (bindings.hasAssertions()) read.addAll(group.paths());
 		if (!solving.add(path)) throw new Undetermined("'" + feature.name + "' is defined in terms of itself", true);
 		List<List<Element>> added = new ArrayList<>();
 		for (List<Element> other : group.paths()) {
@@ -501,14 +538,21 @@ public final class Evaluator {
 				|| owner.metaclass.contains("Case") || owner.metaclass.contains("State"));
 	}
 
-	/** The occurrence a path of features leads to. */
-	private Member member(List<Element> path) {
+	/** The occurrence that owns what stands at the end of a path of features. */
+	Instance occurrence(List<Element> path) {
 		Instance current = instance(path.get(0).owner);
-		for (int i = 0; i + 1 < path.size(); i++) {
+		for (int i = 0; i < path.size(); i++) {
 			Element step = i == 0 ? path.get(0) : effective(current.element, path.get(i));
 			current = new Instance(step, current, current.path.isEmpty() ? String.valueOf(step.name)
 					: current.path + "." + step.name);
 		}
+		return current;
+	}
+
+	/** The occurrence a path of features leads to. */
+	private Member member(List<Element> path) {
+		Instance current = path.size() == 1 ? instance(path.get(0).owner)
+				: occurrence(path.subList(0, path.size() - 1));
 		Element last = path.size() == 1 ? path.get(0) : effective(current.element, path.get(path.size() - 1));
 		return new Member(last, current);
 	}

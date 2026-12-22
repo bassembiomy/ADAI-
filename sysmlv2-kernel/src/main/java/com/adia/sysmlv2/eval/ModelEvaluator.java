@@ -2,6 +2,7 @@ package com.adia.sysmlv2.eval;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -26,6 +27,9 @@ public final class ModelEvaluator {
 	private final Resolver resolver;
 	private final Evaluator evaluator;
 	private final SubjectBinding subjects;
+	private final Occurrences occurrences;
+	private final Bindings bindings;
+	private final Map<Bindings.Assertion, Verdict> assertedResults = new HashMap<>();
 	private final Map<String, Object> overrides;
 	private final Taint taint;
 	/** The elements the current evaluation rests on, besides the features it reads. */
@@ -42,15 +46,20 @@ public final class ModelEvaluator {
 		this.overrides = overrides == null ? Map.of() : overrides;
 		this.evaluator = new Evaluator(resolver, this.overrides);
 		this.evaluator.writes(new Writes(resolver, workspace.elements));
-		this.evaluator.bindings(Bindings.of(workspace));
-		this.subjects = new SubjectBinding(evaluator, this::closure, workspace.elements);
+		this.bindings = Bindings.of(workspace);
+		this.evaluator.bindings(bindings);
+		this.occurrences = new Occurrences(evaluator, workspace.elements);
+		this.evaluator.occurrences(occurrences);
+		this.subjects = new SubjectBinding(evaluator, occurrences, this::closure, workspace.elements);
 		this.taint = new Taint(workspace);
 	}
 
 	public Evaluation evaluate(Element target) {
 		restart();
 		involved.add(target);
-		return complete(judge(target));
+		Evaluation evaluation = judge(target);
+		boolean ofItself = !isRequirement(target) && !target.metaclass.contains("Case");
+		return complete(ofItself ? evaluation : consistent(evaluation));
 	}
 
 	private Evaluation judge(Element target) {
@@ -65,6 +74,7 @@ public final class ModelEvaluator {
 	private void restart() {
 		evaluator.restart();
 		evaluator.touched.clear();
+		evaluator.read.clear();
 		involved.clear();
 		contents.clear();
 		evaluated.clear();
@@ -374,7 +384,39 @@ public final class ModelEvaluator {
 		String tool = ToolBinding.problem(closure(caseElement), overrides);
 		Evaluation evaluation = verify(verify, caseElement);
 		if (tool != null) return new Evaluation(Verdict.UNDETERMINED, evaluation.constraints(), tool);
-		return complete(evaluation);
+		return complete(consistent(evaluation));
+	}
+
+	/**
+	 * A model that asserts something untrue, or undecidable, about a value proves nothing with it.
+	 * A violation stays one: the stated value itself breaks the requirement.
+	 */
+	private Evaluation consistent(Evaluation evaluation) {
+		if (evaluation.verdict() != Verdict.TRUE || !bindings.hasAssertions()) return evaluation;
+		Set<Bindings.Assertion> about = new LinkedHashSet<>();
+		for (List<Element> path : evaluator.read) about.addAll(bindings.assertionsAbout(path));
+		for (Bindings.Assertion assertion : about) {
+			evaluator.restart();
+			Verdict result = assertedResults.computeIfAbsent(assertion, this::holds);
+			if (result == Verdict.TRUE) continue;
+			Element stated = stated(assertion.element(), 0);
+			String text = stated == null ? String.valueOf(assertion.element().name)
+					: stated.file.text.substring(stated.expression.start, stated.expression.end);
+			return new Evaluation(Verdict.UNDETERMINED, evaluation.constraints(), "the model's assertion '" + text
+					+ (result == Verdict.FALSE ? "' does not hold" : "' cannot be decided"), evaluation.result());
+		}
+		return evaluation;
+	}
+
+	private Verdict holds(Bindings.Assertion assertion) {
+		try {
+			Instance context = assertion.context().isEmpty() ? evaluator.instance(assertion.element().owner)
+					: evaluator.occurrence(assertion.context());
+			return constraint(assertion.element(), new Instance(assertion.element(), context, context.path), "assert")
+					.result();
+		} catch (Undetermined e) {
+			return Verdict.UNDETERMINED;
+		}
 	}
 
 	/**
@@ -410,12 +452,22 @@ public final class ModelEvaluator {
 		Element caseSubject = caseElement == null ? null : subject(caseElement);
 		Element subject = subject(requirement);
 		List<Object> candidates = subjects.candidates(requirement, subject, caseSubject);
+		List<Object> homes = homes(requirement);
 		List<Evaluation.Constraint> results = new ArrayList<>();
 		List<Verdict> verdicts = new ArrayList<>();
 		String message = null;
 		String ownFailure = null;
-		for (int i = 0; i < Math.max(1, candidates.size()); i++) {
-			Instance instance = context != null ? new Instance(requirement, context, "")
+		int count = Math.max(1, candidates.size());
+		for (int n = 0; n < count * Math.max(1, homes.size()); n++) {
+			int i = n % count;
+			Object home = homes.isEmpty() ? null : homes.get(n / count);
+			if (home instanceof Undetermined unknown) {
+				message = unknown.getMessage();
+				verdicts.add(Verdict.UNDETERMINED);
+				continue;
+			}
+			Instance instance = home instanceof Instance found ? new Instance(requirement, found, found.path)
+					: context != null ? new Instance(requirement, context, "")
 					: new Instance(requirement, requirement.owner == null ? null : evaluator.instance(requirement.owner), "");
 			if (context == null) evaluator.scope(instance);
 			Object tested = candidates.isEmpty() ? null : candidates.get(i);
@@ -449,11 +501,32 @@ public final class ModelEvaluator {
 	 */
 	private String ownConstraint(Instance part) {
 		List<Evaluation.Constraint> own = new ArrayList<>();
+		// What is read only to report on the part is not what the verdict rests on.
+		Set<List<Element>> read = new LinkedHashSet<>(evaluator.read);
 		assertions(part.element, part, own, Collections.newSetFromMap(new IdentityHashMap<>()), 0);
+		evaluator.read.retainAll(read);
 		return own.stream().filter(c -> c.result() != Verdict.TRUE).findFirst()
 				.map(c -> "the tested part's own constraint "
 						+ (c.result() == Verdict.FALSE ? "does not hold: " : "cannot be decided: ") + c.text())
 				.orElse(null);
+	}
+
+	/**
+	 * The occurrences whose requirement is meant, when the one referred to is declared within a part:
+	 * the part named on the way, or else every occurrence of the part that declares it. Empty
+	 * otherwise.
+	 */
+	private List<Object> homes(Element usage) {
+		if (usage.references.isEmpty()) return List.of();
+		Ref ref = usage.references.get(0);
+		Element declaring = ref.target == null ? null : ref.target.owner;
+		if (declaring == null || !Occurrences.isOccurrence(declaring)) return List.of();
+		try {
+			int steps = Occurrences.steps(ref);
+			return steps > 1 ? occurrences.of(ref, usage.owner, steps - 1) : occurrences.of(declaring);
+		} catch (Undetermined e) {
+			return List.of(e);
+		}
 	}
 
 	/** The requirement for one tested element. */
@@ -541,7 +614,16 @@ public final class ModelEvaluator {
 				Element referenced = member.references.isEmpty() ? null : member.references.get(0).target;
 				Instance own = new Instance(member, instance, instance.path);
 				if (nested || isRequirement(member) || referenced != null && isRequirement(referenced)) {
-					inner(member, own, into);
+					List<Object> homes = homes(member);
+					if (homes.isEmpty()) inner(member, own, into);
+					for (Object home : homes) {
+						if (home instanceof Instance found) {
+							inner(member, new Instance(member, found, found.path), into);
+						} else {
+							into.results.add(undecided(member, "require",
+									"the part that declares the requirement cannot be determined"));
+						}
+					}
 				} else {
 					unresolved(Set.of(member), member, into.results);
 					into.results.add(constraint(member, own, "assume".equals(member.role) ? "assume" : "require"));

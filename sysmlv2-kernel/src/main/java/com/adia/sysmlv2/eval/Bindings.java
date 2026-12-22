@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -33,6 +34,14 @@ final class Bindings {
 	record Group(List<List<Element>> paths, List<Required> required) {
 	}
 
+	/** An asserted constraint in one context, and the paths it speaks about. */
+	record Assertion(Element element, List<Element> context) {
+	}
+
+	private final Map<List<Element>, List<Assertion>> assertions = new HashMap<>();
+	/** The paths in {@link #assertions} that name a whole structure. */
+	private final Set<List<Element>> structures = new HashSet<>();
+
 	private static final int MAX_NODES = 200_000;
 	private static final int MAX_PATH = 30;
 
@@ -59,6 +68,20 @@ final class Bindings {
 
 	boolean isEmpty() {
 		return equal.isEmpty() && required.isEmpty() && unknown.isEmpty() && nodes <= MAX_NODES;
+	}
+
+	boolean hasAssertions() {
+		return !assertions.isEmpty();
+	}
+
+	/** The assertions that speak about a path, or about a structure that contains it. */
+	List<Assertion> assertionsAbout(List<Element> path) {
+		List<Assertion> found = new ArrayList<>(assertions.getOrDefault(path, List.of()));
+		for (int i = path.size() - 1; i > 0; i--) {
+			List<Element> prefix = path.subList(0, i);
+			if (structures.contains(prefix)) found.addAll(assertions.get(prefix));
+		}
+		return found;
 	}
 
 	/** The redefined feature that stands for all its redefinitions. */
@@ -116,11 +139,12 @@ final class Bindings {
 
 	/** A feature that by subsetting or reference subsetting is the same as another. */
 	private static boolean isAlias(Element e) {
-		if (e.role != null || e.specializes.isEmpty() && e.references.isEmpty() && e.chains.isEmpty()) return false;
-		boolean data = e.metaclass.equals("AttributeUsage") || e.metaclass.equals("ReferenceUsage")
-				|| e.metaclass.equals("Feature");
-		return data || (e.isReference || e.isEnd)
-				&& (e.metaclass.equals("PartUsage") || e.metaclass.equals("ItemUsage"));
+		if (e.role != null && !e.role.equals("subject")) return false;
+		if (e.specializes.isEmpty() && e.references.isEmpty() && e.chains.isEmpty()) return false;
+		return switch (e.metaclass) {
+			case "AttributeUsage", "ReferenceUsage", "Feature", "PartUsage", "ItemUsage" -> true;
+			default -> false;
+		};
 	}
 
 	private static boolean single(Element e) {
@@ -216,11 +240,46 @@ final class Bindings {
 			case "BindingConnectorAsUsage", "BindingConnector" -> binding(member, path, actual);
 			case "AssertConstraintUsage" -> {
 				if (!member.isNegated && member.expression != null) equalities(member.expression, path, actual);
+				if (member.role == null && !isJudged(member.owner)) asserted(member, path, actual);
 			}
 			default -> {
 				if (isAlias(member)) alias(member, path, actual);
 			}
 		}
+	}
+
+	/** The constraints of a requirement or case are judged as its own. */
+	private static boolean isJudged(Element owner) {
+		return owner != null && (owner.metaclass.contains("Requirement") || owner.metaclass.contains("Case")
+				|| owner.metaclass.startsWith("Concern") || owner.metaclass.startsWith("Viewpoint"));
+	}
+
+	/** Indexes an assertion by every path its expressions, and those it takes over, speak about. */
+	private void asserted(Element assertion, List<Element> path, List<Element> actual) {
+		Set<Element> own = closure(assertion);
+		List<Element> within = plus(actual, assertion);
+		List<Expr> expressions = new ArrayList<>();
+		List<Element> pending = new ArrayList<>(own);
+		for (int i = 0; i < pending.size(); i++) {
+			Element e = pending.get(i);
+			if (e.expression != null) expressions.add(e.expression);
+			if (e.value != null) expressions.add(e.value.expr);
+			pending.addAll(e.children);
+		}
+		Assertion stated = new Assertion(assertion, actual);
+		Set<List<Element>> about = new LinkedHashSet<>();
+		for (int i = 0; i < expressions.size(); i++) {
+			Expr x = expressions.get(i);
+			expressions.addAll(x.args);
+			if (x.kind != Expr.Kind.NAME || x.ref.target == null) continue;
+			Element target = x.ref.target;
+			if (!target.isFeature() || target.isLibrary || own.contains(target.owner)) continue;
+			List<Element> named = end(x.ref, plus(path, assertion), within);
+			if (named == null) continue;
+			about.add(named);
+			if (target.metaclass.startsWith("Part") || target.metaclass.startsWith("Item")) structures.add(named);
+		}
+		about.forEach(named -> assertions.computeIfAbsent(named, k -> new ArrayList<>(1)).add(stated));
 	}
 
 	private void binding(Element binding, List<Element> path, List<Element> actual) {
@@ -239,6 +298,7 @@ final class Bindings {
 				Element target = ref.target;
 				// Subsetting a many-valued feature only says the member is one of its values.
 				if (target == null || target.isLibrary || !target.isFeature() || !single(target) || !single(member)
+						|| target.isAbstract || target.isVariation
 						|| member.isEnd && refs != member.references) continue;
 				List<Element> other = end(ref, path, actual);
 				if (other != null) equate(plus(path, canonical(resolver, member)), other);
