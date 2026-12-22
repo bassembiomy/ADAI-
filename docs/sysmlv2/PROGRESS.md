@@ -27,3 +27,4 @@
   wrong. Open blockers: simulation sampled at the state-machine tick; merge undone by the next commit. Also: unset values, unmeasured
   requirements, temperature differences, framed concerns / objective constraints / returned verdicts. Packages K6 and U6, gated by
   `kernelReview2.acceptance.test.ts` and `sampling.acceptance.test.ts`. A third review follows.
+- K6/K7: `true` is built at one place from a complete evidence record; unevaluated content blocks it (`Unevaluated.java`). `kernelUsable.acceptance.test.ts` guards the opposite error: ordinary models must still be decided. Kernel suites 148/148.

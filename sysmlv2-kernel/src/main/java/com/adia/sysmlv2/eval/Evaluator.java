@@ -77,6 +77,18 @@ public final class Evaluator {
 		watchedRead = false;
 	}
 
+	/** The current watch, to be restored after evaluating something that sets its own. */
+	Object watching() {
+		return new Object[] { watched, watchedRead };
+	}
+
+	@SuppressWarnings("unchecked")
+	void watching(Object saved) {
+		Object[] state = (Object[]) saved;
+		watched = (Collection<Element>) state[0];
+		watchedRead = (Boolean) state[1];
+	}
+
 	boolean watchedRead() {
 		return watchedRead;
 	}

@@ -86,6 +86,7 @@ final class Functions {
 
 	/** The result of a calculation for the parameter values already bound in the call. */
 	private Object result(Element function, Instance call) {
+		evaluator.touched.add(function);
 		Element body = withResult(function, 0);
 		if (body == null) throw new Undetermined("'" + function.name + "' has no result");
 		if (body.expression != null) return evaluator.evaluate(body.expression, call);

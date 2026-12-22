@@ -60,6 +60,8 @@ describe('every constraint that SysML makes binding counts', () => {
 });
 it.each([
   ['a failing sub-case', `${req('require constraint { true }')} ${req('require constraint { false }', 'S', 's1')} verification def T { objective { verify r; } verification sub { objective { verify s1; } } }`],
+  ['an action typed by a failing case', `${req('require constraint { true }')} ${req('require constraint { false }', 'S', 's1')} verification def Other { objective { verify s1; } } verification def T { objective { verify r; } action step : Other; }`],
+  ['a step that assigns a value', `${req('require constraint { true }')} verification def T { attribute x : Real := 1.0; objective { verify r; } action step { assign x := 2.0; } }`],
   ['a verdict set by bind', `${req('require constraint { true }')} verification def T { objective { verify r; } return verdict : VerdictKind; bind verdict = VerdictKind::fail; }`],
 ])('%s is never ignored: the case is not true', async (_n, body) => { expect((await verdict(body)).of('R').verdict).not.toBe('true'); });
 it('refuses a commit that is not based on the branch head, so merged work cannot be undone unseen', async () => {
