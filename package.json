@@ -10,6 +10,8 @@
   "scripts": {
     "dev": "vite",
     "build:sm-runtime": "tsx scripts/build_state_machine_runtime.ts",
+    "kernel:build": "node scripts/build_sysmlv2_kernel.cjs",
+    "test:sysmlv2": "npm run kernel:build && vitest run src/features/sysmlv2 --no-file-parallelism",
     "build:electron": "npx electron scripts/build_protected_electron.cjs",
     "build": "tsc && vite build && npm run build:electron",
     "build:offline": "npm run build:sm-runtime && tsc && vite build && npm run build:electron",

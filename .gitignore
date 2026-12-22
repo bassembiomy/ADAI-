@@ -42,3 +42,4 @@ playwright-report/
 npm-audit-*.json
 Z-CODE/
 data/
+sysmlv2-kernel/build/

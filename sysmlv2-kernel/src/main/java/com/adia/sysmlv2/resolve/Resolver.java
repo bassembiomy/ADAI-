@@ -1,0 +1,368 @@
+package com.adia.sysmlv2.resolve;
+
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import com.adia.sysmlv2.model.Element;
+import com.adia.sysmlv2.model.Ref;
+
+/**
+ * KerML name resolution over one set of root namespaces. Results are memoized per instance, so an
+ * instance serves one request; resolved library references are read and never written again.
+ */
+public final class Resolver {
+	enum Access {
+		/** Lexical lookup from within: every membership and import. */
+		INSIDE,
+		/** Seen from a specialization: non-private. */
+		INHERITED,
+		/** Seen from anywhere else: public only. */
+		OUTSIDE
+	}
+
+	private static final int MAX_DEPTH = 400;
+
+	private final Map<String, List<Element>> global = new HashMap<>();
+	private final Map<Element, Map<Access, Map<String, Element>>> memo = new IdentityHashMap<>();
+	private final Map<Element, List<Element>> generals = new IdentityHashMap<>();
+	private final Map<String, Element> implicit = new HashMap<>();
+	private final Set<Ref> resolving = new HashSet<>();
+	private final Map<Element, Set<String>> visiting = new IdentityHashMap<>();
+	private final Set<Element> expanding = new HashSet<>();
+	/** Number of lookups abandoned because of a cycle; partial answers are never memoized. */
+	private int cuts;
+	private int depth;
+
+	public Resolver(List<Element> roots) {
+		for (Element root : roots) {
+			for (Map.Entry<String, List<Element>> entry : root.index.entrySet()) {
+				global.computeIfAbsent(entry.getKey(), k -> new ArrayList<>(1)).addAll(entry.getValue());
+			}
+		}
+	}
+
+	/** Looks up a '::' separated path from the global namespace. */
+	public Element find(String qualifiedName) {
+		Element current = null;
+		for (String part : qualifiedName.split("::")) {
+			current = current == null ? global(part, null) : member(current, part, Access.INSIDE, null);
+			if (current == null) return null;
+		}
+		return current;
+	}
+
+	/* ---- references ---- */
+
+	/** Resolves a reference whose first name is looked up lexically from {@code scope}. */
+	public Element resolve(Ref ref, Element scope, Element exclude) {
+		if (ref.resolved) return ref.target;
+		if (!resolving.add(ref)) {
+			cuts++;
+			return null;
+		}
+		int before = cuts;
+		Ref.Segment first = ref.segments.get(0);
+		Element current = ref.global ? global(first.name, exclude) : lexical(scope, first.name, exclude);
+		return complete(ref, scope, current, before);
+	}
+
+	/**
+	 * The namespace a reference subsetting is read in: a connector end names features outside its
+	 * connector, so its own siblings cannot capture the name.
+	 */
+	static Element referenceScope(Element e) {
+		boolean connectorEnd = e.isEnd && e.owner != null && e.owner.isFeature() && e.owner.owner != null;
+		return connectorEnd ? e.owner.owner : e.owner;
+	}
+
+	/** The subject of 'satisfy ... by x', which may also name something only visible inside. */
+	Element resolveSubject(Ref ref, Element satisfy) {
+		if (ref.resolved) return ref.target;
+		int before = cuts;
+		String name = ref.segments.get(0).name;
+		resolving.add(ref);
+		Element found = lexical(satisfy.owner, name, satisfy);
+		if (found == null) found = member(satisfy, name, Access.INSIDE, satisfy);
+		return complete(ref, satisfy.owner, found, before);
+	}
+
+	/** Resolves a redefined feature, which is first sought among what the owner inherits. */
+	public Element resolveRedefinition(Ref ref, Element feature) {
+		if (ref.resolved) return ref.target;
+		if (ref.segments.size() > 1 || feature.owner == null) return resolve(ref, feature.owner, feature);
+		if (!resolving.add(ref)) {
+			cuts++;
+			return null;
+		}
+		int before = cuts;
+		String name = ref.segments.get(0).name;
+		Element found = inherited(feature.owner, name, Access.INHERITED, feature);
+		if (found == null) found = lexical(feature.owner, name, feature);
+		return complete(ref, feature.owner, found, before);
+	}
+
+	/** Resolves a name that must be a member of a known namespace, such as a named argument. */
+	public Element resolveMember(Ref ref, Element namespace) {
+		if (ref.resolved) return ref.target;
+		int before = cuts;
+		resolving.add(ref);
+		Element current = member(namespace, ref.segments.get(0).name, Access.OUTSIDE, null);
+		return complete(ref, namespace, current, before);
+	}
+
+	private Element complete(Ref ref, Element scope, Element current, int before) {
+		ref.segments.get(0).target = current;
+		for (int i = 1; current != null && i < ref.segments.size(); i++) {
+			Ref.Segment segment = ref.segments.get(i);
+			Access access = isWithin(scope, current) ? Access.INSIDE : Access.OUTSIDE;
+			current = member(current, segment.name, access, null);
+			segment.target = current;
+		}
+		resolving.remove(ref);
+		ref.target = current;
+		ref.resolved = current != null || before == cuts;
+		return current;
+	}
+
+	private static boolean isWithin(Element scope, Element namespace) {
+		for (Element s = scope; s != null; s = s.owner) {
+			if (s == namespace) return true;
+		}
+		return false;
+	}
+
+	/* ---- member lookup ---- */
+
+	private Element lexical(Element scope, String name, Element exclude) {
+		for (Element s = scope; s != null; s = s.owner) {
+			Element found = member(s, name, Access.INSIDE, exclude);
+			if (found != null) return found;
+		}
+		return global(name, exclude);
+	}
+
+	private Element global(String name, Element exclude) {
+		List<Element> candidates = global.get(name);
+		if (candidates == null) return null;
+		for (Element candidate : candidates) {
+			if (candidate != exclude) return dealias(candidate);
+		}
+		return null;
+	}
+
+	Element member(Element namespace, String name, Access access, Element exclude) {
+		List<Element> owned = namespace.index.get(name);
+		if (owned != null) {
+			for (Element candidate : owned) {
+				if (candidate != exclude && visible(candidate, access)) {
+					Element target = dealias(candidate);
+					if (target != null) return target;
+				}
+			}
+		}
+		Map<String, Element> cache = cache(namespace, access);
+		if (cache.containsKey(name)) {
+			Element cached = cache.get(name);
+			return cached == exclude ? null : cached;
+		}
+		Set<String> names = visiting.computeIfAbsent(namespace, k -> new HashSet<>(4));
+		String key = access.ordinal() + name;
+		if (depth > MAX_DEPTH || !names.add(key)) {
+			cuts++;
+			return null;
+		}
+		depth++;
+		int before = cuts;
+		Element found = inherited(namespace, name, access, exclude);
+		if (found == null) found = imported(namespace, name, access);
+		depth--;
+		names.remove(key);
+		if (found != exclude && (found != null || before == cuts)) cache.put(name, found);
+		return found == exclude ? null : found;
+	}
+
+	private Map<String, Element> cache(Element namespace, Access access) {
+		return memo.computeIfAbsent(namespace, k -> new EnumMap<>(Access.class)).computeIfAbsent(access,
+				k -> new HashMap<>(4));
+	}
+
+	private static boolean visible(Element e, Access access) {
+		return switch (access) {
+			case INSIDE -> true;
+			case INHERITED -> !e.visibility.equals("private");
+			case OUTSIDE -> e.visibility.equals("public");
+		};
+	}
+
+	/** Follows alias memberships; 'first x;' memberships are not names. */
+	private Element dealias(Element e) {
+		if (!e.metaclass.equals("Membership")) return e;
+		return e.target == null ? null : resolve(e.target, e.owner, e);
+	}
+
+	private Element inherited(Element namespace, String name, Access access, Element exclude) {
+		if (namespace.isNamespaceOnly()) return null;
+		Access from = access == Access.OUTSIDE ? Access.OUTSIDE : Access.INHERITED;
+		Element best = null;
+		for (Element general : generals(namespace)) {
+			Element found = member(general, name, from, exclude);
+			if (found == null || found == exclude) continue;
+			if (best == null || redefines(found, best)) best = found;
+		}
+		return best;
+	}
+
+	/** True if {@code feature} redefines {@code other}, directly or indirectly. */
+	private boolean redefines(Element feature, Element other) {
+		Element current = feature;
+		for (int i = 0; i < 20 && current != null; i++) {
+			if (current != feature && current == other) return true;
+			Element next = null;
+			for (Ref ref : current.redefines) {
+				if (ref.target == other) return true;
+				if (ref.target != null) next = ref.target;
+			}
+			current = next;
+		}
+		return false;
+	}
+
+	private Element imported(Element namespace, String name, Access access) {
+		for (Element imp : namespace.imports) {
+			if (access == Access.OUTSIDE && !imp.visibility.equals("public")) continue;
+			if (access == Access.INHERITED && imp.visibility.equals("private")) continue;
+			Element target = resolve(imp.target, namespace, imp);
+			if (target == null) continue;
+			Element found = imp.importNamespace ? member(target, name, inner(imp), null)
+					: importsName(imp, target, name) ? target : null;
+			if (found == null && imp.importRecursive) found = nested(target, name, inner(imp), 0);
+			if (found != null) return found;
+		}
+		return null;
+	}
+
+	/** A membership import brings in the imported name; through an alias that is only the alias. */
+	private static boolean importsName(Element imp, Element target, String name) {
+		String written = imp.target.simpleName();
+		if (name.equals(written)) return true;
+		boolean alias = !written.equals(target.name) && !written.equals(target.declaredShortName);
+		return !alias && (name.equals(target.name) || name.equals(target.declaredShortName));
+	}
+
+	private static Access inner(Element imp) {
+		return imp.importAll ? Access.INSIDE : Access.OUTSIDE;
+	}
+
+	private Element nested(Element namespace, String name, Access access, int level) {
+		for (Element child : namespace.children) {
+			if (level > 40 || !visible(child, access) || child.name == null) continue;
+			Element found = member(child, name, access, null);
+			if (found == null) found = nested(child, name, access, level + 1);
+			if (found != null) return found;
+		}
+		return null;
+	}
+
+	/* ---- generalizations ---- */
+
+	/** Types whose members an element inherits: explicit ones, then the implicit library base. */
+	public List<Element> generals(Element e) {
+		List<Element> known = generals.get(e);
+		if (known != null) return known;
+		if (!expanding.add(e)) {
+			cuts++;
+			return List.of();
+		}
+		int before = cuts;
+		List<Element> result = new ArrayList<>(3);
+		for (Ref ref : e.types) add(result, e, resolve(ref, e.owner, e));
+		for (Ref ref : e.specializes) add(result, e, resolve(ref, e.owner, e.isDefinition() ? null : e));
+		for (Ref ref : e.references) add(result, e, resolve(ref, referenceScope(e), e));
+		for (Ref ref : e.chains) add(result, e, resolve(ref, e.owner, e));
+		for (Ref ref : e.redefines) add(result, e, resolveRedefinition(ref, e));
+		if (e.redefines.isEmpty()) add(result, e, implicitRedefinition(e));
+		add(result, e, implicitBase(e));
+		expanding.remove(e);
+		if (before == cuts) generals.put(e, result);
+		return result;
+	}
+
+	private static void add(List<Element> into, Element self, Element general) {
+		if (general != null && general != self && !into.contains(general)) into.add(general);
+	}
+
+	private Element implicitBase(Element e) {
+		String base = ImplicitTypes.of(e);
+		if (base == null) return null;
+		Element found = implicit.get(base);
+		if (found == null) {
+			found = find(base);
+			if (found != null) implicit.put(base, found);
+		}
+		return found;
+	}
+
+	/** Subjects, objectives and connector ends redefine their counterparts without saying so. */
+	private Element implicitRedefinition(Element e) {
+		if (e.owner == null) return null;
+		boolean byRole = "subject".equals(e.role) || "objective".equals(e.role);
+		if (!byRole && !e.isEnd) return null;
+		int position = 0;
+		for (Element sibling : e.owner.children) {
+			if (sibling == e) break;
+			if (sibling.isEnd) position++;
+		}
+		for (Element general : generals(e.owner)) {
+			Element found = byRole ? roleMember(general, e.role, 0) : endMember(general, position, 0);
+			if (found != null && found != e) return found;
+		}
+		return null;
+	}
+
+	private Element roleMember(Element type, String role, int level) {
+		for (Element child : type.children) {
+			if (role.equals(child.role)) return child;
+		}
+		if (level < 30) {
+			for (Element general : generals(type)) {
+				Element found = roleMember(general, role, level + 1);
+				if (found != null) return found;
+			}
+		}
+		return null;
+	}
+
+	private Element endMember(Element type, int position, int level) {
+		int count = 0;
+		for (Element child : type.children) {
+			if (!child.isEnd) continue;
+			if (count++ == position) return child;
+		}
+		if (count == 0 && level < 30) {
+			for (Element general : generals(type)) {
+				Element found = endMember(general, position, level + 1);
+				if (found != null) return found;
+			}
+		}
+		return null;
+	}
+
+	/** True if {@code general} is {@code type} or one of its transitive generals. */
+	public boolean conforms(Element type, Element general) {
+		Set<Element> seen = new HashSet<>();
+		List<Element> pending = new ArrayList<>();
+		pending.add(type);
+		while (!pending.isEmpty()) {
+			Element next = pending.remove(pending.size() - 1);
+			if (next == general) return true;
+			if (seen.add(next)) pending.addAll(generals(next));
+		}
+		return false;
+	}
+}
