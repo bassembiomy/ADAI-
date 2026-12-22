@@ -23,3 +23,7 @@
   App part (U5: canvas ids, stale verdicts, edit races, drafts, history bundle, chart restore, elkjs routing) in progress.
 - Rule: a verdict is `true` only if every check was made on resolved, measured data. Anything missing, truncated, unused or failed is `undetermined`.
 - App part of the review (U5) and lossless history join (K5) done. Open: second review, full v1 e2e comparison, release checks, Windows build by the user.
+- Second independent review: 11 of the 12 earlier fixes hold, verdict "do not ship yet". The earlier claim that every false-TRUE path was closed was
+  wrong. Open blockers: simulation sampled at the state-machine tick; merge undone by the next commit. Also: unset values, unmeasured
+  requirements, temperature differences, framed concerns / objective constraints / returned verdicts. Packages K6 and U6, gated by
+  `kernelReview2.acceptance.test.ts` and `sampling.acceptance.test.ts`. A third review follows.
