@@ -45,6 +45,12 @@ final class Bindings {
 	private final Reach reach;
 	/** The paths in {@link #assertions} that name a whole structure. */
 	private final Set<List<Element>> structures = new HashSet<>();
+	/** For each path, the bindings and assertions that speak about something within it. */
+	private final Map<List<Element>, Set<Element>> within = new HashMap<>();
+	/** The paths each of those statements names. */
+	private final Map<Element, Set<List<Element>>> named = new HashMap<>();
+	/** The binding or assertion being collected. */
+	private Element stating;
 
 	private static final int MAX_NODES = 200_000;
 	private static final int MAX_PATH = 30;
@@ -105,6 +111,23 @@ final class Bindings {
 			current = redefined.get(0);
 		}
 		return current;
+	}
+
+	/** The statements about something within a path by none of the given elements. */
+	List<Element> statementsWithin(List<Element> path, Set<Element> except) {
+		return within.getOrDefault(path, Set.of()).stream()
+				.filter(statement -> !except.contains(statement.owner)).toList();
+	}
+
+	Set<List<Element>> namedBy(Element statement) {
+		return named.getOrDefault(statement, Set.of());
+	}
+
+	private void speaksAbout(List<Element> path) {
+		if (stating != null) named.computeIfAbsent(stating, k -> new LinkedHashSet<>(2)).add(path);
+		for (int i = 1; stating != null && i < path.size(); i++) {
+			within.computeIfAbsent(List.copyOf(path.subList(0, i)), k -> new LinkedHashSet<>(1)).add(stating);
+		}
 	}
 
 	/** True if the element itself states something about values within it. */
@@ -205,9 +228,6 @@ final class Bindings {
 			List<Element> next = plus(path, canonical(resolver, member));
 			// A portion of an occurrence restates features for part of its life only.
 			if (member.portionKind != null) portion(path, actual, member);
-			if (member.isVariation && member.value == null) {
-				unknown.put(next, "'" + member.name + "' is a variation and no variant is chosen");
-			}
 			if (!actual.contains(member)) walk(next, plus(actual, member), member);
 			// What a structure states about itself is followed once; further down it is not known.
 			else if (relevant(member)) unknown.put(next, "'" + member.name + "' contains itself");
@@ -263,6 +283,7 @@ final class Bindings {
 
 	/** Records what one member of the context {@code path} states. */
 	private void stated(Element member, List<Element> path, List<Element> actual) {
+		stating = member;
 		switch (member.metaclass) {
 			case "BindingConnectorAsUsage", "BindingConnector" -> binding(member, path, actual);
 			case "AssertConstraintUsage" -> {
@@ -306,6 +327,7 @@ final class Bindings {
 			about.add(named);
 			if (target.metaclass.startsWith("Part") || target.metaclass.startsWith("Item")) structures.add(named);
 		}
+		about.forEach(this::speaksAbout);
 		about.forEach(named -> assertions.computeIfAbsent(named, k -> new ArrayList<>(1)).add(stated));
 		Reach.Read read = reach.from(assertion);
 		if (read.indirect() || read.unknown()) indirect.put(stated, read);
@@ -382,11 +404,14 @@ final class Bindings {
 
 	private void equate(List<Element> a, List<Element> b) {
 		if (a.equals(b)) return;
+		speaksAbout(a);
+		speaksAbout(b);
 		equal.computeIfAbsent(a, k -> new ArrayList<>(1)).add(b);
 		equal.computeIfAbsent(b, k -> new ArrayList<>(1)).add(a);
 	}
 
 	private void require(List<Element> path, Required value) {
+		speaksAbout(path);
 		required.computeIfAbsent(path, k -> new ArrayList<>(1)).add(value);
 	}
 }

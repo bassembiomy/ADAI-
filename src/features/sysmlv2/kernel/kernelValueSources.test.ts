@@ -207,3 +207,38 @@ describe('variants, mixed claims, collections and messages', () => {
     expect(loop.message).toContain("in 'Forever'");
   });
 });
+
+describe('a part given a whole part, read by other routes', () => {
+  const model = (extra: string, heat = '500.0') => `part def Eng { attribute m : Real default 100.0; } part g : Eng { attribute :>> m = ${heat}; }
+    part def Fam { part engine : Eng; } part v : Fam { part redefines engine = g; } ${extra}`;
+  const judged = async (body: string) => {
+    const text = `package M { private import ScalarValues::*;\n${body}\n verification def T { objective { verify r; } } }`;
+    const reply = (await k.call('POST', '/adia/v1/matrix', { files: [{ path: 'm.sysml', text }] })).body;
+    return reply.rows.find((r: { name: string }) => r.name === 'r').verdict as string;
+  };
+  const req = (constraint: string, extra = '') => `requirement r { doc /* It shall. */ ${extra} require constraint { ${constraint} } }`;
+
+  it.each([
+    ['a binding to the part\'s feature', `part s { attribute h : Real; bind h = v.engine.m; } ${req('s.h <= 200.0')}`],
+    ['a qualified name', req('v::engine::m <= 200.0')],
+    ['a satisfier that is the part', `requirement r { doc /* It shall. */ subject e : Eng; require constraint { e.m <= 200.0 } } satisfy r by v.engine;`],
+    ['a calculation parameter', `calc def Heat { in e : Eng; return : Real = e.m; } ${req('Heat(v.engine) <= 200.0')}`],
+  ])('keeps the value through %s', async (_route, extra) => {
+    expect(await judged(model(extra))).toBe('false');
+    expect(await judged(model(extra, '50.0'))).toBe('true');
+  });
+
+  it.each(['20.0', '150.0'])('decides a variant of an attribute (%s)', async (length) => {
+    const body = `part def Fam { variation attribute len : Real { variant attribute short = ${length}; variant attribute long = 500.0; } }
+      part v : Fam { attribute :>> len = len::short; } ${req('v.len <= 100.0')}`;
+    expect(await judged(body)).toBe(length === '20.0' ? 'true' : 'false');
+  });
+
+  it.each(['20.0', '150.0'])('decides a choice made inside a chosen variant (%s)', async (heat) => {
+    const body = `part def Turbo { attribute t : Real default 20.0; }
+      part def Eng { variation part turbo : Turbo { variant part small : Turbo { attribute :>> t = ${heat}; } variant part big : Turbo { attribute :>> t = 500.0; } } }
+      part def Car { variation part engine : Eng { variant part sport : Eng { part :>> turbo = turbo::small; } variant part base : Eng; } }
+      part v : Car { part redefines engine = engine::sport; } ${req('v.engine.turbo.t <= 100.0')}`;
+    expect(await judged(body)).toBe(heat === '20.0' ? 'true' : 'false');
+  });
+});

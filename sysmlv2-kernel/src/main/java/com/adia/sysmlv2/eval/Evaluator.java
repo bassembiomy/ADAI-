@@ -32,6 +32,7 @@ public final class Evaluator {
 	final Resolver resolver;
 	final Units units;
 	private final Temperatures temperatures;
+	private final WholePart wholeParts = new WholePart(this);
 	/** The features read since the last reset. */
 	final Set<Element> touched = new HashSet<>();
 	private final Operators operators = new Operators();
@@ -313,7 +314,15 @@ public final class Evaluator {
 		if (owner != null && isSharedContent(owner)) {
 			return inEveryUse(target);
 		}
-		return feature(target, instance(owner == null ? target : owner));
+		return feature(target, owner == null ? instance(target) : holder(owner));
+	}
+
+	/** The occurrence a usage named from outside stands for, the values given on the way followed. */
+	private Instance holder(Element element) {
+		if (element.owner == null || element.isNamespaceOnly() || !element.isFeature()) return instance(element);
+		Instance outer = holder(element.owner);
+		return outer == instance(element.owner) && valued(element) == null ? instance(element)
+				: step(outer, element);
 	}
 
 	/** A member of a definition named from outside it has a value only if every use agrees on it. */
@@ -419,9 +428,7 @@ public final class Evaluator {
 			if (shared != null) return counted(feature, checked(feature, shared));
 		}
 		requireUnwritten(feature);
-		if (feature.isVariation && feature.value == null) {
-			throw new Undetermined("'" + feature.name + "' is a variation and no variant is chosen");
-		}
+		requireChosen(feature);
 		String key = System.identityHashCode(feature) + ":" + System.identityHashCode(owner);
 		if (!active.add(key)) throw new Undetermined("'" + feature.name + "' is defined in terms of itself");
 		try {
@@ -439,10 +446,74 @@ public final class Evaluator {
 		}
 	}
 
-	/** The value one source states for a feature of an occurrence. */
-	private Object statedValue(Element feature, Element source, Instance owner, String path) {
+	/** True for a binding whose ends outside a path state nothing, so that they merely show what is within it. */
+	private boolean onlyRefers(Element statement, List<Element> within) {
+		if (!statement.metaclass.startsWith("BindingConnector")) return false;
+		for (List<Element> end : bindings.namedBy(statement)) {
+			if (isWithin(end, within)) continue;
+			Bindings.Group group = bindings.group(end);
+			if (group == null) continue;
+			if (!group.required().isEmpty()) return false;
+			for (List<Element> other : group.paths()) {
+				if (isWithin(other, within)) continue;
+				Member member = member(other);
+				if (!valueSources(member.feature(), member.owner().element).isEmpty() || isComputed(member.feature())
+						|| writes != null && writes.includes(member.feature())
+						|| member.feature().children.stream().anyMatch(Element::isFeature)) return false;
+			}
+		}
+		return true;
+	}
+
+	private static boolean isWithin(List<Element> path, List<Element> outer) {
+		return path.size() > outer.size() && path.subList(0, outer.size()).equals(outer);
+	}
+
+	/** The value one source states for a feature of an occurrence, checked against the rest it states. */
+	Object statedValue(Element feature, Element source, Instance owner, String path) {
 		Element variant = chosenVariant(feature, source);
-		return variant == null ? raw(source.value.expr, owner, Map.of()) : variant(feature, variant, owner, path);
+		Object value;
+		if (variant == null) value = raw(source.value.expr, owner, Map.of());
+		else if (variant.value != null) value = raw(variant.value.expr, instance(variant), Map.of());
+		else value = variant(feature, variant, owner, path);
+		wholeParts.check(feature, owner, path, value);
+		return value;
+	}
+
+	/** True if two values that the model states for the same feature are the same. */
+	boolean agree(Object a, Object b) {
+		if (a instanceof List<?> one && b instanceof List<?> other) {
+			if (one.size() != other.size()) return false;
+			for (int i = 0; i < one.size(); i++) {
+				if (!agree(one.get(i), other.get(i))) return false;
+			}
+			return true;
+		}
+		if (a instanceof Instance || b instanceof Instance) return isSame(a, b);
+		return truth(operators.binary("==", a, b));
+	}
+
+	/**
+	 * A binding or assertion from outside an occurrence's own types that speaks about a feature
+	 * within it, or null.
+	 */
+	Element statementAbout(Element feature, Instance owner, Set<Element> own) {
+		if (bindings == null) return null;
+		List<Element> path = path(feature, owner);
+		for (Element statement : bindings.statementsWithin(path, own)) {
+			if (!onlyRefers(statement, path)) return statement;
+		}
+		// Another name for the same feature may state values of its own.
+		Bindings.Group group = bindings.group(path);
+		if (group != null) {
+			for (List<Element> other : group.paths()) {
+				Element alias = other.get(other.size() - 1);
+				if (!other.equals(path) && !own.contains(alias) && alias.children.stream().anyMatch(Element::isFeature)) {
+					return alias;
+				}
+			}
+		}
+		return null;
 	}
 
 	/**
@@ -453,16 +524,16 @@ public final class Evaluator {
 		Expr x = source.value.expr;
 		Element variant = x.kind == Expr.Kind.NAME ? x.ref.target : null;
 		boolean chosen = variant != null && "variant".equals(variant.role) && variant.owner.isVariation
-				&& variant.value == null && variant.references.isEmpty()
+				&& variant.references.isEmpty()
 				&& (resolver.redefinesOrIs(feature, variant.owner) || resolver.conforms(feature, variant.owner));
 		return chosen ? variant : null;
 	}
 
 	/** The feature as the occurrence its chosen variant describes. */
 	private Instance variant(Element feature, Element variant, Instance owner, String path) {
-		if (feature.children.stream().anyMatch(Element::isFeature) || bindings != null && bindings.statesWithin(variant)) {
-			throw new Undetermined("'" + feature.name + "' chooses '" + variant.name
-					+ "' and both state things that are not combined");
+		if (bindings != null && bindings.statesWithin(variant)) {
+			throw new Undetermined("'" + variant.name + "', chosen for '" + feature.name
+					+ "', states bindings or assertions that are not followed");
 		}
 		Instance result = new Instance(variant, owner, path);
 		result.identity = feature;
@@ -472,9 +543,18 @@ public final class Evaluator {
 	/** The occurrence one step of a path leads to from another. */
 	private Instance step(Instance current, Element step) {
 		String path = current.path.isEmpty() ? String.valueOf(step.name) : current.path + "." + step.name;
-		Element valued = valued(step);
-		Element variant = valued == null ? null : chosenVariant(step, valued);
-		return variant == null ? new Instance(step, current, path) : variant(step, variant, current, path);
+		if (valued(step) == null) {
+			requireChosen(step);
+			return new Instance(step, current, path);
+		}
+		if (feature(step, current) instanceof Instance value) return value;
+		throw new Undetermined("'" + step.name + "' does not stand for one occurrence");
+	}
+
+	private static void requireChosen(Element feature) {
+		if (feature.isVariation && feature.value == null) {
+			throw new Undetermined("'" + feature.name + "' is a variation and no variant is chosen");
+		}
 	}
 
 	/** A value must agree with the number of values the feature is declared to have. */
@@ -557,11 +637,15 @@ public final class Evaluator {
 			Instance owner = m == null ? member(askedPath).owner() : m.owner();
 			List<Element> sources = valueSources(feature, owner.element);
 			if (sources.isEmpty() && isComputed(feature)) throw computed(asked);
+			if (sources.isEmpty()) requireChosen(feature);
 			for (Element source : sources) {
 				List<Object> into = source.value.kind.equals("default") ? fallback : fixed;
-				Element variant = chosenVariant(feature, source);
-				if (variant == null) contribute(source.value.expr, owner, into);
-				else into.add(variant(feature, variant, owner, owner.path));
+				try {
+					into.add(set(statedValue(feature, source, owner, owner.path)));
+				} catch (Undetermined e) {
+					Expr x = source.value.expr;
+					if (!e.cycle || x.kind != Expr.Kind.NAME && x.kind != Expr.Kind.CHAIN) throw e;
+				}
 			}
 		}
 		List<Object> during = new ArrayList<>();

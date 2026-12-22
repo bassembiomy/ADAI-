@@ -173,3 +173,113 @@ it(`agrees with an independent oracle on ${MODELS} random nested models`, async 
   for (const v of ['true', 'false', 'undetermined']) expect(seen[v] ?? 0, v).toBeGreaterThan(MODELS / 12);
   for (const f of FORMS) expect(seen[f] ?? 0, f).toBeGreaterThan(0);
 }, 900_000);
+
+// A part given a whole part (or a variant) as its value, with things stated about it at random levels of the redefinition
+// chain. Judged directly and through a satisfied requirement's subject, which must agree.
+const generateWhole = (seed: number) => {
+  const r = rng(seed);
+  const pick = <T,>(a: readonly T[]) => a[Math.floor(r() * a.length)];
+  const chance = (p: number) => r() < p;
+  const variant = chance(0.4);
+  const levels = 1 + Math.floor(r() * 4); // Fam, then F2.., the last being the usage v
+  const valueAt = variant ? 1 + Math.floor(r() * levels) : Math.floor(r() * (levels + 1));
+  // What the chosen element says of itself.
+  const type = !variant && chance(0.15) ? 'Heavy' : 'Eng';
+  const ownM = type === 'Eng' && chance(0.4) ? pick([100, 150, 300]) : null;
+  const ownN = chance(0.3) ? pick([10, 40, 90]) : null;
+  const m = type === 'Heavy' ? 500 : ownM ?? 100;
+  const n = ownN ?? 10;
+  const body = (dm: string | null, dn: string | null) => (dm || dn ? `{ ${dm ? `attribute :>> m ${dm};` : ''} ${dn ? `part :>> block { attribute :>> n ${dn}; }` : ''} }` : ';');
+
+  let conflict = false;
+  let open = false; // something is stated that the kernel may leave undetermined
+  const level = (index: number) => {
+    // A variation's own body belongs to its variants.
+    if (variant && index === 0) return { member: '', extra: '' };
+    let added = '';
+    if (chance(0.12)) {
+      added = pick(['Heavy', 'Light']);
+      conflict ||= m !== (added === 'Heavy' ? 500 : 100);
+    }
+    const state = (actual: number, values: number[]) => {
+      if (!chance(0.2)) return null;
+      const value = chance(0.6) ? actual : pick(values);
+      if (chance(0.25)) { open = true; return `default ${value}.0`; }
+      conflict ||= value !== actual;
+      return `= ${value}.0`;
+    };
+    const dm = state(m, [100, 150, 500]);
+    const dn = state(n, [10, 40, 90]);
+    let extra = '';
+    if (index < levels && chance(0.08)) {
+      const [path, actual] = chance(0.7) ? ['engine.m', m] as const : ['engine.block.n', n] as const;
+      const value = chance(0.5) ? actual : pick([5, 100, 500]);
+      open = true;
+      if (chance(0.5)) {
+        extra = `attribute h${index} : Real = ${value}.0; bind ${path} = h${index};`;
+        conflict ||= value !== actual;
+      } else {
+        const op = pick(['<=', '>='] as const);
+        extra = `assert constraint { ${path} ${op} ${value}.0 }`;
+        conflict ||= !(op === '<=' ? actual <= value : actual >= value);
+      }
+    }
+    const chosen = index === valueAt ? ` = ${variant ? 'engine::four' : 'g'}` : '';
+    const declared = index === 0 ? `part engine : Eng` : `part :>> engine`;
+    const changes = index === 0 || added !== '' || chosen !== '' || dm !== null || dn !== null || chance(0.3);
+    return { member: changes ? `${declared}${added ? ` : ${added}` : ''}${chosen} ${body(dm, dn)}` : '', extra };
+  };
+
+  const stated = Array.from({ length: levels + 1 }, (_, i) => level(i));
+  const family = variant
+    ? `part def Fam { variation part engine : Eng { variant part four : Eng ${body(ownM === null ? null : `= ${ownM}.0`, ownN === null ? null : `= ${ownN}.0`)} variant part six : Eng ${body('= 300.0', null)} } }`
+    : `part def Fam { ${stated[0].member} ${stated[0].extra} }`;
+  const defs = stated.slice(1, levels).map((s, i) => `part def F${i + 2} :> ${i === 0 ? 'Fam' : `F${i + 1}`} { ${s.member} ${s.extra} }`).join('\n ');
+  const last = stated[levels];
+  const usage = `part v : ${levels === 1 ? 'Fam' : `F${levels}`} { ${last.member} ${last.extra} }`;
+  // Level 0 of a variant family holds no value, and the usage may be the only level.
+  const hasValue = valueAt <= levels;
+  const text = (requirement: string) => `package M { private import ScalarValues::*;
+ part def Block { attribute n : Real default 10.0; }
+ part def Eng { attribute m : Real default 100.0; part block : Block; }
+ part def Heavy :> Eng { attribute :>> m = 500.0; } part def Light :> Eng { attribute :>> m = 100.0; }
+ ${variant ? '' : `part g : ${type} ${body(ownM === null ? null : `= ${ownM}.0`, ownN === null ? null : `= ${ownN}.0`)}`}
+ ${family}
+ ${defs}
+ ${usage}
+ ${requirement}
+ verification def T { objective { verify r; } }
+}`;
+  const direct = text('requirement r { doc /* It shall. */ require constraint { v.engine.m <= 200.0 and v.engine.block.n <= 50.0 } }');
+  const subject = text('requirement r { doc /* It shall. */ subject s : Fam; require constraint { s.engine.m <= 200.0 and s.engine.block.n <= 50.0 } } satisfy r by v;');
+  const decided: V = m <= 200 && n <= 50 ? 'true' : 'false';
+  return { direct, subject, decided, conflict, open, hasValue };
+};
+
+const WHOLE = Number(process.env.CONTEXT_MODELS ?? 120);
+
+it(`never decides against anything stated about a part that is given a value, on ${WHOLE} random models`, async () => {
+  const wrong: string[] = [];
+  const needless: string[] = [];
+  const seen: Record<string, number> = {};
+  const run = async (text: string) => (await k.call('POST', '/adia/v1/matrix', { files: [{ path: 'm.sysml', text }] })).body.rows[0].verdict as V;
+  for (let seed = 1; seed <= WHOLE; seed++) {
+    const model = generateWhole(seed);
+    if (!model.hasValue) continue;
+    const direct = await run(model.direct);
+    const subject = await run(model.subject);
+    const expected: V = model.conflict ? 'undetermined' : model.decided;
+    seen[expected] = (seen[expected] ?? 0) + 1;
+    for (const [route, got, text] of [['direct', direct, model.direct], ['subject', subject, model.subject]] as const) {
+      if (got === expected) continue;
+      const report = `seed ${seed} (${route}): kernel ${got}, oracle ${expected}\n${text}`;
+      if (got !== 'undetermined') wrong.push(report);
+      else if (!model.open) needless.push(report);
+    }
+    if (direct !== subject) wrong.push(`seed ${seed}: direct ${direct}, subject ${subject}\n${model.direct}`);
+  }
+  console.log(`${WHOLE} whole-part models: ${wrong.length} wrong, ${needless.length} needlessly undetermined`, JSON.stringify(seen));
+  expect(wrong.slice(0, 2)).toEqual([]);
+  expect(needless.length, needless.slice(0, 2).join('\n\n')).toBeLessThan(WHOLE / 100);
+  for (const v of ['true', 'false', 'undetermined']) expect(seen[v] ?? 0, v).toBeGreaterThan(WHOLE / 15);
+}, 900_000);
