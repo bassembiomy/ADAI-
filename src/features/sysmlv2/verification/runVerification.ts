@@ -16,7 +16,7 @@ import type { ExternalSimulationModel, SysmlV2Runtime } from '../project/host';
 import { closestEvents, scheduledEvents, type ScheduledEvents } from './eventTimes';
 
 export const DEFAULT_STOP_TIME = 10;
-export const MAX_STEPS = 200_000;
+export const MAX_STEPS = 1_000_000;
 const CHUNK = 250;
 /** A canvas run is repeated with a step that is not a simple fraction of the first, so that aliasing shows. */
 const REFINE = 0.382;
@@ -287,6 +287,9 @@ async function simulate(testCase: MatrixCase, run: CaseRun, options: Verificatio
             if (step * REFINE < minimum) {
                 throw new Error(`The run needs a step of ${seconds(step * REFINE)} s, shorter than the solver configuration's minimum step`);
             }
+        }
+        if (stepsOf(step * REFINE) > MAX_STEPS) {
+            throw new Error(`The model needs steps of ${seconds(step)} s, and checking the result with a finer step would exceed ${MAX_STEPS} steps; shorten the stop time`);
         }
         let coarse = await once(step, stepping);
         for (;;) {

@@ -86,3 +86,13 @@ it('a 1 ms digital controller can be verified over 60 s', async () => {
   expect(ok.run.message).toBeUndefined(); expect(ok.verdict).toBe('true');
   expect((await run(model(500), '100.0', { stop: 60 })).verdict).toBe('false');
 }, 120_000);
+it.each([[0.0001, 10], [0.001, 100]])('a %d s digital controller over %d s is decided', async (ts, stop) => {
+  const r = await run({ tool: 'X-Bridges', signal: 'd.y', nodes: [B('w', 'WaveformGen', { type: 'Sine', amp: 50, freq: 0.1, offset: 0, phase: 0 }), B('d', 'UNIT_DELAY', { sampleTime: ts })],
+    edges: [E('w', 'out', 'd', 'u')] }, '100.0', { stop });
+  expect(r.run.message).toBeUndefined(); expect(r.verdict).toBe('true');
+}, 120_000);
+it('when no finer run was possible the message does not claim that the result changed', async () => {
+  const r = await run({ tool: 'X-Bridges', signal: 'd.y', nodes: [B('w', 'WaveformGen', { type: 'Sine', amp: 50, freq: 0.1, offset: 0, phase: 0 }), B('d', 'UNIT_DELAY', { sampleTime: 0.00001 })],
+    edges: [E('w', 'out', 'd', 'u')] }, '100.0');
+  expect(r.verdict).toBe('undetermined'); expect(r.run.message).not.toMatch(/still changes/); expect(r.run.message).toMatch(/stop time/);
+}, 120_000);

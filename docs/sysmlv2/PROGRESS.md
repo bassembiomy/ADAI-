@@ -35,7 +35,10 @@
 - Third independent review: "do not ship yet". Blocker: a pulse between two samples (40 ms in a 10 s run) still gave TRUE from X-Bridges and V-Lab.
   Also: undo past a merge then commit drops the merged content silently; `:=` start values count although an action assigns the feature;
   unconnected symbols laid out in one row; help gaps. Packages K8 (`kernelReview3.acceptance.test.ts`) and U7
-  (`shortEvents.acceptance.test.ts`) in progress; both suites fail until those land.
-- Dependencies: `npm update http-cache-semantics parse5` (lock file only, also moves `entities` to 9.0.0) clears both high findings; apply when no
-  test run uses node_modules. `npm audit fix` itself crashes in npm.
-- Open: K8, U7, that dependency update, re-check of the blocker, final release checks, Windows build by the user.
+  (`shortEvents.acceptance.test.ts`) done.
+- Dependencies: http-cache-semantics 4.3.0 and parse5 8.1.1 clear both high findings (`npm audit fix` itself crashes in npm).
+- Re-check of K8/U7: sampling, undo and grid hold (96 random pulses, none TRUE). New blocker: a `bind` is ignored when the attribute has a value of
+  its own (false TRUE). Package K9 (`kernelBindings.acceptance.test.ts`, fails until it lands) with an audit of every way a feature gets a value.
+  Step budget raised to 1,000,000 so that 0.1 ms controllers over 10 s are decided. U8: overview opens on an empty area.
+- Release run on e2cd87f stopped on purpose (theme, security, project-files passed): repeat it after K9/U8.
+- Open: K9, U8, re-check, final release checks, Windows build by the user.
