@@ -52,10 +52,18 @@ final class ElementView {
 		out.put("expression", e.expression == null ? null : text(e, e.expression));
 		out.put("doc", Docs.of(e));
 		out.put("body", Docs.clean(e.body));
-		out.put("ends", e.ends.stream().map(end -> end(end)).toList());
+		if (e.isImport()) imported(e, out);
+		else out.put("ends", e.ends.stream().map(end -> end(end)).toList());
 		out.put("metadata", metadata(e));
 		out.put("isLibrary", e.isLibrary);
 		return out;
+	}
+
+	private static void imported(Element e, Map<String, Object> out) {
+		out.put("ends", e.target == null ? List.of()
+				: List.of(object("role", "target", "name", e.target.text, "targetId", id(e.target.target))));
+		out.put("isRecursive", e.importRecursive);
+		out.put("isNamespace", e.importNamespace);
 	}
 
 	static Map<String, Object> diagnostic(Diagnostic d) {

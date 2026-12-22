@@ -11,5 +11,6 @@ public final class Validator {
 		new StructureRules(workspace).run();
 		new TypeRules(workspace).run();
 		new RequirementRules(workspace).run();
+		new UnitRules(workspace).run();
 	}
 }

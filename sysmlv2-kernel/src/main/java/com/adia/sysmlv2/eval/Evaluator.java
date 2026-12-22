@@ -1,0 +1,426 @@
+package com.adia.sysmlv2.eval;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import com.adia.sysmlv2.model.Element;
+import com.adia.sysmlv2.model.Expr;
+import com.adia.sysmlv2.model.Ref;
+import com.adia.sysmlv2.resolve.Resolver;
+
+/**
+ * Evaluates KerML expressions against instances of the model. A name is resolved statically and then
+ * re-bound to the redefinition that the instance actually has. Nothing is ever defaulted: a value the
+ * model does not give is {@link Undetermined}.
+ *
+ * <p>Values are Boolean, String, {@link Quantity}, {@link Instance}, an enumeration literal Element or
+ * a List of these.
+ */
+public final class Evaluator {
+	private static final int MAX_DEPTH = 120;
+	private static final int MAX_STEPS = 500_000;
+
+	final Resolver resolver;
+	final Units units;
+	private final Operators operators = new Operators();
+	private final Functions functions = new Functions(this);
+	private final Map<String, Object> overrides;
+	private final Map<Element, Instance> declared = new IdentityHashMap<>();
+	private final Set<String> active = new HashSet<>();
+	private int depth;
+	private int steps;
+
+	public Evaluator(Resolver resolver, Map<String, Object> overrides) {
+		this.resolver = resolver;
+		this.units = new Units(resolver, this);
+		this.overrides = overrides == null ? Map.of() : overrides;
+	}
+
+	/** The instance standing for an element as declared, nested in instances of its owners. */
+	public Instance instance(Element element) {
+		Instance cached = declared.get(element);
+		if (cached != null) return cached;
+		Instance parent = element.owner == null ? null : instance(element.owner);
+		Instance result = new Instance(element, parent, "");
+		declared.put(element, result);
+		return result;
+	}
+
+	/** True if the stated value of a quantity feature can be computed and has another dimension. */
+	public boolean hasDimensionMismatch(Element feature) {
+		Dimension expected = units.ofQuantityFeature(feature);
+		if (expected == null) return false;
+		try {
+			Object value = evaluate(feature.value.expr, instance(feature.owner));
+			return value instanceof Quantity q && !q.dimension().equals(expected);
+		} catch (Undetermined e) {
+			return false;
+		}
+	}
+
+	/** Evaluates a library or unit expression that depends on no instance. */
+	Object constant(Expr expression, Element scope) {
+		return evaluate(expression, instance(scope), Map.of());
+	}
+
+	public Object evaluate(Expr x, Instance context) {
+		return evaluate(x, context, Map.of());
+	}
+
+	Object evaluate(Expr x, Instance context, Map<Element, Object> locals) {
+		if (++steps > MAX_STEPS) throw new Undetermined("the evaluation is too long");
+		if (depth >= MAX_DEPTH) throw new Undetermined("the recursion limit was reached");
+		depth++;
+		try {
+			return compute(x, context, locals);
+		} finally {
+			depth--;
+		}
+	}
+
+	private Object compute(Expr x, Instance context, Map<Element, Object> locals) {
+		return switch (x.kind) {
+			case LITERAL -> literal(x);
+			case NULL -> List.of();
+			case NAME -> name(x.ref, context, locals);
+			case CHAIN -> steps(evaluate(x.args.get(0), context, locals), x.ref, 0);
+			case UNARY -> operators.unary(x.op, evaluate(x.args.get(0), context, locals));
+			case BINARY -> binary(x, context, locals);
+			case CONDITIONAL -> evaluate(x.args.get(truth(evaluate(x.args.get(0), context, locals)) ? 1 : 2), context,
+					locals);
+			case SEQUENCE -> sequence(x, context, locals);
+			case QUANTITY -> quantity(x, context, locals);
+			case INDEX -> index(x, context, locals);
+			case INVOKE, ARROW -> functions.invoke(x, context, locals);
+			case SELECT -> functions.select(evaluate(x.args.get(0), context, locals), x.args.get(1), context, locals);
+			case COLLECT -> functions.collect(evaluate(x.args.get(0), context, locals), x.args.get(1), context, locals);
+			case CLASSIFY -> classify(x, context, locals);
+			case NEW -> functions.construct(x, context, locals);
+			case BODY -> evaluate(result(x.body), context, locals);
+			case EXTENT, METADATA_ACCESS -> throw new Undetermined("this expression cannot be evaluated");
+		};
+	}
+
+	private static Expr result(Element body) {
+		if (body.expression == null) throw new Undetermined("an expression body has no result");
+		return body.expression;
+	}
+
+	private static Object literal(Expr x) {
+		if (x.value instanceof Long n) return Quantity.of(n);
+		if (x.value instanceof Double d) return Quantity.of(d);
+		if (x.value == null) throw new Undetermined("'*' has no value");
+		return x.value;
+	}
+
+	static boolean truth(Object value) {
+		if (value instanceof Boolean b) return b;
+		if (value instanceof List<?> list && list.size() == 1) return truth(list.get(0));
+		throw new Undetermined("a condition is not Boolean");
+	}
+
+	/* ---- names and features ---- */
+
+	private Object name(Ref ref, Instance context, Map<Element, Object> locals) {
+		Element first = stepTarget(ref, 0);
+		Object value = lookup(first, ref, context, locals);
+		return steps(value, ref, stepEnd(ref, 0) + 1);
+	}
+
+	/** Applies the feature chain steps of a reference from segment {@code from} to a value. */
+	private Object steps(Object value, Ref ref, int from) {
+		for (int i = from; i < ref.segments.size(); i = stepEnd(ref, i) + 1) {
+			value = member(value, stepTarget(ref, i));
+		}
+		return value;
+	}
+
+	private static int stepEnd(Ref ref, int start) {
+		int i = start;
+		while (i + 1 < ref.segments.size() && !ref.segments.get(i + 1).chained) i++;
+		return i;
+	}
+
+	private static Element stepTarget(Ref ref, int start) {
+		Element target = ref.segments.get(stepEnd(ref, start)).target;
+		if (target == null) throw new Undetermined("'" + ref.text + "' is not resolved");
+		return target;
+	}
+
+	private Object member(Object value, Element feature) {
+		if (value instanceof List<?> list) {
+			List<Object> result = new ArrayList<>();
+			for (Object item : list) add(result, member(item, feature));
+			return result;
+		}
+		if (!(value instanceof Instance instance)) {
+			throw new Undetermined("'" + feature.name + "' cannot be selected from a plain value");
+		}
+		return feature(effective(instance.element, feature), instance);
+	}
+
+	static void add(List<Object> into, Object value) {
+		if (value instanceof List<?> list) into.addAll(list);
+		else into.add(value);
+		if (into.size() > 100_000) throw new Undetermined("a sequence is too long");
+	}
+
+	private Object lookup(Element target, Ref ref, Instance context, Map<Element, Object> locals) {
+		for (Map.Entry<Element, Object> local : locals.entrySet()) {
+			if (local.getKey() == target) return local.getValue();
+		}
+		if (units.isUnit(target)) return units.of(target);
+		if (target.metaclass.equals("EnumerationUsage") && target.owner != null
+				&& target.owner.metaclass.equals("EnumerationDefinition")) {
+			return target.value == null ? target : evaluate(target.value.expr, instance(target), Map.of());
+		}
+		if (!target.isFeature()) throw new Undetermined("'" + ref.text + "' is not a value");
+		Element owner = target.owner;
+		if (owner != null && !owner.isNamespaceOnly() && ref.segments.get(0).target == target) {
+			for (Instance i = context; i != null; i = i.parent) {
+				if (i.element.isNamespaceOnly()) break;
+				if (i.element == owner || resolver.conforms(i.element, owner)) {
+					return feature(effective(i.element, target), i);
+				}
+			}
+		}
+		return feature(target, instance(owner == null ? target : owner));
+	}
+
+	/** The redefinition of a feature that applies within an element, or the feature itself. */
+	Element effective(Element within, Element feature) {
+		List<Element> pending = new ArrayList<>();
+		Set<Element> seen = new HashSet<>();
+		pending.add(within);
+		for (int i = 0; i < pending.size(); i++) {
+			Element type = pending.get(i);
+			if (!seen.add(type)) continue;
+			for (Element child : type.children) {
+				if (child.isFeature() && resolver.redefinesOrIs(child, feature)) return child;
+			}
+			if (type == feature.owner) break;
+			for (Element general : resolver.generals(type)) {
+				if (!general.isLibrary) pending.add(general);
+			}
+		}
+		return feature;
+	}
+
+	Object feature(Element feature, Instance owner) {
+		String path = owner.path.isEmpty() ? String.valueOf(feature.name) : owner.path + "." + feature.name;
+		Object override = override(feature, path);
+		if (override != null) return override;
+		for (Map.Entry<Element, Object> bound : owner.bound.entrySet()) {
+			if (bound.getKey() == feature || resolver.redefinesOrIs(feature, bound.getKey())) return bound.getValue();
+		}
+		String key = System.identityHashCode(feature) + ":" + System.identityHashCode(owner);
+		if (!active.add(key)) throw new Undetermined("'" + feature.name + "' is defined in terms of itself");
+		try {
+			Element valued = valued(feature);
+			if (valued != null) return checked(feature, evaluate(valued.value.expr, owner, Map.of()));
+			return unvalued(feature, owner, path);
+		} finally {
+			active.remove(key);
+		}
+	}
+
+	/** The feature, or the nearest redefined one, that states a value. */
+	Element valued(Element feature) {
+		Element current = feature;
+		for (int i = 0; i < 30 && current != null; i++) {
+			if (current.value != null) return current;
+			List<Element> redefined = resolver.redefinedFeatures(current);
+			current = redefined.isEmpty() ? null : redefined.get(0);
+		}
+		return null;
+	}
+
+	private Object checked(Element feature, Object value) {
+		if (value instanceof Quantity q) {
+			Dimension expected = units.ofQuantityFeature(feature);
+			if (expected != null && !q.dimension().isOne() && !expected.equals(q.dimension())) {
+				throw new Undetermined("the value of '" + feature.name + "' has the wrong dimension");
+			}
+		}
+		return value;
+	}
+
+	private Object unvalued(Element feature, Instance owner, String path) {
+		Long upper = bound(feature, false);
+		if (feature.multiplicity != null && (upper == null || upper != 1)) return collection(feature, owner, upper);
+		boolean data = feature.metaclass.equals("AttributeUsage") || feature.metaclass.equals("ReferenceUsage")
+				|| feature.metaclass.equals("Feature");
+		if (data && !structured(feature, 0)) throw new Undetermined("'" + feature.name + "' has no value");
+		return new Instance(feature, owner, path);
+	}
+
+	/** A many-valued feature holds the features that subset it, or else a fixed number of parts. */
+	private Object collection(Element feature, Instance owner, Long upper) {
+		List<Object> result = new ArrayList<>();
+		Set<Element> seen = new HashSet<>();
+		List<Element> types = new ArrayList<>();
+		types.add(owner.element);
+		boolean subsetted = false;
+		for (int i = 0; i < types.size(); i++) {
+			Element type = types.get(i);
+			if (type.isLibrary || !seen.add(type)) continue;
+			types.addAll(resolver.generals(type));
+			for (Element child : type.children) {
+				boolean subsets = child != feature && child.specializes.stream().anyMatch(r -> r.target != null
+						&& resolver.redefinesOrIs(feature, r.target));
+				if (!subsets) continue;
+				subsetted = true;
+				add(result, feature(child, owner));
+			}
+		}
+		if (subsetted) return result;
+		Long lower = bound(feature, true);
+		if (upper == null || lower == null || !lower.equals(upper) || upper > 1000
+				|| feature.metaclass.equals("AttributeUsage")) {
+			throw new Undetermined("the content of '" + feature.name + "' is not known");
+		}
+		for (int i = 0; i < upper; i++) result.add(new Instance(feature, owner, owner.path));
+		return result;
+	}
+
+	private static Long bound(Element feature, boolean lower) {
+		if (feature.multiplicity == null) return null;
+		Expr x = lower && feature.multiplicity.lower != null ? feature.multiplicity.lower : feature.multiplicity.upper;
+		return x.value instanceof Long n ? n : null;
+	}
+
+	private boolean structured(Element element, int level) {
+		if (level > 10) return false;
+		for (Element child : element.children) {
+			if (child.isFeature() && !child.metaclass.startsWith("Metadata")) return true;
+		}
+		for (Element general : resolver.generals(element)) {
+			if (!general.isLibrary && (general.metaclass.equals("PartDefinition") || structured(general, level + 1))) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/* ---- overrides ---- */
+
+	private Object override(Element feature, String path) {
+		if (overrides.isEmpty()) return null;
+		Object raw = overrides.get(path);
+		if (raw == null && feature.qualifiedName != null) raw = overrides.get(feature.qualifiedName);
+		return raw == null ? null : external(raw, feature);
+	}
+
+	/** A plain number is already in coherent units; {value, unit} is converted. */
+	private Object external(Object raw, Element feature) {
+		if (raw instanceof Boolean || raw instanceof String) return raw;
+		if (raw instanceof Number n) {
+			Dimension declaredDimension = units.ofQuantityFeature(feature);
+			return Quantity.finite(n.doubleValue(), declaredDimension == null ? Dimension.ONE : declaredDimension);
+		}
+		if (raw instanceof List<?> list) return list.stream().map(item -> external(item, feature)).toList();
+		if (raw instanceof Map<?, ?> map && map.get("value") instanceof Number n
+				&& map.get("unit") instanceof String unitName) {
+			Quantity unit = units.of(unitNamed(unitName));
+			return Quantity.finite(n.doubleValue() * unit.value(), unit.dimension());
+		}
+		throw new Undetermined("the override of '" + feature.name + "' is not a value");
+	}
+
+	private Element unitNamed(String name) {
+		for (String candidate : new String[] { "SI::" + name, "USCustomaryUnits::" + name, name }) {
+			Element unit = resolver.find(candidate);
+			if (unit != null && units.isUnit(unit)) return unit;
+		}
+		throw new Undetermined("unknown unit '" + name + "'");
+	}
+
+	/* ---- operators ---- */
+
+	private Object binary(Expr x, Instance context, Map<Element, Object> locals) {
+		Expr left = x.args.get(0);
+		Expr right = x.args.get(1);
+		return switch (x.op) {
+			case "and", "&" -> decided(false, left, right, context, locals);
+			case "or", "|" -> decided(true, left, right, context, locals);
+			case "implies" -> implies(left, right, context, locals);
+			case "??" -> {
+				Object first = evaluate(left, context, locals);
+				yield first instanceof List<?> list && list.isEmpty() ? evaluate(right, context, locals) : first;
+			}
+			default -> operators.binary(x.op, evaluate(left, context, locals), evaluate(right, context, locals));
+		};
+	}
+
+	/** 'and' and 'or': one deciding operand settles the result even if the other is unknown. */
+	private boolean decided(boolean deciding, Expr left, Expr right, Instance context, Map<Element, Object> locals) {
+		Undetermined unknown = null;
+		for (Expr operand : new Expr[] { left, right }) {
+			try {
+				if (truth(evaluate(operand, context, locals)) == deciding) return deciding;
+			} catch (Undetermined e) {
+				unknown = e;
+			}
+		}
+		if (unknown != null) throw unknown;
+		return !deciding;
+	}
+
+	private boolean implies(Expr left, Expr right, Instance context, Map<Element, Object> locals) {
+		Undetermined unknown = null;
+		try {
+			if (!truth(evaluate(left, context, locals))) return true;
+		} catch (Undetermined e) {
+			unknown = e;
+		}
+		if (truth(evaluate(right, context, locals))) return true;
+		if (unknown != null) throw unknown;
+		return false;
+	}
+
+	private Object sequence(Expr x, Instance context, Map<Element, Object> locals) {
+		List<Object> result = new ArrayList<>();
+		for (Expr arg : x.args) add(result, evaluate(arg, context, locals));
+		return result;
+	}
+
+	private Object quantity(Expr x, Instance context, Map<Element, Object> locals) {
+		Object value = evaluate(x.args.get(0), context, locals);
+		Object unit = evaluate(x.args.get(1), context, locals);
+		if (value instanceof Quantity v && unit instanceof Quantity u && v.dimension().isOne()) {
+			return Quantity.finite(v.value() * u.value(), u.dimension());
+		}
+		throw new Undetermined("'[ ]' needs a number and a unit of measure");
+	}
+
+	private Object index(Expr x, Instance context, Map<Element, Object> locals) {
+		Object base = evaluate(x.args.get(0), context, locals);
+		Object at = evaluate(x.args.get(1), context, locals);
+		List<?> list = base instanceof List<?> l ? l : List.of(base);
+		if (at instanceof Quantity q && q.value() == Math.rint(q.value()) && q.value() >= 1 && q.value() <= list.size()) {
+			return list.get((int) q.value() - 1);
+		}
+		throw new Undetermined("the index is outside the sequence");
+	}
+
+	private Object classify(Expr x, Instance context, Map<Element, Object> locals) {
+		if (x.args.isEmpty() || x.ref.target == null) throw new Undetermined("this classification cannot be evaluated");
+		Object value = evaluate(x.args.get(0), context, locals);
+		if (x.op.equals("as")) return value;
+		if (value instanceof Instance instance && !x.op.equals("meta")) {
+			return resolver.conforms(instance.element, x.ref.target);
+		}
+		throw new Undetermined("this classification cannot be evaluated");
+	}
+
+	Map<Element, Object> bind(Map<Element, Object> locals, Element parameter, Object value) {
+		Map<Element, Object> result = new HashMap<>(locals);
+		result.put(parameter, value);
+		return result;
+	}
+}

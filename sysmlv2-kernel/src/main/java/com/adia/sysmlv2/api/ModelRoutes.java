@@ -6,6 +6,8 @@ import java.util.Locale;
 import java.util.Map;
 
 import com.adia.sysmlv2.Version;
+import com.adia.sysmlv2.edit.EditEngine;
+import com.adia.sysmlv2.edit.EditResult;
 import com.adia.sysmlv2.library.Library;
 import com.adia.sysmlv2.model.Element;
 import com.adia.sysmlv2.resolve.Workspace;
@@ -14,11 +16,13 @@ import com.adia.sysmlv2.validate.Validator;
 /** The /adia/v1 routes that read models: health, catalogue, library browsing and analysis. */
 final class ModelRoutes {
 	private final Library library;
+	private final EditEngine editor;
 	private final ElementView libraryView;
 	private final Map<String, Element> byId = new HashMap<>();
 
 	ModelRoutes(Library library) {
 		this.library = library;
+		this.editor = new EditEngine(library);
 		this.libraryView = new ElementView(library.elements());
 		library.elements().forEach(e -> byId.put(e.id, e));
 	}
@@ -29,6 +33,7 @@ final class ModelRoutes {
 		router.add("GET", "/adia/v1/library", this::browse);
 		router.add("GET", "/adia/v1/library/search", this::search);
 		router.add("POST", "/adia/v1/analyze", this::analyze);
+		router.add("POST", "/adia/v1/edit", this::edit);
 	}
 
 	private Object health(Request request) {
@@ -72,11 +77,26 @@ final class ModelRoutes {
 		return ElementView.object("elements", elements.stream().map(libraryView::element).toList());
 	}
 
-	private Object analyze(Request request) {
-		Workspace workspace = new Workspace(library, Request.files(request.object()));
+	private Object edit(Request request) {
+		Map<?, ?> body = request.object();
+		if (!(body.get("op") instanceof Map<?, ?> op)) throw ApiException.badRequest("'op' must be an object");
+		EditResult result = editor.apply(Request.files(body), op);
+		Map<String, Object> out = ElementView.object("files",
+				result.files().stream().map(f -> ElementView.object("path", f.path, "text", f.text)).toList());
+		out.putAll(analysis(result.workspace()));
+		if (result.createdId() != null) out.put("createdId", result.createdId());
+		if (result.idMap() != null) out.put("idMap", result.idMap());
+		return out;
+	}
+
+	private static Map<String, Object> analysis(Workspace workspace) {
 		Validator.validate(workspace);
 		ElementView view = new ElementView(workspace.elements);
 		return ElementView.object("elements", workspace.elements.stream().map(view::element).toList(), "diagnostics",
 				workspace.diagnostics.stream().map(ElementView::diagnostic).toList());
+	}
+
+	private Object analyze(Request request) {
+		return analysis(new Workspace(library, Request.files(request.object())));
 	}
 }

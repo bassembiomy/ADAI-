@@ -8,11 +8,15 @@ import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.function.Function;
 
+import com.adia.sysmlv2.cm.CmException;
+import com.adia.sysmlv2.cm.Repository;
+import com.adia.sysmlv2.cm.Store;
 import com.adia.sysmlv2.json.Json;
 import com.adia.sysmlv2.library.Library;
 import com.sun.net.httpserver.HttpExchange;
@@ -28,9 +32,11 @@ public final class KernelServer {
 	private final byte[] authorization;
 	private final Router router = new Router();
 
-	public KernelServer(int port, String token, Library library) throws IOException {
+	public KernelServer(int port, String token, Library library, Path data) throws IOException {
 		authorization = ("Bearer " + token).getBytes(StandardCharsets.UTF_8);
 		new ModelRoutes(library).register(router);
+		new TraceRoutes(library).register(router);
+		new CmRoutes(library, new Repository(new Store(data))).register(router);
 		int threads = Math.max(2, Math.min(4, Runtime.getRuntime().availableProcessors()));
 		pool = Executors.newFixedThreadPool(threads, task -> {
 			// Recursive descent and tree walks need more than the default stack for deep but legal input.
@@ -57,9 +63,16 @@ public final class KernelServer {
 		try (exchange) {
 			try {
 				Object result = dispatch(exchange);
-				reply(exchange, 200, result);
+				if (result instanceof Reply custom) {
+					custom.headers().forEach(exchange.getResponseHeaders()::set);
+					reply(exchange, custom.status(), custom.body());
+				} else {
+					reply(exchange, 200, result);
+				}
+			} catch (CmException e) {
+				reply(exchange, e.status, error(new ApiException(e.status, e.code, e.getMessage())));
 			} catch (ApiException e) {
-				reply(exchange, e.status, error(e.code, e.getMessage()));
+				reply(exchange, e.status, error(e));
 			} catch (StackOverflowError e) {
 				reply(exchange, 400, error("TOO_COMPLEX", "The model is nested too deeply"));
 			} catch (RuntimeException | LinkageError | AssertionError e) {
@@ -75,9 +88,10 @@ public final class KernelServer {
 		if (supplied == null || !MessageDigest.isEqual(supplied.getBytes(StandardCharsets.UTF_8), authorization)) {
 			throw new ApiException(401, "UNAUTHORIZED", "Missing or wrong token");
 		}
-		Function<Request, Object> handler = router.find(exchange.getRequestMethod(),
-				exchange.getRequestURI().getPath());
-		return handler.apply(Request.of(exchange.getRequestURI().getRawQuery(), body(exchange)));
+		String path = exchange.getRequestURI().getRawPath();
+		Router.Match match = router.find(exchange.getRequestMethod(), path);
+		return match.handler().apply(
+				Request.of(path, match.params(), exchange.getRequestURI().getRawQuery(), body(exchange)));
 	}
 
 	private static void checkHost(String host) {
@@ -103,6 +117,14 @@ public final class KernelServer {
 
 	private static Object error(String code, String message) {
 		return ElementView.object("error", ElementView.object("code", code, "message", message));
+	}
+
+	private static Object error(ApiException e) {
+		Map<String, Object> error = ElementView.object("code", e.code, "message", e.getMessage());
+		error.putAll(e.details);
+		Map<String, Object> out = ElementView.object("error", error);
+		out.putAll(e.extra);
+		return out;
 	}
 
 	private static void reply(HttpExchange exchange, int status, Object value) throws IOException {

@@ -66,6 +66,12 @@ direction, expression, abstract, visibility ; `setMetadata {id, metadataType, va
 `replaceBody {id, text}` ; `replaceText {file, text}` (accepted even with errors: it is the text editor) ;
 `addFile {path}` / `removeFile {path}`. Edits keep all other text byte-identical, comments included, and indent with tabs.
 
+Operand forms: `typedBy`, `specializes`, `redefines`, `source`, `target`, `item` take an element id or notation text (qualified name or
+`a.b` chain; a list for specializes/redefines). `setMetadata.values`: JSON string = string literal (escaped by the kernel), number and
+boolean = literals, `{expr:"ADIA::MeasureKind::max"}` = expression text. `HAS_REFERENCES` carries
+`error.references:[{elementId, qualifiedName, file, range}]`. Rename and move return `idMap:{oldId:newId}` for every element whose id changed.
+Imports and exposes carry `ends:[{role:'target', name, targetId}]` with `isRecursive`, `isNamespace`.
+
 ### Diagnostics
 `{severity:'error'|'warning'|'info', code, message, file, range, line, column, elementId|null}`. Codes: SYNTAX, UNRESOLVED,
 DUPLICATE_NAME, TYPE_KIND (e.g. part typed by a port def), CYCLIC_SPECIALIZATION, REDEFINITION, MULTIPLICITY, CONNECTOR_ENDS,

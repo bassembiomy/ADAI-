@@ -14,8 +14,8 @@ import com.adia.sysmlv2.json.JsonException;
 import com.adia.sysmlv2.model.SourceFile;
 
 /** A parsed request: query parameters and, on demand, the JSON body. */
-public record Request(Map<String, String> query, String body) {
-	static Request of(String rawQuery, String body) {
+public record Request(String path, Map<String, String> params, Map<String, String> query, String body) {
+	static Request of(String path, Map<String, String> params, String rawQuery, String body) {
 		Map<String, String> query = new HashMap<>();
 		if (rawQuery != null) {
 			for (String pair : rawQuery.split("&")) {
@@ -23,7 +23,11 @@ public record Request(Map<String, String> query, String body) {
 				if (equals > 0) query.put(decode(pair.substring(0, equals)), decode(pair.substring(equals + 1)));
 			}
 		}
-		return new Request(query, body);
+		return new Request(path, params, query, body);
+	}
+
+	String param(String name) {
+		return params.get(name);
 	}
 
 	private static String decode(String s) {

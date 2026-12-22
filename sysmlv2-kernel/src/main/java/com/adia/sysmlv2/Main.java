@@ -23,13 +23,13 @@ public final class Main {
 		for (int i = 0; i + 1 < args.length; i += 2) options.put(args[i], args[i + 1]);
 		String token = System.getenv("ADIA_KERNEL_TOKEN");
 		if (token == null || token.isBlank()) fail("ADIA_KERNEL_TOKEN is not set");
-		if (!options.containsKey("--library")) fail(USAGE);
+		if (!options.containsKey("--library") || !options.containsKey("--data")) fail(USAGE);
 		List<Path> libraries = new ArrayList<>();
 		libraries.add(Path.of(options.get("--library")));
 		if (options.containsKey("--adia-library")) libraries.add(Path.of(options.get("--adia-library")));
 
 		KernelServer server = new KernelServer(Integer.parseInt(options.getOrDefault("--port", "0")), token,
-				Library.load(libraries));
+				Library.load(libraries), Path.of(options.get("--data")));
 		int port = server.start();
 		Map<String, Object> ready = new java.util.LinkedHashMap<>();
 		ready.put("event", "ready");

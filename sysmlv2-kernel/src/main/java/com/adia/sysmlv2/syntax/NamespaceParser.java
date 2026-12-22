@@ -3,6 +3,7 @@ package com.adia.sysmlv2.syntax;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 import com.adia.sysmlv2.model.Diagnostic;
 import com.adia.sysmlv2.model.Element;
@@ -32,6 +33,26 @@ abstract class NamespaceParser extends ExpressionParser {
 		}
 		reportInvalidComment();
 		return root;
+	}
+
+	Expr wholeExpression() {
+		return whole(this::expression);
+	}
+
+	Ref wholeReference() {
+		return whole(this::typeReference);
+	}
+
+	private <T> T whole(Supplier<T> rule) {
+		try {
+			T result = rule.get();
+			if (!atEof()) throw error("unexpected text");
+			reportInvalidComment();
+			return result;
+		} catch (SyntaxError e) {
+			report(e);
+			return null;
+		}
 	}
 
 	private void reportInvalidComment() {
