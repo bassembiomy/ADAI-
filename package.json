@@ -89,7 +89,8 @@
     },
     "undici": "^8.14.0",
     "zod": "^4.6.7",
-    "cross-spawn": "^7.0.6"
+    "cross-spawn": "^7.0.6",
+    "plist": "^5.2.2"
   },
   "config": {
     "forge": "./forge.config.cjs"
