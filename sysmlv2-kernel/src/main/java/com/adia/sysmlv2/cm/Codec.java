@@ -43,6 +43,7 @@ final class Codec {
 		out.put("author", c.author());
 		out.put("previous", c.previous());
 		out.put("files", c.files().stream().map(f -> pairs("path", f.path, "text", f.text)).toList());
+		if (c.attachments() != null) out.put("attachments", c.attachments());
 		return out;
 	}
 
@@ -56,7 +57,8 @@ final class Codec {
 			files.add(new SourceFile(string(file.get("path")), string(file.get("text"))));
 		}
 		Commit commit = new Commit(id(map.get("id")), string(map.get("created")), string(map.get("description")),
-				string(map.get("author")), List.copyOf(previous), List.copyOf(files));
+				string(map.get("author")), List.copyOf(previous), List.copyOf(files),
+				Attachments.of(map.get("attachments")));
 		verify(body(commit), map.get("sha256"));
 		return commit;
 	}

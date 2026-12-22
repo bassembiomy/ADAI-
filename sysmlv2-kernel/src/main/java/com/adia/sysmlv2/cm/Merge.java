@@ -15,6 +15,7 @@ import java.util.function.Function;
 import com.adia.sysmlv2.edit.Layout;
 import com.adia.sysmlv2.model.Diagnostic;
 import com.adia.sysmlv2.model.Element;
+import com.adia.sysmlv2.model.LineEnds;
 import com.adia.sysmlv2.model.SourceFile;
 import com.adia.sysmlv2.syntax.Parsers;
 
@@ -299,11 +300,11 @@ public final class Merge {
 		if (previous == null && !ours.members.isEmpty()) previous = ours.members.get(ours.members.size() - 1);
 		if (previous != null) {
 			String indent = Layout.indentAt(ours.source, previous.start);
-			return new Change(previous.end, previous.end, order, "\n" + indent + added.text());
+			return new Change(previous.end, previous.end, order, LineEnds.like(ours.source, "\n" + indent + added.text()));
 		}
 		int brace = ours.source.lastIndexOf('}', ours.end - 1);
 		int at = brace >= ours.start ? brace : ours.end;
-		return new Change(at, at, order, "\n" + added.text() + "\n");
+		return new Change(at, at, order, LineEnds.like(ours.source, "\n" + added.text() + "\n"));
 	}
 
 	private static String apply(Node node, List<Change> changes) {

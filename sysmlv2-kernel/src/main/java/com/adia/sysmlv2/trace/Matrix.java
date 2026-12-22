@@ -8,12 +8,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import com.adia.sysmlv2.Deadline;
 import com.adia.sysmlv2.eval.Evaluation;
 import com.adia.sysmlv2.eval.ModelEvaluator;
 import com.adia.sysmlv2.eval.Verdict;
 import com.adia.sysmlv2.model.Docs;
+import com.adia.sysmlv2.model.Annotations;
 import com.adia.sysmlv2.model.Element;
-import com.adia.sysmlv2.model.Expr;
 import com.adia.sysmlv2.resolve.Workspace;
 
 /** The requirement verification matrix: cases as columns, requirements as rows. */
@@ -47,12 +48,14 @@ public final class Matrix {
 	private final Map<String, CaseResult> results;
 	private final List<Element> cases = new ArrayList<>();
 	private final ModelEvaluator plain;
+	/** For each tool case with results: its 'verify' usages that read a measured value. */
+	private final Map<Element, Set<Element>> reading = new IdentityHashMap<>();
 
 	private Matrix(Workspace workspace, Map<String, CaseResult> results) {
 		this.workspace = workspace;
 		this.model = new Model(workspace);
 		this.results = results;
-		this.plain = new ModelEvaluator(workspace.resolver, workspace.elements, Map.of());
+		this.plain = new ModelEvaluator(workspace, Map.of());
 	}
 
 	public static Result build(Workspace workspace, Map<String, CaseResult> results) {
@@ -65,21 +68,24 @@ public final class Matrix {
 			if (!e.metaclass.startsWith("VerificationCase") && !e.metaclass.startsWith("AnalysisCase")) continue;
 			if (e.metaclass.endsWith("Usage") || !used.contains(e)) cases.add(e);
 		}
-		Map<Element, List<Element>[]> verified = new IdentityHashMap<>();
 		List<ModelEvaluator> evaluators = new ArrayList<>();
 		List<Map<Element, List<Element>>> byCase = new ArrayList<>();
 		for (Element caseElement : cases) {
 			CaseResult result = results.get(caseElement.id);
 			evaluators.add(result == null ? plain
-					: new ModelEvaluator(workspace.resolver, workspace.elements, result.overrides()));
+					: new ModelEvaluator(workspace, result.overrides()));
 			Map<Element, List<Element>> verifies = new IdentityHashMap<>();
 			for (Element verify : plain.verifications(caseElement)) {
 				verifies.computeIfAbsent(Model.subjectRequirement(verify), k -> new ArrayList<>(1)).add(verify);
 			}
 			byCase.add(verifies);
+			Set<Element> read = evaluators.get(evaluators.size() - 1).readingMeasuredValues(caseElement);
+			if (read != null) reading.put(caseElement, read);
 		}
 		List<Row> rows = new ArrayList<>();
-		for (Element requirement : requirements(used)) rows.add(row(requirement, byCase, evaluators));
+		Links links = new Links(sources(model.satisfactions()), targets(model.derivations()),
+				sources(model.refinements()), targets(model.allocations()));
+		for (Element requirement : requirements(used)) rows.add(row(requirement, byCase, evaluators, links));
 		return new Result(cases.stream().map(this::describe).toList(), rows);
 	}
 
@@ -95,31 +101,46 @@ public final class Matrix {
 		return used;
 	}
 
-	/** Declared requirement usages, and identified definitions that nothing uses yet. */
+	/** The traceability relationships by requirement, computed once for all rows. */
+	private record Links(Map<Element, Set<String>> satisfiedBy, Map<Element, Set<String>> derivedFrom,
+			Map<Element, Set<String>> refinedBy, Map<Element, Set<String>> allocatedTo) {
+	}
+
+	/** Declared requirement usages (also those declared where they are verified), and identified definitions that nothing uses yet. */
 	private List<Element> requirements(Set<Element> used) {
 		return workspace.elements.stream().filter(e -> {
-			if (e.metaclass.equals("RequirementUsage")) return e.role == null && e.references.isEmpty();
+			if (e.metaclass.equals("RequirementUsage")) {
+				boolean declared = e.role == null || "verify".equals(e.role) && e.declaredName != null;
+				return declared && e.references.isEmpty();
+			}
 			return e.metaclass.equals("RequirementDefinition") && e.declaredShortName != null && !used.contains(e);
 		}).toList();
 	}
 
-	private Row row(Element requirement, List<Map<Element, List<Element>>> byCase, List<ModelEvaluator> evaluators) {
+	private Row row(Element requirement, List<Map<Element, List<Element>>> byCase, List<ModelEvaluator> evaluators,
+			Links links) {
 		List<Cell> cells = new ArrayList<>();
 		for (int i = 0; i < cases.size(); i++) {
+			Deadline.check();
 			List<Element> verifies = byCase.get(i).get(requirement);
 			if (verifies != null) cells.add(cell(cases.get(i), verifies, evaluators.get(i)));
 		}
 		Verdict verdict = Verdict.all(cells.stream().map(Cell::verdict).toList());
 		return new Row(requirement.id, requirement.declaredShortName, requirement.name, statement(requirement),
-				sources(model.satisfactions(), requirement), cells.stream().map(Cell::caseId).toList(),
-				targets(model.derivations(), requirement), sources(model.refinements(), requirement),
-				targets(model.allocations(), requirement), verdict, cells);
+				ids(links.satisfiedBy(), requirement), cells.stream().map(Cell::caseId).toList(),
+				ids(links.derivedFrom(), requirement), ids(links.refinedBy(), requirement),
+				ids(links.allocatedTo(), requirement), verdict, cells);
 	}
 
 	private Cell cell(Element caseElement, List<Element> verifies, ModelEvaluator evaluator) {
 		CaseResult result = results.get(caseElement.id);
 		if (result != null && result.error() != null) {
 			return new Cell(caseElement.id, Verdict.UNDETERMINED, List.of(), result.error());
+		}
+		String stray = result == null ? null : unknownKey(caseElement, result.overrides());
+		if (stray != null) {
+			return new Cell(caseElement.id, Verdict.UNDETERMINED, List.of(),
+					"the result '" + stray + "' matches no attribute of the case");
 		}
 		List<Verdict> verdicts = new ArrayList<>();
 		List<Evaluation.Constraint> constraints = new ArrayList<>();
@@ -130,7 +151,14 @@ public final class Matrix {
 			constraints.addAll(evaluation.constraints());
 			if (evaluation.message() != null) message = evaluation.message();
 		}
-		return new Cell(caseElement.id, Verdict.all(verdicts), constraints, message);
+		Verdict verdict = Verdict.all(verdicts);
+		Set<Element> read = reading.get(caseElement);
+		if (read != null && verifies.stream().noneMatch(read::contains)) {
+			// A measurement that decides nothing in the whole case must not read as a pass.
+			if (read.isEmpty()) verdict = Verdict.UNDETERMINED;
+			message = ModelEvaluator.MEASURED_UNUSED;
+		}
+		return new Cell(caseElement.id, verdict, constraints, message);
 	}
 
 	private String statement(Element requirement) {
@@ -141,16 +169,37 @@ public final class Matrix {
 		return null;
 	}
 
-	private static List<String> sources(List<Model.Link> links, Element target) {
-		Set<String> ids = new LinkedHashSet<>();
-		links.stream().filter(l -> l.target() == target && l.source().id != null).forEach(l -> ids.add(l.source().id));
-		return List.copyOf(ids);
+	/** A plain name among the results that the case has no feature for, or null. */
+	private String unknownKey(Element caseElement, Map<String, Object> overrides) {
+		for (String key : overrides.keySet()) {
+			if (key.contains("::") || key.contains(".") || workspace.elements.stream().anyMatch(e -> e.id.equals(key))) {
+				continue;
+			}
+			boolean owned = model.closure(caseElement).stream()
+					.anyMatch(type -> type.children.stream().anyMatch(c -> key.equals(c.name)));
+			if (!owned) return key;
+		}
+		return null;
 	}
 
-	private static List<String> targets(List<Model.Link> links, Element source) {
-		Set<String> ids = new LinkedHashSet<>();
-		links.stream().filter(l -> l.source() == source && l.target().id != null).forEach(l -> ids.add(l.target().id));
-		return List.copyOf(ids);
+	private static Map<Element, Set<String>> sources(List<Model.Link> links) {
+		Map<Element, Set<String>> result = new IdentityHashMap<>();
+		for (Model.Link link : links) add(result, link.target(), link.source());
+		return result;
+	}
+
+	private static Map<Element, Set<String>> targets(List<Model.Link> links) {
+		Map<Element, Set<String>> result = new IdentityHashMap<>();
+		for (Model.Link link : links) add(result, link.source(), link.target());
+		return result;
+	}
+
+	private static void add(Map<Element, Set<String>> into, Element key, Element value) {
+		if (value.id != null) into.computeIfAbsent(key, k -> new LinkedHashSet<>()).add(value.id);
+	}
+
+	private static List<String> ids(Map<Element, Set<String>> links, Element requirement) {
+		return List.copyOf(links.getOrDefault(requirement, Set.of()));
 	}
 
 	/* ---- columns ---- */
@@ -159,14 +208,14 @@ public final class Matrix {
 		Tool tool = null;
 		Map<String, Variable> variables = new LinkedHashMap<>();
 		for (Element type : model.closure(caseElement)) {
-			Map<String, Object> execution = metadata(type, "ToolExecution");
+			Map<String, Object> execution = Annotations.values(type, "ToolExecution");
 			if (tool == null && execution != null) {
 				tool = new Tool(text(execution.get("toolName")), text(execution.get("uri")));
 			}
 			for (Element feature : type.children) {
-				Map<String, Object> variable = metadata(feature, "ToolVariable");
+				Map<String, Object> variable = Annotations.values(feature, "ToolVariable");
 				if (variable == null || feature.name == null) continue;
-				Map<String, Object> measure = metadata(feature, "Measure");
+				Map<String, Object> measure = Annotations.values(feature, "Measure");
 				Map<String, Object> window = measure == null ? Map.of() : measure;
 				variables.putIfAbsent(feature.name, new Variable(feature.name, text(variable.get("name")),
 						text(window.get("kind")), number(window.get("startTime")), number(window.get("stopTime"))));
@@ -182,25 +231,5 @@ public final class Matrix {
 
 	private static Number number(Object value) {
 		return value instanceof Number n ? n : null;
-	}
-
-	/** The values of an element's metadata of a library type, or null if it has none. */
-	private static Map<String, Object> metadata(Element owner, String type) {
-		for (Element child : owner.children) {
-			if (!child.metaclass.startsWith("Metadata") || child.types.isEmpty()
-					|| !child.types.get(0).simpleName().equals(type)) continue;
-			Map<String, Object> values = new LinkedHashMap<>();
-			for (Element feature : child.children) {
-				if (feature.value == null) continue;
-				Expr x = feature.value.expr;
-				if (x.kind == Expr.Kind.LITERAL) values.put(feature.name, x.value);
-				else if (x.kind == Expr.Kind.NAME) values.put(feature.name, x.ref.simpleName());
-				else if (x.kind == Expr.Kind.UNARY && "-".equals(x.op) && x.args.get(0).value instanceof Number n) {
-					values.put(feature.name, -n.doubleValue());
-				}
-			}
-			return values;
-		}
-		return null;
 	}
 }

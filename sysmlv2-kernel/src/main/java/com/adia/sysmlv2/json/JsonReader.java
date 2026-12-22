@@ -102,7 +102,7 @@ final class JsonReader {
 		StringBuilder out = new StringBuilder();
 		while (pos < text.length()) {
 			char c = text.charAt(pos++);
-			if (c == '"') return out.toString();
+			if (c == '"') return paired(out);
 			if (c < 0x20) throw fail("control character in string");
 			if (c != '\\') {
 				out.append(c);
@@ -122,6 +122,16 @@ final class JsonReader {
 			}
 		}
 		throw fail("unterminated string");
+	}
+
+	/** Half a surrogate pair is not a character and could not be written back as UTF-8. */
+	private String paired(StringBuilder out) {
+		for (int i = 0; i < out.length(); i++) {
+			char c = out.charAt(i);
+			if (Character.isHighSurrogate(c) && i + 1 < out.length() && Character.isLowSurrogate(out.charAt(i + 1))) i++;
+			else if (Character.isSurrogate(c)) throw fail("unpaired surrogate");
+		}
+		return out.toString();
 	}
 
 	private char unicode() {

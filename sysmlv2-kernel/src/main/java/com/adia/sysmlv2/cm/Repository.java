@@ -105,8 +105,8 @@ public final class Repository {
 	}
 
 	private Commit add(ProjectState state, ProjectState.Branch branch, String description, String author,
-			List<String> previous, List<SourceFile> files) {
-		Commit commit = new Commit(newId(), now(), description, author, previous, files);
+			List<String> previous, List<SourceFile> files, Map<String, Object> attachments) {
+		Commit commit = new Commit(newId(), now(), description, author, previous, files, attachments);
 		// The commit is on disk before anything points to it.
 		store.save(state.id, commit);
 		state.commits.add(commit.id());
@@ -116,12 +116,13 @@ public final class Repository {
 	}
 
 	public Commit commitFiles(String project, String branchId, String description, String author,
-			List<SourceFile> files) {
+			List<SourceFile> files, Object attachments) {
+		Map<String, Object> kept = Attachments.of(attachments);
 		return store.locked(project, () -> {
 			ProjectState state = store.state(project);
 			ProjectState.Branch branch = branch(state, branchId);
 			List<String> previous = branch.head() == null ? List.of() : List.of(branch.head());
-			return add(state, branch, description, author, previous, files);
+			return add(state, branch, description, author, previous, files, kept);
 		});
 	}
 
@@ -208,7 +209,7 @@ public final class Repository {
 			Commit theirs = store.commit(project, source.head());
 			if (target.head() == null) {
 				return new MergeOutcome(add(state, target, "merge " + source.name(), author, List.of(theirs.id()),
-						theirs.files()), List.of());
+						theirs.files(), theirs.attachments()), List.of());
 			}
 			Commit ours = store.commit(project, target.head());
 			Set<String> mine = ancestors(project, ours.id());
@@ -218,11 +219,14 @@ public final class Repository {
 			// A commit always follows its ancestors, so the newest common one is a lowest one.
 			String base = common.stream().max((a, b) -> state.commits.indexOf(a) - state.commits.indexOf(b))
 					.orElse(null);
-			List<SourceFile> old = base == null ? List.of() : store.commit(project, base).files();
-			Merge.Result result = Merge.merge(old, ours.files(), theirs.files(), errors);
-			if (!result.conflicts().isEmpty()) return new MergeOutcome(null, result.conflicts());
+			Commit old = base == null ? null : store.commit(project, base);
+			Merge.Result result = Merge.merge(old == null ? List.of() : old.files(), ours.files(), theirs.files(), errors);
+			List<Merge.Conflict> conflicts = new ArrayList<>(result.conflicts());
+			Map<String, Object> attachments = Attachments.merge(old == null ? null : old.attachments(),
+					ours.attachments(), theirs.attachments(), conflicts);
+			if (!conflicts.isEmpty()) return new MergeOutcome(null, conflicts);
 			return new MergeOutcome(add(state, target, "merge " + source.name() + " into " + target.name(), author,
-					List.of(ours.id(), theirs.id()), result.files()), List.of());
+					List.of(ours.id(), theirs.id()), result.files(), attachments), List.of());
 		});
 	}
 

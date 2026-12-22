@@ -1,6 +1,7 @@
 package com.adia.sysmlv2.eval;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
@@ -8,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import com.adia.sysmlv2.Deadline;
 import com.adia.sysmlv2.model.Element;
 import com.adia.sysmlv2.model.Expr;
 import com.adia.sysmlv2.model.Ref;
@@ -34,6 +36,11 @@ public final class Evaluator {
 	private final Set<String> active = new HashSet<>();
 	private int depth;
 	private int steps;
+	/** The occurrence whose own features a plain name in the overrides refers to. */
+	private Instance scope;
+	/** Features whose reading is to be noticed, and whether one was read since they were set. */
+	private Collection<Element> watched = List.of();
+	private boolean watchedRead;
 
 	public Evaluator(Resolver resolver, Map<String, Object> overrides) {
 		this.resolver = resolver;
@@ -49,6 +56,25 @@ public final class Evaluator {
 		Instance result = new Instance(element, parent, "");
 		declared.put(element, result);
 		return result;
+	}
+
+	/** Starts a new independent evaluation: a fresh step budget. */
+	void restart() {
+		steps = 0;
+	}
+
+	/** Sets the evaluated target or case. */
+	void scope(Instance root) {
+		scope = root;
+	}
+
+	void watch(Collection<Element> features) {
+		watched = features;
+		watchedRead = false;
+	}
+
+	boolean watchedRead() {
+		return watchedRead;
 	}
 
 	/** True if the stated value of a quantity feature can be computed and has another dimension. */
@@ -75,6 +101,7 @@ public final class Evaluator {
 	Object evaluate(Expr x, Instance context, Map<Element, Object> locals) {
 		if (++steps > MAX_STEPS) throw new Undetermined("the evaluation is too long");
 		if (depth >= MAX_DEPTH) throw new Undetermined("the recursion limit was reached");
+		if (steps % 256 == 0) Deadline.check();
 		depth++;
 		try {
 			return compute(x, context, locals);
@@ -229,10 +256,14 @@ public final class Evaluator {
 
 	Object feature(Element feature, Instance owner) {
 		String path = owner.path.isEmpty() ? String.valueOf(feature.name) : owner.path + "." + feature.name;
-		Object override = override(feature, path);
+		if (!watchedRead) watchedRead = watched.stream().anyMatch(w -> resolver.redefinesOrIs(feature, w));
+		Object override = override(feature, owner, path);
 		if (override != null) return override;
 		for (Map.Entry<Element, Object> bound : owner.bound.entrySet()) {
-			if (bound.getKey() == feature || resolver.redefinesOrIs(feature, bound.getKey())) return bound.getValue();
+			if (bound.getKey() == feature || resolver.redefinesOrIs(feature, bound.getKey())) {
+				if (bound.getValue() instanceof Undetermined unknown) throw unknown;
+				return bound.getValue();
+			}
 		}
 		String key = System.identityHashCode(feature) + ":" + System.identityHashCode(owner);
 		if (!active.add(key)) throw new Undetermined("'" + feature.name + "' is defined in terms of itself");
@@ -248,11 +279,12 @@ public final class Evaluator {
 	/** The feature, or the nearest redefined one, that states a value. */
 	Element valued(Element feature) {
 		Element current = feature;
-		for (int i = 0; i < 30 && current != null; i++) {
+		for (int i = 0; i < 1000 && current != null; i++) {
 			if (current.value != null) return current;
 			List<Element> redefined = resolver.redefinedFeatures(current);
 			current = redefined.isEmpty() ? null : redefined.get(0);
 		}
+		if (current != null) throw new Undetermined("the redefinitions of '" + feature.name + "' are too many to follow");
 		return null;
 	}
 
@@ -294,8 +326,16 @@ public final class Evaluator {
 				add(result, feature(child, owner));
 			}
 		}
-		if (subsetted) return result;
 		Long lower = bound(feature, true);
+		if (subsetted) {
+			if (lower == null || result.size() >= lower) return result;
+			// Members the model does not name still exist when their number is fixed.
+			if (!lower.equals(upper) || upper > 1000 || feature.metaclass.equals("AttributeUsage")) {
+				throw new Undetermined("not all members of '" + feature.name + "' are known");
+			}
+			while (result.size() < upper) result.add(new Instance(feature, owner, owner.path));
+			return result;
+		}
 		if (upper == null || lower == null || !lower.equals(upper) || upper > 1000
 				|| feature.metaclass.equals("AttributeUsage")) {
 			throw new Undetermined("the content of '" + feature.name + "' is not known");
@@ -325,11 +365,22 @@ public final class Evaluator {
 
 	/* ---- overrides ---- */
 
-	private Object override(Element feature, String path) {
+	/**
+	 * A value measured outside belongs to exactly one feature: named by element id, qualified name or
+	 * dotted path, or by its plain name only when the evaluated target or case itself has it.
+	 */
+	private Object override(Element feature, Instance owner, String path) {
 		if (overrides.isEmpty()) return null;
-		Object raw = overrides.get(path);
-		if (raw == null && feature.qualifiedName != null) raw = overrides.get(feature.qualifiedName);
-		return raw == null ? null : external(raw, feature);
+		String key = null;
+		if (overrides.containsKey(feature.id)) key = feature.id;
+		else if (feature.qualifiedName != null && overrides.containsKey(feature.qualifiedName)) {
+			key = feature.qualifiedName;
+		} else if (path.indexOf('.') > 0 && overrides.containsKey(path)) key = path;
+		else if (owner == scope && feature.name != null && overrides.containsKey(feature.name)) key = feature.name;
+		if (key == null) return null;
+		Object raw = overrides.get(key);
+		if (raw == null) throw new Undetermined("the value given for '" + feature.name + "' is empty");
+		return external(raw, feature);
 	}
 
 	/** A plain number is already in coherent units; {value, unit} is converted. */

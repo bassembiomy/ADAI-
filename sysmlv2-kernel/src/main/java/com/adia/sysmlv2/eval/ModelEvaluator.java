@@ -1,7 +1,8 @@
 package com.adia.sysmlv2.eval;
 
 import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -11,31 +12,58 @@ import com.adia.sysmlv2.model.Element;
 import com.adia.sysmlv2.model.Expr;
 import com.adia.sysmlv2.model.Ref;
 import com.adia.sysmlv2.resolve.Resolver;
+import com.adia.sysmlv2.resolve.Workspace;
 
 /** Decides requirements, constraints, cases and asserted constraints of parts. */
 public final class ModelEvaluator {
+	/* Limits far beyond real models; reaching one makes the result undetermined, never shorter. */
+	private static final int MAX_REQUIREMENT_DEPTH = 500;
+	private static final int MAX_PART_DEPTH = 100;
+	private static final int MAX_CONSTRAINTS = 50_000;
+
+	public static final String MEASURED_UNUSED = "measured values are not used by the requirement";
+
 	private final Resolver resolver;
 	private final Evaluator evaluator;
-	/** All user elements, searched for 'satisfy' relationships. */
-	private final List<Element> elements;
+	private final SubjectBinding subjects;
+	private final Map<String, Object> overrides;
+	/** A file with syntax errors may have lost constraints or relationships. */
+	private final boolean incomplete;
 
-	public ModelEvaluator(Resolver resolver, List<Element> elements, Map<String, Object> overrides) {
-		this.resolver = resolver;
-		this.evaluator = new Evaluator(resolver, overrides);
-		this.elements = elements;
+	public ModelEvaluator(Workspace workspace, Map<String, Object> overrides) {
+		this.resolver = workspace.resolver;
+		this.overrides = overrides == null ? Map.of() : overrides;
+		this.evaluator = new Evaluator(resolver, this.overrides);
+		this.subjects = new SubjectBinding(evaluator, this::closure, workspace.elements);
+		this.incomplete = workspace.diagnostics.stream().anyMatch(d -> d.code().equals("SYNTAX"));
 	}
 
 	public Evaluation evaluate(Element target) {
-		if (isRequirement(target)) return requirement(target, evaluator.instance(target), null);
+		evaluator.restart();
+		return complete(judge(target));
+	}
+
+	private Evaluation judge(Element target) {
+		if (isRequirement(target)) return requirement(target, null, null);
+		evaluator.scope(evaluator.instance(target));
 		if (target.metaclass.contains("Constraint")) return constraintElement(target);
 		if (target.metaclass.startsWith("AnalysisCase")) return analysis(target);
 		if (target.metaclass.contains("Case")) return caseElement(target);
 		return assertions(target);
 	}
 
+	/** A model with parts missing can show a violation, but never that everything holds. */
+	private Evaluation complete(Evaluation evaluation) {
+		if (!incomplete || evaluation.verdict() != Verdict.TRUE) return evaluation;
+		return new Evaluation(Verdict.UNDETERMINED, evaluation.constraints(), "the model has syntax errors",
+				evaluation.result());
+	}
+
 	/** Evaluates a linked free expression in the context of an element. */
 	public Object expression(Element context, Expr expression) {
-		return evaluator.evaluate(expression, evaluator.instance(context));
+		Instance instance = evaluator.instance(context);
+		evaluator.scope(instance);
+		return evaluator.evaluate(expression, instance);
 	}
 
 	private static boolean isRequirement(Element e) {
@@ -52,12 +80,24 @@ public final class ModelEvaluator {
 	private Evaluation caseElement(Element target) {
 		List<Evaluation.Constraint> results = new ArrayList<>();
 		List<Verdict> verdicts = new ArrayList<>();
+		evaluator.watch(ToolBinding.variables(closure(target)));
 		for (Element verify : verifications(target)) {
-			Evaluation evaluation = verification(verify, target);
+			Evaluation evaluation = verify(verify, target);
 			verdicts.add(evaluation.verdict());
 			results.addAll(evaluation.constraints());
 		}
+		boolean measuredRead = evaluator.watchedRead();
+		evaluator.watch(List.of());
 		String message = verdicts.isEmpty() ? "the case verifies no requirement" : null;
+		String tool = ToolBinding.problem(closure(target), overrides);
+		if (tool != null) return new Evaluation(Verdict.UNDETERMINED, results, tool);
+		if (!verdicts.isEmpty() && !measuredRead && ToolBinding.isTool(closure(target))) {
+			return new Evaluation(Verdict.UNDETERMINED, results, MEASURED_UNUSED);
+		}
+		unresolved(closure(target), target, results);
+		if (results.stream().anyMatch(c -> UNRESOLVED.equals(c.role()))) {
+			verdicts.add(Verdict.UNDETERMINED);
+		}
 		return new Evaluation(Verdict.all(verdicts), results, message);
 	}
 
@@ -66,13 +106,18 @@ public final class ModelEvaluator {
 		Evaluation verified = caseElement(target);
 		Evaluation.Result result;
 		Verdict verdict = verified.verdict();
+		String tool = ToolBinding.problem(closure(target), overrides);
+		if (tool != null) {
+			return new Evaluation(Verdict.UNDETERMINED, verified.constraints(), tool,
+					new Evaluation.Result(null, null, tool));
+		}
 		try {
 			Element study = resolver.find("TradeStudies::TradeStudy");
 			Object value;
 			if (study != null && resolver.conforms(target, study)) {
 				value = tradeStudy(target);
 				// The selected alternative meets the study's objective by the way it is selected.
-				if (verified.constraints().isEmpty()) verdict = Verdict.TRUE;
+				if (verifications(target).isEmpty() && verified.constraints().isEmpty()) verdict = Verdict.TRUE;
 			} else {
 				value = returned(target);
 			}
@@ -174,19 +219,71 @@ public final class ModelEvaluator {
 
 	/** Evaluates one 'verify' usage in the context of its case. */
 	public Evaluation verification(Element verify, Element caseElement) {
-		return requirement(verify, evaluator.instance(verify), subject(caseElement));
+		evaluator.restart();
+		evaluator.scope(evaluator.instance(caseElement));
+		String tool = ToolBinding.problem(closure(caseElement), overrides);
+		Evaluation evaluation = verify(verify, caseElement);
+		if (tool != null) return new Evaluation(Verdict.UNDETERMINED, evaluation.constraints(), tool);
+		return complete(evaluation);
+	}
+
+	/**
+	 * The 'verify' usages of a tool case with results that read at least one measured value, or null
+	 * if the case has no results to use.
+	 */
+	public Set<Element> readingMeasuredValues(Element caseElement) {
+		Set<Element> types = closure(caseElement);
+		if (!ToolBinding.isTool(types) || ToolBinding.problem(types, overrides) != null) return null;
+		Set<Element> reading = Collections.newSetFromMap(new IdentityHashMap<>());
+		evaluator.scope(evaluator.instance(caseElement));
+		for (Element verify : verifications(caseElement)) {
+			evaluator.restart();
+			evaluator.watch(ToolBinding.variables(types));
+			verify(verify, caseElement);
+			if (evaluator.watchedRead()) reading.add(verify);
+		}
+		evaluator.watch(List.of());
+		return reading;
+	}
+
+	/** The verify usage is read within this case, so that the case's redefinitions apply to it. */
+	private Evaluation verify(Element verify, Element caseElement) {
+		Instance context = evaluator.instance(caseElement);
+		if (verify.owner != null && verify.owner != caseElement) context = new Instance(verify.owner, context, "");
+		return requirement(verify, context, subject(caseElement));
 	}
 
 	/* ---- requirements ---- */
 
-	private Evaluation requirement(Element requirement, Instance instance, Element caseSubject) {
-		bindSubject(requirement, instance, caseSubject);
+	private Evaluation requirement(Element requirement, Instance context, Element caseSubject) {
+		Element subject = subject(requirement);
+		List<Object> candidates = subjects.candidates(requirement, subject, caseSubject);
 		List<Evaluation.Constraint> results = new ArrayList<>();
-		gather(requirement, instance, results, new HashSet<>());
+		List<Verdict> verdicts = new ArrayList<>();
+		String message = null;
+		for (int i = 0; i < Math.max(1, candidates.size()); i++) {
+			Instance instance = context != null ? new Instance(requirement, context, "")
+					: new Instance(requirement, requirement.owner == null ? null : evaluator.instance(requirement.owner), "");
+			if (context == null) evaluator.scope(instance);
+			Object tested = candidates.isEmpty() ? null : candidates.get(i);
+			if (tested != null) instance.bound.put(subject, tested);
+			Evaluation one = judged(requirement, instance, tested);
+			results.addAll(one.constraints());
+			verdicts.add(one.verdict());
+			if (one.message() != null) message = one.message();
+		}
+		return new Evaluation(Verdict.all(verdicts), results, message);
+	}
+
+	/** The requirement for one tested element. */
+	private Evaluation judged(Element requirement, Instance instance, Object tested) {
+		if (tested == null) tested = statedSubject(requirement, instance);
+		Gathering gathering = new Gathering(tested);
+		gather(requirement, instance, gathering);
 		List<Verdict> required = new ArrayList<>();
 		String message = null;
 		boolean assumed = true;
-		for (Evaluation.Constraint c : results) {
+		for (Evaluation.Constraint c : gathering.results) {
 			if ("assume".equals(c.role())) {
 				if (c.result() != Verdict.TRUE) {
 					assumed = false;
@@ -195,49 +292,23 @@ public final class ModelEvaluator {
 				}
 			} else {
 				required.add(c.result());
+				if (c.text().isEmpty() && c.message() != null) message = c.message();
 			}
 		}
 		if (required.isEmpty()) message = "the requirement has no constraint";
 		Verdict verdict = assumed ? Verdict.all(required) : Verdict.UNDETERMINED;
-		return new Evaluation(verdict, results, message);
+		return new Evaluation(verdict, gathering.results, message);
 	}
 
-	/**
-	 * A subject without a value of its own is the case's subject value or, failing that, the one
-	 * element asserted to satisfy the requirement.
-	 */
-	private void bindSubject(Element requirement, Instance instance, Element caseSubject) {
+	/** The subject value the requirement states itself, handed on to the requirements within it. */
+	private Object statedSubject(Element requirement, Instance instance) {
 		Element subject = subject(requirement);
-		if (subject == null || evaluator.valued(subject) != null) return;
+		if (subject == null || evaluator.valued(subject) == null) return null;
 		try {
-			Element source = caseSubject == null ? null : evaluator.valued(caseSubject);
-			if (source != null) {
-				instance.bound.put(subject, evaluator.evaluate(source.value.expr, evaluator.instance(source.owner)));
-				return;
-			}
-			List<Element> satisfiers = satisfiers(requirement);
-			if (satisfiers.size() != 1) return;
-			Element by = satisfiers.get(0);
-			instance.bound.put(subject, by.value != null
-					? evaluator.evaluate(by.value.expr, evaluator.instance(by.owner)) : evaluator.instance(by));
+			return evaluator.feature(subject, instance);
 		} catch (Undetermined e) {
-			// Left unbound: the constraints that need the subject report why they are undetermined.
+			return e;
 		}
-	}
-
-	private List<Element> satisfiers(Element requirement) {
-		Set<Element> targets = new HashSet<>();
-		targets.add(requirement);
-		requirement.references.forEach(r -> targets.add(r.target));
-		List<Element> result = new ArrayList<>();
-		for (Element e : elements) {
-			if (!e.metaclass.equals("SatisfyRequirementUsage") || e.isNegated
-					|| e.references.stream().noneMatch(r -> targets.contains(r.target))) continue;
-			for (Element.End end : e.ends) {
-				if (end.role.equals("by") && end.ref.target != null) result.add(end.ref.target);
-			}
-		}
-		return result;
 	}
 
 	private Element subject(Element element) {
@@ -249,31 +320,89 @@ public final class ModelEvaluator {
 		return null;
 	}
 
+	/** The state of collecting the constraints of one requirement. */
+	private static final class Gathering {
+		final Object subject;
+		final List<Evaluation.Constraint> results = new ArrayList<>();
+		/** The requirements being expanded, to stop cycles. */
+		final Set<Element> open = Collections.newSetFromMap(new IdentityHashMap<>());
+
+		Gathering(Object subject) {
+			this.subject = subject;
+		}
+	}
+
 	/** Collects assumed and required constraints, nested and referenced requirements included. */
-	private void gather(Element requirement, Instance instance, List<Evaluation.Constraint> results,
-			Set<Element> visited) {
-		if (!visited.add(requirement) || visited.size() > 100) return;
+	private void gather(Element requirement, Instance instance, Gathering into) {
+		if (!into.open.add(requirement)) return;
+		if (into.open.size() > MAX_REQUIREMENT_DEPTH || into.results.size() > MAX_CONSTRAINTS) {
+			into.results.add(undecided(requirement, "require", "the requirement is too large to evaluate completely"));
+		} else {
+			Set<Element> types = closure(requirement);
+			unresolved(types, requirement, into.results);
+			for (Element member : members(types)) {
+				boolean nested = member.metaclass.equals("RequirementUsage") && member.role == null;
+				boolean stated = "assume".equals(member.role) || "require".equals(member.role)
+						|| member.metaclass.equals("AssertConstraintUsage");
+				if (!nested && !stated) continue;
+				Element referenced = member.references.isEmpty() ? null : member.references.get(0).target;
+				Instance own = new Instance(member, instance, instance.path);
+				if (nested || isRequirement(member) || referenced != null && isRequirement(referenced)) {
+					inner(member, own, into);
+				} else {
+					unresolved(Set.of(member), member, into.results);
+					into.results.add(constraint(member, own, "assume".equals(member.role) ? "assume" : "require"));
+				}
+			}
+		}
+		into.open.remove(requirement);
+	}
+
+	/** A requirement within another is about the same tested element and must itself state something. */
+	private void inner(Element member, Instance own, Gathering into) {
+		Element subject = subject(member);
+		if (into.subject != null && subject != null && evaluator.valued(subject) == null) {
+			own.bound.put(subject, into.subject);
+		}
+		int before = into.results.size();
+		boolean cycle = into.open.contains(member);
+		gather(member, own, into);
+		boolean states = into.results.subList(before, into.results.size()).stream()
+				.anyMatch(c -> !"assume".equals(c.role()));
+		if (!states && !cycle) {
+			into.results.add(undecided(member, "require",
+					"the requirement " + (member.name == null ? "" : "'" + member.name + "' ") + "has no constraint"));
+		}
+	}
+
+	private List<Element> members(Set<Element> types) {
 		List<Element> members = new ArrayList<>();
-		for (Element type : closure(requirement)) {
+		for (Element type : types) {
 			for (Element child : type.children) {
 				if (members.stream().noneMatch(m -> resolver.redefinesOrIs(m, child))) members.add(child);
 			}
 		}
-		for (Element member : members) {
-			boolean nested = member.metaclass.equals("RequirementUsage") && member.role == null;
-			boolean stated = "assume".equals(member.role) || "require".equals(member.role)
-					|| member.metaclass.equals("AssertConstraintUsage");
-			if (!nested && !stated) continue;
-			Element referenced = member.references.isEmpty() ? null : member.references.get(0).target;
-			Instance own = new Instance(member, instance, instance.path);
-			if (referenced != null && isRequirement(referenced)) {
-				gather(referenced, evaluator.instance(referenced), results, visited);
-			} else if (nested || isRequirement(member)) {
-				gather(member, own, results, visited);
-			} else {
-				results.add(constraint(member, own, "assume".equals(member.role) ? "assume" : "require"));
+		return members;
+	}
+
+	private static final String UNRESOLVED = "unresolved";
+
+	/** A name that cannot be found may have stood for constraints or values. */
+	private void unresolved(Set<Element> types, Element reportedOn, List<Evaluation.Constraint> into) {
+		for (Element type : types) {
+			for (List<Ref> refs : List.of(type.types, type.specializes, type.references, type.redefines)) {
+				for (Ref ref : refs) {
+					if (ref.target == null) {
+						into.add(undecided(reportedOn, UNRESOLVED, "'" + ref.text + "' is not resolved"));
+						return;
+					}
+				}
 			}
 		}
+	}
+
+	private static Evaluation.Constraint undecided(Element element, String role, String message) {
+		return new Evaluation.Constraint(element.id, "", role, Verdict.UNDETERMINED, List.of(), message);
 	}
 
 	/* ---- constraints ---- */
@@ -303,7 +432,7 @@ public final class ModelEvaluator {
 	/** The element, or the constraint it specializes or references, that states an expression. */
 	private Element stated(Element element, int level) {
 		if (element.expression != null) return element;
-		if (level > 10) return null;
+		if (level > 100) return null;
 		for (Element general : resolver.generals(element)) {
 			Element found = general.isLibrary ? null : stated(general, level + 1);
 			if (found != null) return found;
@@ -333,7 +462,7 @@ public final class ModelEvaluator {
 	/** An element is false if a constraint it asserts, or one of its composite parts asserts, is false. */
 	private Evaluation assertions(Element target) {
 		List<Evaluation.Constraint> results = new ArrayList<>();
-		assertions(target, evaluator.instance(target), results, new HashSet<>(), 0);
+		assertions(target, evaluator.instance(target), results, Collections.newSetFromMap(new IdentityHashMap<>()), 0);
 		String message = results.isEmpty() ? "no constraint is asserted" : null;
 		return new Evaluation(Verdict.all(results.stream().map(Evaluation.Constraint::result).toList()), results,
 				message);
@@ -341,14 +470,13 @@ public final class ModelEvaluator {
 
 	private void assertions(Element element, Instance instance, List<Evaluation.Constraint> results,
 			Set<Element> path, int level) {
-		if (level > 6 || results.size() > 500) return;
-		List<Element> members = new ArrayList<>();
-		for (Element type : closure(element)) {
-			for (Element child : type.children) {
-				if (members.stream().noneMatch(m -> resolver.redefinesOrIs(m, child))) members.add(child);
-			}
+		if (level > MAX_PART_DEPTH || results.size() > MAX_CONSTRAINTS) {
+			results.add(undecided(element, "assert", "the structure is too large to evaluate completely"));
+			return;
 		}
-		for (Element member : members) {
+		Set<Element> types = closure(element);
+		unresolved(types, element, results);
+		for (Element member : members(types)) {
 			if (member.metaclass.equals("AssertConstraintUsage")) {
 				results.add(constraint(member, new Instance(member, instance, instance.path), "assert"));
 			} else if (isPart(member) && path.add(member)) {

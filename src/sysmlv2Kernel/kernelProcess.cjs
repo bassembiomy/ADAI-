@@ -90,7 +90,7 @@ function createKernelHost({
       let proc;
       try {
         fs.mkdirSync(dataDir, { recursive: true });
-        proc = spawn(java, ['-jar', layout.jar, '--port', '0', '--library', layout.library,
+        proc = spawn(java, ['-Xmx512m', '-jar', layout.jar, '--port', '0', '--library', layout.library,
           '--adia-library', layout.adiaLibrary, '--data', dataDir],
         { shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: { ...env, ADIA_KERNEL_TOKEN: launchToken } });
       } catch (error) {

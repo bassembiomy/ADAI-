@@ -23,6 +23,9 @@ final class StructureRules extends Rules {
 			multiplicity(e);
 			connectorEnds(e);
 			subjectOrder(e);
+			singleSubject(e);
+			returnPlacement(e);
+			referentialOwners(e);
 			units(e);
 		}
 	}
@@ -97,6 +100,31 @@ final class StructureRules extends Rules {
 			} else if (member.direction != null || "actor".equals(member.role) || "stakeholder".equals(member.role)) {
 				parameterSeen = true;
 			}
+		}
+	}
+
+	private void singleSubject(Element e) {
+		e.children.stream().filter(member -> "subject".equals(member.role)).skip(1)
+				.forEach(member -> error("SUBJECT_COUNT", "only one subject is allowed", member));
+	}
+
+	/** Only calculations, cases, constraints and requirements have a return parameter. */
+	private void returnPlacement(Element e) {
+		if (!"return".equals(e.role) || e.owner == null) return;
+		String owner = e.owner.metaclass;
+		boolean computes = List.of("Calculation", "Case", "Constraint", "Function", "Predicate", "Expression",
+				"Requirement", "Concern", "Viewpoint").stream().anyMatch(owner::contains);
+		if (!computes) error("RETURN_PLACEMENT", "a return parameter needs a calculation or a case", e);
+	}
+
+	/** Attributes hold values and ports are interaction points: neither is made of parts or items. */
+	private void referentialOwners(Element e) {
+		boolean composite = (e.metaclass.equals("PartUsage") || e.metaclass.equals("ItemUsage")) && !e.isReference
+				&& !e.isEnd && e.direction == null && e.role == null;
+		if (!composite || e.owner == null) return;
+		String owner = e.owner.metaclass;
+		if (owner.startsWith("Attribute") || owner.startsWith("Port") || owner.startsWith("ConjugatedPort")) {
+			error("COMPOSITE_FEATURE", label(e) + " must be a reference ('ref') within " + owner, e);
 		}
 	}
 

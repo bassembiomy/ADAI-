@@ -248,14 +248,17 @@ final class CmRoutes {
 	private Object commitFiles(Request r) {
 		Map<?, ?> body = r.object();
 		Commit commit = repository.commitFiles(r.param("p"), text(body, "branchId", null),
-				text(body, "description", ""), text(body, "author", ""), Request.files(body));
+				text(body, "description", ""), text(body, "author", ""), Request.files(body),
+				body.get("attachments"));
 		return Reply.created(commit(r.param("p"), commit));
 	}
 
 	private Object files(Request r) {
 		Commit commit = repository.commit(r.param("p"), r.param("c"));
-		return ElementView.object("files",
+		Map<String, Object> out = ElementView.object("files",
 				commit.files().stream().map(f -> ElementView.object("path", f.path, "text", f.text)).toList());
+		if (commit.attachments() != null) out.put("attachments", commit.attachments());
+		return out;
 	}
 
 	private Object merge(Request r) {

@@ -9,6 +9,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import com.adia.sysmlv2.Deadline;
+
 import com.adia.sysmlv2.model.Element;
 import com.adia.sysmlv2.model.Expr;
 import com.adia.sysmlv2.model.Ref;
@@ -36,6 +38,11 @@ public final class Resolver {
 	private final Set<Ref> resolving = new HashSet<>();
 	private final Map<Element, Set<String>> visiting = new IdentityHashMap<>();
 	private final Set<Element> expanding = new HashSet<>();
+	/**
+	 * Names already searched for in vain within the current lookup. Without this, packages that import
+	 * each other are searched once per path between them, which grows exponentially.
+	 */
+	private final Map<Element, Set<String>> exhausted = new IdentityHashMap<>();
 	/** Number of lookups abandoned because of a cycle; partial answers are never memoized. */
 	private int cuts;
 	private int depth;
@@ -174,10 +181,12 @@ public final class Resolver {
 		}
 		Set<String> names = visiting.computeIfAbsent(namespace, k -> new HashSet<>(4));
 		String key = access.ordinal() + name;
-		if (depth > MAX_DEPTH || !names.add(key)) {
+		String search = exclude == null ? key : key + '/' + System.identityHashCode(exclude);
+		if (depth > MAX_DEPTH || exhausted.getOrDefault(namespace, Set.of()).contains(search) || !names.add(key)) {
 			cuts++;
 			return null;
 		}
+		Deadline.check();
 		depth++;
 		int before = cuts;
 		Element found = inherited(namespace, name, access, exclude);
@@ -185,6 +194,8 @@ public final class Resolver {
 		depth--;
 		names.remove(key);
 		if (found != exclude && (found != null || before == cuts)) cache.put(name, found);
+		else if (found == null) exhausted.computeIfAbsent(namespace, k -> new HashSet<>(4)).add(search);
+		if (depth == 0) exhausted.clear();
 		return found == exclude ? null : found;
 	}
 
@@ -222,7 +233,7 @@ public final class Resolver {
 	/** True if {@code feature} redefines {@code other}, directly or indirectly. */
 	private boolean redefines(Element feature, Element other) {
 		Element current = feature;
-		for (int i = 0; i < 20 && current != null; i++) {
+		for (int i = 0; i < 1000 && current != null; i++) {
 			if (current != feature && current == other) return true;
 			Element next = null;
 			for (Ref ref : current.redefines) {

@@ -59,8 +59,7 @@ final class TraceRoutes {
 	private Object evaluate(Request request) {
 		Map<?, ?> body = request.object();
 		Workspace workspace = workspace(body);
-		ModelEvaluator evaluator = new ModelEvaluator(workspace.resolver, workspace.elements,
-				overrides(body.get("overrides")));
+		ModelEvaluator evaluator = new ModelEvaluator(workspace, overrides(body.get("overrides")));
 		Evaluation evaluation = evaluator.evaluate(element(workspace, body, "targetId"));
 		Map<String, Object> out = ElementView.object("verdict", evaluation.verdict().text(), "constraints",
 				constraints(evaluation.constraints()));
@@ -99,8 +98,7 @@ final class TraceRoutes {
 		new Linker(workspace.resolver, problems).expression(expression, context);
 		if (!problems.isEmpty()) return undetermined(problems.get(0).message());
 		try {
-			Object value = new ModelEvaluator(workspace.resolver, workspace.elements, overrides).expression(context,
-					expression);
+			Object value = new ModelEvaluator(workspace, overrides).expression(context, expression);
 			return ElementView.object("value", Values.json(value), "unit", Values.unit(value), "undetermined", false);
 		} catch (Undetermined e) {
 			return undetermined(e.getMessage());

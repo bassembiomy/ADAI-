@@ -18,3 +18,7 @@
 - 2026-12-22: opt-in external OMG API access and Help section done. Five help tests (helpCoverage x2, moduleTopics, notationReference,
   referenceTopics) fail identically on f5aa47d, before SysML v2. Baseline for the final regression comparison: f5aa47d.
 - Open: U4 (layout, v1 tabs hidden in v2, missing notation, browser tests), then full regression against the baseline and an independent review.
+- 2026-12-22: independent review found 12 defects (4 false-TRUE paths, data loss, slow resolution). Kernel part fixed and gated by
+  `kernelReview.acceptance.test.ts` and `kernelVerdictOracle.acceptance.test.ts` (random models against an independent oracle).
+  App part (U5: canvas ids, stale verdicts, edit races, drafts, history bundle, chart restore, elkjs routing) in progress.
+- Rule: a verdict is `true` only if every check was made on resolved, measured data. Anything missing, truncated, unused or failed is `undetermined`.

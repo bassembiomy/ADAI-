@@ -15,6 +15,7 @@ import java.util.concurrent.Executors;
 import java.util.function.BiPredicate;
 import java.util.function.Supplier;
 
+import com.adia.sysmlv2.Deadline;
 import com.adia.sysmlv2.cm.CmException;
 import com.adia.sysmlv2.json.Json;
 import com.sun.net.httpserver.HttpExchange;
@@ -28,6 +29,7 @@ final class Listener {
 
 	private static final int MAX_BODY = 32 * 1024 * 1024;
 	private static final long STACK_BYTES = 16L * 1024 * 1024;
+	private static final long DEADLINE_MILLIS = Long.getLong("adia.deadlineMillis", 30_000);
 
 	private final HttpServer server;
 	private final ExecutorService pool;
@@ -66,12 +68,15 @@ final class Listener {
 		try (exchange) {
 			try {
 				Object result = dispatch(exchange);
+				Deadline.clear();
 				if (result instanceof Reply custom) {
 					custom.headers().forEach(exchange.getResponseHeaders()::set);
 					reply(exchange, custom.status(), custom.body());
 				} else {
 					reply(exchange, 200, result);
 				}
+			} catch (Deadline.Expired e) {
+				reply(exchange, 503, error("TIMEOUT", e.getMessage()));
 			} catch (CmException e) {
 				reply(exchange, e.status, error(new ApiException(e.status, e.code, e.getMessage())));
 			} catch (ApiException e) {
@@ -98,8 +103,10 @@ final class Listener {
 		if (!rules.permits().test(exchange.getRequestMethod(), path)) {
 			throw new ApiException(403, "READ_ONLY", "External access is read-only");
 		}
-		return match.handler().apply(
-				Request.of(path, match.params(), exchange.getRequestURI().getRawQuery(), body(exchange)));
+		Request request = Request.of(path, match.params(), exchange.getRequestURI().getRawQuery(), body(exchange));
+		// The budget is for computing the answer, not for receiving the request.
+		Deadline.start(DEADLINE_MILLIS);
+		return match.handler().apply(request);
 	}
 
 	private static void checkHost(String host) {
