@@ -1,8 +1,10 @@
 package com.adia.sysmlv2.eval;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -32,6 +34,8 @@ public final class ModelEvaluator {
 	private final Map<Bindings.Assertion, Verdict> assertedResults = new HashMap<>();
 	private final Map<String, Object> overrides;
 	private final Taint taint;
+	/** A measured value that names nothing: the value meant to replace a nominal one was not used. */
+	private final String stray;
 	/** The elements the current evaluation rests on, besides the features it reads. */
 	private final Set<Element> involved = new LinkedHashSet<>();
 
@@ -52,6 +56,35 @@ public final class ModelEvaluator {
 		this.evaluator.occurrences(occurrences);
 		this.subjects = new SubjectBinding(evaluator, occurrences, this::closure, workspace.elements);
 		this.taint = new Taint(workspace);
+		this.stray = stray(workspace, this.overrides.keySet());
+	}
+
+	/**
+	 * The requirements a 'satisfy' claims: the one it references or specializes, and the one it
+	 * declares itself.
+	 */
+	public static List<Element> satisfied(Element satisfy) {
+		List<Element> result = new ArrayList<>();
+		for (List<Ref> refs : List.of(satisfy.references, satisfy.specializes)) {
+			refs.stream().filter(r -> r.target != null && !r.target.isLibrary).forEach(r -> result.add(r.target));
+		}
+		if (satisfy.declaredName != null || satisfy.declaredShortName != null || satisfy.references.isEmpty()) {
+			result.add(satisfy);
+		}
+		return result;
+	}
+
+	/** A key that is no id, qualified name, feature name or path of feature names; null if all are. */
+	private static String stray(Workspace workspace, Set<String> keys) {
+		if (keys.isEmpty()) return null;
+		Set<String> known = new HashSet<>();
+		for (Element e : workspace.elements) {
+			known.add(e.id);
+			known.add(e.qualifiedName);
+			known.add(e.name);
+		}
+		return keys.stream().filter(key -> !known.contains(key)
+				&& !Arrays.stream(key.split("\\.")).allMatch(known::contains)).findFirst().orElse(null);
 	}
 
 	public Evaluation evaluate(Element target) {
@@ -87,7 +120,8 @@ public final class ModelEvaluator {
 	private Evaluation complete(Evaluation evaluation) {
 		if (evaluation.verdict() != Verdict.TRUE) return evaluation;
 		involved.addAll(evaluator.touched);
-		String obstacle = taint.obstacle(involved);
+		String obstacle = stray != null ? "the value given for '" + stray + "' matches nothing in the model"
+				: taint.obstacle(involved);
 		if (obstacle == null) {
 			Set<Element> done = new LinkedHashSet<>(evaluated);
 			done.addAll(evaluator.touched);
@@ -139,10 +173,10 @@ public final class ModelEvaluator {
 		}
 		evaluator.watch(List.of());
 		if (verdicts.isEmpty()) {
-			List<Evaluation.Constraint> own = caseConstraints(target);
-			results.addAll(own);
-			if (!own.isEmpty()) verdicts.add(combined(own).verdict());
-			message = "the case verifies no requirement";
+			Evaluation own = ownContent(target);
+			results.addAll(own.constraints());
+			if (!own.constraints().isEmpty()) verdicts.add(own.verdict());
+			message = own.message() != null ? own.message() : "the case verifies no requirement";
 		}
 		String problem = ToolBinding.problem(types, overrides);
 		if (problem != null) return new Evaluation(Verdict.UNDETERMINED, results, problem);
@@ -151,6 +185,28 @@ public final class ModelEvaluator {
 			verdicts.add(Verdict.UNDETERMINED);
 		}
 		return new Evaluation(Verdict.all(verdicts), results, message);
+	}
+
+	/** What a case that verifies nothing states, about its subject or else every use of its type. */
+	private Evaluation ownContent(Element target) {
+		Element subject = subject(target);
+		SubjectBinding.Candidates judgedOn = subjects.candidates(target, subject, null);
+		Uses uses = new Uses(judgedOn.unclaimed());
+		List<Evaluation.Constraint> results = new ArrayList<>();
+		List<Verdict> verdicts = new ArrayList<>();
+		Instance root = evaluator.instance(target);
+		for (int i = 0; i < Math.max(1, judgedOn.values().size()); i++) {
+			Object tested = judgedOn.values().isEmpty() ? null : judgedOn.values().get(i);
+			if (tested != null) root.bound.put(subject, tested);
+			evaluator.testing(tested instanceof Instance part ? part : null);
+			List<Evaluation.Constraint> own = caseConstraints(target);
+			if (tested != null) root.bound.remove(subject);
+			results.addAll(own);
+			Verdict verdict = combined(own).verdict();
+			verdicts.add(verdict);
+			uses.add(tested, verdict);
+		}
+		return uses.decide(new Evaluation(Verdict.all(verdicts), results, null));
 	}
 
 	/* ---- what the case itself states ---- */
@@ -458,7 +514,9 @@ public final class ModelEvaluator {
 	private Evaluation requirement(Element requirement, Instance context, Element caseElement) {
 		Element caseSubject = caseElement == null ? null : subject(caseElement);
 		Element subject = subject(requirement);
-		List<Object> candidates = subjects.candidates(requirement, subject, caseSubject);
+		SubjectBinding.Candidates judgedOn = subjects.candidates(requirement, subject, caseSubject);
+		List<Object> candidates = judgedOn.values();
+		Uses uses = new Uses(judgedOn.unclaimed());
 		List<Object> homes = homes(requirement);
 		List<Evaluation.Constraint> results = new ArrayList<>();
 		List<Verdict> verdicts = new ArrayList<>();
@@ -480,6 +538,8 @@ public final class ModelEvaluator {
 			Object tested = candidates.isEmpty() ? null : candidates.get(i);
 			if (tested != null) instance.bound.put(subject, tested);
 			if (tested instanceof Instance part && ownFailure == null) ownFailure = ownConstraint(part);
+			evaluator.testing(tested instanceof Instance part ? part : null);
+			int first = verdicts.size();
 			Evaluation one = judged(requirement, instance, tested);
 			results.addAll(one.constraints());
 			verdicts.add(one.verdict());
@@ -497,9 +557,40 @@ public final class ModelEvaluator {
 					if (stated.verdict() != Verdict.TRUE && stated.message() != null) message = stated.message();
 				}
 			}
+			uses.add(tested, Verdict.all(verdicts.subList(first, verdicts.size())));
 		}
 		if (ownFailure != null) message = message == null ? ownFailure : message + "; " + ownFailure;
-		return new Evaluation(Verdict.all(verdicts), results, message);
+		return uses.decide(new Evaluation(Verdict.all(verdicts), results, message));
+	}
+
+	/**
+	 * Judging every use of a type, because none is claimed: they prove the requirement only together,
+	 * and one that fails does not say that the design element meant to satisfy it does.
+	 */
+	private final class Uses {
+		private final String unclaimed;
+		private boolean read;
+		private String failing;
+
+		Uses(String unclaimed) {
+			this.unclaimed = unclaimed;
+		}
+
+		/** Records the outcome of the use judged last. */
+		void add(Object use, Verdict verdict) {
+			read |= evaluator.testedRead();
+			evaluator.testing(null);
+			if (unclaimed == null || verdict == Verdict.TRUE || failing != null) return;
+			String name = use instanceof Instance i ? "'" + i.path + "'" : "one use";
+			failing = name + (verdict == Verdict.FALSE ? " does not meet it" : " cannot be decided");
+		}
+
+		Evaluation decide(Evaluation evaluation) {
+			// Without reading the tested element, every use gives the same verdict.
+			if (failing == null || !read) return evaluation;
+			return new Evaluation(Verdict.UNDETERMINED, evaluation.constraints(), unclaimed + ", and " + failing,
+					evaluation.result());
+		}
 	}
 
 	/**
@@ -527,7 +618,7 @@ public final class ModelEvaluator {
 		if (usage.references.isEmpty()) return List.of();
 		Ref ref = usage.references.get(0);
 		Element declaring = ref.target == null ? null : ref.target.owner;
-		if (declaring == null || !Occurrences.isOccurrence(declaring)) return List.of();
+		if (declaring == null || !Occurrences.isDesign(declaring)) return List.of();
 		try {
 			int steps = Occurrences.steps(ref);
 			return steps > 1 ? occurrences.of(ref, usage.owner, steps - 1) : occurrences.of(declaring);

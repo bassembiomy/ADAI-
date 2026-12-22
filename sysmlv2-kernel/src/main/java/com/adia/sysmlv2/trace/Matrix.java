@@ -106,12 +106,19 @@ public final class Matrix {
 			Map<Element, Set<String>> refinedBy, Map<Element, Set<String>> allocatedTo) {
 	}
 
-	/** Declared requirement usages (also those declared where they are verified), and identified definitions that nothing uses yet. */
+	/**
+	 * Every requirement usage the model declares, wherever it declares it, and identified definitions
+	 * that nothing uses yet. A usage that only refers to another is not one of its own.
+	 */
 	private List<Element> requirements(Set<Element> used) {
 		return workspace.elements.stream().filter(e -> {
-			if (e.metaclass.equals("RequirementUsage")) {
-				boolean declared = e.role == null || "verify".equals(e.role) && e.declaredName != null;
-				return declared && e.references.isEmpty();
+			if (e.metaclass.equals("SatisfyRequirementUsage")) {
+				return e.references.isEmpty() || e.declaredName != null || e.declaredShortName != null;
+			}
+			if (e.metaclass.equals("RequirementUsage") || e.metaclass.equals("ConcernUsage")
+					|| e.metaclass.equals("ViewpointUsage")) {
+				if ("objective".equals(e.role) || "subject".equals(e.role)) return false;
+				return e.references.isEmpty() || e.declaredName != null || e.declaredShortName != null;
 			}
 			return e.metaclass.equals("RequirementDefinition") && e.declaredShortName != null && !used.contains(e);
 		}).toList();

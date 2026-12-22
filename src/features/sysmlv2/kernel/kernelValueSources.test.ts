@@ -111,3 +111,42 @@ describe('value sources', () => {
     expect(await verdict(model, 's.spare.temp')).toBe('false');
   });
 });
+
+// A missing or unfollowed thing must never be replaced by a default that then passes.
+describe('no fallback to a default', () => {
+  const motor = 'part def Motor { attribute temp : Real default 20.0; }';
+  const judged = async (body: string, results?: unknown) => {
+    const text = `package M { private import ScalarValues::*;\n${body}\n}`;
+    const reply = await k.call('POST', '/adia/v1/matrix', { files: [{ path: 'm.sysml', text }], results });
+    return reply.body.rows.find((row: { name: string }) => row.name === 'r').verdict as string;
+  };
+  const req = (type: string, constraint: string, satisfy = '') =>
+    `requirement r { doc /* It shall. */ subject m : ${type}; require constraint { ${constraint} } } ${satisfy}
+     verification def T { objective { verify r; } }`;
+
+  it.each<[string, (hot: string) => string]>([
+    ['a ref part that states values', v => `${motor} ref part d : Motor { attribute :>> temp = ${v}; } ${req('Motor', 'm.temp <= 100.0')}`],
+    ['a subject typed by an attribute definition', v => `attribute def Budget { attribute w : Real default 20.0; } attribute b : Budget { attribute :>> w = ${v}; } ${req('Budget', 'm.w <= 100.0')}`],
+    ['a subject subsetting a many-valued part', v => `${motor} part def Car { part wheels : Motor [2]; } part car : Car { part :>> wheels { attribute :>> temp = ${v}; } }
+      requirement r { doc /* It shall. */ subject m :> car.wheels; require constraint { m.temp <= 100.0 } } verification def T { objective { verify r; } }`],
+    ['a satisfier subsetting a many-valued part', v => `${motor} part def Car { part wheels : Motor [2]; } part car : Car { part :>> wheels { attribute :>> temp = ${v}; } }
+      part q :> car.wheels; ${req('Motor', 'm.temp <= 100.0', 'satisfy r by q;')}`],
+    ['a calculation of a used definition called from outside', v => `part def D { attribute hot : Real default 20.0; calc def f { return : Real = hot; } calc g : f; } part d : D { attribute :>> hot = ${v}; }
+      requirement r { doc /* It shall. */ require constraint { D::g() <= 100.0 } } verification def T { objective { verify r; } }`],
+  ])('%s', async (_name, model) => {
+    expect(await judged(model('150.0'))).not.toBe('true');
+  });
+
+  it('a satisfier that has no occurrence proves nothing', async () => {
+    expect(await judged(`${motor} part none : Motor [0]; ${req('Motor', 'm.temp <= 100.0', 'satisfy r by none;')}`)).toBe('undetermined');
+  });
+
+  it('a measured value under a name the model does not have is not silently dropped', async () => {
+    const model = `${motor} part d : Motor; ${req('Motor', 'm.temp <= 100.0', 'satisfy r by d;')}`;
+    const text = `package M { private import ScalarValues::*;\n${model}\n}`;
+    const analyzed = (await k.call('POST', '/adia/v1/analyze', { files: [{ path: 'm.sysml', text }] })).body;
+    const id = analyzed.elements.find((e: { qualifiedName: string }) => e.qualifiedName === 'M::T').id;
+    expect(await judged(model, { [id]: { overrides: { 'd.tmep': 150 } } })).toBe('undetermined');
+    expect(await judged(model, { [id]: { overrides: { 'd.temp': 150 } } })).not.toBe('true');
+  });
+});

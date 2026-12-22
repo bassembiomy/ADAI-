@@ -28,6 +28,18 @@ final class SubjectBinding {
 		}
 	}
 
+	/**
+	 * What to judge on, one evaluation each. {@code unclaimed} is set when nothing claims to satisfy
+	 * the requirement and the values are therefore every use of the subject's type.
+	 */
+	record Candidates(List<Object> values, String unclaimed) {
+		static final Candidates NONE = new Candidates(List.of(), null);
+
+		static Candidates of(Object value) {
+			return new Candidates(List.of(value), null);
+		}
+	}
+
 	private final Occurrences occurrences;
 	private final Map<Element, List<Satisfier>> satisfiers = new IdentityHashMap<>();
 	/** Requirements some 'satisfy' of which names a satisfier that cannot be found. */
@@ -52,56 +64,85 @@ final class SubjectBinding {
 		}
 		Satisfier by = named != null ? new Satisfier(e, named)
 				: unresolved == null && e.owner != null && !e.owner.isNamespaceOnly() ? new Satisfier(e, null) : null;
-		List<Element> targets = new ArrayList<>(e.references.stream().map(r -> r.target).toList());
-		if (targets.isEmpty()) targets.add(e);
-		for (Element target : targets) {
+		for (Element target : ModelEvaluator.satisfied(e)) {
 			if (by != null) satisfiers.computeIfAbsent(target, k -> new ArrayList<>(1)).add(by);
 			if (unresolved != null) broken.put(target, unresolved);
 		}
 	}
 
 	/**
-	 * The values to judge the requirement on, one evaluation each. Empty when nothing outside the
-	 * requirement says what is tested. An {@link Undetermined} entry stands for a value that cannot
-	 * be computed: it must not be replaced by the declared defaults.
+	 * The values to judge the requirement on. None when nothing outside the requirement says what is
+	 * tested. An {@link Undetermined} entry stands for a value that cannot be computed: it must not be
+	 * replaced by the declared defaults.
 	 */
-	List<Object> candidates(Element requirement, Element subject, Element caseSubject) {
-		if (subject == null || evaluator.valued(subject) != null) return List.of();
+	Candidates candidates(Element requirement, Element subject, Element caseSubject) {
+		if (subject == null || evaluator.valued(subject) != null) return Candidates.NONE;
 		List<Element> types = List.of();
 		if (caseSubject != null) {
 			Element valued = evaluator.valued(caseSubject);
 			if (valued != null) {
-				return List.of(attempt(() -> evaluator.raw(valued.value.expr, evaluator.instance(valued.owner), Map.of())));
+				return Candidates.of(
+						attempt(() -> evaluator.raw(valued.value.expr, evaluator.instance(valued.owner), Map.of())));
 			}
-			if (isSpecific(caseSubject)) return List.of(attempt(() -> evaluator.instance(caseSubject)));
-			types = declaredTypes(caseSubject);
+			if (isSpecific(caseSubject)) return Candidates.of(attempt(() -> evaluator.instance(caseSubject)));
+			types = occurrences.typesOf(caseSubject);
 		}
+		boolean typedByCase = !types.isEmpty();
+		if (!typedByCase) types = occurrences.typesOf(subject);
 		Set<Element> targets = new LinkedHashSet<>();
 		targets.add(requirement);
 		requirement.references.forEach(r -> targets.add(r.target));
 		Set<Satisfier> found = new LinkedHashSet<>();
 		for (Element target : targets) {
 			String missing = broken.get(target);
-			if (missing != null) return List.of(new Undetermined("the satisfier '" + missing + "' is not resolved"));
+			if (missing != null) {
+				return Candidates.of(new Undetermined("the satisfier '" + missing + "' is not resolved"));
+			}
 			found.addAll(satisfiers.getOrDefault(target, List.of()));
 		}
 		List<Object> values = new ArrayList<>();
+		String foreign = null;
 		for (Satisfier satisfier : found) {
 			Element by = satisfier.element();
 			boolean conforms = types.stream().allMatch(type -> evaluator.resolver.conforms(by, type));
-			if (!conforms) continue;
+			// A part without a type of its own may be meant to be one, and is judged as claimed.
+			if (!conforms && (typedByCase || !by.types.isEmpty())) {
+				foreign = by.name;
+				continue;
+			}
 			try {
 				evaluator.requireUnwritten(by);
-				values.addAll(satisfier.by() == null ? occurrences.of(by)
-						: occurrences.of(satisfier.by(), satisfier.satisfy().owner, Occurrences.steps(satisfier.by())));
+				List<Object> those = satisfier.by() == null ? occurrences.of(by)
+						: occurrences.of(satisfier.by(), satisfier.satisfy().owner, Occurrences.steps(satisfier.by()));
+				if (those.isEmpty()) those = List.of(new Undetermined("'" + by.name + "' has no occurrence"));
+				values.addAll(those);
 			} catch (Undetermined e) {
 				values.add(e);
 			}
 		}
-		if (values.isEmpty() && !types.isEmpty()) return List.of(attempt(() -> evaluator.instance(caseSubject)));
-		// A subject that says itself what it stands for must hold there too.
-		if (!values.isEmpty() && !(subject.specializes.isEmpty() && subject.references.isEmpty())) values.add(null);
-		return values;
+		boolean alias = !(subject.specializes.isEmpty() && subject.references.isEmpty());
+		if (!values.isEmpty()) {
+			// A subject that says itself what it stands for must hold there too.
+			if (alias) values.add(null);
+			return new Candidates(values, null);
+		}
+		Ref many = Occurrences.memberOfMany(subject);
+		if (many != null) {
+			List<Object> members = occurrences.of(many, subject.owner, Occurrences.steps(many));
+			return members.isEmpty() ? Candidates.of(new Undetermined("'" + many.text + "' has no members"))
+					: new Candidates(members, null);
+		}
+		if (!alias && !isSpecific(subject)) {
+			List<Object> uses = occurrences.ofUses(types);
+			if (uses.isEmpty() && occurrences.hasUses(types)) {
+				return Candidates.of(new Undetermined("the uses of the subject's type have no occurrence"));
+			}
+			if (!uses.isEmpty()) {
+				return new Candidates(uses, "no design element is claimed to satisfy the requirement"
+						+ (foreign == null ? "" : " ('" + foreign + "' named by 'satisfy' is of another type)"));
+			}
+		}
+		return typedByCase ? Candidates.of(attempt(() -> evaluator.instance(caseSubject))) : Candidates.NONE;
 	}
 
 	private static Object attempt(java.util.function.Supplier<Object> value) {
@@ -123,16 +164,5 @@ final class SubjectBinding {
 			}
 		}
 		return false;
-	}
-
-	private List<Element> declaredTypes(Element caseSubject) {
-		List<Element> result = new ArrayList<>();
-		for (Element type : closure.apply(caseSubject)) {
-			if (type.isDefinition()) continue;
-			for (Ref ref : type.types) {
-				if (ref.target != null && !ref.target.isLibrary) result.add(ref.target);
-			}
-		}
-		return result;
 	}
 }

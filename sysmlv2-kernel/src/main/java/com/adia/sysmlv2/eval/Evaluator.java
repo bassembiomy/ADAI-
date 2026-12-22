@@ -48,6 +48,9 @@ public final class Evaluator {
 	/** Equalities the model states between features of a usage context. */
 	private Bindings bindings;
 	private Occurrences occurrences;
+	/** The element a requirement is being judged on, and whether any stated value of it was read. */
+	private Instance tested;
+	private boolean testedRead;
 	/** The paths of the features read since the last reset, when the model asserts anything. */
 	final Set<List<Element>> read = new LinkedHashSet<>();
 	private final Set<List<Element>> solving = new HashSet<>();
@@ -72,6 +75,24 @@ public final class Evaluator {
 		Instance result = new Instance(element, parent, "");
 		declared.put(element, result);
 		return result;
+	}
+
+	void testing(Instance element) {
+		tested = element;
+		testedRead = false;
+	}
+
+	boolean testedRead() {
+		return testedRead;
+	}
+
+	/** True if the element is, or is within, a definition that the model uses. */
+	boolean isSharedContent(Element element) {
+		return occurrences != null && occurrences.isUsedDefinitionContent(element);
+	}
+
+	private void noteTested(Instance from) {
+		for (Instance i = from; tested != null && i != null; i = i.parent) testedRead |= i == tested;
 	}
 
 	void occurrences(Occurrences found) {
@@ -278,7 +299,7 @@ public final class Evaluator {
 				}
 			}
 		}
-		if (owner != null && occurrences != null && occurrences.isUsedDefinitionContent(owner)) {
+		if (owner != null && isSharedContent(owner)) {
 			return inEveryUse(target);
 		}
 		return feature(target, instance(owner == null ? target : owner));
@@ -375,6 +396,7 @@ public final class Evaluator {
 		if (!watchedRead) watchedRead = watched.stream().anyMatch(w -> resolver.redefinesOrIs(feature, w));
 		Object override = override(feature, owner, path);
 		if (override != null) return override;
+		noteTested(owner);
 		for (Map.Entry<Element, Object> bound : owner.bound.entrySet()) {
 			if (bound.getKey() == feature || resolver.redefinesOrIs(feature, bound.getKey())) {
 				if (bound.getValue() instanceof Undetermined unknown) throw unknown;
@@ -589,7 +611,19 @@ public final class Evaluator {
 		return q.as(Quantity.Temperature.ABSOLUTE);
 	}
 
+	/** Nothing says which element an unbound subject, actor or stakeholder of a used type is. */
+	private void requireClaimed(Element feature) {
+		boolean role = "subject".equals(feature.role) || "actor".equals(feature.role)
+				|| "stakeholder".equals(feature.role);
+		if (!role || occurrences == null || !feature.specializes.isEmpty() || !feature.references.isEmpty()
+				|| feature.children.stream().anyMatch(Element::isFeature)) return;
+		if (!occurrences.ofUses(occurrences.typesOf(feature)).isEmpty()) {
+			throw new Undetermined("nothing says which element '" + feature.name + "' is");
+		}
+	}
+
 	private Object unvalued(Element feature, Instance owner, String path) {
+		requireClaimed(feature);
 		Long upper = bound(feature, false);
 		if (feature.multiplicity != null && (upper == null || upper != 1)) return collection(feature, owner, upper);
 		boolean data = feature.metaclass.equals("AttributeUsage") || feature.metaclass.equals("ReferenceUsage")
@@ -782,6 +816,7 @@ public final class Evaluator {
 		if (x.args.isEmpty() || x.ref.target == null) throw new Undetermined("this classification cannot be evaluated");
 		Object value = raw(x.args.get(0), context, locals);
 		if (x.op.equals("as")) return value;
+		if (value instanceof Instance i) noteTested(i);
 		if (value instanceof Instance instance && !x.op.equals("meta")) {
 			return resolver.conforms(instance.element, x.ref.target);
 		}

@@ -44,3 +44,9 @@ it('a requirement declared in the satisfy itself has a row and is judged on its 
   expect(await verdict(text('150.0'), 'hotSpot')).toBe('false');
   expect(await verdict(text('50.0'), 'hotSpot')).toBe('true');
 });
+it('a subject fixed to one part and a satisfy that names another are not both met by judging the first', async () => {
+  const text = (by: string) => `${motor} part good : Motor; part bad : Motor { attribute :>> temp = 150.0; }
+    requirement r { doc /* It shall. */ subject m : Motor = good; require constraint { m.temp <= 100.0 } } satisfy r by ${by}; ${V}`;
+  expect(await verdict(text('bad'))).not.toBe('true');
+  expect(await verdict(text('good'))).toBe('true');
+});

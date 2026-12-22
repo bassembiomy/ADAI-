@@ -19,7 +19,10 @@ type Limit = { node: Node; op: '<=' | '>='; n: number };
 type Use = { values: Record<Node, Value>; links: Link[]; limits: Limit[]; written: Node | null };
 
 const FORMS = ['satisfyPath', 'subjectValue', 'subsets', 'references', 'partSubsets', 'satisfyInside', 'expression',
-  'caseSubject', 'byDefinitionMember', 'satisfyInDefinition'] as const;
+  'caseSubject', 'byDefinitionMember', 'satisfyInDefinition', 'noSatisfier', 'wrongType', 'unclaimedCase', 'specialized',
+  'inPlace'] as const;
+/** Nothing claims to satisfy the requirement: every use of the motor has to meet it, and a failing one proves nothing. */
+const UNCLAIMED: readonly string[] = ['noSatisfier', 'wrongType', 'unclaimedCase'];
 
 const judge = (use: Use): V => {
   const group = new Set<Node>(['temp']);
@@ -45,7 +48,8 @@ const generate = (seed: number) => {
   const value = (p: number): Value => (chance(p) ? { kind: chance(0.6) ? '=' : 'default', n: pick([20, 50, 90, 150, 200]) } : null);
   const stated = (v: NonNullable<Value>) => `${v.kind === '=' ? '=' : 'default'} ${v.n}.0`;
   const form = pick(FORMS);
-  const everyUse = form === 'byDefinitionMember' || form === 'satisfyInDefinition';
+  const unclaimed = UNCLAIMED.includes(form);
+  const everyUse = unclaimed || form === 'byDefinitionMember' || form === 'satisfyInDefinition';
   const two = chance(everyUse ? 0.7 : 0.3);
   const carIsDefined = chance(0.25);
 
@@ -100,13 +104,17 @@ const generate = (seed: number) => {
   const statement = {
     satisfyPath: `satisfy r by ${path};`, partSubsets: `part q :> ${path}; satisfy r by q;`,
     byDefinitionMember: 'satisfy r by Drive::motor;',
+    wrongType: 'part def Other; part o : Other; satisfy r by o;',
+    specialized: `satisfy requirement x :> r by ${path};`,
+    inPlace: `satisfy requirement <'R-7'> hotSpot : D by ${path};`,
   }[form as string] ?? '';
   const caseText = form === 'expression' ? `verification def T { objective { verify r2 { :>> y = ${path}.temp; } } }`
     : form === 'caseSubject' ? `verification def T { subject s : Motor = ${path}; objective { verify r; } }`
-      : 'verification def T { objective { verify r; } }';
+      : form === 'unclaimedCase' ? 'verification def T { subject t : Motor; objective { verify r; } }'
+      : `verification def T { objective { verify ${form === 'inPlace' ? 'hotSpot' : 'r'}; } }`;
   const requirement = form === 'expression'
     ? 'requirement r2 { doc /* It shall. */ attribute y : Real; require constraint { y <= 100.0 } }'
-    : `requirement r { doc /* It shall. */ ${subject} require constraint { z.temp <= 100.0 } }`;
+    : `requirement ${form === 'inPlace' ? 'def D' : 'r'} { doc /* It shall. */ ${subject} require constraint { z.temp <= 100.0 } }`;
   const text = `package M { private import ScalarValues::*;
  part def Motor { attribute temp : Real ${motorTemp ? stated(motorTemp) : ''}; }
  part def Drive { attribute hot : Real ${driveHot ? stated(driveHot) : ''}; part motor : Motor ${innerMotor ? `{ attribute :>> temp ${stated(innerMotor)}; }` : ';'}
@@ -120,8 +128,10 @@ const generate = (seed: number) => {
   const complete = (use: Use): Use => ({ ...use, links: [...driveLinks, ...use.links], limits: [...driveLimits, ...use.limits], written });
   const uses = [complete(first), ...(everyUse && second ? [complete(second)] : [])];
   const verdicts = uses.map(judge);
-  const expected: V = verdicts.includes('false') ? 'false' : verdicts.includes('undetermined') ? 'undetermined' : 'true';
-  return { text, expected, form };
+  const combined: V = verdicts.includes('false') ? 'false' : verdicts.includes('undetermined') ? 'undetermined' : 'true';
+  const expected: V = unclaimed && combined !== 'true' ? 'undetermined' : combined;
+  const name = { expression: 'r2', inPlace: 'hotSpot' }[form as string] ?? 'r';
+  return { text, expected, form, name };
 };
 
 const MODELS = Number(process.env.CONTEXT_MODELS ?? 150);
@@ -131,9 +141,9 @@ it(`agrees with an independent oracle on ${MODELS} random nested models`, async 
   const needless: string[] = [];
   const seen: Record<string, number> = {};
   for (let seed = 1; seed <= MODELS; seed++) {
-    const { text, expected, form } = generate(seed);
+    const { text, expected, form, name } = generate(seed);
     const reply = (await k.call('POST', '/adia/v1/matrix', { files: [{ path: 'm.sysml', text }] })).body;
-    const cell = reply.rows?.[0];
+    const cell = reply.rows.find((row: { name: string }) => row.name === name);
     const got: V = cell.verdict;
     seen[expected] = (seen[expected] ?? 0) + 1;
     seen[form] = (seen[form] ?? 0) + 1;

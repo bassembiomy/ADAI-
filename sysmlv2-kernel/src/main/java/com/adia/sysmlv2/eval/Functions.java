@@ -65,6 +65,9 @@ final class Functions {
 				if (i.element == owner || evaluator.resolver.conforms(i.element, owner)) return i;
 			}
 		}
+		if (owner != null && evaluator.isSharedContent(owner)) {
+			throw new Undetermined("'" + function.name + "' belongs to a definition; which use is meant is not said");
+		}
 		return evaluator.instance(function).parent;
 	}
 

@@ -132,11 +132,12 @@ final class Bindings {
 				for (List<Element> other : equal.getOrDefault(next.subList(0, i), List.of())) {
 					List<Element> moved = new ArrayList<>(other);
 					moved.addAll(next.subList(i, next.size()));
-					if (moved.size() <= MAX_PATH && found.add(moved)) pending.add(moved);
+					if (moved.size() > MAX_PATH) throw new Undetermined("the bindings lead too deep to follow");
+					if (found.add(moved)) pending.add(moved);
 				}
 			}
 		}
-		if (found.size() >= 1000) unknown.put(path, "too many features are bound together");
+		if (found.size() >= 1000) throw new Undetermined("too many features are bound together");
 		return found.size() == 1 && values.isEmpty() ? null : new Group(List.copyOf(found), values);
 	}
 
@@ -159,7 +160,7 @@ final class Bindings {
 		};
 	}
 
-	private static boolean single(Element e) {
+	static boolean single(Element e) {
 		return e.multiplicity == null || e.multiplicity.text.equals("1") || e.multiplicity.text.equals("1..1");
 	}
 
@@ -176,7 +177,11 @@ final class Bindings {
 	}
 
 	private void walk(List<Element> path, List<Element> actual, Element element) {
-		if (path.size() > MAX_PATH || nodes > MAX_NODES || !relevant(element)) return;
+		if (nodes > MAX_NODES || !relevant(element)) return;
+		if (path.size() > MAX_PATH) {
+			unknown.put(path, "the structure is too deep to follow its bindings");
+			return;
+		}
 		if (++nodes % 512 == 0) Deadline.check();
 		List<Element> members = new ArrayList<>();
 		Set<Element> seen = Collections.newSetFromMap(new IdentityHashMap<>());
@@ -196,6 +201,8 @@ final class Bindings {
 				unknown.put(next, "'" + member.name + "' is a variation and no variant is chosen");
 			}
 			if (!actual.contains(member)) walk(next, plus(actual, member), member);
+			// What a structure states about itself is followed once; further down it is not known.
+			else if (relevant(member)) unknown.put(next, "'" + member.name + "' contains itself");
 		}
 	}
 

@@ -5,6 +5,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
+import com.adia.sysmlv2.eval.ModelEvaluator;
 import com.adia.sysmlv2.model.Element;
 import com.adia.sysmlv2.model.Ref;
 import com.adia.sysmlv2.resolve.Workspace;
@@ -53,7 +54,8 @@ final class Model {
 				if (end.role.equals("by") && end.ref.target != null) by = end.ref.target;
 			}
 			if (by == null && e.owner != null && !e.owner.isNamespaceOnly()) by = e.owner;
-			if (by != null) result.add(new Link(by, subjectRequirement(e)));
+			if (by == null) continue;
+			for (Element requirement : ModelEvaluator.satisfied(e)) result.add(new Link(by, requirement));
 		}
 		return result;
 	}

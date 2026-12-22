@@ -28,18 +28,30 @@ final class Occurrences {
 		this.elements = elements;
 	}
 
+	/** A part, item, port or other occurrence, whose features are read through it. */
 	static boolean isOccurrence(Element e) {
-		return switch (e.metaclass) {
-			case "PartDefinition", "PartUsage", "ItemDefinition", "ItemUsage", "OccurrenceDefinition",
-					"OccurrenceUsage", "PortDefinition", "PortUsage" -> true;
+		return switch (kind(e)) {
+			case "Part", "Item", "Occurrence", "Port" -> true;
 			default -> false;
 		};
+	}
+
+	/** Anything a requirement can be about, and so what a model may use a definition of. */
+	static boolean isDesign(Element e) {
+		return isOccurrence(e) || switch (kind(e)) {
+			case "Attribute", "Connection", "Interface", "Allocation", "Action", "State" -> true;
+			default -> false;
+		};
+	}
+
+	private static String kind(Element e) {
+		return e.metaclass.replaceFirst("(Definition|Usage)$", "");
 	}
 
 	/** True if the element is, or is within, a definition that the model uses. */
 	boolean isUsedDefinitionContent(Element element) {
 		for (Element e = element; e != null && !e.isNamespaceOnly(); e = e.owner) {
-			if (e.isDefinition() && isOccurrence(e) && !uses(e).isEmpty()) return true;
+			if (e.isDefinition() && isDesign(e) && !uses(e).isEmpty()) return true;
 		}
 		return false;
 	}
@@ -49,6 +61,36 @@ final class Occurrences {
 		List<Object> result = new ArrayList<>();
 		collect(element, 0, result);
 		return result;
+	}
+
+	/** The occurrence definitions a feature is typed by, inherited typings included. */
+	List<Element> typesOf(Element feature) {
+		List<Element> result = new ArrayList<>();
+		List<Element> pending = new ArrayList<>(List.of(feature));
+		for (int i = 0; i < pending.size() && i < 100; i++) {
+			Element next = pending.get(i);
+			if (next.isLibrary || next.isDefinition()) continue;
+			for (Ref ref : next.types) {
+				if (ref.target != null && !ref.target.isLibrary && isDesign(ref.target)) result.add(ref.target);
+			}
+			pending.addAll(evaluator.resolver.generals(next));
+		}
+		return result;
+	}
+
+	/** Every occurrence of every use of the types; empty if the model uses them nowhere. */
+	List<Object> ofUses(List<Element> types) {
+		List<Object> result = new ArrayList<>();
+		if (types.isEmpty()) return result;
+		for (Element use : uses(types.get(0))) {
+			if (types.stream().allMatch(type -> evaluator.resolver.conforms(use, type))) result.addAll(of(use));
+		}
+		return result;
+	}
+
+	boolean hasUses(List<Element> types) {
+		return !types.isEmpty() && uses(types.get(0)).stream()
+				.anyMatch(use -> types.stream().allMatch(type -> evaluator.resolver.conforms(use, type)));
 	}
 
 	/** What a reference written in {@code writtenIn} stands for, following its first {@code steps} steps. */
@@ -93,9 +135,13 @@ final class Occurrences {
 		} else if (element.isNamespaceOnly() || element.owner == null) {
 			into.add(evaluator.instance(element));
 		} else if (element.isDefinition()) {
-			List<Element> found = isOccurrence(element) ? uses(element) : List.of();
+			List<Element> found = isDesign(element) ? uses(element) : List.of();
 			if (found.isEmpty()) into.add(evaluator.instance(element));
 			else found.forEach(use -> collect(use, depth + 1, into));
+		} else if (memberOfMany(element) != null) {
+			// One of several: it has to be any of them, in whatever context they stand.
+			Ref ref = memberOfMany(element);
+			into.addAll(of(ref, element.owner, steps(ref)));
 		} else {
 			List<Object> outer = new ArrayList<>();
 			collect(element.owner, depth + 1, outer);
@@ -104,6 +150,18 @@ final class Occurrences {
 						? evaluator.feature(element, i) : evaluator.member(context, element));
 			}
 		}
+	}
+
+	/** The reference by which an element without content of its own picks from a many-valued feature. */
+	static Ref memberOfMany(Element element) {
+		if (element.value != null || element.children.stream().anyMatch(Element::isFeature)) return null;
+		for (List<Ref> refs : List.of(element.specializes, element.references)) {
+			for (Ref ref : refs) {
+				if (ref.target != null && !ref.target.isLibrary && ref.target.isFeature()
+						&& (!Bindings.single(ref.target) || ref.target.isAbstract)) return ref;
+			}
+		}
+		return null;
 	}
 
 	private static void add(List<Object> into, Supplier<Object> value) {
@@ -121,7 +179,7 @@ final class Occurrences {
 		if (known != null) return known;
 		uses.put(definition, List.of());
 		List<Element> found = elements.stream()
-				.filter(e -> e.isFeature() && isOccurrence(e) && e.role == null && !e.isAbstract && !e.isReference
+				.filter(e -> e.isFeature() && isDesign(e) && e.role == null && !e.isAbstract && !e.isEnd
 						&& e.direction == null && e.portionKind == null
 						&& evaluator.resolver.conforms(e, definition))
 				.toList();
