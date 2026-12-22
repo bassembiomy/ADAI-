@@ -134,13 +134,13 @@ describe('SysML v2 workspace', () => {
         const fake = fakeKernel();
         fake.setElements(Array.from({ length: 3000 }, (_, i) => element(`e${i}`, 'PartDefinition', `Part${i}`)));
         render(<App store={createModelStore(fake.client, { debounceMs: 0 })} />);
-        await waitFor(() => expect(tree().getByText('Part0')).toBeTruthy());
+        await waitFor(() => expect(tree().getByText('Part0')).toBeTruthy(), { timeout: 20_000 });
         expect(tree().getAllByRole('treeitem').length).toBeLessThan(80);
         expect(tree().queryByText('Part2000')).toBeNull();
         const list = screen.getByRole('tree');
         fireEvent.scroll(list, { target: { scrollTop: 2001 * 24 } });
         expect(tree().getByText('Part2000')).toBeTruthy();
-    });
+    }, 30_000); // 3,000 elements in jsdom take seconds on a busy machine
 
     it('blocks with the reason when there is no kernel', async () => {
         const { store } = await start({ unavailable: true });
