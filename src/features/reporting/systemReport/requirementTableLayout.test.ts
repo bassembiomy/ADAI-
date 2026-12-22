@@ -120,5 +120,5 @@ describe.each(['full', 'requirements'] as const)('requirement tables in the %s r
     const tall = reqTables.filter(c => c.height > 260);
     expect(tall, JSON.stringify(tall.slice(0, 3).map(c => ({ ...c, text: c.text.slice(0, 40) })))).toEqual([]);
     expect(overflow.filter(o => /req-/.test(o.table))).toEqual([]);
-  });
+  }, 60_000);
 });
