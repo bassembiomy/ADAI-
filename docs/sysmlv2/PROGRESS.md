@@ -50,4 +50,9 @@
   Known, conservative: assignments and assertions read through calls count per feature, so a sibling usage may also become undetermined.
 - Check of c82d41d: one blocker, a typed subject that nothing claims to satisfy was judged on the type's defaults. K12/K13 fix it, with a sweep of
   every fallback to a default, a definition or an empty set (`kernelUnclaimed.acceptance.test.ts`); U10: undo keys, "not claimed", reasons shown.
-- Open: independent check of K12/K13, release run (separate worktree), Windows build by the user.
+- Check of d97058e: no blocker, 0 false TRUE in 1,800 models. To fix before release: evidence of another requirement in the matrix detail panel (U11);
+  variant choice by `part redefines engine = engine::six`, claims by a part of the wrong type, clearer messages (K14).
+- Browser runs in a git worktree with a linked `node_modules` fail two v2 diagram tests: Vite serves the ELK worker from outside the folder and its
+  address is lost. Run them in the real checkout. The built and the packaged Linux app load the worker (checked). `elkLayout.ts` now falls back to the
+  in-page layout when the worker cannot load.
+- Open: K14, U11, final v2 browser run in the real checkout, Windows build by the user.

@@ -21,11 +21,27 @@ export interface RoutedOptions { sizes?: Map<string, Size>; partition?: Map<stri
 
 interface Engine { layout(graph: any): Promise<any> }
 let engine: Promise<Engine> | null = null;
-/** In the browser the layout runs in a worker, so a large model does not freeze the page. */
-const elk = () => (engine ??= typeof Worker !== 'undefined'
-    ? Promise.all([import('elkjs/lib/elk-api'), import('elkjs/lib/elk-worker.min.js?url')])
-        .then(([api, worker]) => new api.default({ workerUrl: worker.default }) as Engine)
-    : import('elkjs/lib/elk.bundled.js').then(bundled => new bundled.default() as Engine));
+const inPage = async (): Promise<Engine> => new (await import('elkjs/lib/elk.bundled.js')).default() as Engine;
+async function inWorker(): Promise<Engine> {
+    const [api, script] = await Promise.all([import('elkjs/lib/elk-api'), import('elkjs/lib/elk-worker.min.js?url')]);
+    if (!script.default) throw new Error('The layout worker has no address');
+    const worker = new Worker(script.default);
+    const failed = new Promise<never>((_, reject) => { worker.addEventListener('error', event => reject(new Error(event.message || 'The layout worker did not load'))); });
+    const threaded = new api.default({ workerFactory: () => worker }) as Engine;
+    // A worker that cannot load answers nothing: find out before a diagram waits for it.
+    try {
+        await Promise.race([threaded.layout({ id: 'probe', children: [] }), failed]);
+    } catch (error) {
+        worker.terminate();
+        throw error;
+    }
+    return threaded;
+}
+/** In the browser the layout runs in a worker, so a large model does not freeze the page; without one it runs in the page. */
+const elk = () => (engine ??= typeof Worker === 'undefined' ? inPage() : inWorker().catch(error => {
+    console.warn('Diagram layout runs in the page:', error);
+    return inPage();
+}));
 
 /** Where a port square sits: how far it sticks out of the node, and the middle of the n-th one. */
 const PORT_OUT = 6.5;
