@@ -31,5 +31,11 @@
 - U6: solver step and sampling check, merge loads its result, commits checked against the branch head, better creation defaults, Retry.
 - CmPanel: repository work is serialised (a background refresh could write back the previous branch). Being confirmed by repeated runs of
   `panels.test.tsx`, which failed about 1 in 11 under load before.
-- Browser run of 3f060e8: 210 passed, 12 failed; comparison with f5aa47d running. To examine in any case: product.spec "edges drawn on screen stay off other symbols".
-- Open: that comparison, third review, `npm audit` (http-cache-semantics, parse5), final release checks, Windows build by the user.
+- Browser run of 3f060e8 against f5aa47d: 10 failures on both; the two new ones do not reproduce (300-block drag 4/4, sysmlv2-ui 27/27 on 5dbf0f4).
+- Third independent review: "do not ship yet". Blocker: a pulse between two samples (40 ms in a 10 s run) still gave TRUE from X-Bridges and V-Lab.
+  Also: undo past a merge then commit drops the merged content silently; `:=` start values count although an action assigns the feature;
+  unconnected symbols laid out in one row; help gaps. Packages K8 (`kernelReview3.acceptance.test.ts`) and U7
+  (`shortEvents.acceptance.test.ts`) in progress; both suites fail until those land.
+- Dependencies: `npm update http-cache-semantics parse5` (lock file only, also moves `entities` to 9.0.0) clears both high findings; apply when no
+  test run uses node_modules. `npm audit fix` itself crashes in npm.
+- Open: K8, U7, that dependency update, re-check of the blocker, final release checks, Windows build by the user.
