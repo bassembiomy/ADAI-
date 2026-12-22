@@ -200,6 +200,24 @@ export interface ApiRecord { '@id': string; '@type': string; [key: string]: unkn
 export interface Page<T> { items: T[]; next: string | null }
 export interface MergeResult { [key: string]: unknown }
 
+/** The optional listener through which outside tools read the OMG API. Off until switched on. */
+export interface ExternalAccess {
+  enabled: boolean;
+  port: number | null;
+  readOnly: boolean;
+  /** Only in the reply that created or replaced it. */
+  token?: string;
+}
+export interface ExternalAccessOptions {
+  enabled: boolean;
+  /** 0 or absent: keep the current port, or take a free one. */
+  port?: number;
+  /** Defaults to true. */
+  readOnly?: boolean;
+  /** Replace the token of a listener that is already on. */
+  rotate?: boolean;
+}
+
 export type KernelStatus = {
   /** Set after the kernel has crashed and been restarted. */
   restarts?: number;

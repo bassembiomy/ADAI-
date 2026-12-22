@@ -4,7 +4,7 @@
  */
 import type {
   AnalyzeResult, ApiRecord, CaseResults, Diagnostic, EditOp, EditResult, EvaluateResult, ExpressionResult,
-  ExternalLink, HealthInfo, ImpactResult, KernelElement, KernelFile, KernelStatus, KindInfo, MatrixResult,
+  ExternalAccess, ExternalAccessOptions, ExternalLink, HealthInfo, ImpactResult, KernelElement, KernelFile, KernelStatus, KindInfo, MatrixResult,
   MergeResult, Overrides, Page, ThreadResult,
 } from './types';
 
@@ -154,6 +154,9 @@ export function createKernelClient(transport: KernelTransport = defaultTransport
       }
       return status;
     },
+
+    externalAccess: () => get<ExternalAccess>('/adia/v1/external-access'),
+    setExternalAccess: (options: ExternalAccessOptions) => post<ExternalAccess>('/adia/v1/external-access', options),
 
     health: () => get<HealthInfo>('/adia/v1/health'),
     kinds: () => get<KindInfo[]>('/adia/v1/kinds'),

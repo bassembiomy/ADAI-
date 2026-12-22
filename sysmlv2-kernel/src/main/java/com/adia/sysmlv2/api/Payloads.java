@@ -99,7 +99,6 @@ final class Payloads {
 				"owningRelatedElement", link(owner.id), "source", List.of(link(own.id)), "target",
 				List.of(link(target.id)), ownRole, link(own.id), targetRole, link(target.id), "isImplied", false);
 		byId.put(id, payload);
-		relationships.add(payload);
 		Map<String, Object> holder = byId.get(owner.id);
 		@SuppressWarnings("unchecked")
 		List<Object> owned = (List<Object>) holder.get("ownedRelationship");

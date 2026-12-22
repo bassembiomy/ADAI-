@@ -1,0 +1,64 @@
+import type { HelpTopic } from './helpTypes';
+
+export const SYSML_V2_HELP_TOPICS: Record<string, HelpTopic> = {
+  'sysml-v2': {
+    title: 'SysML v2 Modeling', category: 'SysML v2',
+    description: 'Start a SysML v2 project, write requirements, verify them by simulation and share the model.',
+    content: 'ADIA can model in SysML v1.6 or SysML v2. A SysML v2 project is checked and evaluated by ADIA\'s own Java kernel, which runs on your computer.',
+    related: ['modeling-philosophy'],
+    sections: [
+      {
+        id: 'start', title: 'Choosing the language',
+        body: 'ADIA asks which SysML version to use when it starts. Tick "Remember my choice" to skip the question next time. Closing the dialog keeps SysML v1. While the project is empty and unsaved you can choose again with New ADIA Project.',
+        sources: ['src/features/sysmlv2/LanguageDialog.tsx'],
+      },
+      {
+        id: 'tree', title: 'The model tree',
+        body: 'A SysML v2 project opens in the SysML v2 Model tab. The tree groups elements into Structure, Behavior, Requirements, Analysis, Verification, Views & Viewpoints and Digital Thread, plus Containment and Libraries. The workspace has the tabs Diagrams, Text, Verification Matrix, Digital Thread and Configuration.',
+        sources: ['src/features/sysmlv2/ui/SysmlV2Explorer.tsx', 'src/features/sysmlv2/ui/SysmlV2Workspace.tsx'],
+      },
+      {
+        id: 'requirements', title: 'Requirements and constraints',
+        body: 'A requirement has an Id, a statement (use the word "shall") and optional assume and require constraints. A constraint is an expression over attributes, such as a limit on a temperature. Edit them when you create the requirement or later in the properties panel.',
+        sources: ['src/features/sysmlv2/ui/Inspector.tsx', 'src/features/sysmlv2/ui/CreateDialog.tsx'],
+      },
+      {
+        id: 'attach', title: 'Attaching X-Bridges, V-Lab or a state machine',
+        body: 'In Verification Matrix, choose "Attach to simulation…". Pick the requirement, its attribute, the tool (X-Bridges, V-Lab or ADIA State Machine), the model, the signal, the measure (final, max, min, mean or rms), the stop time and the verification case. Then choose "Run verification". If the model or the simulation model changes afterwards, the result is marked stale and must be run again.',
+        sources: ['src/features/sysmlv2/ui/panels/AttachWizard.tsx', 'src/features/sysmlv2/ui/panels/MatrixPanel.tsx'],
+      },
+      {
+        id: 'verdicts', title: 'What the verdicts mean',
+        body: 'Missing information never counts as a pass. Equality between numbers allows a relative difference of 1e-12.',
+        table: {
+          columns: ['Verdict', 'Meaning'],
+          rows: [
+            ['true', 'The constraints were evaluated and hold.'],
+            ['false', 'The constraints were evaluated and do not hold.'],
+            ['undetermined', 'They could not be evaluated, for example because a value is missing or a simulation did not run.'],
+          ],
+        },
+        sources: ['sysmlv2-kernel/src/main/java/com/adia/sysmlv2/eval/Operators.java'],
+      },
+      {
+        id: 'state-def', title: 'State definitions',
+        body: 'Double-click a state definition to open it in the ADIA State Machine editor. Design, simulate and generate C code there as for any ADIA state machine. It is saved with the project.',
+        sources: ['src/features/sysmlv2/ui/stateMachine.ts'],
+      },
+      {
+        id: 'versions', title: 'Versions, branches and merge',
+        body: 'In Configuration you can create a repository, commit, restore an earlier commit, create and tag branches, compare and merge. A merge with conflicts lists them and changes nothing. The history is saved in the project file.',
+        sources: ['src/features/sysmlv2/ui/panels/CmPanel.tsx'],
+      },
+      {
+        id: 'api', title: 'API for external tools',
+        body: 'Other tools on this computer can read the committed model through paths of the OMG Systems Modeling API. This external access is off by default. When you switch it on in Configuration it gets its own token, shown once, and is read-only unless you clear that option. It listens on this computer only.',
+        sources: ['src/features/sysmlv2/client/ExternalAccessCard.tsx'],
+      },
+      {
+        id: 'limits', title: 'Limits',
+        body: 'ADIA uses its own SysML v2 kernel. It is not certified by the OMG and does not cover the whole SysML v2, KerML or API standards. Check important results with the tool your project requires.',
+      },
+    ],
+  },
+};

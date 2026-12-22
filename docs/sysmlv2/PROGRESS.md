@@ -15,3 +15,6 @@
 - Errors found in the published OMG library (0.64.0): `SI::tonne` conversionFactor is 1.0e-3 (must be 1.0e3), `SI::'astronomical unit'`
   is 149597870691e11 (exponent must go). Library files stay unmodified; the kernel applies a published errata list.
 - Comparisons use a relative tolerance of 1e-12 (floating-point rounding only).
+- 2026-12-22: opt-in external OMG API access and Help section done. Five help tests (helpCoverage x2, moduleTopics, notationReference,
+  referenceTopics) fail identically on f5aa47d, before SysML v2. Baseline for the final regression comparison: f5aa47d.
+- Open: U4 (layout, v1 tabs hidden in v2, missing notation, browser tests), then full regression against the baseline and an independent review.

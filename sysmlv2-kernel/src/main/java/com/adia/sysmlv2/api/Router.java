@@ -18,8 +18,19 @@ final class Router {
 	}
 
 	private final List<Route> routes = new ArrayList<>();
+	private final String prefix;
+
+	Router() {
+		this("/");
+	}
+
+	/** A router that takes only the routes below the prefix; every other route does not exist in it. */
+	Router(String prefix) {
+		this.prefix = prefix;
+	}
 
 	void add(String method, String path, Function<Request, Object> handler) {
+		if (!path.startsWith(prefix)) return;
 		routes.add(new Route(method, path.split("/"), handler));
 	}
 

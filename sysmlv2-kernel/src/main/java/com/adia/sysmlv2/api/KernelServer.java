@@ -1,138 +1,125 @@
 package com.adia.sysmlv2.api;
 
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
-import java.net.InetAddress;
-import java.net.InetSocketAddress;
-import java.nio.ByteBuffer;
-import java.nio.charset.CharacterCodingException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
-import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.util.HexFormat;
 import java.util.Map;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
-import com.adia.sysmlv2.cm.CmException;
 import com.adia.sysmlv2.cm.Repository;
 import com.adia.sysmlv2.cm.Store;
-import com.adia.sysmlv2.json.Json;
 import com.adia.sysmlv2.library.Library;
-import com.sun.net.httpserver.HttpExchange;
-import com.sun.net.httpserver.HttpServer;
 
-/** Loopback HTTP server: host check, bearer token, body limit, JSON errors. */
+/** The kernel API on loopback, and on request a second, restricted listener for outside tools. */
 public final class KernelServer {
 	private static final int MAX_BODY = 32 * 1024 * 1024;
 	private static final long STACK_BYTES = 16L * 1024 * 1024;
 
-	private final HttpServer server;
-	private final ExecutorService pool;
-	private final byte[] authorization;
-	private final Router router = new Router();
+	private final Listener internal;
+	private final Listener.Access internalAccess;
+	private final CmRoutes cm;
+	/** The optional listener for outside tools; null while external access is off. Guarded by this. */
+	private Listener external;
+	private boolean externalReadOnly = true;
+	private String externalToken;
 
 	public KernelServer(int port, String token, Library library, Path data) throws IOException {
-		authorization = ("Bearer " + token).getBytes(StandardCharsets.UTF_8);
+		cm = new CmRoutes(library, new Repository(new Store(data)));
+		Router router = new Router();
 		new ModelRoutes(library).register(router);
 		new TraceRoutes(library).register(router);
-		new CmRoutes(library, new Repository(new Store(data))).register(router);
+		cm.register(router);
+		router.add("GET", "/adia/v1/external-access", r -> externalStatus(false));
+		router.add("POST", "/adia/v1/external-access", this::externalChange);
+		internalAccess = new Listener.Access(token, (method, path) -> true);
 		int threads = Math.max(2, Math.min(4, Runtime.getRuntime().availableProcessors()));
-		pool = Executors.newFixedThreadPool(threads, task -> {
-			// Recursive descent and tree walks need more than the default stack for deep but legal input.
-			Thread thread = new Thread(null, task, "request", STACK_BYTES);
-			thread.setDaemon(true);
-			return thread;
-		});
-		server = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 0);
-		server.setExecutor(pool);
-		server.createContext("/", this::handle);
+		internal = new Listener(port, router, () -> internalAccess, threads);
 	}
 
 	public int start() {
-		server.start();
-		return server.getAddress().getPort();
+		return internal.start();
 	}
 
-	public void stop() {
-		server.stop(0);
-		pool.shutdownNow();
+	public synchronized void stop() {
+		closeExternal();
+		internal.stop();
 	}
 
-	private void handle(HttpExchange exchange) throws IOException {
-		try (exchange) {
-			try {
-				Object result = dispatch(exchange);
-				if (result instanceof Reply custom) {
-					custom.headers().forEach(exchange.getResponseHeaders()::set);
-					reply(exchange, custom.status(), custom.body());
-				} else {
-					reply(exchange, 200, result);
-				}
-			} catch (CmException e) {
-				reply(exchange, e.status, error(new ApiException(e.status, e.code, e.getMessage())));
-			} catch (ApiException e) {
-				reply(exchange, e.status, error(e));
-			} catch (StackOverflowError e) {
-				reply(exchange, 400, error("TOO_COMPLEX", "The model is nested too deeply"));
-			} catch (RuntimeException | LinkageError | AssertionError e) {
-				e.printStackTrace();
-				reply(exchange, 500, error("INTERNAL", "Internal kernel error"));
-			}
-		}
-	}
+	/* ---- external access ---- */
 
-	private Object dispatch(HttpExchange exchange) throws IOException {
-		checkHost(exchange.getRequestHeaders().getFirst("Host"));
-		String supplied = exchange.getRequestHeaders().getFirst("Authorization");
-		if (supplied == null || !MessageDigest.isEqual(supplied.getBytes(StandardCharsets.UTF_8), authorization)) {
-			throw new ApiException(401, "UNAUTHORIZED", "Missing or wrong token");
-		}
-		String path = exchange.getRequestURI().getRawPath();
-		Router.Match match = router.find(exchange.getRequestMethod(), path);
-		return match.handler().apply(
-				Request.of(path, match.params(), exchange.getRequestURI().getRawQuery(), body(exchange)));
-	}
-
-	private static void checkHost(String host) {
-		String name = host == null ? "" : host.replaceFirst(":\\d+$", "");
-		if (!name.equals("127.0.0.1") && !name.equalsIgnoreCase("localhost") && !name.equals("[::1]")) {
-			throw new ApiException(403, "FORBIDDEN_HOST", "Only loopback hosts are accepted");
-		}
-	}
-
-	private static String body(HttpExchange exchange) throws IOException {
-		try (InputStream in = exchange.getRequestBody()) {
-			byte[] bytes = in.readNBytes(MAX_BODY + 1);
-			if (bytes.length > MAX_BODY) {
-				// Drain a bounded remainder so the client can read the answer instead of a reset connection.
-				in.skip(MAX_BODY);
-				throw new ApiException(413, "TOO_LARGE", "The request body exceeds 32 MB");
-			}
-			return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
-		} catch (CharacterCodingException e) {
-			throw ApiException.badRequest("The body is not valid UTF-8");
-		}
-	}
-
-	private static Object error(String code, String message) {
-		return ElementView.object("error", ElementView.object("code", code, "message", message));
-	}
-
-	private static Object error(ApiException e) {
-		Map<String, Object> error = ElementView.object("code", e.code, "message", e.getMessage());
-		error.putAll(e.details);
-		Map<String, Object> out = ElementView.object("error", error);
-		out.putAll(e.extra);
+	private synchronized Map<String, Object> externalStatus(boolean withToken) {
+		Map<String, Object> out = ElementView.object("enabled", external != null, "port",
+				external == null ? null : external.port(), "readOnly", externalReadOnly);
+		if (withToken) out.put("token", externalToken);
 		return out;
 	}
 
-	private static void reply(HttpExchange exchange, int status, Object value) throws IOException {
-		byte[] bytes = Json.write(value).getBytes(StandardCharsets.UTF_8);
-		exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
-		exchange.sendResponseHeaders(status, bytes.length);
-		try (OutputStream out = exchange.getResponseBody()) {
-			out.write(bytes);
+	/** Starts, changes or stops the outside listener. A new token is returned only by the call that made it. */
+	private synchronized Object externalChange(Request request) {
+		Map<?, ?> body = request.object();
+		if (!(body.get("enabled") instanceof Boolean enabled)) throw ApiException.badRequest("'enabled' must be true or false");
+		boolean readOnly = flag(body, "readOnly", true);
+		boolean rotate = flag(body, "rotate", false);
+		int port = external == null ? 0 : external.port();
+		if (body.get("port") != null) {
+			if (!(body.get("port") instanceof Number n) || n.doubleValue() != n.intValue() || n.intValue() < 0
+					|| n.intValue() > 65535) {
+				throw ApiException.badRequest("'port' must be a whole number from 0 to 65535");
+			}
+			if (n.intValue() != 0) port = n.intValue();
 		}
+		if (!enabled) {
+			closeExternal();
+			externalReadOnly = true;
+			return externalStatus(false);
+		}
+		boolean fresh = external == null || rotate;
+		if (external == null || port != external.port()) {
+			// Opened before the old one is closed, so a busy port changes nothing.
+			Listener next = openExternal(port);
+			if (external != null) external.stop();
+			external = next;
+		}
+		if (fresh) externalToken = newToken();
+		externalReadOnly = readOnly;
+		return externalStatus(fresh);
+	}
+
+	private static boolean flag(Map<?, ?> body, String key, boolean fallback) {
+		Object value = body.get(key);
+		if (value == null) return fallback;
+		if (value instanceof Boolean b) return b;
+		throw ApiException.badRequest("'" + key + "' must be true or false");
+	}
+
+	private Listener openExternal(int port) {
+		Router router = new Router("/projects");
+		cm.register(router);
+		try {
+			Listener listener = new Listener(port, router, this::externalRules, 2);
+			listener.start();
+			return listener;
+		} catch (IOException e) {
+			throw new ApiException(409, "PORT_IN_USE", "Port " + port + " cannot be opened");
+		}
+	}
+
+	private synchronized Listener.Access externalRules() {
+		boolean readOnly = externalReadOnly;
+		// A query result is read by POST; nothing is stored by it.
+		return new Listener.Access(externalToken, (method, path) -> !readOnly || method.equals("GET")
+				|| method.equals("POST") && path.matches("/projects/[^/]+/query-results"));
+	}
+
+	private void closeExternal() {
+		if (external != null) external.stop();
+		external = null;
+		externalToken = null;
+	}
+
+	private static String newToken() {
+		byte[] bytes = new byte[32];
+		new SecureRandom().nextBytes(bytes);
+		return HexFormat.of().formatHex(bytes);
 	}
 }
