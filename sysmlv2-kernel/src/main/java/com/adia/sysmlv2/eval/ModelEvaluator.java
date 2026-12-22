@@ -41,6 +41,7 @@ public final class ModelEvaluator {
 		this.resolver = workspace.resolver;
 		this.overrides = overrides == null ? Map.of() : overrides;
 		this.evaluator = new Evaluator(resolver, this.overrides);
+		this.evaluator.writes(new Writes(resolver, workspace.elements));
 		this.subjects = new SubjectBinding(evaluator, this::closure, workspace.elements);
 		this.taint = new Taint(workspace);
 	}

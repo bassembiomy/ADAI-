@@ -24,3 +24,11 @@ it('a feature no action assigns keeps its value, and a neighbour that is assigne
   expect(await verdict(`${req} part p { attribute x : Real := 1.0; attribute w : Real := 1.0; action a { assign w := 100.0; } } verification def T { objective { verify r { :>> y = p.x; } } }`)).toBe('true');
   expect(await verdict(`${req} part p { attribute x : Real = 100.0; } verification def T { objective { verify r { :>> y = p.x; } } }`)).toBe('false');
 });
+it('a port output that shows a plain attribute does not make the attribute undecided', async () => {
+  const v = `verification def T { objective { verify r { :>> y = p.speed; } } }`;
+  expect(await verdict(`${req} port def D { out attribute v : Real; } part p { attribute speed : Real = 5.0; port d : D; bind d.v = speed; } ${v}`)).toBe('true');
+  expect(await verdict(`${req} port def D { out attribute v : Real; } part p { attribute speed : Real = 50.0; port d : D; bind d.v = speed; } ${v}`)).toBe('false');
+});
+it('a bound action output does', async () => {
+  expect(await verdict(`${req} part p { attribute speed : Real := 5.0; action a { out o : Real; } bind speed = a.o; } verification def T { objective { verify r { :>> y = p.speed; } } }`)).toBe('undetermined');
+});

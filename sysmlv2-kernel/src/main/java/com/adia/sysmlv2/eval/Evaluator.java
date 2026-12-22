@@ -41,6 +41,8 @@ public final class Evaluator {
 	private int steps;
 	/** The occurrence whose own features a plain name in the overrides refers to. */
 	private Instance scope;
+	/** What behaviour writes; its stated values are only start values. */
+	private Writes writes;
 	/** Features whose reading is to be noticed, and whether one was read since they were set. */
 	private Collection<Element> watched = List.of();
 	private boolean watchedRead;
@@ -60,6 +62,18 @@ public final class Evaluator {
 		Instance result = new Instance(element, parent, "");
 		declared.put(element, result);
 		return result;
+	}
+
+	void writes(Writes written) {
+		writes = written;
+	}
+
+	/** Refuses a feature whose value behaviour may have changed. */
+	void requireUnwritten(Element feature) {
+		if (writes != null && writes.includes(feature)) {
+			throw new Undetermined("'" + feature.name
+					+ "' is assigned by an action, so its start value proves nothing; verify it with a measured value");
+		}
 	}
 
 	/** Starts a new independent evaluation: a fresh step budget. */
@@ -294,6 +308,7 @@ public final class Evaluator {
 				return bound.getValue();
 			}
 		}
+		requireUnwritten(feature);
 		String key = System.identityHashCode(feature) + ":" + System.identityHashCode(owner);
 		if (!active.add(key)) throw new Undetermined("'" + feature.name + "' is defined in terms of itself");
 		try {
