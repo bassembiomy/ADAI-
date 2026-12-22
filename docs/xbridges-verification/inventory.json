@@ -1373,6 +1373,7 @@
    "capability": "codegen",
    "namedInTests": [
     "engine",
+    "other",
     "stateMachine",
     "ui"
    ]
@@ -3899,6 +3900,7 @@
    "capability": "codegen",
    "namedInTests": [
     "engine",
+    "other",
     "stateMachine"
    ]
   },
@@ -4365,7 +4367,8 @@
    "dynamicOutputs": false,
    "capability": "host-only",
    "namedInTests": [
-    "engine"
+    "engine",
+    "other"
    ]
   },
   {
@@ -6436,7 +6439,8 @@
    "dynamicOutputs": false,
    "capability": "host-only",
    "namedInTests": [
-    "engine"
+    "engine",
+    "other"
    ]
   },
   {
