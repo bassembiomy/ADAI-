@@ -560,6 +560,10 @@ public final class ModelEvaluator {
 			uses.add(tested, Verdict.all(verdicts.subList(first, verdicts.size())));
 		}
 		if (ownFailure != null) message = message == null ? ownFailure : message + "; " + ownFailure;
+		SubjectBinding.Conflict conflict = judgedOn.conflict();
+		if (conflict != null && (!conflict.ofCase() || Verdict.all(verdicts) == Verdict.TRUE)) {
+			return new Evaluation(Verdict.UNDETERMINED, results, conflict.message());
+		}
 		return uses.decide(new Evaluation(Verdict.all(verdicts), results, message));
 	}
 

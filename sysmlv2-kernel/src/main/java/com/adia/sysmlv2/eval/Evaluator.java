@@ -86,6 +86,17 @@ public final class Evaluator {
 		return testedRead;
 	}
 
+	/** True if two values are the same occurrence, by whatever path or alias each was reached. */
+	boolean isSame(Object a, Object b) {
+		if (!(a instanceof Instance left) || !(b instanceof Instance right) || left.parent == null
+				|| right.parent == null) return a == b;
+		List<Element> one = path(left.element, left.parent);
+		List<Element> other = path(right.element, right.parent);
+		if (one.equals(other)) return true;
+		Bindings.Group group = bindings == null ? null : bindings.group(one);
+		return group != null && group.paths().contains(other);
+	}
+
 	/** True if the element is, or is within, a definition that the model uses. */
 	boolean isSharedContent(Element element) {
 		return occurrences != null && occurrences.isUsedDefinitionContent(element);

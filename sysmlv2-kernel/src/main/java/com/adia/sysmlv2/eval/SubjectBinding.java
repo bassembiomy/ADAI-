@@ -32,12 +32,23 @@ final class SubjectBinding {
 	 * What to judge on, one evaluation each. {@code unclaimed} is set when nothing claims to satisfy
 	 * the requirement and the values are therefore every use of the subject's type.
 	 */
-	record Candidates(List<Object> values, String unclaimed) {
+	record Candidates(List<Object> values, String unclaimed, Conflict conflict) {
 		static final Candidates NONE = new Candidates(List.of(), null);
+
+		Candidates(List<Object> values, String unclaimed) {
+			this(values, unclaimed, null);
+		}
 
 		static Candidates of(Object value) {
 			return new Candidates(List.of(value), null);
 		}
+	}
+
+	/**
+	 * A fixed subject that is not what 'satisfy' names. Fixed by the case, what the case tests can
+	 * still show a violation; fixed by the requirement itself, nothing is decided.
+	 */
+	record Conflict(String message, boolean ofCase) {
 	}
 
 	private final Occurrences occurrences;
@@ -76,29 +87,43 @@ final class SubjectBinding {
 	 * replaced by the declared defaults.
 	 */
 	Candidates candidates(Element requirement, Element subject, Element caseSubject) {
-		if (subject == null || evaluator.valued(subject) != null) return Candidates.NONE;
-		List<Element> types = List.of();
-		if (caseSubject != null) {
-			Element valued = evaluator.valued(caseSubject);
-			if (valued != null) {
-				return Candidates.of(
-						attempt(() -> evaluator.raw(valued.value.expr, evaluator.instance(valued.owner), Map.of())));
-			}
-			if (isSpecific(caseSubject)) return Candidates.of(attempt(() -> evaluator.instance(caseSubject)));
-			types = occurrences.typesOf(caseSubject);
-		}
-		boolean typedByCase = !types.isEmpty();
-		if (!typedByCase) types = occurrences.typesOf(subject);
+		if (subject == null) return Candidates.NONE;
 		Set<Element> targets = new LinkedHashSet<>();
 		targets.add(requirement);
 		requirement.references.forEach(r -> targets.add(r.target));
 		Set<Satisfier> found = new LinkedHashSet<>();
+		String missing = null;
 		for (Element target : targets) {
-			String missing = broken.get(target);
-			if (missing != null) {
-				return Candidates.of(new Undetermined("the satisfier '" + missing + "' is not resolved"));
-			}
+			if (missing == null) missing = broken.get(target);
 			found.addAll(satisfiers.getOrDefault(target, List.of()));
+		}
+		Element own = evaluator.valued(subject);
+		Element stated = caseSubject == null ? null : evaluator.valued(caseSubject);
+		Conflict conflict = conflict(subject, own, caseSubject, stated, found);
+		Candidates judged = judgedOn(subject, caseSubject, own, stated, found, missing);
+		return conflict == null ? judged : new Candidates(judged.values(), judged.unclaimed(), conflict);
+	}
+
+	private Candidates judgedOn(Element subject, Element caseSubject, Element own, Element stated,
+			Set<Satisfier> found, String missing) {
+		// A default only holds while nothing else says what the subject is.
+		boolean replaceable = !found.isEmpty() || missing != null;
+		if (own != null && !(isDefault(own) && replaceable)) return Candidates.NONE;
+		List<Element> types = List.of();
+		if (caseSubject != null) {
+			if (stated != null && !(isDefault(stated) && replaceable)) {
+				return Candidates.of(
+						attempt(() -> evaluator.raw(stated.value.expr, evaluator.instance(stated.owner), Map.of())));
+			}
+			if (stated == null && isSpecific(caseSubject)) {
+				return Candidates.of(attempt(() -> evaluator.instance(caseSubject)));
+			}
+			types = occurrences.typesOf(caseSubject);
+		}
+		boolean typedByCase = !types.isEmpty();
+		if (!typedByCase) types = occurrences.typesOf(subject);
+		if (missing != null) {
+			return Candidates.of(new Undetermined("the satisfier '" + missing + "' is not resolved"));
 		}
 		List<Object> values = new ArrayList<>();
 		String foreign = null;
@@ -143,6 +168,69 @@ final class SubjectBinding {
 			}
 		}
 		return typedByCase ? Candidates.of(attempt(() -> evaluator.instance(caseSubject))) : Candidates.NONE;
+	}
+
+	private static boolean isDefault(Element valued) {
+		return valued.value.kind.equals("default");
+	}
+
+	/**
+	 * Why a subject that the requirement or the case fixes cannot also be every satisfier that
+	 * 'satisfy' names, or null. Judging only the fixed one would leave the others unproven.
+	 */
+	private Conflict conflict(Element subject, Element own, Element caseSubject, Element stated,
+			Set<Satisfier> found) {
+		if (found.isEmpty()) return null;
+		Element holder = own != null && !isDefault(own) || !aliases(subject).isEmpty() ? subject : caseSubject;
+		if (holder == null) return null;
+		Element value = holder == subject ? own : stated;
+		boolean valued = value != null && !isDefault(value);
+		List<Ref> aliases = valued ? List.of() : aliases(holder);
+		if (!valued && aliases.isEmpty()) return null;
+		List<Object> fixed = new ArrayList<>();
+		try {
+			if (valued) {
+				Object result = evaluator.raw(value.value.expr, evaluator.instance(value.owner), Map.of());
+				if (result instanceof List<?> list) fixed.addAll(list);
+				else fixed.add(result);
+			}
+			for (Ref alias : aliases) {
+				fixed.addAll(occurrences.of(alias, holder.owner, Occurrences.steps(alias)));
+			}
+		} catch (Undetermined e) {
+			fixed.add(e);
+		}
+		for (Satisfier satisfier : found) {
+			Element by = satisfier.element();
+			// Any member of a many-valued feature may be the one subsetted.
+			if (aliases.stream().anyMatch(a -> !Bindings.single(a.target) && evaluator.resolver.conforms(by, a.target))) {
+				continue;
+			}
+			try {
+				List<Object> claimed = satisfier.by() == null ? occurrences.of(by)
+						: occurrences.of(satisfier.by(), satisfier.satisfy().owner, Occurrences.steps(satisfier.by()));
+				if (claimed.stream().allMatch(c -> fixed.stream().anyMatch(f -> evaluator.isSame(c, f)))) continue;
+			} catch (Undetermined e) {
+				// Whether it is the same cannot be told.
+			}
+			return new Conflict("the subject is fixed to '" + name(fixed, holder) + "' but 'satisfy' names '"
+					+ (satisfier.by() == null ? by.name : satisfier.by().text) + "'", holder != subject);
+		}
+		return null;
+	}
+
+	/** The references by which a subject says which existing element it is. */
+	private static List<Ref> aliases(Element subject) {
+		List<Ref> result = new ArrayList<>();
+		for (List<Ref> refs : List.of(subject.specializes, subject.references)) {
+			refs.stream().filter(r -> r.target != null && !r.target.isLibrary && r.target.isFeature()
+					&& !"subject".equals(r.target.role)).forEach(result::add);
+		}
+		return result;
+	}
+
+	private static String name(List<Object> fixed, Element holder) {
+		return fixed.size() == 1 && fixed.get(0) instanceof Instance i ? i.element.name : holder.name;
 	}
 
 	private static Object attempt(java.util.function.Supplier<Object> value) {

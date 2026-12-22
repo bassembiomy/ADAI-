@@ -48,4 +48,6 @@
   Packages K10 (`kernelSatisfier.acceptance.test.ts`, fails until it lands) and U9 in progress.
 - K10, K11 and U9 done (`Occurrences.java`, `Reach.java`; oracle over 2,000 random models: 0 wrong, 0 needlessly undetermined).
   Known, conservative: assignments and assertions read through calls count per feature, so a sibling usage may also become undetermined.
-- Open: final independent check and release run (separate worktree), Windows build by the user.
+- Check of c82d41d: one blocker, a typed subject that nothing claims to satisfy was judged on the type's defaults. K12/K13 fix it, with a sweep of
+  every fallback to a default, a definition or an empty set (`kernelUnclaimed.acceptance.test.ts`); U10: undo keys, "not claimed", reasons shown.
+- Open: independent check of K12/K13, release run (separate worktree), Windows build by the user.

@@ -20,7 +20,7 @@ type Use = { values: Record<Node, Value>; links: Link[]; limits: Limit[]; writte
 
 const FORMS = ['satisfyPath', 'subjectValue', 'subsets', 'references', 'partSubsets', 'satisfyInside', 'expression',
   'caseSubject', 'byDefinitionMember', 'satisfyInDefinition', 'noSatisfier', 'wrongType', 'unclaimedCase', 'specialized',
-  'inPlace'] as const;
+  'inPlace', 'fixedAndSatisfied'] as const;
 /** Nothing claims to satisfy the requirement: every use of the motor has to meet it, and a failing one proves nothing. */
 const UNCLAIMED: readonly string[] = ['noSatisfier', 'wrongType', 'unclaimedCase'];
 
@@ -99,16 +99,26 @@ const generate = (seed: number) => {
   const other = second ? `part other { ${members(second)} }` : '';
 
   const path = 'car.drive.motor';
+  // The subject is fixed to the motor in one of five ways, and 'satisfy' names it, an alias of it, or another part.
+  const fixedBy = pick(['value', 'subsets', 'references', 'caseValue', 'default'] as const);
+  const claimed = pick(['same', 'alias', 'other'] as const);
+  const spareHeat = pick([20, 150]);
   const subject = { subjectValue: `subject z : Motor = ${path};`, subsets: `subject z :> ${path};`, references: `subject z ::> ${path};` }[form as string]
-    ?? 'subject z : Motor;';
+    ?? (form === 'fixedAndSatisfied' ? {
+      value: `subject z : Motor = ${path};`, subsets: `subject z :> ${path};`, references: `subject z ::> ${path};`,
+      caseValue: 'subject z : Motor;', default: 'subject z : Motor default spare;',
+    }[fixedBy] : 'subject z : Motor;');
+  const spare = `part spare : Motor { attribute :>> temp = ${spareHeat}.0; }`;
   const statement = {
     satisfyPath: `satisfy r by ${path};`, partSubsets: `part q :> ${path}; satisfy r by q;`,
     byDefinitionMember: 'satisfy r by Drive::motor;',
     wrongType: 'part def Other; part o : Other; satisfy r by o;',
     specialized: `satisfy requirement x :> r by ${path};`,
     inPlace: `satisfy requirement <'R-7'> hotSpot : D by ${path};`,
-  }[form as string] ?? '';
-  const caseText = form === 'expression' ? `verification def T { objective { verify r2 { :>> y = ${path}.temp; } } }`
+  }[form as string] ?? (form === 'fixedAndSatisfied' ? `${spare} ${
+    { same: `satisfy r by ${path};`, alias: `part q :> ${path}; satisfy r by q;`, other: 'satisfy r by spare;' }[claimed]}` : '');
+  const caseText = form === 'fixedAndSatisfied' && fixedBy === 'caseValue'
+    ? `verification def T { subject s : Motor = ${path}; objective { verify r; } }` : form === 'expression' ? `verification def T { objective { verify r2 { :>> y = ${path}.temp; } } }`
     : form === 'caseSubject' ? `verification def T { subject s : Motor = ${path}; objective { verify r; } }`
       : form === 'unclaimedCase' ? 'verification def T { subject t : Motor; objective { verify r; } }'
       : `verification def T { objective { verify ${form === 'inPlace' ? 'hotSpot' : 'r'}; } }`;
@@ -129,7 +139,13 @@ const generate = (seed: number) => {
   const uses = [complete(first), ...(everyUse && second ? [complete(second)] : [])];
   const verdicts = uses.map(judge);
   const combined: V = verdicts.includes('false') ? 'false' : verdicts.includes('undetermined') ? 'undetermined' : 'true';
-  const expected: V = unclaimed && combined !== 'true' ? 'undetermined' : combined;
+  let expected: V = unclaimed && combined !== 'true' ? 'undetermined' : combined;
+  if (form === 'fixedAndSatisfied') {
+    // A default gives way to the satisfier; a fixed subject must be the satisfier itself.
+    if (fixedBy === 'default') expected = claimed === 'other' ? (spareHeat > 100 ? 'false' : 'true') : combined;
+    // Fixed by the case, the tested part's violation still shows.
+    else if (claimed === 'other') expected = fixedBy === 'caseValue' && combined === 'false' ? 'false' : 'undetermined';
+  }
   const name = { expression: 'r2', inPlace: 'hotSpot' }[form as string] ?? 'r';
   return { text, expected, form, name };
 };
