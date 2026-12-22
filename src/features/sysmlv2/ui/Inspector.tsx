@@ -1,6 +1,6 @@
 /** Every editable field of the selected element, written back through kernel edits only. */
 import React, { useCallback, useEffect, useState } from 'react';
-import type { KernelElement, SetField } from '../client/types';
+import type { EvaluateResult, ExpressionResult, KernelElement, SetField } from '../client/types';
 import type { SysmlV2HostProps } from '../project/host';
 import { useSysmlV2Model, type ModelStore } from './store';
 import { appendedBody, childrenOf, displayName, isDefinition, isPackage } from './model';
@@ -30,6 +30,40 @@ const names = (refs: KernelElement['types']) => refs.map(ref => `${ref.conjugate
 
 const RISK = ['low', 'medium', 'high'];
 const METHODS = ['inspect', 'analyze', 'demo', 'test'];
+
+/** The result of an analysis case or calculation: its expression, and the value the kernel computes for it. */
+function CaseResult({ element, result, store }: { element: KernelElement; result: KernelElement | undefined; store: ModelStore }) {
+    const [expression, setExpression] = useState('');
+    const [value, setValue] = useState('Not evaluated yet.');
+    const { files } = store.getState();
+    useEffect(() => {
+        let stale = false;
+        store.client.evaluate(files, element.id)
+            .then((reply: EvaluateResult & Partial<ExpressionResult> & { resultMessage?: string }) => {
+                if (stale) return;
+                setValue(reply.value === undefined ? reply.message ?? 'It has no result yet.'
+                    : reply.undetermined ? `undetermined: ${reply.resultMessage ?? ''}` : `${JSON.stringify(reply.value)}${reply.unit ? ` ${reply.unit}` : ''}`);
+            })
+            .catch(error => { if (!stale) setValue((error as Error).message); });
+        return () => { stale = true; };
+    }, [files, element.id, store]);
+    return (
+        <section aria-label="Result">
+            <h4>Result</h4>
+            <p className="v2-line">Value: <output data-testid="v2-case-result">{value}</output></p>
+            {result ? (
+                <Field label="Result expression" multiline value={result.value?.text ?? ''}
+                    onCommit={text => { void store.edit({ type: 'set', id: result.id, field: 'value', value: text }); }} />
+            ) : (
+                <div className="v2-inline">
+                    <input aria-label="Result expression" placeholder="result expression" data-testid="v2-case-expression" value={expression} onChange={event => setExpression(event.target.value)} />
+                    <button type="button" className="ui-control v2-button" data-testid="v2-case-set" disabled={!expression.trim()}
+                        onClick={() => { void store.edit({ type: 'replaceBody', id: element.id, text: appendedBody(element, store.getState().files, `return result = ${expression.trim()};`) }); }}>Set result</button>
+                </div>
+            )}
+        </section>
+    );
+}
 
 export function Inspector({ store: injected, ...host }: SysmlV2HostProps & { store?: ModelStore }) {
     const { byId, diagnostics, selectionId, store, edit } = useSysmlV2Model(host, injected);
@@ -92,6 +126,10 @@ export function Inspector({ store: injected, ...host }: SysmlV2HostProps & { sto
                         <option>public</option><option>private</option><option>protected</option>
                     </select>
                 </label>
+            )}
+
+            {/^(AnalysisCase|Calculation)/.test(element['@type']) && (
+                <CaseResult key={element.id} element={element} result={roleChildren('return')[0]} store={store} />
             )}
 
             {requirement && (

@@ -1,5 +1,5 @@
 /** Configuration management over the kernel's OMG Systems Modeling API repository. */
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { KernelError } from '../../client/kernelClient';
 import { ExternalAccessCard } from '../../client/ExternalAccessCard';
 import type { ApiRecord } from '../../client/types';
@@ -7,9 +7,11 @@ import { useSysmlV2Model } from '../store';
 import type { PanelProps } from './types';
 import { hasNews, type Bundle } from './history';
 import type { ModelExtras } from '../store';
+import { unappliedPaths } from '../../project/drafts';
 
 /** Kept in the project file: which repository project this is, and its whole history. */
-export interface RepositoryState { projectId: string; branchId: string; bundle?: unknown }
+/** `baseCommitId`: the commit the open model started from; the kernel refuses a commit whose base is not the branch head. */
+export interface RepositoryState { projectId: string; branchId: string; baseCommitId?: string; bundle?: unknown }
 export const repositoryOf = (value: unknown): RepositoryState | null => {
     const state = value as RepositoryState | undefined;
     return state && typeof state.projectId === 'string' ? state : null;
@@ -27,7 +29,7 @@ interface Joined { name: string; action: 'unchanged' | 'fast-forwarded' | 'added
 interface Kept { kind: 'branch' | 'tag'; name: string; importedName: string }
 
 export function CmPanel({ host, store }: PanelProps) {
-    const { files } = useSysmlV2Model(host, store);
+    useSysmlV2Model(host, store);
     const repository = repositoryOf(host.project.repository);
     const [branches, setBranches] = useState<ApiRecord[]>([]);
     const [commits, setCommits] = useState<ApiRecord[]>([]);
@@ -45,7 +47,19 @@ export function CmPanel({ host, store }: PanelProps) {
     const [conflicts, setConflicts] = useState<Conflict[] | null>(null);
     const [error, setError] = useState('');
     const [kept, setKept] = useState<Kept[]>([]);
-    const [busy, setBusy] = useState(false);
+    /** A commit the kernel refused because the branch has moved on. */
+    const [stale, setStale] = useState<{ message: string } | null>(null);
+    const [running, setRunning] = useState(0);
+    const busy = running > 0;
+    /** Repository work runs one step at a time: a refresh that overlaps an action would write back what it read before it. */
+    const queue = useRef<Promise<unknown>>(Promise.resolve());
+    const refreshed = useRef<unknown>(null);
+    const inTurn = useCallback(<T,>(work: () => Promise<T>): Promise<T> => {
+        setRunning(n => n + 1);
+        const turn = queue.current.then(work).finally(() => setRunning(n => n - 1));
+        queue.current = turn.catch(() => undefined);
+        return turn;
+    }, []);
     const client = store.client;
     const projectId = repository?.projectId;
 
@@ -100,77 +114,185 @@ export function CmPanel({ host, store }: PanelProps) {
         // Keep the file up to date, but never put an older history in place of a newer one.
         const merged = await localBundle(p);
         const newer = !!merged && (!file || hasNews(merged, file));
-        if (newer || branchId !== state.branchId) {
-            host.onProjectChange(project => ({ ...project, repository: { ...(repositoryOf(project.repository) ?? state), branchId, ...(newer ? { bundle: merged } : {}) } }));
+        const moved = branchId !== state.branchId;
+        refreshed.current = newer ? merged : state.bundle;
+        if (newer || moved) {
+            host.onProjectChange(project => ({ ...project, repository: { ...(repositoryOf(project.repository) ?? state), ...(moved ? { branchId } : {}), ...(newer ? { bundle: merged } : {}) } }));
         }
     }, [client, all, localBundle, host.onProjectChange]);
 
-    useEffect(() => { setLoaded(false); setKept([]); }, [projectId]);
+    useEffect(() => { setLoaded(false); setKept([]); setStale(null); }, [projectId]);
     useEffect(() => {
         const state = repositoryOf(host.project.repository);
-        if (state) refresh(state).catch(failure => setError((failure as Error).message));
+        // An action has already refreshed the history that it stored.
+        if (!state || (state.bundle && state.bundle === refreshed.current)) return;
+        inTurn(() => refresh(state)).catch(failure => setError((failure as Error).message));
     }, [projectId, repository?.bundle]); // eslint-disable-line react-hooks/exhaustive-deps
 
     /** Runs a repository change, then stores the new history in the project. */
-    const change = async (action: () => Promise<RepositoryState | void>) => {
-        setBusy(true);
+    const change = (action: () => Promise<RepositoryState | void>) => inTurn(async () => {
         setError('');
         setConflicts(null);
+        setStale(null);
         try {
             const next = (await action()) ?? repository!;
             const stored = { ...next, bundle: await client.getBundle(next.projectId) };
+            refreshed.current = stored.bundle;
             host.onProjectChange(project => ({ ...project, repository: stored }));
             await refresh(stored);
         } catch (failure) {
-            if (failure instanceof KernelError && failure.kind === 'conflict') {
+            if (failure instanceof KernelError && failure.code === 'STALE_BASE') {
+                setStale({ message: description.trim() });
+            } else if (failure instanceof KernelError && failure.kind === 'conflict') {
                 setConflicts((failure.body as { conflicts?: Conflict[] } | undefined)?.conflicts ?? []);
             }
             setError((failure as Error).message);
-        } finally {
-            setBusy(false);
         }
-    };
-
-    const commitTo = (p: string, branchId: string, message: string) =>
-        client.commitFiles(p, {
-            branchId, description: message, author: author.trim() || 'ADIA user', files,
-            attachments: { stateMachines: host.project.stateMachines, layouts: host.project.layouts },
-        });
-
-    const create = () => change(async () => {
-        const made = await client.createProject({ '@type': 'Project', name: name.trim(), description: '' });
-        const p = made['@id'];
-        const branch = (await client.listBranches(p)).items[0]['@id'];
-        await commitTo(p, branch, 'Initial version');
-        return { projectId: p, branchId: branch };
     });
 
+    const authorName = () => author.trim() || 'ADIA user';
+    const commitTo = async (p: string, branchId: string, message: string, baseCommitId?: string) => (await client.commitFiles(p, {
+        branchId, description: message, author: authorName(), files: store.getState().files, baseCommitId,
+        attachments: { stateMachines: host.project.stateMachines, layouts: host.project.layouts },
+    }))['@id'];
+
+    /** As Save does: text typed and not applied is not part of the model. */
+    const confirmDrafts = () => {
+        const paths = unappliedPaths();
+        return !paths.length || window.confirm(`The text typed in ${paths.join(', ')} has not been applied to the model and will not be committed. Continue?`);
+    };
+
+    const create = () => {
+        if (!confirmDrafts()) return;
+        void change(async () => {
+            const made = await client.createProject({ '@type': 'Project', name: name.trim(), description: '' });
+            const p = made['@id'];
+            const branch = (await client.listBranches(p)).items[0]['@id'];
+            return { projectId: p, branchId: branch, baseCommitId: await commitTo(p, branch, 'Initial version') };
+        });
+    };
+
+    const commit = () => {
+        if (!confirmDrafts()) return;
+        void change(async () => {
+            const made = await commitTo(projectId!, repository!.branchId, description.trim(), repository!.baseCommitId);
+            setDescription('');
+            return { ...repository!, baseCommitId: made };
+        });
+    };
+
     /** Puts a commit's files, charts and layouts back in one step, so it can be undone. */
+    const load = async (commitId: string) => {
+        const version = await client.commitFilesOf(projectId!, commitId);
+        const attached = version.attachments as Partial<ModelExtras> | null | undefined;
+        store.restore(version.files, attached
+            ? { stateMachines: attached.stateMachines ?? {}, layouts: attached.layouts ?? {} } : undefined);
+    };
+
+    /** True when the open model differs from the commit it started from (or that is not known). */
+    const uncommitted = async () => !repository?.baseCommitId
+        || JSON.stringify((await client.commitFilesOf(projectId!, repository.baseCommitId)).files) !== JSON.stringify(store.getState().files);
+
+    const headOf = (branchId: string) => link(branches.find(branch => branch['@id'] === branchId)?.head);
+
+    /** Loads the head of a branch and works from it. */
+    const workFrom = (branchId: string) => change(async () => {
+        const head = headOf(branchId)!;
+        await load(head);
+        return { ...repository!, branchId, baseCommitId: head };
+    });
+
+    const loadNewest = async () => {
+        if (await uncommitted() && !window.confirm('The open model has changes that are not in any commit. Load the newest version over them? Undo brings them back.')) return;
+        await workFrom(repository!.branchId);
+    };
+
+    const selectBranch = async (branchId: string) => {
+        const clean = !unappliedPaths().length && !await uncommitted();
+        // With nothing to lose the model follows the branch; otherwise the work stays and is checked at commit.
+        if (clean) await workFrom(branchId);
+        else host.onProjectChange(project => ({ ...project, repository: { ...repository!, branchId } }));
+    };
+
+    /** Restoring an older version keeps the base: committing it is a deliberate step back on top of the head. */
     const restore = async (commitId: string) => {
         setError('');
         try {
-            const version = await client.commitFilesOf(projectId!, commitId);
-            const attached = version.attachments as Partial<ModelExtras> | null | undefined;
-            store.restore(version.files, attached
-                ? { stateMachines: attached.stateMachines ?? {}, layouts: attached.layouts ?? {} } : undefined);
+            await load(commitId);
+            if (commitId === headOf(repository!.branchId)) {
+                host.onProjectChange(project => ({ ...project, repository: { ...repositoryOf(project.repository)!, baseCommitId: commitId } }));
+            }
         } catch (failure) {
             setError((failure as Error).message);
         }
     };
 
-    /** Merges a branch kept aside back into the branch of the same name, and opens the result if nothing is lost by it. */
-    const mergeKept = (item: Kept) => change(async () => {
-        const find = (name: string) => branches.find(branch => branch.name === name);
+    /** Merges into a branch and opens the result at once, so the next commit cannot undo the merge. */
+    const mergeInto = async (sourceBranchId: string, targetBranchId: string): Promise<RepositoryState> => {
+        const made = await client.merge(projectId!, { sourceBranchId, targetBranchId, author: authorName() });
+        const merged = (made as unknown as ApiRecord)['@id'];
+        await load(merged);
+        return { ...repository!, branchId: targetBranchId, baseCommitId: merged };
+    };
+
+    /** Uncommitted work is committed to the current branch before a merge replaces the open model. */
+    const merge = async (sourceBranchId: string, targetBranchId: string, done?: () => void) => {
+        if (!confirmDrafts()) return;
+        let dirty: boolean;
+        try {
+            dirty = await uncommitted();
+        } catch (failure) {
+            return setError((failure as Error).message);
+        }
+        if (dirty && !window.confirm('The open model has uncommitted changes. Commit them to the current branch first, then merge? Cancel leaves everything as it is.')) return;
+        await change(async () => {
+            if (dirty) {
+                const made = await commitTo(projectId!, repository!.branchId, 'Work before merge', repository!.baseCommitId);
+                // The source of the merge is read again by the kernel, so it includes this commit.
+                host.onProjectChange(project => ({ ...project, repository: { ...repository!, baseCommitId: made } }));
+            }
+            const next = await mergeInto(sourceBranchId, targetBranchId);
+            done?.();
+            return next;
+        });
+    };
+
+    /** The way out of a refused commit: keep the work on a branch of its own and merge that. */
+    const commitAside = () => change(async () => {
+        const current = branches.find(branch => branch['@id'] === repository!.branchId)!;
+        const taken = new Set(branches.map(label));
+        let aside = `${label(current)}-work`;
+        for (let i = 2; taken.has(aside); i++) aside = `${label(current)}-work-${i}`;
+        const made = await client.createBranch(projectId!, { '@type': 'Branch', name: aside, head: { '@id': repository!.baseCommitId ?? link(current.head) } });
+        await commitTo(projectId!, made['@id'], stale!.message || 'Work before merge', link(made.head));
+        return mergeInto(made['@id'], current['@id']);
+    });
+
+    /** Merges a branch kept aside back into the branch of the same name. */
+    const mergeKept = (item: Kept) => {
+        const find = (name: string) => branches.find(branch => branch.name === name)?.['@id'];
         const from = find(item.importedName);
         const into = find(item.name);
-        if (!from || !into) throw new Error('The branch no longer exists.');
-        const committed = await client.commitFilesOf(projectId!, link(from.head)!);
-        const made = await client.merge(projectId!, { sourceBranchId: from['@id'], targetBranchId: into['@id'], author: author.trim() || 'ADIA user' });
-        setKept(list => list.filter(other => other !== item));
-        const unchanged = JSON.stringify(committed.files) === JSON.stringify(files);
-        if (unchanged) await restore((made as unknown as ApiRecord)['@id']);
-        return { ...repository!, branchId: into['@id'] };
-    });
+        if (!from || !into) return setError('The branch no longer exists.');
+        void merge(from, into, () => setKept(list => list.filter(other => other !== item)));
+    };
+
+    const behind = () => {
+        const base = repository?.baseCommitId;
+        const head = repository && headOf(repository.branchId);
+        if (!base || !head || base === head) return false;
+        const open = [head];
+        const seen = new Set<string>();
+        while (open.length) {
+            const id = open.pop()!;
+            if (id === base) return true;
+            if (seen.has(id)) continue;
+            seen.add(id);
+            const previous = commits.find(item => item['@id'] === id)?.previousCommit as unknown[] | undefined;
+            open.push(...(previous ?? []).map(item => link(item)!));
+        }
+        return false;
+    };
 
     const diff = async () => {
         setError('');
@@ -205,6 +327,18 @@ export function CmPanel({ host, store }: PanelProps) {
                     <p>Edit the model on one of the branches to agree with the other, commit, and merge again.</p>
                 </section>
             )}
+            {stale && (
+                <div className="v2-message" role="status" data-testid="v2-cm-stale">
+                    <span>The branch has newer commits than the version this model started from, so nothing was committed.</span>
+                    {button('Commit to a new branch and merge', () => { void commitAside(); }, 'v2-cm-aside')}
+                </div>
+            )}
+            {loaded && behind() && (
+                <div className="v2-message" role="status" data-testid="v2-cm-behind">
+                    <span>This model is behind the newest version of its branch.</span>
+                    {button('Load the newest', () => { void loadNewest().catch(failure => setError((failure as Error).message)); }, 'v2-cm-load-newest')}
+                </div>
+            )}
             {kept.length > 0 && (
                 <div className="v2-message" role="status" data-testid="v2-cm-imported">
                     {kept.map(item => (
@@ -220,7 +354,7 @@ export function CmPanel({ host, store }: PanelProps) {
                     <h4>Version this model</h4>
                     <p className="v2-muted">Creates a repository project with a first commit. Its history is saved inside the project file.</p>
                     <div className="v2-inline">{field('Repository project name', name, setName, 'v2-cm-name')}{field('Author', author, setAuthor, 'v2-cm-author')}
-                        {button('Create repository', () => { void create(); }, 'v2-cm-create', !name.trim())}</div>
+                        {button('Create repository', create, 'v2-cm-create', !name.trim())}</div>
                 </section>
             ) : !loaded ? <p className="v2-empty">Reading the history…</p> : (
                 <>
@@ -229,15 +363,15 @@ export function CmPanel({ host, store }: PanelProps) {
                         <div className="v2-inline">
                             <label>Branch{' '}
                                 <select data-testid="v2-cm-branch" value={repository.branchId}
-                                    onChange={event => host.onProjectChange(project => ({ ...project, repository: { ...repository, branchId: event.target.value } }))}>
+                                    disabled={busy} onChange={event => { void selectBranch(event.target.value).catch(failure => setError((failure as Error).message)); }}>
                                     {branches.map(item => <option key={item['@id']} value={item['@id']}>{label(item)}</option>)}
                                 </select>
                             </label>
                             {field('Description', description, setDescription, 'v2-cm-description')}
                             {field('Author', author, setAuthor, 'v2-cm-author')}
-                            {button('Commit', () => { void change(async () => { await commitTo(projectId!, repository.branchId, description.trim()); setDescription(''); }); }, 'v2-cm-commit', !description.trim())}
+                            {button('Commit', commit, 'v2-cm-commit', !description.trim())}
                         </div>
-                        <p className="v2-muted">Choosing a branch sets where the next commit goes; restore its head to work from it.</p>
+                        <p className="v2-muted">Choosing a branch opens its newest version, unless the model has uncommitted changes.</p>
                     </section>
                     <section>
                         <h4>History</h4>
@@ -271,9 +405,7 @@ export function CmPanel({ host, store }: PanelProps) {
                         </div>
                         <div className="v2-inline">
                             <label>Merge branch{' '}<select data-testid="v2-cm-merge-source" value={source} onChange={event => setSource(event.target.value)}>{options(branches.filter(b => b['@id'] !== repository.branchId))}</select></label>
-                            {button('Merge into current branch', () => { void change(async () => {
-                                await client.merge(projectId!, { sourceBranchId: source, targetBranchId: repository.branchId, author: author.trim() || 'ADIA user' });
-                            }); }, 'v2-cm-merge', !source)}
+                            {button('Merge into current branch', () => { void merge(source, repository.branchId); }, 'v2-cm-merge', !source)}
                         </div>
                     </section>
                     <section>

@@ -93,6 +93,34 @@ describe('kernel process', () => {
     expect(host.status()).toMatchObject({ state: 'unavailable', reason: 'crashed', restarts: 3 });
   });
 
+  it('starts again on Retry, with the backoff and the limit reset', async () => {
+    const children: ReturnType<typeof fakeChild>[] = [];
+    const spawn = vi.fn(() => {
+      const child = fakeChild();
+      children.push(child);
+      queueMicrotask(() => child.stdout.write('{"event":"ready","port":1,"version":"1"}\n'));
+      return child;
+    });
+    const host = hostWith({ spawn, backoffMs: 1, maxRestarts: 1 });
+    await host.start();
+    for (let i = 0; i < 2; i++) {
+      children[i].emit('exit', 1);
+      await new Promise(resolve => setTimeout(resolve, 30));
+    }
+    expect(host.status()).toMatchObject({ state: 'unavailable', reason: 'crashed' });
+    host.status({ retry: true });
+    expect(await host.start()).toMatchObject({ state: 'ready' });
+    expect(host.status()).toMatchObject({ state: 'ready', restarts: 2 });
+    // A kernel that is up but not answering is replaced too.
+    host.status({ retry: true });
+    await host.start();
+    expect(children[2].kill).toHaveBeenCalled();
+    expect(spawn).toHaveBeenCalledTimes(4);
+    children[3].emit('exit', 1);
+    await new Promise(resolve => setTimeout(resolve, 30));
+    expect(spawn).toHaveBeenCalledTimes(5);
+  });
+
   it('shows a crash in the status after the restart succeeded', async () => {
     const children: ReturnType<typeof fakeChild>[] = [];
     const host = hostWith({

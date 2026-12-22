@@ -28,3 +28,8 @@
   requirements, temperature differences, framed concerns / objective constraints / returned verdicts. Packages K6 and U6, gated by
   `kernelReview2.acceptance.test.ts` and `sampling.acceptance.test.ts`. A third review follows.
 - K6/K7: `true` is built at one place from a complete evidence record; unevaluated content blocks it (`Unevaluated.java`). `kernelUsable.acceptance.test.ts` guards the opposite error: ordinary models must still be decided. Kernel suites 148/148.
+- U6: solver step and sampling check, merge loads its result, commits checked against the branch head, better creation defaults, Retry.
+- CmPanel: repository work is serialised (a background refresh could write back the previous branch). Being confirmed by repeated runs of
+  `panels.test.tsx`, which failed about 1 in 11 under load before.
+- Browser run of 3f060e8: 210 passed, 12 failed; comparison with f5aa47d running. To examine in any case: product.spec "edges drawn on screen stay off other symbols".
+- Open: that comparison, third review, `npm audit` (http-cache-semantics, parse5), final release checks, Windows build by the user.

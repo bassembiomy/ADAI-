@@ -69,7 +69,7 @@ export function SysmlV2Workspace({ store: injected, externalInspector, ...host }
                 <button type="button" className="ui-control v2-button" aria-label="Redo model change" data-testid="v2-redo" disabled={!canRedo || busy} onClick={store.redo}><Redo2 size={13} /></button>
                 <span className="v2-muted" data-testid="v2-problems">{analyzed ? `${errors} errors, ${warnings} warnings` : ready ? 'analyzing…' : ''}</span>
                 <span className={`v2-status v2-status-${status.state}`} data-testid="v2-kernel-status">
-                    {status.state === 'ready' ? `Kernel ready${status.version ? ` ${status.version}` : ''}` : status.state === 'starting' ? 'Kernel starting' : 'Kernel unavailable'}
+                    {status.state === 'ready' ? `Kernel ready${status.version ? ` ${status.version}` : ''}${status.restarts ? ' (restarted)' : ''}` : status.state === 'starting' ? 'Kernel starting' : 'Kernel unavailable'}
                 </span>
             </div>
             {notice && (

@@ -133,6 +133,7 @@ describe.skipIf(!existsSync(kernelJar))('panels with the real kernel', () => {
         await change('7.0');
         await commit('dev size');
         choose('v2-cm-branch', main);
+        await waitFor(() => expect(project.files[0].text).toBe(original), { timeout: 10_000 });
         await change('8.0');
         await commit('main size');
         choose('v2-cm-merge-source', dev);

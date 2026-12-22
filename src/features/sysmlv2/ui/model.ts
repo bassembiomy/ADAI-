@@ -146,6 +146,31 @@ const PACKAGE_FOR_AREA: Record<Area, string> = {
     Verification: 'Verification', 'Views & Viewpoints': 'Views', 'Digital Thread': 'Structure',
 };
 
+/**
+ * What a relationship may join, as written in `owner`: first the part and port chains reachable inside it
+ * (`bat.out1`), then the other usages, then definitions. Packages are not ends.
+ */
+export function endChoices(owner: KernelElement | undefined, elements: KernelElement[], byId: Map<string, KernelElement>): string[] {
+    const chains: string[] = [];
+    const inside = new Set<string>();
+    const walk = (element: KernelElement, prefix: string, depth: number) => {
+        const typed = element.types.map(ref => byId.get(ref.targetId ?? '')).filter((item): item is KernelElement => !!item && !item.isLibrary);
+        for (const child of [element, ...typed].flatMap(item => childrenOf(item, byId))) {
+            if (!child.name || !/^(Part|Port|Item|Occurrence)Usage$/.test(child['@type'])) continue;
+            const path = `${prefix}${quoteName(child.name)}`;
+            if (chains.includes(path)) continue;
+            chains.push(path);
+            if (!prefix) inside.add(child.id);
+            if (depth < 3 && child['@type'] !== 'PortUsage') walk(child, `${path}.`, depth + 1);
+        }
+    };
+    if (owner && !isPackage(owner)) walk(owner, '', 1);
+    const others = elements.filter(element => !element.isLibrary && element.name && !isPackage(element) && !inside.has(element.id)
+        && notationFor(element['@type']).shape !== 'note');
+    const ordered = [...others.filter(element => !isDefinition(element)), ...others.filter(isDefinition)];
+    return [...new Set([...chains, ...ordered.map(element => referenceName(element, byId))])];
+}
+
 /** Selection when it may own the new element, otherwise the package that matches its area. */
 export function defaultOwner(kind: KindInfo, selectionId: string | null, elements: KernelElement[], kinds: KindInfo[]): KernelElement | null {
     const byId = new Map(elements.map(element => [element.id, element]));

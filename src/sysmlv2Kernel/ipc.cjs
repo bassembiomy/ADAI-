@@ -37,7 +37,7 @@ function registerSysmlv2Ipc({ ipcMain, app, appDir, env = process.env, createHos
     return host;
   };
   ipcMain.handle('sysmlv2:request', (event, payload) => kernel(event).request(payload || {}));
-  ipcMain.handle('sysmlv2:status', event => kernel(event).status());
+  ipcMain.handle('sysmlv2:status', (event, options) => kernel(event).status({ retry: options?.retry === true }));
   app.on('will-quit', () => host?.stop());
 }
 

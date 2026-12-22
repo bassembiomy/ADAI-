@@ -27,6 +27,8 @@ export interface ModelState {
     canUndo: boolean;
     canRedo: boolean;
     selectionId: string | null;
+    /** The selection was made by creating an element, not picked by the user. */
+    selectionAuto: boolean;
     viewId: string | null;
     tab: WorkspaceTab;
     /** Text editor jump request. */
@@ -46,7 +48,7 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
     const debounceMs = options.debounceMs ?? 250;
     let state: ModelState = {
         files: [], elements: [], byId: new Map(), diagnostics: [], kinds: [], status: { state: 'starting' }, busy: false,
-        analyzed: false, notice: null, canUndo: false, canRedo: false, selectionId: null, viewId: null, tab: 'diagram', reveal: null, impactId: null, drafts: {},
+        analyzed: false, notice: null, canUndo: false, canRedo: false, selectionId: null, selectionAuto: false, viewId: null, tab: 'diagram', reveal: null, impactId: null, drafts: {},
     };
     const listeners = new Set<() => void>();
     const set = (patch: Partial<ModelState>) => {
@@ -152,11 +154,12 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
             listeners.add(listener);
             return () => { listeners.delete(listener); };
         },
-        async connect() {
+        /** `retry`: start the kernel again (the Retry button). */
+        async connect(retry?: boolean) {
             if (connecting) return;
             connecting = true;
             try {
-                const status = await client.refreshStatus();
+                const status = await client.refreshStatus(retry);
                 set({ status });
                 if (status.state === 'ready') {
                     set({ kinds: await client.kinds() });
@@ -248,7 +251,7 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
             const current = state.files.find(file => file.path === path)?.text;
             setDrafts(draft && draft.value !== current ? { ...rest, [path]: draft } : rest);
         },
-        select: (selectionId: string | null) => set({ selectionId }),
+        select: (selectionId: string | null, options: { auto?: boolean } = {}) => set({ selectionId, selectionAuto: !!options.auto }),
         openView: (viewId: string | null) => set({ viewId, tab: 'diagram' }),
         setTab: (tab: WorkspaceTab) => set({ tab }),
         goToText(element: { file: string; range: { start: number; end: number }; nameRange?: { start: number; end: number } | null }) {

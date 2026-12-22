@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import type { CreateOp, KindInfo } from '../client/types';
 import type { ModelStore } from './store';
-import { appendedBody, canOwn, defaultOwner, isPackage, referenceName } from './model';
+import { appendedBody, canOwn, defaultOwner, endChoices, isPackage, referenceName } from './model';
 import { notationFor } from './notation/notation';
 import { TypePicker } from './TypePicker';
 
@@ -14,7 +14,7 @@ export function CreateDialog({ kind, ownerId, store, onClose }: {
 }) {
     const state = store.getState();
     const { elements, byId, kinds, files } = state;
-    const [owner, setOwner] = useState(() => (ownerId !== undefined ? ownerId : defaultOwner(kind, state.selectionId, elements, kinds)?.id ?? null) ?? '');
+    const [owner, setOwner] = useState(() => (ownerId !== undefined ? ownerId : defaultOwner(kind, state.selectionAuto ? null : state.selectionId, elements, kinds)?.id ?? null) ?? '');
     const [name, setName] = useState('');
     const [type, setType] = useState('');
     const [reqId, setReqId] = useState('');
@@ -36,7 +36,7 @@ export function CreateDialog({ kind, ownerId, store, onClose }: {
     const nameRequired = kind.isDefinition || /Package$/.test(kind.metaclass);
     const takesType = named && !isAnnotation && /Usage$/.test(kind.metaclass) && !kind.needsEnds;
     const owners = elements.filter(element => !element.isLibrary && canOwn(kind, element, kinds));
-    const ends = elements.filter(element => !element.isLibrary && element.name && notationFor(element['@type']).shape !== 'note');
+    const ends = endChoices(byId.get(owner), elements, byId);
 
     const submit = async (event: React.FormEvent) => {
         event.preventDefault();
@@ -60,7 +60,7 @@ export function CreateDialog({ kind, ownerId, store, onClose }: {
             const created = result.elements.find(element => element.id === result.createdId);
             if (created) await store.edit({ type: 'replaceBody', id: created.id, text: appendedBody(created, result.files, `require constraint { ${constraint.trim()} }`) });
         }
-        if (result.createdId) store.select(result.createdId);
+        if (result.createdId) store.select(result.createdId, { auto: true });
         onClose();
     };
 
@@ -103,7 +103,7 @@ export function CreateDialog({ kind, ownerId, store, onClose }: {
                         <select data-testid={`v2-create-${side}`} value={side === 'source' ? source : target}
                             onChange={event => (side === 'source' ? setSource : setTarget)(event.target.value)}>
                             <option value="">Choose…</option>
-                            {ends.map(element => <option key={element.id} value={referenceName(element, byId)}>{referenceName(element, byId)}</option>)}
+                            {ends.map(end => <option key={end} value={end}>{end}</option>)}
                         </select>
                     </label>
                 ))}

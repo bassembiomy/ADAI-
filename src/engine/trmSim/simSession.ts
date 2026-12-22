@@ -3,6 +3,7 @@ import { createAppSimulationSession, setSessionVariableValue, stepAppSimulationS
 import type { AppSimulationSession } from '../../utils/stateMachine/smAppAdapter';
 import { XbridgesEngine } from '../xbridges/XbridgesEngine';
 import { Solvers } from '../xbridges/Solvers';
+import { liveStep } from '../xbridges/liveStep';
 import { BLOCK_LIBRARY } from '../xbridges/BlockDefinitions';
 import { VLabPhysicsEngine } from '../vlab/vlabPhysics';
 import { scalarSample } from '../vlab/vlabScopeRead';
@@ -22,7 +23,13 @@ export interface SimEngineSession {
   step(t: number, dt: number): SimDiagnostic | null;
   signalInfo(target: string): SimSignalInfo;
 }
-export interface SimSessionRequest { observe: string[]; drive: string[]; step: number }
+export interface SimSessionRequest {
+  observe: string[]; drive: string[]; step: number;
+  /** X-Bridges: a solver of the live dispatch and its engine options. Without it the session steps with RK4. */
+  solver?: string; solverOptions?: Record<string, unknown>;
+  /** V-Lab: the solver configuration of the canvas. */
+  vlabConfiguration?: ConstructorParameters<typeof VLabPhysicsEngine>[0];
+}
 /** Source of one engine: the state machine model, or a canvas of nodes and edges. */
 export type SimSessionSource = any;
 
@@ -234,6 +241,7 @@ function createXbSession(source: { canvas: string; nodes: any[]; edges?: any[] }
   let engine: XbridgesEngine;
   try {
     engine = new XbridgesEngine({ blocks, connections } as any);
+    if (request.solverOptions) engine.options = { ...(engine.options ?? {}), ...request.solverOptions } as typeof engine.options;
   } catch (e) {
     return { session: null, diagnostics: [{ code: 'RUNTIME_ERROR', message: errMsg(e) }] };
   }
@@ -300,7 +308,10 @@ function createXbSession(source: { canvas: string; nodes: any[]; edges?: any[] }
     },
     step(t, dt) {
       try {
-        Solvers.stepRK4(engine, t, dt);
+        if (!request.solver) Solvers.stepRK4(engine, t, dt);
+        else if (!liveStep(engine, request.solver, t, dt)) {
+          return { code: 'RUNTIME_ERROR', message: engine.diagnostics.filter(d => d.severity === 'error').map(d => d.message).join('; ') || `solver ${request.solver} failed` };
+        }
         engine.computeOutputs(t + dt);
       } catch (e) {
         return { code: 'RUNTIME_ERROR', message: errMsg(e) };
@@ -370,7 +381,7 @@ function createVlabSession(source: { canvas: string; nodes: any[]; edges?: any[]
   }
   if (diagnostics.length > 0) return { session: null, diagnostics };
 
-  const engine = new VLabPhysicsEngine();
+  const engine = new VLabPhysicsEngine(request.vlabConfiguration ?? null);
   const probeEdges = probes.map((p, i) => ({
     id: `__trm_probe_e_${i}`, source: p.blockId, sourceHandle: p.portId + '_s', target: p.probeId, targetHandle: 'in1_t',
   }));

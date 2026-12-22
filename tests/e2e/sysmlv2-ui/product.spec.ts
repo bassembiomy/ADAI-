@@ -300,3 +300,15 @@ test('edges drawn on screen stay off other symbols', async ({ page }) => {
   });
   await expect.poll(crossings, { timeout: 20_000 }).toEqual({ edges: 3, inside: 0 });
 });
+
+test('an analysis case made in the GUI shows its result value', async ({ page }) => {
+  await start(page);
+  await page.getByTestId('v2-create-analysisDef').click();
+  await page.getByTestId('v2-create-name').fill('TotalMass');
+  await page.getByTestId('v2-create-confirm').click();
+  await page.getByTestId('v2-explorer').getByText('TotalMass', { exact: true }).click();
+  await page.getByTestId('v2-case-expression').fill('1200.0 + 300.0');
+  await page.getByTestId('v2-case-set').click();
+  await expect(page.getByTestId('v2-case-result')).toHaveText('1500');
+  await expect(page.getByTestId('v2-problems')).toContainText('0 errors');
+});

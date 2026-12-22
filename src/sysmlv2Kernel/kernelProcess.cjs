@@ -65,6 +65,7 @@ function createKernelHost({
   let token = null;
   let starting = null;
   let restarts = 0;
+  let attempts = 0; // automatic restarts since the last start by hand: sets the backoff and the limit
   let lastCrash;
   let retryTimer = null;
   let stopped = false;
@@ -143,11 +144,12 @@ function createKernelHost({
           finish(current);
           return;
         }
-        if (restarts >= maxRestarts) {
-          unavailable('crashed', `The SysML v2 kernel stopped ${restarts + 1} times. Restart ADIA.`);
+        if (attempts >= maxRestarts) {
+          unavailable('crashed', `The SysML v2 kernel stopped ${attempts + 1} times. Press Retry to start it again.`);
           return;
         }
-        const delay = backoffMs * 2 ** restarts;
+        const delay = backoffMs * 2 ** attempts;
+        attempts += 1;
         restarts += 1;
         current = { state: 'starting' };
         starting = new Promise(next => {
@@ -167,6 +169,21 @@ function createKernelHost({
     if (current.state === 'unavailable' && current.reason === 'crashed') return Promise.resolve(current);
     if (!starting || current.state === 'unavailable') starting = launch();
     return starting;
+  }
+
+  /** Retry by hand: whatever state the kernel is in, a new one is started and the backoff begins again. */
+  function restart() {
+    if (stopped) return;
+    clearTimeout(retryTimer);
+    const old = child;
+    child = null;
+    port = null;
+    token = null;
+    if (old) old.kill('SIGKILL');
+    attempts = 0;
+    restarts += 1;
+    current = { state: 'starting' };
+    starting = launch();
   }
 
   function send(method, requestPath, payload) {
@@ -236,8 +253,9 @@ function createKernelHost({
     request,
     stop,
     /** Starts the kernel if needed and reports without waiting for it. */
-    status() {
-      void start();
+    status({ retry = false } = {}) {
+      if (retry) restart();
+      else void start();
       // Crashes stay visible after a successful restart.
       return restarts > 0 ? { ...current, restarts, lastCrash } : current;
     },

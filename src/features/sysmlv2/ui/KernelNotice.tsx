@@ -11,7 +11,7 @@ export function KernelNotice({ status, store }: { status: KernelStatus; store: M
                 <>
                     <p>{status.message}</p>
                     <p>The model text is kept unchanged. It cannot be analyzed or edited until the kernel runs.</p>
-                    <button type="button" className="ui-control v2-button" onClick={() => { void store.connect(); }}>Retry</button>
+                    <button type="button" className="ui-control v2-button" onClick={() => { void store.connect(true); }}>Retry</button>
                 </>
             )}
         </div>

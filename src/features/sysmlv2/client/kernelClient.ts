@@ -36,7 +36,8 @@ export interface TransportReply {
 
 export interface KernelTransport {
   request(method: string, path: string, body: unknown, signal?: AbortSignal): Promise<TransportReply>;
-  status(): Promise<KernelStatus>;
+  /** `retry` starts the kernel again. */
+  status(retry?: boolean): Promise<KernelStatus>;
 }
 
 const noHost = (message: string) => ({ reason: 'no-host' as const, message });
@@ -44,7 +45,7 @@ const noHost = (message: string) => ({ reason: 'no-host' as const, message });
 export function ipcTransport(ipc: { invoke(channel: string, ...args: unknown[]): Promise<any> }): KernelTransport {
   return {
     request: (method, path, body) => ipc.invoke('sysmlv2:request', { method, path, body }),
-    status: () => ipc.invoke('sysmlv2:status'),
+    status: retry => (retry ? ipc.invoke('sysmlv2:status', { retry }) : ipc.invoke('sysmlv2:status')),
   };
 }
 
@@ -71,8 +72,8 @@ export function proxyTransport(fetchImpl: typeof fetch = (...args) => fetch(...a
       headers: body === undefined ? undefined : { 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
     }),
-    async status() {
-      const reply = await send(`${base}/status`, { method: 'GET' });
+    async status(retry) {
+      const reply = await send(`${base}/status${retry ? '?retry' : ''}`, { method: 'GET' });
       return reply.unavailable ? { state: 'unavailable', ...reply.unavailable } : reply.body as KernelStatus;
     },
   };
@@ -146,9 +147,9 @@ export function createKernelClient(transport: KernelTransport = defaultTransport
       return () => { listeners.delete(listener); };
     },
     /** Asks the host (starting the kernel if needed) and publishes the answer. */
-    async refreshStatus(): Promise<KernelStatus> {
+    async refreshStatus(retry?: boolean): Promise<KernelStatus> {
       try {
-        setStatus(await transport.status());
+        setStatus(await transport.status(retry));
       } catch (error) {
         setStatus({ state: 'unavailable', reason: 'no-host', message: (error as Error).message });
       }
@@ -215,7 +216,7 @@ export function createKernelClient(transport: KernelTransport = defaultTransport
     runQuery: (p: string, body: Record<string, unknown>) => post<ApiRecord[]>(`${project(p)}/query-results`, body),
 
     // ADIA extensions: the source of truth is text.
-    commitFiles: (p: string, body: { branchId: string; description: string; author: string; files: KernelFile[]; attachments?: unknown }) =>
+    commitFiles: (p: string, body: { branchId: string; description: string; author: string; files: KernelFile[]; attachments?: unknown; baseCommitId?: string }) =>
       post<ApiRecord>(`${adia(p)}/commits`, body),
     commitFilesOf: (p: string, c: string) => get<{ files: KernelFile[]; attachments?: unknown }>(`${adia(p)}/commits/${seg(c)}/files`),
     merge: (p: string, body: { sourceBranchId: string; targetBranchId: string; author: string }) =>

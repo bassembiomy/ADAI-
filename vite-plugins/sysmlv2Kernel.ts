@@ -50,8 +50,8 @@ export function sysmlv2Kernel(): Plugin {
           reply(403, { status: 403, body: { error: { code: 'FORBIDDEN', message: 'Local same-origin requests only' } } });
           return;
         }
-        if (req.method === 'GET' && req.url === '/status') {
-          reply(200, { status: 200, body: kernel().status() });
+        if (req.method === 'GET' && (req.url === '/status' || req.url === '/status?retry')) {
+          reply(200, { status: 200, body: kernel().status({ retry: req.url.endsWith('?retry') }) });
           return;
         }
         const chunks: Buffer[] = [];

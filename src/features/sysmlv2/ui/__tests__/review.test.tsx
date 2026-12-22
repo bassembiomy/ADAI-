@@ -269,6 +269,119 @@ describe.skipIf(!existsSync(kernelJar))('review findings against the real kernel
         await waitFor(() => expect((project.repository as any).branchId).toBe(older.branchId));
     }, 90_000);
 
+    const size = () => Number(/size = (\d+)/.exec(project.files[0].text)![1]);
+    const edit = async (value: number) => {
+        setProject(p => ({ ...p, files: [{ path: 'model.sysml', text: p.files[0].text.replace(/size = \d+/, `size = ${value}`) }] }));
+        await waitFor(() => expect(store.getState().files[0].text).toContain(`size = ${value}`));
+    };
+    const plain = 'package M {\n\tattribute size = 1;\n}\n';
+    const state = () => project.repository as any;
+
+    it('loads a merge into the open model, so the next commit keeps it', async () => {
+        await open(plain);
+        await createRepository();
+        const main = state().branchId;
+        choose('v2-cm-branch-name', 'dev');
+        await enabled('v2-cm-branch-create');
+        click('v2-cm-branch-create');
+        await waitFor(() => expect(state().branchId).not.toBe(main), { timeout: 10_000 });
+        const dev = state().branchId;
+        await edit(7);
+        await commit('dev size');
+        choose('v2-cm-branch', main);
+        await waitFor(() => expect(size()).toBe(1), { timeout: 10_000 });
+        await enabled('v2-cm-branch');
+        choose('v2-cm-merge-source', dev);
+        await enabled('v2-cm-merge');
+        click('v2-cm-merge');
+        await waitFor(() => expect(size()).toBe(7), { timeout: 10_000 });
+        await enabled('v2-cm-branch');
+        await commit('after merge');
+        expect(size()).toBe(7);
+        expect(screen.queryByTestId('v2-cm-stale')).toBeNull();
+    }, 90_000);
+
+    it('refuses to commit over newer work, and offers a branch and a merge', async () => {
+        await open(plain);
+        const client = createKernelClient(transport);
+        await createRepository();
+        const { projectId, branchId } = state();
+        await client.commitFiles(projectId, {
+            branchId, baseCommitId: state().baseCommitId, description: 'elsewhere', author: 'x',
+            files: [{ path: 'model.sysml', text: plain }, { path: 'other.sysml', text: 'package O {}\n' }],
+        });
+        await edit(9);
+        choose('v2-cm-description', 'mine');
+        await enabled('v2-cm-commit');
+        click('v2-cm-commit');
+        await waitFor(() => expect(screen.getByTestId('v2-cm-stale')).toBeTruthy(), { timeout: 10_000 });
+        await enabled('v2-cm-aside');
+        click('v2-cm-aside');
+        await waitFor(() => expect(project.files.map(f => f.path).sort()).toEqual(['model.sysml', 'other.sysml']), { timeout: 20_000 });
+        expect(size()).toBe(9);
+        await waitFor(() => expect(screen.queryByTestId('v2-cm-stale')).toBeNull());
+    }, 90_000);
+
+    it('says an older project file is behind and loads the newest', async () => {
+        await open(plain);
+        await createRepository();
+        const older = structuredClone(state());
+        await edit(5);
+        await commit('newer');
+        click('v2-tab-diagram');
+        setProject(p => ({ ...p, repository: older, files: [{ path: 'model.sysml', text: plain }] }));
+        await waitFor(() => expect(store.getState().files[0].text).toBe(plain));
+        click('v2-tab-cm');
+        await waitFor(() => expect(screen.getByTestId('v2-cm-behind')).toBeTruthy(), { timeout: 10_000 });
+        await enabled('v2-cm-load-newest');
+        click('v2-cm-load-newest');
+        await waitFor(() => expect(size()).toBe(5), { timeout: 10_000 });
+        await waitFor(() => expect(screen.queryByTestId('v2-cm-behind')).toBeNull());
+    }, 90_000);
+
+    it('asks before committing while typed text is not applied', async () => {
+        await open(plain);
+        await createRepository();
+        click('v2-tab-text');
+        fireEvent.change(screen.getByTestId('v2-text-editor'), { target: { value: 'package Typed {}' } });
+        click('v2-tab-cm');
+        await waitFor(() => expect(screen.getByTestId('v2-cm-history')).toBeTruthy());
+        const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+        choose('v2-cm-description', 'with a draft');
+        await enabled('v2-cm-commit');
+        click('v2-cm-commit');
+        expect(confirm.mock.calls[0][0]).toMatch(/not been applied/);
+        await new Promise(resolve => setTimeout(resolve, 500));
+        expect(screen.getByTestId('v2-cm-history').textContent).not.toContain('with a draft');
+        confirm.mockRestore();
+    }, 60_000);
+
+    it('keeps the chosen owner fit after a creation and offers part.port ends', async () => {
+        await open(`package M {
+	port def P;
+	part def Battery { port out1 : P; }
+	part def Motor { port inp : P; }
+	part car { part bat : Battery; part motor : Motor; }
+}
+`);
+        click('v2-create-partDef');
+        fireEvent.change(screen.getByTestId('v2-create-name'), { target: { value: 'First' } });
+        click('v2-create-confirm');
+        await waitFor(() => expect(store.getState().elements.some(e => e.name === 'First')).toBe(true), { timeout: 10_000 });
+        click('v2-create-part');
+        const owner = () => screen.getByText('Owner').parentElement!.querySelector('select')!;
+        expect(owner().selectedOptions[0].textContent).not.toContain('First');
+        fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+        click('v2-create-connection');
+        const car = [...owner().options].find(o => o.textContent!.endsWith('car'))!;
+        fireEvent.change(owner(), { target: { value: car.value } });
+        const ends = [...(screen.getByTestId('v2-create-source') as HTMLSelectElement).options].map(o => o.value).filter(Boolean);
+        expect(ends.slice(0, 4)).toEqual(['bat', 'bat.out1', 'motor', 'motor.inp']);
+        expect(ends).not.toContain('M');
+        expect(ends).toContain('M::car');
+        expect(ends.indexOf('M::car')).toBeLessThan(ends.indexOf('M::Battery'));
+    }, 60_000);
+
     it('types the measured attribute like the requirement attribute and names the unit', async () => {
         await open(`package M {
 	private import ISQ::*;
