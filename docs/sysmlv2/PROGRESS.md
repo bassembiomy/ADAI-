@@ -55,4 +55,9 @@
 - Browser runs in a git worktree with a linked `node_modules` fail two v2 diagram tests: Vite serves the ELK worker from outside the folder and its
   address is lost. Run them in the real checkout. The built and the packaged Linux app load the worker (checked). `elkLayout.ts` now falls back to the
   in-page layout when the worker cannot load.
-- Open: K14, U11, final v2 browser run in the real checkout, Windows build by the user.
+- K14, U11 done. Full browser run of c82d41d: 10 v1 failures, exactly those of f5aa47d. Vitest 18,441 passed, the same 7 failures as f5aa47d.
+- Regression check of 6e1960b: "do not ship". A part given a whole-part value (`part redefines engine = g`, `= engine::four`) drops what other levels
+  state about it. Read directly it was FALSE, through the subject TRUE: two evaluation routes disagreed. Package K15
+  (`kernelWholePart.acceptance.test.ts`, fails until it lands) makes them one; the oracle then judges every model both ways.
+- On 6e1960b in the real checkout: sysmlv2 browser tests 17/17, theme, security, project-files and `npm audit --audit-level=high` pass.
+- Open: K15, regression check, final run (browser v2, build, provision, vitest) in the real checkout, Windows build by the user.
