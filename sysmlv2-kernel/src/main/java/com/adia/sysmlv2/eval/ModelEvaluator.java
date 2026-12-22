@@ -10,6 +10,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 
 import com.adia.sysmlv2.model.Element;
 import com.adia.sysmlv2.model.Expr;
@@ -281,12 +282,16 @@ public final class ModelEvaluator {
 	private Evaluation.Constraint returnedVerdict(Element caseElement, Set<Element> types, Instance instance) {
 		Element kind = resolver.find("VerificationCases::VerdictKind");
 		if (kind == null) return null;
+		List<Element> verdicts = new ArrayList<>();
 		for (Element type : types) {
-			Element stated = type.expression != null ? type : type.children.stream()
-					.filter(c -> c.value != null && ("return".equals(c.role)
-							|| c.redefines.stream().anyMatch(ref -> isVerdict(ref.target, kind))))
-					.findFirst().orElse(null);
-			if (stated == null) continue;
+			if (type.expression != null) verdicts.add(type);
+			type.children.stream().filter(c -> c.value != null && ("return".equals(c.role)
+					|| c.redefines.stream().anyMatch(ref -> isVerdict(ref.target, kind)))).forEach(verdicts::add);
+		}
+		List<Element> applying = resolver.mostSpecific(verdicts);
+		if (applying.size() > 1) return undecided(caseElement, "verdict", "the case states several verdicts");
+		for (Element stated : applying) {
+			Element type = stated.expression != null ? stated : null;
 			evaluated.add(stated);
 			boolean declared = stated != type && resolver.conforms(stated, kind);
 			Expr expression = stated == type ? type.expression : stated.value.expr;
@@ -346,7 +351,10 @@ public final class ModelEvaluator {
 	/** The value of the nearest return parameter or result expression. */
 	private Object returned(Element target) {
 		Instance instance = evaluator.instance(target);
-		for (Element type : closure(target)) {
+		List<Element> stating = resolver.mostSpecific(closure(target).stream().filter(
+				type -> type.expression != null || type.children.stream().anyMatch(c -> "return".equals(c.role))).toList());
+		if (stating.size() > 1) throw new Undetermined("the analysis case inherits several results");
+		for (Element type : stating) {
 			if (type.expression != null) return evaluator.evaluate(type.expression, instance);
 			for (Element child : type.children) {
 				if ("return".equals(child.role)) {
@@ -389,12 +397,7 @@ public final class ModelEvaluator {
 	}
 
 	private Element named(Element target, String name) {
-		for (Element type : closure(target)) {
-			for (Element child : type.children) {
-				if (name.equals(child.name)) return child;
-			}
-		}
-		return null;
+		return applying(target, child -> name.equals(child.name));
 	}
 
 	private boolean objectiveIs(Element target, String definition) {
@@ -462,7 +465,7 @@ public final class ModelEvaluator {
 			evaluator.restart();
 			Verdict result = assertedResults.computeIfAbsent(assertion, this::holds);
 			if (result == Verdict.TRUE) continue;
-			Element stated = stated(assertion.element(), 0);
+			Element stated = stated(assertion.element());
 			String text = stated == null ? String.valueOf(assertion.element().name)
 					: stated.file.text.substring(stated.expression.start, stated.expression.end);
 			return new Evaluation(Verdict.UNDETERMINED, evaluation.constraints(), "the model's assertion '" + text
@@ -673,12 +676,14 @@ public final class ModelEvaluator {
 	}
 
 	private Element subject(Element element) {
-		for (Element type : closure(element)) {
-			for (Element child : type.children) {
-				if ("subject".equals(child.role)) return child;
-			}
-		}
-		return null;
+		return applying(element, child -> "subject".equals(child.role));
+	}
+
+	/** The member that applies among all that the element and its generals declare, or null. */
+	private Element applying(Element element, Predicate<Element> wanted) {
+		List<Element> found = resolver.mostSpecific(closure(element).stream()
+				.flatMap(type -> type.children.stream()).filter(wanted).toList());
+		return found.isEmpty() ? null : found.get(0);
 	}
 
 	/** The state of collecting the constraints of one requirement. */
@@ -753,13 +758,7 @@ public final class ModelEvaluator {
 	}
 
 	private List<Element> members(Set<Element> types) {
-		List<Element> members = new ArrayList<>();
-		for (Element type : types) {
-			for (Element child : type.children) {
-				if (members.stream().noneMatch(m -> resolver.redefinesOrIs(m, child))) members.add(child);
-			}
-		}
-		return members;
+		return resolver.unredefined(types.stream().flatMap(type -> type.children.stream()).toList());
 	}
 
 	private static final String UNRESOLVED = "unresolved";
@@ -786,7 +785,7 @@ public final class ModelEvaluator {
 
 	private Evaluation.Constraint constraint(Element element, Instance instance, String role) {
 		involved.add(element);
-		Element stated = stated(element, 0);
+		Element stated = stated(element);
 		if (stated != null) involved.add(stated);
 		if (stated == null) {
 			return new Evaluation.Constraint(element.id, "", role, Verdict.UNDETERMINED, List.of(),
@@ -807,15 +806,15 @@ public final class ModelEvaluator {
 		return new Evaluation.Constraint(element.id, text, role, verdict, operands, message);
 	}
 
-	/** The element, or the constraint it specializes or references, that states an expression. */
-	private Element stated(Element element, int level) {
+	/**
+	 * The element, or the constraint it specializes or references, that states an expression. Null if
+	 * none does, or if unrelated ones state different ones.
+	 */
+	private Element stated(Element element) {
 		if (element.expression != null) return element;
-		if (level > 100) return null;
-		for (Element general : resolver.generals(element)) {
-			Element found = general.isLibrary ? null : stated(general, level + 1);
-			if (found != null) return found;
-		}
-		return null;
+		List<Element> found = resolver.mostSpecific(
+				resolver.closure(element).stream().filter(e -> e.expression != null).toList());
+		return found.size() == 1 ? found.get(0) : null;
 	}
 
 	private void operands(Expr x, Instance instance, List<Evaluation.Operand> into) {

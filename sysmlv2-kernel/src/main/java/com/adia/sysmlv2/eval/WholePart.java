@@ -1,7 +1,6 @@
 package com.adia.sysmlv2.eval;
 
-import java.util.ArrayList;
-import java.util.LinkedHashSet;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -18,6 +17,7 @@ final class WholePart {
 	private static final int MAX_DEPTH = 20;
 
 	private final Evaluator evaluator;
+	private final Set<String> comparing = new HashSet<>();
 
 	WholePart(Evaluator evaluator) {
 		this.evaluator = evaluator;
@@ -31,18 +31,30 @@ final class WholePart {
 		if (value instanceof List<?> list) {
 			list.forEach(item -> check(feature, owner, path, item));
 		} else if (value instanceof Instance actual && !actual.unset && actual.element != feature) {
-			check(feature, new Instance(feature, owner, path), actual, 0);
+			// Comparing may read the feature again; the comparison under way speaks for that reading.
+			String key = System.identityHashCode(feature) + ":" + path;
+			if (!comparing.add(key)) return;
+			try {
+				evaluator.aside(() -> {
+					check(feature, new Instance(feature, owner, path), actual, 0);
+					return null;
+				});
+			} finally {
+				comparing.remove(key);
+			}
 		}
 	}
 
 	private void check(Element feature, Instance declared, Instance actual, int depth) {
 		if (depth > MAX_DEPTH) throw unknown(feature, "is stated too deeply to compare");
-		Set<Element> own = closure(actual.element);
+		Set<Element> own = evaluator.resolver.closure(actual.element);
 		Element statement = evaluator.statementAbout(feature, declared.parent, own);
 		if (statement != null) {
-			throw unknown(feature, "has something stated about it in '" + describe(statement) + "'");
+			boolean asserted = statement.metaclass.equals("AssertConstraintUsage");
+			throw unknown(feature, (asserted ? "has an assertion about it in '" : "has a binding about it in '")
+					+ describe(statement.owner) + (asserted ? "' that is not shown to hold" : "'"));
 		}
-		for (Element stating : closure(feature)) {
+		for (Element stating : evaluator.resolver.closure(feature)) {
 			if (own.contains(stating)) continue;
 			for (Element member : stating.children) compare(feature, member, declared, actual, depth);
 		}
@@ -50,8 +62,14 @@ final class WholePart {
 
 	private void compare(Element feature, Element member, Instance declared, Instance actual, int depth) {
 		switch (member.metaclass) {
-			case "BindingConnectorAsUsage", "BindingConnector", "AssertConstraintUsage" -> throw unknown(feature,
-					"has a binding or assertion in '" + describe(member.owner) + "'");
+			case "BindingConnectorAsUsage", "BindingConnector" -> throw unknown(feature,
+					"has a binding in '" + describe(member.owner) + "'");
+			case "AssertConstraintUsage" -> {
+				if (!evaluator.holds(member, actual)) {
+					throw unknown(feature, "has an assertion in '" + describe(member.owner) + "' that is not shown to hold");
+				}
+				return;
+			}
 			case "AttributeUsage", "ReferenceUsage", "Feature", "PartUsage", "ItemUsage", "PortUsage",
 					"OccurrenceUsage" -> {
 			}
@@ -93,16 +111,5 @@ final class WholePart {
 
 	private static Undetermined unknown(Element feature, String what) {
 		return new Undetermined("'" + feature.name + "' " + what + " beside the value it is given");
-	}
-
-	private Set<Element> closure(Element element) {
-		Set<Element> result = new LinkedHashSet<>();
-		List<Element> pending = new ArrayList<>(List.of(element));
-		for (int i = 0; i < pending.size(); i++) {
-			Element next = pending.get(i);
-			if (next.isLibrary || !result.add(next)) continue;
-			pending.addAll(evaluator.resolver.generals(next));
-		}
-		return result;
 	}
 }

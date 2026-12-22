@@ -76,8 +76,22 @@ final class Writes {
 	}
 
 	private void add(Ref ref) {
-		if (ref.target != null) features.add(ref.target);
-		else names.add(ref.simpleName());
+		if (ref.target == null) {
+			names.add(ref.simpleName());
+		} else if (ref.segments.stream().anyMatch(s -> s.chained)) {
+			// A path names an occurrence, which other routes may read through a declaration this one is no
+			// redefinition of; all of them start at the same original feature.
+			addOriginals(ref.target, new HashSet<>());
+		} else {
+			features.add(ref.target);
+		}
+	}
+
+	private void addOriginals(Element feature, Set<Element> seen) {
+		if (!seen.add(feature)) return;
+		List<Element> redefined = resolver.redefinedFeatures(feature);
+		if (redefined.isEmpty()) features.add(feature);
+		else redefined.forEach(e -> addOriginals(e, seen));
 	}
 
 	/** True if the feature, or one it redefines, is written. */

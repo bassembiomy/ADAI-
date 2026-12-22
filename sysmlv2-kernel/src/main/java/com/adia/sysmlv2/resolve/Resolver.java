@@ -1,10 +1,12 @@
 package com.adia.sysmlv2.resolve;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -225,22 +227,22 @@ public final class Resolver {
 		for (Element general : generals(namespace)) {
 			Element found = member(general, name, from, exclude);
 			if (found == null || found == exclude) continue;
-			if (best == null || redefines(found, best)) best = found;
+			if (best == null || redefines(found, best)
+					|| !redefines(best, found) && found.owner != best.owner && found.owner != null && best.owner != null
+							&& conforms(found.owner, best.owner)) best = found;
 		}
 		return best;
 	}
 
-	/** True if {@code feature} redefines {@code other}, directly or indirectly. */
+	/** True if {@code feature} redefines {@code other}, directly or indirectly, as far as resolved. */
 	private boolean redefines(Element feature, Element other) {
-		Element current = feature;
-		for (int i = 0; i < 1000 && current != null; i++) {
-			if (current != feature && current == other) return true;
-			Element next = null;
-			for (Ref ref : current.redefines) {
+		List<Element> pending = new ArrayList<>(List.of(feature));
+		Set<Element> seen = new HashSet<>();
+		for (int i = 0; i < pending.size() && i < 1000; i++) {
+			for (Ref ref : pending.get(i).redefines) {
 				if (ref.target == other) return true;
-				if (ref.target != null) next = ref.target;
+				if (ref.target != null && seen.add(ref.target)) pending.add(ref.target);
 			}
-			current = next;
 		}
 		return false;
 	}
@@ -348,12 +350,17 @@ public final class Resolver {
 			if (sibling == e) break;
 			if (parameter ? isParameter(sibling) : sibling.isEnd) position++;
 		}
+		List<Element> counterparts = new ArrayList<>(1);
 		for (Element general : generals(e.owner)) {
 			Element found = byRole ? roleMember(general, e.role, 0)
 					: parameter ? parameterMember(general, position, 0) : endMember(general, position, 0);
-			if (found != null && found != e) return found;
+			if (found != null && found != e) counterparts.add(found);
 		}
-		return null;
+		if (counterparts.size() < 2) return counterparts.isEmpty() ? null : counterparts.get(0);
+		// Counterparts are compared by their owners only: asking what they redefine would recurse.
+		return counterparts.stream()
+				.filter(c -> counterparts.stream().noneMatch(o -> o != c && o.owner != c.owner && conforms(o.owner, c.owner)))
+				.findFirst().orElse(counterparts.get(0));
 	}
 
 	private static boolean isParameter(Element e) {
@@ -387,6 +394,53 @@ public final class Resolver {
 			if (implied != null) result.add(implied);
 		}
 		return result;
+	}
+
+	/* ---- what applies among several ---- */
+
+	/** The element and every user general of it, over all branches. */
+	public Set<Element> closure(Element element) {
+		Set<Element> result = new LinkedHashSet<>();
+		List<Element> pending = new ArrayList<>(List.of(element));
+		for (int i = 0; i < pending.size(); i++) {
+			Element next = pending.get(i);
+			if (next.isLibrary || !result.add(next)) continue;
+			pending.addAll(generals(next));
+		}
+		return result;
+	}
+
+	/**
+	 * True if {@code a} takes the place of {@code b}, both declaring the same thing: it redefines or
+	 * specializes it, or it is declared by a specialization of the type that declares {@code b}.
+	 */
+	public boolean overrides(Element a, Element b) {
+		if (a == b) return false;
+		if (redefinesOrIs(a, b) || !a.isFeature() && conforms(a, b)) return true;
+		return a.owner != null && b.owner != null && a.owner != b.owner && conforms(a.owner, b.owner)
+				&& !conforms(b.owner, a.owner) && !redefinesOrIs(b, a);
+	}
+
+	/**
+	 * Those of several declarations of the same thing that no other one overrides. Whatever order the
+	 * types were searched in, these are the ones that apply.
+	 */
+	public List<Element> mostSpecific(Collection<Element> declarations) {
+		List<Element> all = declarations.stream().distinct().toList();
+		if (all.size() < 2) return all;
+		return all.stream().filter(c -> all.stream().noneMatch(other -> overrides(other, c))).toList();
+	}
+
+	/** Of the members of an element and its generals, those that none of the others redefines. */
+	public List<Element> unredefined(Collection<Element> members) {
+		Set<Element> redefined = new HashSet<>();
+		List<Element> pending = new ArrayList<>();
+		members.forEach(m -> pending.addAll(redefinedFeatures(m)));
+		while (!pending.isEmpty()) {
+			Element next = pending.remove(pending.size() - 1);
+			if (redefined.add(next)) pending.addAll(redefinedFeatures(next));
+		}
+		return members.stream().distinct().filter(m -> !redefined.contains(m)).toList();
 	}
 
 	/** True if the element is, or directly or indirectly redefines, the feature. */

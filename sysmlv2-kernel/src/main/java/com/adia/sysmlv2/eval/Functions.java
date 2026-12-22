@@ -90,7 +90,7 @@ final class Functions {
 	/** The result of a calculation for the parameter values already bound in the call. */
 	private Object result(Element function, Instance call) {
 		evaluator.touched.add(function);
-		Element body = withResult(function, 0);
+		Element body = withResult(function);
 		if (body == null) throw new Undetermined("'" + function.name + "' has no result");
 		try {
 			if (body.expression != null) return evaluator.evaluate(body.expression, call);
@@ -126,18 +126,13 @@ final class Functions {
 		return result;
 	}
 
-	private Element withResult(Element function, int level) {
-		if (function.expression != null) return function;
-		for (Element child : function.children) {
-			if ("return".equals(child.role) && child.value != null) return function;
-		}
-		if (level < 10) {
-			for (Element general : evaluator.resolver.generals(function)) {
-				Element found = general.isLibrary ? null : withResult(general, level + 1);
-				if (found != null) return found;
-			}
-		}
-		return null;
+	private Element withResult(Element function) {
+		List<Element> found = evaluator.resolver.mostSpecific(evaluator.resolver.closure(function).stream()
+				.filter(e -> e.expression != null
+						|| e.children.stream().anyMatch(c -> "return".equals(c.role) && c.value != null))
+				.toList());
+		if (found.size() > 1) throw new Undetermined("'" + function.name + "' inherits several results");
+		return found.isEmpty() ? null : found.get(0);
 	}
 
 	/* ---- library functions ---- */

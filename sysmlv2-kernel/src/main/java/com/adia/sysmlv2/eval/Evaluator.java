@@ -10,6 +10,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 import com.adia.sysmlv2.Deadline;
 import com.adia.sysmlv2.model.Element;
@@ -56,6 +58,9 @@ public final class Evaluator {
 	final Set<List<Element>> read = new LinkedHashSet<>();
 	private final Set<List<Element>> solving = new HashSet<>();
 	private final Map<List<Element>, List<Element>> competing = new HashMap<>();
+	private final Map<List<Element>, Element> applying = new HashMap<>();
+	/** Assertions being checked against a given value, which reading that value again must not repeat. */
+	private final Set<Element> checking = new HashSet<>();
 	private final Map<Element, List<Element>> redefinitions = new IdentityHashMap<>();
 	/** Features whose reading is to be noticed, and whether one was read since they were set. */
 	private Collection<Element> watched = List.of();
@@ -345,23 +350,43 @@ public final class Evaluator {
 		return value;
 	}
 
-	/** The redefinition of a feature that applies within an element, or the feature itself. */
+	/**
+	 * The redefinition of a feature that applies within an element, or the feature itself. Every
+	 * branch of the element's types is searched; the one place that decides which declaration applies.
+	 */
 	Element effective(Element within, Element feature) {
-		List<Element> pending = new ArrayList<>();
-		Set<Element> seen = new HashSet<>();
-		pending.add(within);
-		for (int i = 0; i < pending.size(); i++) {
-			Element type = pending.get(i);
-			if (!seen.add(type)) continue;
+		List<Element> key = List.of(within, feature);
+		Element known = applying.get(key);
+		if (known != null) return known;
+		List<Element> found = new ArrayList<>();
+		for (Element type : resolver.closure(within)) {
 			for (Element child : type.children) {
-				if (child.isFeature() && resolver.redefinesOrIs(child, feature)) return child;
-			}
-			if (type == feature.owner) break;
-			for (Element general : resolver.generals(type)) {
-				if (!general.isLibrary) pending.add(general);
+				if (child.isFeature() && resolver.redefinesOrIs(child, feature)) found.add(child);
 			}
 		}
-		return feature;
+		List<Element> best = resolver.mostSpecific(found);
+		List<Element> stating = best.stream().filter(Evaluator::saysSomething).toList();
+		// Values that compete are compared where they are read; bodies and types cannot be combined.
+		if (stating.size() > 1 && stating.stream().anyMatch(Evaluator::hasStructure)) {
+			throw new Undetermined("'" + feature.name + "' is redefined independently by " + names(stating));
+		}
+		Element result = !stating.isEmpty() ? stating.get(0) : !best.isEmpty() ? best.get(0) : feature;
+		applying.put(key, result);
+		return result;
+	}
+
+	private static boolean hasStructure(Element feature) {
+		return !feature.types.isEmpty() || feature.multiplicity != null
+				|| feature.children.stream().anyMatch(Element::isFeature);
+	}
+
+	private static boolean saysSomething(Element feature) {
+		return feature.value != null || hasStructure(feature);
+	}
+
+	private static String names(List<Element> declarations) {
+		return declarations.stream().map(e -> "'" + (e.owner == null ? e.name : e.owner.name) + "'")
+				.distinct().collect(Collectors.joining(" and "));
 	}
 
 	/**
@@ -371,37 +396,25 @@ public final class Evaluator {
 	private List<Element> valueSources(Element feature, Element within) {
 		Element root = Bindings.canonical(resolver, feature);
 		List<Element> found = competing.computeIfAbsent(List.of(within, root), k -> competing(within, root));
-		if (found.size() > 1) return found;
+		if (!found.isEmpty()) return found;
 		Element valued = valued(feature);
 		return valued == null ? List.of() : List.of(valued);
 	}
 
 	private List<Element> competing(Element within, Element root) {
-		List<Element> found = redefinitions.computeIfAbsent(within, this::valuedRedefinitions).stream()
-				.filter(child -> child != root && resolver.redefinesOrIs(child, root)).toList();
-		return found.stream().filter(c -> found.stream().noneMatch(other -> other != c && overrides(other, c))).toList();
+		return resolver.mostSpecific(redefinitions.computeIfAbsent(within, this::valuedRedefinitions).stream()
+				.filter(child -> child != root && resolver.redefinesOrIs(child, root)).toList());
 	}
 
 	/** The redefinitions with a value among the features of an element and of its generals. */
 	private List<Element> valuedRedefinitions(Element within) {
 		List<Element> found = new ArrayList<>();
-		List<Element> pending = new ArrayList<>(List.of(within));
-		Set<Element> seen = new HashSet<>();
-		for (int i = 0; i < pending.size(); i++) {
-			Element type = pending.get(i);
-			if (type.isLibrary || !seen.add(type)) continue;
+		for (Element type : resolver.closure(within)) {
 			for (Element child : type.children) {
 				if (child.isFeature() && child.value != null && !resolver.redefinedFeatures(child).isEmpty()) found.add(child);
 			}
-			pending.addAll(resolver.generals(type));
 		}
 		return found;
-	}
-
-	private boolean overrides(Element redefinition, Element other) {
-		if (redefinition.owner == other.owner) return false;
-		return resolver.redefinesOrIs(redefinition, other)
-				|| other.owner != null && resolver.conforms(redefinition.owner, other.owner);
 	}
 
 	/** Applies a calculation of an occurrence to values given by position. */
@@ -409,7 +422,29 @@ public final class Evaluator {
 		return functions.apply(function, values, owner);
 	}
 
+	/**
+	 * The occurrence a bare alias such as {@code part q :> v.engine} is another name for, when that
+	 * one is given its value; the alias states nothing, so reading it is reading that one.
+	 */
+	private Instance standsFor(Instance owner) {
+		Element alias = owner.identity;
+		if (bindings == null || bindings.isEmpty() || owner.parent == null || alias.isNamespaceOnly()
+				|| !alias.isFeature() || !alias.types.isEmpty() || !alias.children.stream().noneMatch(Element::isFeature)
+				|| valued(alias) != null) return owner;
+		List<Element> path = path(alias, owner.parent);
+		Bindings.Group group = bindings.group(path);
+		if (group == null) return owner;
+		for (List<Element> other : group.paths()) {
+			if (other.equals(path)) continue;
+			Member named = member(other);
+			if (valued(named.feature()) != null && feature(named.feature(), named.owner()) instanceof Instance value) return value;
+		}
+		return owner;
+	}
+
 	Object feature(Element feature, Instance owner) {
+		Instance named = standsFor(owner);
+		if (named != owner) return feature(effective(named.element, Bindings.canonical(resolver, feature)), named);
 		String path = owner.path.isEmpty() ? String.valueOf(feature.name) : owner.path + "." + feature.name;
 		touched.add(feature);
 		if (bindings != null && bindings.hasAssertions()) read.add(path(feature, owner));
@@ -428,7 +463,7 @@ public final class Evaluator {
 			if (shared != null) return counted(feature, checked(feature, shared));
 		}
 		requireUnwritten(feature);
-		requireChosen(feature);
+		if (feature.isVariation) requireChosen(feature);
 		String key = System.identityHashCode(feature) + ":" + System.identityHashCode(owner);
 		if (!active.add(key)) throw new Undetermined("'" + feature.name + "' is defined in terms of itself");
 		try {
@@ -438,6 +473,7 @@ public final class Evaluator {
 				for (Element source : sources) values.add(statedValue(feature, source, owner, path));
 				return counted(feature, checked(feature, values.size() == 1 ? values.get(0) : agreed(feature, values)));
 			}
+			requireChosen(feature);
 			return unvalued(feature, owner, path);
 		} catch (Undetermined e) {
 			throw e.named("return".equals(feature.role) ? feature.owner.name : feature.name);
@@ -446,16 +482,60 @@ public final class Evaluator {
 		}
 	}
 
+	/** The occurrence among an occurrence's owners that states something, or null. */
+	private Instance contextOf(Element statement, Instance within) {
+		for (Instance i = within; i != null; i = i.parent) {
+			if (i.element == statement.owner || resolver.conforms(i.element, statement.owner)) return i;
+		}
+		return statement.owner.isNamespaceOnly() ? instance(statement.owner) : null;
+	}
+
+	/** True if an assertion can be shown to hold in an occurrence. */
+	boolean holds(Element assertion, Instance context) {
+		if (context == null || assertion.expression == null) return false;
+		// Whoever is already checking it sees the outcome; the value read for that is the same.
+		if (!checking.add(assertion)) return true;
+		try {
+			return aside(() -> truth(evaluate(assertion.expression, new Instance(assertion, context, context.path)))
+					!= assertion.isNegated);
+		} catch (Undetermined e) {
+			return false;
+		} finally {
+			checking.remove(assertion);
+		}
+	}
+
+	/**
+	 * Runs a check of a value against what is stated about it. The check reads what is being read
+	 * right now, which is not a definition in terms of itself; the caller guards against repeating it.
+	 */
+	<T> T aside(Supplier<T> check) {
+		List<String> reading = List.copyOf(active);
+		List<List<Element>> paths = List.copyOf(solving);
+		active.clear();
+		solving.clear();
+		try {
+			return check.get();
+		} finally {
+			active.addAll(reading);
+			solving.addAll(paths);
+		}
+	}
+
 	/** True for a binding whose ends outside a path state nothing, so that they merely show what is within it. */
 	private boolean onlyRefers(Element statement, List<Element> within) {
 		if (!statement.metaclass.startsWith("BindingConnector")) return false;
+		// Under any other name of the same feature is within it too.
+		Bindings.Group same = bindings.group(within);
+		List<List<Element>> names = same == null ? List.of(within) : same.paths();
 		for (List<Element> end : bindings.namedBy(statement)) {
-			if (isWithin(end, within)) continue;
+			// The statement is also collected for other contexts it holds in, which do not matter here.
+			if (names.stream().anyMatch(n -> isWithin(end, n)) || end.get(0) != within.get(0)) continue;
 			Bindings.Group group = bindings.group(end);
 			if (group == null) continue;
 			if (!group.required().isEmpty()) return false;
 			for (List<Element> other : group.paths()) {
-				if (isWithin(other, within)) continue;
+				if (names.stream().anyMatch(n -> isWithin(other, n))) continue;
 				Member member = member(other);
 				if (!valueSources(member.feature(), member.owner().element).isEmpty() || isComputed(member.feature())
 						|| writes != null && writes.includes(member.feature())
@@ -501,7 +581,8 @@ public final class Evaluator {
 		if (bindings == null) return null;
 		List<Element> path = path(feature, owner);
 		for (Element statement : bindings.statementsWithin(path, own)) {
-			if (!onlyRefers(statement, path)) return statement;
+			if (statement.metaclass.equals("AssertConstraintUsage") ? !holds(statement, contextOf(statement, owner))
+					: !onlyRefers(statement, path)) return statement;
 		}
 		// Another name for the same feature may state values of its own.
 		Bindings.Group group = bindings.group(path);
@@ -551,8 +632,15 @@ public final class Evaluator {
 		throw new Undetermined("'" + step.name + "' does not stand for one occurrence");
 	}
 
-	private static void requireChosen(Element feature) {
-		if (feature.isVariation && feature.value == null) {
+	/** A feature that is, subsets or is typed by a variation says nothing until a variant is chosen. */
+	private void requireChosen(Element feature) {
+		// An inherited default does not choose a variant of a variation declared here.
+		if (feature.value != null || !feature.isVariation && valued(feature) != null) return;
+		Set<Element> closure = resolver.closure(feature);
+		// What it subsets may have been given its value, and with that its choice.
+		if (!feature.isVariation && closure.stream().anyMatch(e -> e.value != null && e.isFeature())) return;
+		if (closure.stream().anyMatch(e -> e.isVariation)
+				&& closure.stream().noneMatch(e -> "variant".equals(e.role))) {
 			throw new Undetermined("'" + feature.name + "' is a variation and no variant is chosen");
 		}
 	}
@@ -627,6 +715,7 @@ public final class Evaluator {
 		}
 		if (!measured.isEmpty()) return agreed(asked, measured);
 
+		List<Element> unsourced = new ArrayList<>();
 		List<Object> fixed = new ArrayList<>();
 		List<Object> fallback = new ArrayList<>();
 		for (int i = 0; i < members.size(); i++) {
@@ -635,18 +724,24 @@ public final class Evaluator {
 			requireUnwritten(feature);
 			if (feature.isLibrary) throw computed(asked);
 			Instance owner = m == null ? member(askedPath).owner() : m.owner();
+			// An alias states what it stands for states, which is read there.
+			if (m != null && standsFor(owner) != owner) continue;
 			List<Element> sources = valueSources(feature, owner.element);
 			if (sources.isEmpty() && isComputed(feature)) throw computed(asked);
-			if (sources.isEmpty()) requireChosen(feature);
+			if (sources.isEmpty()) unsourced.add(feature);
+			// Values stated independently of each other must agree before any of them overrides a default.
+			List<Object> stated = new ArrayList<>(sources.size());
+			boolean binding = false;
 			for (Element source : sources) {
-				List<Object> into = source.value.kind.equals("default") ? fallback : fixed;
 				try {
-					into.add(set(statedValue(feature, source, owner, owner.path)));
+					stated.add(set(statedValue(feature, source, owner, owner.path)));
+					binding |= !source.value.kind.equals("default");
 				} catch (Undetermined e) {
 					Expr x = source.value.expr;
 					if (!e.cycle || x.kind != Expr.Kind.NAME && x.kind != Expr.Kind.CHAIN) throw e;
 				}
 			}
+			if (!stated.isEmpty()) (binding ? fixed : fallback).add(stated.size() == 1 ? stated.get(0) : agreed(asked, stated));
 		}
 		List<Object> during = new ArrayList<>();
 		for (Bindings.Required required : group.required()) {
@@ -660,6 +755,8 @@ public final class Evaluator {
 			contribute(required.expression(), context, required.portion() ? during : fixed);
 		}
 		Object result = !fixed.isEmpty() ? agreed(asked, fixed) : fallback.isEmpty() ? null : agreed(asked, fallback);
+		// A value bound to a variation chooses for it; without any, the variation stays open.
+		if (result == null) unsourced.forEach(this::requireChosen);
 		if (during.isEmpty()) return result;
 		if (result != null) during.add(0, result);
 		if (result == null || agreed(asked, during) == null) {
@@ -720,14 +817,14 @@ public final class Evaluator {
 
 	/** The feature, or the nearest redefined one, that states a value. */
 	Element valued(Element feature) {
-		Element current = feature;
-		for (int i = 0; i < 1000 && current != null; i++) {
-			if (current.value != null) return current;
-			List<Element> redefined = resolver.redefinedFeatures(current);
-			current = redefined.isEmpty() ? null : redefined.get(0);
+		List<Element> level = List.of(feature);
+		for (int i = 0; i < 1000; i++) {
+			List<Element> valued = level.stream().filter(e -> e.value != null).toList();
+			if (!valued.isEmpty()) return resolver.mostSpecific(valued).get(0);
+			level = level.stream().flatMap(e -> resolver.redefinedFeatures(e).stream()).distinct().toList();
+			if (level.isEmpty()) return null;
 		}
-		if (current != null) throw new Undetermined("the redefinitions of '" + feature.name + "' are too many to follow");
-		return null;
+		throw new Undetermined("the redefinitions of '" + feature.name + "' are too many to follow");
 	}
 
 	private Object checked(Element feature, Object value) {
@@ -778,6 +875,7 @@ public final class Evaluator {
 		List<Element> types = new ArrayList<>();
 		types.add(owner.element);
 		boolean subsetted = false;
+		Set<Element> counted = new HashSet<>();
 		for (int i = 0; i < types.size(); i++) {
 			Element type = types.get(i);
 			if (type.isLibrary || !seen.add(type)) continue;
@@ -787,7 +885,8 @@ public final class Evaluator {
 						&& resolver.redefinesOrIs(feature, r.target));
 				if (!subsets) continue;
 				subsetted = true;
-				add(result, feature(child, owner));
+				Element applies = effective(owner.element, child);
+				if (counted.add(applies)) add(result, feature(applies, owner));
 			}
 		}
 		Long lower = bound(feature, true);

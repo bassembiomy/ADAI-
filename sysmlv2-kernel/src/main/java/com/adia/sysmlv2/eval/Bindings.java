@@ -212,16 +212,15 @@ final class Bindings {
 			return;
 		}
 		if (++nodes % 512 == 0) Deadline.check();
-		List<Element> members = new ArrayList<>();
-		Set<Element> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+		List<Element> declared = new ArrayList<>();
 		for (Element type : closure(element)) {
 			for (Element child : type.children) {
 				// The variants of an inherited variation are choices, not members.
-				if ("variant".equals(child.role) && type != element) continue;
-				if (child.isFeature() && !seen.add(canonical(resolver, child))) continue;
-				members.add(child);
+				if (!"variant".equals(child.role) || type == element) declared.add(child);
 			}
 		}
+		// A redefinition takes over what it redefines; unrelated ones are all followed.
+		List<Element> members = resolver.unredefined(declared);
 		for (Element member : members) {
 			stated(member, path, actual);
 			if (!member.isFeature() || member.isDefinition() || member.metaclass.startsWith("Metadata")) continue;
@@ -348,7 +347,7 @@ final class Bindings {
 			for (Ref ref : refs) {
 				Element target = ref.target;
 				// Subsetting a many-valued feature only says the member is one of its values.
-				if (target == null || target.isLibrary || !target.isFeature() || !single(target) || !single(member)
+				if (target == null || target.isLibrary || "variant".equals(target.role) || !target.isFeature() || !single(target) || !single(member)
 						|| target.isAbstract || target.isVariation
 						|| member.isEnd && refs != member.references) continue;
 				List<Element> other = end(ref, path, actual);

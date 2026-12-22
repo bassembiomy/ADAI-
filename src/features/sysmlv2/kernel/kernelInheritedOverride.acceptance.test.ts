@@ -62,3 +62,24 @@ it('a variation without a choice proves nothing by any route', async () => {
   const text = `${base} part def Vehicle { variation part engine : Engine { variant part four : Engine; variant part six : Engine { attribute :>> temp = 150.0; } } } part v : Vehicle;`;
   expect(Object.values(await all(text))).not.toContain('true');
 });
+describe('one feature that redefines two makes them the same feature', () => {
+  const pair = (b: string, body: string, ask: string) => judge(`part def P { attribute a : Real default 20.0; attribute b : Real default ${b}; } part v : P { attribute c : Real :>> a, b${body} }
+    requirement r { ${doc} require constraint { v.${ask} <= 100.0 } }`);
+  it.each(['a', 'b', 'c'])('asked through %s', async ask => {
+    expect(await pair('20.0', ' = 150.0;', ask)).toBe('false');
+    expect(await pair('20.0', ' = 50.0;', ask)).toBe('true');
+    expect(await pair('20.0', '; attribute h : Real = 150.0; bind b = h;', ask)).toBe('false');
+    expect(await pair('20.0', '; attribute h : Real = 50.0; bind a = h;', ask)).toBe('true');
+    expect(await pair('20.0', '; action x { assign b := 150.0; }', ask)).toBe('undetermined');
+    expect(await pair('150.0', ';', ask)).not.toBe('true'); // the two defaults disagree
+    expect(await pair('20.0', ';', ask)).toBe('true');
+  });
+  it('parts as well, and through two parent definitions', async () => {
+    const text = (temp: string) => `part def E { attribute t : Real default 20.0; } part def A { part x : E; } part def B { part y : E { attribute :>> t = ${temp}; } } part def C :> A, B { part z : E :>> x, y; } part v : C;`;
+    for (const ask of ['x', 'y', 'z']) {
+      expect(await judge(`${text('150.0')} requirement r { ${doc} require constraint { v.${ask}.t <= 100.0 } }`)).not.toBe('true');
+      expect(await judge(`${text('150.0')} requirement r { ${doc} subject s : E; require constraint { s.t <= 100.0 } } satisfy r by v.${ask};`)).not.toBe('true');
+      expect(await judge(`${text('50.0')} requirement r { ${doc} require constraint { v.${ask}.t <= 100.0 } }`)).toBe('true');
+    }
+  });
+});

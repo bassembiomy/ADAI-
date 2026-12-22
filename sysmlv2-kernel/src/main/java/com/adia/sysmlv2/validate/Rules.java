@@ -22,6 +22,10 @@ abstract class Rules {
 		workspace.diagnostics.add(Diagnostic.error(code, message, element.file, at.start(), at.end(), element));
 	}
 
+	protected void warning(String code, String message, Element element, Ref at) {
+		workspace.diagnostics.add(new Diagnostic("warning", code, message, element.file, at.start(), at.end(), element));
+	}
+
 	protected static String label(Element e) {
 		return e.name != null ? "'" + e.name + "'" : e.metaclass;
 	}

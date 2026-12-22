@@ -88,6 +88,10 @@ final class TypeRules extends Rules {
 			if (redefined == null || redefined.owner == null || redefined.owner.isNamespaceOnly()) continue;
 			boolean inherited = workspace.resolver.generals(owner).stream()
 					.anyMatch(general -> workspace.resolver.conforms(general, redefined.owner));
+			if (redefined.value != null && redefined.value.kind.equals("=") && e.value != null) {
+				warning("VALUE_OVERRIDE", "'" + label(e) + "' gives another value to '" + redefined.qualifiedName
+						+ "', whose value is fixed with '='; only a 'default' can be overridden", e, ref);
+			}
 			if (!inherited) {
 				error("REDEFINITION", "'" + ref.text + "' is not an inherited feature, so it cannot be redefined", e, ref);
 			}
