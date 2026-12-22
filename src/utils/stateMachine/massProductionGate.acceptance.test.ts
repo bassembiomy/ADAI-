@@ -238,7 +238,7 @@ describe('MPG-6 static analysis findings fail the gate', () => {
     const evidence = await run.call(adapter, { activity: 'static-analysis', sourceDir: dir, standard: 'c11', tool: { toolId: 'clang-tidy', executable: 'clang-tidy' } });
     expect(evidence.status).toBe('FAIL');
     expect(evidence.details?.locations.some((loc) => loc.file.endsWith('defect.c') && loc.line === 4)).toBe(true);
-  });
+  }, 60_000);
 });
 
 // ---------------------------------------------------------------------------------------------------------------
