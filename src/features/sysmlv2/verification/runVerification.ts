@@ -13,6 +13,7 @@ import { validateSolverConfiguration } from '../../../engine/vlab/kernel/types';
 import type { KernelClient } from '../client/kernelClient';
 import type { CaseResults, KernelFile, MatrixCase, MatrixResult, MatrixVariable } from '../client/types';
 import type { ExternalSimulationModel, SysmlV2Runtime } from '../project/host';
+import { closestEvents, scheduledEvents, type ScheduledEvents } from './eventTimes';
 
 export const DEFAULT_STOP_TIME = 10;
 export const MAX_STEPS = 200_000;
@@ -21,6 +22,8 @@ const CHUNK = 250;
 const REFINE = 0.382;
 const AGREEMENT = 0.01;
 const VLAB_STEP = 0.05;
+/** An event the model does not schedule (a comparison of signals) is looked for with at least this many samples. */
+const MIN_STEPS = 5000;
 
 export const TOOLS = { xb: 'X-Bridges', vlab: 'V-Lab', sm: 'ADIA State Machine' } as const;
 export const MEASURES = ['final', 'max', 'min', 'mean', 'rms'] as const;
@@ -40,6 +43,8 @@ export interface CaseRun {
     signals: { feature: string; signal: string; measure: string }[];
     stopTime: number;
     step: number;
+    /** X-Bridges and V-Lab: an event the model does not schedule and that is shorter than this can be missed [s]. */
+    shortestEvent?: number;
 }
 
 export interface VerificationOptions {
@@ -86,7 +91,13 @@ interface Stepping {
     solverOptions?: Record<string, unknown>;
     vlabConfiguration?: any;
 }
-interface Source { source: any; engine: SimEngine; toTarget: (name: string) => string; stepping?: (stop: number) => Stepping }
+interface Source {
+    source: any;
+    engine: SimEngine;
+    toTarget: (name: string) => string;
+    stepping?: (stop: number) => Stepping;
+    events?: (stop: number) => ScheduledEvents;
+}
 
 /** The X-Bridges model's own solver settings, resolved as the workspace resolves them. */
 function xbStepping(model: ExternalSimulationModel, stop: number): Stepping {
@@ -175,7 +186,11 @@ function sourceFor(testCase: MatrixCase, variables: MeasuredVariable[], options:
     const models = kind === 'xb' ? options.runtime.xbridgesModels() : options.runtime.vlabModels();
     const model = models.find(item => item.id === parsed.id);
     if (!model || !model.nodes.length) throw new Error(`${toolName} model "${parsed.id}" does not exist or is empty`);
-    return { ...canvasSource(kind, model, variables), stepping: stop => (kind === 'xb' ? xbStepping(model, stop) : vlabStepping(model)) };
+    return {
+        ...canvasSource(kind, model, variables),
+        stepping: stop => (kind === 'xb' ? xbStepping(model, stop) : vlabStepping(model)),
+        events: stop => scheduledEvents(kind, model, stop),
+    };
 }
 
 export function applyMeasure(samples: { t: number; value: number }[], measure: string): number {
@@ -190,7 +205,7 @@ export function applyMeasure(samples: { t: number; value: number }[], measure: s
     }
 }
 
-async function simulate(testCase: MatrixCase, run: CaseRun, options: VerificationOptions): Promise<void> {
+async function simulate(testCase: MatrixCase, run: CaseRun, options: VerificationOptions, progress: (percent: number) => void): Promise<void> {
     const variables = testCase.variables as MeasuredVariable[];
     if (!variables.length) throw new Error('The case has no ToolVariable, so there is nothing to measure');
     const source = sourceFor(testCase, variables, options);
@@ -222,6 +237,7 @@ async function simulate(testCase: MatrixCase, run: CaseRun, options: Verificatio
             size[i] = Math.max(size[i], Math.abs(value));
         });
 
+        let shown = performance.now();
         const failed = session.initialize();
         if (failed) throw new Error(failed.message);
         if (session.hasInitialSample) sample(0);
@@ -229,7 +245,10 @@ async function simulate(testCase: MatrixCase, run: CaseRun, options: Verificatio
             const error = session.step((k - 1) * dt, dt);
             if (error) throw new Error(error.message);
             sample(k * dt);
-            if (k % CHUNK === 0) {
+            // By time too: one step of a large model can take milliseconds.
+            if (k % CHUNK === 0 || performance.now() - shown > 100) {
+                shown = performance.now();
+                progress(Math.floor(100 * k / steps));
                 await breathe();
                 checkCancelled(options.signal);
             }
@@ -250,7 +269,25 @@ async function simulate(testCase: MatrixCase, run: CaseRun, options: Verificatio
         // A state machine runs in ticks of its own: there is nothing to refine.
         result = await once((source.source.tickMs ?? options.runtime.tickMs) / 1000);
     } else {
+        const windows = variables.flatMap(variable => [variable.startTime ?? 0, variable.stopTime ?? stop]);
+        const closest = closestEvents(source.events!(stop), windows, stop);
+        // One sample falls inside every gap at this step; the finer run then has at least two, and a miss would show as a disagreement.
+        const limit = closest ? closest.gap : Infinity;
+        const seconds = (value: number) => String(Number(value.toPrecision(6)));
+        const tooShort = () => `An event at ${seconds(closest!.at)} s lasts only ${seconds(closest!.gap)} s, which is shorter than this run can resolve`;
         let step = stepping.step;
+        if (stepping.fixed) {
+            if (step > limit * (1 + 1e-9)) throw new Error(`${tooShort()} with the fixed step of ${seconds(step)} s; use a step of at most ${seconds(limit)} s`);
+        } else {
+            step = Math.min(step, limit, stop / Math.ceil(MIN_STEPS * REFINE));
+            if (closest && stepsOf(Math.min(step, limit) * REFINE) > MAX_STEPS) {
+                throw new Error(`${tooShort()} within ${MAX_STEPS} steps; shorten the stop time`);
+            }
+            const minimum = Number(stepping.vlabConfiguration?.minimumStep) || 0;
+            if (step * REFINE < minimum) {
+                throw new Error(`The run needs a step of ${seconds(step * REFINE)} s, shorter than the solver configuration's minimum step`);
+            }
+        }
         let coarse = await once(step, stepping);
         for (;;) {
             step = coarse.step * REFINE;
@@ -275,6 +312,7 @@ async function simulate(testCase: MatrixCase, run: CaseRun, options: Verificatio
         }
     }
     run.step = result.step;
+    if (stepping) run.shortestEvent = result.step;
     run.measured = Object.fromEntries(variables.map((variable, i) => [variable.feature, result.values[i]]));
 }
 
@@ -294,7 +332,7 @@ export async function runVerificationCases(options: VerificationOptions): Promis
             stopTime: 0, step: 0,
         };
         try {
-            await simulate(testCase, run, options);
+            await simulate(testCase, run, options, percent => options.onProgress?.(index, cases.length, `${testCase.name} (${percent}%)`));
             results[testCase.id] = { overrides: run.measured };
         } catch (error) {
             if ((error as Error).name === 'AbortError') throw error;

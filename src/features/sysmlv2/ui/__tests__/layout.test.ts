@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { demoText as demoModel } from '../../kernel/demoModel';
 import { kernelJar, startKernel, type KernelHandle } from '../../kernel/kernelTestClient';
-import { layoutDiagram, obstaclesOf } from '../diagrams/elkLayout';
+import { layoutDiagram, nodeBoxes, obstaclesOf } from '../diagrams/elkLayout';
 import { actionFlowProjection, generalProjection, interconnectionProjection, stateProjection, type Projection } from '../diagrams/projection';
 import { crosses, route } from '../diagrams/router';
 import { isPackage } from '../model';
@@ -47,6 +47,29 @@ describe('orthogonal router', () => {
             }
         });
     });
+});
+
+describe('symbols without edges', () => {
+    const symbol = (id: string, extra: object = {}) => ({ id, name: id, shape: 'rect', compartments: [], ports: [], ...extra }) as any;
+
+    it('form a screen-shaped grid instead of one long row, inside and outside containers', async () => {
+        const inside = Array.from({ length: 30 }, (_, i) => symbol(`in${i}`, { parentId: 'box' }));
+        const nodes = [...Array.from({ length: 300 }, (_, i) => symbol(`n${i}`)), symbol('a'), symbol('b'), symbol('box'), ...inside];
+        const projection = { nodes, edges: [{ id: 'e', source: 'a', target: 'b', kind: 'dependency', label: '' }] } as any as Projection;
+        const placed = await layoutDiagram(projection);
+        const boxes = [...nodeBoxes(nodes, placed.positions, placed.sizes).values()];
+        const width = Math.max(...boxes.map(b => b.x + b.width)) - Math.min(...boxes.map(b => b.x));
+        const height = Math.max(...boxes.map(b => b.y + b.height)) - Math.min(...boxes.map(b => b.y));
+        expect(width / height).toBeGreaterThan(0.6);
+        expect(width / height).toBeLessThan(3.5);
+        const loose = nodeBoxes(nodes, placed.positions, placed.sizes);
+        const list = [...loose].filter(([id]) => id !== 'box' && !id.startsWith('in')).map(([, b]) => b);
+        for (const [i, one] of list.entries()) {
+            for (const other of list.slice(i + 1)) {
+                expect(one.x < other.x + other.width && other.x < one.x + one.width && one.y < other.y + other.height && other.y < one.y + one.height).toBe(false);
+            }
+        }
+    }, 60_000);
 });
 
 describe.skipIf(!existsSync(kernelJar))('diagram layout with the real kernel', () => {

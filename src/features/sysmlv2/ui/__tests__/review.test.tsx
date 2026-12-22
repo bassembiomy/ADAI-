@@ -2,7 +2,7 @@
 /** One test per defect of the independent review (package U5). */
 import { existsSync } from 'node:fs';
 import React, { useState } from 'react';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { kernelJar, startKernel, type KernelHandle } from '../../kernel/kernelTestClient';
 import { createKernelClient, type KernelTransport } from '../../client/kernelClient';
@@ -298,6 +298,54 @@ describe.skipIf(!existsSync(kernelJar))('review findings against the real kernel
         await enabled('v2-cm-branch');
         await commit('after merge');
         expect(size()).toBe(7);
+        expect(screen.queryByTestId('v2-cm-stale')).toBeNull();
+    }, 90_000);
+
+    it('undo past a branch switch or a merge puts the base back, so merged work cannot be dropped', async () => {
+        await open(plain);
+        const client = createKernelClient(transport);
+        await createRepository();
+        const main = state().branchId;
+        const initial = state().baseCommitId;
+        choose('v2-cm-branch-name', 'dev');
+        await enabled('v2-cm-branch-create');
+        click('v2-cm-branch-create');
+        await waitFor(() => expect(state().branchId).not.toBe(main), { timeout: 10_000 });
+        const dev = state().branchId;
+        await edit(7);
+        await commit('dev size');
+        const devHead = state().baseCommitId;
+        // An ordinary undo across a commit keeps the base: committing the old text is a normal next version.
+        choose('v2-cm-branch', main);
+        await waitFor(() => expect(size()).toBe(1), { timeout: 10_000 });
+        await enabled('v2-cm-branch');
+        act(() => store.undo());
+        await waitFor(() => expect(size()).toBe(7));
+        expect([state().branchId, state().baseCommitId]).toEqual([dev, devHead]);
+        act(() => store.redo());
+        await waitFor(() => expect(size()).toBe(1));
+        expect([state().branchId, state().baseCommitId]).toEqual([main, initial]);
+
+        choose('v2-cm-merge-source', dev);
+        await enabled('v2-cm-merge');
+        click('v2-cm-merge');
+        await waitFor(() => expect(size()).toBe(7), { timeout: 10_000 });
+        await enabled('v2-cm-branch');
+        const merged = state().baseCommitId;
+        act(() => store.undo());
+        await waitFor(() => expect(size()).toBe(1));
+        expect(state().baseCommitId).toBe(initial);
+        choose('v2-cm-description', 'without the merge');
+        await enabled('v2-cm-commit');
+        click('v2-cm-commit');
+        await waitFor(() => expect(screen.getByTestId('v2-cm-stale')).toBeTruthy(), { timeout: 10_000 });
+        const head: any = await client.commitFilesOf(state().projectId, merged);
+        expect(head.files[0].text).toContain('size = 7');
+        act(() => store.redo());
+        await waitFor(() => expect(size()).toBe(7));
+        expect(state().baseCommitId).toBe(merged);
+        await edit(8);
+        await commit('after redo');
         expect(screen.queryByTestId('v2-cm-stale')).toBeNull();
     }, 90_000);
 

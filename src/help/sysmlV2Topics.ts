@@ -19,12 +19,12 @@ export const SYSML_V2_HELP_TOPICS: Record<string, HelpTopic> = {
       },
       {
         id: 'requirements', title: 'Requirements and constraints',
-        body: 'A requirement has an Id, a statement (use the word "shall") and optional assume and require constraints. A constraint is an expression over attributes, such as a limit on a temperature. Edit them when you create the requirement or later in the properties panel.',
+        body: 'A requirement has an Id, a statement (use the word "shall") and optional assume and require constraints. A constraint is an expression over attributes, such as a limit on a temperature. State a temperature on an absolute scale, such as °C_abs, °F_abs or K; °C and °F on their own are temperature differences. Edit them when you create the requirement or later in the properties panel.',
         sources: ['src/features/sysmlv2/ui/Inspector.tsx', 'src/features/sysmlv2/ui/CreateDialog.tsx'],
       },
       {
         id: 'attach', title: 'Attaching X-Bridges, V-Lab or a state machine',
-        body: 'In Verification Matrix, choose "Attach to simulation…". Pick the requirement, its attribute, the tool (X-Bridges, V-Lab or ADIA State Machine), the model, the signal, the measure (final, max, min, mean or rms), the stop time and the verification case. Then choose "Run verification". If the model or the simulation model changes afterwards, the result is marked stale and must be run again.',
+        body: 'In Verification Matrix, choose "Attach to simulation…". Pick the requirement, its attribute, the tool (X-Bridges, V-Lab or ADIA State Machine), the model, the signal, the measure (final, max, min, mean or rms), the stop time and the verification case. Then choose "Run verification". If the model or the simulation model changes afterwards, the result is marked stale and must be run again. X-Bridges and V-Lab runs use the model\'s solver settings, with the step refined until the measures no longer change. A step you fixed that is too coarse, because a finer step gives a different result or a scheduled switching would fall between samples, gives undetermined; the same applies to a switching too short to resolve before the stop time.',
         sources: ['src/features/sysmlv2/ui/panels/AttachWizard.tsx', 'src/features/sysmlv2/ui/panels/MatrixPanel.tsx'],
       },
       {
@@ -33,7 +33,7 @@ export const SYSML_V2_HELP_TOPICS: Record<string, HelpTopic> = {
         table: {
           columns: ['Verdict', 'Meaning'],
           rows: [
-            ['true', 'The constraints were evaluated and hold.'],
+            ['true', 'The constraints were evaluated and hold. After a simulation this means they hold for the sampled run, not for every instant or every input; the evidence shows how short an event can be missed.'],
             ['false', 'The constraints were evaluated and do not hold.'],
             ['undetermined', 'They could not be evaluated, for example because a value is missing or a simulation did not run.'],
           ],

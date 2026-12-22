@@ -6,7 +6,7 @@ import type { ApiRecord } from '../../client/types';
 import { useSysmlV2Model } from '../store';
 import type { PanelProps } from './types';
 import { hasNews, type Bundle } from './history';
-import type { ModelExtras } from '../store';
+import type { ModelExtras, RepositoryBase } from '../store';
 import { unappliedPaths } from '../../project/drafts';
 
 /** Kept in the project file: which repository project this is, and its whole history. */
@@ -181,12 +181,18 @@ export function CmPanel({ host, store }: PanelProps) {
         });
     };
 
-    /** Puts a commit's files, charts and layouts back in one step, so it can be undone. */
-    const load = async (commitId: string) => {
+    const baseNow = (): RepositoryBase => ({ projectId: projectId!, branchId: repository!.branchId, baseCommitId: repository!.baseCommitId });
+
+    /**
+     * Puts a commit's files, charts and layouts back in one step, so it can be undone. With `branchId` the commit
+     * also becomes the base on that branch, and undoing the step puts `from` back.
+     */
+    const load = async (commitId: string, branchId?: string, from: RepositoryBase = baseNow()) => {
         const version = await client.commitFilesOf(projectId!, commitId);
         const attached = version.attachments as Partial<ModelExtras> | null | undefined;
         store.restore(version.files, attached
-            ? { stateMachines: attached.stateMachines ?? {}, layouts: attached.layouts ?? {} } : undefined);
+            ? { stateMachines: attached.stateMachines ?? {}, layouts: attached.layouts ?? {} } : undefined,
+        branchId ? { from, to: { projectId: projectId!, branchId, baseCommitId: commitId } } : undefined);
     };
 
     /** True when the open model differs from the commit it started from (or that is not known). */
@@ -198,7 +204,7 @@ export function CmPanel({ host, store }: PanelProps) {
     /** Loads the head of a branch and works from it. */
     const workFrom = (branchId: string) => change(async () => {
         const head = headOf(branchId)!;
-        await load(head);
+        await load(head, branchId);
         return { ...repository!, branchId, baseCommitId: head };
     });
 
@@ -218,20 +224,17 @@ export function CmPanel({ host, store }: PanelProps) {
     const restore = async (commitId: string) => {
         setError('');
         try {
-            await load(commitId);
-            if (commitId === headOf(repository!.branchId)) {
-                host.onProjectChange(project => ({ ...project, repository: { ...repositoryOf(project.repository)!, baseCommitId: commitId } }));
-            }
+            await load(commitId, commitId === headOf(repository!.branchId) ? repository!.branchId : undefined);
         } catch (failure) {
             setError((failure as Error).message);
         }
     };
 
     /** Merges into a branch and opens the result at once, so the next commit cannot undo the merge. */
-    const mergeInto = async (sourceBranchId: string, targetBranchId: string): Promise<RepositoryState> => {
+    const mergeInto = async (sourceBranchId: string, targetBranchId: string, from?: RepositoryBase): Promise<RepositoryState> => {
         const made = await client.merge(projectId!, { sourceBranchId, targetBranchId, author: authorName() });
         const merged = (made as unknown as ApiRecord)['@id'];
-        await load(merged);
+        await load(merged, targetBranchId, from);
         return { ...repository!, branchId: targetBranchId, baseCommitId: merged };
     };
 
@@ -246,12 +249,14 @@ export function CmPanel({ host, store }: PanelProps) {
         }
         if (dirty && !window.confirm('The open model has uncommitted changes. Commit them to the current branch first, then merge? Cancel leaves everything as it is.')) return;
         await change(async () => {
+            let from = baseNow();
             if (dirty) {
                 const made = await commitTo(projectId!, repository!.branchId, 'Work before merge', repository!.baseCommitId);
                 // The source of the merge is read again by the kernel, so it includes this commit.
                 host.onProjectChange(project => ({ ...project, repository: { ...repository!, baseCommitId: made } }));
+                from = { ...from, baseCommitId: made };
             }
-            const next = await mergeInto(sourceBranchId, targetBranchId);
+            const next = await mergeInto(sourceBranchId, targetBranchId, from);
             done?.();
             return next;
         });

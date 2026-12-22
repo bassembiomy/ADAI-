@@ -111,15 +111,71 @@ const longestMiddle = (points: Point[]): Point => {
     return at;
 };
 
+/** From this many on, symbols without any edge are arranged as a grid instead of by ELK (which lines them up). */
+const GRID_FROM = 4;
+const GRID_GAP = 50;
+/** Width to height of the grid, about that of a screen. */
+const GRID_ASPECT = 1.6;
+
+/** Rows of the given symbols, wrapped so that the block is about screen-shaped. Positions are inside the block. */
+function grid(nodes: DiagramNode[], sizes: Map<string, Size>) {
+    const cell = (node: DiagramNode) => {
+        const size = sizes.get(node.id)!;
+        // Port names stand outside the symbol.
+        const beside = hasSidePorts(node) ? Math.max(...node.ports.map(port => textWidth(port.name))) + 8 : 0;
+        return { width: size.width + 2 * beside, height: size.height + tab(node), beside };
+    };
+    const area = nodes.reduce((sum, node) => sum + (cell(node).width + GRID_GAP) * (cell(node).height + GRID_GAP), 0);
+    const widest = nodes.reduce((max, node) => Math.max(max, cell(node).width), 0);
+    const wrap = Math.max(widest, Math.sqrt(area * GRID_ASPECT));
+    const places: [string, Point][] = [];
+    let x = 0;
+    let y = 0;
+    let row = 0;
+    let width = 0;
+    for (const node of nodes) {
+        const box = cell(node);
+        if (x > 0 && x + box.width > wrap) {
+            x = 0;
+            y += row + GRID_GAP;
+            row = 0;
+        }
+        places.push([node.id, { x: x + box.beside, y }]);
+        width = Math.max(width, x + box.width);
+        x += box.width + GRID_GAP;
+        row = Math.max(row, box.height);
+    }
+    return { places, width, height: y + row };
+}
+
 /** ELK's placement of the nodes, its port heights and its edge routes. */
 async function arrange(projection: Projection, sizes: Map<string, Size>, options: RoutedOptions) {
     const { nodes, edges } = projection;
     const sideways = options.sideways ?? edges.some(edge => edge.sourceHandle || edge.targetHandle);
     const byId = new Map(nodes.map(node => [node.id, node]));
     const above = ancestorsOf(nodes);
+    const childrenOf = new Map<string, DiagramNode[]>();
+    for (const node of nodes) {
+        const parent = node.parentId && byId.has(node.parentId) ? node.parentId : '';
+        const list = childrenOf.get(parent);
+        if (list) list.push(node); else childrenOf.set(parent, [node]);
+    }
+    const connected = new Set(edges.flatMap(edge => [edge.source, edge.target]));
+    const blocks = new Map<string, ReturnType<typeof grid>>();
+    /** The children ELK places: those without edges are one block of the grid's size. */
+    const level = (parent: string): any[] => {
+        const children = childrenOf.get(parent) ?? [];
+        const loose = options.partition ? [] : children.filter(node => !connected.has(node.id) && !childrenOf.has(node.id));
+        if (loose.length < GRID_FROM) return children.map(elkNode);
+        const block = grid(loose, sizes);
+        const id = `grid:${parent}`;
+        blocks.set(id, block);
+        const apart = new Set(loose.map(node => node.id));
+        return [...children.filter(node => !apart.has(node.id)).map(elkNode), { id, width: block.width, height: block.height }];
+    };
     const elkNode = (node: DiagramNode): any => {
         const size = sizes.get(node.id)!;
-        const children = nodes.filter(child => child.parentId === node.id);
+        const children = childrenOf.get(node.id) ?? [];
         const inside = node.shape === 'frame';
         const ports = hasSidePorts(node) ? node.ports.map((port, index) => ({
             id: `${node.id}#${port.id}`, width: 0, height: 0,
@@ -141,7 +197,7 @@ async function arrange(projection: Projection, sizes: Map<string, Size>, options
             layoutOptions['elk.nodeSize.minimum'] = `(${size.width},${size.height})`;
         }
         return {
-            id: node.id, ports, layoutOptions, ...(children.length ? { children: children.map(elkNode) } : { width: size.width, height: size.height + tab(node) }),
+            id: node.id, ports, layoutOptions, ...(children.length ? { children: level(node.id) } : { width: size.width, height: size.height + tab(node) }),
         };
     };
     /** Edges ELK can route: not a loop, and not between a node and something inside it without a port. */
@@ -174,13 +230,14 @@ async function arrange(projection: Projection, sizes: Map<string, Size>, options
             'elk.spacing.componentComponent': '50', 'elk.aspectRatio': '1.6',
             ...(options.partition ? { 'elk.partitioning.activate': 'true' } : {}),
         },
-        children: nodes.filter(node => !node.parentId || !byId.has(node.parentId)).map(elkNode),
+        children: level(''),
         edges: elkEdges.map(({ reversed: _reversed, ...edge }) => edge),
     });
     const positions: Record<string, Layout> = {};
     const ports: Routed['ports'] = {};
     const visit = (item: any) => {
         const node = byId.get(item.id);
+        for (const [id, at] of blocks.get(item.id)?.places ?? []) positions[id] = { x: item.x + at.x, y: item.y + at.y };
         if (node) {
             positions[node.id] = { x: item.x, y: item.y };
             sizes.set(node.id, { width: item.width, height: item.height - tab(node) });

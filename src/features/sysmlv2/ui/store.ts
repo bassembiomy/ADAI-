@@ -42,6 +42,19 @@ export interface ModelState {
 /** The project content besides the text that history and versions carry with it. */
 export type ModelExtras = Pick<SysmlV2Project, 'stateMachines' | 'layouts'>;
 
+/** Where the next commit goes and what it continues from. */
+export interface RepositoryBase { projectId: string; branchId: string; baseCommitId?: string }
+
+/** A step that moved the base (a merge, a branch switch): undo goes back to `from`, redo to `to`. */
+export interface BaseChange { from: RepositoryBase; to: RepositoryBase }
+
+/** `project.repository` moved to `base`; unchanged when it belongs to another repository project. */
+const withBase = (project: SysmlV2Project, base: RepositoryBase): SysmlV2Project => {
+    const repository = project.repository as RepositoryBase | undefined;
+    return repository?.projectId === base.projectId
+        ? { ...project, repository: { ...repository, branchId: base.branchId, baseCommitId: base.baseCommitId } } : project;
+};
+
 export interface ModelStoreOptions { debounceMs?: number }
 
 export function createModelStore(client: KernelClient, options: ModelStoreOptions = {}) {
@@ -58,7 +71,7 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
     let emit: SysmlV2HostProps['onProjectChange'] | null = null;
     let seenHostFiles: KernelFile[] | null = null;
     /** `idMap` (old id to new id) is what the edit did to element ids, so layouts can follow them back and forth. */
-    type Step = { files: KernelFile[]; idMap?: Record<string, string>; extras?: ModelExtras };
+    type Step = { files: KernelFile[]; idMap?: Record<string, string>; extras?: ModelExtras; base?: BaseChange };
     let past: Step[] = [];
     let future: Step[] = [];
     /** Bumped whenever the files change; answers computed for older files are dropped. */
@@ -127,7 +140,7 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
     };
 
     /** Stores new files in the project and in the cache; layouts and selection follow renamed ids. */
-    function commit(files: KernelFile[], idMap?: Record<string, string>, extras?: ModelExtras) {
+    function commit(files: KernelFile[], idMap?: Record<string, string>, extras?: ModelExtras, rebase?: (project: SysmlV2Project) => SysmlV2Project) {
         revision++;
         // Nested diagram symbols are keyed `owner/child`.
         const moved = (id: string) => idMap ? id.split('/').map(part => idMap[part] ?? part).join('/') : id;
@@ -136,11 +149,24 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
             selectionId: state.selectionId && moved(state.selectionId), viewId: state.viewId && moved(state.viewId),
         });
         emit?.(project => ({
-            ...project, ...extras, files,
+            ...(rebase ? rebase(project) : project), ...extras, files,
             layouts: idMap ? Object.fromEntries(Object.entries(project.layouts).map(([view, boxes]) =>
                 [moved(view), Object.fromEntries(Object.entries(boxes).map(([id, box]) => [moved(id), box]))])) : extras?.layouts ?? project.layouts,
         }));
     }
+
+    /**
+     * Puts the base of an undone or redone step back. The base it replaces is read at that moment (commits move it
+     * without a step), so that going the other way returns exactly there.
+     */
+    const rebase = (change: BaseChange | undefined, side: 'from' | 'to') => change && ((project: SysmlV2Project) => {
+        const now = project.repository as RepositoryBase | undefined;
+        const other = side === 'from' ? 'to' : 'from';
+        if (now?.projectId === change[side].projectId) {
+            change[other] = { projectId: now.projectId, branchId: now.branchId, baseCommitId: now.baseCommitId };
+        }
+        return withBase(project, change[side]);
+    });
 
     const extrasNow = (): ModelExtras | undefined => hostProject
         ? { stateMachines: hostProject.stateMachines, layouts: hostProject.layouts } : undefined;
@@ -226,23 +252,28 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
         undo() {
             const previous = past.pop();
             if (!previous) return;
-            future.push({ files: state.files, idMap: previous.idMap, extras: previous.extras && extrasNow() });
-            commit(previous.files, inverse(previous.idMap), previous.extras);
+            const base = previous.base && { ...previous.base };
+            future.push({ files: state.files, idMap: previous.idMap, extras: previous.extras && extrasNow(), base });
+            commit(previous.files, inverse(previous.idMap), previous.extras, rebase(base, 'from'));
             scheduleAnalyze();
         },
         redo() {
             const next = future.pop();
             if (!next) return;
-            past.push({ files: state.files, idMap: next.idMap, extras: next.extras && extrasNow() });
-            commit(next.files, next.idMap, next.extras);
+            const base = next.base && { ...next.base };
+            past.push({ files: state.files, idMap: next.idMap, extras: next.extras && extrasNow(), base });
+            commit(next.files, next.idMap, next.extras, rebase(base, 'to'));
             scheduleAnalyze();
         },
-        /** Replaces the files, and with them the charts and layouts, as one undoable step (a repository version). */
-        restore(files: KernelFile[], extras?: ModelExtras) {
-            past = [...past.slice(-99), { files: state.files, extras: extras && extrasNow() }];
+        /**
+         * Replaces the files, and with them the charts and layouts, as one undoable step (a repository version).
+         * `base`: the version also becomes what the next commit continues from.
+         */
+        restore(files: KernelFile[], extras?: ModelExtras, base?: BaseChange) {
+            past = [...past.slice(-99), { files: state.files, extras: extras && extrasNow(), base: base && { ...base } }];
             future = [];
             set({ analyzed: false });
-            commit(files, undefined, extras);
+            commit(files, undefined, extras, base && (project => withBase(project, base.to)));
             scheduleAnalyze();
         },
         /** Keeps editor text until it is applied or discarded; `null` discards. */

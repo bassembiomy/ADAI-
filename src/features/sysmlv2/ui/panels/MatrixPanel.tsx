@@ -172,6 +172,7 @@ export function MatrixPanel({ host, store }: PanelProps) {
                         {testCase?.tool && (evidence ? (
                             <div>
                                 <p>{evidence.tool} {evidence.uri}, stop {evidence.stopTime} s, step {evidence.step} s</p>
+                                {evidence.shortestEvent !== undefined && <p>Events shorter than {Number(evidence.shortestEvent.toPrecision(3))} s that the model does not schedule can be missed.</p>}
                                 {evidence.message && <p className="v2-warning">{evidence.message}</p>}
                                 <ul>{evidence.signals.map(item => <li key={item.feature}>{item.measure}({item.signal}) → {item.feature} = {evidence.measured[item.feature] ?? 'no value'}</li>)}</ul>
                             </div>

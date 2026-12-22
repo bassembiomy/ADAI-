@@ -79,3 +79,10 @@ it('a pulse made by a comparison inside the model (no scheduled time) of 1/2000 
     edges: [E('hi', 'out', 'sw', 'u1'), E('w', 'out', 'sw', 'ctrl'), E('lo', 'out', 'sw', 'u2')] }, '100.0');
   expect(r.run.message).toBeUndefined(); expect(r.verdict).toBe('false');
 });
+it('a 1 ms digital controller can be verified over 60 s', async () => {
+  const model = (gain: number) => ({ tool: 'X-Bridges', signal: 'd.y', nodes: [B('w', 'WaveformGen', { type: 'Sine', amp: gain, freq: 0.1, offset: 0, phase: 0 }), B('d', 'UNIT_DELAY', { sampleTime: 0.001 })],
+    edges: [E('w', 'out', 'd', 'u')] });
+  const ok = await run(model(50), '100.0', { stop: 60 });
+  expect(ok.run.message).toBeUndefined(); expect(ok.verdict).toBe('true');
+  expect((await run(model(500), '100.0', { stop: 60 })).verdict).toBe('false');
+}, 120_000);
