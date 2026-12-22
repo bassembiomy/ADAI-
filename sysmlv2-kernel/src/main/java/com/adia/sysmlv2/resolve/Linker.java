@@ -76,6 +76,11 @@ public final class Linker {
 		});
 	}
 
+	/** Links a free-standing expression read in {@code scope}. */
+	public void expression(Expr x, Element scope) {
+		expression(x, scope, scope);
+	}
+
 	private void expression(Expr x, Element scope, Element context) {
 		if (x.kind == Expr.Kind.BODY) {
 			// The body's own members are linked by the tree walk; only its result is left.

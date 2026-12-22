@@ -3,7 +3,7 @@
 | Package | Scope | State |
 |---|---|---|
 | K1 | Kernel: lexer, parser, model, resolver, validator, library conformance | done: 52 acceptance tests, 94 OMG library files parse and resolve with 0 errors |
-| K2 | Kernel: edit, evaluate, matrix, thread, CM, OMG API | open |
+| K2 | Kernel: edit, evaluate, matrix, thread, CM, OMG API | done: 34 acceptance tests plus planner probes; unit errata open |
 | U1 | Language choice, project persistence, kernel host (Electron + dev) | open |
 | U2 | v2 tree, diagrams, symbols, inspector, text editor | open |
 | U3 | Verification matrix, X-Bridges/V-Lab binding, native state machine, CM and thread panels | open |
@@ -12,3 +12,6 @@
 ## Notes
 - The OMG Pilot Implementation jar was considered as the engine. Running it was blocked in the build environment, so the
   kernel is ADIA's own Java code, checked against the OMG standard libraries.
+- Errors found in the published OMG library (0.64.0): `SI::tonne` conversionFactor is 1.0e-3 (must be 1.0e3), `SI::'astronomical unit'`
+  is 149597870691e11 (exponent must go). Library files stay unmodified; the kernel applies a published errata list.
+- Comparisons use a relative tolerance of 1e-12 (floating-point rounding only).

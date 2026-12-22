@@ -1,0 +1,248 @@
+package com.adia.sysmlv2.edit;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+import com.adia.sysmlv2.api.Kind;
+import com.adia.sysmlv2.api.KindCatalogue;
+import com.adia.sysmlv2.model.Element;
+import com.adia.sysmlv2.model.SourceFile;
+
+/** Writes a new member from the kind's template and puts it into its owner. */
+final class CreateOp {
+	/** Prefix keywords in the order the grammar demands. */
+	private static final List<String> MODIFIERS = List.of("public", "private", "protected", "variant", "in", "out",
+			"inout", "derived", "abstract", "variation", "constant", "ref", "end", "individual");
+	private static final List<String> TEXT_KINDS = List.of("comment", "doc", "rep");
+
+	private final EditContext context;
+	private final Map<?, ?> op;
+	private final Kind kind;
+	private final Element owner;
+	private final String file;
+
+	CreateOp(EditContext context, Map<?, ?> op) {
+		this.context = context;
+		this.op = op;
+		String name = Edits.requiredString(op, "kind");
+		this.kind = KindCatalogue.kinds().stream().filter(k -> k.kind().equals(name)).findFirst()
+				.orElseThrow(() -> Edits.invalid("unknown element kind '" + name + "'"));
+		this.owner = owner();
+		this.file = owner != null ? owner.file.path : targetFile();
+		if (kind.language().equals("kerml") && !file.endsWith(".kerml")) {
+			throw Edits.refused("ILLEGAL_OWNER", "KerML elements can only be created in .kerml files");
+		}
+	}
+
+	private Element owner() {
+		if (op.get("ownerId") == null) {
+			if (!kind.ownerKinds().isEmpty()) throw illegalOwner();
+			return null;
+		}
+		Element e = context.target(op, "ownerId");
+		boolean annotationOrImport = e.isImport() || e.metaclass.equals("Comment")
+				|| e.metaclass.equals("Documentation") || e.metaclass.equals("TextualRepresentation");
+		if (annotationOrImport || !kind.ownerKinds().isEmpty() && !kind.ownerKinds().contains(e.metaclass)) {
+			throw illegalOwner();
+		}
+		return e;
+	}
+
+	private RuntimeException illegalOwner() {
+		return Edits.refused("ILLEGAL_OWNER", "a " + kind.label() + " cannot be owned by this element");
+	}
+
+	private String targetFile() {
+		String path = Edits.optionalString(op, "file");
+		if (path == null && !context.before.files.isEmpty()) path = context.before.files.get(0).path;
+		if (path == null || context.before.file(path) == null) throw Edits.invalid("no file to create in");
+		return path;
+	}
+
+	EditResult run() {
+		try {
+			return attempt(0);
+		} catch (Unresolved e) {
+			try {
+				return attempt(1);
+			} catch (Unresolved again) {
+				throw Edits.refused("UNRESOLVED", "a chosen element cannot be referenced from here");
+			}
+		}
+	}
+
+	private static final class Unresolved extends RuntimeException {
+		private static final long serialVersionUID = 1L;
+	}
+
+	private EditResult attempt(int qualification) {
+		Element scope = owner != null ? owner : context.before.root(file);
+		Operands operands = new Operands(context, scope, file, qualification);
+		String member = member(operands);
+		Layout.Insertion insertion;
+		if (owner == null) {
+			SourceFile source = context.before.file(file);
+			insertion = Layout.append(file, source.text, member);
+		} else {
+			insertion = Layout.into(owner, member, kind.kind().equals("subject"));
+		}
+		Snapshot after = context.apply(List.of(insertion.splice()));
+		Element created = after.all.stream().filter(e -> e.file.path.equals(file) && e.start >= insertion.memberStart()
+				&& e.start < insertion.memberStart() + member.length()).findFirst().orElse(null);
+		if (created == null || !created.metaclass.equals(kind.metaclass())) {
+			throw Edits.refused("ILLEGAL_OWNER", "a " + kind.label() + " cannot be created here");
+		}
+		EditContext.requireUnchanged(context.before, null, after, created);
+		if (!operands.resolvedWithin(created)) throw new Unresolved();
+		return EditContext.result(after, created.id, null);
+	}
+
+	/* ---- member text ---- */
+
+	private String member(Operands operands) {
+		Fragments fragments = new Fragments(file);
+		String template = kind.template();
+		String name = Edits.optionalString(op, "name");
+		if (kind.kind().equals("dependency") && name != null) {
+			template = "dependency {name} from {source} to {target};";
+		}
+		template = ends(template, operands);
+		template = items(template, operands);
+		List<String> body = new ArrayList<>();
+		String value = op.get("value") == null ? null : literalOrExpression(op.get("value"), fragments);
+		String doc = Edits.optionalString(op, "doc");
+		if (doc != null && !doc.isBlank()) {
+			if (TEXT_KINDS.contains(kind.kind())) {
+				template = template.substring(0, template.indexOf("/*")) + Fragments.comment(doc);
+			} else {
+				body.add("doc " + Fragments.comment(doc));
+			}
+		}
+		String expression = Edits.optionalString(op, "expression");
+		if (expression != null && !expression.isBlank()) {
+			String x = fragments.expression(expression);
+			if (kind.kind().equals("transition")) {
+				template = template.replace(" then ", " if " + x + " then ");
+			} else if (kind.kind().equals("if") || kind.kind().equals("while")) {
+				template = template.replace(" true ", " " + x + " ").replace(" false ", " " + x + " ");
+			} else if (template.endsWith("{ true }")) {
+				template = template.substring(0, template.length() - 8) + "{ " + x + " }";
+			} else if (kind.metaclass().contains("Requirement") || kind.metaclass().startsWith("Concern")
+					|| kind.metaclass().startsWith("Viewpoint")) {
+				body.add("require constraint { " + x + " }");
+			} else if (kind.metaclass().matches(".*(Calculation|Constraint|Case|Predicate|Function|Invariant).*")) {
+				body.add(x);
+			} else {
+				value = x;
+			}
+		}
+		template = declaration(template, name, value, operands, fragments);
+		template = withBody(template, body, metadata(scopeForMetadata(), fragments));
+		return prefix(template);
+	}
+
+	private Element scopeForMetadata() {
+		return owner != null ? owner : context.before.root(file);
+	}
+
+	private static String literalOrExpression(Object value, Fragments fragments) {
+		if (value instanceof String s) return fragments.expression(s);
+		if (value instanceof Boolean || value instanceof Number) return value.toString();
+		throw Edits.invalid("'value' must be expression text");
+	}
+
+	private String ends(String template, Operands operands) {
+		String result = template;
+		for (String role : List.of("source", "target")) {
+			if (!result.contains("{" + role + "}")) continue;
+			if (op.get(role) == null) throw Edits.invalid("a " + kind.label() + " needs a " + role);
+			result = result.replace("{" + role + "}", operands.text(op.get(role)));
+		}
+		return result;
+	}
+
+	private String items(String template, Operands operands) {
+		Object item = op.get("item");
+		if (item == null) return template;
+		String text = operands.text(item);
+		return switch (kind.kind()) {
+			case "accept" -> template.replace("Base::Anything", text);
+			case "send" -> template.replace("send null", "send " + text);
+			case "flow", "succession-flow", "kerml-flow" -> template.replace(" from ", " of " + text + " from ");
+			default -> throw Edits.invalid("a " + kind.label() + " carries no item");
+		};
+	}
+
+	private String declaration(String template, String name, String value, Operands operands, Fragments fragments) {
+		List<String> parts = new ArrayList<>();
+		String shortName = Edits.optionalString(op, "shortName");
+		if (shortName != null && !shortName.isEmpty()) parts.add("<" + fragments.name(shortName) + ">");
+		if (name != null && !name.isEmpty()) parts.add(fragments.name(name));
+		if (kind.kind().equals("alias") && parts.isEmpty()) throw Edits.invalid("an alias needs a name");
+		String multiplicity = Edits.optionalString(op, "multiplicity");
+		if (multiplicity != null && !multiplicity.isBlank()) {
+			parts.add("[" + Fragments.multiplicity(multiplicity) + "]");
+		}
+		String result = template;
+		if (op.get("typedBy") != null) {
+			result = result.replace(" : ModelingMetadata::StatusInfo", "");
+			parts.add(": " + operands.list(op.get("typedBy")));
+		}
+		if (op.get("specializes") != null) parts.add(":> " + operands.list(op.get("specializes")));
+		if (op.get("redefines") != null) parts.add(":>> " + operands.list(op.get("redefines")));
+		if (value != null) parts.add("= " + value);
+		String declaration = String.join(" ", parts);
+		if (!result.contains(" {name}")) {
+			if (!declaration.isEmpty()) throw Edits.invalid("a " + kind.label() + " takes no declaration");
+			return result;
+		}
+		return result.replace(" {name}", declaration.isEmpty() ? "" : " " + declaration);
+	}
+
+	private List<String> metadata(Element scope, Fragments fragments) {
+		Object given = op.get("metadata");
+		if (given == null) return List.of();
+		List<?> entries = given instanceof List<?> list ? list : List.of(given);
+		List<String> result = new ArrayList<>();
+		for (Object entry : entries) {
+			if (!(entry instanceof Map<?, ?> map)) throw Edits.invalid("'metadata' must be an object");
+			Object type = map.get("type") != null ? map.get("type") : map.get("metadataType");
+			Operands operands = new Operands(context, scope, file, 0);
+			result.add(MetadataOp.usage(operands.text(type), map.get("values"), fragments));
+		}
+		return result;
+	}
+
+	private static String withBody(String template, List<String> body, List<String> metadata) {
+		List<String> members = new ArrayList<>(body);
+		members.addAll(body.size() > 1 ? body.size() - 1 : 0, metadata);
+		if (members.isEmpty()) return template;
+		String inside = "{\n\t" + String.join("\n", members).replace("\n", "\n\t") + "\n}";
+		if (template.endsWith(";")) return template.substring(0, template.length() - 1) + " " + inside;
+		if (template.endsWith("{ }")) return template.substring(0, template.length() - 3) + inside;
+		if (template.endsWith(" }")) {
+			// The constraint expression already written stays the last member.
+			int open = template.lastIndexOf("{ ");
+			String result = template.substring(open + 2, template.length() - 2);
+			return template.substring(0, open) + inside.substring(0, inside.length() - 2) + "\n\t" + result + "\n}";
+		}
+		throw Edits.invalid("this kind cannot have a body");
+	}
+
+	private String prefix(String template) {
+		List<String> words = new ArrayList<>();
+		String direction = Edits.optionalString(op, "direction");
+		if (direction != null && !direction.isEmpty()) words.add(direction);
+		if (op.get("modifiers") instanceof List<?> list) list.forEach(m -> words.add(String.valueOf(m)));
+		else if (op.get("modifiers") != null) throw Edits.invalid("'modifiers' must be a list");
+		if (words.isEmpty()) return template;
+		for (String word : words) {
+			if (!MODIFIERS.contains(word)) throw Edits.invalid("unknown modifier '" + word + "'");
+		}
+		words.sort((a, b) -> Integer.compare(MODIFIERS.indexOf(a), MODIFIERS.indexOf(b)));
+		boolean visibility = MODIFIERS.indexOf(words.get(0)) < 3;
+		String rest = visibility && template.startsWith("private ") ? template.substring(8) : template;
+		return String.join(" ", words) + " " + rest;
+	}
+}

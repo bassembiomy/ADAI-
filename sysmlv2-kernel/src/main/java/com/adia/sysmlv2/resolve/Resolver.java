@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Set;
 
 import com.adia.sysmlv2.model.Element;
+import com.adia.sysmlv2.model.Expr;
 import com.adia.sysmlv2.model.Ref;
 
 /**
@@ -76,7 +77,7 @@ public final class Resolver {
 	 * The namespace a reference subsetting is read in: a connector end names features outside its
 	 * connector, so its own siblings cannot capture the name.
 	 */
-	static Element referenceScope(Element e) {
+	public static Element referenceScope(Element e) {
 		boolean connectorEnd = e.isEnd && e.owner != null && e.owner.isFeature() && e.owner.owner != null;
 		return connectorEnd ? e.owner.owner : e.owner;
 	}
@@ -242,9 +243,24 @@ public final class Resolver {
 			Element found = imp.importNamespace ? member(target, name, inner(imp), null)
 					: importsName(imp, target, name) ? target : null;
 			if (found == null && imp.importRecursive) found = nested(target, name, inner(imp), 0);
-			if (found != null) return found;
+			if (found != null && passesFilters(found, imp, namespace)) return found;
 		}
 		return null;
+	}
+
+	/** Import brackets and the namespace's 'filter' members restrict what a namespace import brings in. */
+	private boolean passesFilters(Element found, Element imp, Element namespace) {
+		if (!imp.importNamespace && !imp.importRecursive) return true;
+		for (Expr condition : imp.extraExpressions) {
+			if (Boolean.FALSE.equals(Filters.test(this, condition, imp, found))) return false;
+		}
+		for (Element member : namespace.children) {
+			if (member.metaclass.equals("ElementFilterMembership")
+					&& Boolean.FALSE.equals(Filters.test(this, member.expression, member, found))) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/** A membership import brings in the imported name; through an alias that is only the alias. */
@@ -308,21 +324,69 @@ public final class Resolver {
 		return found;
 	}
 
-	/** Subjects, objectives and connector ends redefine their counterparts without saying so. */
+	/** Subjects, objectives, connector ends and parameters redefine their counterparts without saying so. */
 	private Element implicitRedefinition(Element e) {
 		if (e.owner == null) return null;
-		boolean byRole = "subject".equals(e.role) || "objective".equals(e.role);
-		if (!byRole && !e.isEnd) return null;
+		boolean byRole = "subject".equals(e.role) || "objective".equals(e.role) || "return".equals(e.role);
+		boolean parameter = !byRole && isParameter(e) && !e.owner.isNamespaceOnly();
+		if (!byRole && !e.isEnd && !parameter) return null;
 		int position = 0;
 		for (Element sibling : e.owner.children) {
 			if (sibling == e) break;
-			if (sibling.isEnd) position++;
+			if (parameter ? isParameter(sibling) : sibling.isEnd) position++;
 		}
 		for (Element general : generals(e.owner)) {
-			Element found = byRole ? roleMember(general, e.role, 0) : endMember(general, position, 0);
+			Element found = byRole ? roleMember(general, e.role, 0)
+					: parameter ? parameterMember(general, position, 0) : endMember(general, position, 0);
 			if (found != null && found != e) return found;
 		}
 		return null;
+	}
+
+	private static boolean isParameter(Element e) {
+		return e.direction != null && e.role == null && !e.isEnd;
+	}
+
+	private Element parameterMember(Element type, int position, int level) {
+		int count = 0;
+		for (Element child : type.children) {
+			if (!isParameter(child)) continue;
+			if (count++ == position) return child;
+		}
+		if (count == 0 && level < 30) {
+			for (Element general : generals(type)) {
+				Element found = parameterMember(general, position, level + 1);
+				if (found != null) return found;
+			}
+		}
+		return null;
+	}
+
+	/** The features an element redefines, written or implied. */
+	public List<Element> redefinedFeatures(Element e) {
+		List<Element> result = new ArrayList<>(1);
+		for (Ref ref : e.redefines) {
+			Element target = resolveRedefinition(ref, e);
+			if (target != null) result.add(target);
+		}
+		if (e.redefines.isEmpty()) {
+			Element implied = implicitRedefinition(e);
+			if (implied != null) result.add(implied);
+		}
+		return result;
+	}
+
+	/** True if the element is, or directly or indirectly redefines, the feature. */
+	public boolean redefinesOrIs(Element element, Element feature) {
+		if (element == feature) return true;
+		Set<Element> seen = new HashSet<>();
+		List<Element> pending = new ArrayList<>(redefinedFeatures(element));
+		while (!pending.isEmpty()) {
+			Element next = pending.remove(pending.size() - 1);
+			if (next == feature) return true;
+			if (seen.add(next)) pending.addAll(redefinedFeatures(next));
+		}
+		return false;
 	}
 
 	private Element roleMember(Element type, String role, int level) {
