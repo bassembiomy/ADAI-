@@ -40,5 +40,10 @@
 - Re-check of K8/U7: sampling, undo and grid hold (96 random pulses, none TRUE). New blocker: a `bind` is ignored when the attribute has a value of
   its own (false TRUE). Package K9 (`kernelBindings.acceptance.test.ts`, fails until it lands) with an audit of every way a feature gets a value.
   Step budget raised to 1,000,000 so that 0.1 ms controllers over 10 s are decided. U8: overview opens on an empty area.
-- Release run on e2cd87f stopped on purpose (theme, security, project-files passed): repeat it after K9/U8.
-- Open: K9, U8, re-check, final release checks, Windows build by the user.
+- K9 done (`eval/Bindings.java`; every value source audited in `kernelValueSources.test.ts`), U8 done.
+- Release run on 8376e4b: theme, security, project-files pass; vitest 18,387 passed, 7 failed, the same 7 as f5aa47d (5 help tests, `cppcheck` and
+  `avr-gcc` not installed here). `npm run build` passes up to `build:electron`, which refuses to run as root in the container.
+- Re-check of 8376e4b: "do not ship". A satisfier or subject named by a path loses its context (false TRUE); assertions the value breaks do not count;
+  the properties panel is missing on return from X-Bridges/V-Lab. Outside the path form: 1,500 random models, no false verdict.
+  Packages K10 (`kernelSatisfier.acceptance.test.ts`, fails until it lands) and U9 in progress.
+- Open: K10, U9, re-check, repeat of the release run, Windows build by the user.
