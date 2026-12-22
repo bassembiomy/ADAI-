@@ -15,4 +15,11 @@ public final class Undetermined extends RuntimeException {
 		super(message, null, false, false);
 		this.cycle = cycle;
 	}
+
+	/** A limit says nothing about where it was reached; the innermost named feature does. */
+	Undetermined named(String name) {
+		String message = getMessage();
+		boolean limit = message.endsWith("limit was reached") || message.equals("the evaluation is too long");
+		return limit && name != null ? new Undetermined(message + " in '" + name + "'", cycle) : this;
+	}
 }

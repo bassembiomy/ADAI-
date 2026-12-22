@@ -92,9 +92,13 @@ final class Functions {
 		evaluator.touched.add(function);
 		Element body = withResult(function, 0);
 		if (body == null) throw new Undetermined("'" + function.name + "' has no result");
-		if (body.expression != null) return evaluator.evaluate(body.expression, call);
-		for (Element child : body.children) {
-			if ("return".equals(child.role)) return evaluator.feature(child, call);
+		try {
+			if (body.expression != null) return evaluator.evaluate(body.expression, call);
+			for (Element child : body.children) {
+				if ("return".equals(child.role)) return evaluator.feature(child, call);
+			}
+		} catch (Undetermined e) {
+			throw e.named(function.name);
 		}
 		throw new Undetermined("'" + function.name + "' has no result");
 	}

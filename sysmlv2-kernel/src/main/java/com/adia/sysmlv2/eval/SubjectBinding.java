@@ -101,7 +101,32 @@ final class SubjectBinding {
 		Element stated = caseSubject == null ? null : evaluator.valued(caseSubject);
 		Conflict conflict = conflict(subject, own, caseSubject, stated, found);
 		Candidates judged = judgedOn(subject, caseSubject, own, stated, found, missing);
-		return conflict == null ? judged : new Candidates(judged.values(), judged.unclaimed(), conflict);
+		String claimedElsewhere = judged.unclaimed() == null ? null : groupHint(targets);
+		return new Candidates(Bindings.single(subject) ? members(judged.values()) : judged.values(),
+				claimedElsewhere == null ? judged.unclaimed() : judged.unclaimed() + claimedElsewhere,
+				conflict != null ? conflict : judged.conflict());
+	}
+
+	/** A case subject that stands for several parts is judged on each of them. */
+	private static List<Object> members(List<Object> values) {
+		List<Object> result = new ArrayList<>();
+		for (Object value : values) {
+			if (value instanceof List<?> list && !list.isEmpty()) result.addAll(list);
+			else result.add(value);
+		}
+		return result;
+	}
+
+	private String groupHint(Set<Element> targets) {
+		for (Element target : targets) {
+			for (Element group = target == null ? null : target.owner; group != null; group = group.owner) {
+				if (satisfiers.containsKey(group)) {
+					return " ('satisfy' claims the group '" + group.name + "', not its member: claim the member, or "
+							+ "verify the group)";
+				}
+			}
+		}
+		return null;
 	}
 
 	private Candidates judgedOn(Element subject, Element caseSubject, Element own, Element stated,
@@ -115,6 +140,8 @@ final class SubjectBinding {
 				return Candidates.of(
 						attempt(() -> evaluator.raw(stated.value.expr, evaluator.instance(stated.owner), Map.of())));
 			}
+			Ref several = stated == null ? Occurrences.memberOfMany(caseSubject) : null;
+			if (several != null) return everyMember(several, caseSubject);
 			if (stated == null && isSpecific(caseSubject)) {
 				return Candidates.of(attempt(() -> evaluator.instance(caseSubject)));
 			}
@@ -147,16 +174,15 @@ final class SubjectBinding {
 		}
 		boolean alias = !(subject.specializes.isEmpty() && subject.references.isEmpty());
 		if (!values.isEmpty()) {
-			// A subject that says itself what it stands for must hold there too.
-			if (alias) values.add(null);
-			return new Candidates(values, null);
+			// A subject that says itself what it stands for must hold there too, unless it only names a
+			// collection or generalization that every satisfier belongs to.
+			if (alias && !allWithin(found, aliases(subject))) values.add(null);
+			Conflict wrongType = foreign == null || typedByCase && !isWrongFor(subject, found) ? null
+					: new Conflict("'" + foreign + "' named by 'satisfy' is not a '" + types.get(0).name + "'", true);
+			return new Candidates(values, null, wrongType);
 		}
 		Ref many = Occurrences.memberOfMany(subject);
-		if (many != null) {
-			List<Object> members = occurrences.of(many, subject.owner, Occurrences.steps(many));
-			return members.isEmpty() ? Candidates.of(new Undetermined("'" + many.text + "' has no members"))
-					: new Candidates(members, null);
-		}
+		if (many != null) return everyMember(many, subject);
 		if (!alias && !isSpecific(subject)) {
 			List<Object> uses = occurrences.ofUses(types);
 			if (uses.isEmpty() && occurrences.hasUses(types)) {
@@ -168,6 +194,27 @@ final class SubjectBinding {
 			}
 		}
 		return typedByCase ? Candidates.of(attempt(() -> evaluator.instance(caseSubject))) : Candidates.NONE;
+	}
+
+	private Candidates everyMember(Ref many, Element subject) {
+		List<Object> members = occurrences.of(many, subject.owner, Occurrences.steps(many));
+		return members.isEmpty() ? Candidates.of(new Undetermined("'" + many.text + "' has no members"))
+				: new Candidates(members, null);
+	}
+
+	private boolean allWithin(Set<Satisfier> found, List<Ref> aliases) {
+		return !aliases.isEmpty() && aliases.stream()
+				.filter(a -> !Bindings.single(a.target) || a.target.isAbstract)
+				.count() == aliases.size()
+				&& found.stream().allMatch(s -> aliases.stream()
+						.allMatch(a -> evaluator.resolver.conforms(s.element(), a.target)));
+	}
+
+	/** Whether some satisfier is not even what the requirement itself asks for. */
+	private boolean isWrongFor(Element subject, Set<Satisfier> found) {
+		List<Element> required = occurrences.typesOf(subject);
+		return found.stream().map(Satisfier::element).anyMatch(by -> !by.types.isEmpty()
+				&& !required.stream().allMatch(type -> evaluator.resolver.conforms(by, type)));
 	}
 
 	private static boolean isDefault(Element valued) {
@@ -202,8 +249,8 @@ final class SubjectBinding {
 		}
 		for (Satisfier satisfier : found) {
 			Element by = satisfier.element();
-			// Any member of a many-valued feature may be the one subsetted.
-			if (aliases.stream().anyMatch(a -> !Bindings.single(a.target) && evaluator.resolver.conforms(by, a.target))) {
+			// What subsets or specializes the named feature is one of it.
+			if (aliases.stream().anyMatch(a -> evaluator.resolver.conforms(by, a.target))) {
 				continue;
 			}
 			try {

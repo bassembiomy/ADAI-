@@ -90,8 +90,8 @@ public final class Evaluator {
 	boolean isSame(Object a, Object b) {
 		if (!(a instanceof Instance left) || !(b instanceof Instance right) || left.parent == null
 				|| right.parent == null) return a == b;
-		List<Element> one = path(left.element, left.parent);
-		List<Element> other = path(right.element, right.parent);
+		List<Element> one = path(left.identity, left.parent);
+		List<Element> other = path(right.identity, right.parent);
 		if (one.equals(other)) return true;
 		Bindings.Group group = bindings == null ? null : bindings.group(one);
 		return group != null && group.paths().contains(other);
@@ -428,13 +428,53 @@ public final class Evaluator {
 			List<Element> sources = valueSources(feature, owner.element);
 			if (!sources.isEmpty()) {
 				List<Object> values = new ArrayList<>(sources.size());
-				for (Element source : sources) values.add(raw(source.value.expr, owner, Map.of()));
+				for (Element source : sources) values.add(statedValue(feature, source, owner, path));
 				return counted(feature, checked(feature, values.size() == 1 ? values.get(0) : agreed(feature, values)));
 			}
 			return unvalued(feature, owner, path);
+		} catch (Undetermined e) {
+			throw e.named("return".equals(feature.role) ? feature.owner.name : feature.name);
 		} finally {
 			active.remove(key);
 		}
+	}
+
+	/** The value one source states for a feature of an occurrence. */
+	private Object statedValue(Element feature, Element source, Instance owner, String path) {
+		Element variant = chosenVariant(feature, source);
+		return variant == null ? raw(source.value.expr, owner, Map.of()) : variant(feature, variant, owner, path);
+	}
+
+	/**
+	 * The variant a value chooses for a feature of its variation, or null. A name in a feature value
+	 * may reach the variant through the redefining feature itself, so it is not evaluated as a member.
+	 */
+	private Element chosenVariant(Element feature, Element source) {
+		Expr x = source.value.expr;
+		Element variant = x.kind == Expr.Kind.NAME ? x.ref.target : null;
+		boolean chosen = variant != null && "variant".equals(variant.role) && variant.owner.isVariation
+				&& variant.value == null && variant.references.isEmpty()
+				&& (resolver.redefinesOrIs(feature, variant.owner) || resolver.conforms(feature, variant.owner));
+		return chosen ? variant : null;
+	}
+
+	/** The feature as the occurrence its chosen variant describes. */
+	private Instance variant(Element feature, Element variant, Instance owner, String path) {
+		if (feature.children.stream().anyMatch(Element::isFeature) || bindings != null && bindings.statesWithin(variant)) {
+			throw new Undetermined("'" + feature.name + "' chooses '" + variant.name
+					+ "' and both state things that are not combined");
+		}
+		Instance result = new Instance(variant, owner, path);
+		result.identity = feature;
+		return result;
+	}
+
+	/** The occurrence one step of a path leads to from another. */
+	private Instance step(Instance current, Element step) {
+		String path = current.path.isEmpty() ? String.valueOf(step.name) : current.path + "." + step.name;
+		Element valued = valued(step);
+		Element variant = valued == null ? null : chosenVariant(step, valued);
+		return variant == null ? new Instance(step, current, path) : variant(step, variant, current, path);
 	}
 
 	/** A value must agree with the number of values the feature is declared to have. */
@@ -460,7 +500,9 @@ public final class Evaluator {
 	private List<Element> path(Element feature, Instance owner) {
 		List<Element> path = new ArrayList<>();
 		for (Instance i = owner; i != null; i = i.parent) {
-			if (i.element.owner != null && !i.element.isNamespaceOnly()) path.add(Bindings.canonical(resolver, i.element));
+			if (i.identity.owner != null && !i.identity.isNamespaceOnly()) {
+				path.add(Bindings.canonical(resolver, i.identity));
+			}
 		}
 		Collections.reverse(path);
 		path.add(Bindings.canonical(resolver, feature));
@@ -516,7 +558,10 @@ public final class Evaluator {
 			List<Element> sources = valueSources(feature, owner.element);
 			if (sources.isEmpty() && isComputed(feature)) throw computed(asked);
 			for (Element source : sources) {
-				contribute(source.value.expr, owner, source.value.kind.equals("default") ? fallback : fixed);
+				List<Object> into = source.value.kind.equals("default") ? fallback : fixed;
+				Element variant = chosenVariant(feature, source);
+				if (variant == null) contribute(source.value.expr, owner, into);
+				else into.add(variant(feature, variant, owner, owner.path));
 			}
 		}
 		List<Object> during = new ArrayList<>();
@@ -576,8 +621,7 @@ public final class Evaluator {
 		Instance current = instance(path.get(0).owner);
 		for (int i = 0; i < path.size(); i++) {
 			Element step = i == 0 ? path.get(0) : effective(current.element, path.get(i));
-			current = new Instance(step, current, current.path.isEmpty() ? String.valueOf(step.name)
-					: current.path + "." + step.name);
+			current = step(current, step);
 		}
 		return current;
 	}
@@ -759,8 +803,26 @@ public final class Evaluator {
 				Object first = evaluate(left, context, locals);
 				yield first instanceof List<?> list && list.isEmpty() ? evaluate(right, context, locals) : first;
 			}
-			default -> operators.binary(x.op, evaluate(left, context, locals), evaluate(right, context, locals));
+			default -> {
+				Object a = evaluate(left, context, locals);
+				Object b = evaluate(right, context, locals);
+				if (NUMERIC.contains(x.op)) {
+					requireOne(left, a);
+					requireOne(right, b);
+				}
+				yield operators.binary(x.op, a, b);
+			}
 		};
+	}
+
+	private static final Set<String> NUMERIC = Set.of("+", "-", "*", "/", "%", "**", "^", "<", ">", "<=", ">=");
+
+	/** A named feature with several values cannot be computed with as if it were one. */
+	private static void requireOne(Expr operand, Object value) {
+		if (value instanceof List<?> list && list.size() > 1 && operand.ref != null) {
+			throw new Undetermined("'" + operand.ref.text + "' has " + list.size()
+					+ " values; combine them with sum() or count them with size()");
+		}
 	}
 
 	/** 'and' and 'or': one deciding operand settles the result even if the other is unknown. */

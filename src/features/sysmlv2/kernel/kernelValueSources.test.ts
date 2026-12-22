@@ -150,3 +150,60 @@ describe('no fallback to a default', () => {
     expect(await judged(model, { [id]: { overrides: { 'd.temp': 150 } } })).not.toBe('true');
   });
 });
+
+describe('variants, mixed claims, collections and messages', () => {
+  const run = async (body: string) => {
+    const text = `package M { private import ScalarValues::*; private import NumericalFunctions::*;\n${body}\n}`;
+    const analyzed = (await k.call('POST', '/adia/v1/analyze', { files: [{ path: 'm.sysml', text }] })).body;
+    const errors = analyzed.diagnostics.filter((d: { severity: string }) => d.severity === 'error').map((d: { message: string }) => d.message);
+    const reply = (await k.call('POST', '/adia/v1/matrix', { files: [{ path: 'm.sysml', text }] })).body;
+    const row = reply.rows.find((r: { name: string }) => r.name === 'r');
+    const cell = row.cells[0];
+    return { errors, verdict: row.verdict as string, message: [cell.message, ...cell.constraints.map((c: { message: string }) => c.message)].join(' | ') };
+  };
+  const V = 'verification def T { objective { verify r; } }';
+  const req = (type: string, constraint: string, rest = '') => `requirement r { doc /* It shall. */ subject m : ${type}; require constraint { ${constraint} } } ${rest}`;
+
+  it.each(['90.0', '150.0'])('selects the variant a redefinition names (%s)', async (heat) => {
+    const model = `part def Engine { attribute temp : Real default 20.0; }
+      part def Car { variation part engine : Engine { variant part four { :>> temp = 20.0; } variant part six { :>> temp = ${heat}; } } }
+      part car : Car { part redefines engine = engine::six; }
+      ${req('Engine', 'm.temp <= 100.0', 'satisfy r by car.engine;')} ${V}`;
+    const result = await run(model);
+    expect(result.errors).toEqual([]);
+    expect(result.verdict, result.message).toBe(heat === '90.0' ? 'true' : 'false');
+  });
+
+  it('does not let a claim of the wrong type pass along with a right one', async () => {
+    const result = await run(`part def Car { attribute temp : Real = 20.0; } part def Bike; part car : Car; part bike : Bike;
+      ${req('Car', 'm.temp <= 100.0', 'satisfy r by car; satisfy r by bike;')} ${V}`);
+    expect(result.verdict).toBe('undetermined');
+    expect(result.message).toContain("'bike' named by 'satisfy' is not a 'Car'");
+  });
+
+  it.each(['50.0', '150.0'])('judges the part that subsets the family its subject names (%s)', async (heat) => {
+    const result = await run(`part def Motor { attribute temp : Real default 20.0; } abstract part family : Motor [*];
+      part a :> family { attribute :>> temp = ${heat}; }
+      requirement r { doc /* It shall. */ subject v :> family; require constraint { v.temp <= 100.0 } } satisfy r by a; ${V}`);
+    expect(result.verdict, result.message).toBe(heat === '50.0' ? 'true' : 'false');
+  });
+
+  it.each(['50.0', '150.0'])('judges every member of a case subject that is several parts (%s)', async (heat) => {
+    const result = await run(`part def Wheel { attribute temp : Real default 20.0; }
+      part def Car { part wheels : Wheel [3] { attribute :>> temp = ${heat}; } } part car : Car;
+      ${req('Wheel', 'm.temp <= 100.0')} verification def T { subject t = car.wheels; objective { verify r; } }`);
+    expect(result.verdict, result.message).toBe(heat === '50.0' ? 'true' : 'false');
+  });
+
+  it('says what to do about a feature with several values, a group claim and a recursion', async () => {
+    const many = await run(`part def Cell { attribute v : Real = 1.0; } part cell : Cell [12];
+      requirement r { doc /* It shall. */ attribute y : Real = 12.0 * cell.v; require constraint { y <= 100.0 } } ${V}`);
+    expect(many.message).toContain("'cell.v' has 12 values");
+    const group = await run(`part def Motor { attribute temp : Real default 20.0; } part good : Motor; part hot : Motor { attribute :>> temp = 150.0; }
+      requirement g { requirement r { doc /* It shall. */ subject m : Motor; require constraint { m.temp <= 100.0 } } }
+      satisfy g by good; verification def T { objective { verify g.r; } }`);
+    expect(group.message).toMatch(/claims the group 'g'/);
+    const loop = await run(`calc def Forever { return : Real = Forever(); } requirement r { doc /* It shall. */ require constraint { Forever() <= 1.0 } } ${V}`);
+    expect(loop.message).toContain("in 'Forever'");
+  });
+});

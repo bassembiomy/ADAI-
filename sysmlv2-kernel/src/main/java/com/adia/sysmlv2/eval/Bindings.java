@@ -107,6 +107,12 @@ final class Bindings {
 		return current;
 	}
 
+	/** True if the element itself states something about values within it. */
+	boolean statesWithin(Element element) {
+		return element.children.stream()
+				.anyMatch(c -> states(c) || c.isFeature() && !c.isDefinition() && relevant(c));
+	}
+
 	/** Why nothing can be said about a path, or null. Covers the features that contain it. */
 	String unknown(List<Element> path) {
 		if (nodes > MAX_NODES) return "the structure is too large to follow its bindings";
@@ -187,6 +193,8 @@ final class Bindings {
 		Set<Element> seen = Collections.newSetFromMap(new IdentityHashMap<>());
 		for (Element type : closure(element)) {
 			for (Element child : type.children) {
+				// The variants of an inherited variation are choices, not members.
+				if ("variant".equals(child.role) && type != element) continue;
 				if (child.isFeature() && !seen.add(canonical(resolver, child))) continue;
 				members.add(child);
 			}

@@ -9,6 +9,8 @@ import com.adia.sysmlv2.model.Element;
 public final class Instance {
 	final Element element;
 	final Instance parent;
+	/** The feature this occurrence is, when a chosen variant says what it consists of. */
+	Element identity;
 	/** Feature names from the evaluation root, used to match overrides. */
 	final String path;
 	/** Values given from outside: parameters and subjects. */
@@ -27,6 +29,7 @@ public final class Instance {
 	Instance(Element element, Instance parent, String path, boolean unset) {
 		this.unset = unset;
 		this.element = element;
+		this.identity = element;
 		this.parent = parent;
 		this.path = path;
 	}

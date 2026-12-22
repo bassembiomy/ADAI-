@@ -314,6 +314,8 @@ public final class Resolver {
 		for (Ref ref : e.chains) add(result, e, resolve(ref, e.owner, e));
 		for (Ref ref : e.redefines) add(result, e, resolveRedefinition(ref, e));
 		if (e.redefines.isEmpty()) add(result, e, implicitRedefinition(e));
+		// A variant is implicitly one of its variation and so has its features.
+		if ("variant".equals(e.role) && e.owner != null && e.owner.isVariation) add(result, e, e.owner);
 		add(result, e, implicitBase(e));
 		expanding.remove(e);
 		if (before == cuts) generals.put(e, result);
