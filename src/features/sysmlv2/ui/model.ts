@@ -10,10 +10,10 @@ const AREA_BY_BASE: Record<string, Area> = {
     AnalysisCase: 'Analysis', Case: 'Analysis', Calculation: 'Analysis',
     VerificationCase: 'Verification',
     View: 'Views & Viewpoints', Viewpoint: 'Views & Viewpoints', Rendering: 'Views & Viewpoints',
-    Action: 'Behavior', State: 'Behavior', Constraint: 'Behavior', UseCase: 'Behavior', PerformAction: 'Behavior',
+    Action: 'Behavior', State: 'Behavior', Constraint: 'Analysis', UseCase: 'Behavior', PerformAction: 'Behavior',
     AcceptAction: 'Behavior', SendAction: 'Behavior', AssignmentAction: 'Behavior', IfAction: 'Behavior',
     WhileLoopAction: 'Behavior', ForLoopAction: 'Behavior', TerminateAction: 'Behavior', ExhibitState: 'Behavior',
-    Transition: 'Behavior', AssertConstraint: 'Behavior', IncludeUseCase: 'Behavior', EventOccurrence: 'Behavior',
+    Transition: 'Behavior', AssertConstraint: 'Requirements', IncludeUseCase: 'Behavior', EventOccurrence: 'Behavior',
     Attribute: 'Structure', Enumeration: 'Structure', Occurrence: 'Structure', Item: 'Structure', Part: 'Structure',
     Port: 'Structure', Connection: 'Structure', Interface: 'Structure', Flow: 'Structure', Reference: 'Structure',
 };
@@ -37,7 +37,42 @@ export const isDefinition = (element: KernelElement) =>
     notationFor(element['@type']).shape === 'definition';
 export const isPackage = (element: KernelElement) => /^(Library)?Package$|^Namespace$/.test(element['@type']);
 
+/** How an unnamed relationship reads, e.g. `satisfy massReq by car`. */
+function relationshipLabel(element: KernelElement, byId: Map<string, KernelElement>): string | null {
+    const meta = element['@type'];
+    const endName = (end: KernelElement['ends'][number] | undefined) => end?.name ?? byId.get(end?.targetId ?? '')?.name ?? null;
+    const pointed = element.references[0] ?? element.types[0];
+    const reference = pointed ? byId.get(pointed.targetId ?? '')?.name ?? pointed.name : null;
+    if (meta === 'SatisfyRequirementUsage') {
+        const by = element.ends.find(end => end.role === 'by');
+        const what = endName(element.ends.find(end => end !== by)) ?? reference;
+        return what ? `satisfy ${what}${by ? ` by ${endName(by)}` : ''}` : null;
+    }
+    if (element.role === 'verify' || element.role === 'frame') {
+        const what = reference ?? endName(element.ends[0]);
+        return what ? `${element.role} ${what}` : null;
+    }
+    const ends = element.ends.filter(end => end.role === 'source' || end.role === 'target' || end.role === 'end')
+        .sort((a, b) => Number(a.role === 'target') - Number(b.role === 'target')).map(endName).filter(Boolean) as string[];
+    if (/Import$|Expose$/.test(meta)) return ends.length ? `${meta.endsWith('Expose') ? 'expose' : 'import'} ${ends.join(', ')}` : null;
+    if (ends.length < 2) return null;
+    const joined = (word: string, between: string) => `${word} ${ends.join(between)}`;
+    if (/^(Connection|Interface)Usage$|^Connector$/.test(meta)) return joined('connect', ends.length > 2 ? ', ' : ' to ');
+    if (/Binding/.test(meta)) return joined('bind', ' = ');
+    if (/Flow/.test(meta)) return joined('flow', ' to ');
+    if (/Succession/.test(meta)) return joined('succession', ' → ');
+    if (meta === 'TransitionUsage') return joined('transition', ' → ');
+    if (/Allocation/.test(meta)) return joined('allocate', ' to ');
+    if (meta === 'Dependency') return joined('dependency', ' → ');
+    return null;
+}
+
 export function displayName(element: KernelElement, byId: Map<string, KernelElement>): string {
+    // The kernel gives a satisfaction the requirement's name; unless one was declared, say what it is.
+    if (!element.declaredName) {
+        const label = relationshipLabel(element, byId);
+        if (label) return label;
+    }
     const name = element.name ?? element.declaredName;
     if (name) return name;
     if (element.redefines[0]) return `:>> ${element.redefines[0].name}`;

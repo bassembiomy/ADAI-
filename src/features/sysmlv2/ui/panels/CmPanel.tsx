@@ -1,6 +1,7 @@
 /** Configuration management over the kernel's OMG Systems Modeling API repository. */
 import React, { useCallback, useEffect, useState } from 'react';
 import { KernelError } from '../../client/kernelClient';
+import { ExternalAccessCard } from '../../client/ExternalAccessCard';
 import type { ApiRecord, KernelFile } from '../../client/types';
 import { useSysmlV2Model } from '../store';
 import type { PanelProps } from './types';
@@ -236,12 +237,13 @@ export function CmPanel({ host, store }: PanelProps) {
             )}
             <section>
                 <h4>Systems Modeling API</h4>
-                <p className="v2-muted">The kernel serves the OMG API paths below on this computer only. Its port and access token change at every start, so external tools cannot connect to it from outside ADIA.</p>
+                <p className="v2-muted">The kernel serves the OMG API paths below on this computer only. Outside tools reach them when external access is switched on.</p>
                 <div className="v2-inline">
                     <code>{apiText}/branches · /tags · /commits/{'{commitId}'}/elements · /queries</code>
                     {button('Copy base path', () => { void navigator.clipboard?.writeText(apiText); }, 'v2-cm-copy')}
                 </div>
             </section>
+            <ExternalAccessCard client={store.client} projectId={repository?.projectId} />
         </div>
     );
 }

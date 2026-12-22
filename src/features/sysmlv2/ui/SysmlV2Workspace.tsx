@@ -22,9 +22,11 @@ const TABS: { id: WorkspaceTab; label: string }[] = [
     { id: 'cm', label: 'Configuration' },
 ];
 
-export function SysmlV2Workspace({ store: injected, ...host }: SysmlV2HostProps & { store?: ModelStore }) {
+/** `externalInspector`: the app shows the inspector in its own Properties panel. */
+export function SysmlV2Workspace({ store: injected, externalInspector, ...host }: SysmlV2HostProps & { store?: ModelStore; externalInspector?: boolean }) {
     const { kinds, status, busy, analyzed, diagnostics, notice, tab, canUndo, canRedo, store } = useSysmlV2Model(host, injected);
     const [creating, setCreating] = useState<KindInfo | null>(null);
+    const [paletteGroup, setPaletteGroup] = useState('');
     const ready = status.state === 'ready';
     const errors = diagnostics.filter(item => item.severity === 'error').length;
     const warnings = diagnostics.filter(item => item.severity === 'warning').length;
@@ -66,16 +68,20 @@ export function SysmlV2Workspace({ store: injected, ...host }: SysmlV2HostProps 
                 <div className="v2-body">
                     {(tab === 'diagram' || tab === 'text') && (
                         <nav className="v2-palette ui-card" aria-label="Palette">
-                            {[...groups].map(([group, list]) => (
-                                <details key={group} open>
-                                    <summary>{group}</summary>
+                            <select aria-label="Palette group" data-testid="v2-palette-group" value={paletteGroup} onChange={event => setPaletteGroup(event.target.value)}>
+                                <option value="">All elements</option>
+                                {[...groups.keys()].map(group => <option key={group} value={group}>{group}</option>)}
+                            </select>
+                            {[...groups].filter(([group]) => !paletteGroup || group === paletteGroup).map(([group, list]) => (
+                                <div key={group} className="v2-palette-group" role="group" aria-label={group}>
+                                    <span className="v2-palette-title">{group}</span>
                                     {list.map(kind => (
                                         <button key={kind.kind} type="button" className="v2-palette-item" data-testid={`v2-create-${kindTestId(kind.kind)}`}
                                             title={`«${kind.keyword}»`} disabled={busy} onClick={() => setCreating(kind)}>
                                             <MetaclassIcon metaclass={kind.metaclass} /> {kind.label}
                                         </button>
                                     ))}
-                                </details>
+                                </div>
                             ))}
                         </nav>
                     )}
@@ -84,7 +90,7 @@ export function SysmlV2Workspace({ store: injected, ...host }: SysmlV2HostProps 
                         {tab === 'text' && <TextEditor host={host} store={store} />}
                         {Panel && <Panel host={host} store={store} />}
                     </div>
-                    {(tab === 'diagram' || tab === 'text') && <Inspector {...host} store={store} />}
+                    {!externalInspector && (tab === 'diagram' || tab === 'text') && <Inspector {...host} store={store} />}
                 </div>
             )}
             {creating && <CreateDialog kind={creating} store={store} onClose={() => setCreating(null)} />}

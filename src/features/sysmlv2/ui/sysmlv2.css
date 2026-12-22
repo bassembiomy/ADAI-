@@ -133,22 +133,49 @@
 .v2-thread .react-flow__node.v2-node-selected { border-color: var(--diagram-node-selected); border-width: 3px; }
 .v2-edge-affected path.react-flow__edge-path { stroke: var(--status-warning); stroke-width: 2; }
 
-/* The host keeps its own side panels, so the workspace adapts to the width it is actually given. */
+/* Containment, swimlanes, regions, actors and n-ary dots. */
+.v2-shape-frame, .v2-shape-lane { background: transparent; border-radius: 0; }
+.v2-shape-frame > .v2-node-head, .v2-shape-lane > .v2-node-head { background: var(--surface-raised); }
+.v2-shape-lane > .v2-node-head { border-bottom: 1.5px solid var(--border-strong); }
+.v2-node.v2-region { border-style: dashed; border-radius: 0; }
+.v2-shape-actor { border: 0; background: transparent; display: flex; flex-direction: column; align-items: center; }
+.v2-node-selected.v2-shape-actor { outline: 1px solid var(--diagram-node-selected); }
+.v2-stick { fill: none; stroke: var(--text-primary); stroke-width: 1.6; }
+.v2-shape-dot { border: 0; border-radius: 50%; background: var(--text-primary); height: 12px; }
+.v2-shape-dot .react-flow__handle { opacity: 0; }
+.v2-view-frame { flex: 1; display: flex; flex-direction: column; min-height: 0; margin: 4px; border: 1.5px solid var(--border-strong); }
+.v2-view-title { align-self: flex-start; padding: 2px 16px 2px 8px; border-right: 1.5px solid var(--border-strong); border-bottom: 1.5px solid var(--border-strong);
+    background: var(--surface-raised); font-size: 11px; clip-path: polygon(0 0, 100% 0, 100% 50%, calc(100% - 10px) 100%, 0 100%); }
+
+/* React Flow draws its own widgets white; they follow the theme. */
+.v2-workspace .react-flow__controls { box-shadow: none; border: 1px solid var(--border-default); }
+.v2-workspace .react-flow__controls-button { background: var(--surface-panel); border-bottom: 1px solid var(--border-default); color: var(--text-primary); fill: var(--text-primary); }
+.v2-workspace .react-flow__controls-button:hover { background: var(--surface-raised); }
+.v2-workspace .react-flow__controls-button svg { fill: currentColor; }
+.v2-workspace .react-flow__attribution { background: transparent; }
+.v2-workspace .react-flow__attribution a { color: var(--text-muted); }
+
+/* The palette is a strip above the canvas, so the canvas keeps the width of the centre column. */
 .v2-workspace { container-type: inline-size; overflow: hidden; }
 .v2-header { flex-wrap: wrap; }
 .v2-tabs { flex: 1 0 auto; flex-wrap: nowrap; max-width: 100%; overflow-x: auto; }
 .v2-tab { white-space: nowrap; }
+.v2-body { flex-direction: column; }
 .v2-body > * { min-width: 0; min-height: 0; }
 .v2-main > * { min-width: 0; }
 .v2-toolbar select { max-width: 100%; }
+.v2-workspace .v2-palette { width: auto; flex: none; display: flex; flex-wrap: wrap; align-content: flex-start; align-items: center; gap: 2px 4px; max-height: 104px; overflow-y: auto; }
+.v2-workspace .v2-palette-group { display: contents; }
+.v2-palette-title { color: var(--text-muted); text-transform: capitalize; font-weight: 600; padding-left: 6px; border-left: 2px solid var(--border-strong); }
+.v2-workspace .v2-palette-item { display: inline-flex; width: auto; white-space: nowrap; }
+.v2-main { flex: 1 1 0; }
+.v2-workspace .v2-inspector { width: auto; flex: none; max-height: 40%; }
+.v2-workspace .v2-body:has(> .v2-inspector) .v2-main { flex: 3 1 0; }
+.v2-dock .v2-inspector { width: auto; border: 0; border-radius: 0; box-shadow: none; overflow: visible; background: transparent; font-size: 12px; color: var(--text-primary); }
+.v2-dock .v2-inspector input, .v2-dock .v2-inspector select, .v2-dock .v2-inspector textarea {
+    background: var(--surface-panel); color: var(--text-primary); border: 1px solid var(--border-default); border-radius: 4px; padding: 3px 6px; min-width: 0; }
+.v2-text-diagnostics { max-height: 90px; }
 @container (max-width: 720px) {
-    .v2-body { flex-direction: column; }
-    .v2-workspace .v2-palette { width: auto; flex: none; display: flex; gap: 8px; overflow-x: auto; overflow-y: hidden; white-space: nowrap; }
-    .v2-workspace .v2-palette details { display: flex; align-items: center; gap: 2px; }
-    .v2-workspace .v2-palette-item { display: inline-flex; width: auto; }
-    .v2-main { flex: 3 1 0; }
-    .v2-workspace .v2-inspector { width: auto; flex: 1 1 0; max-height: 35%; }
-    .v2-text-diagnostics { max-height: 48px; }
     .v2-code { min-height: 80px; }
     .v2-matrix-body, .v2-thread-body { flex-direction: column; }
     .v2-matrix-detail { width: auto; max-height: 45%; }
@@ -156,3 +183,8 @@
 .v2-canvas .react-flow__node-sysml > .v2-node { min-height: inherit; }
 .v2-node .react-flow__handle { width: 7px; height: 7px; min-width: 0; min-height: 0; background: var(--border-strong); border: 0; opacity: 0.35; }
 .v2-node:hover .react-flow__handle { opacity: 1; }
+.v2-relations { border: 0; margin: 0; max-height: 52px; overflow: auto; }
+.v2-relations legend { float: left; margin-right: 6px; }
+/* Ports of the boundary label inwards, so the label is not cut off. */
+.v2-shape-frame .v2-port-right em { left: auto; right: 16px; }
+.v2-shape-frame .v2-port-left em { right: auto; left: 16px; }

@@ -41,7 +41,7 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
     const [scroll, setScroll] = useState(0);
     const listRef = useRef<HTMLDivElement>(null);
     // The explorer stays mounted while the native state machine editor is open, so it carries the chart to the text.
-    useChartTextSync(host.project.stateMachines, store);
+    useChartTextSync(host.project.stateMachines, store, { tickMs: host.runtime.tickMs });
 
     const loadLibrary = useCallback(async (parentId: string | null) => {
         try {

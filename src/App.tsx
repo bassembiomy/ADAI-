@@ -168,6 +168,7 @@ const noteEarlyKey = () => { keyPressedBeforeMount = true; };
 if (typeof window !== 'undefined') window.addEventListener('keydown', noteEarlyKey);
 const SysmlV2Explorer = lazy(() => import('./features/sysmlv2/ui').then(m => ({ default: m.SysmlV2Explorer })));
 const SysmlV2Workspace = lazy(() => import('./features/sysmlv2/ui').then(m => ({ default: m.SysmlV2Workspace })));
+const SysmlV2Inspector = lazy(() => import('./features/sysmlv2/ui').then(m => ({ default: m.Inspector })));
 const HmiWorkspace = lazy(() => loadHmiWorkspace().then(m => ({ default: m.HmiWorkspace })));
 const WorkspaceLoading = () => (
   <div className="absolute inset-0 flex items-center justify-center text-sm text-gray-500">Loading workspace…</div>
@@ -3545,6 +3546,8 @@ const NewProjectDialog = ({
   );
 };
 
+const SYSML_V1_MODULES: ReadonlySet<string> = new Set(['bdd', 'ibd', 'requirements']);
+
 const WorkspaceFileDialog = ({
   onClose,
   onCreateFile,
@@ -3555,7 +3558,8 @@ const WorkspaceFileDialog = ({
   onDeleteFile,
   onImportFile,
   onValidationError,
-  onChangeLanguage
+  onChangeLanguage,
+  language
 }: {
   onClose: () => void;
   onCreateFile: (name: string, type: string) => void;
@@ -3568,6 +3572,8 @@ const WorkspaceFileDialog = ({
   onValidationError?: (validation: ValidationResult) => void;
   /** Present only while the current project is still empty and unsaved. */
   onChangeLanguage?: () => void;
+  /** Language of the open project: a SysML v2 project offers no SysML v1 diagrams. */
+  language: ModelingLanguage;
 }) => {
   const [activeTab, setActiveTab] = useState<'create' | 'manage' | 'import'>('create');
   const [selectedType, setSelectedType] = useState<string>('xbridges');
@@ -3593,7 +3599,7 @@ const WorkspaceFileDialog = ({
     { id: 'requirements', name: 'Requirements', desc: 'SysML Requirements specifications', color: '#e0e0e0', icon: '📋' },
     { id: 'hmi', name: 'HMI Panel', desc: 'Realtime dashboard gauge interface', color: '#f59e0b', icon: '📊' },
     { id: 'doe', name: 'DOE (RSM)', desc: 'Design of Experiments analytical suite', color: '#ef4444', icon: '📈' },
-  ];
+  ].filter(module => language !== 'sysml-v2' || !SYSML_V1_MODULES.has(module.id));
 
   const handleCreate = () => {
     if (selectedType === 'project') {
@@ -3992,15 +3998,17 @@ const WorkspaceTabBar = ({
 
 const SaveSelectionDialog = ({
   onClose,
-  onSave
+  onSave,
+  language
 }: {
   onClose: () => void;
   onSave: (selectedKeys: string[]) => void;
+  language: ModelingLanguage;
 }) => {
   const [selectedKeys, setSelectedKeys] = useState<string[]>([
     'statemachine', 'bdd', 'ibd', 'requirements', 'xbridges',
     'vlab', 'hmi', 'hil', 'doe', 'entropy', 'unified'
-  ]);
+  ].filter(key => language !== 'sysml-v2' || !SYSML_V1_MODULES.has(key)));
 
   const modules = [
     { id: 'unified', name: 'Unified Project File (contains everything in one file)', desc: 'adia_project_unified.adia' },
@@ -4014,7 +4022,7 @@ const SaveSelectionDialog = ({
     { id: 'hil', name: 'HIL Configuration', desc: 'hil.adia' },
     { id: 'doe', name: 'DOE RSM Analysis Data', desc: 'doe.adia' },
     { id: 'entropy', name: 'ENTROPY OPM Module', desc: 'entropy.adia' },
-  ];
+  ].filter(module => language !== 'sysml-v2' || !SYSML_V1_MODULES.has(module.id));
 
   const handleToggle = (id: string) => {
     setSelectedKeys(prev =>
@@ -16353,7 +16361,7 @@ const ADIA = () => {
                   </div>
                 );
               })}
-              {diagramWorkspace.tabs.map(tab => {
+              {diagramWorkspace.tabs.filter(tab => !isSysmlV2 || tab.kind !== 'sysmlDiagram').map(tab => {
                 const diagramId = 'diagramId' in tab ? tab.diagramId : tab.mode;
                 const name = tab.kind === 'stateMachineDiagram'
                   ? sysmlObjectLabel(seededStateMachineDiagrams.find(diagram => diagram.id === diagramId), 'Diagram')
@@ -16497,7 +16505,7 @@ const ADIA = () => {
 
 
           {/* Left Sidebar - Variables */}
-          {!['xbridges', 'vlab', 'hil', 'entropy'].includes(diagramMode) && (
+          {!showV2Model && !['xbridges', 'vlab', 'hil', 'entropy'].includes(diagramMode) && (
 <ResizablePanel id="shell.variables" label="Variables" edge="right" defaultSize={288} minSize={180} maxSize={640} onSizeChange={notifyShellPanelResize} style={{ display: isMobile && mobileTab !== 'variables' ? 'none' : 'flex' }} className={isMobile ? `!w-full ${HIDE_PANEL_HANDLE}` : isVariablesCollapsed ? `!w-12 ${HIDE_PANEL_HANDLE}` : ''}>
 <aside className="bg-[#1a1a1a] flex flex-col shrink-0 transition-all duration-300 overflow-hidden w-full h-full">
               <div className="h-10 flex items-center justify-between px-4 border-b border-[#222]">
@@ -16649,7 +16657,7 @@ const ADIA = () => {
             <main className="flex-1 relative overflow-hidden bg-[#0a0a0a]">
             {showV2Model && (
               <Suspense fallback={<WorkspaceLoading />}>
-                <SysmlV2Workspace {...sysmlV2HostProps} />
+                <SysmlV2Workspace {...sysmlV2HostProps} externalInspector />
               </Suspense>
             )}
             {!showV2Model && (
@@ -17598,7 +17606,7 @@ const ADIA = () => {
             )}
             </main>
 
-            {!['xbridges', 'vlab', 'hil', 'entropy'].includes(diagramMode) && (
+            {!showV2Model && !['xbridges', 'vlab', 'hil', 'entropy'].includes(diagramMode) && (
               <>
                 {/* Bottom Panel */}
 
@@ -17831,7 +17839,7 @@ const ADIA = () => {
             <>
             {/* Right Dock: Properties */}
             <Profiler id="inspector" onRender={(_, phase, actualDuration) => recordRenderCommit('inspector', phase, actualDuration)}>
-<ResizablePanel id="shell.properties" label="Properties panel" edge="left" defaultSize={352} minSize={220} maxSize={720} onSizeChange={notifyShellPanelResize} style={{ display: isMobile && mobileTab !== 'properties' ? 'none' : 'flex' }} className={isMobile ? `!w-full ${HIDE_PANEL_HANDLE}` : isPropertiesCollapsed ? `!w-12 ${HIDE_PANEL_HANDLE}` : ''}>
+<ResizablePanel key={showV2Model ? 'v2' : 'v1'} id={showV2Model ? 'shell.properties.v2' : 'shell.properties'} label="Properties panel" edge="left" defaultSize={showV2Model ? 288 : 352} minSize={220} maxSize={720} onSizeChange={notifyShellPanelResize} style={{ display: isMobile && mobileTab !== 'properties' ? 'none' : 'flex' }} className={isMobile ? `!w-full ${HIDE_PANEL_HANDLE}` : isPropertiesCollapsed ? `!w-12 ${HIDE_PANEL_HANDLE}` : ''}>
 <aside className="bg-[#1a1a1a] border-l border-[#222] flex flex-col shrink-0 transition-all duration-300 overflow-hidden w-full h-full">
             <div className="h-10 flex items-center justify-between px-4 border-b border-[#222]">
               {!isPropertiesCollapsed && (
@@ -17851,7 +17859,12 @@ const ADIA = () => {
               </button>
             </div>
 
-            <div className={`flex-1 overflow-y-auto p-4 space-y-4 ${isPropertiesCollapsed ? 'hidden' : 'block'}`}>
+            {showV2Model && (
+              <div className={`v2-dock flex-1 min-h-0 overflow-y-auto ${isPropertiesCollapsed ? 'hidden' : 'block'}`}>
+                <Suspense fallback={<WorkspaceLoading />}><SysmlV2Inspector {...sysmlV2HostProps} /></Suspense>
+              </div>
+            )}
+            <div className={`flex-1 overflow-y-auto p-4 space-y-4 ${isPropertiesCollapsed || showV2Model ? 'hidden' : 'block'}`}>
               {selectedState ? (() => {
                 const stateErrors = errors.filter(e => e.elementId === selectedState.id && e.source === 'Validation');
                 const hasEntryError = stateErrors.some(e => e.message.includes('Entry'));
@@ -19555,6 +19568,7 @@ const ADIA = () => {
         {/* Workspace File/Project Dialog */}
         {showWorkspaceFileDialog && (
           <WorkspaceFileDialog
+            language={modelingLanguage}
             onClose={() => setShowWorkspaceFileDialog(false)}
             onCreateFile={createNewFile}
             onCreateProject={(name, language) => {
@@ -20047,6 +20061,7 @@ const ADIA = () => {
         {/* Save Selection Dialog */}
         {showSaveSelectionModal && (
           <SaveSelectionDialog
+            language={modelingLanguage}
             onClose={() => setShowSaveSelectionModal(false)}
             onSave={(selectedKeys) => {
               setShowSaveSelectionModal(false);

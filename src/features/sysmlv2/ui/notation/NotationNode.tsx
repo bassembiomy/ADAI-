@@ -8,12 +8,19 @@ const arrow = { in: '→', out: '→', inout: '↔' } as const;
 /** One SysML v2 graphical symbol: the shape class carries the outline, the content carries the text. */
 export const NotationNode = memo(function NotationNode({ data, selected }: NodeProps) {
     const node = data as unknown as DiagramNode;
-    const symbolOnly = ['bar', 'diamond', 'start', 'done', 'terminate', 'port'].includes(node.shape);
+    const symbolOnly = ['bar', 'diamond', 'start', 'done', 'terminate', 'port', 'dot'].includes(node.shape);
     return (
-        <div className={`v2-node v2-shape-${node.shape}${selected ? ' v2-node-selected' : ''}`} data-shape={node.shape} data-element={node.id}
+        <div className={`v2-node v2-shape-${node.shape}${node.region ? ' v2-region' : ''}${selected ? ' v2-node-selected' : ''}`} data-shape={node.shape} data-element={node.id}
             aria-label={`${node.keyword} ${node.title}`.trim()}>
             <Handle type="target" position={Position.Top} />
-            {node.shape === 'note' ? (
+            {node.shape === 'actor' ? (
+                <>
+                    <svg width="30" height="56" viewBox="0 0 30 56" aria-hidden="true" className="v2-stick">
+                        <circle cx="15" cy="9" r="7" /><path d="M15,16 V36 M2,24 H28 M15,36 L4,54 M15,36 L26,54" />
+                    </svg>
+                    <div className="v2-node-title">{node.title}</div>
+                </>
+            ) : node.shape === 'note' ? (
                 <><div className="v2-node-keyword">{node.keyword}</div><div className="v2-node-note">{node.title}</div></>
             ) : symbolOnly ? (
                 node.shape === 'port' ? <div className="v2-node-title">{node.title} {node.suffix}</div>
@@ -24,6 +31,7 @@ export const NotationNode = memo(function NotationNode({ data, selected }: NodeP
                         <div className="v2-node-keyword">{node.keyword}</div>
                         <div className="v2-node-title">{node.title}{node.suffix ? ` ${node.suffix}` : ''}</div>
                     </div>
+                    {!!node.hidden && <div className="v2-node-keyword">+ {node.hidden} more</div>}
                     {node.compartments.map(compartment => (
                         <div className="v2-compartment" key={compartment.title}>
                             <div className="v2-compartment-title">{compartment.title}</div>
@@ -35,7 +43,7 @@ export const NotationNode = memo(function NotationNode({ data, selected }: NodeP
             {node.shape !== 'port' && node.ports.map((port, index) => {
                 const left = port.direction !== 'out';
                 return (
-                    <div key={port.id} className={`v2-port ${left ? 'v2-port-left' : 'v2-port-right'}`} style={{ top: 8 + index * 20 }}
+                    <div key={port.id} className={`v2-port ${left ? 'v2-port-left' : 'v2-port-right'}`} style={{ top: 30 + index * 24 }}
                         title={`port ${port.conjugated ? '~' : ''}${port.name}${port.direction ? ` (${port.direction})` : ''}`}>
                         <Handle id={port.id} type="source" position={left ? Position.Left : Position.Right} />
                         <span aria-hidden="true">{port.direction ? arrow[port.direction] : ''}</span>

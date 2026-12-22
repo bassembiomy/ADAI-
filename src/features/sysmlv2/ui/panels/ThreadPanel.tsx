@@ -5,6 +5,9 @@ import '@xyflow/react/dist/style.css';
 import type { ExternalLink, KernelElement, MatrixResult, ThreadResult } from '../../client/types';
 import type { SysmlV2Project } from '../../project/types';
 import { recordsOf } from '../../verification/evidence';
+import { orderRows } from '../diagrams/layout';
+import { READABLE, showReadably } from '../diagrams/readable';
+import { hasNotation, keywordLabel } from '../notation/notation';
 import { displayName, referenceName } from '../model';
 import { nativeId } from '../stateMachine';
 import { useSysmlV2Model } from '../store';
@@ -32,6 +35,10 @@ export function externalLinks(elements: KernelElement[], matrix: MatrixResult | 
     return links;
 }
 
+const relationOf = (edge: { kind?: unknown; relation?: unknown }) => String(edge.kind ?? edge.relation ?? '');
+/** Structural links that would bury the trace; off until asked for. */
+const QUIET = ['typedBy', 'contains'];
+
 /** Left to right: requirements, definitions, usages, behaviour, verification, external artefacts. */
 const columnOf = (kind: string) => {
     if (/X-Bridges|V-Lab|state machine|Run evidence/i.test(kind)) return 5;
@@ -48,6 +55,9 @@ export function ThreadPanel({ host, store }: PanelProps) {
     const [target, setTarget] = useState(impactId ?? selectionId ?? '');
     const [direction, setDirection] = useState<'downstream' | 'upstream' | 'both'>('both');
     const [impact, setImpact] = useState<ThreadResult | null>(null);
+    const [shownRelations, setShownRelations] = useState<Record<string, boolean>>({});
+    const relations = useMemo(() => [...new Set((thread?.edges ?? []).map(relationOf))].sort(), [thread]);
+    const isShown = (relation: string) => shownRelations[relation] ?? !QUIET.includes(relation);
 
     useEffect(() => { if (impactId) setTarget(impactId); }, [impactId]);
     useEffect(() => {
@@ -73,25 +83,26 @@ export function ThreadPanel({ host, store }: PanelProps) {
     useEffect(() => { if (thread && target) void analyze(target); }, [thread, direction]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const graph = useMemo(() => {
-        const connected = new Set((thread?.edges ?? []).flatMap(edge => [edge.source, edge.target]));
+        const links = (thread?.edges ?? []).filter(edge => isShown(relationOf(edge)));
+        const connected = new Set(links.flatMap(edge => [edge.source, edge.target]));
         const affected = new Set((impact?.nodes ?? []).map(node => node.id));
-        const rows = new Map<number, number>();
-        const nodes = (thread?.nodes ?? []).filter(node => connected.has(node.id)).map(node => {
-            const column = columnOf(String(node.kind ?? ''));
-            const row = rows.get(column) ?? 0;
-            rows.set(column, row + 1);
-            return {
-                id: node.id, position: { x: column * 260, y: row * 70 }, initialWidth: 200, initialHeight: 48, sourcePosition: 'right' as any, targetPosition: 'left' as any,
-                data: { label: <><div className="v2-keyword">{String(node.kind ?? '')}</div><div>{node.name ?? node.id}</div></> },
-                className: `v2-thread-node${affected.has(node.id) ? ' v2-thread-affected' : ''}${node.id === target ? ' v2-node-selected' : ''}`,
-            };
-        });
-        const edges = (thread?.edges ?? []).map((edge, index) => ({
-            id: `${index}`, source: edge.source, target: edge.target, label: String(edge.kind ?? edge.relation ?? ''),
+        const linked = (thread?.nodes ?? []).filter(node => connected.has(node.id));
+        const columns: string[][] = Array.from({ length: 6 }, () => []);
+        linked.forEach(node => columns[columnOf(String(node.kind ?? ''))].push(node.id));
+        const rows = orderRows(columns, links);
+        const used = columns.map((column, index) => column.length ? index : -1).filter(index => index >= 0);
+        const nodes = linked.map(node => ({
+            id: node.id, position: { x: used.indexOf(columnOf(String(node.kind ?? ''))) * 290, y: rows.get(node.id)! * 72 },
+            initialWidth: 200, initialHeight: 48, sourcePosition: 'right' as any, targetPosition: 'left' as any,
+            data: { label: <><div className="v2-keyword">{hasNotation(String(node.kind)) ? keywordLabel(String(node.kind)) : String(node.kind ?? '')}</div><div>{node.name ?? byId.get(node.id)?.name ?? node.id}</div></> },
+            className: `v2-thread-node${affected.has(node.id) ? ' v2-thread-affected' : ''}${node.id === target ? ' v2-node-selected' : ''}`,
+        }));
+        const edges = links.map((edge, index) => ({
+            id: `${index}`, source: edge.source, target: edge.target, label: relationOf(edge),
             className: affected.has(edge.source) && affected.has(edge.target) ? 'v2-edge v2-edge-affected' : 'v2-edge',
         }));
         return { nodes, edges };
-    }, [thread, impact, target]);
+    }, [thread, impact, target, shownRelations, byId]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const choices = elements.filter(element => !element.isLibrary && element.name);
     const nameOf = (id: string) => {
@@ -113,11 +124,21 @@ export function ThreadPanel({ host, store }: PanelProps) {
                 </select>
                 {thread && <span className="v2-muted">{graph.nodes.length} linked items, {graph.edges.length} links</span>}
             </div>
+            {relations.length > 0 && (
+                <fieldset className="v2-toolbar v2-relations" data-testid="v2-thread-relations">
+                    <legend className="v2-muted">Relations</legend>
+                    {relations.map(relation => (
+                        <label key={relation}>
+                            <input type="checkbox" checked={isShown(relation)} onChange={event => setShownRelations(current => ({ ...current, [relation]: event.target.checked }))} /> {relation}
+                        </label>
+                    ))}
+                </fieldset>
+            )}
             <div className="v2-thread-body">
                 <div className="v2-canvas engineering-canvas">
                     {!thread ? <p className="v2-empty">Building the digital thread…</p> : !graph.nodes.length ? <p className="v2-empty">No traceability links yet.</p> : (
                         <ReactFlowProvider>
-                            <ReactFlow nodes={graph.nodes} edges={graph.edges} fitView minZoom={0.1} nodesConnectable={false} deleteKeyCode={null}
+                            <ReactFlow key={`${graph.nodes.length}:${graph.edges.length}`} nodes={graph.nodes} edges={graph.edges} fitView fitViewOptions={READABLE} onInit={flow => { void showReadably(flow, '.v2-thread .v2-canvas'); }} minZoom={0.1} nodesConnectable={false} deleteKeyCode={null}
                                 onlyRenderVisibleElements={graph.nodes.length > 150}
                                 onNodeClick={(_, node) => { if (byId.has(node.id)) { store.select(node.id); void analyze(node.id); } }}>
                                 <Background /><Controls showInteractive={false} />

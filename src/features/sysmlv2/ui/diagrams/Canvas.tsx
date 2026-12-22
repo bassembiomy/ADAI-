@@ -6,10 +6,12 @@ import type { Layout } from '../../project/types';
 import { NotationMarkers, markerId } from '../notation/Markers';
 import { NotationNode } from '../notation/NotationNode';
 import { EDGE_STYLES } from '../notation/notation';
-import { autoLayout, sizeOf } from './layout';
-import type { Projection } from './projection';
+import { autoLayout } from './layout';
+import { READABLE, showReadably } from './readable';
+import type { DiagramNode, Projection } from './projection';
 
 const nodeTypes = { sysml: NotationNode };
+const elementOf = (node: Node) => (node.data as unknown as DiagramNode).element?.id ?? null;
 
 export function Canvas({ projection, layout, selectionId, onSelect, onOpen, onMove, onConnect, readOnly }: {
     projection: Projection;
@@ -22,13 +24,15 @@ export function Canvas({ projection, layout, selectionId, onSelect, onOpen, onMo
     readOnly?: boolean;
 }) {
     const automatic = useMemo(() => autoLayout(projection), [projection]);
+    // React Flow needs a container before what it contains; the projections list them in that order.
     const computed: Node[] = useMemo(() => projection.nodes.map(node => {
-        const size = sizeOf(node);
+        const size = automatic.sizes.get(node.id)!;
         return {
             id: node.id, type: 'sysml', data: node as unknown as Record<string, unknown>,
-            position: layout[node.id] ?? automatic[node.id] ?? { x: 0, y: 0 },
+            position: layout[node.id] ?? automatic.positions[node.id] ?? { x: 0, y: 0 },
             initialWidth: size.width, initialHeight: size.height, style: { width: size.width, minHeight: size.height },
-            selected: node.id === selectionId,
+            ...(node.parentId ? { parentId: node.parentId, extent: 'parent' as const } : {}),
+            selected: !!node.element && node.element.id === selectionId,
         };
     }), [projection, layout, automatic, selectionId]);
     const [nodes, setNodes] = useState<Node[]>(computed);
@@ -49,12 +53,13 @@ export function Canvas({ projection, layout, selectionId, onSelect, onOpen, onMo
     return (
         <ReactFlowProvider>
             <NotationMarkers />
-            <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} minZoom={0.1} fitView onlyRenderVisibleElements={nodes.length > 150} connectionMode={ConnectionMode.Loose}
+            <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} minZoom={0.1} fitView fitViewOptions={READABLE} onlyRenderVisibleElements={nodes.length > 150} connectionMode={ConnectionMode.Loose}
                 nodesConnectable={!readOnly} nodesDraggable deleteKeyCode={null}
                 onNodesChange={(changes: NodeChange[]) => setNodes(current => applyNodeChanges(changes, current))}
-                onNodeClick={(_, node) => onSelect(node.id)}
+                onInit={flow => { void showReadably(flow, '.v2-canvas'); }}
+                onNodeClick={(_, node) => onSelect(elementOf(node))}
                 onPaneClick={() => onSelect(null)}
-                onNodeDoubleClick={(_, node) => onOpen(node.id)}
+                onNodeDoubleClick={(_, node) => { const id = elementOf(node); if (id) onOpen(id); }}
                 onNodeDragStop={(_, node) => onMove(node.id, { x: Math.round(node.position.x), y: Math.round(node.position.y) })}
                 onConnect={(connection: Connection) => onConnect(connection.source, connection.target, connection.sourceHandle, connection.targetHandle)}>
                 <Background />

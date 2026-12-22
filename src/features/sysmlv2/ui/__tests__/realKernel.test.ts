@@ -30,9 +30,10 @@ describe.skipIf(!existsSync(kernelJar))('with the real kernel', () => {
     });
     it('draws the interconnection of a definition with its ports', () => {
         const view = interconnectionProjection(at('Demo::Vehicle'), byId);
-        expect(titles(view.nodes)).toEqual(['battery', 'motor']);
+        expect(view.nodes[0]).toMatchObject({ shape: 'frame', title: 'Vehicle' });
+        expect(titles(view.nodes.slice(1))).toEqual(['battery', 'motor']);
         expect(view.edges.map(edge => [edge.kind, edge.sourceHandle, edge.targetHandle])).toEqual([['connection', 'out1', 'in1'], ['flow', 'out1', 'in1']]);
-        expect(view.nodes[1].ports[0]).toMatchObject({ name: 'in1', conjugated: true, direction: 'in' });
+        expect(view.nodes[2].ports[0]).toMatchObject({ name: 'in1', conjugated: true, direction: 'in' });
     });
     it('draws an action flow from start to done', () => {
         const view = actionFlowProjection(at('Demo::Drive'), byId);

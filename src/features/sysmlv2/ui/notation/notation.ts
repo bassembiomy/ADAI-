@@ -4,7 +4,9 @@
  */
 export type NodeShape =
     | 'definition' | 'usage' | 'package' | 'note' | 'bar' | 'diamond' | 'start' | 'done' | 'terminate'
-    | 'send' | 'accept' | 'port' | 'edge-only';
+    | 'send' | 'accept' | 'port' | 'edge-only'
+    // Diagram symbols that are not a metaclass of their own: containment boundary, swimlane, actor, n-ary dot.
+    | 'frame' | 'lane' | 'actor' | 'dot';
 
 export type EdgeKind =
     | 'subclassification' | 'typing' | 'subsetting' | 'redefinition' | 'reference' | 'composite' | 'noncomposite'

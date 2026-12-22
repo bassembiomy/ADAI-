@@ -5,6 +5,7 @@ import { MEASURES, TOOLS, toolUri, DEFAULT_STOP_TIME } from '../../verification/
 import { modelChoices, type ToolId } from '../../verification/signals';
 import { appendedBody, childrenOf, defaultOwner, displayName, referenceName } from '../model';
 import { nativeId } from '../stateMachine';
+import { useSysmlV2Model } from '../store';
 import type { PanelProps } from './types';
 
 const NEW = '__new__';
@@ -19,7 +20,8 @@ function attributesOf(requirement: KernelElement | undefined, byId: Map<string, 
 }
 
 export function AttachWizard({ host, store, matrix, onClose }: PanelProps & { matrix: MatrixResult; onClose: () => void }) {
-    const { byId, elements, kinds } = store.getState();
+    // Subscribed: the model may still be being analyzed when the wizard opens.
+    const { byId, elements, kinds } = useSysmlV2Model(host, store);
     const [requirementId, setRequirement] = useState(matrix.rows[0]?.requirementId ?? '');
     const [feature, setFeature] = useState('');
     const [tool, setTool] = useState<ToolId>('xb');
@@ -114,7 +116,7 @@ export function AttachWizard({ host, store, matrix, onClose }: PanelProps & { ma
                 {error && <div className="v2-error" role="alert">{error}</div>}
                 <div className="v2-actions">
                     <button type="button" className="ui-control v2-button" onClick={onClose}>Cancel</button>
-                    <button type="button" className="ui-control v2-button v2-primary" data-testid="v2-wizard-confirm" disabled={busy} onClick={() => { void attach(); }}>Attach</button>
+                    <button type="button" className="ui-control v2-button v2-primary" data-testid="v2-wizard-confirm" disabled={busy || !requirement} onClick={() => { void attach(); }}>Attach</button>
                 </div>
             </div>
         </div>

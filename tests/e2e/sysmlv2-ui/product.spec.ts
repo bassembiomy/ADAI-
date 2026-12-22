@@ -1,0 +1,224 @@
+// Customer paths through SysML v2 in the real app: native chart, simulation attachment, save and reload, CM, API.
+import { expect, test, type Page } from '@playwright/test';
+import { readFileSync, writeFileSync } from 'node:fs';
+
+test.use({ storageState: { cookies: [], origins: [] } });
+test.setTimeout(150_000);
+
+async function start(page: Page) {
+  await page.goto('/');
+  await page.keyboard.press('Escape');
+  await page.getByTestId('choose-sysml-v2').click();
+  await expect(page.getByTestId('v2-kernel-status')).toHaveText(/ready/i, { timeout: 60_000 });
+}
+async function setText(page: Page, text: string) {
+  await page.getByTestId('v2-tab-text').click();
+  await page.getByTestId('v2-text-editor').fill(text);
+  await page.getByTestId('v2-text-apply').click();
+  await expect(page.getByTestId('v2-problems')).toContainText('0 errors');
+}
+const text = async (page: Page) => {
+  await page.getByTestId('v2-model-tab').click();
+  await page.getByTestId('v2-tab-text').click();
+  return page.getByTestId('v2-text-editor').inputValue();
+};
+/** Saves with the app's own Save and returns the file it wrote. */
+async function save(page: Page, path: string) {
+  const download = page.waitForEvent('download');
+  await page.getByTitle(/^Save/).first().click();
+  await (await download).saveAs(path);
+  return JSON.parse(readFileSync(path, 'utf8'));
+}
+async function open(page: Page, path: string) {
+  await page.locator('input[type="file"][accept=".adia,.json"]').setInputFiles(path);
+  await expect(page.getByTestId('v2-kernel-status')).toHaveText(/ready/i);
+}
+async function runMatrix(page: Page) {
+  await page.getByTestId('v2-model-tab').click();
+  await page.getByTestId('v2-tab-matrix').click();
+  await page.getByTestId('v2-matrix-run').click();
+}
+async function attach(page: Page, tool: string, signal: RegExp, measure: string, caseName: string) {
+  await page.getByTestId('v2-tab-matrix').click();
+  await page.getByTestId('v2-matrix-attach').click();
+  await page.getByTestId('v2-wizard-tool').selectOption({ label: tool });
+  const option = page.getByTestId('v2-wizard-signal').locator('option').filter({ hasText: signal }).first();
+  await page.getByTestId('v2-wizard-signal').selectOption(await option.getAttribute('value') as string);
+  await page.getByTestId('v2-wizard-measure').selectOption(measure);
+  await page.getByTestId('v2-wizard-stop').fill('1');
+  await page.getByTestId('v2-wizard-name').fill(caseName);
+  await page.getByTestId('v2-wizard-confirm').click();
+  await expect(page.getByRole('dialog', { name: 'Attach to simulation' })).toHaveCount(0);
+}
+
+const requirement = (limit: string) => `package P {
+	private import ScalarValues::*;
+	requirement <'R-9'> outReq { doc /* The output shall not exceed the limit. */ attribute level : Real; require constraint { ${limit} } }
+}
+`;
+
+test('a v2 project offers no SysML v1 diagrams and the canvas keeps most of the window', async ({ page }) => {
+  for (const [width, height, share] of [[1440, 900, 0.6], [1280, 800, 0.5]] as const) {
+    await page.setViewportSize({ width, height });
+    if (width === 1440) await start(page);
+    await expect(page.getByTestId('v2-diagram')).toBeVisible();
+    const box = await page.locator('.v2-canvas').boundingBox();
+    expect(box!.width / width).toBeGreaterThanOrEqual(share);
+  }
+  await expect(page.locator('#shell\\.variables, [aria-label="Variables"]')).toHaveCount(0);
+  await expect(page.locator('.v2-dock').getByTestId('v2-inspector')).toBeVisible();
+  await page.getByTitle('Open Workspace Asset Manager').click();
+  await expect(page.getByText('State Machine', { exact: true }).last()).toBeVisible();
+  for (const name of ['SysML BDD', 'SysML IBD', 'Requirements']) {
+    await expect(page.getByRole('button', { name: new RegExp(`^.{0,3}${name}`) })).toHaveCount(0);
+    await expect(page.getByText(`SysML Requirements specifications`)).toHaveCount(0);
+  }
+});
+
+test('a chart drawn in the native editor becomes state def text, generates C/H and can be verified', async ({ page }, info) => {
+  await start(page);
+  await setText(page, requirement('level >= 1.0'));
+  await page.getByTestId('v2-tab-diagram').click();
+  await page.getByTestId('v2-create-stateDef').click();
+  await page.getByTestId('v2-create-name').fill('Controller');
+  await page.getByTestId('v2-create-confirm').click();
+  await page.getByTestId('v2-explorer').getByText('Controller', { exact: true }).dblclick();
+  const canvas = page.getByTestId('statemachine-canvas');
+  await expect(canvas).toBeVisible();
+  const box = (await canvas.boundingBox())!;
+  await page.mouse.dblclick(box.x + box.width * 0.25, box.y + box.height * 0.45);
+  await page.mouse.dblclick(box.x + box.width * 0.65, box.y + box.height * 0.45);
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  await page.mouse.click(box.x + box.width * 0.25 + 30, box.y + box.height * 0.45 + 20);
+  await page.mouse.click(box.x + box.width * 0.65 + 30, box.y + box.height * 0.45 + 20);
+  await page.waitForTimeout(1500);
+
+  await page.getByRole('button', { name: /generate c/i }).first().click();
+  await expect(page.getByRole('button', { name: 'production/sm_core.c' })).toBeVisible({ timeout: 30_000 });
+  await page.keyboard.press('Escape');
+  const close = page.getByRole('button', { name: /^(close|✕)$/i }).last();
+  if (await close.isVisible().catch(() => false)) await close.click();
+
+  await page.getByTestId('v2-model-tab').click();
+  await expect.poll(() => text(page), { timeout: 20_000 }).toContain('// ADIA native chart: begin');
+  const written = await text(page);
+  expect(written.match(/\bstate (?!def)[\w']+/g)!.length).toBeGreaterThanOrEqual(2);
+  expect(written).toMatch(/transition( \w+)? first [\w']+[\s\S]*then [\w']+/);
+  await expect(page.getByTestId('v2-problems')).toContainText('0 errors');
+
+  await attach(page, 'ADIA State Machine', /^state /, 'max', 'ChartTest');
+  await runMatrix(page);
+  await expect(page.getByTestId('v2-verdict-R-9')).toHaveText(/true/i);
+
+  const path = info.outputPath('chart.adia');
+  const saved = await save(page, path);
+  await page.reload();
+  await page.keyboard.press('Escape');
+  await open(page, path);
+  await expect.poll(() => text(page)).toContain('ChartTest');
+  const again = await save(page, info.outputPath('chart-again.adia'));
+  expect(again.sysmlV2.files).toEqual(saved.sysmlV2.files);
+  expect(again.sysmlV2.stateMachines).toEqual(saved.sysmlV2.stateMachines);
+});
+
+test('a requirement attached to an X-Bridges signal follows the gain', async ({ page }, info) => {
+  await start(page);
+  await setText(page, requirement('level <= 20.0'));
+  const path = info.outputPath('plant.adia');
+  const project = await save(page, path);
+  const block = (id: string, type: string, params: object, x: number, inputs: string[], outputs: string[]) => ({
+    id, type: 'xblock', position: { x, y: 200 },
+    data: {
+      id, type, label: id, params,
+      inputs: inputs.map(port => ({ id: port, name: port, type: 'input' })), outputs: outputs.map(port => ({ id: port, name: port, type: 'output' })),
+    },
+  });
+  project.globalXBridgesNodes = [block('source', 'Constant', { value: 5 }, 100, [], ['out']), block('amp', 'GAIN', { gain: 2 }, 400, ['u'], ['y'])];
+  project.globalXBridgesEdges = [{ id: 'e1', source: 'source', sourceHandle: 'out', target: 'amp', targetHandle: 'u' }];
+  delete project.workspaceFiles;
+  writeFileSync(path, JSON.stringify(project));
+  await open(page, path);
+  await expect(page.getByTestId('v2-problems')).toContainText('0 errors');
+
+  await attach(page, 'X-Bridges', /amp \. y/, 'final', 'GainTest');
+  await runMatrix(page);
+  await expect(page.getByTestId('v2-verdict-R-9')).toHaveText(/^true$/i);
+
+  await page.getByRole('tab', { name: /Main X-Bridges/ }).click();
+  await page.locator('.react-flow__node[data-id="amp"]').dblclick();
+  const gain = page.getByRole('textbox', { name: 'gain', exact: true });
+  await gain.fill('10');
+  await gain.press('Enter');
+  await page.waitForTimeout(1500);
+  await page.getByTestId('v2-model-tab').click();
+  await page.getByTestId('v2-tab-matrix').click();
+  await expect(page.getByTestId('v2-matrix-stale')).toBeVisible();
+  await runMatrix(page);
+  await expect(page.getByTestId('v2-verdict-R-9')).toHaveText(/^false$/i);
+});
+
+test('commit, branch, merge conflict, layouts and history survive save and reload', async ({ page }, info) => {
+  await start(page);
+  const model = (mass: number) => `package P {
+	private import ScalarValues::*;
+	part def Car { attribute mass : Real = ${mass}.0; }
+	view fleet : StandardViewDefinitions::GeneralView { expose Car; }
+}
+`;
+  await setText(page, model(100));
+  await page.getByTestId('v2-tab-diagram').click();
+  await page.getByTestId('v2-view-select').selectOption({ label: 'fleet : General View' });
+  const node = page.getByTestId('v2-diagram').locator('.react-flow__node').filter({ hasText: 'Car' });
+  const at = (await node.boundingBox())!;
+  await page.mouse.move(at.x + 40, at.y + 15);
+  await page.mouse.down();
+  await page.mouse.move(at.x + 160, at.y + 115, { steps: 8 });
+  await page.mouse.up();
+
+  await page.getByTestId('v2-tab-cm').click();
+  await page.getByTestId('v2-cm-name').fill('Fleet');
+  await page.getByTestId('v2-cm-create').click();
+  await page.getByTestId('v2-cm-branch-name').fill('heavy');
+  await page.getByTestId('v2-cm-branch-create').click();
+  await expect(page.getByTestId('v2-cm-branch').locator('option')).toHaveCount(2);
+  const commit = async (message: string, mass: number) => {
+    await setText(page, model(mass));
+    await page.getByTestId('v2-tab-cm').click();
+    await page.getByTestId('v2-cm-description').fill(message);
+    await page.getByTestId('v2-cm-commit').click();
+    await expect(page.getByTestId('v2-cm-history')).toContainText(message);
+  };
+  await commit('heavier', 200);
+  await page.getByTestId('v2-cm-branch').selectOption({ label: 'main' });
+  await commit('lighter', 50);
+  await page.getByTestId('v2-cm-merge-source').selectOption({ index: 1 });
+  await page.getByTestId('v2-cm-merge').click();
+  await expect(page.getByTestId('v2-cm-conflicts')).toContainText('mass');
+
+  const path = info.outputPath('fleet.adia');
+  const saved = await save(page, path);
+  expect(Object.keys(saved.sysmlV2.layouts)).toHaveLength(1);
+  await page.reload();
+  await page.keyboard.press('Escape');
+  await open(page, path);
+  await page.getByTestId('v2-model-tab').click();
+  await page.getByTestId('v2-tab-cm').click();
+  for (const message of ['Initial version', 'heavier', 'lighter']) await expect(page.getByTestId('v2-cm-history')).toContainText(message);
+  const again = await save(page, info.outputPath('fleet-again.adia'));
+  expect(again.sysmlV2.files).toEqual(saved.sysmlV2.files);
+  expect(again.sysmlV2.layouts).toEqual(saved.sysmlV2.layouts);
+});
+
+test('external access serves the API with its own token until it is switched off', async ({ page }) => {
+  await start(page);
+  await page.getByTestId('v2-tab-cm').click();
+  await page.getByTestId('v2-external-enable').click();
+  const token = (await page.getByTestId('v2-external-token').textContent())!;
+  const base = new URL((await page.getByTestId('v2-external-address').textContent())!).origin;
+  const get = () => fetch(`${base}/projects`, { headers: { authorization: `Bearer ${token}` } });
+  expect((await get()).status).toBe(200);
+  expect((await fetch(`${base}/projects`)).status).toBe(401);
+  await page.getByTestId('v2-external-disable').click();
+  await expect(page.getByTestId('v2-external-status')).toHaveText('Off');
+  await expect.poll(() => get().then(() => 'open', () => 'closed')).toBe('closed');
+});

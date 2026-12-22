@@ -26,6 +26,12 @@ export interface DiagramNode {
     suffix: string;
     compartments: Compartment[];
     ports: PortData[];
+    /** Containing symbol (graphical containment); positions are relative to it. */
+    parentId?: string;
+    /** A region of a parallel state, drawn with a dashed outline. */
+    region?: boolean;
+    /** Number of compartment lines left out of a large overview. */
+    hidden?: number;
 }
 export interface DiagramEdge {
     id: string;
@@ -130,7 +136,7 @@ export function nodeFor(element: KernelElement, byId: Index, options: { compartm
         shape,
         keyword: `${prefix ? `${prefix} ` : ''}${keywordLabel(element['@type'])}`,
         title: shape === 'note' ? element.body ?? element.doc ?? '' : displayName(element, byId),
-        suffix: shape === 'note' ? '' : typingSuffix(element),
+        suffix: shape === 'note' ? '' : typingSuffix(element).replace('StandardViewDefinitions::', ''),
         compartments: options.compartments === false || ['note', 'bar', 'diamond', 'start', 'done', 'terminate', 'package'].includes(shape) ? [] : compartmentsOf(element, byId),
         ports: options.ports === false ? [] : /^(Part|Item|Occurrence)(Usage|Definition)$/.test(element['@type']) ? portsOf(element, byId) : [],
     };
@@ -182,11 +188,17 @@ export function relationshipsOf(elements: KernelElement[], byId: Index): (Diagra
 
 const DRAWN_AS_NODE = new Set<NodeShape>(['definition', 'usage', 'package', 'note', 'bar', 'diamond', 'terminate', 'send', 'accept', 'port']);
 
+const endsOfConnector = (element: KernelElement) => element.ends.filter(end => end.role === 'source' || end.role === 'target' || end.role === 'end');
+
+const symbol = (id: string, element: KernelElement | null, shape: NodeShape, title: string, parentId?: string): DiagramNode =>
+    ({ id, element, shape, keyword: '', title, suffix: '', compartments: [], ports: [], parentId });
+
 /** General view: definitions, usages and the relationships between what is shown. */
 export function generalProjection(shown: KernelElement[], elements: KernelElement[], byId: Index): Projection {
     const nodes = shown.filter(element => {
         const entry = notationFor(element['@type']);
-        return !element.isLibrary && DRAWN_AS_NODE.has(entry.shape) && !element.role && (!!element.name || entry.shape === 'note');
+        return !element.isLibrary && DRAWN_AS_NODE.has(entry.shape) && !element.role && (!!element.declaredName || (!!element.name && entry.shape !== 'usage') || entry.shape === 'note'
+            || (!!element.name && !entry.edge));
     });
     const ids = new Set(nodes.map(node => node.id));
     /** An end that is not on the view is shown on its nearest owner that is. */
@@ -195,12 +207,24 @@ export function generalProjection(shown: KernelElement[], elements: KernelElemen
         return null;
     };
     const edges: DiagramEdge[] = [];
+    const dots: DiagramNode[] = [];
     for (const relation of relationshipsOf(elements, byId)) {
+        if (endsOfConnector(relation.element).length > 2) continue;
         const source = visible(relation.source);
         const target = visible(relation.target);
         const exact = relation.kind === 'subclassification' || relation.kind === 'subsetting' || relation.kind === 'redefinition';
         if (exact && (source !== relation.source || target !== relation.target)) continue;
         if (source && target && source !== target) edges.push({ id: relation.id, source, target, kind: relation.kind, label: relation.label });
+    }
+    // Connections with more than two ends meet in a dot.
+    for (const element of elements) {
+        const kind = notationFor(element['@type']).edge;
+        const ends = endsOfConnector(element);
+        if (element.isLibrary || !kind || ends.length <= 2) continue;
+        const targets = [...new Set(ends.map(end => visible(end.targetId)).filter((id): id is string => !!id && id !== element.id))];
+        if (targets.length < 2) continue;
+        dots.push(symbol(element.id, element, 'dot', element.declaredName ?? ''));
+        targets.forEach(target => edges.push({ id: `${element.id}:${target}`, source: element.id, target, kind }));
     }
     for (const element of elements) {
         if (element.isLibrary || isDefinition(element) || element.role || notationFor(element['@type']).edge) continue;
@@ -216,98 +240,199 @@ export function generalProjection(shown: KernelElement[], elements: KernelElemen
             });
         }
     }
-    return { nodes: nodes.map(element => nodeFor(element, byId, { ports: false })), edges };
+    const boxes = nodes.map(element => nodeFor(element, byId, { ports: false }));
+    // Actors of use cases are stick figures joined to the use case.
+    const actors: DiagramNode[] = [];
+    for (const box of boxes) {
+        if (!/^UseCase/.test(box.element!['@type'])) continue;
+        for (const actor of childrenOf(box.element!, byId).filter(child => child.role === 'actor')) {
+            const id = `${box.id}/${actor.id}`;
+            actors.push(symbol(id, actor, 'actor', displayName(actor, byId)));
+            edges.push({ id: `${id}:actor`, source: id, target: box.id, kind: 'connection' });
+        }
+        box.compartments = box.compartments.filter(compartment => compartment.title !== 'actors');
+    }
+    return { nodes: [...boxes, ...dots, ...actors], edges };
 }
 
 const INNER = /^(Part|Item|Occurrence|Reference)Usage$/;
 /** The kernel leaves an end's name empty when it points at an unnamed element (such as `entry`). */
 const segments = (name: string | null | undefined) => (name ?? '').split(/\.|::/).map(part => unquote(part.trim()));
 
-/** Interconnection view of one context: parts with their ports, joined by connections, bindings and flows. */
+/** Features a usage has: its own and those of its definition. */
+function featuresOf(element: KernelElement, byId: Index): KernelElement[] {
+    const definition = element.types.map(ref => byId.get(ref.targetId ?? '')).find(Boolean);
+    return [...childrenOf(element, byId), ...(definition ? childrenOf(definition, byId) : [])];
+}
+
+/**
+ * Interconnection view of one context: the context is the boundary (its ports sit on it), its parts are drawn
+ * inside with their own parts nested in them, joined by connections, bindings and flows.
+ */
 export function interconnectionProjection(context: KernelElement, byId: Index): Projection {
-    let children = childrenOf(context, byId);
-    const definition = context.types.map(ref => byId.get(ref.targetId ?? '')).find(Boolean);
-    if (definition) children = [...children, ...childrenOf(definition, byId)];
-    const parts = children.filter(child => INNER.test(child['@type']) && !child.role);
-    const nodes = parts.map(part => nodeFor(part, byId));
-    for (const port of children.filter(child => child['@type'] === 'PortUsage')) {
-        const node = nodeFor(port, byId, { compartments: false });
-        const data = portsOf(context, byId).find(item => item.elementId === port.id);
-        nodes.push({ ...node, shape: 'port', ports: data ? [data] : [] });
-    }
-    const edges: DiagramEdge[] = [];
-    const locate = (end: ElementEnd) => {
-        const path = segments(end.name);
-        const part = nodes.find(node => node.title === path[0]);
-        if (!part) return null;
-        const port = part.shape === 'port' ? part.ports[0] : part.ports.find(item => item.name === path[1]);
-        return { node: part.id, handle: port?.id };
+    const frame: DiagramNode = {
+        ...nodeFor(context, byId, { compartments: false, ports: false }),
+        shape: 'frame',
+        ports: portsOf(context, byId),
     };
-    for (const connector of children) {
-        const kind = notationFor(connector['@type']).edge;
-        if (!kind || !['connection', 'binding', 'flow'].includes(kind)) continue;
-        const [first, second] = endPair(connector);
-        const source = first && locate(first);
-        const target = second && locate(second);
-        if (!source || !target) continue;
-        const item = endOf(connector, 'item')?.name ?? (kind === 'flow' && first ? segments(first.name)[2] : undefined);
-        edges.push({
-            id: connector.id, source: source.node, target: target.node, kind, sourceHandle: source.handle, targetHandle: target.handle,
-            label: [connector.name, item].filter(Boolean).join(' ') || undefined,
-        });
-    }
-    return { nodes, edges };
+    const nodes: DiagramNode[] = [frame];
+    const dots: DiagramNode[] = [];
+    const edges: DiagramEdge[] = [];
+    /** Children by containing symbol, for name lookup. */
+    const inside = new Map<string, DiagramNode[]>();
+    const locate = (scope: DiagramNode, end: ElementEnd): { node: string; handle?: string } | null => {
+        const path = segments(end.name);
+        let at = scope;
+        let index = 0;
+        for (let next = inside.get(at.id)?.find(node => node.title === path[index]); next; next = inside.get(at.id)?.find(node => node.title === path[index])) {
+            at = next;
+            index++;
+        }
+        const port = at.ports.find(item => item.name === path[index]);
+        if (at === scope) return port ? { node: at.id, handle: port.id } : null;
+        return { node: at.id, handle: port?.id };
+    };
+    const fill = (scope: DiagramNode, features: KernelElement[], seen: Set<string>, depth: number) => {
+        const own: DiagramNode[] = [];
+        inside.set(scope.id, own);
+        for (const part of features.filter(child => INNER.test(child['@type']) && !child.role)) {
+            // The same definition may be used twice, so nested symbols are identified by their path.
+            const id = depth === 0 ? part.id : `${scope.id}/${part.id}`;
+            const node = { ...nodeFor(part, byId), id, parentId: scope.id };
+            own.push(node);
+            nodes.push(node);
+            const definition = part.types.map(ref => ref.targetId).find(Boolean) ?? part.id;
+            if (depth < 3 && !seen.has(definition)) {
+                fill(node, featuresOf(part, byId), new Set([...seen, definition]), depth + 1);
+                if (inside.get(id)!.length) node.compartments = node.compartments.filter(compartment => !/^(part|item|connection|binding|flow)s?$/.test(compartment.title));
+            }
+        }
+        for (const connector of features) {
+            const kind = notationFor(connector['@type']).edge;
+            if (!kind || !['connection', 'binding', 'flow'].includes(kind)) continue;
+            const ends = endsOfConnector(connector);
+            const id = depth === 0 ? connector.id : `${scope.id}/${connector.id}`;
+            const item = endOf(connector, 'item')?.name;
+            if (ends.length > 2) {
+                const points = ends.map(end => locate(scope, end)).filter((point): point is { node: string; handle?: string } => !!point);
+                if (points.length < 2) continue;
+                dots.push(symbol(id, connector, 'dot', connector.declaredName ?? '', scope.id));
+                points.forEach((point, index) => edges.push({ id: `${id}:${index}`, source: id, target: point.node, targetHandle: point.handle, kind }));
+                continue;
+            }
+            const [first, second] = endPair(connector);
+            const source = first && locate(scope, first);
+            const target = second && locate(scope, second);
+            if (!source || !target) continue;
+            const flowing = item ?? (kind === 'flow' && first ? segments(first.name)[2] : undefined);
+            edges.push({
+                id, source: source.node, target: target.node, kind, sourceHandle: source.handle, targetHandle: target.handle,
+                label: [connector.declaredName, flowing].filter(Boolean).join(' ') || undefined,
+            });
+        }
+    };
+    fill(frame, featuresOf(context, byId), new Set(), 0);
+    return { nodes: [...nodes, ...dots], edges };
 }
 
 const pseudo = (context: KernelElement, shape: 'start' | 'done' | 'terminate', title: string): DiagramNode =>
     ({ id: `${context.id}:${title}`, element: null, shape, keyword: '', title, suffix: '', compartments: [], ports: [] });
 
-/** Nodes of a behaviour with `start` / `done` pseudo nodes where successions name them. */
-function behaviourGraph(context: KernelElement, byId: Index, nodeElements: KernelElement[], relations: KernelElement[]): Projection {
-    const nodes = nodeElements.map(element => nodeFor(element, byId, { ports: false }));
+type ParallelTest = (element: KernelElement) => boolean;
+
+/**
+ * Nodes of a behaviour, with nested actions or states drawn inside their owner, and `start` / `done` pseudo nodes
+ * where successions name them.
+ */
+function behaviourGraph(context: KernelElement, byId: Index, isStep: (child: KernelElement) => boolean, isParallel: ParallelTest): Projection {
+    const nodes: DiagramNode[] = [];
     const edges: DiagramEdge[] = [];
-    const resolve = (end: ElementEnd | undefined): string | null => {
-        if (!end) return null;
-        if (end.targetId && nodes.some(node => node.id === end.targetId)) return end.targetId;
-        const target = byId.get(end.targetId ?? '');
-        const name = target?.role === 'entry' ? 'entry' : segments(end.name).pop()!;
-        const named = nodes.find(node => node.element?.name === name);
-        if (named) return named.id;
-        if (name === 'start' || name === 'entry' || name === 'done' || name === 'terminate') {
-            const shape = name === 'done' ? 'done' : name === 'terminate' ? 'terminate' : 'start';
-            const node = pseudo(context, shape, shape);
-            if (!nodes.some(item => item.id === node.id)) nodes.push(node);
-            return node.id;
+    const fill = (owner: KernelElement, parentId: string | undefined, depth: number) => {
+        const children = childrenOf(owner, byId);
+        const own = children.filter(isStep).map(element => ({
+            ...nodeFor(element, byId, { ports: false }), parentId, region: !!parentId && isParallel(owner),
+        }));
+        nodes.push(...own);
+        for (const node of own) {
+            if (depth < 3 && childrenOf(node.element!, byId).some(isStep)) {
+                node.compartments = [];
+                fill(node.element!, node.id, depth + 1);
+            }
         }
-        return null;
+        const resolve = (end: ElementEnd | undefined): string | null => {
+            if (!end) return null;
+            if (end.targetId && own.some(node => node.id === end.targetId)) return end.targetId;
+            const target = byId.get(end.targetId ?? '');
+            const name = target?.role === 'entry' ? 'entry' : segments(end.name).pop()!;
+            const named = own.find(node => node.element?.name === name);
+            if (named) return named.id;
+            if (name === 'start' || name === 'entry' || name === 'done' || name === 'terminate') {
+                const shape = name === 'done' ? 'done' : name === 'terminate' ? 'terminate' : 'start';
+                const id = `${owner.id}:${shape}`;
+                if (!nodes.some(item => item.id === id)) nodes.push(symbol(id, null, shape, shape, parentId));
+                return id;
+            }
+            return null;
+        };
+        for (const relation of children.filter(child => ['succession', 'flow', 'transition', 'binding'].includes(notationFor(child['@type']).edge ?? ''))) {
+            const [first, second] = endPair(relation);
+            const source = resolve(first);
+            const target = resolve(second);
+            if (!source || !target) continue;
+            const text = (end?: ElementEnd) => end ? end.text ?? end.name ?? '' : '';
+            const trigger = text(endOf(relation, 'trigger'));
+            const guard = text(endOf(relation, 'guard')) || (endOf(relation, 'guard') ? relation.expression ?? '' : '');
+            const effect = text(endOf(relation, 'effect'));
+            const label = [trigger, guard && `[${guard}]`, effect && `/ ${effect}`].filter(Boolean).join(' ') || undefined;
+            edges.push({ id: relation.id, source, target, kind: notationFor(relation['@type']).edge ?? 'succession', label });
+        }
     };
-    for (const relation of relations) {
-        const [first, second] = endPair(relation);
-        const source = resolve(first);
-        const target = resolve(second);
-        if (!source || !target) continue;
-        const text = (end?: ElementEnd) => end ? end.text ?? end.name ?? '' : '';
-        const trigger = text(endOf(relation, 'trigger'));
-        const guard = text(endOf(relation, 'guard')) || (endOf(relation, 'guard') ? relation.expression ?? '' : '');
-        const effect = text(endOf(relation, 'effect'));
-        const label = [trigger, guard && `[${guard}]`, effect && `/ ${effect}`].filter(Boolean).join(' ') || undefined;
-        edges.push({ id: relation.id, source, target, kind: notationFor(relation['@type']).edge ?? 'succession', label });
-    }
+    fill(context, undefined, 0);
     return { nodes, edges };
 }
 
-export function actionFlowProjection(context: KernelElement, byId: Index): Projection {
-    const children = childrenOf(context, byId);
-    const relations = children.filter(child => ['succession', 'flow', 'transition', 'binding'].includes(notationFor(child['@type']).edge ?? ''));
-    const steps = children.filter(child => /Action(Usage|Definition)$|Node$/.test(child['@type']));
-    return behaviourGraph(context, byId, steps, relations);
+/** Which part performs each action: `perform` usages of parts and allocations of actions to parts. */
+function performers(steps: Set<string>, elements: KernelElement[], byId: Index): Map<string, KernelElement> {
+    const out = new Map<string, KernelElement>();
+    const part = (element: KernelElement | undefined) => element && /^(Part|Item|Occurrence)(Usage|Definition)$/.test(element['@type']) ? element : null;
+    for (const element of elements) {
+        if (element.isLibrary) continue;
+        if (element['@type'] === 'PerformActionUsage') {
+            const action = element.references[0]?.targetId;
+            const by = part(byId.get(element.ownerId ?? ''));
+            if (action && steps.has(action) && by) out.set(action, by);
+        } else if (element['@type'] === 'AllocationUsage') {
+            const [source, target] = endPair(element);
+            const by = part(byId.get(target?.targetId ?? ''));
+            if (source?.targetId && steps.has(source.targetId) && by) out.set(source.targetId, by);
+        }
+    }
+    return out;
 }
 
-export function stateProjection(context: KernelElement, byId: Index): Projection {
-    const children = childrenOf(context, byId);
-    const states = children.filter(child => /^(State|ExhibitState)Usage$/.test(child['@type']) && !child.role);
-    const relations = children.filter(child => child['@type'] === 'TransitionUsage' || child['@type'] === 'SuccessionAsUsage');
-    return behaviourGraph(context, byId, states, relations);
+const isAction = (child: KernelElement) => /Action(Usage|Definition)$|Node$/.test(child['@type']) && child['@type'] !== 'PerformActionUsage';
+
+export function actionFlowProjection(context: KernelElement, byId: Index, elements: KernelElement[] = []): Projection {
+    const isStep = (child: KernelElement) => isAction(child) || (child['@type'] === 'PerformActionUsage' && !!child.declaredName);
+    const graph = behaviourGraph(context, byId, isStep, () => false);
+    const by = performers(new Set(graph.nodes.filter(node => !node.parentId && node.element).map(node => node.id)), elements, byId);
+    if (!by.size) return graph;
+    const lanes = [...new Set(by.values())].map(part => ({
+        ...symbol(`lane:${part.id}`, part, 'lane', `${displayName(part, byId)} ${typingSuffix(part)}`.trim()),
+        keyword: keywordLabel(part['@type']),
+    }));
+    for (const node of graph.nodes) {
+        const part = by.get(node.id);
+        if (part) node.parentId = `lane:${part.id}`;
+    }
+    return { nodes: [...lanes, ...graph.nodes], edges: graph.edges };
+}
+
+export function stateProjection(context: KernelElement, byId: Index, isParallel: ParallelTest = () => false): Projection {
+    const isStep = (child: KernelElement) => /^(State|ExhibitState)Usage$/.test(child['@type']) && !child.role;
+    const graph = behaviourGraph(context, byId, isStep, isParallel);
+    if (!isParallel(context)) return graph;
+    return { ...graph, nodes: graph.nodes.map(node => node.parentId ? node : { ...node, region: !!node.element }) };
 }
 
 export interface Message { id: string; from: string; to: string; label: string }

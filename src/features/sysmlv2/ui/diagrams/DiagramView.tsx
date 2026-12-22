@@ -32,16 +32,29 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
 
     const projection: Projection = useMemo(() => {
         if (kind === 'InterconnectionView') return context ? interconnectionProjection(context, byId) : { nodes: [], edges: [] };
-        if (kind === 'ActionFlowView') return context ? actionFlowProjection(context, byId) : { nodes: [], edges: [] };
-        if (kind === 'StateTransitionView') return context ? stateProjection(context, byId) : { nodes: [], edges: [] };
+        if (kind === 'ActionFlowView') return context ? actionFlowProjection(context, byId, elements) : { nodes: [], edges: [] };
+        // `parallel` is written between the name and the body.
+        const isParallel = (element: KernelElement) => !!element.bodyRange && /\bparallel\s*\{?\s*$/.test(
+            files.find(file => file.path === element.file)?.text.slice(element.range.start, element.bodyRange.start) ?? '');
+        if (kind === 'StateTransitionView') return context ? stateProjection(context, byId, isParallel) : { nodes: [], edges: [] };
         if (kind !== 'GeneralView') return { nodes: [], edges: [] };
         // The overview leaves features to their owners' compartments.
+        // Views are diagrams of their own (listed in the selector), so the overview leaves them out.
         const listed = view ? shown : shown.filter(element => {
+            if (element['@type'] === 'ViewUsage') return false;
             const owner = byId.get(element.ownerId ?? '');
             return !isPackage(element) && (!owner || isPackage(owner));
         });
         return generalProjection(listed, elements, byId);
-    }, [kind, context, byId, view, shown, elements]);
+    }, [kind, context, byId, view, shown, elements, files]);
+
+    // A large overview shows names only; the selected element keeps its compartments.
+    const drawn: Projection = useMemo(() => view || projection.nodes.length <= 12 ? projection : {
+        ...projection,
+        nodes: projection.nodes.map(node => node.element?.id === selectionId || !node.compartments.length ? node : {
+            ...node, compartments: [], hidden: node.compartments.reduce((sum, compartment) => sum + compartment.lines.length, 0),
+        }),
+    }, [projection, view, selectionId]);
 
     const layoutKey = view?.id ?? OVERVIEW;
     const layout = host.project.layouts[layoutKey] ?? {};
@@ -52,8 +65,9 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
 
     const connect = (source: string, target: string, sourceHandle: string | null, targetHandle: string | null) => {
         const resolve = (node: string, handle: string | null) => {
-            const port = projection.nodes.find(item => item.id === node)?.ports.find(item => item.id === handle);
-            return byId.get(port ? port.elementId : node);
+            const found = projection.nodes.find(item => item.id === node);
+            const port = found?.ports.find(item => item.id === handle);
+            return byId.get(port ? port.elementId : found?.element?.id ?? node);
         };
         const from = resolve(source, sourceHandle);
         const to = resolve(target, targetHandle);
@@ -62,8 +76,12 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
         if (kind === 'InterconnectionView' && context) {
             // A port belongs to its part's definition, so the end is written as part.port.
             const end = (node: string, handle: string | null) => {
-                const found = projection.nodes.find(item => item.id === node)!;
-                return found.shape === 'port' || !handle ? found.title : `${found.title}.${handle}`;
+                // The path from the context boundary to the part, then the port.
+                const path = handle ? [handle] : [];
+                for (let at = projection.nodes.find(item => item.id === node); at && at.shape !== 'frame'; at = projection.nodes.find(item => item.id === at!.parentId)) {
+                    path.unshift(at.title);
+                }
+                return path.join('.');
             };
             list = list.filter(option => option.op.type === 'create').map(option => ({
                 ...option,
@@ -116,7 +134,7 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
     else if (kind === 'BrowserView') body = <BrowserView {...textual} />;
     else if (!projection.nodes.length) body = <p className="v2-empty">{view ? 'This view exposes nothing yet. Drag an element here from the model tree.' : 'The model has no elements to draw yet. Create one from the palette.'}</p>;
     else {
-        body = <Canvas key={layoutKey} projection={projection} layout={layout} selectionId={selectionId} onSelect={select} onOpen={open} onMove={move} onConnect={connect} readOnly={kind === 'StateTransitionView'} />;
+        body = <Canvas key={layoutKey} projection={drawn} layout={layout} selectionId={selectionId} onSelect={select} onOpen={open} onMove={move} onConnect={connect} readOnly={kind === 'StateTransitionView'} />;
     }
 
     return (
@@ -144,7 +162,14 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
                 {context && <span className="v2-muted">{notationFor(context['@type']).keyword} {displayName(context, byId)}</span>}
                 {stateContext && childrenOf(stateContext, byId).length > 0 && <span className="v2-muted">read only</span>}
             </div>
-            <div className="v2-canvas engineering-canvas">{body}</div>
+            {view ? (
+                <div className="v2-view-frame" data-testid="v2-view-frame">
+                    <div className="v2-view-title">
+                        «view» {displayName(view, byId)} : {VIEW_KINDS.find(item => item.id === kind)!.label}
+                    </div>
+                    <div className="v2-canvas engineering-canvas">{body}</div>
+                </div>
+            ) : <div className="v2-canvas engineering-canvas">{body}</div>}
             {options && (
                 <div className="v2-modal" role="dialog" aria-label="Choose relationship" onClick={() => setOptions(null)}>
                     <div className="v2-modal-card ui-card" onClick={event => event.stopPropagation()}>

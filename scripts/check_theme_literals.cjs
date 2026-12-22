@@ -61,6 +61,7 @@ const defaultTargetFiles = [
   'src/styles/workspaces/vlab.css',
   'src/styles/workspaces/doe.css',
   'src/features/sysmlv2/LanguageDialog.tsx',
+  'src/features/sysmlv2/client/ExternalAccessCard.tsx',
   'src/features/sysmlv2/ui/CreateDialog.tsx',
   'src/features/sysmlv2/ui/Inspector.tsx',
   'src/features/sysmlv2/ui/KernelNotice.tsx',
