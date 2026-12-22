@@ -88,6 +88,10 @@ import { findInternalTransitionSyntaxErrors } from './utils/stateMachine/smExpre
 import { coerceTypedValue } from './utils/stateMachine/smTypedValue';
 import { isInputFocused } from './utils/domUtils';
 import { validateImportedJson, ValidationResult } from './utils/jsonImportValidator';
+import { LanguageDialog } from './features/sysmlv2/LanguageDialog';
+import { createDefaultSysmlV2Project, languagePayloadFields, readProjectLanguage, type ModelingLanguage, type SysmlV2Project } from './features/sysmlv2/project/types';
+import { forgetLanguage, rememberedLanguage, rememberLanguage, startupLanguage } from './features/sysmlv2/project/languagePreference';
+import type { SysmlV2HostProps } from './features/sysmlv2/project/host';
 import {
   createUnifiedProjectPayload,
   createProjectSnapshot,
@@ -158,6 +162,12 @@ const ActivityWorkspace = lazy(() => loadActivityWorkspace().then(m => ({ defaul
 const loadSequenceWorkspace = () => import('./components/sysml/SequenceWorkspace');
 const SequenceWorkspace = lazy(() => loadSequenceWorkspace().then(m => ({ default: m.SequenceWorkspace })));
 const loadHmiWorkspace = () => import('./components/hmi/HmiWorkspace');
+// The intro says "press any key to skip": a key pressed before it is listening must count too.
+let keyPressedBeforeMount = false;
+const noteEarlyKey = () => { keyPressedBeforeMount = true; };
+if (typeof window !== 'undefined') window.addEventListener('keydown', noteEarlyKey);
+const SysmlV2Explorer = lazy(() => import('./features/sysmlv2/ui').then(m => ({ default: m.SysmlV2Explorer })));
+const SysmlV2Workspace = lazy(() => import('./features/sysmlv2/ui').then(m => ({ default: m.SysmlV2Workspace })));
 const HmiWorkspace = lazy(() => loadHmiWorkspace().then(m => ({ default: m.HmiWorkspace })));
 const WorkspaceLoading = () => (
   <div className="absolute inset-0 flex items-center justify-center text-sm text-gray-500">Loading workspace…</div>
@@ -3544,22 +3554,27 @@ const WorkspaceFileDialog = ({
   onOpenFile,
   onDeleteFile,
   onImportFile,
-  onValidationError
+  onValidationError,
+  onChangeLanguage
 }: {
   onClose: () => void;
   onCreateFile: (name: string, type: string) => void;
-  onCreateProject: (name: string) => void;
+  onCreateProject: (name: string, language: ModelingLanguage) => void;
   existingFiles: WorkspaceFile[];
   openTabIds: string[];
   onOpenFile: (fileId: string) => void;
   onDeleteFile: (fileId: string) => void;
   onImportFile: (name: string, type: string, data: any) => void;
   onValidationError?: (validation: ValidationResult) => void;
+  /** Present only while the current project is still empty and unsaved. */
+  onChangeLanguage?: () => void;
 }) => {
   const [activeTab, setActiveTab] = useState<'create' | 'manage' | 'import'>('create');
   const [selectedType, setSelectedType] = useState<string>('xbridges');
   const [fileName, setFileName] = useState('');
   const [projectName, setProjectName] = useState('');
+  const [projectLanguage, setProjectLanguage] = useState<ModelingLanguage>(() => rememberedLanguage() ?? 'sysml-v1');
+  const [languageRemembered, setLanguageRemembered] = useState(() => rememberedLanguage() !== null);
 
   // For import
   const [importedJson, setImportedJson] = useState<any>(null);
@@ -3583,7 +3598,7 @@ const WorkspaceFileDialog = ({
   const handleCreate = () => {
     if (selectedType === 'project') {
       if (projectName.trim()) {
-        onCreateProject(projectName.trim());
+        onCreateProject(projectName.trim(), projectLanguage);
       }
     } else {
       const name = fileName.trim() || `Unnamed ${modules.find(m => m.id === selectedType)?.name || selectedType}`;
@@ -3722,6 +3737,40 @@ const WorkspaceFileDialog = ({
                       className="w-full mt-1.5 bg-[#181818] border-[#222] focus:border-[#f97316] text-[#e0e0e0]"
                       onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) => e.key === 'Enter' && handleCreate()}
                     />
+                    <fieldset className="mt-3 flex flex-wrap items-center gap-4 text-xs text-slate-400">
+                      <legend className="font-bold uppercase">Modeling language</legend>
+                      {(['sysml-v1', 'sysml-v2'] as const).map(language => (
+                        <label key={language} className="flex items-center gap-1.5 cursor-pointer">
+                          <input data-help-feature="app-asset-create-tab" data-help-source="src/App.tsx"
+                            type="radio"
+                            name="new-project-language"
+                            data-testid={`new-project-${language}`}
+                            checked={projectLanguage === language}
+                            onChange={() => setProjectLanguage(language)}
+                          />
+                          {language === 'sysml-v1' ? 'SysML v1.6' : 'SysML v2'}
+                        </label>
+                      ))}
+                      {languageRemembered && (
+                        <button data-help-feature="app-asset-create-tab" data-help-source="src/App.tsx"
+                          type="button"
+                          onClick={() => { forgetLanguage(); setLanguageRemembered(false); }}
+                          className="underline text-[#f97316]"
+                        >
+                          Ask me again at startup
+                        </button>
+                      )}
+                    </fieldset>
+                    {onChangeLanguage && (
+                      <button data-help-feature="app-asset-create-tab" data-help-source="src/App.tsx"
+                        type="button"
+                        data-testid="change-project-language"
+                        onClick={onChangeLanguage}
+                        className="mt-2 text-xs underline text-[#f97316]"
+                      >
+                        This project is still empty: choose its modeling language again
+                      </button>
+                    )}
                   </div>
                 ) : (
                   <div>
@@ -4616,12 +4665,30 @@ const ADIA = () => {
     const params = new URLSearchParams(window.location.search);
     return params.get('projectName') || 'Main Project';
   });
+  const [modelingLanguage, setModelingLanguage] = useState<ModelingLanguage>(() => startupLanguage(window.location.search) ?? 'sysml-v1');
+  const [languageKnown, setLanguageKnown] = useState(() => startupLanguage(window.location.search) !== null);
+  const [sysmlV2, setSysmlV2] = useState<SysmlV2Project>(createDefaultSysmlV2Project);
+  // SysML v2: the main area shows the v2 model until the user goes to another ADIA workspace.
+  const [v2ShowModel, setV2ShowModel] = useState(true);
+  const isSysmlV2 = modelingLanguage === 'sysml-v2';
+  const showV2Model = isSysmlV2 && v2ShowModel;
+  const chooseModelingLanguage = useCallback((language: ModelingLanguage, remember: boolean) => {
+    if (remember) rememberLanguage(language);
+    setModelingLanguage(language);
+    setSysmlV2(createDefaultSysmlV2Project());
+    setV2ShowModel(true);
+    setLanguageKnown(true);
+  }, []);
   const [activeProjectPath, setActiveProjectPath] = useState<string | null>(null);
   const lastSavedSnapshotRef = useRef<string | null>(null);
   const [showNewProjectModal, setShowNewProjectModal] = useState(false);
   const [showSaveSelectionModal, setShowSaveSelectionModal] = useState(false);
   const [showWelcome, setShowWelcome] = useState(() => !window.location.search.includes('projectName'));
   const [showStandby, setShowStandby] = useState(false);
+  useEffect(() => {
+    window.removeEventListener('keydown', noteEarlyKey);
+    if (keyPressedBeforeMount) setShowWelcome(false);
+  }, []);
 
   // Standby Timeout Listener (3 minutes of inactivity)
   useEffect(() => {
@@ -5125,6 +5192,7 @@ const ADIA = () => {
     setCurrentLayerId(context.layerId);
     setLayerStack(context.layerStack);
     setLayerPath(context.layerPath);
+    setV2ShowModel(false);
     const smDiagram = seededStateMachineDiagrams.find(diagram => diagram.id === diagramId);
     if (smDiagram) {
       const smTab: DiagramWorkspaceTab = { kind: 'stateMachineDiagram', diagramId, contextRegionId: smDiagram.contextRegionId };
@@ -5216,6 +5284,7 @@ const ADIA = () => {
   }, [canonicalSysmlRepository, states, layers, transitions, junctions, seededStateMachineDiagrams, openExactDiagramById, diagramMode, activeSysmlDiagramIdState, activeSysmlDiagramId]);
 
   const setDiagramMode = useCallback((mode: DiagramMode) => {
+    setV2ShowModel(false);
     setSelectedIds([]);
     setPackageRelationshipTool(null);
     setPackageRelationshipSourceId(null);
@@ -5917,6 +5986,7 @@ const ADIA = () => {
   const switchActiveFile = useCallback((newFileId: string, fallbackFile?: WorkspaceFile) => {
     const targetExists = workspaceFiles.some(file => file.id === newFileId);
     if (!targetExists && fallbackFile?.id !== newFileId) return;
+    setV2ShowModel(false);
 
     // Selecting the tab that is already showing must not reload its model
     // state. While an exact-ID diagram view is the rendered one, the workspace
@@ -6911,6 +6981,8 @@ const ADIA = () => {
       // remains valid after hydration instead of being quarantined as an
       // unresolved endpoint. No stale State copies are persisted: only live
       // endpoint identities from the incoming model are supplied.
+      // Checked before anything changes: an unknown language or damaged v2 content must not open half-way.
+      const openedLanguage = readProjectLanguage(importedData);
       const hydrationEndpoints = projectExternalEndpoints(importedData);
       const hydratedRepository = applyCanonicalProjectLoad(
         preloadedResult && preloadedResult.valid && preloadedResult.stateEndpointSignature === projectExternalEndpointSignature(importedData)
@@ -6922,6 +6994,10 @@ const ADIA = () => {
               diagramPresentations: importedData.diagramPresentations ?? preloadedResult?.diagramPresentations,
             }, hydrationEndpoints.size > 0 ? { externalEndpoints: hydrationEndpoints } : undefined)
       );
+      setModelingLanguage(openedLanguage.language);
+      setSysmlV2(openedLanguage.sysmlV2);
+      setV2ShowModel(true);
+      setLanguageKnown(true);
       // Logic & Simulation
       if (importedData.projectName) setCurrentProjectName(importedData.projectName);
       if (importedData.openTabs) setOpenTabs(importedData.openTabs);
@@ -7244,6 +7320,7 @@ const ADIA = () => {
     return createUnifiedProjectPayload({
       version: VERSION,
       projectName: currentProjectName,
+      ...languagePayloadFields(modelingLanguage, sysmlV2),
       tickMs,
       openTabs,
       diagramWorkspace,
@@ -7291,6 +7368,8 @@ const ADIA = () => {
     });
   }, [
     currentProjectName,
+    modelingLanguage,
+    sysmlV2,
     tickMs,
     openTabs,
     diagramWorkspace,
@@ -15608,8 +15687,92 @@ const ADIA = () => {
     Boolean(canonicalSysmlRepository.diagrams[id])
     || seededStateMachineDiagrams.some(diagram => diagram.id === id);
 
+  // A state def is a native ADIA state machine, held in its own workspace file (`v2sm:<id>`).
+  const openV2StateMachine = (chartId: string, name: string) => {
+    if (isRunning) {
+      addError('warning', 'Stop the simulation before opening another state machine.');
+      return;
+    }
+    let files = activeFileId ? saveCurrentFileState(workspaceFiles, activeFileId) : workspaceFiles;
+    // The chart on screen may not belong to a file yet; it must survive the switch.
+    if (!files.some(file => file.type === 'statemachine')) {
+      files = [...files, { id: 'default_sm', name: 'Main State Machine', type: 'statemachine', data: getActiveStateData('statemachine') }];
+    }
+    const fileId = `v2sm:${chartId}`;
+    const existing = files.find(file => file.id === fileId);
+    const target: WorkspaceFile = {
+      id: fileId,
+      name,
+      type: 'statemachine',
+      data: existing?.data ?? sysmlV2.stateMachines[chartId],
+    };
+    setWorkspaceFiles(existing ? files.map(file => file.id === fileId ? target : file) : [...files, target]);
+    setOpenTabIds(previous => [...new Set([...previous, ...(activeFileId ? [] : ['default_sm']), fileId])]);
+    loadStateForFile(target);
+    setActiveFileId(fileId);
+    setDiagramModeState('statemachine');
+    setDiagramWorkspace(previous => ({ ...previous, activeTab: null }));
+    setCurrentLayerId('root');
+    setLayerStack([]);
+    setLayerPath(['Root']);
+    setSelectedIds([]);
+    setSmHistory(emptyHistory());
+    setV2ShowModel(false);
+  };
+
+  // Keep the snapshot of the open state def current, so it is saved and the v2 workspace can read it.
+  useEffect(() => {
+    if (!isSysmlV2 || !activeFileId.startsWith('v2sm:')) return;
+    const chartId = activeFileId.slice('v2sm:'.length);
+    const snapshot = getActiveStateData('statemachine');
+    setSysmlV2(previous => JSON.stringify(previous.stateMachines[chartId]) === JSON.stringify(snapshot)
+      ? previous
+      : { ...previous, stateMachines: { ...previous.stateMachines, [chartId]: snapshot } });
+  }, [isSysmlV2, activeFileId, getActiveStateData]);
+
+  const externalModels = (type: 'xbridges' | 'vlab') => workspaceFiles
+    .filter(file => file.type === type && file.id !== activeFileId)
+    .map(file => {
+      const saved: any = file.data ?? {};
+      return type === 'xbridges'
+        ? { id: file.id, name: file.name, nodes: saved.globalXBridgesNodes ?? [], edges: saved.globalXBridgesEdges ?? [], simulation: saved.globalXBridgesSimulation }
+        : { id: file.id, name: file.name, nodes: saved.vlabNodes ?? [], edges: saved.vlabEdges ?? [] };
+    });
+  const sysmlV2HostProps: SysmlV2HostProps = {
+    project: sysmlV2,
+    onProjectChange: setSysmlV2,
+    openStateMachine: openV2StateMachine,
+    runtime: {
+      tickMs,
+      xbridgesModels: () => [
+        { id: 'main', name: 'X-Bridges', nodes: globalXBridgesNodes, edges: globalXBridgesEdges, simulation: globalXBridgesSimulation },
+        ...externalModels('xbridges'),
+      ],
+      vlabModels: () => [{ id: 'main', name: 'V-Lab', nodes: vlabNodes, edges: vlabEdges }, ...externalModels('vlab')],
+      openWorkspace: (kind, id) => {
+        if (id && id !== 'main' && workspaceFiles.some(file => file.id === id)) openFileInTab(id);
+        else setDiagramMode(kind);
+      },
+    },
+  };
+
+  /** Nothing opened, saved or modelled yet, so another language loses nothing. */
+  const isProjectEmptyAndUnsaved = (): boolean => !activeProjectPath
+    && lastSavedSnapshotRef.current === null
+    && [states, transitions, variables, blocks, relationships, parts, connectors, vlabNodes, globalXBridgesNodes,
+      entropyNodes, hmiComponents, data].every(list => list.length === 0)
+    && [canonicalSysmlRepository.definitions, canonicalSysmlRepository.usages, canonicalSysmlRepository.relationships,
+      canonicalSysmlRepository.requirements].every(record => Object.keys(record).length === 0)
+    && JSON.stringify(sysmlV2) === JSON.stringify(createDefaultSysmlV2Project());
+
+  const languageDialogFirstAsk = useRef(true);
+  if (languageKnown) languageDialogFirstAsk.current = false;
+
   return (
     <>
+      {!languageKnown && !showWelcome && (
+        <LanguageDialog onChoose={chooseModelingLanguage} fallback={languageDialogFirstAsk.current ? 'sysml-v1' : modelingLanguage} />
+      )}
       {showWelcome && (
         <IntroStandbyOverlay mode="intro" onClose={() => setShowWelcome(false)} />
       )}
@@ -16140,14 +16303,29 @@ const ADIA = () => {
 
         {/* Unified workspace tabs: module files and exact-ID diagram views share
             one navigation strip. Closing a diagram removes only its view. */}
-        {(moduleWorkspaceFiles.length > 0 || diagramWorkspace.tabs.length > 0) && (
+        {(isSysmlV2 || moduleWorkspaceFiles.length > 0 || diagramWorkspace.tabs.length > 0) && (
           <div
             data-testid="diagram-workspace-tabs"
             className="ui-surface bg-[var(--surface-canvas)] border-b border-[var(--border-default)] flex items-center px-4 shrink-0 select-none"
           >
             <div data-help-feature="live:App:2baeda448e81" onWheel={handleHorizontalToolbarWheel} className="flex items-center gap-1 overflow-x-auto overflow-y-hidden adia-toolbar-scrollbar min-w-0 flex-1 h-9 pt-1">
+              {isSysmlV2 && (
+                <div data-help-feature="app-asset-open" data-help-source="src/App.tsx"
+                  role="tab"
+                  data-testid="v2-model-tab"
+                  aria-selected={showV2Model}
+                  onClick={() => setV2ShowModel(true)}
+                  className={`flex items-center px-3 h-full rounded-t-lg text-xs font-bold cursor-pointer border-t-2 shrink-0 ${
+                    showV2Model
+                      ? 'workspace-tab-active ui-card bg-[var(--surface-panel)] text-[var(--text-primary)] border-t-[#f97316]'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-raised)] border-t-transparent'
+                  }`}
+                >
+                  SysML v2 Model
+                </div>
+              )}
               {moduleWorkspaceFiles.map(file => {
-                const isActive = activeWorkspaceTab.key === moduleWorkspaceTabKey(file.id);
+                const isActive = !showV2Model && activeWorkspaceTab.key === moduleWorkspaceTabKey(file.id);
                 return (
                   <div data-help-feature="app-asset-open" data-help-source="src/App.tsx"
                     key={`module:${file.id}`}
@@ -16182,7 +16360,7 @@ const ADIA = () => {
                   : tab.kind === 'sysmlDiagram'
                   ? sysmlObjectLabel(canonicalSysmlRepository.diagrams[diagramId], 'Diagram')
                   : tab.mode;
-                const isActive = activeWorkspaceTab.key === diagramWorkspaceTabKey(tab);
+                const isActive = !showV2Model && activeWorkspaceTab.key === diagramWorkspaceTabKey(tab);
                 return (
                   <div data-help-feature="app-asset-open" data-help-source="src/App.tsx"
                     key={`${tab.kind}:${diagramId}`}
@@ -16247,6 +16425,11 @@ const ADIA = () => {
               </div>
               {!isHierarchyCollapsed && (
                 <Profiler id="explorer" onRender={(_, phase, actualDuration) => recordRenderCommit('explorer', phase, actualDuration)}>
+                  {isSysmlV2 ? (
+                    <Suspense fallback={<WorkspaceLoading />}>
+                      <SysmlV2Explorer {...sysmlV2HostProps} />
+                    </Suspense>
+                  ) : (
                   <HierarchyTree data-help-feature="ui:modelExplorer/ModelTreeRow:d6ca5f847c12"
                     states={states}
                     layers={layers}
@@ -16305,6 +16488,7 @@ const ADIA = () => {
                       } as ActiveDiagramContext;
                     })()}
                   />
+                  )}
                 </Profiler>
               )}
             </aside>
@@ -16463,6 +16647,13 @@ const ADIA = () => {
           {/* Canvas Area */}
           <div style={{ display: isMobile && mobileTab !== 'canvas' ? 'none' : 'flex' }} className="flex-1 flex flex-col min-w-0">
             <main className="flex-1 relative overflow-hidden bg-[#0a0a0a]">
+            {showV2Model && (
+              <Suspense fallback={<WorkspaceLoading />}>
+                <SysmlV2Workspace {...sysmlV2HostProps} />
+              </Suspense>
+            )}
+            {!showV2Model && (
+              <>
             {(xBridgesStateId || diagramMode === 'xbridges') && (
                 <Suspense fallback={<WorkspaceLoading />}>
                 <XbridgesWorkspace
@@ -17177,6 +17368,7 @@ const ADIA = () => {
                 <div data-help-feature="live:App:2fb96905afb4"
                   ref={canvasRef}
                   id="adia-diagram-canvas"
+                  data-testid={diagramMode === 'statemachine' ? 'statemachine-canvas' : undefined}
                 className="absolute inset-0"
                 onMouseDown={handleMouseDown}
                 onMouseMove={handleMouseMove}
@@ -17402,6 +17594,8 @@ const ADIA = () => {
 
                 </>
               )}
+              </>
+            )}
             </main>
 
             {!['xbridges', 'vlab', 'hil', 'entropy'].includes(diagramMode) && (
@@ -19363,9 +19557,9 @@ const ADIA = () => {
           <WorkspaceFileDialog
             onClose={() => setShowWorkspaceFileDialog(false)}
             onCreateFile={createNewFile}
-            onCreateProject={(name) => {
+            onCreateProject={(name, language) => {
               setShowWorkspaceFileDialog(false);
-              const newUrl = `${window.location.origin}${window.location.pathname}?projectName=${encodeURIComponent(name)}`;
+              const newUrl = `${window.location.origin}${window.location.pathname}?projectName=${encodeURIComponent(name)}${language === 'sysml-v2' ? '&lang=sysml-v2' : ''}`;
               window.open(newUrl, '_blank');
             }}
             existingFiles={workspaceFiles}
@@ -19377,6 +19571,10 @@ const ADIA = () => {
             }}
             onImportFile={handleImportFile}
             onValidationError={setImportValidationError}
+            onChangeLanguage={isProjectEmptyAndUnsaved() ? () => {
+              setShowWorkspaceFileDialog(false);
+              setLanguageKnown(false);
+            } : undefined}
           />
         )}
 

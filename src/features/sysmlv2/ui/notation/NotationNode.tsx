@@ -1,0 +1,50 @@
+import React, { memo } from 'react';
+import { Handle, Position, type NodeProps } from '@xyflow/react';
+import type { DiagramNode } from '../diagrams/projection';
+
+// Inputs sit on the left and outputs on the right, so a one-way port's arrow points right.
+const arrow = { in: '→', out: '→', inout: '↔' } as const;
+
+/** One SysML v2 graphical symbol: the shape class carries the outline, the content carries the text. */
+export const NotationNode = memo(function NotationNode({ data, selected }: NodeProps) {
+    const node = data as unknown as DiagramNode;
+    const symbolOnly = ['bar', 'diamond', 'start', 'done', 'terminate', 'port'].includes(node.shape);
+    return (
+        <div className={`v2-node v2-shape-${node.shape}${selected ? ' v2-node-selected' : ''}`} data-shape={node.shape} data-element={node.id}
+            aria-label={`${node.keyword} ${node.title}`.trim()}>
+            <Handle type="target" position={Position.Top} />
+            {node.shape === 'note' ? (
+                <><div className="v2-node-keyword">{node.keyword}</div><div className="v2-node-note">{node.title}</div></>
+            ) : symbolOnly ? (
+                node.shape === 'port' ? <div className="v2-node-title">{node.title} {node.suffix}</div>
+                    : <span className="v2-symbol-label">{node.shape === 'terminate' ? '✕' : ''}</span>
+            ) : (
+                <>
+                    <div className="v2-node-head">
+                        <div className="v2-node-keyword">{node.keyword}</div>
+                        <div className="v2-node-title">{node.title}{node.suffix ? ` ${node.suffix}` : ''}</div>
+                    </div>
+                    {node.compartments.map(compartment => (
+                        <div className="v2-compartment" key={compartment.title}>
+                            <div className="v2-compartment-title">{compartment.title}</div>
+                            {compartment.lines.map(line => <div className="v2-compartment-line" key={line.id}>{line.text}</div>)}
+                        </div>
+                    ))}
+                </>
+            )}
+            {node.shape !== 'port' && node.ports.map((port, index) => {
+                const left = port.direction !== 'out';
+                return (
+                    <div key={port.id} className={`v2-port ${left ? 'v2-port-left' : 'v2-port-right'}`} style={{ top: 8 + index * 20 }}
+                        title={`port ${port.conjugated ? '~' : ''}${port.name}${port.direction ? ` (${port.direction})` : ''}`}>
+                        <Handle id={port.id} type="source" position={left ? Position.Left : Position.Right} />
+                        <span aria-hidden="true">{port.direction ? arrow[port.direction] : ''}</span>
+                        <em>{port.conjugated ? '~' : ''}{port.name}</em>
+                    </div>
+                );
+            })}
+            {node.shape === 'port' && node.ports[0] && <Handle id={node.ports[0].id} type="source" position={Position.Right} />}
+            <Handle type="source" position={Position.Bottom} />
+        </div>
+    );
+});

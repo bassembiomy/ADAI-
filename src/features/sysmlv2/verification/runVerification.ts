@@ -1,0 +1,223 @@
+/**
+ * Runs the verification cases of the model: each case's tool (X-Bridges, V-Lab, ADIA state machine) is simulated
+ * with ADIA's own engine sessions, the measured values go back to the kernel and the kernel decides the verdicts.
+ * A case that cannot be run is reported with the reason and is never given values.
+ */
+import { createSimSessionFromSource, type SimEngine, type SimEngineSession } from '../../../engine/trmSim/simSession';
+import { formatSimTarget, parseSimTarget } from '../../../engine/trmSim/simTarget';
+import type { KernelClient } from '../client/kernelClient';
+import type { CaseResults, KernelFile, MatrixCase, MatrixResult, MatrixVariable } from '../client/types';
+import type { ExternalSimulationModel, SysmlV2Runtime } from '../project/host';
+
+export const DEFAULT_STOP_TIME = 10;
+export const MAX_STEPS = 200_000;
+const CHUNK = 250;
+
+export const TOOLS = { xb: 'X-Bridges', vlab: 'V-Lab', sm: 'ADIA State Machine' } as const;
+export const MEASURES = ['final', 'max', 'min', 'mean', 'rms'] as const;
+
+/** `startTime` / `stopTime` come from the variable's `ADIA::Measure`. */
+export type MeasuredVariable = MatrixVariable & { startTime?: number | null; stopTime?: number | null };
+
+export interface CaseRun {
+    caseId: string;
+    name: string;
+    tool: string;
+    uri: string;
+    status: 'done' | 'error';
+    message?: string;
+    /** Feature name → measured value. */
+    measured: Record<string, number>;
+    signals: { feature: string; signal: string; measure: string }[];
+    stopTime: number;
+    step: number;
+}
+
+export interface VerificationOptions {
+    files: KernelFile[];
+    client: Pick<KernelClient, 'matrix'>;
+    runtime: SysmlV2Runtime;
+    /** `project.stateMachines`, keyed by the native state machine id. */
+    stateMachines?: Record<string, unknown>;
+    signal?: AbortSignal;
+    onProgress?: (done: number, total: number, name: string) => void;
+}
+
+export interface VerificationOutcome { runs: CaseRun[]; matrix: MatrixResult; results: CaseResults }
+
+const checkCancelled = (signal?: AbortSignal) => {
+    if (signal?.aborted) throw new DOMException('Verification run cancelled', 'AbortError');
+};
+const breathe = () => new Promise<void>(resolve => setTimeout(resolve, 0));
+
+export function toolKind(toolName: string): 'xb' | 'vlab' | 'sm' | null {
+    const wanted = toolName.trim().toLowerCase();
+    const hit = (Object.entries(TOOLS) as ['xb' | 'vlab' | 'sm', string][]).find(([, name]) => name.toLowerCase() === wanted);
+    return hit?.[0] ?? null;
+}
+
+const URI_HOST = { xb: 'xbridges', vlab: 'vlab', sm: 'statemachine' } as const;
+export const toolUri = (kind: keyof typeof URI_HOST, id: string) => `adia://${URI_HOST[kind]}/${encodeURIComponent(id)}`;
+
+export function parseToolUri(uri: string): { kind: 'xb' | 'vlab' | 'sm'; id: string } | null {
+    const match = /^adia:\/\/(xbridges|vlab|statemachine)\/(.+)$/.exec(uri);
+    if (!match) return null;
+    const kind = match[1] === 'xbridges' ? 'xb' : match[1] === 'vlab' ? 'vlab' : 'sm';
+    return { kind, id: decodeURIComponent(match[2]) };
+}
+
+export const blockLabel = (node: any): string => String(node?.data?.label ?? node?.data?.name ?? node?.data?.id ?? node?.id);
+
+interface Source { source: any; engine: SimEngine; toTarget: (name: string) => string }
+
+function canvasSource(engine: 'xb' | 'vlab', model: ExternalSimulationModel, variables: MeasuredVariable[]): Source {
+    // A full `sim:` target names its canvas; 'global' is the project canvas, which the host calls 'main'.
+    const named = variables.map(variable => parseSimTarget(variable.name)).find(Boolean);
+    const canvas = named && 'canvas' in named && (named.canvas === model.id || (named.canvas === 'global' && model.id === 'main')) ? named.canvas : model.id;
+    return {
+        engine,
+        source: { canvas, nodes: model.nodes, edges: model.edges },
+        toTarget(name) {
+            if (name.startsWith('sim:')) return name;
+            if (name.startsWith('$var/')) {
+                if (engine !== 'vlab') throw new Error(`"${name}": solver variables exist only in V-Lab`);
+                return formatSimTarget({ domain: 'vlab', canvas, kind: 'solverVariable', name: name.slice(5) });
+            }
+            const dot = name.lastIndexOf('.');
+            if (dot <= 0) throw new Error(`ToolVariable "${name}" must be written block.port`);
+            const block = name.slice(0, dot);
+            const node = model.nodes.find(item => item.id === block || item.data?.id === block)
+                ?? model.nodes.find(item => blockLabel(item) === block);
+            if (!node) throw new Error(`Block "${block}" is not in the ${TOOLS[engine]} model "${model.name}"`);
+            const port = name.slice(dot + 1);
+            return formatSimTarget({ domain: engine, canvas, kind: 'port', blockId: node.data?.id ?? node.id, portId: engine === 'vlab' ? port.replace(/_[st]$/, '') : port });
+        },
+    };
+}
+
+function chartSource(chart: any): Source {
+    return {
+        engine: 'sm',
+        source: chart,
+        toTarget(name) {
+            if (name.startsWith('sim:')) return name;
+            const variable = (chart.variables ?? []).find((item: any) => item.id === name || item.name === name);
+            if (variable) return formatSimTarget({ domain: 'sm', kind: 'variable', id: variable.id });
+            const state = (chart.states ?? []).find((item: any) => item.id === name || item.name === name);
+            if (state) return state.id;
+            throw new Error(`"${name}" is neither a variable nor a state of the state machine`);
+        },
+    };
+}
+
+function sourceFor(testCase: MatrixCase, variables: MeasuredVariable[], options: VerificationOptions): Source {
+    const { toolName, uri } = testCase.tool!;
+    const kind = toolKind(toolName);
+    if (!kind) throw new Error(`Unsupported tool "${toolName}". ADIA runs ${Object.values(TOOLS).join(', ')}.`);
+    const parsed = parseToolUri(uri);
+    if (!parsed || parsed.kind !== kind) throw new Error(`"${uri}" is not a ${toolName} model (expected adia://${URI_HOST[kind]}/<id>)`);
+    if (kind === 'sm') {
+        const chart = options.stateMachines?.[parsed.id] as any;
+        if (!chart || !chart.states?.length) throw new Error('The state machine of this state def has no states yet');
+        return chartSource(chart);
+    }
+    const models = kind === 'xb' ? options.runtime.xbridgesModels() : options.runtime.vlabModels();
+    const model = models.find(item => item.id === parsed.id);
+    if (!model || !model.nodes.length) throw new Error(`${toolName} model "${parsed.id}" does not exist or is empty`);
+    return canvasSource(kind, model, variables);
+}
+
+export function applyMeasure(samples: { t: number; value: number }[], measure: string): number {
+    const values = samples.map(sample => sample.value);
+    switch (measure) {
+        case 'final': return values[values.length - 1];
+        case 'max': return values.reduce((a, b) => Math.max(a, b), -Infinity);
+        case 'min': return values.reduce((a, b) => Math.min(a, b), Infinity);
+        case 'mean': return values.reduce((a, b) => a + b, 0) / values.length;
+        case 'rms': return Math.sqrt(values.reduce((a, b) => a + b * b, 0) / values.length);
+        default: throw new Error(`Unknown measure "${measure}"`);
+    }
+}
+
+async function simulate(testCase: MatrixCase, run: CaseRun, options: VerificationOptions): Promise<void> {
+    const variables = testCase.variables as MeasuredVariable[];
+    if (!variables.length) throw new Error('The case has no ToolVariable, so there is nothing to measure');
+    const source = sourceFor(testCase, variables, options);
+    const targets = variables.map(variable => source.toTarget(variable.name));
+
+    const stop = Math.max(...variables.map(variable => variable.stopTime ?? DEFAULT_STOP_TIME));
+    if (!(stop > 0)) throw new Error('The stop time must be greater than zero');
+    const tick = (source.engine === 'sm' ? source.source.tickMs : undefined) ?? options.runtime.tickMs;
+    let step = tick / 1000;
+    if (!(step > 0)) throw new Error('The simulation step must be greater than zero');
+    const steps = Math.max(1, Math.ceil(stop / step - 1e-9));
+    if (steps > MAX_STEPS) throw new Error(`Too many simulation steps (${steps}); shorten the stop time or raise the tick`);
+    if (source.engine !== 'sm') step = stop / steps;
+    run.stopTime = stop;
+    run.step = step;
+
+    const created = createSimSessionFromSource(source.engine, source.source, { observe: targets, drive: [], step });
+    if (!created.session) throw new Error(created.diagnostics.map(item => item.message).join('; '));
+    const session: SimEngineSession = created.session;
+    const traces = variables.map(() => [] as { t: number; value: number }[]);
+    const sample = (t: number) => targets.forEach((target, i) => {
+        const value = session.read(target);
+        if (value === null || !Number.isFinite(value)) throw new Error(`"${variables[i].name}" has no finite value at t = ${t}`);
+        traces[i].push({ t, value });
+    });
+
+    const failed = session.initialize();
+    if (failed) throw new Error(failed.message);
+    if (session.hasInitialSample) sample(0);
+    for (let k = 1; k <= steps; k++) {
+        const error = session.step((k - 1) * step, step);
+        if (error) throw new Error(error.message);
+        sample(k * step);
+        if (k % CHUNK === 0) {
+            await breathe();
+            checkCancelled(options.signal);
+        }
+    }
+    const measured: Record<string, number> = {};
+    variables.forEach((variable, i) => {
+        const from = variable.startTime ?? 0;
+        const to = variable.stopTime ?? stop;
+        const window = traces[i].filter(point => point.t >= from - 1e-9 && point.t <= to + 1e-9);
+        if (!window.length) throw new Error(`No sample of "${variable.name}" lies between ${from} s and ${to} s`);
+        measured[variable.feature] = applyMeasure(window, variable.measure ?? 'final');
+    });
+    run.measured = measured;
+}
+
+export async function runVerificationCases(options: VerificationOptions): Promise<VerificationOutcome> {
+    checkCancelled(options.signal);
+    const model = await options.client.matrix(options.files);
+    const cases = model.cases.filter(testCase => testCase.tool);
+    const runs: CaseRun[] = [];
+    const results: CaseResults = {};
+    for (const [index, testCase] of cases.entries()) {
+        options.onProgress?.(index, cases.length, testCase.name);
+        await breathe();
+        checkCancelled(options.signal);
+        const run: CaseRun = {
+            caseId: testCase.id, name: testCase.name, tool: testCase.tool!.toolName, uri: testCase.tool!.uri, status: 'done', measured: {},
+            signals: testCase.variables.map(variable => ({ feature: variable.feature, signal: variable.name, measure: variable.measure ?? 'final' })),
+            stopTime: 0, step: 0,
+        };
+        try {
+            await simulate(testCase, run, options);
+            results[testCase.id] = { overrides: run.measured };
+        } catch (error) {
+            if ((error as Error).name === 'AbortError') throw error;
+            run.status = 'error';
+            run.message = (error as Error).message;
+            run.measured = {};
+            results[testCase.id] = { overrides: {}, error: run.message };
+        }
+        runs.push(run);
+    }
+    options.onProgress?.(cases.length, cases.length, '');
+    checkCancelled(options.signal);
+    const matrix = await options.client.matrix(options.files, results);
+    return { runs, matrix, results };
+}

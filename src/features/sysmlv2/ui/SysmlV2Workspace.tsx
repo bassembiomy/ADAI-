@@ -1,0 +1,93 @@
+/** Main area of a SysML v2 project: palette, diagram / text / matrix / thread / CM tabs and the inspector. */
+import React, { useState } from 'react';
+import { Redo2, Undo2 } from 'lucide-react';
+import type { KindGroup, KindInfo } from '../client/types';
+import type { SysmlV2HostProps } from '../project/host';
+import { useSysmlV2Model, type ModelStore, type WorkspaceTab } from './store';
+import { MetaclassIcon } from './icons';
+import { KernelNotice } from './KernelNotice';
+import { kindTestId } from './model';
+import { CreateDialog } from './CreateDialog';
+import { DiagramView } from './diagrams/DiagramView';
+import { Inspector } from './Inspector';
+import { TextEditor } from './TextEditor';
+import { panels } from './panels';
+import './sysmlv2.css';
+
+const TABS: { id: WorkspaceTab; label: string }[] = [
+    { id: 'diagram', label: 'Diagrams' },
+    { id: 'text', label: 'Text' },
+    { id: 'matrix', label: 'Verification Matrix' },
+    { id: 'thread', label: 'Digital Thread' },
+    { id: 'cm', label: 'Configuration' },
+];
+
+export function SysmlV2Workspace({ store: injected, ...host }: SysmlV2HostProps & { store?: ModelStore }) {
+    const { kinds, status, busy, analyzed, diagnostics, notice, tab, canUndo, canRedo, store } = useSysmlV2Model(host, injected);
+    const [creating, setCreating] = useState<KindInfo | null>(null);
+    const ready = status.state === 'ready';
+    const errors = diagnostics.filter(item => item.severity === 'error').length;
+    const warnings = diagnostics.filter(item => item.severity === 'warning').length;
+    const groups = new Map<KindGroup, KindInfo[]>();
+    kinds.forEach(kind => groups.set(kind.group, [...(groups.get(kind.group) ?? []), kind]));
+    const Panel = tab === 'matrix' || tab === 'thread' || tab === 'cm' ? panels[tab] : null;
+
+    return (
+        <div className="v2-workspace ui-surface" onKeyDown={event => {
+            const target = event.target as HTMLElement;
+            if (/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) || !(event.ctrlKey || event.metaKey)) return;
+            const key = event.key.toLowerCase();
+            if (key !== 'z' && key !== 'y') return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (key === 'y' || event.shiftKey) store.redo(); else store.undo();
+        }}>
+            <div className="v2-header">
+                <div role="tablist" className="v2-tabs">
+                    {TABS.map(item => (
+                        <button key={item.id} type="button" role="tab" data-testid={`v2-tab-${item.id}`} aria-selected={tab === item.id}
+                            className="v2-tab" onClick={() => store.setTab(item.id)}>{item.label}</button>
+                    ))}
+                </div>
+                <button type="button" className="ui-control v2-button" aria-label="Undo model change" data-testid="v2-undo" disabled={!canUndo || busy} onClick={store.undo}><Undo2 size={13} /></button>
+                <button type="button" className="ui-control v2-button" aria-label="Redo model change" data-testid="v2-redo" disabled={!canRedo || busy} onClick={store.redo}><Redo2 size={13} /></button>
+                <span className="v2-muted" data-testid="v2-problems">{analyzed ? `${errors} errors, ${warnings} warnings` : ready ? 'analyzing…' : ''}</span>
+                <span className={`v2-status v2-status-${status.state}`} data-testid="v2-kernel-status">
+                    {status.state === 'ready' ? `Kernel ready${status.version ? ` ${status.version}` : ''}` : status.state === 'starting' ? 'Kernel starting' : 'Kernel unavailable'}
+                </span>
+            </div>
+            {notice && (
+                <div className="v2-message" role="alert" data-testid="v2-refusal">
+                    <span>{notice.text}{notice.diagnostics.slice(0, 3).map((item, index) => <em key={index}> {item.file}:{item.line} {item.message}</em>)}</span>
+                    <button type="button" onClick={store.dismissNotice}>Dismiss</button>
+                </div>
+            )}
+            {!ready ? <KernelNotice status={status} store={store} /> : (
+                <div className="v2-body">
+                    {(tab === 'diagram' || tab === 'text') && (
+                        <nav className="v2-palette ui-card" aria-label="Palette">
+                            {[...groups].map(([group, list]) => (
+                                <details key={group} open>
+                                    <summary>{group}</summary>
+                                    {list.map(kind => (
+                                        <button key={kind.kind} type="button" className="v2-palette-item" data-testid={`v2-create-${kindTestId(kind.kind)}`}
+                                            title={`«${kind.keyword}»`} disabled={busy} onClick={() => setCreating(kind)}>
+                                            <MetaclassIcon metaclass={kind.metaclass} /> {kind.label}
+                                        </button>
+                                    ))}
+                                </details>
+                            ))}
+                        </nav>
+                    )}
+                    <div className="v2-main">
+                        {tab === 'diagram' && <DiagramView host={host} store={store} />}
+                        {tab === 'text' && <TextEditor host={host} store={store} />}
+                        {Panel && <Panel host={host} store={store} />}
+                    </div>
+                    {(tab === 'diagram' || tab === 'text') && <Inspector {...host} store={store} />}
+                </div>
+            )}
+            {creating && <CreateDialog kind={creating} store={store} onClose={() => setCreating(null)} />}
+        </div>
+    );
+}

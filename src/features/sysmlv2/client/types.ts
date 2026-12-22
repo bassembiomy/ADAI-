@@ -1,0 +1,211 @@
+/** Types of the ADIA SysML v2 kernel API, exactly as docs/sysmlv2/PLAN.md states them. */
+
+export interface KernelFile { path: string; text: string }
+export interface SourceRange { start: number; end: number } // UTF-16 offsets
+
+export interface Ref { name: string; targetId: string | null; conjugated?: boolean }
+
+export type ElementRole =
+  | 'subject' | 'actor' | 'stakeholder' | 'objective' | 'assume' | 'require' | 'frame' | 'verify'
+  | 'entry' | 'do' | 'exit' | 'return' | 'variant' | 'render' | 'expose' | 'filter';
+
+export interface ElementEnd {
+  role: 'source' | 'target' | 'by' | 'trigger' | 'guard' | 'effect' | 'item' | 'end';
+  name: string;
+  targetId: string | null;
+  text?: string;
+  /** Imports and exposes. */
+  isRecursive?: boolean;
+  isNamespace?: boolean;
+}
+
+export interface ElementMetadata { type: string; targetId: string | null; values: Record<string, unknown> }
+
+export interface KernelElement {
+  id: string;
+  '@type': string;
+  declaredName: string | null;
+  declaredShortName: string | null;
+  name: string | null;
+  shortName: string | null;
+  qualifiedName: string | null;
+  ownerId: string | null;
+  childIds: string[];
+  file: string;
+  range: SourceRange;
+  nameRange: SourceRange | null;
+  bodyRange: SourceRange | null;
+  isAbstract: boolean;
+  isVariation: boolean;
+  isReference: boolean;
+  isComposite: boolean;
+  isEnd: boolean;
+  isDerived: boolean;
+  isConstant: boolean;
+  isIndividual: boolean;
+  isOrdered: boolean;
+  isNonunique: boolean;
+  portionKind: string | null;
+  direction: 'in' | 'out' | 'inout' | null;
+  visibility: 'public' | 'private' | 'protected';
+  multiplicity: string | null;
+  role: ElementRole | null;
+  types: Ref[];
+  specializes: Ref[];
+  redefines: Ref[];
+  references: Ref[];
+  value: { kind: '=' | ':=' | 'default'; text: string } | null;
+  expression: string | null;
+  doc: string | null;
+  body: string | null;
+  ends: ElementEnd[];
+  metadata: ElementMetadata[];
+  isLibrary: boolean;
+}
+
+export type KindGroup =
+  | 'package' | 'structure' | 'connection' | 'behavior' | 'state' | 'case' | 'requirement'
+  | 'analysis' | 'verification' | 'view' | 'metadata' | 'annotation' | 'kerml';
+
+export interface KindInfo {
+  kind: string;
+  keyword: string;
+  metaclass: string;
+  label: string;
+  group: KindGroup;
+  language: 'sysml' | 'kerml';
+  isDefinition: boolean;
+  needsEnds: boolean;
+  ownerKinds?: string[];
+  symbol: string;
+}
+
+export interface Diagnostic {
+  severity: 'error' | 'warning' | 'info';
+  code: string;
+  message: string;
+  file: string;
+  range: SourceRange;
+  line: number;
+  column: number;
+  elementId: string | null;
+}
+
+export interface HealthInfo {
+  status: 'ok';
+  version: string;
+  java: string;
+  libraryFiles: number;
+  libraryElements: number;
+  libraryDiagnostics: number | Diagnostic[];
+}
+
+export interface AnalyzeResult { elements: KernelElement[]; diagnostics: Diagnostic[] }
+export interface EditResult extends AnalyzeResult {
+  files: KernelFile[];
+  createdId?: string;
+  /** Rename and move: old id to new id for every element whose id changed. */
+  idMap?: Record<string, string>;
+}
+
+export interface CreateOp {
+  type: 'create';
+  ownerId: string | null;
+  file?: string;
+  kind: string;
+  name?: string;
+  shortName?: string;
+  typedBy?: string | string[];
+  specializes?: string | string[];
+  redefines?: string | string[];
+  multiplicity?: string;
+  direction?: 'in' | 'out' | 'inout';
+  modifiers?: string[];
+  value?: string;
+  doc?: string;
+  expression?: string;
+  source?: string;
+  target?: string;
+  item?: string;
+  metadata?: unknown;
+}
+
+export type SetField =
+  | 'shortName' | 'doc' | 'value' | 'typedBy' | 'specializes' | 'redefines' | 'multiplicity'
+  | 'direction' | 'expression' | 'abstract' | 'visibility';
+
+export type EditOp =
+  | CreateOp
+  | { type: 'rename'; id: string; name: string }
+  | { type: 'delete'; id: string; force?: boolean }
+  | { type: 'move'; id: string; ownerId: string | null }
+  | { type: 'set'; id: string; field: SetField; value: unknown }
+  | { type: 'setMetadata'; id: string; metadataType: string; values: Record<string, unknown> }
+  | { type: 'removeMetadata'; id: string; metadataType: string }
+  | { type: 'replaceBody'; id: string; text: string }
+  | { type: 'replaceText'; file: string; text: string }
+  | { type: 'addFile'; path: string }
+  | { type: 'removeFile'; path: string };
+
+/** Three-valued: missing data is never reported as true. */
+export type Verdict = 'true' | 'false' | 'undetermined' | boolean;
+
+export interface Operand { name: string; value: unknown; unit: string | null }
+export interface ConstraintResult {
+  id: string;
+  text: string;
+  role: string | null;
+  result: Verdict;
+  operands: Operand[];
+  message?: string;
+}
+export interface EvaluateResult { verdict: Verdict; constraints: ConstraintResult[] }
+export interface ExpressionResult { value: unknown; unit: string | null; undetermined: boolean; message?: string }
+
+export type Overrides = Record<string, unknown>;
+
+export interface MatrixVariable { feature: string; name: string; measure: string | null }
+export interface MatrixCase {
+  id: string;
+  name: string;
+  qualifiedName: string;
+  tool: { toolName: string; uri: string } | null;
+  variables: MatrixVariable[];
+}
+export interface MatrixCell { caseId: string; verdict: Verdict; constraints: ConstraintResult[]; message?: string }
+export interface MatrixRow {
+  requirementId: string;
+  reqId: string | null;
+  name: string;
+  statement: string | null;
+  satisfiedBy: string[];
+  verifiedBy: string[];
+  derivedFrom: string[];
+  refinedBy: string[];
+  allocatedTo: string[];
+  verdict: Verdict;
+  cells: MatrixCell[];
+}
+export interface MatrixResult { cases: MatrixCase[]; rows: MatrixRow[] }
+export type CaseResults = Record<string, { overrides: Overrides; error?: string }>;
+
+export interface ExternalLink { id: string; kind: string; name: string; elementId: string; relation: string }
+export interface ThreadNode { id: string; kind?: string; name?: string; [key: string]: unknown }
+export interface ThreadEdge { source: string; target: string; relation?: string; [key: string]: unknown }
+export interface ThreadResult { nodes: ThreadNode[]; edges: ThreadEdge[] }
+export interface ImpactResult extends ThreadResult { paths: unknown[] }
+
+/** OMG Systems Modeling API payloads are JSON-LD style. */
+export interface ApiRecord { '@id': string; '@type': string; [key: string]: unknown }
+export interface Page<T> { items: T[]; next: string | null }
+export interface MergeResult { [key: string]: unknown }
+
+export type KernelStatus = {
+  /** Set after the kernel has crashed and been restarted. */
+  restarts?: number;
+  lastCrash?: string;
+} & (
+  | { state: 'starting' }
+  | { state: 'ready'; version?: string }
+  | { state: 'unavailable'; reason: 'kernel-missing' | 'java-missing' | 'no-host' | 'crashed' | 'start-failed'; message: string }
+);

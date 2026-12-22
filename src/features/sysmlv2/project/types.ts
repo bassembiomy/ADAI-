@@ -1,0 +1,94 @@
+/** The SysML v2 part of an ADIA project file (docs/sysmlv2/PLAN.md). */
+import type { KernelFile } from '../client/types';
+
+export type ModelingLanguage = 'sysml-v1' | 'sysml-v2';
+
+export interface Layout { x: number; y: number; w?: number; h?: number }
+
+export interface SysmlV2Project {
+  files: KernelFile[];
+  layouts: Record<string, Record<string, Layout>>;
+  /** Native chart snapshots, keyed by the `ADIA::NativeStateMachine` id of the state def. */
+  stateMachines: Record<string, unknown>;
+  runs: unknown[];
+  repository?: unknown;
+}
+
+export const DEFAULT_MODEL_TEXT = `package Model {
+\tprivate import ScalarValues::*;
+\tprivate import ISQ::*;
+\tprivate import SI::*;
+
+\tpackage Requirements {
+\t}
+\tpackage Structure {
+\t}
+\tpackage Behavior {
+\t}
+\tpackage Analysis {
+\t}
+\tpackage Verification {
+\t}
+\tpackage Views {
+\t}
+}
+`;
+
+export function createDefaultSysmlV2Project(): SysmlV2Project {
+  return { files: [{ path: 'model.sysml', text: DEFAULT_MODEL_TEXT }], layouts: {}, stateMachines: {}, runs: [] };
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** Errors of the language fields of a project payload; empty when the payload is acceptable. */
+export function modelingLanguageErrors(payload: Record<string, unknown>): string[] {
+  const language = payload.modelingLanguage;
+  const project = payload.sysmlV2;
+  if (language !== undefined && language !== 'sysml-v1' && language !== 'sysml-v2') {
+    return [`Field 'modelingLanguage' must be 'sysml-v1' or 'sysml-v2' (found ${JSON.stringify(language)}).`];
+  }
+  if (language !== 'sysml-v2') {
+    return project === undefined ? [] : ["Field 'sysmlV2' is only allowed when 'modelingLanguage' is 'sysml-v2'."];
+  }
+  if (!isRecord(project)) return ["Field 'sysmlV2' must be an object in a SysML v2 project."];
+  const errors: string[] = [];
+  const files = project.files;
+  if (!Array.isArray(files) || files.length === 0) {
+    errors.push("Field 'sysmlV2.files' must be a non-empty array.");
+  } else {
+    const paths = new Set<string>();
+    files.forEach((file, index) => {
+      if (!isRecord(file) || typeof file.path !== 'string' || !file.path || typeof file.text !== 'string') {
+        errors.push(`sysmlV2.files[${index}] must have a non-empty string 'path' and a string 'text'.`);
+      } else if (paths.has(file.path)) {
+        errors.push(`sysmlV2.files[${index}] repeats the path '${file.path}'.`);
+      } else {
+        paths.add(file.path);
+      }
+    });
+  }
+  if (!isRecord(project.layouts) || !Object.values(project.layouts).every(view => isRecord(view)
+    && Object.values(view).every(box => isRecord(box) && Number.isFinite(box.x) && Number.isFinite(box.y)))) {
+    errors.push("Field 'sysmlV2.layouts' must map views to element positions with numeric x and y.");
+  }
+  if (!isRecord(project.stateMachines) || !Object.values(project.stateMachines).every(isRecord)) {
+    errors.push("Field 'sysmlV2.stateMachines' must be an object of state machine snapshots.");
+  }
+  if (!Array.isArray(project.runs)) errors.push("Field 'sysmlV2.runs' must be an array.");
+  return errors;
+}
+
+/** Language and v2 content of a payload that is being opened. A file without the field is v1; bad data throws. */
+export function readProjectLanguage(payload: Record<string, unknown>): { language: ModelingLanguage; sysmlV2: SysmlV2Project } {
+  const errors = modelingLanguageErrors(payload);
+  if (errors.length > 0) throw new Error(errors.join(' '));
+  return payload.modelingLanguage === 'sysml-v2'
+    ? { language: 'sysml-v2', sysmlV2: payload.sysmlV2 as SysmlV2Project }
+    : { language: 'sysml-v1', sysmlV2: createDefaultSysmlV2Project() };
+}
+
+/** The fields a saved project carries. A v1 project gets only the language. */
+export function languagePayloadFields(language: ModelingLanguage, sysmlV2: SysmlV2Project) {
+  return { modelingLanguage: language, sysmlV2: language === 'sysml-v2' ? sysmlV2 : undefined };
+}

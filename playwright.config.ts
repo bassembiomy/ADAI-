@@ -15,6 +15,14 @@ export default defineConfig({
     baseURL: 'http://127.0.0.1:3000',
     trace: 'on-first-retry',
     viewport: { width: 1280, height: 800 },
+    // The modeling-language question is answered "v1" for existing specs; tests/e2e/sysmlv2 clears this.
+    storageState: {
+      cookies: [],
+      origins: ['http://127.0.0.1:3000', 'http://localhost:3000'].map(origin => ({
+        origin,
+        localStorage: [{ name: 'adia.modelingLanguage', value: 'sysml-v1' }],
+      })),
+    },
   },
   projects: [
     {
