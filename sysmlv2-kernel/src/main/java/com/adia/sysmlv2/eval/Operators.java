@@ -43,6 +43,14 @@ final class Operators {
 		}
 	}
 
+	private static void comparable(Quantity a, Quantity b) {
+		sameDimension(a, b);
+		if (Temperatures.incomparable(a.temperature(), b.temperature())) {
+			throw new Undetermined("a temperature cannot be compared with a temperature difference; "
+					+ "state temperatures in '°C_abs', '°F_abs' or K");
+		}
+	}
+
 	private static boolean close(double a, double b) {
 		return a == b || Math.abs(a - b) <= TOLERANCE * Math.max(Math.abs(a), Math.abs(b));
 	}
@@ -58,11 +66,14 @@ final class Operators {
 			return true;
 		}
 		if (left instanceof Quantity a && right instanceof Quantity b) {
-			sameDimension(a, b);
+			comparable(a, b);
 			return close(a.value(), b.value());
 		}
 		if (left instanceof Quantity || right instanceof Quantity) {
 			throw new Undetermined("a number is compared with something that is not a number");
+		}
+		if (left instanceof Instance a && right instanceof Instance b && a != b && a.element == b.element) {
+			throw new Undetermined("it is not known whether the two occurrences of '" + a.element.name + "' are the same");
 		}
 		return left.equals(right);
 	}
@@ -74,7 +85,7 @@ final class Operators {
 		} else {
 			Quantity a = number(left);
 			Quantity b = number(right);
-			sameDimension(a, b);
+			comparable(a, b);
 			order = close(a.value(), b.value()) ? 0 : Double.compare(a.value(), b.value());
 		}
 		return switch (op) {
@@ -97,12 +108,16 @@ final class Operators {
 
 	private static Quantity sum(Quantity a, Quantity b, int sign) {
 		sameDimension(a, b);
-		return Quantity.finite(a.value() + sign * b.value(), a.dimension());
+		return Quantity.finite(a.value() + sign * b.value(), a.dimension())
+				.as(Temperatures.combined(sign, a.temperature(), b.temperature()));
 	}
 
 	private static Quantity multiply(Quantity a, Quantity b, int sign) {
 		double value = sign > 0 ? a.value() * b.value() : a.value() / b.value();
-		return Quantity.finite(value, a.dimension().times(b.dimension(), sign));
+		Quantity result = Quantity.finite(value, a.dimension().times(b.dimension(), sign));
+		// Scaling by a plain number keeps a temperature what it is.
+		if (b.dimension().isOne()) return result.as(a.temperature());
+		return a.dimension().isOne() && sign > 0 ? result.as(b.temperature()) : result;
 	}
 
 	private static Quantity remainder(Quantity a, Quantity b) {

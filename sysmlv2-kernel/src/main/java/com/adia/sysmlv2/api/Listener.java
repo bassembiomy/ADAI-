@@ -78,7 +78,7 @@ final class Listener {
 			} catch (Deadline.Expired e) {
 				reply(exchange, 503, error("TIMEOUT", e.getMessage()));
 			} catch (CmException e) {
-				reply(exchange, e.status, error(new ApiException(e.status, e.code, e.getMessage())));
+				reply(exchange, e.status, error(new ApiException(e.status, e.code, e.getMessage(), e.details, Map.of())));
 			} catch (ApiException e) {
 				reply(exchange, e.status, error(e));
 			} catch (StackOverflowError e) {

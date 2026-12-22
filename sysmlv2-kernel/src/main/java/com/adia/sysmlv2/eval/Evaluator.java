@@ -29,6 +29,9 @@ public final class Evaluator {
 
 	final Resolver resolver;
 	final Units units;
+	private final Temperatures temperatures;
+	/** The features read since the last reset. */
+	final Set<Element> touched = new HashSet<>();
 	private final Operators operators = new Operators();
 	private final Functions functions = new Functions(this);
 	private final Map<String, Object> overrides;
@@ -45,6 +48,7 @@ public final class Evaluator {
 	public Evaluator(Resolver resolver, Map<String, Object> overrides) {
 		this.resolver = resolver;
 		this.units = new Units(resolver, this);
+		this.temperatures = new Temperatures(resolver);
 		this.overrides = overrides == null ? Map.of() : overrides;
 	}
 
@@ -98,7 +102,13 @@ public final class Evaluator {
 		return evaluate(x, context, Map.of());
 	}
 
+	/** A value to compute with: nothing that was never set gets past this point. */
 	Object evaluate(Expr x, Instance context, Map<Element, Object> locals) {
+		return set(raw(x, context, locals));
+	}
+
+	/** The result as it is, for navigating into it or passing it on. */
+	Object raw(Expr x, Instance context, Map<Element, Object> locals) {
 		if (++steps > MAX_STEPS) throw new Undetermined("the evaluation is too long");
 		if (depth >= MAX_DEPTH) throw new Undetermined("the recursion limit was reached");
 		if (steps % 256 == 0) Deadline.check();
@@ -110,12 +120,18 @@ public final class Evaluator {
 		}
 	}
 
+	static Object set(Object value) {
+		if (value instanceof Instance i && i.unset) throw new Undetermined("'" + i.element.name + "' has no value");
+		if (value instanceof List<?> list) list.forEach(Evaluator::set);
+		return value;
+	}
+
 	private Object compute(Expr x, Instance context, Map<Element, Object> locals) {
 		return switch (x.kind) {
 			case LITERAL -> literal(x);
 			case NULL -> List.of();
 			case NAME -> name(x.ref, context, locals);
-			case CHAIN -> steps(evaluate(x.args.get(0), context, locals), x.ref, 0);
+			case CHAIN -> steps(raw(x.args.get(0), context, locals), x.ref, 0);
 			case UNARY -> operators.unary(x.op, evaluate(x.args.get(0), context, locals));
 			case BINARY -> binary(x, context, locals);
 			case CONDITIONAL -> evaluate(x.args.get(truth(evaluate(x.args.get(0), context, locals)) ? 1 : 2), context,
@@ -256,6 +272,7 @@ public final class Evaluator {
 
 	Object feature(Element feature, Instance owner) {
 		String path = owner.path.isEmpty() ? String.valueOf(feature.name) : owner.path + "." + feature.name;
+		touched.add(feature);
 		if (!watchedRead) watchedRead = watched.stream().anyMatch(w -> resolver.redefinesOrIs(feature, w));
 		Object override = override(feature, owner, path);
 		if (override != null) return override;
@@ -269,7 +286,7 @@ public final class Evaluator {
 		if (!active.add(key)) throw new Undetermined("'" + feature.name + "' is defined in terms of itself");
 		try {
 			Element valued = valued(feature);
-			if (valued != null) return checked(feature, evaluate(valued.value.expr, owner, Map.of()));
+			if (valued != null) return checked(feature, raw(valued.value.expr, owner, Map.of()));
 			return unvalued(feature, owner, path);
 		} finally {
 			active.remove(key);
@@ -294,8 +311,18 @@ public final class Evaluator {
 			if (expected != null && !q.dimension().isOne() && !expected.equals(q.dimension())) {
 				throw new Undetermined("the value of '" + feature.name + "' has the wrong dimension");
 			}
+			return temperature(feature, q);
 		}
 		return value;
+	}
+
+	private Quantity temperature(Element feature, Quantity q) {
+		if (!temperatures.isAbsoluteFeature(feature)) return q;
+		if (q.temperature() == Quantity.Temperature.DIFFERENCE) {
+			throw new Undetermined("'" + feature.name + "' is a temperature and is given a temperature difference; "
+					+ "use '°C_abs' or '°F_abs'");
+		}
+		return q.as(Quantity.Temperature.ABSOLUTE);
 	}
 
 	private Object unvalued(Element feature, Instance owner, String path) {
@@ -304,7 +331,7 @@ public final class Evaluator {
 		boolean data = feature.metaclass.equals("AttributeUsage") || feature.metaclass.equals("ReferenceUsage")
 				|| feature.metaclass.equals("Feature");
 		if (data && !structured(feature, 0)) throw new Undetermined("'" + feature.name + "' has no value");
-		return new Instance(feature, owner, path);
+		return new Instance(feature, owner, path, data || feature.isReference);
 	}
 
 	/** A many-valued feature holds the features that subset it, or else a fixed number of parts. */
@@ -340,7 +367,7 @@ public final class Evaluator {
 				|| feature.metaclass.equals("AttributeUsage")) {
 			throw new Undetermined("the content of '" + feature.name + "' is not known");
 		}
-		for (int i = 0; i < upper; i++) result.add(new Instance(feature, owner, owner.path));
+		for (int i = 0; i < upper; i++) result.add(new Instance(feature, owner, owner.path, feature.isReference));
 		return result;
 	}
 
@@ -380,7 +407,8 @@ public final class Evaluator {
 		if (key == null) return null;
 		Object raw = overrides.get(key);
 		if (raw == null) throw new Undetermined("the value given for '" + feature.name + "' is empty");
-		return external(raw, feature);
+		Object value = external(raw, feature);
+		return value instanceof Quantity q ? temperature(feature, q) : value;
 	}
 
 	/** A plain number is already in coherent units; {value, unit} is converted. */
@@ -396,7 +424,7 @@ public final class Evaluator {
 			Element named = unitNamed(unitName);
 			if (units.isScale(named)) return units.scale(named).at(n.doubleValue());
 			Quantity unit = units.of(named);
-			return Quantity.finite(n.doubleValue() * unit.value(), unit.dimension());
+			return Quantity.finite(n.doubleValue() * unit.value(), unit.dimension()).as(kindOf(named));
 		}
 		throw new Undetermined("the override of '" + feature.name + "' is not a value");
 	}
@@ -462,12 +490,18 @@ public final class Evaluator {
 		Object value = evaluate(x.args.get(0), context, locals);
 		Object unit = evaluate(x.args.get(1), context, locals);
 		if (value instanceof Quantity v && unit instanceof Quantity u && v.dimension().isOne()) {
-			return Quantity.finite(v.value() * u.value(), u.dimension());
+			Element unitFeature = x.args.get(1).ref == null ? null : x.args.get(1).ref.target;
+			return Quantity.finite(v.value() * u.value(), u.dimension()).as(kindOf(unitFeature));
 		}
 		if (value instanceof Quantity v && unit instanceof Units.Scale s && v.dimension().isOne()) {
 			return s.at(v.value());
 		}
 		throw new Undetermined("'[ ]' needs a number and a unit of measure");
+	}
+
+	private Quantity.Temperature kindOf(Element unit) {
+		return unit != null && temperatures.isDifferenceUnit(unit) ? Quantity.Temperature.DIFFERENCE
+				: Quantity.Temperature.UNKNOWN;
 	}
 
 	private Object index(Expr x, Instance context, Map<Element, Object> locals) {
@@ -482,7 +516,7 @@ public final class Evaluator {
 
 	private Object classify(Expr x, Instance context, Map<Element, Object> locals) {
 		if (x.args.isEmpty() || x.ref.target == null) throw new Undetermined("this classification cannot be evaluated");
-		Object value = evaluate(x.args.get(0), context, locals);
+		Object value = raw(x.args.get(0), context, locals);
 		if (x.op.equals("as")) return value;
 		if (value instanceof Instance instance && !x.op.equals("meta")) {
 			return resolver.conforms(instance.element, x.ref.target);

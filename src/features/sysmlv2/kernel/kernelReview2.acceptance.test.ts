@@ -50,7 +50,7 @@ describe('temperatures', () => {
 });
 describe('every constraint that SysML makes binding counts', () => {
   it.each([
-    ['framed concern', `concern c { doc /* It shall. */ require constraint { false } } ${req('require constraint { true } frame concern c;')} ${plain}`],
+    ['framed concern', `concern c { doc /* It shall. */ require constraint { false } } ${req('require constraint { true } frame c;')} ${plain}`],
     ['objective constraint', `${req('require constraint { true }')} verification def T { objective { verify r; require constraint { false } } }`],
     ['returned verdict', `${req('require constraint { true }')} verification def T { objective { verify r; } return verdict : VerdictKind = VerdictKind::fail; }`],
   ])('%s', async (_n, body) => { expect((await verdict(body)).of('R').verdict).toBe('false'); });
@@ -58,6 +58,10 @@ describe('every constraint that SysML makes binding counts', () => {
     expect((await verdict(`${req('require constraint { false }')} verification def T { objective { verify r; } return verdict : VerdictKind = VerdictKind::pass; }`)).of('R').verdict).toBe('false');
   });
 });
+it.each([
+  ['a failing sub-case', `${req('require constraint { true }')} ${req('require constraint { false }', 'S', 's1')} verification def T { objective { verify r; } verification sub { objective { verify s1; } } }`],
+  ['a verdict set by bind', `${req('require constraint { true }')} verification def T { objective { verify r; } return verdict : VerdictKind; bind verdict = VerdictKind::fail; }`],
+])('%s is never ignored: the case is not true', async (_n, body) => { expect((await verdict(body)).of('R').verdict).not.toBe('true'); });
 it('refuses a commit that is not based on the branch head, so merged work cannot be undone unseen', async () => {
   const p = (await k.call('POST', '/projects', { '@type': 'Project', name: 'P' })).body['@id'];
   const branchId = (await k.call('GET', `/projects/${p}/branches`)).body[0]['@id'];

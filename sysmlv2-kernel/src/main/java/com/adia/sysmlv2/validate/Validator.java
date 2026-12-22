@@ -13,5 +13,6 @@ public final class Validator {
 		new RequirementRules(workspace).run();
 		new UnitRules(workspace).run();
 		new ToolRules(workspace).run();
+		new TemperatureRules(workspace).run();
 	}
 }

@@ -153,9 +153,9 @@ public final class Matrix {
 		}
 		Verdict verdict = Verdict.all(verdicts);
 		Set<Element> read = reading.get(caseElement);
-		if (read != null && verifies.stream().noneMatch(read::contains)) {
-			// A measurement that decides nothing in the whole case must not read as a pass.
-			if (read.isEmpty()) verdict = Verdict.UNDETERMINED;
+		if (read != null && !read.containsAll(verifies)) {
+			// In a case that measures, a requirement no measurement enters must not read as a pass.
+			if (verdict != Verdict.FALSE) verdict = Verdict.UNDETERMINED;
 			message = ModelEvaluator.MEASURED_UNUSED;
 		}
 		return new Cell(caseElement.id, verdict, constraints, message);

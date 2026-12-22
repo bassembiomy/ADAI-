@@ -143,6 +143,52 @@ check('concurrent commit status', [...new Set(commits.map((c) => c.status))], [2
 check('no commit lost', (await second.call('GET', `/projects/${project}/commits`)).body.length, 20);
 
 second.stop();
+
+/* Every operator and function given a value that was never set. */
+{
+  const unsetModel = `package U {
+	private import ScalarValues::*; private import BaseFunctions::*; private import DataFunctions::*; private import NumericalFunctions::*;
+	private import SequenceFunctions::*; private import CollectionFunctions::*; private import ControlFunctions::*; private import StringFunctions::*;
+	private import BooleanFunctions::*; private import TrigFunctions::*; private import RationalFunctions::gcd;
+	private import RationalFunctions::floor; private import RationalFunctions::round; private import RealFunctions::sqrt;
+	private import RealFunctions::ToReal; private import RealFunctions::ToInteger;
+	enum def Mode { enum ok; enum fault; }
+	part def D { attribute mode : Mode; attribute n : Real; attribute flag : Boolean; attribute text : String; ref part other : D; }
+	part d : D;
+}
+`;
+  const unsetFiles = [{ path: 'u.sysml', text: unsetModel }];
+  const u = await post('/analyze', { files: unsetFiles });
+  const contextId = u.elements.find((e) => e.qualifiedName === 'U::d').id;
+  const ask = (expression) => post('/expression', { files: unsetFiles, contextId, expression });
+  const unset = [
+    // operators
+    'mode == Mode::ok', 'mode != Mode::ok', 'mode === Mode::ok', 'mode !== Mode::ok', 'n == 1', 'n != 1', 'n == n', 'other != other',
+    'n < 1', 'n > 1', 'n <= 1', 'n >= 1', 'n + 1', '1 - n', 'n * 2', 'n / 2', 'n % 2', 'n ** 2', 'n ^ 2', '-n', '+n', 'n..3',
+    'not flag', 'flag and true', 'true and flag', 'flag or false', 'false or flag', 'flag xor true', 'flag implies false', 'true implies flag',
+    'flag & true', 'flag | false', 'if flag? 1 else 2', 'if true? n else 2', '(n, 1)', 'n#(1)', '(1,2)#(n)', 'n ?? 2', 'flag == false',
+    // functions
+    'size(mode)', 'isEmpty(n)', 'notEmpty(n)', 'sum((1, n))', 'product((2, n))', 'max(n, 1)', 'min(1, n)', 'includes((1,2), n)',
+    'excludes((1,2), n)', 'including((1), n)', 'excluding((1,2), n)', 'union((1), n)', 'intersection((1), n)', 'includesOnly((1), n)',
+    'equals((1), n)', 'same(n, 1)', 'head(n)', 'tail(n)', 'last(n)', 'subsequence((1,2,3), n)', 'includingAt((1), 2, n)',
+    'excludingAt((1,2), n)', 'abs(n)', 'floor(n)', 'round(n)', 'sqrt(n)', 'isZero(n)', 'isUnit(n)', 'gcd(n, 2)', 'sin(n)', 'cos(n)',
+    'tan(n)', 'arcsin(n)', 'arccos(n)', 'arctan(n)', 'deg(n)', 'rad(n)', 'ToString(n)', 'ToBoolean(text)', 'ToReal(text)',
+    'ToInteger(n)', 'Length(text)', 'Substring(text, 1, 2)', 'allTrue((true, flag))', 'anyTrue((false, flag))',
+    'n->sum()', '(1,2)->forAll{in x; x > n}', '(1,2)->exists{in x; x > n}', '(1,2)->select{in x; x > n}', '(1,2)->reject{in x; x > n}',
+    '(1,2)->collect{in x; x + n}', '(1,2)->reduce{in a; in b; a + b + n}', '(1,2)->minimize{in x; x * n}', '(1,2).?{in x; x > n}',
+  ];
+  for (const expression of unset) {
+    const result = await ask(expression);
+    check(`unset: ${expression}`, [result.undetermined, /has no value/.test(result.message ?? '')], [true, true]);
+  }
+  // The other operand decides, and only there is an unknown one harmless.
+  for (const [expression, value] of [['false and flag', false], ['flag and false', false], ['true or flag', true], ['flag or true', true],
+    ['false implies flag', true], ['flag implies true', true], ['(1,2)->exists{in x; x > 1 or flag}', true], ['null == null', true],
+    ['size(())', 0], ['null ?? 2', 2]]) {
+    check(`decided: ${expression}`, (await ask(expression)).value, value);
+  }
+}
+
 kernel.stop();
 rmSync(data, { recursive: true, force: true });
 console.log(failures.length ? failures.join('\n') : 'all checks passed');

@@ -14,7 +14,18 @@ public final class Instance {
 	/** Values given from outside: parameters and subjects. */
 	final Map<Element, Object> bound = new IdentityHashMap<>(1);
 
+	/**
+	 * True for a value or reference feature that was never set. It can be navigated, since its own
+	 * features may state values, but it is not itself a value.
+	 */
+	final boolean unset;
+
 	Instance(Element element, Instance parent, String path) {
+		this(element, parent, path, false);
+	}
+
+	Instance(Element element, Instance parent, String path, boolean unset) {
+		this.unset = unset;
 		this.element = element;
 		this.parent = parent;
 		this.path = path;

@@ -8,6 +8,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
@@ -117,10 +118,21 @@ public final class Repository {
 
 	public Commit commitFiles(String project, String branchId, String description, String author,
 			List<SourceFile> files, Object attachments) {
+		return commitFiles(project, branchId, description, author, files, attachments, false, null);
+	}
+
+	/** With {@code checkBase}, the commit is refused unless the branch head is still {@code base}. */
+	public Commit commitFiles(String project, String branchId, String description, String author,
+			List<SourceFile> files, Object attachments, boolean checkBase, Object base) {
 		Map<String, Object> kept = Attachments.of(attachments);
 		return store.locked(project, () -> {
 			ProjectState state = store.state(project);
 			ProjectState.Branch branch = branch(state, branchId);
+			if (checkBase && !Objects.equals(base, branch.head())) {
+				Map<String, Object> details = new LinkedHashMap<>();
+				details.put("headCommitId", branch.head());
+				throw new CmException(409, "STALE_BASE", "the branch has moved since the model was read", details);
+			}
 			List<String> previous = branch.head() == null ? List.of() : List.of(branch.head());
 			return add(state, branch, description, author, previous, files, kept);
 		});

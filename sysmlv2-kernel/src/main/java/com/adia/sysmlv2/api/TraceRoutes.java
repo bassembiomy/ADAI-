@@ -20,6 +20,7 @@ import com.adia.sysmlv2.resolve.Workspace;
 import com.adia.sysmlv2.syntax.Parsers;
 import com.adia.sysmlv2.trace.Matrix;
 import com.adia.sysmlv2.trace.TraceGraph;
+import com.adia.sysmlv2.validate.Validator;
 
 /** The /adia/v1 routes that compute over a model: evaluation, matrix, thread, impact, format. */
 final class TraceRoutes {
@@ -59,6 +60,7 @@ final class TraceRoutes {
 	private Object evaluate(Request request) {
 		Map<?, ?> body = request.object();
 		Workspace workspace = workspace(body);
+		Validator.validate(workspace);
 		ModelEvaluator evaluator = new ModelEvaluator(workspace, overrides(body.get("overrides")));
 		Evaluation evaluation = evaluator.evaluate(element(workspace, body, "targetId"));
 		Map<String, Object> out = ElementView.object("verdict", evaluation.verdict().text(), "constraints",
@@ -122,7 +124,9 @@ final class TraceRoutes {
 		} else if (body.get("results") != null) {
 			throw ApiException.badRequest("'results' must be an object");
 		}
-		Matrix.Result matrix = Matrix.build(workspace(body), results);
+		Workspace workspace = workspace(body);
+		Validator.validate(workspace);
+		Matrix.Result matrix = Matrix.build(workspace, results);
 		return ElementView.object("cases", matrix.cases().stream().map(TraceRoutes::column).toList(), "rows",
 				matrix.rows().stream().map(TraceRoutes::row).toList());
 	}

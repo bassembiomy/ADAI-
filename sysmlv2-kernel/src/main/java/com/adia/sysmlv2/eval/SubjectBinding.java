@@ -60,7 +60,7 @@ final class SubjectBinding {
 		if (caseSubject != null) {
 			Element valued = evaluator.valued(caseSubject);
 			if (valued != null) {
-				return List.of(attempt(() -> evaluator.evaluate(valued.value.expr, evaluator.instance(valued.owner))));
+				return List.of(attempt(() -> evaluator.raw(valued.value.expr, evaluator.instance(valued.owner), Map.of())));
 			}
 			if (isSpecific(caseSubject)) return List.of(attempt(() -> evaluator.instance(caseSubject)));
 			types = declaredTypes(caseSubject);
@@ -79,7 +79,7 @@ final class SubjectBinding {
 			boolean conforms = types.stream().allMatch(type -> evaluator.resolver.conforms(by, type));
 			if (!conforms) continue;
 			values.add(attempt(() -> by.value != null
-					? evaluator.evaluate(by.value.expr, evaluator.instance(by.owner)) : evaluator.instance(by)));
+					? evaluator.raw(by.value.expr, evaluator.instance(by.owner), Map.of()) : evaluator.instance(by)));
 		}
 		if (values.isEmpty() && !types.isEmpty()) return List.of(attempt(() -> evaluator.instance(caseSubject)));
 		return values;

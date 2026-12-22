@@ -249,12 +249,15 @@ final class CmRoutes {
 		Map<?, ?> body = r.object();
 		Commit commit = repository.commitFiles(r.param("p"), text(body, "branchId", null),
 				text(body, "description", ""), text(body, "author", ""), Request.files(body),
-				body.get("attachments"));
+				body.get("attachments"), body.containsKey("baseCommitId"), body.get("baseCommitId"));
 		return Reply.created(commit(r.param("p"), commit));
 	}
 
 	private Object files(Request r) {
-		Commit commit = repository.commit(r.param("p"), r.param("c"));
+		return snapshot(repository.commit(r.param("p"), r.param("c")));
+	}
+
+	private static Map<String, Object> snapshot(Commit commit) {
 		Map<String, Object> out = ElementView.object("files",
 				commit.files().stream().map(f -> ElementView.object("path", f.path, "text", f.text)).toList());
 		if (commit.attachments() != null) out.put("attachments", commit.attachments());
@@ -265,7 +268,11 @@ final class CmRoutes {
 		Map<?, ?> body = r.object();
 		Repository.MergeOutcome outcome = repository.merge(r.param("p"), text(body, "sourceBranchId", null),
 				text(body, "targetBranchId", null), text(body, "author", ""), this::errors);
-		if (outcome.commit() != null) return Reply.created(commit(r.param("p"), outcome.commit()));
+		if (outcome.commit() != null) {
+			Map<String, Object> merged = new LinkedHashMap<>(commit(r.param("p"), outcome.commit()));
+			merged.putAll(snapshot(outcome.commit()));
+			return Reply.created(merged);
+		}
 		List<Object> conflicts = new ArrayList<>();
 		outcome.conflicts().forEach(c -> conflicts.add(ElementView.object("file", c.file(), "qualifiedName",
 				c.element(), "message", c.message())));

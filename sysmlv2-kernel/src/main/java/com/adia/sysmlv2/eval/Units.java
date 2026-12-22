@@ -37,7 +37,7 @@ final class Units {
 	/** An interval scale: the value of its zero point and of one step, in coherent units. */
 	record Scale(Quantity step, double zero) {
 		Quantity at(double reading) {
-			return Quantity.finite(zero + reading * step.value(), step.dimension());
+			return Quantity.finite(zero + reading * step.value(), step.dimension()).as(Quantity.Temperature.ABSOLUTE);
 		}
 	}
 

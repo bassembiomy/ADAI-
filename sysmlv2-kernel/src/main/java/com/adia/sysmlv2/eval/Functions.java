@@ -25,19 +25,26 @@ final class Functions {
 		if (target == null) throw new Undetermined("'" + x.ref.text + "' is not resolved");
 		if (".".equals(x.op)) {
 			// receiver.f(arguments): the receiver is the first operand.
-			Object receiver = evaluator.evaluate(x.args.get(0), context, locals);
+			Object receiver = evaluator.raw(x.args.get(0), context, locals);
 			return onReceiver(receiver, target, x, 1, context, locals);
 		}
 		if (x.kind == Expr.Kind.INVOKE && x.ref.segments.stream().anyMatch(s -> s.chained)) {
 			return onReceiver(evaluator.receiver(x.ref, context, locals), target, x, 0, context, locals);
 		}
 		if (target.isLibrary) return libraryCall(target, x, context, locals);
-		return call(target, values(x, 0, context, locals), x, 0, declaringInstance(target, context));
+		return call(target, arguments(x, 0, context, locals), x, 0, declaringInstance(target, context));
 	}
 
 	private List<Object> values(Expr x, int from, Instance context, Map<Element, Object> locals) {
 		List<Object> values = new ArrayList<>();
 		for (int i = from; i < x.args.size(); i++) values.add(evaluator.evaluate(x.args.get(i), context, locals));
+		return values;
+	}
+
+	/** Arguments of a calculation in the model, which may only navigate into them. */
+	private List<Object> arguments(Expr x, int from, Instance context, Map<Element, Object> locals) {
+		List<Object> values = new ArrayList<>();
+		for (int i = from; i < x.args.size(); i++) values.add(evaluator.raw(x.args.get(i), context, locals));
 		return values;
 	}
 
@@ -47,7 +54,7 @@ final class Functions {
 			throw new Undetermined("'" + feature.name + "' cannot be invoked on a plain value");
 		}
 		Element function = evaluator.effective(instance.element, feature);
-		return call(function, values(x, from, context, locals), x, from, instance);
+		return call(function, arguments(x, from, context, locals), x, from, instance);
 	}
 
 	/** The occurrence among the context's owners that declares the calculation, else its declared one. */
@@ -133,6 +140,11 @@ final class Functions {
 		boolean vectorSum = from.equals("VectorFunctions") && (name.equals("sum") || name.equals("sum0"));
 		if (from.equals("ComplexFunctions") || from.equals("OccurrenceFunctions") || vectorSum) {
 			throw new Undetermined("function " + from + "::" + name + " is not supported");
+		}
+		if (name.equals("PassIf")) {
+			boolean passing = Evaluator.truth(evaluator.evaluate(x.args.get(0), context, locals));
+			Element literal = evaluator.resolver.find("VerificationCases::VerdictKind::" + (passing ? "pass" : "fail"));
+			if (literal != null) return literal;
 		}
 		if (x.args.isEmpty()) throw new Undetermined("'" + name + "' needs an argument");
 		Object first = evaluator.evaluate(x.args.get(0), context, locals);
