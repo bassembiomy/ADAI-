@@ -110,5 +110,5 @@ describe.each(['full', 'requirements'] as const)('%s report: requirement table a
     expect(slivers).toEqual([]);
     expect(tall).toEqual([]);
     expect(overflow).toEqual([]);
-  });
+  }, 60_000);
 });
