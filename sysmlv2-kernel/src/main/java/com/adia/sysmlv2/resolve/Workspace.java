@@ -1,7 +1,10 @@
 package com.adia.sysmlv2.resolve;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
 
 import com.adia.sysmlv2.library.Library;
 import com.adia.sysmlv2.model.Diagnostic;
@@ -18,6 +21,13 @@ public final class Workspace {
 	public final List<Element> elements = new ArrayList<>();
 	public final List<Diagnostic> diagnostics = new ArrayList<>();
 	public final Resolver resolver;
+
+	private final Map<Class<?>, Object> derived = new HashMap<>();
+
+	/** An index computed from this workspace, built once and shared by everything that evaluates it. */
+	public <T> T derived(Class<T> type, Function<Workspace, T> build) {
+		return type.cast(derived.computeIfAbsent(type, k -> build.apply(this)));
+	}
 
 	public Workspace(Library library, List<SourceFile> files) {
 		for (SourceFile file : files) roots.add(Parsers.parse(file, false, diagnostics));

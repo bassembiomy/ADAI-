@@ -1,0 +1,303 @@
+package com.adia.sysmlv2.eval;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import com.adia.sysmlv2.Deadline;
+import com.adia.sysmlv2.model.Element;
+import com.adia.sysmlv2.model.Expr;
+import com.adia.sysmlv2.model.Ref;
+import com.adia.sysmlv2.resolve.Resolver;
+import com.adia.sysmlv2.resolve.Workspace;
+
+/**
+ * What the model states about a value besides the feature's own value: binding connectors, single
+ * valued subsetting and reference subsetting, and asserted equalities. Each holds in one usage
+ * context, so a feature is identified by its path of features from a namespace. Paths use the most
+ * general redefined feature, so that it does not matter which redefinition names it.
+ */
+final class Bindings {
+	/** A value some statement requires a feature to have, computed in the context it is stated in. */
+	record Required(Expr expression, List<Element> context, boolean portion) {
+	}
+
+	/** Everything that is equal to one feature: its paths, and the values required of them. */
+	record Group(List<List<Element>> paths, List<Required> required) {
+	}
+
+	private static final int MAX_NODES = 200_000;
+	private static final int MAX_PATH = 30;
+
+	private final Resolver resolver;
+	private final Map<List<Element>, List<List<Element>>> equal = new HashMap<>();
+	private final Map<List<Element>, List<Required>> required = new HashMap<>();
+	/** Paths something is stated about that cannot be followed, with the reason. */
+	private final Map<List<Element>, String> unknown = new HashMap<>();
+	private final Map<Element, Boolean> relevant = new IdentityHashMap<>();
+	private int nodes;
+	/** Set when a search met an element it was already searching. */
+	private boolean cut;
+	private final Set<Element> searching = Collections.newSetFromMap(new IdentityHashMap<>());
+
+	static Bindings of(Workspace workspace) {
+		return workspace.derived(Bindings.class, Bindings::new);
+	}
+
+	private Bindings(Workspace workspace) {
+		this.resolver = workspace.resolver;
+		if (workspace.elements.stream().noneMatch(this::states)) return;
+		for (Element root : workspace.roots) namespace(root);
+	}
+
+	boolean isEmpty() {
+		return equal.isEmpty() && required.isEmpty() && unknown.isEmpty() && nodes <= MAX_NODES;
+	}
+
+	/** The redefined feature that stands for all its redefinitions. */
+	static Element canonical(Resolver resolver, Element feature) {
+		Element current = feature;
+		for (int i = 0; i < 100; i++) {
+			List<Element> redefined = resolver.redefinedFeatures(current);
+			if (redefined.isEmpty() || redefined.get(0).isLibrary) return current;
+			current = redefined.get(0);
+		}
+		return current;
+	}
+
+	/** Why nothing can be said about a path, or null. Covers the features that contain it. */
+	String unknown(List<Element> path) {
+		if (nodes > MAX_NODES) return "the structure is too large to follow its bindings";
+		for (int i = path.size(); i > 0; i--) {
+			String reason = unknown.get(path.subList(0, i));
+			if (reason != null) return reason;
+		}
+		return null;
+	}
+
+	/** The group of a path, or null if nothing is stated about it. */
+	Group group(List<Element> path) {
+		Set<List<Element>> found = new LinkedHashSet<>();
+		List<Required> values = new ArrayList<>();
+		Deque<List<Element>> pending = new ArrayDeque<>();
+		pending.add(path);
+		found.add(path);
+		while (!pending.isEmpty() && found.size() < 1000) {
+			List<Element> next = pending.pop();
+			values.addAll(required.getOrDefault(next, List.of()));
+			// An equality between two structures also equates the features inside them.
+			for (int i = next.size(); i > 0; i--) {
+				for (List<Element> other : equal.getOrDefault(next.subList(0, i), List.of())) {
+					List<Element> moved = new ArrayList<>(other);
+					moved.addAll(next.subList(i, next.size()));
+					if (moved.size() <= MAX_PATH && found.add(moved)) pending.add(moved);
+				}
+			}
+		}
+		if (found.size() >= 1000) unknown.put(path, "too many features are bound together");
+		return found.size() == 1 && values.isEmpty() ? null : new Group(List.copyOf(found), values);
+	}
+
+	/* ---- collecting ---- */
+
+	private boolean states(Element e) {
+		return switch (e.metaclass) {
+			case "BindingConnectorAsUsage", "BindingConnector", "AssertConstraintUsage" -> true;
+			default -> isAlias(e) || e.portionKind != null || e.isVariation;
+		};
+	}
+
+	/** A feature that by subsetting or reference subsetting is the same as another. */
+	private static boolean isAlias(Element e) {
+		if (e.role != null || e.specializes.isEmpty() && e.references.isEmpty() && e.chains.isEmpty()) return false;
+		boolean data = e.metaclass.equals("AttributeUsage") || e.metaclass.equals("ReferenceUsage")
+				|| e.metaclass.equals("Feature");
+		return data || (e.isReference || e.isEnd)
+				&& (e.metaclass.equals("PartUsage") || e.metaclass.equals("ItemUsage"));
+	}
+
+	private static boolean single(Element e) {
+		return e.multiplicity == null || e.multiplicity.text.equals("1") || e.multiplicity.text.equals("1..1");
+	}
+
+	private void namespace(Element namespace) {
+		for (Element child : namespace.children) {
+			if (child.isNamespaceOnly()) namespace(child);
+			else {
+				stated(child, List.of(), List.of());
+				if (child.isFeature() || child.isDefinition()) {
+					walk(List.of(canonical(resolver, child)), List.of(child), child);
+				}
+			}
+		}
+	}
+
+	private void walk(List<Element> path, List<Element> actual, Element element) {
+		if (path.size() > MAX_PATH || nodes > MAX_NODES || !relevant(element)) return;
+		if (++nodes % 512 == 0) Deadline.check();
+		List<Element> members = new ArrayList<>();
+		Set<Element> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+		for (Element type : closure(element)) {
+			for (Element child : type.children) {
+				if (child.isFeature() && !seen.add(canonical(resolver, child))) continue;
+				members.add(child);
+			}
+		}
+		for (Element member : members) {
+			stated(member, path, actual);
+			if (!member.isFeature() || member.isDefinition() || member.metaclass.startsWith("Metadata")) continue;
+			List<Element> next = plus(path, canonical(resolver, member));
+			// A portion of an occurrence restates features for part of its life only.
+			if (member.portionKind != null) portion(path, actual, member);
+			if (member.isVariation && member.value == null) {
+				unknown.put(next, "'" + member.name + "' is a variation and no variant is chosen");
+			}
+			if (!actual.contains(member)) walk(next, plus(actual, member), member);
+		}
+	}
+
+	/** What holds during part of an occurrence's life must agree with what holds during all of it. */
+	private void portion(List<Element> occurrence, List<Element> actual, Element portion) {
+		for (Element child : portion.children) {
+			if (child.isFeature() && child.value != null && !resolver.redefinedFeatures(child).isEmpty()) {
+				require(plus(occurrence, canonical(resolver, child)),
+						new Required(child.value.expr, plus(actual, portion), true));
+			}
+		}
+	}
+
+	private static List<Element> plus(List<Element> list, Element last) {
+		List<Element> result = new ArrayList<>(list.size() + 1);
+		result.addAll(list);
+		result.add(last);
+		return List.copyOf(result);
+	}
+
+	private Set<Element> closure(Element element) {
+		Set<Element> result = new LinkedHashSet<>();
+		List<Element> pending = new ArrayList<>(List.of(element));
+		for (int i = 0; i < pending.size(); i++) {
+			Element next = pending.get(i);
+			if (next.isLibrary || !result.add(next)) continue;
+			pending.addAll(resolver.generals(next));
+		}
+		return result;
+	}
+
+	/** Whether anything is stated within an element's structure. */
+	private boolean relevant(Element element) {
+		Boolean known = relevant.get(element);
+		if (known != null) return known;
+		if (!searching.add(element)) {
+			cut = true;
+			return false;
+		}
+		boolean outer = cut;
+		cut = false;
+		boolean found = closure(element).stream().flatMap(type -> type.children.stream())
+				.anyMatch(c -> states(c) || c.isFeature() && !c.isDefinition() && relevant(c));
+		searching.remove(element);
+		// Nothing found is only final when no part of the search was skipped as already under way.
+		if (found || !cut || searching.isEmpty()) relevant.put(element, found);
+		cut |= outer;
+		return found;
+	}
+
+	/** Records what one member of the context {@code path} states. */
+	private void stated(Element member, List<Element> path, List<Element> actual) {
+		switch (member.metaclass) {
+			case "BindingConnectorAsUsage", "BindingConnector" -> binding(member, path, actual);
+			case "AssertConstraintUsage" -> {
+				if (!member.isNegated && member.expression != null) equalities(member.expression, path, actual);
+			}
+			default -> {
+				if (isAlias(member)) alias(member, path, actual);
+			}
+		}
+	}
+
+	private void binding(Element binding, List<Element> path, List<Element> actual) {
+		List<Ref> ends = binding.ends.stream().map(end -> end.ref).filter(ref -> ref != null).toList();
+		if (ends.size() != 2) return;
+		List<Element> a = end(ends.get(0), path, actual);
+		List<Element> b = end(ends.get(1), path, actual);
+		if (a != null && b != null) equate(a, b);
+		else if (a != null) unknown.put(a, "'" + ends.get(1).text + "' is not resolved");
+		else if (b != null) unknown.put(b, "'" + ends.get(0).text + "' is not resolved");
+	}
+
+	private void alias(Element member, List<Element> path, List<Element> actual) {
+		for (List<Ref> refs : List.of(member.specializes, member.references, member.chains)) {
+			for (Ref ref : refs) {
+				Element target = ref.target;
+				// Subsetting a many-valued feature only says the member is one of its values.
+				if (target == null || target.isLibrary || !target.isFeature() || !single(target) || !single(member)
+						|| member.isEnd && refs != member.references) continue;
+				List<Element> other = end(ref, path, actual);
+				if (other != null) equate(plus(path, canonical(resolver, member)), other);
+			}
+		}
+	}
+
+	private void equalities(Expr x, List<Element> path, List<Element> actual) {
+		if (x.kind != Expr.Kind.BINARY) return;
+		if (x.op.equals("and") || x.op.equals("&")) {
+			x.args.forEach(arg -> equalities(arg, path, actual));
+			return;
+		}
+		if (!x.op.equals("==") && !x.op.equals("===")) return;
+		List<Element> left = feature(x.args.get(0), path, actual);
+		List<Element> right = feature(x.args.get(1), path, actual);
+		if (left != null && right != null) equate(left, right);
+		else if (left != null) require(left, new Required(x.args.get(1), actual, false));
+		else if (right != null) require(right, new Required(x.args.get(0), actual, false));
+	}
+
+	/** The path an expression names, or null if it is not the name of a feature. */
+	private List<Element> feature(Expr x, List<Element> path, List<Element> actual) {
+		if (x.kind != Expr.Kind.NAME || x.ref.target == null) return null;
+		Element target = x.ref.target;
+		boolean literal = target.owner != null && target.owner.metaclass.equals("EnumerationDefinition");
+		return target.isFeature() && !target.isLibrary && !literal ? end(x.ref, path, actual) : null;
+	}
+
+	/** The path a reference stands for when written in the context {@code path}. */
+	private List<Element> end(Ref ref, List<Element> path, List<Element> actual) {
+		List<Element> steps = new ArrayList<>(2);
+		for (int i = 0; i < ref.segments.size(); i++) {
+			boolean last = i + 1 == ref.segments.size() || ref.segments.get(i + 1).chained;
+			if (!last) continue;
+			Element target = ref.segments.get(i).target;
+			if (target == null) return null;
+			steps.add(target);
+		}
+		if (steps.isEmpty()) return null;
+		Element owner = steps.get(0).owner;
+		List<Element> result = new ArrayList<>();
+		if (owner != null && !owner.isNamespaceOnly()) {
+			int depth = actual.size();
+			while (depth > 0 && actual.get(depth - 1) != owner && !resolver.conforms(actual.get(depth - 1), owner)) depth--;
+			if (depth > 0) result.addAll(path.subList(0, depth));
+			else result.add(canonical(resolver, owner));
+		}
+		steps.forEach(step -> result.add(canonical(resolver, step)));
+		return List.copyOf(result);
+	}
+
+	private void equate(List<Element> a, List<Element> b) {
+		if (a.equals(b)) return;
+		equal.computeIfAbsent(a, k -> new ArrayList<>(1)).add(b);
+		equal.computeIfAbsent(b, k -> new ArrayList<>(1)).add(a);
+	}
+
+	private void require(List<Element> path, Required value) {
+		required.computeIfAbsent(path, k -> new ArrayList<>(1)).add(value);
+	}
+}

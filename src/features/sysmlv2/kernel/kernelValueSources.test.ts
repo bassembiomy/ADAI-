@@ -1,0 +1,85 @@
+// Every construct that can give a feature a value, or require one of it, besides its own feature value. Each probe has an
+// own value that satisfies the requirement and another source that does not: it must never be true. Each twin states the
+// same construct with agreeing values and must be true, unless the construct is one the kernel does not execute.
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { startKernel, type KernelHandle } from './kernelTestClient';
+
+let k: KernelHandle;
+beforeAll(async () => { k = await startKernel(); }, 90_000);
+afterAll(async () => { await k?.stop(); });
+
+type Probe = { source: string; body: (value: string) => string; feature?: string };
+
+const MOTOR = 'part def Motor { attribute temp : Real default 20.0; attribute open : Real; }';
+
+const verdict = async (body: string, feature = 's.temp') => {
+  const text = `package M { private import ScalarValues::*;
+ requirement r { doc /* It shall. */ attribute y : Real; require constraint { y <= 100.0 } }
+ ${MOTOR}
+ ${body}
+ verification def T { objective { verify r { :>> y = ${feature}; } } } }`;
+  const reply = await k.call('POST', '/adia/v1/matrix', { files: [{ path: 'm.sysml', text }] });
+  return reply.body.rows[0].verdict as string;
+};
+
+/** A part with an own value of 20 and the construct under test stating another value. */
+const part = (members: string) => `part s { attribute temp : Real default 20.0; ${members} }`;
+
+const probes: Probe[] = [
+  { source: 'binding', body: v => part(`attribute hot : Real = ${v}; bind temp = hot;`) },
+  { source: 'binding between parts', body: v => `part def P { attribute a : Real = ${v}; } ${part('part p : P; bind p.a = temp;')}` },
+  { source: 'redefinition in the usage', body: v => `part def D { attribute temp : Real default 20.0; } part s : D { :>> temp = ${v}; }` },
+  { source: 'two redefinitions in one type', body: v => `part def D { attribute temp : Real; } part s : D { attribute a :>> temp = 20.0; attribute b :>> temp = ${v}; }` },
+  { source: 'conflicting inherited values', body: v => `part def D { attribute temp : Real; } part def A :> D { :>> temp = 20.0; } part def B :> D { :>> temp = ${v}; } part s : A, B;` },
+  { source: 'shorthand redefinition', body: v => `part def D { attribute temp : Real default 20.0; } part def E :> D { :>> temp = ${v}; } part s : E;` },
+  { source: 'subsetting', body: v => part(`attribute other : Real :> temp = ${v};`) },
+  { source: 'reference subsetting', body: v => part(`attribute hot : Real = ${v}; ref attribute mirror ::> temp; bind mirror = hot;`) },
+  { source: 'assignment', body: v => part(`action a { assign temp := ${v}; }`) },
+  { source: 'flow', body: v => `part s { attribute temp : Real := 20.0; action a { out o : Real = ${v}; } flow a.o to temp; }` },
+  { source: 'connector flow of items', body: v => `part s { attribute temp : Real := 20.0; attribute hot : Real = ${v}; flow from hot to temp; }` },
+  { source: 'bound ports', body: v => `port def Q { attribute t : Real; } part s { port p : Q { :>> t default 20.0; } port q : Q { :>> t = ${v}; } bind p = q; }`, feature: 's.p.t' },
+  { source: 'performed action parameter', body: v => part(`action def Set { out o : Real; } perform action set1 : Set { out o = temp; } action c { out o : Real = ${v}; } bind temp = c.o;`) },
+  { source: 'action output parameter', body: v => part(`action a { out o : Real = ${v}; } bind temp = a.o;`) },
+  { source: 'calculation result', body: v => part(`calc c { return res : Real = ${v}; } bind temp = c.res;`) },
+  { source: 'individual', body: v => `part def D { attribute temp : Real default 20.0; } individual part def I :> D { :>> temp = ${v}; } part s : I;` },
+  { source: 'snapshot', body: v => `part def D { attribute temp : Real default 20.0; } part s : D { snapshot part later :>> s { :>> temp = ${v}; } }` },
+  { source: 'timeslice', body: v => `part def D { attribute temp : Real default 20.0; } part s : D { timeslice part span :>> s { :>> temp = ${v}; } }` },
+  { source: 'variant', body: v => `part def D { attribute temp : Real default 20.0; } part s : D { variation attribute :>> temp { variant attribute low = 20.0; variant attribute high = ${v}; } }` },
+  { source: 'constructor argument', body: v => `part def D { attribute temp : Real default 20.0; } part s { part d : D = new D(temp = ${v}); }`, feature: 's.d.temp' },
+  { source: 'whole part value', body: v => `part def D { attribute temp : Real default 20.0; } part spare : D { :>> temp = ${v}; } part s { part d : D = spare; }`, feature: 's.d.temp' },
+  { source: 'asserted equality with a value', body: v => part(`assert constraint { temp == ${v} }`) },
+  { source: 'asserted equality with a feature', body: v => part(`attribute hot : Real = ${v}; assert constraint { hot == temp }`) },
+  { source: 'asserted equality in a definition', body: v => `part def D { attribute temp : Real default 20.0; attribute hot : Real = ${v}; assert constraint { temp == hot } } part s : D;` },
+  { source: 'multiplicity', body: v => `part s { attribute temp : Real [${v === '20.0' ? 1 : 2}] = 20.0; }` },
+  { source: 'initial value then binding', body: v => `part s { attribute temp : Real := 20.0; attribute hot : Real = ${v}; bind temp = hot; }` },
+];
+
+// Constructs whose twin cannot be decided: behaviour is not executed, and several of them leave the value open by design.
+const UNDECIDED = new Set(['assignment', 'flow', 'connector flow of items', 'performed action parameter', 'action output parameter', 'calculation result', 'variant']);
+
+describe('value sources', () => {
+  it.each(probes)('$source cannot be overlooked', async ({ source, body, feature }) => {
+    expect(await verdict(body('150.0'), feature), source).not.toBe('true');
+    if (!UNDECIDED.has(source)) expect(await verdict(body('20.0'), feature), `${source} agreeing`).toBe('true');
+  });
+
+  // A connection or interface links its ends; only a binding or a flow gives one end the other's value.
+  it('does not equate the features of connected ports', async () => {
+    const model = `port def Q { attribute t : Real; } part def P { port q : Q { :>> t default 20.0; } }
+     part def R { port q : ~Q { :>> t = 150.0; } } part s { part p : P; part h : R; interface p.q to h.q; }`;
+    expect(await verdict(model, 's.p.q.t')).toBe('true');
+  });
+
+  it('follows a binding through a structure that contains itself', async () => {
+    const model = (value: string) => `part def A { part b : B; attribute hot : Real = ${value}; part motor : Motor; bind motor.temp = hot; }
+     part def B { part a : A; } part p1 : A; part s : B;`;
+    expect(await verdict(model('150.0'), 's.a.motor.temp')).toBe('false');
+    expect(await verdict(model('50.0'), 's.a.motor.temp')).toBe('true');
+  });
+
+  it('keeps a value in one occurrence out of its siblings', async () => {
+    const model = `part s { attribute hot : Real = 150.0; part motor : Motor; part spare : Motor; bind spare.temp = hot; }`;
+    expect(await verdict(model, 's.motor.temp')).toBe('true');
+    expect(await verdict(model, 's.spare.temp')).toBe('false');
+  });
+});

@@ -2,6 +2,7 @@ package com.adia.sysmlv2.eval;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
@@ -43,6 +44,10 @@ public final class Evaluator {
 	private Instance scope;
 	/** What behaviour writes; its stated values are only start values. */
 	private Writes writes;
+	/** Equalities the model states between features of a usage context. */
+	private Bindings bindings;
+	private final Set<List<Element>> solving = new HashSet<>();
+	private final Map<List<Element>, List<Element>> competing = new HashMap<>();
 	/** Features whose reading is to be noticed, and whether one was read since they were set. */
 	private Collection<Element> watched = List.of();
 	private boolean watchedRead;
@@ -62,6 +67,10 @@ public final class Evaluator {
 		Instance result = new Instance(element, parent, "");
 		declared.put(element, result);
 		return result;
+	}
+
+	void bindings(Bindings stated) {
+		bindings = stated;
 	}
 
 	void writes(Writes written) {
@@ -291,6 +300,40 @@ public final class Evaluator {
 		return feature;
 	}
 
+	/**
+	 * The redefinitions that state the value of a feature of an occurrence. There are several when
+	 * none of them overrides the others, and then all of them hold.
+	 */
+	private List<Element> valueSources(Element feature, Element within) {
+		Element root = Bindings.canonical(resolver, feature);
+		List<Element> found = competing.computeIfAbsent(List.of(within, root), k -> competing(within, root));
+		if (found.size() > 1) return found;
+		Element valued = valued(feature);
+		return valued == null ? List.of() : List.of(valued);
+	}
+
+	private List<Element> competing(Element within, Element root) {
+		List<Element> found = new ArrayList<>();
+		List<Element> pending = new ArrayList<>(List.of(within));
+		Set<Element> seen = new HashSet<>();
+		for (int i = 0; i < pending.size(); i++) {
+			Element type = pending.get(i);
+			if (type.isLibrary || !seen.add(type)) continue;
+			for (Element child : type.children) {
+				if (child.isFeature() && child.value != null && child != root
+						&& resolver.redefinesOrIs(child, root)) found.add(child);
+			}
+			pending.addAll(resolver.generals(type));
+		}
+		return found.stream().filter(c -> found.stream().noneMatch(other -> other != c && overrides(other, c))).toList();
+	}
+
+	private boolean overrides(Element redefinition, Element other) {
+		if (redefinition.owner == other.owner) return false;
+		return resolver.redefinesOrIs(redefinition, other)
+				|| other.owner != null && resolver.conforms(redefinition.owner, other.owner);
+	}
+
 	/** Applies a calculation of an occurrence to values given by position. */
 	Object apply(Element function, List<Object> values, Instance owner) {
 		return functions.apply(function, values, owner);
@@ -308,16 +351,166 @@ public final class Evaluator {
 				return bound.getValue();
 			}
 		}
+		if (bindings != null && !bindings.isEmpty()) {
+			Object shared = shared(feature, owner);
+			if (shared != null) return counted(feature, checked(feature, shared));
+		}
 		requireUnwritten(feature);
+		if (feature.isVariation && feature.value == null) {
+			throw new Undetermined("'" + feature.name + "' is a variation and no variant is chosen");
+		}
 		String key = System.identityHashCode(feature) + ":" + System.identityHashCode(owner);
 		if (!active.add(key)) throw new Undetermined("'" + feature.name + "' is defined in terms of itself");
 		try {
-			Element valued = valued(feature);
-			if (valued != null) return checked(feature, raw(valued.value.expr, owner, Map.of()));
+			List<Element> sources = valueSources(feature, owner.element);
+			if (!sources.isEmpty()) {
+				List<Object> values = new ArrayList<>(sources.size());
+				for (Element source : sources) values.add(raw(source.value.expr, owner, Map.of()));
+				return counted(feature, checked(feature, values.size() == 1 ? values.get(0) : agreed(feature, values)));
+			}
 			return unvalued(feature, owner, path);
 		} finally {
 			active.remove(key);
 		}
+	}
+
+	/** A value must agree with the number of values the feature is declared to have. */
+	private Object counted(Element feature, Object value) {
+		if (feature.multiplicity == null) return value;
+		int count = value instanceof List<?> list ? list.size() : 1;
+		Long lower = bound(feature, true);
+		Long upper = bound(feature, false);
+		if (lower != null && count < lower || upper != null && count > upper) {
+			throw new Undetermined("'" + feature.name + "' has " + count + " value(s) but is declared with ["
+					+ feature.multiplicity.text + "]");
+		}
+		return value;
+	}
+
+	/* ---- bound features ---- */
+
+	/** A feature of one occurrence together with the path that identifies it. */
+	private record Member(Element feature, Instance owner) {
+	}
+
+	/**
+	 * The value a feature shares with the features bound to it, or null when nothing but its own
+	 * value matters.
+	 */
+	private Object shared(Element feature, Instance owner) {
+		List<Element> path = new ArrayList<>();
+		for (Instance i = owner; i != null; i = i.parent) {
+			if (i.element.owner != null && !i.element.isNamespaceOnly()) path.add(Bindings.canonical(resolver, i.element));
+		}
+		Collections.reverse(path);
+		path.add(Bindings.canonical(resolver, feature));
+		String reason = bindings.unknown(path);
+		if (reason != null) throw new Undetermined(reason);
+		Bindings.Group group = bindings.group(path);
+		if (group == null) return null;
+		if (!solving.add(path)) throw new Undetermined("'" + feature.name + "' is defined in terms of itself", true);
+		List<List<Element>> added = new ArrayList<>();
+		for (List<Element> other : group.paths()) {
+			if (solving.add(other)) added.add(other);
+		}
+		try {
+			return solve(feature, group, path);
+		} finally {
+			solving.remove(path);
+			added.forEach(solving::remove);
+		}
+	}
+
+	private Object solve(Element asked, Bindings.Group group, List<Element> askedPath) {
+		List<Member> members = new ArrayList<>();
+		for (List<Element> path : group.paths()) members.add(path.equals(askedPath) ? null : member(path));
+		List<Object> measured = new ArrayList<>();
+		for (Member m : members) {
+			if (m == null) continue;
+			String dotted = m.owner().path.isEmpty() ? String.valueOf(m.feature().name)
+					: m.owner().path + "." + m.feature().name;
+			Object value = override(m.feature(), m.owner(), dotted);
+			touched.add(m.feature());
+			if (value != null) measured.add(value);
+		}
+		if (!measured.isEmpty()) return agreed(asked, measured);
+
+		List<Object> fixed = new ArrayList<>();
+		List<Object> fallback = new ArrayList<>();
+		for (int i = 0; i < members.size(); i++) {
+			Member m = members.get(i);
+			Element feature = m == null ? asked : m.feature();
+			requireUnwritten(feature);
+			if (feature.isLibrary) throw computed(asked);
+			Instance owner = m == null ? member(askedPath).owner() : m.owner();
+			List<Element> sources = valueSources(feature, owner.element);
+			if (sources.isEmpty() && isComputed(feature)) throw computed(asked);
+			for (Element source : sources) {
+				contribute(source.value.expr, owner, source.value.kind.equals("default") ? fallback : fixed);
+			}
+		}
+		List<Object> during = new ArrayList<>();
+		for (Bindings.Required required : group.required()) {
+			Instance context = null;
+			for (Element element : required.context()) {
+				context = new Instance(element, context == null ? instance(element.owner) : context,
+						context == null || context.path.isEmpty() ? String.valueOf(element.name)
+								: context.path + "." + element.name);
+			}
+			if (context == null) context = instance(askedPath.get(0).owner);
+			contribute(required.expression(), context, required.portion() ? during : fixed);
+		}
+		Object result = !fixed.isEmpty() ? agreed(asked, fixed) : fallback.isEmpty() ? null : agreed(asked, fallback);
+		if (during.isEmpty()) return result;
+		if (result != null) during.add(0, result);
+		if (result == null || agreed(asked, during) == null) {
+			throw new Undetermined("'" + asked.name + "' is only given a value during part of the occurrence");
+		}
+		return result;
+	}
+
+	/** Adds the value of one source; an expression that only names a member of the group adds none. */
+	private void contribute(Expr expression, Instance context, List<Object> into) {
+		try {
+			into.add(evaluate(expression, context));
+		} catch (Undetermined e) {
+			if (!e.cycle || expression.kind != Expr.Kind.NAME && expression.kind != Expr.Kind.CHAIN) throw e;
+		}
+	}
+
+	private Object agreed(Element asked, List<Object> values) {
+		Object first = values.get(0);
+		for (Object other : values) {
+			if (other != first && !truth(operators.binary("==", first, other))) {
+				throw new Undetermined("'" + asked.name + "' is given different values by the model's equalities");
+			}
+		}
+		return first;
+	}
+
+	private static Undetermined computed(Element asked) {
+		return new Undetermined("'" + asked.name + "' is bound to a value that behaviour computes");
+	}
+
+	/** An output or result without a stated value gets it from executing its behaviour. */
+	private static boolean isComputed(Element feature) {
+		boolean output = "return".equals(feature.role) || "out".equals(feature.direction)
+				|| "inout".equals(feature.direction);
+		Element owner = feature.owner;
+		return output && owner != null && (owner.metaclass.contains("Action") || owner.metaclass.contains("Calculation")
+				|| owner.metaclass.contains("Case") || owner.metaclass.contains("State"));
+	}
+
+	/** The occurrence a path of features leads to. */
+	private Member member(List<Element> path) {
+		Instance current = instance(path.get(0).owner);
+		for (int i = 0; i + 1 < path.size(); i++) {
+			Element step = i == 0 ? path.get(0) : effective(current.element, path.get(i));
+			current = new Instance(step, current, current.path.isEmpty() ? String.valueOf(step.name)
+					: current.path + "." + step.name);
+		}
+		Element last = path.size() == 1 ? path.get(0) : effective(current.element, path.get(path.size() - 1));
+		return new Member(last, current);
 	}
 
 	/** The feature, or the nearest redefined one, that states a value. */
