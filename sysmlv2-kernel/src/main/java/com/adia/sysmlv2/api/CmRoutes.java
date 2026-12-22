@@ -282,11 +282,7 @@ final class CmRoutes {
 
 	private Object restore(Request r) {
 		Map<?, ?> body = r.object();
-		repository.store.locked(r.param("p"), () -> {
-			repository.store.restore(r.param("p"), body);
-			return null;
-		});
-		return project(repository.project(r.param("p")));
+		return repository.store.locked(r.param("p"), () -> repository.store.restore(r.param("p"), body));
 	}
 
 	/* ---- model content of a commit ---- */

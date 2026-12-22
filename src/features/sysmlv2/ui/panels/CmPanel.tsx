@@ -21,6 +21,10 @@ const short = (id: string | undefined) => id?.slice(0, 8) ?? '';
 
 interface Conflict { file?: string; qualifiedName?: string; message?: string }
 interface Difference { id: string; change: string; name: string; type: string }
+/** What the kernel did with each branch and tag of the history it was given. */
+interface Joined { name: string; action: 'unchanged' | 'fast-forwarded' | 'added' | 'imported-as'; importedName?: string }
+/** A branch or tag of the project file that had to be kept under another name. */
+interface Kept { kind: 'branch' | 'tag'; name: string; importedName: string }
 
 export function CmPanel({ host, store }: PanelProps) {
     const { files } = useSysmlV2Model(host, store);
@@ -40,7 +44,7 @@ export function CmPanel({ host, store }: PanelProps) {
     const [differences, setDifferences] = useState<Difference[] | null>(null);
     const [conflicts, setConflicts] = useState<Conflict[] | null>(null);
     const [error, setError] = useState('');
-    const [diverged, setDiverged] = useState(false);
+    const [kept, setKept] = useState<Kept[]>([]);
     const [busy, setBusy] = useState(false);
     const client = store.client;
     const projectId = repository?.projectId;
@@ -68,16 +72,16 @@ export function CmPanel({ host, store }: PanelProps) {
     const refresh = useCallback(async (state: RepositoryState) => {
         const p = state.projectId;
         const file = state.bundle as Bundle | undefined;
-        let split = false;
         // The history travels in the project file: give the kernel whatever it lacks.
         const local = await localBundle(p);
+        let joined: Kept[] = [];
+        let branchId = state.branchId;
         if (file && (!local || hasNews(file, local))) {
-            try {
-                await client.putBundle(p, file);
-            } catch (failure) {
-                if (!(local && failure instanceof KernelError && failure.kind === 'conflict')) throw failure;
-                split = true;
-            }
+            const report = await client.putBundle(p, file) as { branches?: Joined[]; tags?: Joined[] };
+            const renamed = (kind: Kept['kind'], list: Joined[] | undefined) => (list ?? [])
+                .filter(item => item.action === 'imported-as' && item.importedName)
+                .map(item => ({ kind, name: item.name, importedName: item.importedName! }));
+            joined = [...renamed('branch', report.branches), ...renamed('tag', report.tags)];
         }
         const [b, c, t] = await Promise.all([
             all(after => client.listBranches(p, { after })), all(after => client.listCommits(p, { after })), all(after => client.listTags(p, { after })),
@@ -85,46 +89,27 @@ export function CmPanel({ host, store }: PanelProps) {
         setBranches(b);
         setCommits([...c].sort((x, y) => String(y.created ?? '').localeCompare(String(x.created ?? ''))));
         setTags(t);
-        setDiverged(split);
+        if (joined.length) {
+            setKept(joined);
+            // The open model is the file's: its next commit belongs on the branch that holds the file's history.
+            const current = b.find(item => item['@id'] === state.branchId);
+            const moved = current && joined.find(item => item.kind === 'branch' && item.name === current.name);
+            branchId = b.find(item => moved && item.name === moved.importedName)?.['@id'] ?? branchId;
+        }
         setLoaded(true);
         // Keep the file up to date, but never put an older history in place of a newer one.
-        const merged = split ? null : await localBundle(p);
-        if (merged && (!file || hasNews(merged, file))) {
-            host.onProjectChange(project => ({ ...project, repository: { ...(repositoryOf(project.repository) ?? state), bundle: merged } }));
+        const merged = await localBundle(p);
+        const newer = !!merged && (!file || hasNews(merged, file));
+        if (newer || branchId !== state.branchId) {
+            host.onProjectChange(project => ({ ...project, repository: { ...(repositoryOf(project.repository) ?? state), branchId, ...(newer ? { bundle: merged } : {}) } }));
         }
     }, [client, all, localBundle, host.onProjectChange]);
 
-    useEffect(() => { setLoaded(false); setDiverged(false); }, [projectId]);
+    useEffect(() => { setLoaded(false); setKept([]); }, [projectId]);
     useEffect(() => {
         const state = repositoryOf(host.project.repository);
         if (state) refresh(state).catch(failure => setError((failure as Error).message));
     }, [projectId, repository?.bundle]); // eslint-disable-line react-hooks/exhaustive-deps
-
-    /** The two histories cannot be joined: one of them is chosen. */
-    const choose = async (side: 'file' | 'local') => {
-        const state = repository!;
-        const warning = side === 'file'
-            ? 'Use the history of the project file? Commits made only on this computer are deleted.'
-            : 'Keep the history of this computer? Commits made only in the project file are dropped from it when you save.';
-        if (!window.confirm(warning)) return;
-        setBusy(true);
-        setError('');
-        try {
-            if (side === 'file') {
-                await client.deleteProject(state.projectId);
-                await client.putBundle(state.projectId, state.bundle);
-                await refresh(state);
-            } else {
-                const bundle = await client.getBundle(state.projectId);
-                setDiverged(false);
-                host.onProjectChange(project => ({ ...project, repository: { ...state, bundle } }));
-            }
-        } catch (failure) {
-            setError((failure as Error).message);
-        } finally {
-            setBusy(false);
-        }
-    };
 
     /** Runs a repository change, then stores the new history in the project. */
     const change = async (action: () => Promise<RepositoryState | void>) => {
@@ -173,6 +158,20 @@ export function CmPanel({ host, store }: PanelProps) {
         }
     };
 
+    /** Merges a branch kept aside back into the branch of the same name, and opens the result if nothing is lost by it. */
+    const mergeKept = (item: Kept) => change(async () => {
+        const find = (name: string) => branches.find(branch => branch.name === name);
+        const from = find(item.importedName);
+        const into = find(item.name);
+        if (!from || !into) throw new Error('The branch no longer exists.');
+        const committed = await client.commitFilesOf(projectId!, link(from.head)!);
+        const made = await client.merge(projectId!, { sourceBranchId: from['@id'], targetBranchId: into['@id'], author: author.trim() || 'ADIA user' });
+        setKept(list => list.filter(other => other !== item));
+        const unchanged = JSON.stringify(committed.files) === JSON.stringify(files);
+        if (unchanged) await restore((made as unknown as ApiRecord)['@id']);
+        return { ...repository!, branchId: into['@id'] };
+    });
+
     const diff = async () => {
         setError('');
         try {
@@ -192,7 +191,7 @@ export function CmPanel({ host, store }: PanelProps) {
     const field = (text: string, value: string, set: (v: string) => void, testId: string) =>
         <input aria-label={text} placeholder={text} data-testid={testId} value={value} onChange={event => set(event.target.value)} />;
     const button = (text: string, onClick: () => void, testId: string, disabled = false) =>
-        <button type="button" className="ui-control v2-button" data-testid={testId} disabled={busy || diverged || disabled} onClick={onClick}>{text}</button>;
+        <button type="button" className="ui-control v2-button" data-testid={testId} disabled={busy || disabled} onClick={onClick}>{text}</button>;
     const options = (list: ApiRecord[]) => <><option value="">Choose…</option>{list.map(item => <option key={item['@id']} value={item['@id']}>{label(item)} ({short(item['@id'])})</option>)}</>;
 
     return (
@@ -206,11 +205,14 @@ export function CmPanel({ host, store }: PanelProps) {
                     <p>Edit the model on one of the branches to agree with the other, commit, and merge again.</p>
                 </section>
             )}
-            {diverged && (
-                <div className="v2-message" role="alert" data-testid="v2-cm-diverged">
-                    <span>The history in the project file and the one on this computer each have commits the other lacks. Nothing was changed. The list shows this computer's.</span>
-                    <button type="button" className="ui-control v2-button" data-testid="v2-cm-use-file" disabled={busy} onClick={() => { void choose('file'); }}>Use the file's history</button>
-                    <button type="button" className="ui-control v2-button" data-testid="v2-cm-use-local" disabled={busy} onClick={() => { void choose('local'); }}>Keep this computer's</button>
+            {kept.length > 0 && (
+                <div className="v2-message" role="status" data-testid="v2-cm-imported">
+                    {kept.map(item => (
+                        <div className="v2-inline" key={`${item.kind}-${item.importedName}`}>
+                            <span>This file had other changes, kept as {item.kind} {item.importedName}.</span>
+                            {item.kind === 'branch' && button('Merge', () => { void mergeKept(item); }, 'v2-cm-imported-merge')}
+                        </div>
+                    ))}
                 </div>
             )}
             {!repository ? (

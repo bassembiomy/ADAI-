@@ -13,8 +13,11 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
@@ -133,25 +136,75 @@ public final class Store {
 				commits);
 	}
 
-	/** Restores a bundle after verifying all of it; history that the bundle lacks is never dropped. */
-	public void restore(String project, Map<?, ?> bundle) {
+	/**
+	 * Joins a bundle into the stored project after verifying all of it, and says what became of its
+	 * branches and tags. No stored commit, branch or tag is dropped or moved back.
+	 */
+	public Map<String, Object> restore(String project, Map<?, ?> bundle) {
 		if (!"adia-sysmlv2-history".equals(bundle.get("format"))) {
 			throw CmException.invalid("this is not a history bundle");
 		}
-		ProjectState state = Codec.decodeState(bundle.get("project"));
-		if (!state.id.equals(project)) throw CmException.invalid("the bundle belongs to another project");
+		ProjectState incoming = Codec.decodeState(bundle.get("project"));
+		if (!incoming.id.equals(project)) throw CmException.invalid("the bundle belongs to another project");
 		List<Commit> commits = Codec.array(bundle.get("commits")).stream().map(Codec::decodeCommit).toList();
-		List<String> ids = commits.stream().map(Commit::id).toList();
-		boolean complete = ids.containsAll(state.commits) && state.commits.containsAll(ids)
-				&& commits.stream().allMatch(c -> ids.containsAll(c.previous()))
-				&& state.branches.values().stream().allMatch(b -> b.head() == null || ids.contains(b.head()))
-				&& state.tags.values().stream().allMatch(t -> ids.contains(t.commit()));
-		if (!complete) throw CmException.invalid("the bundle refers to commits it does not contain");
-		if (exists(project) && !ids.containsAll(state(project).commits)) {
-			throw new CmException(409, "HISTORY_DIVERGED", "the stored project has commits that the bundle lacks");
+		requireComplete(incoming, commits);
+		Map<String, Commit> byId = new LinkedHashMap<>();
+		commits.forEach(c -> byId.put(c.id(), c));
+
+		boolean fresh = !exists(project);
+		ProjectState state = fresh ? incoming : state(project);
+		List<Commit> known = new ArrayList<>(commits);
+		List<Commit> news = new ArrayList<>(fresh ? commits : List.of());
+		if (!fresh) {
+			for (String id : state.commits) {
+				Commit stored = commit(project, id);
+				Commit other = byId.get(id);
+				if (other != null && !Codec.encode(other).get("sha256").equals(Codec.encode(stored).get("sha256"))) {
+					throw CmException.invalid("the bundle changes the stored commit " + id);
+				}
+				known.add(stored);
+			}
+			Set<String> held = new HashSet<>(state.commits);
+			// In the bundle's order every commit follows its previous ones.
+			for (String id : incoming.commits) {
+				if (!held.contains(id)) news.add(byId.get(id));
+			}
 		}
-		commits.forEach(c -> save(project, c));
+		HistoryJoin join = new HistoryJoin(state, known);
+		List<HistoryJoin.Outcome> branches = fresh ? added(incoming.branches.values().stream()
+				.map(ProjectState.Branch::name)) : join.branches(incoming);
+		List<HistoryJoin.Outcome> tags = fresh ? added(incoming.tags.values().stream().map(ProjectState.Tag::name))
+				: join.tags(incoming);
+		if (!fresh) {
+			news.forEach(c -> state.commits.add(c.id()));
+			incoming.queries.forEach(state.queries::putIfAbsent);
+		}
+		// The commits are on disk before anything points to them.
+		news.forEach(c -> save(project, c));
 		save(state);
+		return Codec.pairs("branches", branches.stream().map(HistoryJoin.Outcome::json).toList(), "tags",
+				tags.stream().map(HistoryJoin.Outcome::json).toList());
+	}
+
+	private static List<HistoryJoin.Outcome> added(Stream<String> names) {
+		return names.map(name -> new HistoryJoin.Outcome(name, "added", null)).toList();
+	}
+
+	/** Every reference is inside the bundle, and the commits are listed after their previous ones. */
+	private static void requireComplete(ProjectState state, List<Commit> commits) {
+		Map<String, Commit> byId = new LinkedHashMap<>();
+		commits.forEach(c -> byId.put(c.id(), c));
+		Set<String> earlier = new HashSet<>();
+		for (String id : state.commits) {
+			Commit commit = byId.get(id);
+			if (commit == null || !earlier.containsAll(commit.previous()) || !earlier.add(id)) {
+				throw CmException.invalid("the bundle refers to commits it does not contain");
+			}
+		}
+		boolean complete = earlier.size() == commits.size()
+				&& state.branches.values().stream().allMatch(b -> b.head() == null || earlier.contains(b.head()))
+				&& state.tags.values().stream().allMatch(t -> earlier.contains(t.commit()));
+		if (!complete) throw CmException.invalid("the bundle refers to commits it does not contain");
 	}
 
 	/* ---- files ---- */

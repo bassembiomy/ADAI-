@@ -230,7 +230,7 @@ describe.skipIf(!existsSync(kernelJar))('review findings against the real kernel
         await waitFor(() => expect((project.stateMachines['c-1'] as any).states[0].name).toBe('Running'));
     }, 60_000);
 
-    it('takes the newer history of the file, keeps the newer one of this computer, and asks when they differ', async () => {
+    it('takes the newer history of the file, keeps the newer one of this computer, and keeps both when they differ', async () => {
         await open('package M {}\n');
         const client = createKernelClient(transport);
         const history = () => screen.getByTestId('v2-cm-history').textContent!;
@@ -258,14 +258,15 @@ describe.skipIf(!existsSync(kernelJar))('review findings against the real kernel
         await client.putBundle(older.projectId, older.bundle);
         await client.commitFiles(older.projectId, { branchId: older.branchId, description: 'elsewhere', author: 'x', files: project.files });
         await reload(newer);
-        await waitFor(() => expect(screen.getByTestId('v2-cm-diverged')).toBeTruthy(), { timeout: 10_000 });
-        expect((project.repository as any).bundle.commits.length).toBe(2);
-        expect((screen.queryByTestId('v2-cm-commit') as HTMLButtonElement | null)?.disabled ?? true).toBe(true);
-        vi.spyOn(window, 'confirm').mockReturnValue(true);
-        click('v2-cm-use-file');
-        await waitFor(() => expect(history()).toContain('second'), { timeout: 10_000 });
-        expect(history()).not.toContain('elsewhere');
-        vi.restoreAllMocks();
+        await waitFor(() => expect(screen.getByTestId('v2-cm-imported').textContent).toContain('kept as branch main-imported'), { timeout: 10_000 });
+        expect(history()).toContain('second');
+        expect(history()).toContain('elsewhere');
+        await waitFor(() => expect((project.repository as any).bundle.commits.length).toBe(3));
+        expect((project.repository as any).branchId).not.toBe(older.branchId);
+        await enabled('v2-cm-imported-merge');
+        click('v2-cm-imported-merge');
+        await waitFor(() => expect(screen.queryByTestId('v2-cm-imported')).toBeNull(), { timeout: 10_000 });
+        await waitFor(() => expect((project.repository as any).branchId).toBe(older.branchId));
     }, 90_000);
 
     it('types the measured attribute like the requirement attribute and names the unit', async () => {

@@ -5,8 +5,8 @@
 | K1 | Kernel: lexer, parser, model, resolver, validator, library conformance | done: 52 acceptance tests, 94 OMG library files parse and resolve with 0 errors |
 | K2 | Kernel: edit, evaluate, matrix, thread, CM, OMG API | done: 34 acceptance tests plus planner probes; unit errata and merge conflicts fixed |
 | U1 | Language choice, project persistence, kernel host (Electron + dev) | done |
-| U2 | v2 tree, diagrams, symbols, inspector, text editor | working, polish open |
-| U3 | Verification matrix, X-Bridges/V-Lab binding, native state machine, CM and thread panels | working, polish open |
+| U2 | v2 tree, diagrams, symbols, inspector, text editor | done |
+| U3 | Verification matrix, X-Bridges/V-Lab binding, native state machine, CM and thread panels | done |
 | R1 | Packaging with a Java runtime, e2e, help, release checks | Linux runtime and Electron smoke done; Windows build, help, release checks open |
 
 ## Notes
@@ -22,3 +22,4 @@
   `kernelReview.acceptance.test.ts` and `kernelVerdictOracle.acceptance.test.ts` (random models against an independent oracle).
   App part (U5: canvas ids, stale verdicts, edit races, drafts, history bundle, chart restore, elkjs routing) in progress.
 - Rule: a verdict is `true` only if every check was made on resolved, measured data. Anything missing, truncated, unused or failed is `undetermined`.
+- App part of the review (U5) and lossless history join (K5) done. Open: second review, full v1 e2e comparison, release checks, Windows build by the user.
