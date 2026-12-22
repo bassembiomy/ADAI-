@@ -7,6 +7,7 @@ import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -39,6 +40,9 @@ final class Bindings {
 	}
 
 	private final Map<List<Element>, List<Assertion>> assertions = new HashMap<>();
+	/** Assertions that also read through calls or computed values, and what they can read that way. */
+	private final Map<Assertion, Reach.Read> indirect = new LinkedHashMap<>();
+	private final Reach reach;
 	/** The paths in {@link #assertions} that name a whole structure. */
 	private final Set<List<Element>> structures = new HashSet<>();
 
@@ -62,6 +66,7 @@ final class Bindings {
 
 	private Bindings(Workspace workspace) {
 		this.resolver = workspace.resolver;
+		this.reach = new Reach(resolver, workspace.elements);
 		if (workspace.elements.stream().noneMatch(this::states)) return;
 		for (Element root : workspace.roots) namespace(root);
 	}
@@ -71,7 +76,7 @@ final class Bindings {
 	}
 
 	boolean hasAssertions() {
-		return !assertions.isEmpty();
+		return !assertions.isEmpty() || !indirect.isEmpty();
 	}
 
 	/** The assertions that speak about a path, or about a structure that contains it. */
@@ -82,6 +87,13 @@ final class Bindings {
 			if (structures.contains(prefix)) found.addAll(assertions.get(prefix));
 		}
 		return found;
+	}
+
+	/** The assertions that can read one of these features through a call or a computed value. */
+	List<Assertion> assertionsReaching(Set<Element> features) {
+		return indirect.entrySet().stream()
+				.filter(e -> e.getValue().unknown() || !Collections.disjoint(e.getValue().features(), features))
+				.map(Map.Entry::getKey).toList();
 	}
 
 	/** The redefined feature that stands for all its redefinitions. */
@@ -280,6 +292,8 @@ final class Bindings {
 			if (target.metaclass.startsWith("Part") || target.metaclass.startsWith("Item")) structures.add(named);
 		}
 		about.forEach(named -> assertions.computeIfAbsent(named, k -> new ArrayList<>(1)).add(stated));
+		Reach.Read read = reach.from(assertion);
+		if (read.indirect() || read.unknown()) indirect.put(stated, read);
 	}
 
 	private void binding(Element binding, List<Element> path, List<Element> actual) {

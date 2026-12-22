@@ -394,7 +394,14 @@ public final class ModelEvaluator {
 	private Evaluation consistent(Evaluation evaluation) {
 		if (evaluation.verdict() != Verdict.TRUE || !bindings.hasAssertions()) return evaluation;
 		Set<Bindings.Assertion> about = new LinkedHashSet<>();
-		for (List<Element> path : evaluator.read) about.addAll(bindings.assertionsAbout(path));
+		Set<Element> features = new LinkedHashSet<>();
+		for (List<Element> path : evaluator.read) {
+			about.addAll(bindings.assertionsAbout(path));
+			features.add(path.get(path.size() - 1));
+		}
+		// What is computed from a structure reads its features, not the structure.
+		features.removeIf(Occurrences::isOccurrence);
+		about.addAll(bindings.assertionsReaching(features));
 		for (Bindings.Assertion assertion : about) {
 			evaluator.restart();
 			Verdict result = assertedResults.computeIfAbsent(assertion, this::holds);

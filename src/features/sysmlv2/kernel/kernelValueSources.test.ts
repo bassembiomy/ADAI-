@@ -70,6 +70,34 @@ describe('value sources', () => {
     expect(await verdict(model, 's.p.q.t')).toBe('true');
   });
 
+  // The requirement judges p.t; the assertion, or the value, reaches another feature only through a call.
+  const throughCalls: [string, string, string][] = [
+    ['calc', 'calc def Gap { return : Real = p.t - p.hot; }', 'assert constraint { Gap() == 0.0 }'],
+    ['nested calcs', 'calc def Inner { return : Real = p.t; } calc def Outer { return : Real = Inner() - p.hot; }', 'assert constraint { Outer() == 0.0 }'],
+    ['constraint definition', 'constraint def Same { p.t == p.hot }', 'assert constraint : Same;'],
+    ['calc inside a constraint definition', 'calc def Gap { return : Real = p.t - p.hot; } constraint def Same { Gap() == 0.0 }', 'assert constraint : Same;'],
+    ['computed attribute', 'calc def Gap { return : Real = p.t - p.hot; }', 'attribute gap : Real = Gap(); assert constraint { gap == 0.0 }'],
+    ['calc with the part as argument', 'part def P { attribute t : Real; attribute hot : Real; } calc def Gap { in x : P; return : Real = x.t - x.hot; }', 'assert constraint { Gap(p) == 0.0 }'],
+  ];
+  it.each(throughCalls)('counts what an assertion reads through a %s', async (_name, definitions, assertion) => {
+    const model = (hot: string) => `${definitions} part p { attribute hot : Real = ${hot}; attribute t : Real default 20.0; ${assertion} }`;
+    expect(await verdict(model('150.0'), 'p.t')).not.toBe('true');
+    if (!_name.includes('argument')) expect(await verdict(model('20.0'), 'p.t')).toBe('true');
+  });
+
+  it('treats a call that cannot be followed as reading the value, and ends on recursion', async () => {
+    const model = (definitions: string) => `${definitions} part p { attribute t : Real default 20.0; assert constraint { F() == 0.0 } }`;
+    expect(await verdict(model('calc def F { return : Real; }'), 'p.t')).toBe('undetermined');
+    expect(await verdict(model('calc def F { return : Real = F() + p.t; }'), 'p.t')).toBe('undetermined');
+    expect(await verdict(model('calc def F { return : Real = 1.0; }'), 'p.t')).toBe('true');
+  });
+
+  it('does not use a value computed by a call from a feature behaviour writes', async () => {
+    const model = (write: string) => `calc def Twice { return : Real = p.hot * 2.0; } part p { attribute hot : Real := 10.0; attribute t : Real = Twice(); ${write} }`;
+    expect(await verdict(model('action a { assign hot := 500.0; }'), 'p.t')).toBe('undetermined');
+    expect(await verdict(model(''), 'p.t')).toBe('true');
+  });
+
   it('follows a binding through a structure that contains itself', async () => {
     const model = (value: string) => `part def A { part b : B; attribute hot : Real = ${value}; part motor : Motor; bind motor.temp = hot; }
      part def B { part a : A; } part p1 : A; part s : B;`;

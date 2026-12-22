@@ -46,4 +46,6 @@
 - Re-check of 8376e4b: "do not ship". A satisfier or subject named by a path loses its context (false TRUE); assertions the value breaks do not count;
   the properties panel is missing on return from X-Bridges/V-Lab. Outside the path form: 1,500 random models, no false verdict.
   Packages K10 (`kernelSatisfier.acceptance.test.ts`, fails until it lands) and U9 in progress.
-- Open: K10, U9, re-check, repeat of the release run, Windows build by the user.
+- K10, K11 and U9 done (`Occurrences.java`, `Reach.java`; oracle over 2,000 random models: 0 wrong, 0 needlessly undetermined).
+  Known, conservative: assignments and assertions read through calls count per feature, so a sibling usage may also become undetermined.
+- Open: final independent check and release run (separate worktree), Windows build by the user.
