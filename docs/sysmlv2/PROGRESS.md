@@ -60,4 +60,8 @@
   state about it. Read directly it was FALSE, through the subject TRUE: two evaluation routes disagreed. Package K15
   (`kernelWholePart.acceptance.test.ts`, fails until it lands) makes them one; the oracle then judges every model both ways.
 - On 6e1960b in the real checkout: sysmlv2 browser tests 17/17, theme, security, project-files and `npm audit --audit-level=high` pass.
-- Open: K15, regression check, final run (browser v2, build, provision, vitest) in the real checkout, Windows build by the user.
+- K15 done (`eval/WholePart.java`). On 20a66cf: browser v2, build, provision, theme, security, project-files and npm audit pass; vitest stopped.
+- Check of 20a66cf by comparing up to 31 equivalent questions per value: an older false TRUE, `Evaluator.effective` stops its search before other
+  inheritance branches. K15 also made family limits beside a chosen part undetermined. Package K16 (`kernelInheritedOverride.acceptance.test.ts`,
+  fails until it lands) with a route-comparison test over random models.
+- Open: K16, check, final run (`release3.sh` steps: browser v2, build, provision, vitest) in the real checkout, Windows build by the user.
