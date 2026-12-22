@@ -133,13 +133,15 @@ export function MatrixPanel({ host, store }: PanelProps) {
 
     const detail = () => {
         if (!picked) return null;
-        const { row, caseId } = picked;
+        const { caseId } = picked;
+        // The row as the matrix now has it: the one picked may be from before an edit or a run.
+        const row = matrix!.rows.find(item => item.requirementId === picked.row.requirementId) ?? picked.row;
         const cell = row.cells.find(item => item.caseId === caseId);
         const testCase = matrix!.cases.find(item => item.id === caseId);
         const evidence = stale ? undefined : record?.runs.find(item => item.caseId === caseId);
         const candidates = elements.filter(item => !item.isLibrary && item.name && !isDefinition(item) && !isPackage(item) && !/Requirement|Concern|Attribute|Constraint/.test(item['@type']));
         return (
-            <aside className="v2-matrix-detail ui-card" data-testid="v2-matrix-detail">
+            <aside key={`${row.requirementId}:${caseId ?? 'satisfy'}`} className="v2-matrix-detail ui-card" data-testid="v2-matrix-detail">
                 <div className="v2-inline"><strong>{row.reqId} {row.name}</strong><button type="button" className="ui-control v2-button" onClick={() => setPicked(null)}>Close</button></div>
                 {why(row) && <p className="v2-warning" data-testid="v2-row-reason">Undetermined: {why(row)}</p>}
                 {picked.satisfy ? (
@@ -165,8 +167,8 @@ export function MatrixPanel({ host, store }: PanelProps) {
                             ? `Was ${verdictText(previous(row, cell.caseId)!.verdict)} in the run of ${ranAt}. Run the verification again.`
                             : 'Not run yet.'}</p>}
                         {(current || !toolCases.has(cell.caseId)) && cell.message && <p className="v2-warning">{cell.message}</p>}
-                        {(current || !toolCases.has(cell.caseId) ? cell.constraints : []).map(constraint => (
-                            <div key={constraint.id} className="v2-constraint">
+                        {(current || !toolCases.has(cell.caseId) ? cell.constraints : []).map((constraint, line) => (
+                            <div key={`${constraint.id}:${line}`} className="v2-constraint">
                                 <code>{constraint.role} {'{'} {constraint.text} {'}'}</code> <span className={verdictClass(constraint.result)}>{verdictText(constraint.result)}</span>
                                 <ul>{constraint.operands.map((operand, index) => <li key={index}>{operand.name} = {String(operand.value ?? 'undetermined')} {operand.unit ?? ''}</li>)}</ul>
                                 {constraint.message && <p className="v2-warning">{constraint.message}</p>}
@@ -177,7 +179,7 @@ export function MatrixPanel({ host, store }: PanelProps) {
                                 <p>{evidence.tool} {evidence.uri}, stop {evidence.stopTime} s, step {evidence.step} s</p>
                                 {evidence.shortestEvent !== undefined && <p>Events shorter than {Number(evidence.shortestEvent.toPrecision(3))} s that the model does not schedule can be missed.</p>}
                                 {evidence.message && <p className="v2-warning">{evidence.message}</p>}
-                                <ul>{evidence.signals.map(item => <li key={item.feature}>{item.measure}({item.signal}) → {item.feature} = {evidence.measured[item.feature] ?? 'no value'}</li>)}</ul>
+                                <ul>{evidence.signals.map((item, line) => <li key={`${item.feature}:${line}`}>{item.measure}({item.signal}) → {item.feature} = {evidence.measured[item.feature] ?? 'no value'}</li>)}</ul>
                             </div>
                         ) : <p className="v2-muted">No current simulation result. Run the verification.</p>)}
                     </>

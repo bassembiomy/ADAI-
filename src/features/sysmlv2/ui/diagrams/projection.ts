@@ -183,7 +183,8 @@ export function relationshipsOf(elements: KernelElement[], byId: Index): (Diagra
             push(element, entry.edge, source?.targetId, target?.targetId, text || undefined);
         }
     }
-    return out;
+    // A relationship written twice (`:> B, B`) is drawn once: ids are the keys of the lines.
+    return [...new Map(out.map(relation => [relation.id, relation])).values()];
 }
 
 const DRAWN_AS_NODE = new Set<NodeShape>(['definition', 'usage', 'package', 'note', 'bar', 'diamond', 'terminate', 'send', 'accept', 'port']);

@@ -198,6 +198,29 @@ describe.skipIf(!existsSync(kernelJar))('review findings against the real kernel
         expect(screen.getByTestId('v2-row-reason').textContent).toContain(said);
     }, 60_000);
 
+    it('shows only the evidence of the opened row when a constraint is judged once per use', async () => {
+        const logged = vi.spyOn(console, 'error');
+        await open(`package M {
+	private import ScalarValues::*;
+	requirement def Limit { attribute m : Real = 2.0; require constraint { m <= 1.0 } }
+	requirement <'R-1'> twice { requirement x : Limit; requirement y : Limit; }
+	requirement <'R-2'> other { attribute n : Real = 1.0; require constraint { n <= 5.0 } }
+	verification def T { objective { verify twice; verify other; } objective again { verify twice; } }
+}
+`);
+        click('v2-tab-matrix');
+        await waitFor(() => expect(screen.getByRole('columnheader', { name: /^T/ })).toBeTruthy(), { timeout: 10_000 });
+        const detail = () => screen.getByTestId('v2-matrix-detail');
+        fireEvent.click(screen.getByRole('button', { name: 'R-1 by T' }));
+        expect(detail().querySelectorAll('.v2-constraint').length).toBeGreaterThan(1);
+        expect(detail().textContent).toContain('m <= 1.0');
+        fireEvent.click(screen.getByRole('button', { name: 'R-2 by T' }));
+        expect(detail().querySelectorAll('.v2-constraint').length).toBe(1);
+        expect(detail().textContent).not.toContain('m <= 1.0');
+        expect(logged.mock.calls.filter(call => /same key/.test(String(call[0])))).toEqual([]);
+        logged.mockRestore();
+    }, 60_000);
+
     it('keeps unapplied text per file and marks it', async () => {
         await open('package M {}\n', { files: [{ path: 'model.sysml', text: 'package M {}\n' }, { path: 'b.sysml', text: 'package B {}\n' }] });
         const editor = () => screen.getByTestId('v2-text-editor') as HTMLTextAreaElement;

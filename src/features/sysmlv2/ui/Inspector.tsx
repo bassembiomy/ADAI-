@@ -186,8 +186,8 @@ export function Inspector({ store: injected, ...host }: SysmlV2HostProps & { sto
             {element.metadata.length > 0 && (
                 <section aria-label="Metadata">
                     <h4>Metadata</h4>
-                    {element.metadata.map(item => (
-                        <div key={item.type} className="v2-inline">
+                    {element.metadata.map((item, index) => (
+                        <div key={`${item.type}:${index}`} className="v2-inline">
                             <span>@{item.type} {Object.entries(item.values).map(([key, value]) => `${key} = ${String(value)}`).join('; ')}</span>
                             <button type="button" className="ui-control v2-button" onClick={() => { void edit({ type: 'removeMetadata', id: element.id, metadataType: item.type }); }}>Remove</button>
                         </div>
