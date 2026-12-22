@@ -65,6 +65,13 @@ final class TraceRoutes {
 		Map<String, Object> out = ElementView.object("verdict", evaluation.verdict().text(), "constraints",
 				constraints(evaluation.constraints()));
 		if (evaluation.message() != null) out.put("message", evaluation.message());
+		Evaluation.Result result = evaluation.result();
+		if (result != null) {
+			out.put("value", result.value());
+			out.put("unit", result.unit());
+			out.put("undetermined", result.message() != null);
+			if (result.message() != null) out.put("resultMessage", result.message());
+		}
 		return out;
 	}
 
@@ -127,7 +134,8 @@ final class TraceRoutes {
 				: ElementView.object("toolName", c.tool().toolName(), "uri", c.tool().uri());
 		return ElementView.object("id", c.id(), "name", c.name(), "qualifiedName", c.qualifiedName(), "tool", tool,
 				"variables", c.variables().stream()
-						.map(v -> ElementView.object("feature", v.feature(), "name", v.name(), "measure", v.measure()))
+						.map(v -> ElementView.object("feature", v.feature(), "name", v.name(), "measure", v.measure(), "startTime",
+								v.startTime(), "stopTime", v.stopTime()))
 						.toList());
 	}
 

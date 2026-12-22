@@ -14,10 +14,10 @@ public final class ProjectState {
 	}
 
 	public final String id;
-	public final String name;
-	public final String description;
+	public String name;
+	public String description;
 	public final String created;
-	public final String defaultBranch;
+	public String defaultBranch;
 	public final Map<String, Branch> branches = new LinkedHashMap<>();
 	public final Map<String, Tag> tags = new LinkedHashMap<>();
 	/** Stored queries as they were sent, by id. */

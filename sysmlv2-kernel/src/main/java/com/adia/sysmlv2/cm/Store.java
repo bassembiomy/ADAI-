@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
@@ -39,9 +40,25 @@ public final class Store {
 		ReentrantLock lock = locks.computeIfAbsent(requireId(project, "project"), k -> new ReentrantLock());
 		lock.lock();
 		try {
-			return action.get();
+			// A thread that already holds the project also holds its file lock.
+			return lock.getHoldCount() > 1 ? action.get() : lockedAcrossProcesses(project, action);
 		} finally {
 			lock.unlock();
+		}
+	}
+
+	/** Waits for any other kernel on the same data folder. The lock files live outside the project. */
+	@SuppressWarnings("try")
+	private <T> T lockedAcrossProcesses(String project, Supplier<T> action) {
+		Path file = root.resolveSibling("locks").resolve(project + ".lock");
+		try {
+			Files.createDirectories(file.getParent());
+			try (FileChannel channel = FileChannel.open(file, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+					FileLock held = channel.lock()) {
+				return action.get();
+			}
+		} catch (IOException e) {
+			throw new UncheckedIOException(e);
 		}
 	}
 

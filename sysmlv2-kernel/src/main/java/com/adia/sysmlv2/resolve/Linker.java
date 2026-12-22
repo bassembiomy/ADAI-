@@ -78,7 +78,18 @@ public final class Linker {
 
 	/** Links a free-standing expression read in {@code scope}. */
 	public void expression(Expr x, Element scope) {
+		attachBodies(x, scope);
 		expression(x, scope, scope);
+	}
+
+	/** Expression bodies of a free-standing expression are members of nothing until attached here. */
+	private void attachBodies(Expr x, Element scope) {
+		if (x.body != null) {
+			x.body.owner = scope;
+			Elements.prepare(x.body, false);
+			link(x.body);
+		}
+		x.args.forEach(arg -> attachBodies(arg, scope));
 	}
 
 	private void expression(Expr x, Element scope, Element context) {

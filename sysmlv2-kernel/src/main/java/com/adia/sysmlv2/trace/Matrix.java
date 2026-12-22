@@ -22,7 +22,7 @@ public final class Matrix {
 	public record CaseResult(Map<String, Object> overrides, String error) {
 	}
 
-	public record Variable(String feature, String name, String measure) {
+	public record Variable(String feature, String name, String measure, Number startTime, Number stopTime) {
 	}
 
 	public record Tool(String toolName, String uri) {
@@ -167,8 +167,9 @@ public final class Matrix {
 				Map<String, Object> variable = metadata(feature, "ToolVariable");
 				if (variable == null || feature.name == null) continue;
 				Map<String, Object> measure = metadata(feature, "Measure");
+				Map<String, Object> window = measure == null ? Map.of() : measure;
 				variables.putIfAbsent(feature.name, new Variable(feature.name, text(variable.get("name")),
-						measure == null ? null : text(measure.get("kind"))));
+						text(window.get("kind")), number(window.get("startTime")), number(window.get("stopTime"))));
 			}
 		}
 		return new Case(caseElement.id, caseElement.name, caseElement.qualifiedName, tool,
@@ -177,6 +178,10 @@ public final class Matrix {
 
 	private static String text(Object value) {
 		return value == null ? null : value.toString();
+	}
+
+	private static Number number(Object value) {
+		return value instanceof Number n ? n : null;
 	}
 
 	/** The values of an element's metadata of a library type, or null if it has none. */
@@ -190,6 +195,9 @@ public final class Matrix {
 				Expr x = feature.value.expr;
 				if (x.kind == Expr.Kind.LITERAL) values.put(feature.name, x.value);
 				else if (x.kind == Expr.Kind.NAME) values.put(feature.name, x.ref.simpleName());
+				else if (x.kind == Expr.Kind.UNARY && "-".equals(x.op) && x.args.get(0).value instanceof Number n) {
+					values.put(feature.name, -n.doubleValue());
+				}
 			}
 			return values;
 		}

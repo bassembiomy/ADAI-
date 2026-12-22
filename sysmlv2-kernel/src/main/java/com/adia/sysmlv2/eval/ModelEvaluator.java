@@ -28,6 +28,7 @@ public final class ModelEvaluator {
 	public Evaluation evaluate(Element target) {
 		if (isRequirement(target)) return requirement(target, evaluator.instance(target), null);
 		if (target.metaclass.contains("Constraint")) return constraintElement(target);
+		if (target.metaclass.startsWith("AnalysisCase")) return analysis(target);
 		if (target.metaclass.contains("Case")) return caseElement(target);
 		return assertions(target);
 	}
@@ -58,6 +59,90 @@ public final class ModelEvaluator {
 		}
 		String message = verdicts.isEmpty() ? "the case verifies no requirement" : null;
 		return new Evaluation(Verdict.all(verdicts), results, message);
+	}
+
+	/** An analysis case also has a result value; its verdict comes from the requirements it verifies. */
+	private Evaluation analysis(Element target) {
+		Evaluation verified = caseElement(target);
+		Evaluation.Result result;
+		Verdict verdict = verified.verdict();
+		try {
+			Element study = resolver.find("TradeStudies::TradeStudy");
+			Object value;
+			if (study != null && resolver.conforms(target, study)) {
+				value = tradeStudy(target);
+				// The selected alternative meets the study's objective by the way it is selected.
+				if (verified.constraints().isEmpty()) verdict = Verdict.TRUE;
+			} else {
+				value = returned(target);
+			}
+			result = new Evaluation.Result(Values.json(value), Values.unit(value), null);
+		} catch (Undetermined e) {
+			result = new Evaluation.Result(null, null, e.getMessage());
+		}
+		String message = verified.constraints().isEmpty() ? null : verified.message();
+		return new Evaluation(verdict, verified.constraints(), message, result);
+	}
+
+	/** The value of the nearest return parameter or result expression. */
+	private Object returned(Element target) {
+		Instance instance = evaluator.instance(target);
+		for (Element type : closure(target)) {
+			if (type.expression != null) return evaluator.evaluate(type.expression, instance);
+			for (Element child : type.children) {
+				if ("return".equals(child.role)) {
+					return evaluator.feature(evaluator.effective(target, child), instance);
+				}
+			}
+		}
+		throw new Undetermined("the analysis case has no result");
+	}
+
+	/** Evaluates every alternative and picks the best one the objective asks for; the first wins a tie. */
+	private Object tradeStudy(Element target) {
+		Element subject = subject(target);
+		Element function = named(target, "evaluationFunction");
+		if (subject == null || evaluator.valued(subject) == null || function == null) {
+			throw new Undetermined("a trade study needs its alternatives and an evaluation function");
+		}
+		boolean maximize = objectiveIs(target, "TradeStudies::MaximizeObjective");
+		if (!maximize && !objectiveIs(target, "TradeStudies::MinimizeObjective")) {
+			throw new Undetermined("the trade study objective is neither MaximizeObjective nor MinimizeObjective");
+		}
+		Instance instance = evaluator.instance(target);
+		Object alternatives = evaluator.feature(evaluator.effective(target, subject), instance);
+		Object best = null;
+		double bestScore = 0;
+		Dimension dimension = null;
+		for (Object alternative : alternatives instanceof List<?> list ? list : List.of(alternatives)) {
+			Quantity score = Operators.number(evaluator.apply(function, List.of(alternative), instance));
+			if (dimension != null && !dimension.equals(score.dimension())) {
+				throw new Undetermined("the alternatives are scored in different dimensions");
+			}
+			dimension = score.dimension();
+			if (best == null || (maximize ? score.value() > bestScore : score.value() < bestScore)) {
+				best = alternative;
+				bestScore = score.value();
+			}
+		}
+		if (best == null) throw new Undetermined("there are no alternatives");
+		return best;
+	}
+
+	private Element named(Element target, String name) {
+		for (Element type : closure(target)) {
+			for (Element child : type.children) {
+				if (name.equals(child.name)) return child;
+			}
+		}
+		return null;
+	}
+
+	private boolean objectiveIs(Element target, String definition) {
+		Element wanted = resolver.find(definition);
+		if (wanted == null) return false;
+		return closure(target).stream().flatMap(type -> type.children.stream())
+				.anyMatch(c -> "objective".equals(c.role) && resolver.conforms(c, wanted));
 	}
 
 	/** The 'verify' usages of a case's objective, including inherited objectives. */

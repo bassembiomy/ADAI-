@@ -175,6 +175,8 @@ public final class Evaluator {
 			if (local.getKey() == target) return local.getValue();
 		}
 		if (units.isUnit(target)) return units.of(target);
+		if (units.isScale(target)) return units.scale(target);
+		if (target.isLibrary && "pi".equals(target.name)) return Quantity.of(Math.PI);
 		if (target.metaclass.equals("EnumerationUsage") && target.owner != null
 				&& target.owner.metaclass.equals("EnumerationDefinition")) {
 			return target.value == null ? target : evaluate(target.value.expr, instance(target), Map.of());
@@ -190,6 +192,15 @@ public final class Evaluator {
 			}
 		}
 		return feature(target, instance(owner == null ? target : owner));
+	}
+
+	/** The value on which the last step of a chain such as a.b.f is selected. */
+	Object receiver(Ref ref, Instance context, Map<Element, Object> locals) {
+		int last = ref.segments.size() - 1;
+		while (last > 0 && !ref.segments.get(last).chained) last--;
+		Object value = lookup(stepTarget(ref, 0), ref, context, locals);
+		for (int i = stepEnd(ref, 0) + 1; i < last; i = stepEnd(ref, i) + 1) value = member(value, stepTarget(ref, i));
+		return value;
 	}
 
 	/** The redefinition of a feature that applies within an element, or the feature itself. */
@@ -209,6 +220,11 @@ public final class Evaluator {
 			}
 		}
 		return feature;
+	}
+
+	/** Applies a calculation of an occurrence to values given by position. */
+	Object apply(Element function, List<Object> values, Instance owner) {
+		return functions.apply(function, values, owner);
 	}
 
 	Object feature(Element feature, Instance owner) {
@@ -326,7 +342,9 @@ public final class Evaluator {
 		if (raw instanceof List<?> list) return list.stream().map(item -> external(item, feature)).toList();
 		if (raw instanceof Map<?, ?> map && map.get("value") instanceof Number n
 				&& map.get("unit") instanceof String unitName) {
-			Quantity unit = units.of(unitNamed(unitName));
+			Element named = unitNamed(unitName);
+			if (units.isScale(named)) return units.scale(named).at(n.doubleValue());
+			Quantity unit = units.of(named);
 			return Quantity.finite(n.doubleValue() * unit.value(), unit.dimension());
 		}
 		throw new Undetermined("the override of '" + feature.name + "' is not a value");
@@ -335,7 +353,7 @@ public final class Evaluator {
 	private Element unitNamed(String name) {
 		for (String candidate : new String[] { "SI::" + name, "USCustomaryUnits::" + name, name }) {
 			Element unit = resolver.find(candidate);
-			if (unit != null && units.isUnit(unit)) return unit;
+			if (unit != null && (units.isUnit(unit) || units.isScale(unit))) return unit;
 		}
 		throw new Undetermined("unknown unit '" + name + "'");
 	}
@@ -394,6 +412,9 @@ public final class Evaluator {
 		Object unit = evaluate(x.args.get(1), context, locals);
 		if (value instanceof Quantity v && unit instanceof Quantity u && v.dimension().isOne()) {
 			return Quantity.finite(v.value() * u.value(), u.dimension());
+		}
+		if (value instanceof Quantity v && unit instanceof Units.Scale s && v.dimension().isOne()) {
+			return s.at(v.value());
 		}
 		throw new Undetermined("'[ ]' needs a number and a unit of measure");
 	}

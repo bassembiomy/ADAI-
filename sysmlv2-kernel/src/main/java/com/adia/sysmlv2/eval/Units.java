@@ -22,6 +22,7 @@ final class Units {
 	private Map<Element, Quantity> anchors;
 	private Element unitType;
 	private Element quantityType;
+	private Element scaleType;
 
 	Units(Resolver resolver, Evaluator evaluator) {
 		this.resolver = resolver;
@@ -31,6 +32,41 @@ final class Units {
 	boolean isUnit(Element e) {
 		if (unitType == null) unitType = resolver.find("MeasurementReferences::MeasurementUnit");
 		return !e.isDefinition() && e.isFeature() && unitType != null && resolver.conforms(e, unitType);
+	}
+
+	/** An interval scale: the value of its zero point and of one step, in coherent units. */
+	record Scale(Quantity step, double zero) {
+		Quantity at(double reading) {
+			return Quantity.finite(zero + reading * step.value(), step.dimension());
+		}
+	}
+
+	boolean isScale(Element e) {
+		if (scaleType == null) scaleType = resolver.find("MeasurementReferences::IntervalScale");
+		return !e.isDefinition() && e.isFeature() && scaleType != null && resolver.conforms(e, scaleType);
+	}
+
+	/**
+	 * Reads the step from the scale's 'unit' and the zero shift from the origin of its coordinate
+	 * transformation. The origin is taken as a number in the coherent unit, because the published
+	 * '229835/900 [K]' puts the bracket on the divisor.
+	 */
+	Scale scale(Element scale) {
+		Element unit = member(scale, "unit");
+		Element origin = null;
+		for (Element child : scale.children) {
+			Element found = member(child, "origin");
+			if (found != null) origin = found;
+		}
+		if (unit == null || unit.value == null || origin == null || origin.value == null) {
+			throw new Undetermined("interval scale '" + scale.name + "' is not supported");
+		}
+		Quantity step = asQuantity(evaluator.constant(unit.value.expr, unit), scale);
+		// The named zero point is read from its own expression: as a feature it would fail the dimension check.
+		Element stated = origin.value.expr.ref == null ? null : origin.value.expr.ref.target;
+		if (stated == null || stated.value == null) stated = origin;
+		Quantity zero = asQuantity(evaluator.constant(stated.value.expr, stated), scale);
+		return new Scale(step, zero.value());
 	}
 
 	/** The size of one of the unit in coherent base units. */
@@ -64,7 +100,8 @@ final class Units {
 			throw new Undetermined("unit '" + unit.name + "' has an incomplete conversion");
 		}
 		Quantity base = asQuantity(evaluator.constant(reference.value.expr, reference), unit);
-		return Quantity.finite(base.value() * factor(conversion).value(), base.dimension());
+		double factor = unit.correctedFactor != null ? unit.correctedFactor : factor(conversion).value();
+		return Quantity.finite(base.value() * factor, base.dimension());
 	}
 
 	private Quantity factor(Element conversion) {

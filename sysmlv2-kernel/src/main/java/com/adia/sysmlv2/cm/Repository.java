@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 
 import com.adia.sysmlv2.model.SourceFile;
 
@@ -59,6 +60,18 @@ public final class Repository {
 
 	public ProjectState project(String id) {
 		return store.locked(id, () -> store.state(id));
+	}
+
+	/** Changes what is given; a null leaves the property as it is. */
+	public ProjectState updateProject(String id, String name, String description, String defaultBranch) {
+		return store.locked(id, () -> {
+			ProjectState state = store.state(id);
+			if (name != null) state.name = name(name);
+			if (description != null) state.description = description;
+			if (defaultBranch != null) state.defaultBranch = branch(state, defaultBranch).id();
+			store.save(state);
+			return state;
+		});
 	}
 
 	public void deleteProject(String id) {
@@ -184,7 +197,8 @@ public final class Repository {
 		});
 	}
 
-	public MergeOutcome merge(String project, String sourceId, String targetId, String author) {
+	public MergeOutcome merge(String project, String sourceId, String targetId, String author,
+			Function<List<SourceFile>, List<String>> errors) {
 		return store.locked(project, () -> {
 			ProjectState state = store.state(project);
 			if (sourceId == null || targetId == null) throw CmException.invalid("both branches are required");
@@ -205,7 +219,7 @@ public final class Repository {
 			String base = common.stream().max((a, b) -> state.commits.indexOf(a) - state.commits.indexOf(b))
 					.orElse(null);
 			List<SourceFile> old = base == null ? List.of() : store.commit(project, base).files();
-			Merge.Result result = Merge.merge(old, ours.files(), theirs.files());
+			Merge.Result result = Merge.merge(old, ours.files(), theirs.files(), errors);
 			if (!result.conflicts().isEmpty()) return new MergeOutcome(null, result.conflicts());
 			return new MergeOutcome(add(state, target, "merge " + source.name() + " into " + target.name(), author,
 					List.of(ours.id(), theirs.id()), result.files()), List.of());

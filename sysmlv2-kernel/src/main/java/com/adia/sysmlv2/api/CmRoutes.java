@@ -13,7 +13,9 @@ import com.adia.sysmlv2.cm.Commit;
 import com.adia.sysmlv2.cm.ProjectState;
 import com.adia.sysmlv2.cm.Repository;
 import com.adia.sysmlv2.library.Library;
+import com.adia.sysmlv2.model.SourceFile;
 import com.adia.sysmlv2.resolve.Workspace;
+import com.adia.sysmlv2.validate.Validator;
 
 /** Configuration management: the OMG Systems Modeling API paths and the text-based ADIA extension. */
 final class CmRoutes {
@@ -42,6 +44,7 @@ final class CmRoutes {
 		router.add("GET", "/projects", this::projects);
 		router.add("POST", "/projects", this::createProject);
 		router.add("GET", "/projects/{p}", r -> project(repository.project(r.param("p"))));
+		router.add("PUT", "/projects/{p}", this::updateProject);
 		router.add("DELETE", "/projects/{p}", this::deleteProject);
 		router.add("GET", "/projects/{p}/branches", this::branches);
 		router.add("POST", "/projects/{p}/branches", this::createBranch);
@@ -179,6 +182,12 @@ final class CmRoutes {
 				project(repository.createProject(text(body, "name", null), text(body, "description", ""))));
 	}
 
+	private Object updateProject(Request r) {
+		Map<?, ?> body = r.object();
+		return project(repository.updateProject(r.param("p"), text(body, "name", null), text(body, "description", null),
+				linked(body, "defaultBranch")));
+	}
+
 	private Object deleteProject(Request r) {
 		Map<String, Object> removed = project(repository.project(r.param("p")));
 		repository.deleteProject(r.param("p"));
@@ -252,13 +261,20 @@ final class CmRoutes {
 	private Object merge(Request r) {
 		Map<?, ?> body = r.object();
 		Repository.MergeOutcome outcome = repository.merge(r.param("p"), text(body, "sourceBranchId", null),
-				text(body, "targetBranchId", null), text(body, "author", ""));
+				text(body, "targetBranchId", null), text(body, "author", ""), this::errors);
 		if (outcome.commit() != null) return Reply.created(commit(r.param("p"), outcome.commit()));
 		List<Object> conflicts = new ArrayList<>();
 		outcome.conflicts().forEach(c -> conflicts.add(ElementView.object("file", c.file(), "qualifiedName",
 				c.element(), "message", c.message())));
 		throw new ApiException(409, "MERGE_CONFLICT", "The branches conflict", Map.of(),
 				Map.of("conflicts", conflicts));
+	}
+
+	private List<String> errors(List<SourceFile> files) {
+		Workspace workspace = new Workspace(library, files);
+		Validator.validate(workspace);
+		return workspace.diagnostics.stream().filter(d -> d.severity().equals("error"))
+				.map(d -> d.code() + ": " + d.message()).toList();
 	}
 
 	private Object restore(Request r) {

@@ -36,7 +36,7 @@ for user input.
 `POST /edit {files, op}` -> `{files, elements, diagnostics, createdId?}` or 422 `{error, diagnostics}`
 `POST /evaluate {files, targetId, overrides?}` -> `{verdict, constraints:[{id,text,role,result,operands:[{name,value,unit}],message?}]}`
 `POST /expression {files, contextId, expression, overrides?}` -> `{value, unit, undetermined, message?}`
-`POST /matrix {files, results?:{[caseId]:{overrides, error?}}}` -> `{cases:[{id,name,qualifiedName,tool:{toolName,uri}|null,variables:[{feature,name,measure}]}], rows:[{requirementId,reqId,name,statement,satisfiedBy:[id],verifiedBy:[id],derivedFrom:[id],refinedBy:[id],allocatedTo:[id],verdict,cells:[{caseId,verdict,constraints,message?}]}]}`
+`POST /matrix {files, results?:{[caseId]:{overrides, error?}}}` -> `{cases:[{id,name,qualifiedName,tool:{toolName,uri}|null,variables:[{feature,name,measure,startTime,stopTime}]}], rows:[{requirementId,reqId,name,statement,satisfiedBy:[id],verifiedBy:[id],derivedFrom:[id],refinedBy:[id],allocatedTo:[id],verdict,cells:[{caseId,verdict,constraints,message?}]}]}`
 `POST /thread {files, external?:[{id,kind,name,elementId,relation}]}` -> `{nodes, edges}`
 `POST /impact {files, id, direction:'downstream'|'upstream'|'both', depth?, external?}` -> `{nodes, edges, paths}`
 `POST /format {files}` -> `{files}`

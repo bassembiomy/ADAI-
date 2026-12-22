@@ -70,6 +70,8 @@ public final class Element {
 	public boolean importRecursive;
 
 	public boolean isLibrary;
+	/** Set on a library unit whose published conversion factor is wrong. */
+	public Double correctedFactor;
 	public String id;
 	public String qualifiedName;
 	/** Owned members by declared name, short name and effective name. */

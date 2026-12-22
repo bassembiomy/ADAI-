@@ -39,7 +39,11 @@ final class ModelRoutes {
 	private Object health(Request request) {
 		return ElementView.object("status", "ok", "version", Version.NUMBER, "java", Runtime.version().toString(),
 				"libraryFiles", library.fileCount(), "libraryElements", library.elements().size(), "libraryDiagnostics",
-				library.diagnostics().stream().map(ElementView::diagnostic).toList());
+				library.diagnostics().stream().map(ElementView::diagnostic).toList(), "libraryErrata",
+				library.errata().stream()
+						.map(x -> ElementView.object("element", x.element(), "published", x.published(), "corrected",
+								x.corrected(), "reason", x.reason(), "source", x.source()))
+						.toList());
 	}
 
 	private Object browse(Request request) {
