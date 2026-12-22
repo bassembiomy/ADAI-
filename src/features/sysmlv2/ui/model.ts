@@ -115,6 +115,49 @@ export function referenceName(element: KernelElement, byId: Map<string, KernelEl
     return chain.every(Boolean) ? chain.map(segment => quoteName(segment as string)).join('::') : element.qualifiedName ?? '';
 }
 
+export type TypeName =
+    | { kind: 'keep' }
+    | { kind: 'qualified'; name: string; libraryImport: boolean }
+    | { kind: 'ambiguous'; candidates: string[] };
+
+/**
+ * What a simple type name written inside `from` (null = the root) should read. A name visible there, or one the
+ * model does not define, stays as typed. `libraryImport`: the scope also imports a library, which may mean this name.
+ */
+export function resolveTypeName(written: string, from: KernelElement | null, elements: KernelElement[], byId: Map<string, KernelElement>): TypeName {
+    const plain = /^'(?:[^'\\]|\\.)*'$/.test(written) ? written.slice(1, -1).replace(/\\(.)/g, '$1') : written;
+    if (!plain || (plain === written && !/^[A-Za-z_]\w*$/.test(written))) return { kind: 'keep' };
+    const called = (element: KernelElement) => element.name === plain || element.shortName === plain;
+    const model = elements.filter(element => !element.isLibrary);
+    const matches = model.filter(element => called(element) && isDefinition(element));
+    if (!matches.length) return { kind: 'keep' };
+    let libraryImport = false;
+    const seen = new Set<string>();
+    /** Members of a namespace, of what it specializes and of what it imports. */
+    const has = (namespace: KernelElement | null): boolean => {
+        const members = namespace ? childrenOf(namespace, byId) : model.filter(element => !element.ownerId || !byId.has(element.ownerId));
+        if (members.some(member => called(member) && !/Import$|Expose$/.test(member['@type']))) return true;
+        const inherited = [...namespace?.specializes ?? [], ...namespace?.types ?? []].map(ref => byId.get(ref.targetId ?? ''));
+        const imported = members.filter(member => /Import$/.test(member['@type'])).flatMap(member => member.ends.map(end => {
+            const target = byId.get(end.targetId ?? '');
+            if (!target || target.isLibrary) libraryImport = true;
+            if (target && !target.isLibrary && /MembershipImport$/.test(member['@type']) && called(target)) return target.ownerId ? byId.get(target.ownerId) : undefined;
+            return target;
+        }));
+        return [...inherited, ...imported].some(next => {
+            if (!next || next.isLibrary || seen.has(next.id)) return false;
+            seen.add(next.id);
+            return has(next);
+        });
+    };
+    for (let scope = from; scope; scope = scope.ownerId ? byId.get(scope.ownerId) ?? null : null) {
+        if (has(scope)) return { kind: 'keep' };
+    }
+    if (has(null)) return { kind: 'keep' };
+    const names = [...new Set(matches.map(element => referenceName(element, byId)))];
+    return names.length === 1 ? { kind: 'qualified', name: names[0], libraryImport } : { kind: 'ambiguous', candidates: names };
+}
+
 /**
  * New text for the body of `element` with `statement` appended before the closing brace. The kernel applies it
  * with `replaceBody`; everything already in the body stays byte-identical.

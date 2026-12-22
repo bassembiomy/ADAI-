@@ -11,6 +11,8 @@ import type { SysmlV2Project } from '../project/types';
 
 export type WorkspaceTab = 'diagram' | 'text' | 'matrix' | 'thread' | 'cm';
 
+export interface RunProgress { done: number; total: number; name: string }
+
 export interface Notice { text: string; diagnostics: Diagnostic[]; code?: string; references?: unknown[] }
 
 export interface ModelState {
@@ -35,6 +37,8 @@ export interface ModelState {
     reveal: { file: string; start: number; end: number; seq: number } | null;
     /** Element whose impact was requested from the explorer. */
     impactId: string | null;
+    /** The verification run in progress. It belongs to the model, not to the panel that started it. */
+    run: RunProgress | null;
     /** Unapplied editor text by file path, with the file text it started from. */
     drafts: Record<string, { base: string; value: string }>;
 }
@@ -61,7 +65,7 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
     const debounceMs = options.debounceMs ?? 250;
     let state: ModelState = {
         files: [], elements: [], byId: new Map(), diagnostics: [], kinds: [], status: { state: 'starting' }, busy: false,
-        analyzed: false, notice: null, canUndo: false, canRedo: false, selectionId: null, selectionAuto: false, viewId: null, tab: 'diagram', reveal: null, impactId: null, drafts: {},
+        analyzed: false, notice: null, canUndo: false, canRedo: false, selectionId: null, selectionAuto: false, viewId: null, tab: 'diagram', reveal: null, impactId: null, run: null, drafts: {},
     };
     const listeners = new Set<() => void>();
     const set = (patch: Partial<ModelState>) => {
@@ -83,6 +87,7 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
     let queue: Promise<unknown> = Promise.resolve();
     let reveals = 0;
     let connecting = false;
+    let running: AbortController | null = null;
 
     const fail = (error: unknown) => {
         if (error instanceof KernelError) {
@@ -212,6 +217,7 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
             future = [];
             revision++;
             epoch++;
+            running?.abort();
             setDrafts({});
             set({ files, elements: [], byId: new Map(), diagnostics: [], analyzed: false, notice: null, canUndo: false, canRedo: false, selectionId: null, viewId: null });
             scheduleAnalyze();
@@ -282,6 +288,21 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
             const current = state.files.find(file => file.path === path)?.text;
             setDrafts(draft && draft.value !== current ? { ...rest, [path]: draft } : rest);
         },
+        /** Runs `job` once at a time, whichever panel is open; it ends by itself, by Cancel or with the project. */
+        async startRun(job: (signal: AbortSignal, progress: (at: RunProgress) => void) => Promise<void>) {
+            if (running) return;
+            const controller = running = new AbortController();
+            set({ run: { done: 0, total: 0, name: '' } });
+            try {
+                await job(controller.signal, at => { if (!controller.signal.aborted) set({ run: at }); });
+            } catch (error) {
+                if ((error as Error).name !== 'AbortError') fail(error);
+            } finally {
+                running = null;
+                set({ run: null });
+            }
+        },
+        cancelRun: () => running?.abort(),
         select: (selectionId: string | null, options: { auto?: boolean } = {}) => set({ selectionId, selectionAuto: !!options.auto }),
         openView: (viewId: string | null) => set({ viewId, tab: 'diagram' }),
         setTab: (tab: WorkspaceTab) => set({ tab }),

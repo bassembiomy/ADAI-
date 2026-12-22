@@ -2,15 +2,40 @@
 import React, { useEffect, useId, useState } from 'react';
 import type { KernelElement } from '../client/types';
 import type { ModelStore } from './store';
-import { isDefinition, referenceName } from './model';
+import { isDefinition, referenceName, resolveTypeName } from './model';
 
-export function TypePicker({ label, value, store, onCommit, testId, accepts = isDefinition }: {
+/**
+ * The names as they have to be written inside `from`: a type that is not visible there is qualified. Null when a
+ * name is ambiguous; `report` then gets the candidates.
+ */
+export async function writtenTypes(text: string, from: KernelElement | null, store: ModelStore, report: (message: string) => void): Promise<string | null> {
+    const out: string[] = [];
+    for (const item of text.split(',').map(part => part.trim()).filter(Boolean)) {
+        const conjugated = item.startsWith('~') ? '~' : '';
+        const name = item.slice(conjugated.length).trim();
+        const { elements, byId } = store.getState();
+        const found = resolveTypeName(name, from, elements, byId);
+        if (found.kind === 'ambiguous') {
+            report(`"${name}" is ambiguous here. Choose one of: ${found.candidates.join(', ')}.`);
+            return null;
+        }
+        // A library the scope imports may be what the name means.
+        const inLibrary = found.kind === 'qualified' && found.libraryImport
+            && (await store.client.searchLibrary(name, undefined, 20)).elements.some(element => element.name === name);
+        out.push(found.kind === 'qualified' && !inLibrary ? `${conjugated}${found.name}` : item);
+    }
+    return out.join(', ');
+}
+
+export function TypePicker({ label, value, store, onCommit, testId, accepts = isDefinition, from }: {
     label: string;
     value: string;
     store: ModelStore;
     onCommit: (name: string) => void;
     testId?: string;
     accepts?: (element: KernelElement) => boolean;
+    /** Where a type name is written; with it, a name not visible there is qualified. */
+    from?: KernelElement | null;
 }) {
     const [text, setText] = useState(value);
     const [library, setLibrary] = useState<KernelElement[]>([]);
@@ -35,7 +60,11 @@ export function TypePicker({ label, value, store, onCommit, testId, accepts = is
     const names = [...new Set([...model, ...library.map(element => element.qualifiedName ?? element.name ?? '')])].filter(Boolean);
     const commit = () => {
         setEditing(false);
-        if (text.trim() !== value) onCommit(text.trim());
+        if (text.trim() === value) return;
+        if (from === undefined) return onCommit(text.trim());
+        writtenTypes(text, from, store, store.notify)
+            .then(written => { if (written !== null) onCommit(written); })
+            .catch(error => store.report(error));
     };
     return (
         <label className="v2-field">

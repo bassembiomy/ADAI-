@@ -104,8 +104,8 @@ export function Inspector({ store: injected, ...host }: SysmlV2HostProps & { sto
 
             {!note && !isPackage(element) && (
                 <>
-                    {!definition && <TypePicker label="Defined by" value={names(element.types)} store={store} onCommit={list('typedBy')} testId="v2-field-type" />}
-                    <TypePicker label={definition ? 'Specializes' : 'Subsets'} value={names(element.specializes)} store={store} onCommit={list('specializes')} accepts={definition ? isDefinition : isUsageType} />
+                    {!definition && <TypePicker label="Defined by" value={names(element.types)} store={store} onCommit={list('typedBy')} testId="v2-field-type" from={element} />}
+                    <TypePicker label={definition ? 'Specializes' : 'Subsets'} value={names(element.specializes)} store={store} onCommit={list('specializes')} accepts={definition ? isDefinition : isUsageType} from={definition ? element : undefined} />
                     {!definition && <TypePicker label="Redefines" value={names(element.redefines)} store={store} onCommit={list('redefines')} accepts={isUsageType} />}
                     {!definition && <Field label="Multiplicity" value={element.multiplicity ?? ''} onCommit={value => set('multiplicity', value)} />}
                     {!definition && <Field label="Value" value={element.value?.text ?? ''} onCommit={value => set('value', value)} />}
@@ -139,7 +139,7 @@ export function Inspector({ store: injected, ...host }: SysmlV2HostProps & { sto
                     <Field label="Statement" testId="v2-field-statement" multiline value={element.doc ?? ''} onCommit={value => set('doc', value)} />
                     {!/\bshall\b/i.test(element.doc ?? '') && <small className="v2-warning">A requirement statement uses “shall”.</small>}
                     {subject ? <p className="v2-line">subject {displayName(subject, byId)} : {names(subject.types)}</p> : (
-                        <TypePicker label="Subject type" value="" store={store} onCommit={type => { if (type) void append(`subject subj : ${type};`); }} />
+                        <TypePicker label="Subject type" value="" store={store} from={element} testId="v2-subject-type" onCommit={type => { if (type) void append(`subject subj : ${type};`); }} />
                     )}
                     {(['assume', 'require'] as const).map(role => {
                         const draft = role === 'assume' ? assume : require;

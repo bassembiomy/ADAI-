@@ -3,7 +3,7 @@ import type { CreateOp, KindInfo } from '../client/types';
 import type { ModelStore } from './store';
 import { appendedBody, canOwn, defaultOwner, endChoices, isPackage, referenceName } from './model';
 import { notationFor } from './notation/notation';
-import { TypePicker } from './TypePicker';
+import { TypePicker, writtenTypes } from './TypePicker';
 
 export function CreateDialog({ kind, ownerId, store, onClose }: {
     kind: KindInfo;
@@ -45,7 +45,11 @@ export function CreateDialog({ kind, ownerId, store, onClose }: {
         const op: CreateOp = { type: 'create', ownerId: owner || null, kind: kind.kind };
         if (!owner) op.file = files[0]?.path;
         if (named && name.trim()) op.name = name.trim();
-        if (type.trim()) op.typedBy = type.trim();
+        if (type.trim()) {
+            const written = await writtenTypes(type, byId.get(owner) ?? null, store, setError);
+            if (written === null) return;
+            op.typedBy = written;
+        }
         if (isRequirement && reqId.trim()) op.shortName = reqId.trim();
         if (statement.trim()) op.doc = statement.trim();
         if (source) op.source = source;

@@ -32,22 +32,19 @@ export function matrixCsv(matrix: MatrixResult, names: (ids: string[]) => string
 type Picked = { row: MatrixRow; caseId?: string; satisfy?: boolean };
 
 export function MatrixPanel({ host, store }: PanelProps) {
-    const { files, byId, elements, kinds, edit } = useSysmlV2Model(host, store);
+    const { files, byId, elements, kinds, edit, run: running } = useSysmlV2Model(host, store);
     const [baseline, setBaseline] = useState<MatrixResult | null>(null);
-    const [running, setRunning] = useState<{ done: number; total: number; name: string } | null>(null);
     const [filter, setFilter] = useState('');
     const [only, setOnly] = useState('all');
     const [picked, setPicked] = useState<Picked | null>(null);
     const [wizard, setWizard] = useState(false);
     const [element, setElement] = useState('');
-    const abort = useRef<AbortController | null>(null);
 
     useEffect(() => {
         let stale = false;
         store.client.matrix(files).then(result => { if (!stale) setBaseline(result); }).catch(error => { if (!stale) store.report(error); });
         return () => { stale = true; };
     }, [files, store]);
-    useEffect(() => () => abort.current?.abort(), []);
 
     const record = latestRecord(host.project);
     const signature = verificationSignature(files, host.runtime, host.project.stateMachines);
@@ -69,24 +66,18 @@ export function MatrixPanel({ host, store }: PanelProps) {
     const badge = (value: string, testId?: string) => <span className={`v2-verdict v2-verdict-${value}`} data-testid={testId}>{value.toUpperCase()}</span>;
     const ranAt = record ? new Date(record.at).toLocaleString() : '';
 
-    const run = async () => {
-        const controller = new AbortController();
-        abort.current = controller;
-        setRunning({ done: 0, total: 0, name: '' });
+    const run = () => {
         setPicked(null);
-        try {
+        // Another project may be open when the run ends: its evidence belongs only to the one it started from.
+        const { runs, stateMachines } = host.project;
+        const { onProjectChange, runtime } = host;
+        void store.startRun(async (signal, progress) => {
             const outcome = await runVerificationCases({
-                files, client: store.client, runtime: host.runtime, stateMachines: host.project.stateMachines, signal: controller.signal,
-                onProgress: (done, total, name) => setRunning({ done, total, name }),
+                files, client: store.client, runtime, stateMachines, signal, onProgress: (done, total, name) => progress({ done, total, name }),
             });
             const next = { id: uuid(), at: new Date().toISOString(), signature, runs: outcome.runs, matrix: outcome.matrix };
-            host.onProjectChange(project => withRecord(project, next));
-        } catch (error) {
-            if ((error as Error).name !== 'AbortError') store.report(error);
-        } finally {
-            abort.current = null;
-            setRunning(null);
-        }
+            onProjectChange(project => (project.runs === runs ? withRecord(project, next) : project));
+        });
     };
 
     const names = (ids: string[]) => ids.map(id => { const item = byId.get(id); return item ? displayName(item, byId) : id; }).join(', ');
@@ -186,11 +177,11 @@ export function MatrixPanel({ host, store }: PanelProps) {
     return (
         <div className="v2-matrix">
             <div className="v2-toolbar">
-                <button type="button" className="ui-control v2-button v2-primary" data-testid="v2-matrix-run" disabled={!!running || !matrix} onClick={() => { void run(); }}>Run verification</button>
+                <button type="button" className="ui-control v2-button v2-primary" data-testid="v2-matrix-run" disabled={!!running || !matrix} onClick={run}>Run verification</button>
                 {running && (
                     <>
                         <span role="status">Running {running.name} ({running.done}/{running.total})</span>
-                        <button type="button" className="ui-control v2-button" data-testid="v2-matrix-cancel" onClick={() => abort.current?.abort()}>Cancel</button>
+                        <button type="button" className="ui-control v2-button" data-testid="v2-matrix-cancel" onClick={store.cancelRun}>Cancel</button>
                     </>
                 )}
                 <input aria-label="Filter requirements" placeholder="Filter requirements" value={filter} onChange={event => setFilter(event.target.value)} />

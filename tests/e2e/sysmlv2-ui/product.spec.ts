@@ -312,3 +312,44 @@ test('an analysis case made in the GUI shows its result value', async ({ page })
   await expect(page.getByTestId('v2-case-result')).toHaveText('1500');
   await expect(page.getByTestId('v2-problems')).toContainText('0 errors');
 });
+
+test('the inspector and explorer are there after visiting the X-Bridges and V-Lab canvases', async ({ page }) => {
+  await start(page);
+  await setText(page, 'package M {\n\tpart def Pack;\n}\n');
+  for (const canvas of [/Main X-Bridges/, /Main V-Lab/]) {
+    await page.getByRole('tab', { name: canvas }).click();
+    await page.getByTestId('v2-model-tab').click();
+    await expect(page.getByTestId('v2-explorer')).toBeVisible();
+    await page.getByTestId('v2-explorer').getByText('Pack', { exact: true }).click();
+    await expect(page.locator('.v2-dock').getByTestId('v2-inspector')).toBeVisible();
+    // The canvas behind the model takes no keys.
+    await page.getByTestId('v2-tab-diagram').click();
+    await page.keyboard.press('Delete');
+  }
+});
+
+test('a verification run goes on while another tab or workspace is shown', async ({ page }, info) => {
+  await start(page);
+  await setText(page, requirement('level <= 100.0'));
+  const path = info.outputPath('long.adia');
+  const project = await save(page, path);
+  const block = (id: string, type: string, params: object, x: number) => ({ id, type: 'default', position: { x, y: 200 }, data: { id, type, label: id, params } });
+  // Two switchings a fifth of a millisecond apart make the run take thousands of steps.
+  project.vlabNodes = [block('a', 'ps_step', { time: 0.5 }, 100), block('b', 'ps_step', { time: 0.5002 }, 100), block('total', 'ps_add', {}, 400)];
+  project.vlabEdges = [
+    { id: 'e1', source: 'a', sourceHandle: 'y_s', target: 'total', targetHandle: 'u1_t' },
+    { id: 'e2', source: 'b', sourceHandle: 'y_s', target: 'total', targetHandle: 'u2_t' },
+  ];
+  delete project.workspaceFiles;
+  writeFileSync(path, JSON.stringify(project));
+  await open(page, path);
+  await attach(page, 'V-Lab', /total \. y/, 'max', 'LongTest');
+  await page.getByTestId('v2-matrix-run').click();
+  await expect(page.getByTestId('v2-matrix-cancel')).toBeVisible();
+  await page.getByTestId('v2-tab-text').click();
+  await page.getByRole('tab', { name: /Main V-Lab/ }).click();
+  await page.getByTestId('v2-model-tab').click();
+  await page.getByTestId('v2-tab-matrix').click();
+  await expect(page.getByTestId('v2-matrix-cancel')).toBeVisible();
+  await expect(page.getByTestId('v2-verdict-R-9')).toHaveText(/^true$/i, { timeout: 90_000 });
+});

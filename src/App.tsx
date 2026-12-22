@@ -13290,6 +13290,23 @@ const ADIA = () => {
   // KEYBOARD SHORTCUTS
   useEffect(() => {
     const handleKeyDown = (e: globalThis.KeyboardEvent) => {
+      // The SysML v2 model covers the canvas behind it and has its own keys: only the application-wide ones apply
+      // here, so that nothing is edited, deleted or run on what cannot be seen.
+      if (showV2Model) {
+        const command = e.ctrlKey || e.metaKey;
+        const typing = e.target as HTMLElement;
+        if (command && (e.key === 's' || e.key === 'S')) {
+          e.preventDefault();
+          saveUnifiedProject(e.shiftKey);
+        } else if (typing.tagName !== 'INPUT' && typing.tagName !== 'TEXTAREA' && !typing.isContentEditable) {
+          if (command && ['KeyR', 'KeyP', 'KeyO'].includes(e.code)) e.preventDefault();
+          if (e.ctrlKey && ['=', '+', '-', '0'].includes(e.key)) {
+            e.preventDefault();
+            setUiZoom(prev => e.key === '0' ? 1.0 : e.key === '-' ? Math.max(0.4, prev - 0.1) : Math.min(3.0, prev + 0.1));
+          }
+        }
+        return;
+      }
       if (diagramMode === 'entropy') {
         // Let EntropyWorkspace handle all shortcuts in OPM mode
         return;
@@ -13551,7 +13568,7 @@ const ADIA = () => {
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
     };
-  }, [selectedIds, view, deleteState, deleteStates, deleteNonStateElements, executeDeleteState, deleteJunction, deleteTransition, deleteBlock, removeFromDiagram, ibdValueRects, deleteValueSymbols, deleteRelationship, deletePart, deleteConnector, deleteInterfaceRealization, states, junctions, transitions, blocks, relationships, parts, connectors, interfaceRealizations, clipboard, currentLayerId, currentStates, currentJunctions, currentTransitions, canonicalSysmlRepository, sysmlDiagramPresentations, handleExecuteSysmlCommand, addToHistory, undo, redo, addError, handleExportProject, diagramMode, activeSysmlDiagramId, startSimulation, pauseSimulation, resetSimulation, isHierarchyCollapsed, isVariablesCollapsed, isPropertiesCollapsed, isScopeCollapsed]);
+  }, [showV2Model, selectedIds, view, deleteState, deleteStates, deleteNonStateElements, executeDeleteState, deleteJunction, deleteTransition, deleteBlock, removeFromDiagram, ibdValueRects, deleteValueSymbols, deleteRelationship, deletePart, deleteConnector, deleteInterfaceRealization, states, junctions, transitions, blocks, relationships, parts, connectors, interfaceRealizations, clipboard, currentLayerId, currentStates, currentJunctions, currentTransitions, canonicalSysmlRepository, sysmlDiagramPresentations, handleExecuteSysmlCommand, addToHistory, undo, redo, addError, handleExportProject, diagramMode, activeSysmlDiagramId, startSimulation, pauseSimulation, resetSimulation, isHierarchyCollapsed, isVariablesCollapsed, isPropertiesCollapsed, isScopeCollapsed]);
 
   // CODE GENERATION (FULLY FUNCTIONAL WITH USER FEEDBACK)
   const generateCode = useCallback(async () => {
@@ -15963,7 +15980,7 @@ const ADIA = () => {
 
             
             
-            {(diagramMode as DiagramMode) !== 'xbridges' && (diagramMode as DiagramMode) !== 'hil' && (
+            {(showV2Model || ((diagramMode as DiagramMode) !== 'xbridges' && (diagramMode as DiagramMode) !== 'hil')) && (
               <>
                 <Separator orientation="vertical" className="h-4" />
 
@@ -16427,7 +16444,7 @@ const ADIA = () => {
         {/* Main Content Area */}
         <div data-help-feature="live:App:eca48c76262c" className="flex flex-1 overflow-hidden">
           {/* Left Sidebar - Hierarchy */}
-          {![ 'hil', 'entropy'].includes(diagramMode) && (
+          {(showV2Model || ![ 'hil', 'entropy'].includes(diagramMode)) && (
 <ResizablePanel id="shell.hierarchy" label="Hierarchy" edge="right" defaultSize={256} minSize={180} maxSize={640} onSizeChange={notifyShellPanelResize} style={{ display: isMobile && mobileTab !== 'hierarchy' ? 'none' : 'flex' }} className={isMobile ? `!w-full ${HIDE_PANEL_HANDLE}` : isHierarchyCollapsed ? `!w-12 ${HIDE_PANEL_HANDLE}` : ''}>
 <aside className="ui-surface bg-[var(--surface-panel)] border-r border-[var(--border-default)] flex flex-col shrink-0 transition-all duration-300 overflow-hidden w-full h-full">
               <div className="h-10 flex items-center justify-between px-4 border-b border-[var(--border-default)]">
@@ -17852,7 +17869,7 @@ const ADIA = () => {
             )}          </div>
 
 
-          {!['xbridges', 'vlab', 'hil', 'entropy'].includes(diagramMode) && (
+          {(showV2Model || !['xbridges', 'vlab', 'hil', 'entropy'].includes(diagramMode)) && (
             <>
             {/* Right Dock: Properties */}
             <Profiler id="inspector" onRender={(_, phase, actualDuration) => recordRenderCommit('inspector', phase, actualDuration)}>
