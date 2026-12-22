@@ -91,11 +91,11 @@
 .v2-shape-accept { padding-left: 16px; clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, 16px 50%); }
 .v2-shape-port { display: flex; align-items: center; justify-content: center; border-radius: 0; }
 .v2-port { position: absolute; width: 14px; height: 14px; border: 1.5px solid var(--border-strong); background: var(--diagram-node); display: flex; align-items: center; justify-content: center; font-size: 10px; }
-.v2-port em { position: absolute; top: 12px; white-space: nowrap; font-style: normal; color: var(--text-secondary); }
+.v2-port em { position: absolute; top: -14px; line-height: 12px; white-space: nowrap; font-style: normal; color: var(--text-secondary); }
 .v2-port-left { left: -8px; }
-.v2-port-left em { right: 16px; top: -2px; }
+.v2-port-left em { right: 12px; }
 .v2-port-right { right: -8px; }
-.v2-port-right em { left: 16px; top: -2px; }
+.v2-port-right em { left: 12px; }
 .v2-markers { position: absolute; width: 0; height: 0; }
 .v2-marker-hollow { fill: var(--surface-canvas); stroke: var(--text-secondary); stroke-width: 1.2; }
 .v2-marker-fill { fill: var(--text-secondary); stroke: none; }
@@ -186,5 +186,7 @@
 .v2-relations { border: 0; margin: 0; max-height: 52px; overflow: auto; }
 .v2-relations legend { float: left; margin-right: 6px; }
 /* Ports of the boundary label inwards, so the label is not cut off. */
-.v2-shape-frame .v2-port-right em { left: auto; right: 16px; }
-.v2-shape-frame .v2-port-left em { right: auto; left: 16px; }
+.v2-shape-frame .v2-port-right em { left: auto; right: 12px; }
+.v2-shape-frame .v2-port-left em { right: auto; left: 12px; }
+
+.v2-verdict-stale { color: var(--text-muted); font-style: italic; }

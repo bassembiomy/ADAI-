@@ -232,6 +232,14 @@ function createWindow() {
   // Load a dev server only when explicitly requested. The default `npm start`
   // path has just rebuilt dist and must load that exact bundle.
   const devServerUrl = process.env.ADIA_DEV_SERVER_URL;
+  // The page holds back closing only while it has typed text that would be lost.
+  win.webContents.on('will-prevent-unload', event => {
+    const choice = dialog.showMessageBoxSync(win, {
+      type: 'warning', buttons: ['Keep editing', 'Close anyway'], defaultId: 0, cancelId: 0,
+      message: 'Some SysML v2 text has not been applied to the model and will be lost.',
+    });
+    if (choice === 1) event.preventDefault();
+  });
   if (app.isPackaged) {
     win.webContents.on('devtools-opened', () => {
       win.webContents.closeDevTools();

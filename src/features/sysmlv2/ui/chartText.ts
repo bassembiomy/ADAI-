@@ -239,6 +239,8 @@ export function useChartTextSync(stateMachines: Record<string, unknown>, store: 
                 }
                 const text = chartFileText(definition, current, chart, clauses);
                 if (text === null || tried.current.has(text)) continue;
+                // The text was built from `current`; a newer model is picked up by the next run.
+                if (store.getState().files !== current) return;
                 tried.current.add(text);
                 const result = await store.edit({ type: 'replaceText', file: definition.file, text }, { history: false });
                 // Element ranges changed: the next analysis run handles the remaining state defs.

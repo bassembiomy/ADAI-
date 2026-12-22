@@ -222,3 +222,81 @@ test('external access serves the API with its own token until it is switched off
   await expect(page.getByTestId('v2-external-status')).toHaveText('Off');
   await expect.poll(() => get().then(() => 'open', () => 'closed')).toBe('closed');
 });
+
+test('a requirement attached to a V-Lab signal is decided by the V-Lab run', async ({ page }, info) => {
+  await start(page);
+  await setText(page, requirement('level >= 1.0'));
+  const path = info.outputPath('vlab.adia');
+  const project = await save(page, path);
+  const block = (id: string, type: string, params: object, x: number) => ({ id, type: 'default', position: { x, y: 200 }, data: { id, type, label: id, params } });
+  project.vlabNodes = [block('two', 'ps_constant', { value: 2 }, 100), block('total', 'ps_integrator', {}, 400)];
+  project.vlabEdges = [{ id: 'e1', source: 'two', sourceHandle: 'y_s', target: 'total', targetHandle: 'u_t' }];
+  delete project.workspaceFiles;
+  writeFileSync(path, JSON.stringify(project));
+  await open(page, path);
+  await expect(page.getByTestId('v2-problems')).toContainText('0 errors');
+
+  await attach(page, 'V-Lab', /total \. y/, 'max', 'BenchTest');
+  await runMatrix(page);
+  await expect(page.getByTestId('v2-verdict-R-9')).toHaveText(/^true$/i);
+  // A stricter limit makes the run stale: no verdict is shown for it until it is run again.
+  await page.getByTestId('v2-tab-text').click();
+  const model = await page.getByTestId('v2-text-editor').inputValue();
+  await setText(page, model.replace('level >= 1.0', 'level >= 5.0'));
+  await page.getByTestId('v2-tab-matrix').click();
+  await expect(page.getByTestId('v2-verdict-R-9')).toHaveText(/^stale$/i);
+  await runMatrix(page);
+  await expect(page.getByTestId('v2-verdict-R-9')).toHaveText(/^false$/i);
+});
+
+test('unapplied editor text is kept, marked and asked about before saving', async ({ page }) => {
+  await start(page);
+  await page.getByTestId('v2-tab-text').click();
+  await page.getByTestId('v2-text-editor').fill('package Typed {}');
+  await page.getByTestId('v2-tab-matrix').click();
+  await page.getByTestId('v2-tab-text').click();
+  await expect(page.getByTestId('v2-text-editor')).toHaveValue('package Typed {}');
+  await expect(page.getByRole('button', { name: /model\.sysml \(unapplied\)/ })).toBeVisible();
+  const asked: string[] = [];
+  page.once('dialog', dialog => { asked.push(dialog.message()); void dialog.dismiss(); });
+  await page.getByTitle(/^Save/).first().click();
+  await expect.poll(() => asked.join()).toContain('has not been applied');
+});
+
+test('edges drawn on screen stay off other symbols', async ({ page }) => {
+  await start(page);
+  await setText(page, `package P {
+	port def Power;
+	part def Pack { port out1 : Power; port spare : Power; }
+	part def Engine { port inp : Power; port shaft : Power; }
+	part def Wheel { port hub : Power; }
+	part vehicle {
+		part pack : Pack;
+		part engine : Engine;
+		part wheel : Wheel;
+		connect pack.out1 to engine.inp;
+		connect engine.shaft to wheel.hub;
+		connect pack.spare to wheel.hub;
+	}
+	view inside : StandardViewDefinitions::InterconnectionView { expose vehicle; }
+}
+`);
+  await page.getByTestId('v2-tab-diagram').click();
+  await page.getByTestId('v2-view-select').selectOption({ label: 'inside : Interconnection View' });
+  const crossings = () => page.evaluate(() => {
+    const parts = [...document.querySelectorAll('.v2-canvas .v2-node[data-shape="usage"], .v2-canvas .v2-port em')].map(node => node.getBoundingClientRect());
+    const paths = [...document.querySelectorAll<SVGPathElement>('.v2-canvas .react-flow__edge path.react-flow__edge-path')];
+    let inside = 0;
+    for (const path of paths) {
+      const matrix = path.getScreenCTM()!;
+      const length = path.getTotalLength();
+      for (let at = 0; at <= length; at += 3) {
+        const p = path.getPointAtLength(at).matrixTransform(matrix);
+        if (parts.some(box => p.x > box.left + 2 && p.x < box.right - 2 && p.y > box.top + 2 && p.y < box.bottom - 2)) inside++;
+      }
+    }
+    // Laid-out edges are straight runs; the fallback before the layout answers has rounded corners.
+    return { edges: paths.filter(path => !/[QC]/.test(path.getAttribute('d')!)).length, inside };
+  });
+  await expect.poll(crossings, { timeout: 20_000 }).toEqual({ edges: 3, inside: 0 });
+});

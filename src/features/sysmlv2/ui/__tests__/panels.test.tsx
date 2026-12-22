@@ -86,7 +86,7 @@ describe.skipIf(!existsSync(kernelJar))('panels with the real kernel', () => {
         expect(screen.getByTestId('v2-matrix-detail').textContent).toContain('max(i1.y)');
         setProject(current => ({ ...current, files: [{ path: 'model.sysml', text: current.files[0].text.replace('y <= 60.0', 'y <= 1.0') }] }));
         await waitFor(() => expect(screen.getByTestId('v2-matrix-stale')).toBeTruthy());
-        await waitFor(() => expect(verdict()).toBe('UNDETERMINED'), { timeout: 10_000 });
+        await waitFor(() => expect(verdict()).toBe('STALE'), { timeout: 10_000 });
         fireEvent.click(screen.getByTestId('v2-matrix-run'));
         await waitFor(() => expect(verdict()).toBe('FALSE'), { timeout: 20_000 });
     }, 60_000);

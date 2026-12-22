@@ -92,6 +92,8 @@ import { LanguageDialog } from './features/sysmlv2/LanguageDialog';
 import { createDefaultSysmlV2Project, languagePayloadFields, readProjectLanguage, type ModelingLanguage, type SysmlV2Project } from './features/sysmlv2/project/types';
 import { forgetLanguage, rememberedLanguage, rememberLanguage, startupLanguage } from './features/sysmlv2/project/languagePreference';
 import type { SysmlV2HostProps } from './features/sysmlv2/project/host';
+import { canvasFileId, canvasModels } from './features/sysmlv2/project/canvasModels';
+import { unappliedPaths } from './features/sysmlv2/project/drafts';
 import {
   createUnifiedProjectPayload,
   createProjectSnapshot,
@@ -7422,11 +7424,26 @@ const ADIA = () => {
 
   buildUnifiedProjectPayloadRef.current = buildUnifiedProjectPayload;
 
+  /** Text typed in the SysML v2 editor and not applied is not part of the model, so leaving would drop it. */
+  const confirmUnappliedText = useCallback((action: string): boolean => {
+    const paths = isSysmlV2 ? unappliedPaths() : [];
+    return !paths.length || window.confirm(`The text typed in ${paths.join(', ')} has not been applied to the model and will not be ${action}. Continue?`);
+  }, [isSysmlV2]);
+  useEffect(() => {
+    const warn = (event: BeforeUnloadEvent) => {
+      if (!isSysmlV2 || !unappliedPaths().length) return;
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [isSysmlV2]);
   const saveUnifiedProject = useCallback(async (saveAs: boolean = false) => {
     if (pendingHydrationSequenceRef.current !== committedHydrationSequenceRef.current) {
       addError('info', 'Project is still loading. Save when loading completes.');
       return;
     }
+    if (!confirmUnappliedText('saved')) return;
     try {
       // The X-Bridges canvas reaches the project state through a 300 ms debounce: store it now and wait for the
       // commit, so the file holds the canvas as it is at this moment (the payload builder is re-read after the flush).
@@ -7482,7 +7499,7 @@ const ADIA = () => {
       console.error('Save failed:', err);
       addError('error', `Failed to save project: ${err?.message || String(err)}`);
     }
-  }, [buildUnifiedProjectPayload, currentProjectName, addError]);
+  }, [buildUnifiedProjectPayload, currentProjectName, addError, confirmUnappliedText]);
 
   // X-BRIDGES Application Delegate connected to live React Flow state
   const liveXbridgesState = useMemo(() => createLiveXbridgesStateAccessors(
@@ -7551,10 +7568,11 @@ const ADIA = () => {
   }, [agentOrchestrator, currentProjectName, diagramMode, canonicalSysmlRepository.revision, globalXBridgesNodes, globalXBridgesEdges]);
 
   const confirmProjectReplacementIfDirty = useCallback((): boolean => {
+    if (!confirmUnappliedText('kept')) return false;
     const currentPayload = buildUnifiedProjectPayload();
     const isDirty = hasUnsavedProjectChanges(currentPayload, lastSavedSnapshotRef.current);
     return shouldConfirmProjectReplacement(isDirty, (msg: string) => window.confirm(msg));
-  }, [buildUnifiedProjectPayload]);
+  }, [buildUnifiedProjectPayload, confirmUnappliedText]);
 
   const handleOpenProjectDialog = useCallback(async () => {
     try {
@@ -7634,7 +7652,7 @@ const ADIA = () => {
       try {
         const currentPayload = buildUnifiedProjectPayload();
         const isDirty = hasUnsavedProjectChanges(currentPayload, lastSavedSnapshotRef.current);
-        const userApproved = shouldConfirmProjectReplacement(isDirty, (msg: string) => window.confirm(msg));
+        const userApproved = confirmUnappliedText('kept') && shouldConfirmProjectReplacement(isDirty, (msg: string) => window.confirm(msg));
 
         if (!userApproved) {
           return;
@@ -7687,7 +7705,7 @@ const ADIA = () => {
         if (typeof unsubscribe === 'function') unsubscribe();
       };
     }
-  }, [buildUnifiedProjectPayload, hydrateProject, addError]);
+  }, [buildUnifiedProjectPayload, hydrateProject, addError, confirmUnappliedText]);
 
   const handleExportProject = useCallback(() => {
     setShowSaveSelectionModal(true);
@@ -15712,7 +15730,8 @@ const ADIA = () => {
       id: fileId,
       name,
       type: 'statemachine',
-      data: existing?.data ?? sysmlV2.stateMachines[chartId],
+      // The snapshot in the project is the current one; a restored version replaces what the tab held.
+      data: sysmlV2.stateMachines[chartId] ?? existing?.data,
     };
     setWorkspaceFiles(existing ? files.map(file => file.id === fileId ? target : file) : [...files, target]);
     setOpenTabIds(previous => [...new Set([...previous, ...(activeFileId ? [] : ['default_sm']), fileId])]);
@@ -15738,27 +15757,25 @@ const ADIA = () => {
       : { ...previous, stateMachines: { ...previous.stateMachines, [chartId]: snapshot } });
   }, [isSysmlV2, activeFileId, getActiveStateData]);
 
-  const externalModels = (type: 'xbridges' | 'vlab') => workspaceFiles
-    .filter(file => file.type === type && file.id !== activeFileId)
-    .map(file => {
-      const saved: any = file.data ?? {};
-      return type === 'xbridges'
-        ? { id: file.id, name: file.name, nodes: saved.globalXBridgesNodes ?? [], edges: saved.globalXBridgesEdges ?? [], simulation: saved.globalXBridgesSimulation }
-        : { id: file.id, name: file.name, nodes: saved.vlabNodes ?? [], edges: saved.vlabEdges ?? [] };
-    });
+  // A version restored while the model is shown also replaces the chart that is loaded behind it.
+  useEffect(() => {
+    if (!showV2Model || !activeFileId.startsWith('v2sm:')) return;
+    const restored = sysmlV2.stateMachines[activeFileId.slice('v2sm:'.length)];
+    if (restored && JSON.stringify(restored) !== JSON.stringify(getActiveStateData('statemachine'))) applyStateMachineSnapshot(restored);
+  }, [sysmlV2.stateMachines]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const sysmlV2HostProps: SysmlV2HostProps = {
     project: sysmlV2,
     onProjectChange: setSysmlV2,
     openStateMachine: openV2StateMachine,
     runtime: {
       tickMs,
-      xbridgesModels: () => [
-        { id: 'main', name: 'X-Bridges', nodes: globalXBridgesNodes, edges: globalXBridgesEdges, simulation: globalXBridgesSimulation },
-        ...externalModels('xbridges'),
-      ],
-      vlabModels: () => [{ id: 'main', name: 'V-Lab', nodes: vlabNodes, edges: vlabEdges }, ...externalModels('vlab')],
+      // Each file keeps its own id; only the file on screen is taken from the live canvas.
+      xbridgesModels: () => canvasModels('xbridges', workspaceFiles, activeFileId, { globalXBridgesNodes, globalXBridgesEdges, globalXBridgesSimulation }),
+      vlabModels: () => canvasModels('vlab', workspaceFiles, activeFileId, { vlabNodes, vlabEdges }),
       openWorkspace: (kind, id) => {
-        if (id && id !== 'main' && workspaceFiles.some(file => file.id === id)) openFileInTab(id);
+        const fileId = id && canvasFileId(kind, id);
+        if (fileId && workspaceFiles.some(file => file.id === fileId)) openFileInTab(fileId);
         else setDiagramMode(kind);
       },
     },
@@ -17839,7 +17856,7 @@ const ADIA = () => {
             <>
             {/* Right Dock: Properties */}
             <Profiler id="inspector" onRender={(_, phase, actualDuration) => recordRenderCommit('inspector', phase, actualDuration)}>
-<ResizablePanel key={showV2Model ? 'v2' : 'v1'} id={showV2Model ? 'shell.properties.v2' : 'shell.properties'} label="Properties panel" edge="left" defaultSize={showV2Model ? 288 : 352} minSize={220} maxSize={720} onSizeChange={notifyShellPanelResize} style={{ display: isMobile && mobileTab !== 'properties' ? 'none' : 'flex' }} className={isMobile ? `!w-full ${HIDE_PANEL_HANDLE}` : isPropertiesCollapsed ? `!w-12 ${HIDE_PANEL_HANDLE}` : ''}>
+<ResizablePanel key={showV2Model ? 'v2' : 'v1'} id="shell.properties" label="Properties panel" edge="left" defaultSize={showV2Model ? 288 : 352} minSize={220} maxSize={720} onSizeChange={notifyShellPanelResize} style={{ display: isMobile && mobileTab !== 'properties' ? 'none' : 'flex' }} className={isMobile ? `!w-full ${HIDE_PANEL_HANDLE}` : isPropertiesCollapsed ? `!w-12 ${HIDE_PANEL_HANDLE}` : ''}>
 <aside className="bg-[#1a1a1a] border-l border-[#222] flex flex-col shrink-0 transition-all duration-300 overflow-hidden w-full h-full">
             <div className="h-10 flex items-center justify-between px-4 border-b border-[#222]">
               {!isPropertiesCollapsed && (

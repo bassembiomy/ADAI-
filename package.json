@@ -122,6 +122,7 @@
     "docx": "^9.7.1",
     "dompurify": "^3.5.1",
     "electron-squirrel-startup": "^1.0.1",
+    "elkjs": "^0.12.2",
     "gsap": "^3.12.5",
     "html2canvas": "^1.4.1",
     "jspdf": "^4.2.1",

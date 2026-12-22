@@ -7,7 +7,7 @@ const arrow = { in: '→', out: '→', inout: '↔' } as const;
 
 /** One SysML v2 graphical symbol: the shape class carries the outline, the content carries the text. */
 export const NotationNode = memo(function NotationNode({ data, selected }: NodeProps) {
-    const node = data as unknown as DiagramNode;
+    const node = data as unknown as DiagramNode & { portAt?: Record<string, number> };
     const symbolOnly = ['bar', 'diamond', 'start', 'done', 'terminate', 'port', 'dot'].includes(node.shape);
     return (
         <div className={`v2-node v2-shape-${node.shape}${node.region ? ' v2-region' : ''}${selected ? ' v2-node-selected' : ''}`} data-shape={node.shape} data-element={node.id}
@@ -43,7 +43,7 @@ export const NotationNode = memo(function NotationNode({ data, selected }: NodeP
             {node.shape !== 'port' && node.ports.map((port, index) => {
                 const left = port.direction !== 'out';
                 return (
-                    <div key={port.id} className={`v2-port ${left ? 'v2-port-left' : 'v2-port-right'}`} style={{ top: 30 + index * 24 }}
+                    <div key={port.id} className={`v2-port ${left ? 'v2-port-left' : 'v2-port-right'}`} style={{ top: node.portAt?.[port.id] !== undefined ? node.portAt[port.id] - 8.5 : 30 + index * 24 }}
                         title={`port ${port.conjugated ? '~' : ''}${port.name}${port.direction ? ` (${port.direction})` : ''}`}>
                         <Handle id={port.id} type="source" position={left ? Position.Left : Position.Right} />
                         <span aria-hidden="true">{port.direction ? arrow[port.direction] : ''}</span>

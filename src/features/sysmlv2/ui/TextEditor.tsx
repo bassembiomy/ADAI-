@@ -23,12 +23,14 @@ const freePath = (name: string, taken: Set<string>) => {
 };
 
 export function TextEditor({ host, store: injected }: { host: SysmlV2HostProps; store?: ModelStore }) {
-    const { files, diagnostics, reveal, store, edit } = useSysmlV2Model(host, injected);
+    const { files, diagnostics, reveal, drafts, store, edit } = useSysmlV2Model(host, injected);
     const [path, setPath] = useState(() => reveal?.file ?? files[0]?.path ?? '');
     const file = files.find(item => item.path === path) ?? files[0];
-    /** Unapplied text, remembered with the file text it started from. */
-    const [draft, setDraft] = useState<{ path: string; base: string; value: string } | null>(null);
-    const mine = draft && file && draft.path === file.path && draft.value !== file.text ? draft : null;
+    // Unapplied text lives in the store, so it survives tab and file changes and a kernel restart.
+    const draft = file ? drafts[file.path] : undefined;
+    const mine = draft && draft.value !== file!.text ? draft : null;
+    const setDraft = (value: string | null) =>
+        store.setDraft(file!.path, value === null ? null : { base: mine?.base ?? file!.text, value });
     const value = mine ? mine.value : file?.text ?? '';
     const [newPath, setNewPath] = useState('');
     const [jump, setJump] = useState<{ start: number; end: number; seq: number } | null>(null);
@@ -54,7 +56,7 @@ export function TextEditor({ host, store: injected }: { host: SysmlV2HostProps; 
     const apply = async () => {
         if (!file || !mine) return;
         const result = await edit({ type: 'replaceText', file: file.path, text: mine.value });
-        if (result) setDraft(null);
+        if (result) store.setDraft(file.path, null);
     };
     const add = async (name: string, text?: string) => {
         const target = freePath(name, new Set(files.map(item => item.path)));
@@ -84,12 +86,12 @@ export function TextEditor({ host, store: injected }: { host: SysmlV2HostProps; 
         <div className="v2-text">
             <div className="v2-toolbar">
                 {files.map(item => (
-                    <button type="button" key={item.path} className="ui-control v2-button" aria-pressed={item.path === file?.path} onClick={() => setPath(item.path)}>{item.path}</button>
+                    <button type="button" key={item.path} className="ui-control v2-button" aria-pressed={item.path === file?.path} onClick={() => setPath(item.path)}>{item.path}{drafts[item.path] && <span className="v2-warning"> (unapplied)</span>}</button>
                 ))}
                 <input aria-label="New file name" placeholder="new file name" value={newPath} onChange={event => setNewPath(event.target.value)} />
                 <button type="button" className="ui-control v2-button" disabled={!newPath.trim()} onClick={() => { void add(newPath.trim()); }}>Add file</button>
                 <button type="button" className="ui-control v2-button" disabled={files.length < 2 || !file}
-                    onClick={() => { if (window.confirm(`Remove ${file!.path} from the project?`)) void edit({ type: 'removeFile', path: file!.path }); }}>Remove file</button>
+                    onClick={() => { if (window.confirm(`Remove ${file!.path} from the project?`)) void edit({ type: 'removeFile', path: file!.path }).then(done => { if (done) store.setDraft(file!.path, null); }); }}>Remove file</button>
                 <label className="ui-control v2-button">Import
                     <input type="file" accept=".sysml,.kerml" data-testid="v2-import" className="v2-hidden" onChange={event => {
                         const chosen = event.target.files?.[0];
@@ -110,14 +112,14 @@ export function TextEditor({ host, store: injected }: { host: SysmlV2HostProps; 
                 <pre ref={gutter} aria-hidden="true">{numbers}</pre>
                 <textarea ref={area} data-testid="v2-text-editor" aria-label="SysML v2 text" spellCheck={false} wrap="off" value={value}
                     onScroll={event => { if (gutter.current) gutter.current.scrollTop = event.currentTarget.scrollTop; }}
-                    onChange={event => setDraft({ path: file!.path, base: mine?.base ?? file!.text, value: event.target.value })}
+                    onChange={event => setDraft(event.target.value)}
                     onKeyDown={event => {
                         if (event.key === 's' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); event.stopPropagation(); void apply(); }
                         if (event.key !== 'Tab' || event.shiftKey) return;
                         event.preventDefault();
                         const node = event.currentTarget;
                         node.setRangeText('\t', node.selectionStart, node.selectionEnd, 'end');
-                        setDraft({ path: file!.path, base: mine?.base ?? file!.text, value: node.value });
+                        setDraft(node.value);
                     }} />
             </div>
             <ul className="v2-diagnostics v2-text-diagnostics" aria-label="Diagnostics">

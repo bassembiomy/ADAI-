@@ -2,9 +2,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { KernelError } from '../../client/kernelClient';
 import { ExternalAccessCard } from '../../client/ExternalAccessCard';
-import type { ApiRecord, KernelFile } from '../../client/types';
+import type { ApiRecord } from '../../client/types';
 import { useSysmlV2Model } from '../store';
 import type { PanelProps } from './types';
+import { hasNews, type Bundle } from './history';
+import type { ModelExtras } from '../store';
 
 /** Kept in the project file: which repository project this is, and its whole history. */
 export interface RepositoryState { projectId: string; branchId: string; bundle?: unknown }
@@ -21,7 +23,7 @@ interface Conflict { file?: string; qualifiedName?: string; message?: string }
 interface Difference { id: string; change: string; name: string; type: string }
 
 export function CmPanel({ host, store }: PanelProps) {
-    const { files, edit } = useSysmlV2Model(host, store);
+    const { files } = useSysmlV2Model(host, store);
     const repository = repositoryOf(host.project.repository);
     const [branches, setBranches] = useState<ApiRecord[]>([]);
     const [commits, setCommits] = useState<ApiRecord[]>([]);
@@ -38,6 +40,7 @@ export function CmPanel({ host, store }: PanelProps) {
     const [differences, setDifferences] = useState<Difference[] | null>(null);
     const [conflicts, setConflicts] = useState<Conflict[] | null>(null);
     const [error, setError] = useState('');
+    const [diverged, setDiverged] = useState(false);
     const [busy, setBusy] = useState(false);
     const client = store.client;
     const projectId = repository?.projectId;
@@ -53,14 +56,28 @@ export function CmPanel({ host, store }: PanelProps) {
         return out;
     }, []);
 
+    const localBundle = useCallback(async (p: string): Promise<Bundle | null> => {
+        try {
+            return await client.getBundle(p) as Bundle;
+        } catch (failure) {
+            if (failure instanceof KernelError && failure.status === 404) return null;
+            throw failure;
+        }
+    }, [client]);
+
     const refresh = useCallback(async (state: RepositoryState) => {
         const p = state.projectId;
-        try {
-            await client.getProject(p);
-        } catch (failure) {
-            // The history travels in the project file: give it back to a kernel that does not have it.
-            if (!(failure instanceof KernelError && failure.status === 404 && state.bundle)) throw failure;
-            await client.putBundle(p, state.bundle);
+        const file = state.bundle as Bundle | undefined;
+        let split = false;
+        // The history travels in the project file: give the kernel whatever it lacks.
+        const local = await localBundle(p);
+        if (file && (!local || hasNews(file, local))) {
+            try {
+                await client.putBundle(p, file);
+            } catch (failure) {
+                if (!(local && failure instanceof KernelError && failure.kind === 'conflict')) throw failure;
+                split = true;
+            }
         }
         const [b, c, t] = await Promise.all([
             all(after => client.listBranches(p, { after })), all(after => client.listCommits(p, { after })), all(after => client.listTags(p, { after })),
@@ -68,14 +85,46 @@ export function CmPanel({ host, store }: PanelProps) {
         setBranches(b);
         setCommits([...c].sort((x, y) => String(y.created ?? '').localeCompare(String(x.created ?? ''))));
         setTags(t);
+        setDiverged(split);
         setLoaded(true);
-    }, [client, all]);
+        // Keep the file up to date, but never put an older history in place of a newer one.
+        const merged = split ? null : await localBundle(p);
+        if (merged && (!file || hasNews(merged, file))) {
+            host.onProjectChange(project => ({ ...project, repository: { ...(repositoryOf(project.repository) ?? state), bundle: merged } }));
+        }
+    }, [client, all, localBundle, host.onProjectChange]);
 
+    useEffect(() => { setLoaded(false); setDiverged(false); }, [projectId]);
     useEffect(() => {
-        setLoaded(false);
         const state = repositoryOf(host.project.repository);
         if (state) refresh(state).catch(failure => setError((failure as Error).message));
-    }, [projectId, refresh]); // eslint-disable-line react-hooks/exhaustive-deps
+    }, [projectId, repository?.bundle]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    /** The two histories cannot be joined: one of them is chosen. */
+    const choose = async (side: 'file' | 'local') => {
+        const state = repository!;
+        const warning = side === 'file'
+            ? 'Use the history of the project file? Commits made only on this computer are deleted.'
+            : 'Keep the history of this computer? Commits made only in the project file are dropped from it when you save.';
+        if (!window.confirm(warning)) return;
+        setBusy(true);
+        setError('');
+        try {
+            if (side === 'file') {
+                await client.deleteProject(state.projectId);
+                await client.putBundle(state.projectId, state.bundle);
+                await refresh(state);
+            } else {
+                const bundle = await client.getBundle(state.projectId);
+                setDiverged(false);
+                host.onProjectChange(project => ({ ...project, repository: { ...state, bundle } }));
+            }
+        } catch (failure) {
+            setError((failure as Error).message);
+        } finally {
+            setBusy(false);
+        }
+    };
 
     /** Runs a repository change, then stores the new history in the project. */
     const change = async (action: () => Promise<RepositoryState | void>) => {
@@ -98,7 +147,10 @@ export function CmPanel({ host, store }: PanelProps) {
     };
 
     const commitTo = (p: string, branchId: string, message: string) =>
-        client.commitFiles(p, { branchId, description: message, author: author.trim() || 'ADIA user', files });
+        client.commitFiles(p, {
+            branchId, description: message, author: author.trim() || 'ADIA user', files,
+            attachments: { stateMachines: host.project.stateMachines, layouts: host.project.layouts },
+        });
 
     const create = () => change(async () => {
         const made = await client.createProject({ '@type': 'Project', name: name.trim(), description: '' });
@@ -108,20 +160,14 @@ export function CmPanel({ host, store }: PanelProps) {
         return { projectId: p, branchId: branch };
     });
 
-    /** Puts a commit's files back through ordinary edits, so it can be undone. */
+    /** Puts a commit's files, charts and layouts back in one step, so it can be undone. */
     const restore = async (commitId: string) => {
         setError('');
         try {
-            const wanted: KernelFile[] = (await client.commitFilesOf(projectId!, commitId)).files;
-            for (const file of wanted) {
-                const present = store.getState().files.find(item => item.path === file.path);
-                if (present?.text === file.text) continue;
-                if (!present && !await edit({ type: 'addFile', path: file.path })) return;
-                if (!await edit({ type: 'replaceText', file: file.path, text: file.text })) return;
-            }
-            for (const file of store.getState().files.filter(item => !wanted.some(other => other.path === item.path))) {
-                if (!await edit({ type: 'removeFile', path: file.path })) return;
-            }
+            const version = await client.commitFilesOf(projectId!, commitId);
+            const attached = version.attachments as Partial<ModelExtras> | null | undefined;
+            store.restore(version.files, attached
+                ? { stateMachines: attached.stateMachines ?? {}, layouts: attached.layouts ?? {} } : undefined);
         } catch (failure) {
             setError((failure as Error).message);
         }
@@ -146,7 +192,7 @@ export function CmPanel({ host, store }: PanelProps) {
     const field = (text: string, value: string, set: (v: string) => void, testId: string) =>
         <input aria-label={text} placeholder={text} data-testid={testId} value={value} onChange={event => set(event.target.value)} />;
     const button = (text: string, onClick: () => void, testId: string, disabled = false) =>
-        <button type="button" className="ui-control v2-button" data-testid={testId} disabled={busy || disabled} onClick={onClick}>{text}</button>;
+        <button type="button" className="ui-control v2-button" data-testid={testId} disabled={busy || diverged || disabled} onClick={onClick}>{text}</button>;
     const options = (list: ApiRecord[]) => <><option value="">Choose…</option>{list.map(item => <option key={item['@id']} value={item['@id']}>{label(item)} ({short(item['@id'])})</option>)}</>;
 
     return (
@@ -159,6 +205,13 @@ export function CmPanel({ host, store }: PanelProps) {
                         <tbody>{conflicts.map((item, i) => <tr key={i}><td>{item.file}</td><td>{item.qualifiedName}</td><td>{item.message}</td></tr>)}</tbody></table>
                     <p>Edit the model on one of the branches to agree with the other, commit, and merge again.</p>
                 </section>
+            )}
+            {diverged && (
+                <div className="v2-message" role="alert" data-testid="v2-cm-diverged">
+                    <span>The history in the project file and the one on this computer each have commits the other lacks. Nothing was changed. The list shows this computer's.</span>
+                    <button type="button" className="ui-control v2-button" data-testid="v2-cm-use-file" disabled={busy} onClick={() => { void choose('file'); }}>Use the file's history</button>
+                    <button type="button" className="ui-control v2-button" data-testid="v2-cm-use-local" disabled={busy} onClick={() => { void choose('local'); }}>Keep this computer's</button>
+                </div>
             )}
             {!repository ? (
                 <section>

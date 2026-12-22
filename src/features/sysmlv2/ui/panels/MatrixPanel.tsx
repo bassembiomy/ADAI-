@@ -14,12 +14,16 @@ const verdictClass = (verdict: Verdict) => `v2-verdict v2-verdict-${String(verdi
 
 const csvCell = (value: string) => `"${(/^[=+\-@]/.test(value) ? `'${value}` : value).replace(/"/g, '""')}"`;
 
-export function matrixCsv(matrix: MatrixResult, names: (ids: string[]) => string, staleNote: boolean): string {
+/** What the panel shows: a verdict of the kernel, or `stale` for one that no longer belongs to the model. */
+type Shown = (row: MatrixRow, cell?: MatrixCell) => string;
+
+export function matrixCsv(matrix: MatrixResult, names: (ids: string[]) => string, staleNote: boolean,
+    shown: Shown = (row, cell) => String(cell ? cell.verdict : row.verdict)): string {
     const header = ['Id', 'Name', 'Statement', 'Satisfied by', 'Verified by', 'Allocated to', ...matrix.cases.map(item => item.name), 'Verdict'];
     const lines = matrix.rows.map(row => [
         row.reqId ?? '', row.name ?? '', row.statement ?? '', names(row.satisfiedBy), names(row.verifiedBy), names(row.allocatedTo),
-        ...matrix.cases.map(item => { const cell = row.cells.find(c => c.caseId === item.id); return cell ? verdictText(cell.verdict) : ''; }),
-        verdictText(row.verdict),
+        ...matrix.cases.map(item => { const cell = row.cells.find(c => c.caseId === item.id); return cell ? shown(row, cell).toUpperCase() : ''; }),
+        shown(row).toUpperCase(),
     ]);
     const table = [header, ...lines].map(line => line.map(csvCell).join(',')).join('\r\n');
     return staleNote ? `${table}\r\n${csvCell('Simulation results are older than the model and are not included.')}` : table;
@@ -51,6 +55,20 @@ export function MatrixPanel({ host, store }: PanelProps) {
     const current = record && !stale && record.matrix ? record.matrix : null;
     const matrix = current ?? baseline;
 
+    // A tool case has a verdict only from a current run. Without one, the kernel would be judging nominal values.
+    const toolCases = new Set((matrix?.cases ?? []).filter(item => item.tool).map(item => item.id));
+    const oldRow = (row: MatrixRow) => record?.matrix?.rows.find(item => item.reqId === row.reqId && item.name === row.name);
+    const previous = (row: MatrixRow, caseId: string): MatrixCell | undefined =>
+        current ? undefined : oldRow(row)?.cells.find(cell => cell.caseId === caseId);
+    const shown: Shown = (row, cell) => {
+        if (cell) return current || !toolCases.has(cell.caseId) ? String(cell.verdict) : previous(row, cell.caseId) ? 'stale' : 'undetermined';
+        if (current || !row.cells.some(item => toolCases.has(item.caseId))) return String(row.verdict);
+        if (row.cells.some(item => !toolCases.has(item.caseId) && String(item.verdict) === 'false')) return 'false';
+        return row.cells.some(item => toolCases.has(item.caseId) && previous(row, item.caseId)) ? 'stale' : 'undetermined';
+    };
+    const badge = (value: string, testId?: string) => <span className={`v2-verdict v2-verdict-${value}`} data-testid={testId}>{value.toUpperCase()}</span>;
+    const ranAt = record ? new Date(record.at).toLocaleString() : '';
+
     const run = async () => {
         const controller = new AbortController();
         abort.current = controller;
@@ -74,12 +92,10 @@ export function MatrixPanel({ host, store }: PanelProps) {
     const names = (ids: string[]) => ids.map(id => { const item = byId.get(id); return item ? displayName(item, byId) : id; }).join(', ');
     const rows = useMemo(() => (matrix?.rows ?? []).filter(row =>
         `${row.reqId ?? ''} ${row.name ?? ''} ${row.statement ?? ''}`.toLowerCase().includes(filter.toLowerCase())
-        && (only === 'all' || String(row.verdict) === only)), [matrix, filter, only]);
-    const previous = (row: MatrixRow, caseId: string): MatrixCell | undefined =>
-        stale ? record?.matrix?.rows.find(item => item.reqId === row.reqId && item.name === row.name)?.cells.find(cell => cell.caseId === caseId) : undefined;
+        && (only === 'all' || shown(row) === only)), [matrix, current, record, filter, only]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const exportCsv = () => {
-        const url = URL.createObjectURL(new Blob([matrixCsv(matrix!, names, stale)], { type: 'text/csv' }));
+        const url = URL.createObjectURL(new Blob([matrixCsv(matrix!, names, stale, shown)], { type: 'text/csv' }));
         const link = document.createElement('a');
         link.href = url;
         link.download = 'verification-matrix.csv';
@@ -141,9 +157,12 @@ export function MatrixPanel({ host, store }: PanelProps) {
                     </>
                 ) : (
                     <>
-                        <p>{testCase?.name}: <span className={verdictClass(cell.verdict)}>{verdictText(cell.verdict)}</span></p>
-                        {cell.message && <p className="v2-warning">{cell.message}</p>}
-                        {cell.constraints.map(constraint => (
+                        <p>{testCase?.name}: {badge(shown(row, cell))}</p>
+                        {toolCases.has(cell.caseId) && !current && <p className="v2-muted">{previous(row, cell.caseId)
+                            ? `Was ${verdictText(previous(row, cell.caseId)!.verdict)} in the run of ${ranAt}. Run the verification again.`
+                            : 'Not run yet.'}</p>}
+                        {(current || !toolCases.has(cell.caseId)) && cell.message && <p className="v2-warning">{cell.message}</p>}
+                        {(current || !toolCases.has(cell.caseId) ? cell.constraints : []).map(constraint => (
                             <div key={constraint.id} className="v2-constraint">
                                 <code>{constraint.role} {'{'} {constraint.text} {'}'}</code> <span className={verdictClass(constraint.result)}>{verdictText(constraint.result)}</span>
                                 <ul>{constraint.operands.map((operand, index) => <li key={index}>{operand.name} = {String(operand.value ?? 'undetermined')} {operand.unit ?? ''}</li>)}</ul>
@@ -175,11 +194,11 @@ export function MatrixPanel({ host, store }: PanelProps) {
                 )}
                 <input aria-label="Filter requirements" placeholder="Filter requirements" value={filter} onChange={event => setFilter(event.target.value)} />
                 <select aria-label="Verdict filter" value={only} onChange={event => setOnly(event.target.value)}>
-                    <option value="all">All verdicts</option><option value="true">True</option><option value="false">False</option><option value="undetermined">Undetermined</option>
+                    <option value="all">All verdicts</option><option value="true">True</option><option value="false">False</option><option value="undetermined">Undetermined</option><option value="stale">Stale</option>
                 </select>
                 <button type="button" className="ui-control v2-button" data-testid="v2-matrix-attach" disabled={!matrix?.rows.length} onClick={() => setWizard(true)}>Attach to simulation…</button>
                 <button type="button" className="ui-control v2-button" data-testid="v2-matrix-csv" disabled={!matrix} onClick={exportCsv}>Export CSV</button>
-                {record && <span className="v2-muted">Last run {new Date(record.at).toLocaleString()}</span>}
+                {record && <span className="v2-muted">Last run {ranAt}</span>}
                 {stale && <span className="v2-warning" data-testid="v2-matrix-stale">The model or a simulation model changed after that run: its results are stale.</span>}
             </div>
             <div className="v2-matrix-body">
@@ -197,17 +216,17 @@ export function MatrixPanel({ host, store }: PanelProps) {
                                     <td>{names(row.verifiedBy)}</td>
                                     {matrix.cases.map(item => {
                                         const cell = row.cells.find(c => c.caseId === item.id);
-                                        const old = item.tool ? previous(row, item.id) : undefined;
+                                        const old = previous(row, item.id);
                                         return (
                                             <td key={item.id}>
                                                 <button type="button" className="v2-cell" aria-label={`${row.reqId ?? row.name} by ${item.name}`} onClick={() => setPicked({ row, caseId: item.id })}>
-                                                    {cell ? <span className={verdictClass(cell.verdict)}>{verdictText(cell.verdict)}</span> : <span className="v2-muted">+</span>}
-                                                    {old && <small className="v2-warning"> stale: was {verdictText(old.verdict)}</small>}
+                                                    {cell ? badge(shown(row, cell)) : <span className="v2-muted">+</span>}
+                                                    {item.tool && old && <small className="v2-muted"> was {verdictText(old.verdict)}, {ranAt}</small>}
                                                 </button>
                                             </td>
                                         );
                                     })}
-                                    <td><span className={verdictClass(row.verdict)} data-testid={`v2-verdict-${row.reqId ?? row.name}`}>{verdictText(row.verdict)}</span></td>
+                                    <td>{badge(shown(row), `v2-verdict-${row.reqId ?? row.name}`)}</td>
                                 </tr>
                             ))}</tbody>
                         </table>

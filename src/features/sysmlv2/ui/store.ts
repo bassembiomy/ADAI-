@@ -6,6 +6,8 @@ import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import { kernelClient, KernelError, type KernelClient } from '../client/kernelClient';
 import type { Diagnostic, EditOp, EditResult, KernelElement, KernelFile, KernelStatus, KindInfo } from '../client/types';
 import type { SysmlV2HostProps } from '../project/host';
+import { reportUnapplied } from '../project/drafts';
+import type { SysmlV2Project } from '../project/types';
 
 export type WorkspaceTab = 'diagram' | 'text' | 'matrix' | 'thread' | 'cm';
 
@@ -31,7 +33,12 @@ export interface ModelState {
     reveal: { file: string; start: number; end: number; seq: number } | null;
     /** Element whose impact was requested from the explorer. */
     impactId: string | null;
+    /** Unapplied editor text by file path, with the file text it started from. */
+    drafts: Record<string, { base: string; value: string }>;
 }
+
+/** The project content besides the text that history and versions carry with it. */
+export type ModelExtras = Pick<SysmlV2Project, 'stateMachines' | 'layouts'>;
 
 export interface ModelStoreOptions { debounceMs?: number }
 
@@ -39,7 +46,7 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
     const debounceMs = options.debounceMs ?? 250;
     let state: ModelState = {
         files: [], elements: [], byId: new Map(), diagnostics: [], kinds: [], status: { state: 'starting' }, busy: false,
-        analyzed: false, notice: null, canUndo: false, canRedo: false, selectionId: null, viewId: null, tab: 'diagram', reveal: null, impactId: null,
+        analyzed: false, notice: null, canUndo: false, canRedo: false, selectionId: null, viewId: null, tab: 'diagram', reveal: null, impactId: null, drafts: {},
     };
     const listeners = new Set<() => void>();
     const set = (patch: Partial<ModelState>) => {
@@ -49,11 +56,14 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
     let emit: SysmlV2HostProps['onProjectChange'] | null = null;
     let seenHostFiles: KernelFile[] | null = null;
     /** `idMap` (old id to new id) is what the edit did to element ids, so layouts can follow them back and forth. */
-    type Step = { files: KernelFile[]; idMap?: Record<string, string> };
+    type Step = { files: KernelFile[]; idMap?: Record<string, string>; extras?: ModelExtras };
     let past: Step[] = [];
     let future: Step[] = [];
     /** Bumped whenever the files change; answers computed for older files are dropped. */
     let revision = 0;
+    /** Bumped when another project (or an outside change) replaces the files: pending edits no longer apply. */
+    let epoch = 0;
+    let hostProject: SysmlV2Project | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let queue: Promise<unknown> = Promise.resolve();
     let reveals = 0;
@@ -99,8 +109,23 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
         timer = setTimeout(() => { void analyzeNow(); }, debounceMs);
     }
 
+    const setDrafts = (drafts: ModelState['drafts']) => {
+        reportUnapplied(Object.keys(drafts));
+        set({ drafts });
+    };
+
+    /** The text an edit would overwrite; null when it only adds. */
+    const overwritten = (op: EditOp, files: KernelFile[]): string | null => {
+        const textOf = (path: string) => files.find(file => file.path === path)?.text ?? '';
+        if (op.type === 'replaceText') return textOf(op.file);
+        if (op.type !== 'replaceBody') return null;
+        const element = state.byId.get(op.id);
+        const range = element?.bodyRange ?? element?.range;
+        return element && range ? textOf(element.file).slice(range.start, range.end) : null;
+    };
+
     /** Stores new files in the project and in the cache; layouts and selection follow renamed ids. */
-    function commit(files: KernelFile[], idMap?: Record<string, string>) {
+    function commit(files: KernelFile[], idMap?: Record<string, string>, extras?: ModelExtras) {
         revision++;
         // Nested diagram symbols are keyed `owner/child`.
         const moved = (id: string) => idMap ? id.split('/').map(part => idMap[part] ?? part).join('/') : id;
@@ -109,11 +134,14 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
             selectionId: state.selectionId && moved(state.selectionId), viewId: state.viewId && moved(state.viewId),
         });
         emit?.(project => ({
-            ...project, files,
+            ...project, ...extras, files,
             layouts: idMap ? Object.fromEntries(Object.entries(project.layouts).map(([view, boxes]) =>
-                [moved(view), Object.fromEntries(Object.entries(boxes).map(([id, box]) => [moved(id), box]))])) : project.layouts,
+                [moved(view), Object.fromEntries(Object.entries(boxes).map(([id, box]) => [moved(id), box]))])) : extras?.layouts ?? project.layouts,
         }));
     }
+
+    const extrasNow = (): ModelExtras | undefined => hostProject
+        ? { stateMachines: hostProject.stateMachines, layouts: hostProject.layouts } : undefined;
 
     const inverse = (idMap?: Record<string, string>) => idMap && Object.fromEntries(Object.entries(idMap).map(([from, to]) => [to, from]));
 
@@ -145,6 +173,7 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
         /** Called by every consumer with what the host currently holds. */
         sync(host: SysmlV2HostProps) {
             emit = host.onProjectChange;
+            hostProject = host.project;
             const files = host.project.files;
             if (files === seenHostFiles) return;
             seenHostFiles = files;
@@ -153,12 +182,21 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
             past = [];
             future = [];
             revision++;
+            epoch++;
+            setDrafts({});
             set({ files, elements: [], byId: new Map(), diagnostics: [], analyzed: false, notice: null, canUndo: false, canRedo: false, selectionId: null, viewId: null });
             scheduleAnalyze();
         },
         /** Applies one kernel edit. Resolves to null when it was refused. `history: false` for derived text. */
         edit(op: EditOp, { history = true }: { history?: boolean } = {}): Promise<EditResult | null> {
+            const at = epoch;
+            const seen = overwritten(op, state.files);
             const run = async (): Promise<EditResult | null> => {
+                // Queued behind another edit: never write into another project, or over text the caller has not seen.
+                if (at !== epoch || (seen !== null && overwritten(op, state.files) !== seen)) {
+                    if (history) set({ notice: { text: 'The model changed before this edit could be applied, so it was not applied.', diagnostics: [] } });
+                    return null;
+                }
                 const base = state.files;
                 const mine = revision;
                 set({ busy: true, notice: null });
@@ -185,16 +223,30 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
         undo() {
             const previous = past.pop();
             if (!previous) return;
-            future.push({ files: state.files, idMap: previous.idMap });
-            commit(previous.files, inverse(previous.idMap));
+            future.push({ files: state.files, idMap: previous.idMap, extras: previous.extras && extrasNow() });
+            commit(previous.files, inverse(previous.idMap), previous.extras);
             scheduleAnalyze();
         },
         redo() {
             const next = future.pop();
             if (!next) return;
-            past.push({ files: state.files, idMap: next.idMap });
-            commit(next.files, next.idMap);
+            past.push({ files: state.files, idMap: next.idMap, extras: next.extras && extrasNow() });
+            commit(next.files, next.idMap, next.extras);
             scheduleAnalyze();
+        },
+        /** Replaces the files, and with them the charts and layouts, as one undoable step (a repository version). */
+        restore(files: KernelFile[], extras?: ModelExtras) {
+            past = [...past.slice(-99), { files: state.files, extras: extras && extrasNow() }];
+            future = [];
+            set({ analyzed: false });
+            commit(files, undefined, extras);
+            scheduleAnalyze();
+        },
+        /** Keeps editor text until it is applied or discarded; `null` discards. */
+        setDraft(path: string, draft: { base: string; value: string } | null) {
+            const { [path]: _old, ...rest } = state.drafts;
+            const current = state.files.find(file => file.path === path)?.text;
+            setDrafts(draft && draft.value !== current ? { ...rest, [path]: draft } : rest);
         },
         select: (selectionId: string | null) => set({ selectionId }),
         openView: (viewId: string | null) => set({ viewId, tab: 'diagram' }),
@@ -220,7 +272,7 @@ export function useSysmlV2Model(host: SysmlV2HostProps, store: ModelStore = shar
     const state = useSyncExternalStore(store.subscribe, store.getState, store.getState);
     const hostRef = useRef(host);
     hostRef.current = host;
-    useEffect(() => { store.sync(hostRef.current); }, [store, host.project.files]);
+    useEffect(() => { store.sync(hostRef.current); }, [store, host.project.files, host.project.stateMachines, host.project.layouts]);
     useEffect(() => {
         if (store.getState().status.state !== 'ready') void store.connect();
     }, [store]);

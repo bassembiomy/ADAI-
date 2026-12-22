@@ -193,6 +193,7 @@ export function createKernelClient(transport: KernelTransport = defaultTransport
     listProjects: (options?: PageOptions) => page<ApiRecord>('/projects', options),
     createProject: (body: Record<string, unknown>) => post<ApiRecord>('/projects', body),
     getProject: (p: string) => get<ApiRecord>(project(p)),
+    deleteProject: async (p: string) => (await raw('DELETE', project(p))).body as ApiRecord,
     listBranches: (p: string, options?: PageOptions) => page<ApiRecord>(`${project(p)}/branches`, options),
     getBranch: (p: string, b: string) => get<ApiRecord>(`${project(p)}/branches/${seg(b)}`),
     createBranch: (p: string, body: Record<string, unknown>) => post<ApiRecord>(`${project(p)}/branches`, body),
@@ -214,9 +215,9 @@ export function createKernelClient(transport: KernelTransport = defaultTransport
     runQuery: (p: string, body: Record<string, unknown>) => post<ApiRecord[]>(`${project(p)}/query-results`, body),
 
     // ADIA extensions: the source of truth is text.
-    commitFiles: (p: string, body: { branchId: string; description: string; author: string; files: KernelFile[] }) =>
+    commitFiles: (p: string, body: { branchId: string; description: string; author: string; files: KernelFile[]; attachments?: unknown }) =>
       post<ApiRecord>(`${adia(p)}/commits`, body),
-    commitFilesOf: (p: string, c: string) => get<{ files: KernelFile[] }>(`${adia(p)}/commits/${seg(c)}/files`),
+    commitFilesOf: (p: string, c: string) => get<{ files: KernelFile[]; attachments?: unknown }>(`${adia(p)}/commits/${seg(c)}/files`),
     merge: (p: string, body: { sourceBranchId: string; targetBranchId: string; author: string }) =>
       post<MergeResult>(`${adia(p)}/merge`, body),
     getBundle: (p: string) => get<unknown>(`${adia(p)}/bundle`),

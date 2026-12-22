@@ -14,7 +14,17 @@ export interface VerificationRecord {
 }
 
 const KEPT = 20;
+/** How a state machine chart is drawn or running: not part of what it computes. */
 const PRESENTATION = new Set(['position', 'positionAbsolute', 'selected', 'dragging', 'measured', 'width', 'height', 'view', 'isActive', 'currentValue', 'x', 'y', 'style']);
+/** The same for a canvas block or wire. Only these fields of the item itself: a parameter may be called `width`. */
+const DRAWING = ['position', 'positionAbsolute', 'selected', 'dragging', 'measured', 'width', 'height', 'style', 'zIndex'];
+
+const drawnFree = (item: any) => {
+    const out = { ...item };
+    for (const key of DRAWING) delete out[key];
+    if (out.data) { const { isActive: _a, currentValue: _c, ...data } = out.data; out.data = data; }
+    return out;
+};
 
 function hash(text: string): string {
     let h = 0x811c9dc5;
@@ -29,8 +39,9 @@ const stable = (value: unknown) => JSON.stringify(value, (key, item) => (PRESENT
 
 /** Changes when the model text, a simulation model or a native state machine changes; not when a block is moved. */
 export function verificationSignature(files: KernelFile[], runtime: SysmlV2Runtime, stateMachines: Record<string, unknown>): string {
-    const canvas = (models: ReturnType<SysmlV2Runtime['xbridgesModels']>) => models.map(m => ({ id: m.id, nodes: m.nodes, edges: m.edges }));
-    return hash(stable([files, runtime.tickMs, canvas(runtime.xbridgesModels()), canvas(runtime.vlabModels()), stateMachines]));
+    const canvas = (models: ReturnType<SysmlV2Runtime['xbridgesModels']>) =>
+        models.map(m => ({ id: m.id, nodes: m.nodes.map(drawnFree), edges: m.edges.map(drawnFree), simulation: m.simulation }));
+    return hash(JSON.stringify([files, runtime.tickMs, canvas(runtime.xbridgesModels()), canvas(runtime.vlabModels())]) + stable(stateMachines));
 }
 
 export function recordsOf(project: SysmlV2Project): VerificationRecord[] {

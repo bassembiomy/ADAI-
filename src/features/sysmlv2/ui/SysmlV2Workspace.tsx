@@ -9,10 +9,20 @@ import { KernelNotice } from './KernelNotice';
 import { kindTestId } from './model';
 import { CreateDialog } from './CreateDialog';
 import { DiagramView } from './diagrams/DiagramView';
+import { viewKindOf, type ViewKind } from './diagrams/projection';
 import { Inspector } from './Inspector';
 import { TextEditor } from './TextEditor';
 import { panels } from './panels';
 import './sysmlv2.css';
+
+/** The element groups that suit a view; a view that is not listed suits them all. */
+const VIEW_GROUPS: Partial<Record<ViewKind, KindGroup[]>> = {
+    InterconnectionView: ['structure', 'connection'],
+    ActionFlowView: ['behavior', 'connection'],
+    StateTransitionView: ['state'],
+    SequenceView: ['behavior', 'structure'],
+    GeometryView: ['structure'],
+};
 
 const TABS: { id: WorkspaceTab; label: string }[] = [
     { id: 'diagram', label: 'Diagrams' },
@@ -24,9 +34,13 @@ const TABS: { id: WorkspaceTab; label: string }[] = [
 
 /** `externalInspector`: the app shows the inspector in its own Properties panel. */
 export function SysmlV2Workspace({ store: injected, externalInspector, ...host }: SysmlV2HostProps & { store?: ModelStore; externalInspector?: boolean }) {
-    const { kinds, status, busy, analyzed, diagnostics, notice, tab, canUndo, canRedo, store } = useSysmlV2Model(host, injected);
+    const { byId, viewId, kinds, status, busy, analyzed, diagnostics, notice, tab, canUndo, canRedo, store } = useSysmlV2Model(host, injected);
     const [creating, setCreating] = useState<KindInfo | null>(null);
-    const [paletteGroup, setPaletteGroup] = useState('');
+    /** The group chosen by hand, for the view it was chosen on. */
+    const [chosen, setChosen] = useState<{ viewId: string | null; group: string } | null>(null);
+    const view = viewId ? byId.get(viewId) : undefined;
+    const suited = view ? VIEW_GROUPS[viewKindOf(view)] : undefined;
+    const paletteGroup = chosen && chosen.viewId === viewId ? chosen.group : suited ? '' : 'all';
     const ready = status.state === 'ready';
     const errors = diagnostics.filter(item => item.severity === 'error').length;
     const warnings = diagnostics.filter(item => item.severity === 'warning').length;
@@ -68,11 +82,12 @@ export function SysmlV2Workspace({ store: injected, externalInspector, ...host }
                 <div className="v2-body">
                     {(tab === 'diagram' || tab === 'text') && (
                         <nav className="v2-palette ui-card" aria-label="Palette">
-                            <select aria-label="Palette group" data-testid="v2-palette-group" value={paletteGroup} onChange={event => setPaletteGroup(event.target.value)}>
-                                <option value="">All elements</option>
+                            <select aria-label="Palette group" data-testid="v2-palette-group" value={paletteGroup} onChange={event => setChosen({ viewId, group: event.target.value })}>
+                                {suited && <option value="">Suited to this view</option>}
+                                <option value="all">All elements</option>
                                 {[...groups.keys()].map(group => <option key={group} value={group}>{group}</option>)}
                             </select>
-                            {[...groups].filter(([group]) => !paletteGroup || group === paletteGroup).map(([group, list]) => (
+                            {[...groups].filter(([group]) => paletteGroup === 'all' || (paletteGroup ? group === paletteGroup : suited!.includes(group))).map(([group, list]) => (
                                 <div key={group} className="v2-palette-group" role="group" aria-label={group}>
                                     <span className="v2-palette-title">{group}</span>
                                     {list.map(kind => (

@@ -19,6 +19,30 @@ function attributesOf(requirement: KernelElement | undefined, byId: Map<string, 
     return all.filter(item => /^(Attribute|Reference)Usage$/.test(item['@type']) && !item.role && item.name && !seen.has(item.name) && !!seen.add(item.name));
 }
 
+const SI_UNITS: Record<string, string> = {
+    Mass: 'kg', Length: 'm', Duration: 's', Time: 's', Speed: 'm/s', Acceleration: 'm/s²', Force: 'N', Torque: 'N·m', Energy: 'J', Power: 'W',
+    Pressure: 'Pa', Frequency: 'Hz', ElectricCurrent: 'A', ElectricPotential: 'V', Voltage: 'V', ElectricPotentialDifference: 'V',
+    ThermodynamicTemperature: 'K', Area: 'm²', Volume: 'm³', AngularMeasure: 'rad', AngularVelocity: 'rad/s', Resistance: 'Ω',
+};
+
+/** How the measured attribute is declared so that it can be compared with the requirement's: same type, or same quantity. */
+function declarationOf(attribute: KernelElement | undefined, byId: Map<string, KernelElement>): { typedBy?: string; specializes?: string; unit: string } {
+    let current = attribute;
+    // A redefinition takes its type from what it redefines.
+    for (let i = 0; i < 10 && current && !current.types.length && !current.specializes.length; i++) current = byId.get(current.redefines[0]?.targetId ?? '');
+    const ref = current?.types[0] ?? current?.specializes[0];
+    const simple = ref?.name.split('::').pop() ?? 'Real';
+    const stem = simple.replace(/Value$/, '');
+    const quantity = stem.charAt(0).toUpperCase() + stem.slice(1);
+    const scalar = /^(Real|Integer|Boolean|Natural|Rational|Complex|String)$/.test(simple);
+    const unit = scalar ? '' : SI_UNITS[quantity] ?? `the coherent SI unit of ${simple}`;
+    const target = byId.get(ref?.targetId ?? '');
+    const name = target && !target.isLibrary ? referenceName(target, byId)
+        : ref?.name.includes('::') ? ref.name : scalar ? `ScalarValues::${simple}` : `ISQ::${simple}`;
+    if (!current?.types.length && current?.specializes.length) return { specializes: name, unit };
+    return { typedBy: ref ? name : 'ScalarValues::Real', unit };
+}
+
 export function AttachWizard({ host, store, matrix, onClose }: PanelProps & { matrix: MatrixResult; onClose: () => void }) {
     // Subscribed: the model may still be being analyzed when the wizard opens.
     const { byId, elements, kinds } = useSysmlV2Model(host, store);
@@ -40,6 +64,7 @@ export function AttachWizard({ host, store, matrix, onClose }: PanelProps & { ma
     const requirement = byId.get(requirementId);
     const attributes = attributesOf(requirement, byId);
     const attribute = attributes.find(item => item.name === feature) ?? attributes[0];
+    const declaration = declarationOf(attribute, byId);
     const chosenSignal = model?.signals.find(item => item.name === signal) ?? model?.signals[0];
 
     const attach = async () => {
@@ -75,7 +100,7 @@ export function AttachWizard({ host, store, matrix, onClose }: PanelProps & { ma
         let measured = `measured_${attribute.name}`.replace(/\W/g, '_');
         for (let i = 2; taken.has(measured); i++) measured = `measured_${attribute.name}_${i}`.replace(/\W/g, '_');
         const attributeKind = kinds.find(item => item.metaclass === 'AttributeUsage');
-        const made = attributeKind && await store.edit({ type: 'create', ownerId: target, kind: attributeKind.kind, name: measured, typedBy: 'ScalarValues::Real' });
+        const made = attributeKind && await store.edit({ type: 'create', ownerId: target, kind: attributeKind.kind, name: measured, typedBy: declaration.typedBy, specializes: declaration.specializes });
         if (!made?.createdId) return fail();
         if (!await store.edit({ type: 'setMetadata', id: made.createdId, metadataType: 'AnalysisTooling::ToolVariable', values: { name: chosenSignal.name } })) return fail();
         if (!await store.edit({ type: 'setMetadata', id: made.createdId, metadataType: 'ADIA::Measure', values: { kind: { expr: `ADIA::MeasureKind::${measure}` }, stopTime: stop } })) return fail();
@@ -109,6 +134,9 @@ export function AttachWizard({ host, store, matrix, onClose }: PanelProps & { ma
                 {select('Model', model?.id ?? '', value => { setModel(value); setSignal(''); }, models.map(item => [item.id, item.name]), 'v2-wizard-model')}
                 {select('Signal', chosenSignal?.name ?? '', setSignal, (model?.signals ?? []).map(item => [item.name, item.label]), 'v2-wizard-signal')}
                 {!models.length && <small className="v2-warning">No {TOOLS[tool]} model with blocks exists in this project yet.</small>}
+                <small className="v2-muted" data-testid="v2-wizard-unit">{declaration.unit
+                    ? `The signal has no unit of its own: its value is read in ${declaration.unit}.`
+                    : 'The signal value is read as a plain number without a unit.'}</small>
                 {select('Measure', measure, setMeasure, MEASURES.map(item => [item, item]), 'v2-wizard-measure')}
                 <label className="v2-field"><span>Stop time (s)</span><input data-testid="v2-wizard-stop" type="number" min="0" step="any" value={stopTime} onChange={event => setStopTime(event.target.value)} /></label>
                 {select('Case', caseId, setCase, [[NEW, 'New verification case'], ...matrix.cases.map(item => [item.id, item.name] as [string, string])], 'v2-wizard-case')}

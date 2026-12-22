@@ -20,7 +20,6 @@ const OVERVIEW = '__overview__';
 export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps; store?: ModelStore }) {
     const { elements, byId, files, kinds, viewId, selectionId, store, edit } = useSysmlV2Model(host, injected);
     const [options, setOptions] = useState<RelationOption[] | null>(null);
-    const [newViewKind, setNewViewKind] = useState<ViewKind>('GeneralView');
 
     const views = elements.filter(element => !element.isLibrary && element['@type'] === 'ViewUsage');
     const view = viewId ? byId.get(viewId) ?? null : null;
@@ -57,7 +56,8 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
     }, [projection, view, selectionId]);
 
     const layoutKey = view?.id ?? OVERVIEW;
-    const layout = host.project.layouts[layoutKey] ?? {};
+    const stored = host.project.layouts[layoutKey];
+    const layout = useMemo(() => stored ?? {}, [stored]);
     const move = (id: string, position: Layout) => host.onProjectChange(project => ({
         ...project,
         layouts: { ...project.layouts, [layoutKey]: { ...project.layouts[layoutKey], [id]: position } },
@@ -106,7 +106,7 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
         await edit({ type: 'replaceBody', id: view.id, text: appendedBody(view, store.getState().files, statement) });
     };
 
-    const createView = async () => {
+    const createView = async (newViewKind: ViewKind) => {
         const viewKind = kinds.find(item => item.metaclass === 'ViewUsage');
         if (!viewKind) return store.notify('The kernel catalogue has no view usage.');
         const owner = defaultOwner(viewKind, null, elements, kinds);
@@ -149,10 +149,11 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
                     <option value="">Model overview (not saved)</option>
                     {views.map(item => <option key={item.id} value={item.id}>{displayName(item, byId)} : {VIEW_KINDS.find(v => v.id === viewKindOf(item))!.label}</option>)}
                 </select>
-                <select aria-label="New view kind" value={newViewKind} onChange={event => setNewViewKind(event.target.value as ViewKind)}>
+                {view && <span className="v2-view-type" data-testid="v2-view-type">View type: {VIEW_KINDS.find(item => item.id === kind)!.label}</span>}
+                <select aria-label="New view" data-testid="v2-new-view" value="" onChange={event => { if (event.target.value) void createView(event.target.value as ViewKind); }}>
+                    <option value="">New view…</option>
                     {VIEW_KINDS.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
                 </select>
-                <button type="button" className="ui-control v2-button" data-testid="v2-new-view" onClick={() => { void createView(); }}>New view</button>
                 <button type="button" className="ui-control v2-button" data-testid="v2-expose" disabled={!view || !selected || selected.id === view.id}
                     onClick={() => { void expose(selected!.id); }}>Show selection on view</button>
                 {stateContext && (
