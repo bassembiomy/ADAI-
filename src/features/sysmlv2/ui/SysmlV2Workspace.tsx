@@ -1,5 +1,5 @@
 /** Main area of a SysML v2 project: palette, diagram / text / matrix / thread / CM tabs and the inspector. */
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Redo2, Undo2 } from 'lucide-react';
 import type { KindGroup, KindInfo } from '../client/types';
 import type { SysmlV2HostProps } from '../project/host';
@@ -48,16 +48,26 @@ export function SysmlV2Workspace({ store: injected, externalInspector, ...host }
     kinds.forEach(kind => groups.set(kind.group, [...(groups.get(kind.group) ?? []), kind]));
     const Panel = tab === 'matrix' || tab === 'thread' || tab === 'cm' ? panels[tab] : null;
 
-    return (
-        <div className="v2-workspace ui-surface" onKeyDown={event => {
-            const target = event.target as HTMLElement;
-            if (/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) || !(event.ctrlKey || event.metaKey)) return;
+    // On the window: the keys also count after a delete in the model tree or a click that leaves nothing focused.
+    useEffect(() => {
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (!(event.ctrlKey || event.metaKey) || event.altKey || event.defaultPrevented) return;
             const key = event.key.toLowerCase();
             if (key !== 'z' && key !== 'y') return;
+            // A text field keeps its own undo.
+            const target = event.target as HTMLElement;
+            if (target.isContentEditable || target.tagName === 'TEXTAREA'
+                || (target.tagName === 'INPUT' && !/^(button|checkbox|radio|range|color|file|submit|reset)$/.test((target as HTMLInputElement).type))) return;
             event.preventDefault();
-            event.stopPropagation();
+            if (event.repeat) return;
             if (key === 'y' || event.shiftKey) store.redo(); else store.undo();
-        }}>
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [store]);
+
+    return (
+        <div className="v2-workspace ui-surface">
             <div className="v2-header">
                 <div role="tablist" className="v2-tabs">
                     {TABS.map(item => (

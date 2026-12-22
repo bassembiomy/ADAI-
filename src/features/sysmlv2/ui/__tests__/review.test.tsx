@@ -175,6 +175,29 @@ describe.skipIf(!existsSync(kernelJar))('review findings against the real kernel
         expect(verdict()).toBe('STALE');
     }, 60_000);
 
+    it('says that no design element claims a requirement, and why a row is undetermined', async () => {
+        await open(`package M {
+	private import ScalarValues::*;
+	requirement <'R-1'> r { doc /* It shall. */ attribute y : Real; require constraint { y <= 1.0 } }
+	requirement <'R-2'> s { doc /* It shall. */ }
+	verification def T { objective { verify r; } }
+}
+`);
+        click('v2-tab-matrix');
+        await waitFor(() => expect(screen.getByRole('columnheader', { name: /^T/ })).toBeTruthy(), { timeout: 10_000 });
+        const unclaimed = screen.getByRole('button', { name: 'Satisfied by of R-1' });
+        expect(unclaimed.textContent).toBe('not claimed');
+        expect(unclaimed.querySelector('span')!.title).toMatch(/satisfy relationship/);
+        const kernel: any = await store.client.matrix(store.getState().files);
+        const cell = kernel.rows[0].cells[0];
+        const said = [cell.message, ...cell.constraints.map((item: any) => item.message)].filter(Boolean)[0];
+        expect(said).toBeTruthy();
+        expect(screen.getByTestId('v2-verdict-R-1').title).toContain(said);
+        expect(screen.getByTestId('v2-verdict-R-2').title).toBe('No verification case verifies this requirement.');
+        fireEvent.click(unclaimed);
+        expect(screen.getByTestId('v2-row-reason').textContent).toContain(said);
+    }, 60_000);
+
     it('keeps unapplied text per file and marks it', async () => {
         await open('package M {}\n', { files: [{ path: 'model.sysml', text: 'package M {}\n' }, { path: 'b.sysml', text: 'package B {}\n' }] });
         const editor = () => screen.getByTestId('v2-text-editor') as HTMLTextAreaElement;

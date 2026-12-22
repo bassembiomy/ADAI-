@@ -353,3 +353,24 @@ test('a verification run goes on while another tab or workspace is shown', async
   await expect(page.getByTestId('v2-matrix-cancel')).toBeVisible();
   await expect(page.getByTestId('v2-verdict-R-9')).toHaveText(/^true$/i, { timeout: 90_000 });
 });
+
+test('undo and redo keys work after a tree delete and after a click on the canvas', async ({ page }) => {
+  await start(page);
+  await setText(page, 'package M {\n\tpart def Pack;\n}\n');
+  await page.getByTestId('v2-tab-diagram').click();
+  const pack = page.getByTestId('v2-explorer').getByText('Pack', { exact: true });
+  await pack.click();
+  await page.getByRole('tree', { name: 'Model' }).press('Delete');
+  await expect(pack).toHaveCount(0);
+  await page.keyboard.press('Control+z');
+  await expect(pack).toBeVisible();
+  await page.keyboard.press('Control+y');
+  await expect(pack).toHaveCount(0);
+  // The pane keeps no focus: the keys arrive at the page itself.
+  await page.locator('.v2-canvas, [data-testid="v2-diagram"]').first().click({ position: { x: 5, y: 5 } });
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.keyboard.press('Control+z');
+  await expect(pack).toBeVisible();
+  await page.keyboard.press('Control+Shift+Z');
+  await expect(pack).toHaveCount(0);
+});

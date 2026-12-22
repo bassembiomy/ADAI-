@@ -63,7 +63,18 @@ export function MatrixPanel({ host, store }: PanelProps) {
         if (row.cells.some(item => !toolCases.has(item.caseId) && String(item.verdict) === 'false')) return 'false';
         return row.cells.some(item => toolCases.has(item.caseId) && previous(row, item.caseId)) ? 'stale' : 'undetermined';
     };
-    const badge = (value: string, testId?: string) => <span className={`v2-verdict v2-verdict-${value}`} data-testid={testId}>{value.toUpperCase()}</span>;
+    const badge = (value: string, testId?: string, why?: string) => <span className={`v2-verdict v2-verdict-${value}`} data-testid={testId} title={why || undefined}>{value.toUpperCase()}</span>;
+    /** Why a row, or one cell of it, is undetermined: the kernel's words, or what is still missing. */
+    const reason = (row: MatrixRow, only?: MatrixCell): string => {
+        const cells = only ? [only] : row.cells;
+        if (!cells.length) return 'No verification case verifies this requirement.';
+        const open = cells.filter(cell => shown(row, cell) === 'undetermined');
+        return [...new Set(open.flatMap(cell => {
+            if (!current && toolCases.has(cell.caseId)) return ['The verification has not been run.'];
+            return [cell.message, ...cell.constraints.filter(item => String(item.result) === 'undetermined').map(item => item.message)].filter(Boolean) as string[];
+        }))].join(' ');
+    };
+    const why = (row: MatrixRow, cell?: MatrixCell) => (shown(row, cell) === 'undetermined' ? reason(row, cell) : '');
     const ranAt = record ? new Date(record.at).toLocaleString() : '';
 
     const run = () => {
@@ -130,6 +141,7 @@ export function MatrixPanel({ host, store }: PanelProps) {
         return (
             <aside className="v2-matrix-detail ui-card" data-testid="v2-matrix-detail">
                 <div className="v2-inline"><strong>{row.reqId} {row.name}</strong><button type="button" className="ui-control v2-button" onClick={() => setPicked(null)}>Close</button></div>
+                {why(row) && <p className="v2-warning" data-testid="v2-row-reason">Undetermined: {why(row)}</p>}
                 {picked.satisfy ? (
                     <>
                         <p>Satisfied by: {names(row.satisfiedBy) || 'nothing yet'}</p>
@@ -204,7 +216,8 @@ export function MatrixPanel({ host, store }: PanelProps) {
                                 <tr key={row.requirementId}>
                                     <td>{row.reqId}</td><td>{row.name}</td><td className="v2-statement">{row.statement}</td>
                                     <td><button type="button" className="v2-cell" aria-label={`Satisfied by of ${row.reqId ?? row.name}`} onClick={() => { setElement(''); setPicked({ row, satisfy: true }); }}>
-                                        {names([...new Set([...row.satisfiedBy, ...row.allocatedTo])]) || '—'}</button></td>
+                                        {names([...new Set([...row.satisfiedBy, ...row.allocatedTo])])
+                                            || <span className="v2-muted" title="No design element claims to meet it. Add a satisfy relationship: choose this cell.">not claimed</span>}</button></td>
                                     <td>{names(row.verifiedBy)}</td>
                                     {matrix.cases.map(item => {
                                         const cell = row.cells.find(c => c.caseId === item.id);
@@ -212,13 +225,13 @@ export function MatrixPanel({ host, store }: PanelProps) {
                                         return (
                                             <td key={item.id}>
                                                 <button type="button" className="v2-cell" aria-label={`${row.reqId ?? row.name} by ${item.name}`} onClick={() => setPicked({ row, caseId: item.id })}>
-                                                    {cell ? badge(shown(row, cell)) : <span className="v2-muted">+</span>}
+                                                    {cell ? badge(shown(row, cell), undefined, why(row, cell)) : <span className="v2-muted">+</span>}
                                                     {item.tool && old && <small className="v2-muted"> was {verdictText(old.verdict)}, {ranAt}</small>}
                                                 </button>
                                             </td>
                                         );
                                     })}
-                                    <td>{badge(shown(row), `v2-verdict-${row.reqId ?? row.name}`)}</td>
+                                    <td>{badge(shown(row), `v2-verdict-${row.reqId ?? row.name}`, why(row))}</td>
                                 </tr>
                             ))}</tbody>
                         </table>
