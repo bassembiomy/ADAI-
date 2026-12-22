@@ -7,9 +7,9 @@ import { NotationMarkers, markerId } from '../notation/Markers';
 import { NotationNode } from '../notation/NotationNode';
 import { EDGE_STYLES } from '../notation/notation';
 import { autoLayout } from './layout';
-import { layoutDiagram, type Routed } from './elkLayout';
+import { layoutDiagram, nodeBoxes, type Routed } from './elkLayout';
 import { RoutedEdge } from './RoutedEdge';
-import { READABLE, showReadably } from './readable';
+import { showReadably } from './readable';
 import type { DiagramNode, Projection } from './projection';
 
 const nodeTypes = { sysml: NotationNode };
@@ -31,19 +31,24 @@ export function Canvas({ projection, layout, selectionId, onSelect, onOpen, onMo
     const [routed, setRouted] = useState<{ projection: Projection; layout: Record<string, Layout>; result: Routed } | null>(null);
     useEffect(() => {
         let stale = false;
-        layoutDiagram(projection, layout).then(result => { if (!stale) setRouted({ projection, layout, result }); }).catch(error => console.error('Diagram layout failed', error));
+        layoutDiagram(projection, layout).then(result => { if (!stale) setRouted({ projection, layout, result }); }).catch(error => { console.error('Diagram layout failed', error); if (!stale) setFailed(true); });
         return () => { stale = true; };
     }, [projection, layout]);
     const placed = routed?.result;
     const current = routed?.projection === projection && routed?.layout === layout;
     const [dragging, setDragging] = useState(false);
     const flow = useRef<ReactFlowInstance | null>(null);
-    const fitted = useRef(false);
+    const [ready, setReady] = useState(false);
+    const [failed, setFailed] = useState(false);
+    const opened = useRef(false);
+    // Once, when the placement is known. Its boxes are used directly: the flow may not have taken them over yet.
     useEffect(() => {
-        if (!placed || fitted.current || !flow.current) return;
-        fitted.current = true;
-        requestAnimationFrame(() => { if (flow.current) void showReadably(flow.current, '.v2-canvas'); });
-    }, [placed]);
+        if (opened.current || !ready || !flow.current || (!placed && !failed)) return;
+        opened.current = true;
+        const at = placed ?? automatic;
+        const boxes = [...nodeBoxes(projection.nodes, { ...at.positions, ...layout }, at.sizes).values()];
+        void showReadably(flow.current, '.v2-canvas', boxes);
+    }, [placed, failed, ready, automatic, projection, layout]);
 
     // React Flow needs a container before what it contains; the projections list them in that order.
     const computed: Node[] = useMemo(() => projection.nodes.map(node => {
@@ -76,10 +81,10 @@ export function Canvas({ projection, layout, selectionId, onSelect, onOpen, onMo
     return (
         <ReactFlowProvider>
             <NotationMarkers />
-            <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} minZoom={0.1} fitView fitViewOptions={READABLE} onlyRenderVisibleElements={nodes.length > 150} connectionMode={ConnectionMode.Loose}
+            <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} minZoom={0.1} onlyRenderVisibleElements={nodes.length > 150} connectionMode={ConnectionMode.Loose}
                 nodesConnectable={!readOnly} nodesDraggable deleteKeyCode={null}
                 onNodesChange={(changes: NodeChange[]) => setNodes(current => applyNodeChanges(changes, current))}
-                onInit={instance => { flow.current = instance as unknown as ReactFlowInstance; void showReadably(instance, '.v2-canvas'); }}
+                onInit={instance => { flow.current = instance as unknown as ReactFlowInstance; setReady(true); }}
                 onNodeDragStart={() => setDragging(true)}
                 onNodeClick={(_, node) => onSelect(elementOf(node))}
                 onPaneClick={() => onSelect(null)}
