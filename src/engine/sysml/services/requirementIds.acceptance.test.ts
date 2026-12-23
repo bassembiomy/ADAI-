@@ -134,3 +134,60 @@ it('mixing the ways still gives distinct Ids', () => {
   for (let i = 0; i < 10; i++) for (const way of Object.values(ways)) way(h);
   expect(new Set(idsOf(h)).size).toBe(32);
 });
+
+describe('nextRequirementId with the numbering style of another Id', () => {
+  it.each([
+    ['SYS-7', ['SYS-7', 'REQ-040'], 'SYS-8'],
+    ['REQ-4.2', ['REQ-4.2', 'REQ-4.9', 'REQ-5.30'], 'REQ-4.10'],
+    ['sys-007', ['SYS-007', 'SYS-012'], 'sys-013'],
+    ['A+(1', ['A+(1'], 'A+(2'],
+    ['no number: the default style', ['no number: the default style', 'REQ-040'], 'REQ-041'],
+  ])('%s', (like, ids, expected) => {
+    expect(nextRequirementId(ids, like)).toBe(expected);
+  });
+});
+
+describe('copying requirements in the model tree', () => {
+  const tree = () => {
+    const repo = repoWith('REQ-019', 'SYS-7');
+    repo.requirements.child = { ...requirement('child', 'REQ-020'), ownerId: 'r0' };
+    const h = harness(repo);
+    return { h, bus: createModelExplorerCommandBus(createSysmlExplorerAdapter(h)) };
+  };
+  const noDuplicates = (h: ReturnType<typeof harness>) => {
+    expect(new Set(idsOf(h)).size).toBe(idsOf(h).length);
+    expect(validateSysmlRepository(h.getState().repository).diagnostics.map(d => d.code)).not.toContain('DUPLICATE_REQUIREMENT_ID');
+  };
+
+  it('duplicate: every copy, contained requirements included, gets an unused Id; the originals keep theirs', () => {
+    const { h, bus } = tree();
+    for (let i = 0; i < 2; i++) {
+      expect(bus.dispatch({ type: 'duplicate', elementIds: ['r0', 'r1'], targetOwnerId: 'model' } as never).committed).toBe(true);
+    }
+    const reqs = h.getState().repository.requirements;
+    expect([reqs.r0.requirementId, reqs.r1.requirementId, reqs.child.requirementId]).toEqual(['REQ-019', 'SYS-7', 'REQ-020']);
+    expect(idsOf(h).slice().sort()).toEqual(['REQ-019', 'REQ-020', 'REQ-021', 'REQ-022', 'REQ-023', 'REQ-024', 'SYS-7', 'SYS-8', 'SYS-9']);
+    noDuplicates(h);
+  });
+
+  it('paste twice: every copy gets an unused Id and the clipboard is not changed', () => {
+    const { h, bus } = tree();
+    const payload = bus.dispatch({ type: 'copy', elementIds: ['r0'] } as never).clipboard!;
+    const before = structuredClone(payload);
+    for (let i = 0; i < 2; i++) {
+      expect(bus.dispatch({ type: 'paste', payload, targetOwnerId: 'model', mode: 'copy' } as never).committed).toBe(true);
+    }
+    expect(payload).toEqual(before);
+    expect(idsOf(h)).toHaveLength(7);
+    noDuplicates(h);
+  });
+
+  it('paste keeps an Id that the model does not use', () => {
+    const { bus } = tree();
+    const payload = bus.dispatch({ type: 'copy', elementIds: ['r1'] } as never).clipboard!;
+    const other = harness();
+    const otherBus = createModelExplorerCommandBus(createSysmlExplorerAdapter(other));
+    expect(otherBus.dispatch({ type: 'paste', payload, targetOwnerId: 'model', mode: 'copy' } as never).committed).toBe(true);
+    expect(idsOf(other)).toEqual(['SYS-7']);
+  });
+});

@@ -200,7 +200,7 @@ import {
   generateId,
   generateUniqueName,
 } from './modelExplorerFactories';
-import { collectRequirementIds } from '../../../engine/sysml/services/requirementIds';
+import { assignUnusedRequirementIds, collectRequirementIds } from '../../../engine/sysml/services/requirementIds';
 import { copyOwnershipForest, remapClipboardPayload } from '../modelExplorerClipboard';
 import type {
   SysmlGatewayState,
@@ -1824,6 +1824,7 @@ export function createSysmlExplorerAdapter(harness: SysmlExplorerAdapterHarness)
             repo.revision
           );
           const remapped = remapClipboardPayload(payload, oldId => generateId(oldId.split('-')[0] || 'copy'));
+          assignUnusedRequirementIds(Object.values(remapped.snapshots), collectRequirementIds(repo));
           const commands: SysmlMutationCommand[] = [];
           const planningRepository = structuredClone(repo);
           const createdRootIds: string[] = [];
@@ -1863,6 +1864,7 @@ export function createSysmlExplorerAdapter(harness: SysmlExplorerAdapterHarness)
             ...derivedDepthOneParts(repo).map(x => x.name),
           ];
           const remapped = remapClipboardPayload(command.payload, oldId => generateId(oldId.split('-')[0] || 'paste'));
+          assignUnusedRequirementIds(Object.values(remapped.snapshots), collectRequirementIds(repo));
           const commands: SysmlMutationCommand[] = [];
           const planningRepository = structuredClone(repo);
           const createdRootIds: string[] = [];
