@@ -71,4 +71,6 @@
   Final run on e9ccab3: browser v2 17/17, build, provision, theme, security, project-files, npm audit pass; vitest stopped for K18.
 - K18 done: one definition of a usage's members in its context; warning INHERITED_TWICE. Limit: a new member declared in only one of two such parents
   resolves only if that parent is listed first (otherwise an UNRESOLVED error, never a true verdict).
-- Open: short re-check, final run incl. vitest, Windows build by the user.
+- Final run on 8bbc8b4 in the real checkout: browser v2 17/17, build, provision, theme, security, project-files, npm audit (high) pass;
+  vitest 18,536 passed, the same 7 failures as f5aa47d.
+- Open: short re-check of K18, Windows build by the user.
