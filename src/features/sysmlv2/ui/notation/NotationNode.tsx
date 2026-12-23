@@ -2,7 +2,7 @@ import React, { memo } from 'react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import type { DiagramNode } from '../diagrams/projection';
 import { ProblemMark } from '../Problems';
-import type { Mark } from '../problems';
+import type { Mark } from '../problemList';
 
 // Inputs sit on the left and outputs on the right, so a one-way port's arrow points right.
 const arrow = { in: '→', out: '→', inout: '↔' } as const;

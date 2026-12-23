@@ -10,7 +10,7 @@ import { openNativeStateMachine, stateDefinitionOf } from '../stateMachine';
 import { notationFor } from '../notation/notation';
 import { CreateDialog } from '../CreateDialog';
 import { ElementPicker, Popup } from '../ElementPicker';
-import { marksOf } from '../problems';
+import { marksOf } from '../problemList';
 import { creatableKinds, offeredKinds, sectionsFor } from '../offers';
 import { Canvas } from './Canvas';
 import { BrowserView, GeometryView, GridView, SequenceView } from './TextualViews';
