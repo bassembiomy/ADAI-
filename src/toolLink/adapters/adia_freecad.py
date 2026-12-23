@@ -335,19 +335,36 @@ def recompute(doc):
         raise Failure('TOOL_ERROR', 'The design does not recompute: errors in %s' % ', '.join(broken))
 
 
-def save(doc, file):
-    """Saves; a save without the graphical interface drops the view settings, so they are put back."""
-    with tempfile.TemporaryDirectory() as folder:
-        original = os.path.join(folder, 'original.zip')
-        shutil.copyfile(file, original)
-        doc.save()
-        with zipfile.ZipFile(original) as before, zipfile.ZipFile(file) as after:
+def stamp(file):
+    """What tells one saved state of a file from another."""
+    info = os.stat(file)
+    return info.st_mtime_ns, info.st_size, info.st_ino
+
+
+def save(doc, file, opened):
+    """
+    Saves over the state that was opened, and only over that one: the designer may have saved in the meantime, and that work
+    must not be lost. So a copy is written beside the file and takes its place after the check.
+    A save without the graphical interface drops the view settings, so they are put back.
+    """
+    target = os.path.realpath(file)
+    folder = tempfile.mkdtemp(prefix='.adia-', dir=os.path.dirname(target))
+    copy = os.path.join(folder, 'copy.FCStd')
+    try:
+        doc.saveCopy(copy)
+        with zipfile.ZipFile(target) as before, zipfile.ZipFile(copy) as after:
             present = set(after.namelist())
             lost = [(name, before.read(name)) for name in before.namelist() if name not in present] if 'GuiDocument.xml' not in present else []
         if lost:
-            with zipfile.ZipFile(file, 'a', zipfile.ZIP_DEFLATED) as after:
+            with zipfile.ZipFile(copy, 'a', zipfile.ZIP_DEFLATED) as after:
                 for name, data in lost:
                     after.writestr(name, data)
+        shutil.copymode(target, copy)
+        if stamp(target) != opened:
+            raise Failure('DESIGN_CHANGED', 'The design was saved by someone else at the same moment; ADIA wrote nothing')
+        os.replace(copy, target)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def files_of(file):
@@ -409,6 +426,7 @@ def handle(request):
         raise Failure('BAD_REQUEST', 'FreeCAD documents have no configurations')
     if not os.path.isfile(file):
         raise Failure('FILE_MISSING', 'No such file: %s' % file)
+    opened = stamp(os.path.realpath(file))
     doc = App.openDocument(file)
     messages = []
     reply = {'ok': True, 'toolVersion': 'FreeCAD ' + '.'.join(App.Version()[:3]), 'messages': messages, 'changed': False}
@@ -416,7 +434,7 @@ def handle(request):
         if not request.get('change'):
             raise Failure('CHANGE_NOT_APPROVED', 'Changing this design has not been allowed')
         if feedback(doc, request['items']):
-            save(doc, file)
+            save(doc, file, opened)
             reply['changed'] = True
         return reply
     recompute(doc)
@@ -450,7 +468,7 @@ def handle(request):
     if problems:
         raise Failure('NO_VALUE', 'No value for ' + '; '.join(problems))
     if writes:
-        save(doc, file)
+        save(doc, file, opened)
         reply['changed'] = True
     reply['values'] = values
     reply['files'] = files_of(file)

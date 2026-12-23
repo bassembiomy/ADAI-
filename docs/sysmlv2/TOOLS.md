@@ -108,6 +108,9 @@ spreadsheet alias (`Body.Length`, `Parameters.length_`).
 - Writing changes a plain value or spreadsheet constant (not one computed by an expression), recomputes and saves. Without the
   graphical interface FreeCAD would drop view settings on save; ADIA puts them back into the file.
 - Results are written as document properties `ADIA <requirement>`.
+- If somebody saves the design while ADIA is about to write, ADIA writes nothing and starts again from the saved state. FreeCAD
+  itself does not notice that a file changed on the disk: while you have the design open there, a save from FreeCAD replaces what
+  ADIA wrote. Reload the document after ADIA changed it, or do not let ADIA change a design you are editing.
 
 Tested with FreeCAD 26.3 (a development version) on Linux: single and several bodies with materials, a cut, a part
 container, a link, spreadsheet and property writes, feedback. Not tested: the Assembly workbench, links to other files,
@@ -125,6 +128,9 @@ Request:
 ```
 Response: `{"ok":true, "values":[{"name","value","unit"}], "files":[...], "toolVersion":"...", "messages":[...], "changed":false}`
 or `{"ok":false, "code":"...", "message":"..."}`. For `names` answer `names: [{name,label,value,unit,canSet}]`.
+If your program writes, it must not overwrite work saved by somebody else in the meantime: note time and size of the file when
+you open it, compare them right before saving, and answer the code `DESIGN_CHANGED` if they differ. ADIA then tries again.
+
 `files` must list every file the result depends on (full paths). If an input differs from the design and `change` is false,
 answer the code `CHANGE_NOT_APPROVED` and write nothing.
 

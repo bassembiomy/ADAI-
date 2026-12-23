@@ -92,7 +92,7 @@ function global:New-MockDocument {
         GetTitle = { return 'mock title' }
         GetSaveFlag = { return $this.dirty }
         IsOpenedReadOnly = { return $false }
-        ForceRebuild3 = { MockNote 'rebuild'; return $true }
+        ForceRebuild3 = { MockNote 'rebuild'; if ($global:spec.savedMeanwhile) { [IO.File]::WriteAllText($global:spec.savedMeanwhile, 'work of the designer') }; return $true }
         ShowConfiguration2 = { MockNote "configuration $($args[0])"; return ($this.configurations -contains $args[0]) }
         GetEquationMgr = { return $this.equations }
         Parameter = { return $this.dimensions[$args[0]] }

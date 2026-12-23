@@ -13,7 +13,7 @@ const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
 const READ_ATTEMPTS = 3;
 const MAX_ITEMS = 1000;
 const MAX_FILES = 20000;
-const ADAPTER_CODES = new Set(['UNSAVED', 'NO_VALUE', 'CHANGE_NOT_APPROVED', 'FILE_MISSING', 'BAD_REQUEST', 'TOOL_MISSING', 'TOOL_ERROR']);
+const ADAPTER_CODES = new Set(['UNSAVED', 'NO_VALUE', 'CHANGE_NOT_APPROVED', 'FILE_MISSING', 'BAD_REQUEST', 'TOOL_MISSING', 'TOOL_ERROR', 'DESIGN_CHANGED']);
 /** Control and direction characters could rewrite the text of a question to the user. */
 const UNPRINTABLE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/;
 
@@ -336,6 +336,18 @@ function createToolLink({ dataDir, scriptsDir, env = process.env, platform = pro
     return response;
   }
 
+  /** A write that found the design saved by someone else in the meantime wrote nothing: it starts again from the new state. */
+  async function write(spec, request, signal) {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await call(spec, request, signal);
+      } catch (error) {
+        if (error.code !== 'DESIGN_CHANGED' || attempt >= READ_ATTEMPTS) throw error;
+        await new Promise(resolve => setTimeout(resolve, 300));
+      }
+    }
+  }
+
   const messagesOf = response => (Array.isArray(response.messages) ? response.messages.filter(m => typeof m === 'string').slice(0, 100).map(tail) : []);
 
   /** Exactly the asked outputs with finite numbers, or an error that names what is missing. */
@@ -385,7 +397,7 @@ function createToolLink({ dataDir, scriptsDir, env = process.env, platform = pro
         const change = approval.change && (!spec.builtIn || spec.builtIn.canChange);
         const before = new Map(dependencies(approval.last.filter(f => approval.known.includes(f)), file).map(f => [f, fileHash(f)]));
         const started = Date.now();
-        const response = await call(spec, { action: 'run', file, configuration, inputs, outputs, items: [], change }, signal);
+        const response = await write(spec, { action: 'run', file, configuration, inputs, outputs, items: [], change }, signal);
         const files = dependencies(response.files, file);
         const changed = response.changed === true;
         if (changed && !change) fail('TOOL_ERROR', `${spec.name} changed the design although that was not allowed`);
@@ -434,7 +446,7 @@ function createToolLink({ dataDir, scriptsDir, env = process.env, platform = pro
       const approval = approved(spec, file);
       mustExist(file);
       if (!approval.change) fail('CHANGE_NOT_APPROVED', `${spec.name} has not been allowed to change ${file}`);
-      const response = await call(spec, { action: 'feedback', file, configuration: null, inputs: [], outputs: [], items, change: true }, signal);
+      const response = await write(spec, { action: 'feedback', file, configuration: null, inputs: [], outputs: [], items, change: true }, signal);
       const files = response.files === undefined ? dependencies(approval.last, file) : dependencies(response.files, file);
       remember(approval, files);
       return { ok: true, hash: hashOf(files), changed: response.changed === true };

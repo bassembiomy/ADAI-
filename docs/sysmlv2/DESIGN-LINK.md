@@ -37,7 +37,7 @@ undetermined if the attribute has a quantity and none is stated. A unit of anoth
 
 ## Tool host `src/toolLink/toolLink.cjs` (main process; the development server for `npm run dev`)
 `createToolLink({dataDir, scriptsDir, env, platform, confirm, pick, log})` -> `{request(payload), stop()}`. `request` never throws: `{ok:false, code, message}`.
-Codes: UNKNOWN_TOOL, TOOL_MISSING, NOT_APPROVED, FILE_MISSING, UNSAVED, TIMEOUT, CANCELLED, TOOL_ERROR, NO_VALUE, BAD_REQUEST, CHANGE_NOT_APPROVED.
+Codes: UNKNOWN_TOOL, TOOL_MISSING, NOT_APPROVED, FILE_MISSING, UNSAVED, TIMEOUT, CANCELLED, DESIGN_CHANGED (saved by someone else while ADIA wrote; nothing was written, tried three times), TOOL_ERROR, NO_VALUE, BAD_REQUEST, CHANGE_NOT_APPROVED.
 - `{action:'tools'}` -> `{ok, tools:[{name, kind, available, path, reason, fileTypes, canChange}]}` built in: SolidWorks, MATLAB, GNU Octave, FreeCAD.
 - `{action:'setTool', name, path, args?}` / `{action:'removeTool', name}`: path of a built-in tool or an own program on this machine (asks `confirm`).
 - `{action:'pick', tool}` -> `{ok, uri}|{ok:false, code:'CANCELLED'}`.
@@ -62,3 +62,4 @@ The program is started with two arguments, a request file and a response file, b
 
 ## App
 IPC `sysmlv2:tools` (same page check as the kernel); in development `POST /sysmlv2-tools`.
+A program that writes must save only over the state it opened: compare time and size right before saving, else answer `DESIGN_CHANGED`.

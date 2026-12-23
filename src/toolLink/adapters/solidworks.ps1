@@ -475,7 +475,10 @@ function List-Names($app, $doc, [string]$configuration) {
 }
 
 # ---- the request ----------------------------------------------------------------------------------
-function Save-Document($doc) {
+function Stamp-Of([string]$file) { $i = Get-Item -LiteralPath $file; return "$($i.LastWriteTimeUtc.Ticks):$($i.Length)" }
+function Save-Document($doc, [string]$file, [string]$opened) {
+    # A document opened by the script is saved only over the state it opened: work saved by someone else meanwhile is kept.
+    if ($opened -and (Stamp-Of $file) -ne $opened) { Fail 'DESIGN_CHANGED' 'The design was saved by someone else at the same moment; ADIA wrote nothing' }
     $a = @(1, 0, 0)
     if (-not (Call $doc 'Save3' $a @(1, 2))) { Fail 'TOOL_ERROR' "SOLIDWORKS could not save the design (error $($a[1])). Is the file read-only or open elsewhere?" }
 }
@@ -507,6 +510,7 @@ function Invoke-Design($app, $request) {
     $mayWrite = [bool]$request.change -and ($inputs.Count -or $action -eq 'feedback')
     $doc = Call $app 'GetOpenDocumentByName' @($file)
     $ours = $null -eq $doc
+    $opened = ''; if ($ours) { $opened = Stamp-Of $file }
     $previousConfiguration = $null
     try {
         if ($ours) {
@@ -584,7 +588,7 @@ function Invoke-Design($app, $request) {
             $null = Call $doc 'ShowConfiguration2' @($previousConfiguration)
             $previousConfiguration = $null
         }
-        if ($changed) { Save-Document $doc }
+        if ($changed) { Save-Document $doc $file $opened }
         $result.changed = $changed
         $result.files = @($files)
         return $result

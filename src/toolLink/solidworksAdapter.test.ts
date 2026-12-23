@@ -109,6 +109,14 @@ describe.skipIf(!available)('SolidWorks adapter against a stand-in (not SOLIDWOR
     expect(run(design, { inputs: [{ name: 'area', value: 5, unit: '' }], change: true }).message).toMatch(/computed/);
   });
 
+  it('does not save over a design that someone else saved meanwhile', () => {
+    const inputs = [{ name: 'wheel', value: 0.35, unit: 'm' }];
+    const reply = run({ ...plate, globals: ['"wheel"= 300mm'] }, { inputs, change: true }, { savedMeanwhile: part });
+    expect(reply, JSON.stringify(reply)).toMatchObject({ ok: false, code: 'DESIGN_CHANGED' });
+    expect(said()).not.toMatch(/^save/m);
+    expect(readFileSync(part, 'utf8')).toBe('work of the designer');
+  });
+
   it('switches the configuration and back, reads custom properties, and writes results as properties', () => {
     const design = { ...plate, configurations: ['Default', 'Long'], properties: { Weight: '12.5', Note: 'abc', 'ADIA R1': 'FALSE' } };
     const reply = run(design, { configuration: 'Long', outputs: [{ name: 'property:Weight' }] });

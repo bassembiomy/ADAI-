@@ -1,7 +1,7 @@
 // Planner-owned acceptance of the tool host (docs/sysmlv2/DESIGN-LINK.md). The FreeCAD and Octave parts run where these tools exist
 // (ADIA_FREECAD = path of freecadcmd, octave-cli on the PATH) and are reported as skipped elsewhere.
 import { createRequire } from 'node:module';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -220,4 +220,36 @@ d.recompute(); d.saveAs(${JSON.stringify(design)})
     expect(longer.values[0].value).toBeCloseTo(0.002, 9);
     expect((await go([{ name: 'Volume', unit: 'm³' }])).values[0].value).toBeCloseTo(0.002, 9);
   }, 180_000);
+
+  it('never overwrites what the designer saves between the opening and the saving of ADIA', async () => {
+    design = path.join(dir, 'race.FCStd'); const newer = path.join(dir, 'newer.FCStd');
+    const env = { ...process.env, QT_QPA_PLATFORM: 'offscreen', LC_ALL: 'C.UTF-8' };
+    const py = (name: string, text: string, more: object = {}) => { const f = path.join(dir, name); writeFileSync(f, text); execFileSync(freecad!, [f], { env: { ...env, ...more } }); };
+    py('make.py', `import FreeCAD as App
+d = App.newDocument('car'); b = d.addObject('App::FeaturePython', 'Note'); b.Label = 'old'; d.recompute(); d.saveAs(${JSON.stringify(design)})
+b.Label = 'work of the designer'; d.saveAs(${JSON.stringify(newer)})
+`);
+    // The designer's version lands right after ADIA has opened the file.
+    const request = path.join(dir, 'q.json'); const response = path.join(dir, 'r.json');
+    writeFileSync(request, JSON.stringify({ protocol: 1, action: 'feedback', file: design, configuration: null, inputs: [], outputs: [], items: [{ name: 'R-1', text: 'TRUE' }], change: true }));
+    const adapter = path.join(root, 'src/toolLink/adapters/adia_freecad.py');
+    const go = (interrupt: boolean) => {
+      py('hook.py', `import FreeCAD as App, shutil
+real = App.openDocument
+def opened(f):
+    d = real(f)
+    ${interrupt ? `shutil.copyfile(${JSON.stringify(newer)}, f)` : 'pass'}
+    return d
+App.openDocument = opened
+exec(compile(open(${JSON.stringify(adapter)}, encoding='utf-8').read(), 'adapter', 'exec'))
+`, { ADIA_REQUEST: request, ADIA_RESPONSE: response });
+      return JSON.parse(readFileSync(response, 'utf8'));
+    };
+    const hit = go(true);
+    expect(hit, JSON.stringify(hit)).toMatchObject({ ok: false, code: 'DESIGN_CHANGED' });
+    expect(readFileSync(design).equals(readFileSync(newer))).toBe(true);
+    expect(go(false)).toMatchObject({ ok: true, changed: true });
+    expect(readFileSync(design).equals(readFileSync(newer))).toBe(false);
+    expect(readdirSync(dir).filter(f => f.startsWith('.adia-') || /FCBak|FCStd\d/.test(f))).toEqual([]);
+  }, 60_000);
 });
