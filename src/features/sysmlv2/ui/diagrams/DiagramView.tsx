@@ -10,6 +10,7 @@ import { openNativeStateMachine, stateDefinitionOf } from '../stateMachine';
 import { notationFor } from '../notation/notation';
 import { CreateDialog } from '../CreateDialog';
 import { ElementPicker, Popup } from '../ElementPicker';
+import { marksOf } from '../problems';
 import { creatableKinds, offeredKinds, sectionsFor } from '../offers';
 import { Canvas } from './Canvas';
 import { BrowserView, GeometryView, GridView, SequenceView } from './TextualViews';
@@ -24,7 +25,7 @@ const OVERVIEW = '__overview__';
 const NOT_EMPTY = '.react-flow__node, .react-flow__edge, .react-flow__controls, .react-flow__attribution, button, input, select, textarea, label, a, table, li, .v2-lifeline, .v2-message-line';
 
 export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps; store?: ModelStore }) {
-    const { elements, byId, files, kinds, viewId, selectionId, store, edit } = useSysmlV2Model(host, injected);
+    const { elements, byId, files, kinds, diagnostics, show: asked, viewId, selectionId, store, edit } = useSysmlV2Model(host, injected);
     const [options, setOptions] = useState<RelationOption[] | null>(null);
     /** Double-click on empty space: where the search opened, and the element being created from it. `at` is in diagram coordinates. */
     const [quick, setQuick] = useState<{ x: number; y: number; at: Layout | null } | null>(null);
@@ -170,6 +171,9 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
         if (result?.createdId) store.openView(result.createdId);
     };
 
+    // The element asked for, then its owners: a feature has no box of its own.
+    const sought = asked && byId.get(asked.id);
+    const reveal = useMemo(() => asked && sought ? { ids: [sought, ...ancestors(sought, byId)].map(item => item.id), seq: asked.seq } : null, [asked, sought, byId]);
     const select = (id: string | null) => store.select(id && byId.has(id) ? id : null);
     const textual = { shown, elements, byId, selectionId, onSelect: select };
     const stateContext = kind === 'StateTransitionView' ? context : null;
@@ -184,7 +188,8 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
     else if (kind === 'BrowserView') body = <BrowserView {...textual} />;
     else if (!projection.nodes.length) body = <p className="v2-empty">{view ? 'This view exposes nothing yet. Drag an element here from the model tree.' : 'The model has no elements to draw yet. Double-click here or use the palette to create one.'}</p>;
     else {
-        body = <Canvas key={layoutKey} projection={drawn} layout={layout} selectionId={selectionId} onSelect={select} onOpen={open} onMove={move} onConnect={connect} readOnly={kind === 'StateTransitionView'} onFlow={instance => { flow.current = instance; }} />;
+        body = <Canvas key={layoutKey} projection={drawn} layout={layout} selectionId={selectionId} onSelect={select} onOpen={open} onMove={move} onConnect={connect} readOnly={kind === 'StateTransitionView'} onFlow={instance => { flow.current = instance; }}
+            marks={marksOf(diagnostics, byId).inside} show={reveal} onShown={store.shown} />;
     }
 
     return (

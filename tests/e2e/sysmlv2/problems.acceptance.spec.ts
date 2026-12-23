@@ -44,6 +44,9 @@ test('a new error is announced with its reason and repair, once, and goes away w
   await expect(page.getByTestId('v2-problems')).toContainText('0 errors');
   await setText(page, TYPO); // it is new again
   await expect(alert).toBeVisible();
+  await setText(page, TYPO.replace('part car', 'part def Engine;\n\tpart car')); // the newest mistake comes first
+  await expect(alert).toContainText(/twice/i);
+  await expect(alert).toContainText(/1 more/);
   await setText(page, GOOD);
   await expect(alert).toHaveCount(0); // no message about a mistake that is repaired
 });

@@ -10,13 +10,14 @@ import { autoLayout } from './layout';
 import { layoutDiagram, nodeBoxes, type Routed } from './elkLayout';
 import { RoutedEdge } from './RoutedEdge';
 import { showReadably } from './readable';
+import type { Mark } from '../problems';
 import type { DiagramNode, Projection } from './projection';
 
 const nodeTypes = { sysml: NotationNode };
 const edgeTypes = { routed: RoutedEdge };
 const elementOf = (node: Node) => (node.data as unknown as DiagramNode).element?.id ?? null;
 
-export function Canvas({ projection, layout, selectionId, onSelect, onOpen, onMove, onConnect, readOnly, onFlow }: {
+export function Canvas({ projection, layout, selectionId, onSelect, onOpen, onMove, onConnect, readOnly, onFlow, marks, show, onShown }: {
     projection: Projection;
     layout: Record<string, Layout>;
     selectionId: string | null;
@@ -27,6 +28,11 @@ export function Canvas({ projection, layout, selectionId, onSelect, onOpen, onMo
     readOnly?: boolean;
     /** The flow, for turning a screen position into a diagram position; null once it is gone. */
     onFlow?: (instance: ReactFlowInstance | null) => void;
+    /** Problems by element, its contents included. */
+    marks?: Map<string, Mark>;
+    /** Bring the first of these that is drawn into sight, once. */
+    show?: { ids: string[]; seq: number } | null;
+    onShown?: () => void;
 }) {
     const automatic = useMemo(() => autoLayout(projection), [projection]);
     // The layered layout arrives a moment later (it runs in a worker); until then the simple placement is shown.
@@ -52,18 +58,25 @@ export function Canvas({ projection, layout, selectionId, onSelect, onOpen, onMo
         const boxes = [...nodeBoxes(projection.nodes, { ...at.positions, ...layout }, at.sizes).values()];
         void showReadably(flow.current, '.v2-canvas', boxes);
     }, [placed, failed, ready, automatic, projection, layout]);
+    // After the opening view is set, so that it is not overridden.
+    useEffect(() => {
+        if (!show || !ready || !flow.current || (!placed && !failed)) return;
+        const id = show.ids.find(item => projection.nodes.some(node => node.id === item));
+        if (id) void flow.current.fitView({ nodes: [{ id }], maxZoom: 1, minZoom: 0.6 });
+        onShown?.();
+    }, [show?.seq, placed, failed, ready]); // eslint-disable-line react-hooks/exhaustive-deps
 
     // React Flow needs a container before what it contains; the projections list them in that order.
     const computed: Node[] = useMemo(() => projection.nodes.map(node => {
         const size = placed?.sizes.get(node.id) ?? automatic.sizes.get(node.id)!;
         return {
-            id: node.id, type: 'sysml', data: { ...node, portAt: placed?.ports[node.id] } as unknown as Record<string, unknown>,
+            id: node.id, type: 'sysml', data: { ...node, portAt: placed?.ports[node.id], mark: node.element ? marks?.get(node.element.id) : undefined } as unknown as Record<string, unknown>,
             position: layout[node.id] ?? placed?.positions[node.id] ?? automatic.positions[node.id] ?? { x: 0, y: 0 },
             initialWidth: size.width, initialHeight: size.height, style: { width: size.width, minHeight: size.height },
             ...(node.parentId ? { parentId: node.parentId, extent: 'parent' as const } : {}),
             selected: !!node.element && node.element.id === selectionId,
         };
-    }), [projection, layout, automatic, placed, selectionId]);
+    }), [projection, layout, automatic, placed, selectionId, marks]);
     const [nodes, setNodes] = useState<Node[]>(computed);
     useEffect(() => setNodes(computed), [computed]);
 

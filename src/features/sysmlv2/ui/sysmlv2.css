@@ -202,3 +202,26 @@
 .v2-shape-frame .v2-port-left em { right: auto; left: 12px; }
 
 .v2-verdict-stale { color: var(--text-muted); font-style: italic; }
+
+/* Problems: the tab, the alert for new errors and the marks on faulty elements. */
+.v2-problem-count { background: none; border: 0; cursor: pointer; padding: 2px 4px; }
+.v2-problem-count:hover:enabled { color: var(--text-primary); text-decoration: underline; }
+.v2-severity-error { color: var(--status-danger); }
+.v2-severity-warning { color: var(--status-warning); }
+.v2-severity-info { color: var(--text-secondary); }
+.v2-mark { display: inline-flex; flex: none; }
+.v2-node-mark { position: absolute; top: 2px; left: 4px; z-index: 1; }
+.v2-advice { margin: 2px 0; }
+.v2-diagnostics .v2-advice, .v2-message .v2-advice { color: var(--text-secondary); }
+.v2-problems-panel { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.v2-problem-grid { display: grid; grid-template-columns: 96px minmax(0, 1fr) minmax(60px, 140px) minmax(60px, 140px); gap: 8px; align-items: center; padding: 0 8px; }
+.v2-problem-grid > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v2-problem-head { color: var(--text-muted); border-bottom: 1px solid var(--border-default); padding-block: 3px; }
+.v2-problem-list { flex: 1; min-height: 60px; overflow: auto; }
+.v2-problem-row { height: 26px; cursor: pointer; }
+.v2-problem-row:hover { background: var(--surface-raised); }
+.v2-problem-row[aria-selected='true'] { background: var(--surface-raised); box-shadow: inset 2px 0 0 var(--diagram-node-selected); }
+.v2-problem-detail { flex: none; max-height: 45%; overflow: auto; padding: 8px; display: flex; flex-direction: column; gap: 4px; }
+.v2-alert { position: absolute; right: 12px; bottom: 12px; z-index: 50; width: min(360px, calc(100% - 24px)); max-height: 60%; overflow: auto; box-sizing: border-box; padding: 10px; border: 1px solid var(--status-danger); border-radius: 6px; }
+/* Icons are blocks by default here: keep them on the line of their word. */
+.v2-problem-grid > span:first-child, .v2-alert > strong, .v2-problem-detail > strong { display: flex; gap: 4px; align-items: center; }

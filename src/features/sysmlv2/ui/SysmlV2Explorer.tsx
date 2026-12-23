@@ -12,6 +12,8 @@ import { CreateDialog } from './CreateDialog';
 import { ElementPicker, Popup } from './ElementPicker';
 import { kermlFile, offeredKinds, sectionsFor } from './offers';
 import { useChartTextSync } from './chartText';
+import { marksOf } from './problems';
+import { Advice, ProblemMark, Refusal } from './Problems';
 import { openNativeStateMachine, stateDefinitionOf } from './stateMachine';
 import './sysmlv2.css';
 
@@ -31,13 +33,13 @@ interface Row {
 interface Menu { x: number; y: number; element: KernelElement | null }
 
 export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps & { store?: ModelStore }) {
-    const { elements, byId, files, kinds, status, selectionId, notice, store, edit } = useSysmlV2Model(host, injected);
+    const { elements, byId, files, kinds, diagnostics, status, selectionId, notice, store, edit } = useSysmlV2Model(host, injected);
     const [open, setOpen] = useState<Set<string>>(() => new Set(AREAS.map(area => `area:${area}`)));
     const [query, setQuery] = useState('');
     const [menu, setMenu] = useState<Menu | null>(null);
     const [renaming, setRenaming] = useState<{ key: string; id: string; name: string } | null>(null);
     const [creating, setCreating] = useState<{ kind: KindInfo; ownerId: string | null } | null>(null);
-    const [refused, setRefused] = useState<{ element: KernelElement; message: string; references: string[] } | null>(null);
+    const [refused, setRefused] = useState<{ element: KernelElement; message: string; reason?: string; fix?: string; references: string[] } | null>(null);
     const [library, setLibrary] = useState<Map<string, KernelElement[]>>(new Map());
     const [cursor, setCursor] = useState(0);
     const [scroll, setScroll] = useState(0);
@@ -128,7 +130,7 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
                 const entry = item as { id?: string; qualifiedName?: string; name?: string };
                 return typeof item === 'string' ? byId.get(item)?.qualifiedName ?? item : entry.qualifiedName ?? entry.name ?? byId.get(entry.id ?? '')?.qualifiedName ?? JSON.stringify(item);
             });
-            setRefused({ element, message: failed.text, references: [...listed, ...failed.diagnostics.map(d => `${d.file}:${d.line} ${d.message}`)] });
+            setRefused({ element, message: failed.text, reason: failed.reason, fix: failed.fix, references: [...listed, ...failed.diagnostics.map(d => `${d.file}:${d.line} ${d.message}`)] });
         }
     };
 
@@ -168,6 +170,7 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
         else if (event.key === 'Delete' && row.element && !row.library) { handled(); void remove(row.element, false); }
     };
 
+    const marks = marksOf(diagnostics, byId);
     const height = listRef.current?.clientHeight || 600;
     const virtual = rows.length > VIRTUAL_FROM;
     const first = virtual ? Math.max(0, Math.floor(scroll / ROW) - 10) : 0;
@@ -190,7 +193,7 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
             {status.state !== 'ready' && <KernelNotice status={status} store={store} />}
             {notice && (
                 <div className="v2-message" role="status">
-                    <span>{notice.text}</span>
+                    <Refusal notice={notice} />
                     <button type="button" onClick={() => store.dismissNotice()}>Dismiss</button>
                 </div>
             )}
@@ -244,6 +247,7 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
                                 ) : <span className="v2-row-name">{row.label}</span>}
                                 {element?.shortName && <span className="v2-badge">{element.shortName}</span>}
                                 {element && typingSuffix(element) && <span className="v2-muted">{typingSuffix(element)}</span>}
+                                <ProblemMark mark={element && (row.expanded ? marks.own : marks.inside).get(element.id)} />
                                 {element && <span className="v2-keyword">«{notationFor(element['@type']).keyword}»</span>}
                             </div>
                         );
@@ -284,6 +288,7 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
                     <div className="v2-modal-card ui-card">
                         <strong>“{displayName(refused.element, byId)}” is still referenced</strong>
                         <p>{refused.message}</p>
+                        <Advice reason={refused.reason} fix={refused.fix} />
                         <ul>{refused.references.map((line, index) => <li key={index}>{line}</li>)}</ul>
                         <p>Deleting anyway leaves unresolved names in the model.</p>
                         <div className="v2-actions">

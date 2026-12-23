@@ -166,12 +166,12 @@ export function createKernelClient(transport: KernelTransport = defaultTransport
       get<{ elements: KernelElement[] }>(`/adia/v1/library/search${query({ q, metaclass, limit })}`),
 
     /** A newer call cancels the one in flight, which rejects with kind `cancelled`. */
-    async analyze(files: KernelFile[]): Promise<AnalyzeResult> {
+    async analyze(files: KernelFile[], method = false): Promise<AnalyzeResult> {
       analyzeController?.abort();
       const controller = new AbortController();
       analyzeController = controller;
       try {
-        const result = await post<AnalyzeResult>('/adia/v1/analyze', { files }, controller.signal);
+        const result = await post<AnalyzeResult>('/adia/v1/analyze', method ? { files, checks: ['method'] } : { files }, controller.signal);
         if (controller.signal.aborted) throw new KernelError('cancelled', 'A newer analysis replaced this one');
         return result;
       } catch (error) {

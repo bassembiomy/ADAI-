@@ -1,18 +1,21 @@
 import React, { memo } from 'react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import type { DiagramNode } from '../diagrams/projection';
+import { ProblemMark } from '../Problems';
+import type { Mark } from '../problems';
 
 // Inputs sit on the left and outputs on the right, so a one-way port's arrow points right.
 const arrow = { in: '→', out: '→', inout: '↔' } as const;
 
 /** One SysML v2 graphical symbol: the shape class carries the outline, the content carries the text. */
 export const NotationNode = memo(function NotationNode({ data, selected }: NodeProps) {
-    const node = data as unknown as DiagramNode & { portAt?: Record<string, number> };
+    const node = data as unknown as DiagramNode & { portAt?: Record<string, number>; mark?: Mark };
     const symbolOnly = ['bar', 'diamond', 'start', 'done', 'terminate', 'port', 'dot'].includes(node.shape);
     return (
         <div className={`v2-node v2-shape-${node.shape}${node.region ? ' v2-region' : ''}${selected ? ' v2-node-selected' : ''}`} data-shape={node.shape} data-element={node.id}
             aria-label={`${node.keyword} ${node.title}`.trim()}>
             <Handle type="target" position={Position.Top} />
+            {node.mark && <span className="v2-node-mark"><ProblemMark mark={node.mark} /></span>}
             {node.shape === 'actor' ? (
                 <>
                     <svg width="30" height="56" viewBox="0 0 30 56" aria-hidden="true" className="v2-stick">

@@ -23,6 +23,11 @@ export const SYSML_V2_HELP_TOPICS: Record<string, HelpTopic> = {
         sources: ['src/features/sysmlv2/ui/ElementPicker.tsx', 'src/features/sysmlv2/ui/Palette.tsx', 'src/features/sysmlv2/ui/diagrams/DiagramView.tsx'],
       },
       {
+        id: 'problems', title: 'Problems and how to fix them',
+        body: 'The Problems tab lists every message of the model, errors first, with the element and the place. Select a message to read why it matters and how to fix it, then use "Show in diagram" or "Go to text". Filter by severity or category, search, or export the list as CSV. The count of errors and warnings above the workspace opens the tab. When a change of yours brings a new error, an alert explains it; warnings and information do not interrupt. Elements with an error or warning are marked in the tree and on diagrams. Tick "MagicGrid checks" to add the checks of the modelling method, which are information only and are saved with the project.',
+        sources: ['src/features/sysmlv2/ui/panels/ProblemsPanel.tsx', 'src/features/sysmlv2/ui/Problems.tsx'],
+      },
+      {
         id: 'requirements', title: 'Requirements and constraints',
         body: 'A requirement has an Id, a statement (use the word "shall") and optional assume and require constraints. A constraint is an expression over attributes, such as a limit on a temperature. State a temperature on an absolute scale, such as °C_abs, °F_abs or K; °C and °F on their own are temperature differences. Edit them when you create the requirement or later in the properties panel.',
         sources: ['src/features/sysmlv2/ui/Inspector.tsx', 'src/features/sysmlv2/ui/CreateDialog.tsx'],

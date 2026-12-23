@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { Diagnostic } from '../client/types';
 import type { SysmlV2HostProps } from '../project/host';
 import { useSysmlV2Model, type ModelStore } from './store';
+import { Advice } from './Problems';
 
 const offsetOf = (text: string, line: number, column: number) => {
     let offset = 0;
@@ -129,6 +130,7 @@ export function TextEditor({ host, store: injected }: { host: SysmlV2HostProps; 
                         <button type="button" onClick={() => go(diagnostic)}>
                             {diagnostic.file}:{diagnostic.line}:{diagnostic.column} {diagnostic.severity} {diagnostic.code}: {diagnostic.message}
                         </button>
+                        <Advice reason={diagnostic.reason} fix={diagnostic.fix} />
                     </li>
                 ))}
             </ul>

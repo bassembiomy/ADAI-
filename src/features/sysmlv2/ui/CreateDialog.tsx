@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import type { CreateOp, KernelElement, KindInfo } from '../client/types';
-import type { ModelStore } from './store';
+import type { ModelStore, Notice } from './store';
+import { Refusal } from './Problems';
 import { appendedBody, canOwn, defaultOwner, endChoices, isPackage, referenceName } from './model';
 import { notationFor } from './notation/notation';
 import { TypePicker, writtenTypes } from './TypePicker';
@@ -27,7 +28,7 @@ export function CreateDialog({ kind, ownerId, store, onClose, onCreated }: {
     const [constraint, setConstraint] = useState('');
     const [source, setSource] = useState('');
     const [target, setTarget] = useState('');
-    const [error, setError] = useState('');
+    const [error, setError] = useState<string | Notice>('');
     const [busy, setBusy] = useState(false);
 
     /** Text template of the kind, sent by the kernel: it names the parts the statement needs. */
@@ -63,7 +64,7 @@ export function CreateDialog({ kind, ownerId, store, onClose, onCreated }: {
         const result = await store.edit(op);
         if (!result) {
             setBusy(false);
-            return setError(store.getState().notice?.text ?? 'The kernel refused this change.');
+            return setError(store.getState().notice ?? 'The kernel refused this change.');
         }
         if (constraint.trim()) {
             const created = result.elements.find(element => element.id === result.createdId);
@@ -119,7 +120,7 @@ export function CreateDialog({ kind, ownerId, store, onClose, onCreated }: {
                         </select>
                     </label>
                 ))}
-                {error && <div className="v2-error" role="alert">{error}</div>}
+                {error && <div className="v2-error" role="alert">{typeof error === 'string' ? error : <Refusal notice={error} />}</div>}
                 <div className="v2-actions">
                     <button type="button" className="ui-control v2-button" onClick={onClose}>Cancel</button>
                     <button type="submit" className="ui-control v2-button v2-primary" data-testid="v2-create-confirm" disabled={busy}>Create</button>

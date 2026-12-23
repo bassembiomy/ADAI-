@@ -8,12 +8,13 @@ import type { Diagnostic, EditOp, EditResult, KernelElement, KernelFile, KernelS
 import type { SysmlV2HostProps } from '../project/host';
 import { reportUnapplied } from '../project/drafts';
 import type { SysmlV2Project } from '../project/types';
+import { newErrors, problemKey } from './problems';
 
-export type WorkspaceTab = 'diagram' | 'text' | 'matrix' | 'thread' | 'cm';
+export type WorkspaceTab = 'diagram' | 'text' | 'problems' | 'matrix' | 'thread' | 'cm';
 
 export interface RunProgress { done: number; total: number; name: string }
 
-export interface Notice { text: string; diagnostics: Diagnostic[]; code?: string; references?: unknown[] }
+export interface Notice { text: string; diagnostics: Diagnostic[]; code?: string; references?: unknown[]; reason?: string; fix?: string }
 
 export interface ModelState {
     files: KernelFile[];
@@ -41,6 +42,14 @@ export interface ModelState {
     run: RunProgress | null;
     /** Unapplied editor text by file path, with the file text it started from. */
     drafts: Record<string, { base: string; value: string }>;
+    /** The project asks for the checks of the modelling method. */
+    method: boolean;
+    /** Errors the user's edits brought in and has not closed, by `problemKey`. */
+    alert: string[] | null;
+    /** The message the alert asked to see in the Problems tab. */
+    problem: { key: string; seq: number } | null;
+    /** Element the diagram is asked to bring into sight. */
+    show: { id: string; seq: number } | null;
 }
 
 /** The project content besides the text that history and versions carry with it. */
@@ -66,6 +75,7 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
     let state: ModelState = {
         files: [], elements: [], byId: new Map(), diagnostics: [], kinds: [], status: { state: 'starting' }, busy: false,
         analyzed: false, notice: null, canUndo: false, canRedo: false, selectionId: null, selectionAuto: false, viewId: null, tab: 'diagram', reveal: null, impactId: null, run: null, drafts: {},
+        method: false, alert: null, problem: null, show: null,
     };
     const listeners = new Set<() => void>();
     const set = (patch: Partial<ModelState>) => {
@@ -98,8 +108,8 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
                 set({ status: { state: 'unavailable', reason: error.kind === 'unavailable' ? 'no-host' : error.kind, message: error.message } });
                 return;
             }
-            const body = error.body as { references?: unknown[]; error?: { references?: unknown[] } } | undefined;
-            set({ notice: { text: error.message, diagnostics: error.diagnostics, code: error.code, references: body?.references ?? body?.error?.references } });
+            const body = error.body as { references?: unknown[]; error?: { references?: unknown[]; reason?: string; fix?: string } } | undefined;
+            set({ notice: { text: error.message, diagnostics: error.diagnostics, code: error.code, references: body?.references ?? body?.error?.references, reason: body?.error?.reason, fix: body?.error?.fix } });
             return;
         }
         set({ notice: { text: (error as Error).message, diagnostics: [] } });
@@ -107,8 +117,11 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
 
     const applyModel = (elements: KernelElement[], diagnostics: Diagnostic[]) => {
         const byId = new Map(elements.map(element => [element.id, element]));
+        // A repaired mistake is no longer announced.
+        const present = state.alert && new Set(diagnostics.map(problemKey));
+        const alert = state.alert?.filter(key => present!.has(key));
         set({
-            elements, byId, diagnostics, analyzed: true,
+            elements, byId, diagnostics, analyzed: true, alert: alert?.length ? alert : null,
             selectionId: state.selectionId && byId.has(state.selectionId) ? state.selectionId : null,
             viewId: state.viewId && byId.has(state.viewId) ? state.viewId : null,
         });
@@ -117,7 +130,7 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
     async function analyzeNow() {
         const mine = revision;
         try {
-            const result = await client.analyze(state.files);
+            const result = await client.analyze(state.files, state.method);
             if (mine !== revision) return;
             applyModel(result.elements, result.diagnostics);
         } catch (error) {
@@ -211,6 +224,11 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
         sync(host: SysmlV2HostProps) {
             emit = host.onProjectChange;
             hostProject = host.project;
+            const method = !!host.project.methodChecks;
+            if (method !== state.method) {
+                set({ method });
+                scheduleAnalyze();
+            }
             const files = host.project.files;
             if (files === seenHostFiles) return;
             seenHostFiles = files;
@@ -226,7 +244,7 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
             epoch++;
             running?.abort();
             setDrafts({});
-            set({ files, elements: [], byId: new Map(), diagnostics: [], analyzed: false, notice: null, canUndo: false, canRedo: false, selectionId: null, viewId: null });
+            set({ files, elements: [], byId: new Map(), diagnostics: [], analyzed: false, notice: null, canUndo: false, canRedo: false, selectionId: null, viewId: null, alert: null, problem: null, show: null });
             scheduleAnalyze();
         },
         /** Applies one kernel edit. Resolves to null when it was refused. `history: false` for derived text. */
@@ -244,12 +262,18 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
                 set({ busy: true, notice: null });
                 try {
                     const result = await client.edit(base, op);
+                    // Edit answers carry no method messages, so the new text is analyzed once more for them.
+                    const diagnostics = state.method && mine === revision
+                        ? await client.analyze(result.files, true).then(reply => reply.diagnostics, () => result.diagnostics) : result.diagnostics;
                     if (mine !== revision) return null;
+                    // Nothing to compare with before the first analysis; derived text (history: false) announces nothing.
+                    const brought = history && state.analyzed ? newErrors(state.diagnostics, diagnostics, result.idMap) : [];
+                    if (brought.length) set({ alert: [...new Set([...brought, ...state.alert ?? []])] });
                     if (history) past = [...past.slice(-99), { files: base, idMap: result.idMap }];
                     future = [];
                     clearTimeout(timer);
                     commit(result.files, result.idMap);
-                    applyModel(result.elements, result.diagnostics);
+                    applyModel(result.elements, diagnostics);
                     return result;
                 } catch (error) {
                     fail(error);
@@ -285,7 +309,7 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
         restore(files: KernelFile[], extras?: ModelExtras, base?: BaseChange) {
             past = [...past.slice(-99), { files: state.files, extras: extras && extrasNow(), base: base && { ...base } }];
             future = [];
-            set({ analyzed: false });
+            set({ analyzed: false, alert: null });
             commit(files, undefined, extras, base && (project => withBase(project, base.to)));
             scheduleAnalyze();
         },
@@ -319,6 +343,10 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
         },
         showImpact: (impactId: string) => set({ impactId, tab: 'thread' }),
         dismissNotice: () => set({ notice: null }),
+        dismissAlert: () => set({ alert: null }),
+        showProblem: (key: string) => set({ problem: { key, seq: ++reveals }, tab: 'problems', alert: null }),
+        showInDiagram: (id: string) => set({ selectionId: id, selectionAuto: false, show: { id, seq: ++reveals }, tab: 'diagram' }),
+        shown: () => set({ show: null }),
         notify: (text: string) => set({ notice: { text, diagnostics: [] } }),
         report: fail,
     };
@@ -334,7 +362,7 @@ export function useSysmlV2Model(host: SysmlV2HostProps, store: ModelStore = shar
     const state = useSyncExternalStore(store.subscribe, store.getState, store.getState);
     const hostRef = useRef(host);
     hostRef.current = host;
-    useEffect(() => { store.sync(hostRef.current); }, [store, host.project.files, host.project.stateMachines, host.project.layouts]);
+    useEffect(() => { store.sync(hostRef.current); }, [store, host.project.files, host.project.stateMachines, host.project.layouts, host.project.methodChecks]);
     useEffect(() => {
         if (store.getState().status.state !== 'ready') void store.connect();
     }, [store]);

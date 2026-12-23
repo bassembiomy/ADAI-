@@ -12,6 +12,8 @@ export interface SysmlV2Project {
   stateMachines: Record<string, unknown>;
   runs: unknown[];
   repository?: unknown;
+  /** Checks of the modelling method (MagicGrid) asked for; absent means off. */
+  methodChecks?: boolean;
 }
 
 export const DEFAULT_MODEL_TEXT = `package Model {
@@ -75,6 +77,7 @@ export function modelingLanguageErrors(payload: Record<string, unknown>): string
   if (!isRecord(project.stateMachines) || !Object.values(project.stateMachines).every(isRecord)) {
     errors.push("Field 'sysmlV2.stateMachines' must be an object of state machine snapshots.");
   }
+  if (project.methodChecks !== undefined && typeof project.methodChecks !== 'boolean') errors.push("Field 'sysmlV2.methodChecks' must be true or false.");
   if (!Array.isArray(project.runs)) errors.push("Field 'sysmlV2.runs' must be an array.");
   return errors;
 }
