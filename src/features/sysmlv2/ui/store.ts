@@ -74,6 +74,8 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
     };
     let emit: SysmlV2HostProps['onProjectChange'] | null = null;
     let seenHostFiles: KernelFile[] | null = null;
+    /** Files handed to the host that it has not shown yet, oldest first. */
+    let sent: KernelFile[][] = [];
     /** `idMap` (old id to new id) is what the edit did to element ids, so layouts can follow them back and forth. */
     type Step = { files: KernelFile[]; idMap?: Record<string, string>; extras?: ModelExtras; base?: BaseChange };
     let past: Step[] = [];
@@ -153,6 +155,7 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
             files, canUndo: past.length > 0, canRedo: future.length > 0,
             selectionId: state.selectionId && moved(state.selectionId), viewId: state.viewId && moved(state.viewId),
         });
+        if (emit) sent.push(files);
         emit?.(project => ({
             ...(rebase ? rebase(project) : project), ...extras, files,
             layouts: idMap ? Object.fromEntries(Object.entries(project.layouts).map(([view, boxes]) =>
@@ -211,7 +214,11 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
             const files = host.project.files;
             if (files === seenHostFiles) return;
             seenHostFiles = files;
-            if (files === state.files) return;
+            // The host shows this editor's own work with a delay: that is not another project.
+            const own = sent.indexOf(files);
+            sent = sent.slice(own + 1);
+            if (own >= 0 || files === state.files) return;
+            sent = [];
             // A project was opened, created or changed outside this editor: its history does not apply.
             past = [];
             future = [];

@@ -27,8 +27,8 @@ function requestError(method, requestPath) {
   return null;
 }
 
-/** Java executable: packaged runtime, then ADIA_JAVA_HOME, JAVA_HOME and PATH. Null when there is none. */
-function findJava({ resourcesPath, env = process.env, platform = process.platform, exists = fs.existsSync } = {}) {
+/** Java executables, best first: ADIA's own runtime, then ADIA_JAVA_HOME, JAVA_HOME and PATH. */
+function findJavas({ resourcesPath, env = process.env, platform = process.platform, exists = fs.existsSync } = {}) {
   const p = platform === 'win32' ? path.win32 : path.posix;
   const exe = platform === 'win32' ? 'java.exe' : 'java';
   const candidates = [];
@@ -41,8 +41,10 @@ function findJava({ resourcesPath, env = process.env, platform = process.platfor
     // Relative entries would resolve against the working directory.
     if (dir && p.isAbsolute(dir)) candidates.push(p.join(dir, exe));
   }
-  return candidates.find(candidate => exists(candidate)) || null;
+  return [...new Set(candidates)].filter(candidate => exists(candidate));
 }
+
+const findJava = options => findJavas(options)[0] || null;
 
 /** Jar and libraries: `resources/sysmlv2-kernel` when packaged, the repository folder in development. */
 function kernelLayout({ resourcesPath, appRoot, exists = fs.existsSync }) {
@@ -56,8 +58,18 @@ function kernelLayout({ resourcesPath, appRoot, exists = fs.existsSync }) {
   return { jar: path.join(base, 'build', 'adia-sysmlv2-kernel.jar'), library: path.join(base, 'library'), adiaLibrary: path.join(base, 'library-adia') };
 }
 
+/** Why no Java started the kernel: too old when all were, otherwise what the first other one said. */
+function startFailure(failures) {
+  const other = failures.find(({ errors }) => !/UnsupportedClassVersionError/.test(errors));
+  if (!other) {
+    return `ADIA needs Java 17 or newer, and the Java found is older: ${failures.map(f => f.java).join(', ')}. Install a newer Java and set JAVA_HOME.`;
+  }
+  const said = other.errors.trim().split(/\r?\n/).slice(0, 3).join(' ').slice(0, 500);
+  return `The SysML v2 kernel failed to start (${other.detail}) with ${other.java}.${said ? ` ${said}` : ''}`;
+}
+
 function createKernelHost({
-  appRoot, resourcesPath, dataDir, env = process.env, spawn = childProcess.spawn, exists = fs.existsSync,
+  appRoot, resourcesPath, dataDir, env = process.env, platform = process.platform, spawn = childProcess.spawn, exists = fs.existsSync,
   readyTimeoutMs = 60000, maxRestarts = 3, backoffMs = 500, requestTimeoutMs = 120000, log = () => {},
 }) {
   let child = null;
@@ -81,10 +93,16 @@ function createKernelHost({
     if (!exists(layout.jar)) {
       return Promise.resolve(unavailable('kernel-missing', `The SysML v2 kernel is not installed (${layout.jar}).`));
     }
-    const java = findJava({ resourcesPath, env, exists });
-    if (!java) {
+    // Not packaged: the runtime that `npm run provision:sysmlv2` made, when there is one.
+    const javas = findJavas({ resourcesPath: resourcesPath || path.join(appRoot, 'resources'), env, platform, exists });
+    if (!javas.length) {
       return Promise.resolve(unavailable('java-missing', 'Java 17 or newer was not found. Install it or set ADIA_JAVA_HOME.'));
     }
+    return launchWith(layout, javas, []);
+  }
+
+  /** Starts the kernel with the first Java; one that ends before the kernel is ready is followed by the next. */
+  function launchWith(layout, [java, ...others], failures) {
     current = { state: 'starting' };
     const launchToken = crypto.randomBytes(32).toString('hex');
     return new Promise(resolve => {
@@ -110,6 +128,7 @@ function createKernelHost({
         resolve(value);
       };
       const timer = setTimeout(() => {
+        if (child !== proc) { finish(current); return; } // replaced by Retry
         finish(unavailable('start-failed', 'The SysML v2 kernel did not become ready in time.'));
         proc.kill('SIGKILL');
       }, readyTimeoutMs);
@@ -132,7 +151,7 @@ function createKernelHost({
       });
       proc.stdin.on('error', () => {});
       const gone = detail => {
-        if (child !== proc) return;
+        if (child !== proc) { finish(current); return; }
         child = null;
         port = null;
         token = null;
@@ -140,8 +159,9 @@ function createKernelHost({
         if (stopped) { finish(current); return; }
         lastCrash = detail;
         if (!ready) {
-          if (current.state !== 'unavailable') unavailable('start-failed', `The SysML v2 kernel failed to start (${detail}).`);
-          finish(current);
+          if (current.state === 'unavailable') { finish(current); return; } // timed out
+          const seen = [...failures, { java, detail, errors }];
+          finish(others.length ? launchWith(layout, others, seen) : unavailable('start-failed', startFailure(seen)));
           return;
         }
         if (attempts >= maxRestarts) {
@@ -165,8 +185,8 @@ function createKernelHost({
   function start() {
     if (stopped) return Promise.resolve(unavailable('no-host', 'The application is closing.'));
     if (current.state === 'ready' && child) return Promise.resolve(current);
-    // A crash loop is final; a missing kernel or Java is looked for again.
-    if (current.state === 'unavailable' && current.reason === 'crashed') return Promise.resolve(current);
+    // Final until Retry, or the screen, which asks every second, would never show the failure. A missing kernel or Java is looked for again.
+    if (current.state === 'unavailable' && ['crashed', 'start-failed'].includes(current.reason)) return Promise.resolve(current);
     if (!starting || current.state === 'unavailable') starting = launch();
     return starting;
   }

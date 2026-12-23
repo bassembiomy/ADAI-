@@ -81,4 +81,9 @@
   On 6a103f3: sysmlv2 code tests 456/456, v2 browser tests 17/17, provision pass. Last full v1 + v2 run: 8bbc8b4 (only kernel changes since).
 - Limits, never a false TRUE: a whole-part value beside another statement about the part; a usage of two parts that differ; a new member declared in
   only one of two parents (may be unresolved, with an error). Wish: a model warning when one owner redefines a single-valued part twice.
+- 2026-12-23, user report from Windows: the app stayed at "Starting the SysML v2 kernel" for ever. A kernel that could not start was started again
+  by every status check, which hid the reason. Now the failure stays on screen until Retry with its reason, a Java that cannot run the kernel is
+  followed by the next one, and `npm start` uses the runtime made by `provision:sysmlv2`. The user confirms "Kernel ready" on Windows
+  after the update; the original cause there was not seen (old Java likely).
+- Same day: undo pressed right after an edit could empty the undo history (the late host state was taken for another project). Fixed.
 - Open: Windows installer built and tried by the user.
