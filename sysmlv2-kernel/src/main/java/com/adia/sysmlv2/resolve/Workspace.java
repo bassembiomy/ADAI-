@@ -21,6 +21,7 @@ public final class Workspace {
 	public final List<Element> elements = new ArrayList<>();
 	public final List<Diagnostic> diagnostics = new ArrayList<>();
 	public final Resolver resolver;
+	public final Library library;
 
 	private final Map<Class<?>, Object> derived = new HashMap<>();
 
@@ -30,6 +31,7 @@ public final class Workspace {
 	}
 
 	public Workspace(Library library, List<SourceFile> files) {
+		this.library = library;
 		for (SourceFile file : files) roots.add(Parsers.parse(file, false, diagnostics));
 		List<Element> visible = new ArrayList<>(roots);
 		visible.addAll(library.roots());

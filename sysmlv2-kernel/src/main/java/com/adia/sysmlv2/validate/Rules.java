@@ -32,6 +32,13 @@ abstract class Rules {
 		workspace.diagnostics.add(new Diagnostic("warning", code, message, element.file, at.start(), at.end(), element));
 	}
 
+	/** A warning or information at the element's name, with a repair specific to it. */
+	protected void report(String severity, String code, String message, Element element, String fix) {
+		int start = element.nameStart >= 0 ? element.nameStart : element.start;
+		int end = element.nameStart >= 0 ? element.nameEnd : element.end;
+		workspace.diagnostics.add(new Diagnostic(severity, code, message, element.file, start, end, element, fix));
+	}
+
 	protected static String label(Element e) {
 		return e.name != null ? "'" + e.name + "'" : e.metaclass;
 	}

@@ -1,7 +1,17 @@
 package com.adia.sysmlv2.model;
 
+/** A message about the model; {@code fix} is a repair specific to it, or null for the general one. */
 public record Diagnostic(String severity, String code, String message, SourceFile file, int start, int end,
-		Element element) {
+		Element element, String fix) {
+	public Diagnostic(String severity, String code, String message, SourceFile file, int start, int end,
+			Element element) {
+		this(severity, code, message, file, start, end, element, null);
+	}
+
+	public Diagnostic withFix(String specific) {
+		return new Diagnostic(severity, code, message, file, start, end, element, specific);
+	}
+
 	public static Diagnostic error(String code, String message, SourceFile file, int start, int end, Element element) {
 		return new Diagnostic("error", code, message, file, start, end, element);
 	}

@@ -2,12 +2,15 @@ package com.adia.sysmlv2.edit;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import com.adia.sysmlv2.api.ApiException;
 import com.adia.sysmlv2.library.Library;
 import com.adia.sysmlv2.model.Element;
 import com.adia.sysmlv2.model.SourceFile;
+import com.adia.sysmlv2.validate.Advice;
 
 /** Performs one edit operation as text splices followed by a fresh parse. */
 public final class EditEngine {
@@ -19,7 +22,25 @@ public final class EditEngine {
 		library.elements().forEach(e -> libraryById.put(e.id, e));
 	}
 
+	/** Applies one operation; a refusal says why and what to do instead. */
 	public EditResult apply(List<SourceFile> files, Map<?, ?> op) {
+		try {
+			return perform(files, op);
+		} catch (ApiException e) {
+			throw explained(e);
+		}
+	}
+
+	private static ApiException explained(ApiException e) {
+		Advice.Refusal advice = Advice.refusal(e.code);
+		if (advice == null) return e;
+		Map<String, Object> details = new LinkedHashMap<>(e.details);
+		details.putIfAbsent("reason", advice.reason());
+		details.putIfAbsent("fix", advice.fix());
+		return new ApiException(e.status, e.code, e.getMessage(), details, e.extra);
+	}
+
+	private EditResult perform(List<SourceFile> files, Map<?, ?> op) {
 		String type = Edits.requiredString(op, "type");
 		return switch (type) {
 			case "replaceText" -> replaceText(files, op);
