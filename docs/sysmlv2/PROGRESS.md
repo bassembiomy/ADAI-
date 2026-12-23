@@ -94,5 +94,11 @@
   remarks of a syntax error or unresolved name are held back. UI: Problems tab, alert for new errors, marks in tree and diagram.
   Acceptance: kernelAdvice, kernelRepair, problems.acceptance.spec. v2 code tests 538/538, v2 browser tests 30/30 (Chromium).
   Benchmark limits: Cameo's rule pages were read as lists of names (no public list of SysML v2 rules found); no other tool compared.
-  Known: one weak requirement gives up to six remarks; `part car { mass = 5; }` is valid and gets no remark. No automatic repair buttons, no "ignore".
+  Known: one weak requirement gives up to six remarks; `part car { mass = 5; }` is valid and gets no remark. No "ignore".
+- 2026-12-23: repairs with one click (`repairs` of a diagnostic; validate/SyntaxRepairs.java, NameSuggestions, RequirementIds; buttons in the alert,
+  Problems and Inspector, one undo step). Acceptance: kernelFixes, problems.acceptance.spec. About 1,250 random mistakes in the two MR PLD models:
+  about 1,100 repairs applied, each removed an error (or warning) and none added one. v2 browser tests 32/32.
+  Limits: syntax repairs are tried on the changed text, 5 per analysis up to 40,000 characters, 1 up to 200,000, none above (+26 % analysis time for a
+  94,000-character text with a syntax error). Name repairs are checked by lookup only: with several similar names a later button can name a feature of
+  the wrong kind, which gives another message.
 - Open: Windows installer built and tried by the user.

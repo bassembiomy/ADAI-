@@ -1,5 +1,7 @@
 package com.adia.sysmlv2.validate;
 
+import java.util.List;
+
 import com.adia.sysmlv2.model.Diagnostic;
 import com.adia.sysmlv2.model.Element;
 import com.adia.sysmlv2.model.Ref;
@@ -37,7 +39,7 @@ abstract class Rules {
 	protected void report(String severity, String code, String message, Element element, String fix) {
 		int start = element.nameStart >= 0 ? element.nameStart : element.start;
 		int end = element.nameStart >= 0 ? element.nameEnd : element.end;
-		workspace.diagnostics.add(new Diagnostic(severity, code, message, element.file, start, end, element, fix));
+		workspace.diagnostics.add(new Diagnostic(severity, code, message, element.file, start, end, element, fix, List.of()));
 	}
 
 	protected static String label(Element e) {

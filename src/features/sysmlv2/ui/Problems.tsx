@@ -1,8 +1,8 @@
 /** How a problem is shown outside the Problems tab: its icon, its mark, its explanation and the alert. */
-import React from 'react';
-import { CircleX, Info, TriangleAlert, X } from 'lucide-react';
-import type { Diagnostic } from '../client/types';
-import type { ModelStore, Notice } from './store';
+import React, { useSyncExternalStore } from 'react';
+import { CircleX, Info, TriangleAlert, Wrench, X } from 'lucide-react';
+import type { Diagnostic, Repair } from '../client/types';
+import { repairBlocked, type ModelStore, type Notice } from './store';
 import { problemKey, type Mark, type Severity } from './problemList';
 
 export function SeverityIcon({ severity }: { severity: Severity }) {
@@ -28,6 +28,25 @@ export function Advice({ reason, fix }: { reason?: string; fix?: string }) {
     );
 }
 
+/** One button for each repair the kernel offers for a message. */
+export function Fixes({ repairs, store, onApply }: { repairs?: Repair[]; store: ModelStore; onApply?: () => void }) {
+    const state = useSyncExternalStore(store.subscribe, store.getState, store.getState);
+    if (!repairs?.length) return null;
+    return (
+        <div className="v2-inline v2-fixes">
+            {repairs.map(repair => {
+                const blocked = repairBlocked(state, repair.edits[0].file);
+                return (
+                    <button key={`${repair.label}:${repair.edits[0].start}`} type="button" className="ui-control v2-button v2-fix" data-help-topic="sysml-v2" data-testid="v2-fix"
+                        disabled={!!blocked} title={blocked} onClick={() => { onApply?.(); void store.applyRepair(repair); }}>
+                        <Wrench size={12} aria-hidden="true" /> {repair.label}
+                    </button>
+                );
+            })}
+        </div>
+    );
+}
+
 /** The text of a refusal notice. */
 export function Refusal({ notice }: { notice: Notice }) {
     return (
@@ -47,6 +66,7 @@ export function ProblemAlert({ keys, diagnostics, store }: { keys: string[]; dia
             <strong><SeverityIcon severity="error" /> {first.title ?? 'Error'}</strong>
             <p className="v2-advice">{first.message}</p>
             <Advice reason={first.reason} fix={first.fix} />
+            <Fixes repairs={first.repairs} store={store} />
             {keys.length > 1 && <p className="v2-muted">and {keys.length - 1} more</p>}
             <div className="v2-actions">
                 <button type="button" className="ui-control v2-button v2-primary" data-help-topic="sysml-v2" onClick={() => store.showProblem(keys[0])}>Show</button>

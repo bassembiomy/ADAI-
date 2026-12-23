@@ -4,7 +4,7 @@
  */
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import { kernelClient, KernelError, type KernelClient } from '../client/kernelClient';
-import type { Diagnostic, EditOp, EditResult, KernelElement, KernelFile, KernelStatus, KindInfo } from '../client/types';
+import type { Diagnostic, EditOp, EditResult, KernelElement, KernelFile, KernelStatus, KindInfo, Repair } from '../client/types';
 import type { SysmlV2HostProps } from '../project/host';
 import { reportUnapplied } from '../project/drafts';
 import type { SysmlV2Project } from '../project/types';
@@ -26,6 +26,8 @@ export interface ModelState {
     busy: boolean;
     /** True once the current files have been analyzed. */
     analyzed: boolean;
+    /** The files `diagnostics` speak about; their positions are only good for that text. */
+    analyzedFiles: KernelFile[];
     notice: Notice | null;
     canUndo: boolean;
     canRedo: boolean;
@@ -70,11 +72,22 @@ const withBase = (project: SysmlV2Project, base: RepositoryBase): SysmlV2Project
 
 export interface ModelStoreOptions { debounceMs?: number }
 
+/** Why a repair of this file cannot be applied now, or undefined if it can. */
+export function repairBlocked(state: ModelState, path: string): string | undefined {
+    if (state.busy) return 'Wait until the current change is finished.';
+    if (state.drafts[path]) return `${path} has text that is not applied. Apply or discard it first.`;
+    const now = state.files.find(file => file.path === path)?.text;
+    if (now === undefined || now !== state.analyzedFiles.find(file => file.path === path)?.text) {
+        return 'The text changed since this repair was offered. Wait for the new analysis.';
+    }
+    return undefined;
+}
+
 export function createModelStore(client: KernelClient, options: ModelStoreOptions = {}) {
     const debounceMs = options.debounceMs ?? 250;
     let state: ModelState = {
         files: [], elements: [], byId: new Map(), diagnostics: [], kinds: [], status: { state: 'starting' }, busy: false,
-        analyzed: false, notice: null, canUndo: false, canRedo: false, selectionId: null, selectionAuto: false, viewId: null, tab: 'diagram', reveal: null, impactId: null, run: null, drafts: {},
+        analyzed: false, analyzedFiles: [], notice: null, canUndo: false, canRedo: false, selectionId: null, selectionAuto: false, viewId: null, tab: 'diagram', reveal: null, impactId: null, run: null, drafts: {},
         method: false, alert: null, problem: null, show: null,
     };
     const listeners = new Set<() => void>();
@@ -121,7 +134,7 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
         const present = state.alert && new Set(diagnostics.map(problemKey));
         const alert = state.alert?.filter(key => present!.has(key));
         set({
-            elements, byId, diagnostics, analyzed: true, alert: alert?.length ? alert : null,
+            elements, byId, diagnostics, analyzed: true, analyzedFiles: state.files, alert: alert?.length ? alert : null,
             selectionId: state.selectionId && byId.has(state.selectionId) ? state.selectionId : null,
             viewId: state.viewId && byId.has(state.viewId) ? state.viewId : null,
         });
@@ -285,6 +298,15 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
             const next = queue.then(run, run);
             queue = next;
             return next;
+        },
+        /** Applies the repair of a message as one undoable step; only to the text it was offered for. */
+        applyRepair(repair: Repair): Promise<EditResult | null> {
+            const path = repair.edits[0].file;
+            if (repairBlocked(state, path)) return Promise.resolve(null);
+            const text = [...repair.edits].sort((a, b) => b.start - a.start).reduce(
+                (done, edit) => done.slice(0, edit.start) + edit.text + done.slice(edit.end),
+                state.files.find(file => file.path === path)!.text);
+            return store.edit({ type: 'replaceText', file: path, text });
         },
         undo() {
             const previous = past.pop();

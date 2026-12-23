@@ -11,6 +11,7 @@ import java.util.Set;
 import com.adia.sysmlv2.model.Diagnostic;
 import com.adia.sysmlv2.model.Element;
 import com.adia.sysmlv2.model.Ref;
+import com.adia.sysmlv2.model.Repair;
 import com.adia.sysmlv2.model.Words;
 import com.adia.sysmlv2.resolve.Resolver;
 import com.adia.sysmlv2.resolve.Workspace;
@@ -51,10 +52,22 @@ final class TypeRules extends Rules {
 								+ label(type) + ", which keeps its own value",
 						e.file, start, e.nameStart >= 0 ? e.nameEnd : e.end, e,
 						"Write ':>> " + e.declaredName + "' instead of declaring it again, for example ':>> "
-								+ e.declaredName + (e.value == null ? ";'" : " = ...;'") + ", or choose another name."));
+								+ e.declaredName + (e.value == null ? ";'" : " = ...;'") + ", or choose another name.",
+						redefinition(e, other)));
 				return;
 			}
 		}
+	}
+
+	/** ':>>' before the name, where nothing else the member says can then be wrong. */
+	private List<Repair> redefinition(Element e, Element other) {
+		boolean plain = e.nameStart >= 0 && e.declaredShortName == null && e.types.isEmpty() && e.specializes.isEmpty()
+				&& e.references.isEmpty() && e.multiplicity == null && e.metaclass.equals(other.metaclass)
+				&& (e.value == null || other.value == null || other.value.kind.startsWith("default"));
+		if (!plain || workspace.resolver.inheritedNamed(e.owner, e.declaredName).size() > 1 || e.owner.children.stream()
+				.anyMatch(c -> c != e && workspace.resolver.redefinesOrIs(c, other))) return List.of();
+		return List.of(Repair.replace("Redefine the inherited '" + e.declaredName + "' with ':>>'", e.file, e.nameStart,
+				e.nameStart, ":>> "));
 	}
 
 	private static boolean subsets(Element e, Element other, Set<Element> seen) {

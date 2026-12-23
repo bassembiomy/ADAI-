@@ -1,13 +1,18 @@
 package com.adia.sysmlv2.validate;
 
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
 import com.adia.sysmlv2.model.Diagnostic;
 import com.adia.sysmlv2.model.Docs;
 import com.adia.sysmlv2.model.Element;
+import com.adia.sysmlv2.model.Ids;
 import com.adia.sysmlv2.model.Ref;
+import com.adia.sysmlv2.model.Repair;
 import com.adia.sysmlv2.resolve.Workspace;
 
 /** Requirement identifiers, "shall" statements and traceability. */
@@ -17,6 +22,8 @@ final class RequirementRules extends Rules {
 	private final Set<String> ids = new HashSet<>();
 	private final Set<Element> satisfied = new HashSet<>();
 	private final Set<Element> verified = new HashSet<>();
+	/** Requirements without an id, by the place of their message. */
+	private final Map<Integer, Element> unnumbered = new LinkedHashMap<>();
 
 	RequirementRules(Workspace workspace) {
 		super(workspace);
@@ -30,6 +37,32 @@ final class RequirementRules extends Rules {
 		for (Element e : workspace.elements) {
 			if (isRequirement(e)) check(e);
 		}
+		offerIds();
+	}
+
+	/** Offers each requirement without an id the next one of the pattern in use. */
+	private void offerIds() {
+		if (unnumbered.isEmpty()) return;
+		List<Element> requirements = workspace.elements.stream()
+				.filter(e -> e.metaclass.startsWith("Requirement")).toList();
+		RequirementIds numbering = new RequirementIds(requirements);
+		Set<String> taken = new HashSet<>();
+		for (Element e : workspace.elements) {
+			if (e.declaredShortName != null) taken.add(e.declaredShortName);
+		}
+		unnumbered.forEach((at, e) -> {
+			if (e.nameStart < 0) return;
+			String id = numbering.next(e, taken);
+			Diagnostic d = workspace.diagnostics.get(at);
+			workspace.diagnostics.set(at, d.withRepairs(List.of(Repair.replace("Give " + label(e) + " the id '" + id + "'",
+					e.file, e.nameStart, e.nameStart, "<" + quoted(id) + "> "))));
+		});
+	}
+
+	/** A short name between quotes, as ids are written. */
+	private static String quoted(String id) {
+		String written = Ids.quote(id);
+		return written.startsWith("'") ? written : "'" + written + "'";
 	}
 
 	private static void collect(Element usage, Set<Element> into) {
@@ -45,6 +78,7 @@ final class RequirementRules extends Rules {
 
 	private void check(Element e) {
 		if (e.declaredShortName == null) {
+			unnumbered.put(workspace.diagnostics.size(), e);
 			warn("REQUIREMENT_ID_MISSING", label(e) + " has no requirement id", e);
 		} else if (!ids.add(e.declaredShortName)) {
 			error("REQUIREMENT_ID_DUPLICATE", "requirement id '" + e.declaredShortName + "' is already used", e);

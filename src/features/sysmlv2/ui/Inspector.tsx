@@ -6,7 +6,7 @@ import { useSysmlV2Model, type ModelStore } from './store';
 import { appendedBody, childrenOf, displayName, isDefinition, isPackage } from './model';
 import { keywordLabel, notationFor } from './notation/notation';
 import { TypePicker } from './TypePicker';
-import { Advice } from './Problems';
+import { Advice, Fixes } from './Problems';
 import { openNativeStateMachine, stateDefinitionOf } from './stateMachine';
 
 function Field({ label, value, onCommit, multiline, testId }: {
@@ -208,7 +208,7 @@ export function Inspector({ store: injected, ...host }: SysmlV2HostProps & { sto
                 <h4>Diagnostics</h4>
                 {mine.length === 0 ? <p className="v2-muted">None for this element.</p> : (
                     <ul className="v2-diagnostics">{mine.map((diagnostic, index) => (
-                        <li key={index} className={`v2-${diagnostic.severity}`}><strong>{diagnostic.title ?? diagnostic.code}</strong> {diagnostic.message}<Advice reason={diagnostic.reason} fix={diagnostic.fix} /></li>
+                        <li key={index} className={`v2-${diagnostic.severity}`}><strong>{diagnostic.title ?? diagnostic.code}</strong> {diagnostic.message}<Advice reason={diagnostic.reason} fix={diagnostic.fix} /><Fixes repairs={diagnostic.repairs} store={store} /></li>
                     ))}</ul>
                 )}
             </section>

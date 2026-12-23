@@ -11,6 +11,7 @@ import com.adia.sysmlv2.model.Docs;
 import com.adia.sysmlv2.model.Element;
 import com.adia.sysmlv2.model.Expr;
 import com.adia.sysmlv2.model.Ref;
+import com.adia.sysmlv2.model.Repair;
 import com.adia.sysmlv2.validate.Advice;
 
 /** Converts model objects to the JSON shapes of the API. */
@@ -76,7 +77,13 @@ final class ElementView {
 		out.put("column", position[1]);
 		out.put("elementId", d.element() == null ? null : d.element().id);
 		advise(out, d);
+		if (!d.repairs().isEmpty()) out.put("repairs", d.repairs().stream().map(ElementView::repair).toList());
 		return out;
+	}
+
+	private static Map<String, Object> repair(Repair repair) {
+		return object("label", repair.label(), "edits", repair.edits().stream()
+				.map(e -> object("file", e.file(), "start", e.start(), "end", e.end(), "text", e.text())).toList());
 	}
 
 	private static void advise(Map<String, Object> out, Diagnostic d) {

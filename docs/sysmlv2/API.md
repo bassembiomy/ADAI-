@@ -80,6 +80,11 @@ These belong to the `/adia/v1` routes that ADIA itself uses; they are not reacha
   and `title`, `category` (`language`, `correctness`, `completeness` or `method`), `reason` and `fix` in plain English.
   For a name that cannot be found the `fix` proposes the name that was meant, or where it is declared and how to import
   it.
+- A diagnostic may also have `repairs`, at most three, the best first: `{"label": "...", "edits": [{"file", "start",
+  "end", "text"}]}`. Offsets are those of `range`. Each repair changes one file and is offered only where applying it
+  removes the message without bringing a new error; `repairs` is absent when there is none. A repair of a syntax error
+  is tried on the changed text first, so large models get fewer of those (one above 40,000 characters, none above
+  200,000).
 - `GET /adia/v1/rules` lists every message code with its `title`, `category`, `reason` and general `fix`.
 - `POST /adia/v1/analyze` with `"checks": ["method"]` adds the checks of the modelling method (after MagicGrid). They
   are information only; without it none is reported.

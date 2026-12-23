@@ -6,6 +6,7 @@ import java.util.Deque;
 import java.util.List;
 import java.util.Set;
 
+import com.adia.sysmlv2.model.Repair;
 import com.adia.sysmlv2.model.SourceFile;
 import com.adia.sysmlv2.model.Words;
 
@@ -70,6 +71,39 @@ final class Hints {
 		};
 	}
 
+	/** Changes of the text that may repair the error; they are only offered once tried. */
+	List<Repair> guesses(Token found, String message) {
+		int before = previous(indexOf(found));
+		if (before < 0) return List.of();
+		Token prev = tokens.get(before);
+		String expected = message.contains(" but found ") ? message.substring(0, message.indexOf(" but found "))
+				: message;
+		Token wrong = prev;
+		String keyword = opens(before) && found.kind() == Token.Kind.NAME ? near(prev) : null;
+		if (keyword == null && prev.kind() == Token.Kind.NAME) {
+			wrong = found;
+			keyword = near(found);
+		}
+		if (keyword != null) {
+			return List.of(Repair.replace("Replace '" + wrong.text() + "' with '" + keyword + "'", file, wrong.start(),
+					wrong.end(), keyword));
+		}
+		if (expected.equals("expected ';' or '{'")) {
+			return List.of(Repair.replace("Add ';' after '" + prev.text() + "'", file, prev.end(), prev.end(), ";"));
+		}
+		if (expected.equals("expected a member") && found.is(";")) {
+			return List.of(Repair.replace("Remove the extra ';'", file, found.start(), found.end(), ""));
+		}
+		return List.of();
+	}
+
+	/** True if the token stands where a member starts, or after a keyword. */
+	private boolean opens(int at) {
+		int earlier = previous(at);
+		return earlier < 0 || tokens.get(earlier).is(";") || tokens.get(earlier).is("{") || tokens.get(earlier).is("}")
+				|| reserved.contains(tokens.get(earlier).text());
+	}
+
 	private int indexOf(Token t) {
 		int low = 0;
 		int high = tokens.size() - 1;
@@ -92,10 +126,7 @@ final class Hints {
 	private String misspelled(int before, Token found) {
 		if (before < 0) return null;
 		Token prev = tokens.get(before);
-		int earlier = previous(before);
-		boolean opens = earlier < 0 || tokens.get(earlier).is(";") || tokens.get(earlier).is("{")
-				|| tokens.get(earlier).is("}") || reserved.contains(tokens.get(earlier).text());
-		if (opens && found.kind() == Token.Kind.NAME) {
+		if (opens(before) && found.kind() == Token.Kind.NAME) {
 			String word = near(prev);
 			if (word != null) return "Write '" + word + "' instead of '" + prev.text() + "'.";
 		}

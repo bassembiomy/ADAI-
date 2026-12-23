@@ -1,7 +1,7 @@
 /** Every message of the model with its reason and repair, after Cameo's Validation Results. */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { Diagnostic } from '../../client/types';
-import { Advice, SeverityIcon } from '../Problems';
+import { Advice, Fixes, SeverityIcon } from '../Problems';
 import { bySeverityThenPlace, elementName, problemKey, problemsCsv } from '../problemList';
 import { exposedElements } from '../diagrams/projection';
 import { ancestors } from '../model';
@@ -32,6 +32,11 @@ export function ProblemsPanel({ host, store }: PanelProps) {
             && (!text || `${row.item.title ?? ''} ${row.item.message} ${row.name} ${row.place}`.toLowerCase().includes(text)));
     }, [sorted, severity, category, search]);
     const current = selected === null ? undefined : rows[selected];
+
+    // A repaired message leaves the list: the next one takes its place, or the last one if it was the last.
+    useEffect(() => {
+        if (selected !== null && rows.length && selected >= rows.length) setSelected(rows.length - 1);
+    }, [rows.length, selected]);
 
     // The alert asked for one message: no filter may hide it.
     useEffect(() => {
@@ -131,6 +136,8 @@ export function ProblemsPanel({ host, store }: PanelProps) {
                     <strong><SeverityIcon severity={current.item.severity} /> {current.item.title ?? current.item.code}</strong>
                     <p className="v2-advice">{current.item.message}</p>
                     <Advice reason={current.item.reason} fix={current.item.fix} />
+                    {/* The keys go on working in the list when the button leaves with its message. */}
+                    <Fixes repairs={current.item.repairs} store={store} onApply={() => list.current?.focus()} />
                     <div className="v2-inline">
                         <button type="button" className="ui-control v2-button" data-help-topic="sysml-v2" disabled={!byId.has(current.item.elementId ?? '')}
                             onClick={() => showInDiagram(current.item)}>Show in diagram</button>

@@ -94,6 +94,14 @@ export interface Diagnostic {
   category?: 'language' | 'correctness' | 'completeness' | 'method';
   reason?: string;
   fix?: string;
+  /** Changes of the text that remove the message, the best first; absent when there is none. */
+  repairs?: Repair[];
+}
+
+/** One repair of a message: replacements in the text, with offsets like those of a `SourceRange`. */
+export interface Repair {
+  label: string;
+  edits: { file: string; start: number; end: number; text: string }[];
 }
 
 /** An entry of GET /adia/v1/rules. */

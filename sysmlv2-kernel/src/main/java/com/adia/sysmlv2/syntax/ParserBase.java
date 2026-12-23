@@ -111,7 +111,7 @@ abstract class ParserBase {
 		if (diagnostics.size() < 200) {
 			if (hints == null) hints = new Hints(file, tokens, reserved);
 			diagnostics.add(Diagnostic.error("SYNTAX", e.getMessage(), file, e.token.start(), end, null)
-					.withFix(hints.fix(e.token, e.getMessage())));
+					.withFix(hints.fix(e.token, e.getMessage())).withRepairs(hints.guesses(e.token, e.getMessage())));
 		}
 	}
 

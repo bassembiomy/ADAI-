@@ -12,7 +12,9 @@ import java.util.Set;
 
 import com.adia.sysmlv2.model.Element;
 import com.adia.sysmlv2.model.Elements;
+import com.adia.sysmlv2.model.Ids;
 import com.adia.sysmlv2.model.Ref;
+import com.adia.sysmlv2.model.Repair;
 import com.adia.sysmlv2.validate.ModelFacts.Edge;
 
 /** State machines and the control flow of actions. */
@@ -80,11 +82,6 @@ final class BehaviorRules extends Rules {
 				}
 			}
 		}
-		if (initials.isEmpty()) {
-			report("warning", "STATE_NO_INITIAL",
-					"the state machine '" + ModelFacts.name(machine) + "' has no initial state", machine,
-					"Add 'entry; then " + ModelFacts.name(own.get(0)) + ";' to its body.");
-		}
 		// Every substate, also inherited ones, so that a transition can be followed from one to another.
 		Map<Element, Element> states = new IdentityHashMap<>();
 		for (Element type : closure) {
@@ -130,6 +127,12 @@ final class BehaviorRules extends Rules {
 				if (reached.add(target)) pending.add(target);
 			}
 		}
+		if (initials.isEmpty()) {
+			report("warning", "STATE_NO_INITIAL",
+					"the state machine '" + ModelFacts.name(machine) + "' has no initial state", machine,
+					"Add 'entry; then " + ModelFacts.name(own.get(0)) + ";' to its body.");
+			offerStart(machine, own, next);
+		}
 		for (Element state : own) {
 			if (state.name == null || !state.redefines.isEmpty()) continue;
 			if (!initials.isEmpty() && !reached.contains(state)) {
@@ -140,6 +143,39 @@ final class BehaviorRules extends Rules {
 				report("info", "STATE_DEAD_END", "the state '" + state.name + "' cannot be left", state, null);
 			}
 		}
+	}
+
+	/**
+	 * Offers as start each state, up to three, from which all others are reached, so that no state becomes
+	 * unreachable by the choice.
+	 */
+	private void offerStart(Element machine, List<Element> own, Map<Element, List<Element>> next) {
+		if (machine.bodyStart < 0 || own.size() > 40
+				|| machine.children.stream().anyMatch(c -> "entry".equals(c.role))) return;
+		List<Repair> offered = new ArrayList<>(3);
+		for (Element first : own) {
+			if (offered.size() == 3 || first.name == null) continue;
+			Set<Element> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+			List<Element> pending = new ArrayList<>(List.of(first));
+			seen.add(first);
+			for (int i = 0; i < pending.size(); i++) {
+				for (Element target : next.getOrDefault(pending.get(i), List.of())) {
+					if (seen.add(target)) pending.add(target);
+				}
+			}
+			if (!seen.containsAll(own)) continue;
+			String text = machine.file.text;
+			String member = "entry; then " + Ids.quote(first.name) + ";";
+			boolean lines = text.substring(machine.bodyStart, machine.bodyEnd).contains("\n");
+			int line = text.lastIndexOf('\n', machine.start) + 1;
+			int indent = line;
+			while (indent < text.length() && (text.charAt(indent) == ' ' || text.charAt(indent) == '\t')) indent++;
+			offered.add(Repair.replace("Start in '" + first.name + "': add '" + member + "'", machine.file,
+					machine.bodyStart, machine.bodyStart,
+					lines ? "\n" + text.substring(line, indent) + "\t" + member : " " + member));
+		}
+		int last = workspace.diagnostics.size() - 1;
+		workspace.diagnostics.set(last, workspace.diagnostics.get(last).withRepairs(offered));
 	}
 
 	/** The substate that is or holds the element, or null. */

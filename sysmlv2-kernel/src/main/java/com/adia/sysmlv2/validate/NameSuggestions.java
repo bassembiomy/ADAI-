@@ -17,8 +17,11 @@ import com.adia.sysmlv2.model.Expr;
 import com.adia.sysmlv2.model.Ids;
 import com.adia.sysmlv2.model.Ref;
 import com.adia.sysmlv2.model.Refs;
+import com.adia.sysmlv2.model.Repair;
+import com.adia.sysmlv2.model.SourceFile;
 import com.adia.sysmlv2.model.Words;
 import com.adia.sysmlv2.resolve.Workspace;
+import com.adia.sysmlv2.syntax.Parsers;
 
 /**
  * Gives every name that cannot be found a repair: the name that was probably meant, or where the same
@@ -43,10 +46,12 @@ final class NameSuggestions extends Rules {
 	private final Map<List<Object>, Lost> lost = new HashMap<>();
 	private final Map<String, List<Element>> model = new HashMap<>();
 	private final Map<Element, Set<Element>> visible = new IdentityHashMap<>();
-	/** The closest name declared in one namespace, shared by everything that looks from inside it. */
-	private final Map<List<Object>, String> near = new HashMap<>();
+	/** The closest names declared in one namespace, shared by everything that looks from inside it. */
+	private final Map<List<Object>, List<String>> near = new HashMap<>();
 	private final Map<List<Object>, List<String>> declared = new HashMap<>();
 	private Map<String, List<String>> units;
+	/** The repairs found for the message being looked at. */
+	private final List<Repair> offered = new ArrayList<>(3);
 
 	NameSuggestions(Workspace workspace) {
 		super(workspace);
@@ -63,8 +68,9 @@ final class NameSuggestions extends Rules {
 			Lost found = lost.get(List.of(d.file(), d.start(), d.end()));
 			if (found == null) continue;
 			done++;
+			offered.clear();
 			String fix = fix(found, d.element());
-			if (fix != null) all.set(i, d.withFix(fix));
+			if (fix != null) all.set(i, d.withFix(fix).withRepairs(List.copyOf(offered)));
 		}
 	}
 
@@ -118,17 +124,32 @@ final class NameSuggestions extends Rules {
 		if (at == ref.segments.size()) at--;
 		String name = ref.segments.get(at).name;
 		Element from = at > 0 ? ref.segments.get(at - 1).target : found.from();
-		if (from != null) return member(name, from);
-		if (found.place() == Place.REDEFINITION && ref.segments.size() == 1) return redefinition(name, context);
-		if (found.place() == Place.UNIT) return unit(name, context);
-		return lexical(name, context, found.place() == Place.TYPE && at == ref.segments.size() - 1);
+		Ref.Segment segment = ref.segments.get(at);
+		if (from != null) return member(name, segment, from, context);
+		if (found.place() == Place.REDEFINITION && ref.segments.size() == 1) return redefinition(name, segment, context);
+		if (found.place() == Place.UNIT) return unit(name, segment, context);
+		return lexical(found, segment, context, found.place() == Place.TYPE && at == ref.segments.size() - 1);
+	}
+
+	/** Offers to write {@code text} in place of the span of one file. */
+	private void replace(Element context, int start, int end, String written, String text) {
+		if (offered.size() < 3) {
+			offered.add(Repair.replace("Replace '" + written + "' with '" + text + "'", context.file, start, end, text));
+		}
+	}
+
+	private static String either(List<String> names) {
+		return "'" + String.join("' or '", names) + "'";
 	}
 
 	/** A name selected from an element that does not have it. */
-	private String member(String name, Element from) {
+	private String member(String name, Ref.Segment segment, Element from, Element context) {
 		Set<String> has = names(members(from), false);
-		String near = nearest(name, has);
-		if (near != null) return "Did you mean '" + near + "'? '" + ModelFacts.name(from) + "' has no '" + name + "'.";
+		List<String> near = nearest(name, has);
+		if (!near.isEmpty()) {
+			near.forEach(n -> replace(context, segment.start, segment.end, name, Ids.quote(n)));
+			return "Did you mean " + either(near) + "? '" + ModelFacts.name(from) + "' has no '" + name + "'.";
+		}
 		boolean untyped = from.isFeature() && from.types.isEmpty() && from.specializes.isEmpty()
 				&& from.redefines.isEmpty() && from.references.isEmpty() && has.isEmpty();
 		if (untyped) {
@@ -141,7 +162,7 @@ final class NameSuggestions extends Rules {
 	}
 
 	/** ':>>' on a name that the owner does not inherit: what it does inherit. */
-	private String redefinition(String name, Element redefining) {
+	private String redefinition(String name, Ref.Segment segment, Element redefining) {
 		Element owner = redefining.owner;
 		if (owner == null || owner.isNamespaceOnly()) return null;
 		Set<String> inherited = new LinkedHashSet<>();
@@ -152,8 +173,16 @@ final class NameSuggestions extends Rules {
 			}
 		}
 		String of = owner.types.isEmpty() ? ModelFacts.name(owner) : owner.types.get(0).simpleName();
-		String near = nearest(name, inherited);
-		if (near != null) return "Did you mean '" + near + "'? It is a feature of '" + of + "' that can be redefined.";
+		List<String> near = nearest(name, inherited);
+		if (!near.isEmpty()) {
+			for (String n : near) {
+				// A second redefinition of one feature would be a new error.
+				if (owner.children.stream().noneMatch(c -> c != redefining && n.equals(c.name))) {
+					replace(redefining, segment.start, segment.end, name, Ids.quote(n));
+				}
+			}
+			return "Did you mean " + either(near) + "? It is a feature of '" + of + "' that can be redefined.";
+		}
 		if (!inherited.isEmpty()) {
 			return "'" + of + "' has no feature '" + name + "'; it has: " + listed(inherited)
 					+ ". Redefine one of these, or declare '" + name + "' without ':>>'.";
@@ -171,12 +200,13 @@ final class NameSuggestions extends Rules {
 	}
 
 	/** A unit by its symbol or name in the unit libraries, or the closest ones. */
-	private String unit(String name, Element context) {
-		String close = closest(name, context, false);
-		if (close != null) return "Did you mean '" + close + "'? Names are case sensitive.";
+	private String unit(String name, Ref.Segment segment, Element context) {
+		List<String> close = closest(name, context, false);
+		if (!close.isEmpty()) return "Did you mean " + either(close) + "? Names are case sensitive.";
 		if (units == null) units = unitNames();
 		List<String> exact = units.get(name);
 		if (exact != null) {
+			replace(context, segment.start, segment.end, name, exact.get(0));
 			String library = exact.get(0).substring(0, exact.get(0).indexOf("::"));
 			return "'" + name + "' is a unit of " + library + ": write " + exact.get(0) + " or add 'private import "
 					+ library + "::*;'.";
@@ -192,6 +222,7 @@ final class NameSuggestions extends Rules {
 				.limit(3).toList();
 		if (near.isEmpty()) return null;
 		String first = near.get(0).getValue().get(0);
+		replace(context, segment.start, segment.end, name, first);
 		return "Did you mean the unit " + String.join(" or ", near.stream().map(u -> u.getValue().get(0)).toList())
 				+ "? Write " + first + " or add 'private import " + first.substring(0, first.indexOf("::")) + "::*;'.";
 	}
@@ -234,29 +265,59 @@ final class NameSuggestions extends Rules {
 		return found;
 	}
 
-	private String lexical(String name, Element context, boolean type) {
-		String close = closest(name, context, type);
-		if (close != null) return "Did you mean '" + close + "'? Names are case sensitive.";
+	private String lexical(Lost found, Ref.Segment segment, Element context, boolean type) {
+		String name = segment.name;
+		Ref ref = found.ref();
+		List<String> close = closest(name, context, type);
+		if (!close.isEmpty()) {
+			for (String n : close) {
+				if (denotes(Ids.quote(n), context, ref, type)) {
+					replace(context, segment.start, segment.end, name, Ids.quote(n));
+				}
+			}
+			return "Did you mean " + either(close) + "? Names are case sensitive.";
+		}
 		List<String> places = declared.computeIfAbsent(List.of(name, type), k -> places(name, type)).stream()
 				.filter(p -> !p.equals(context.qualifiedName)).toList();
 		if (places.isEmpty()) return usable(name, context, type);
+		if (ref.segments.size() == 1) {
+			for (String place : places) {
+				if (denotes(place, context, ref, type)) replace(context, ref.start(), ref.end(), name, place);
+			}
+		}
 		String first = places.get(0);
 		int cut = first.lastIndexOf("::");
 		String imported = cut < 0 ? "" : " or add 'private import " + first.substring(0, cut) + "::*;'";
 		return "'" + name + "' is declared as " + String.join(", ", places) + ". Write " + first + imported + ".";
 	}
 
-	/** The closest name that can be written at the element: of it, its owners, generals and imports. */
-	private String closest(String name, Element context, boolean type) {
+	/**
+	 * True if the text, written where the name failed, names an element of a kind that fits there: a
+	 * definition the usage can be typed by, or a feature.
+	 */
+	private boolean denotes(String text, Element context, Ref failed, boolean type) {
+		// Only a whole reference can be tried; a part of a longer path is left to the engineer.
+		Ref ref = Parsers.reference(new SourceFile(context.file.path, text));
+		if (ref == null) return false;
+		boolean own = context.ends.stream().anyMatch(e -> e.ref == failed) || context.references.contains(failed);
+		Element scope = (type || own) && context.owner != null ? context.owner : context;
+		Element target = workspace.resolver.resolve(ref, scope, context);
+		if (target == null) return false;
+		if (!type) return target.isFeature();
+		Set<String> allowed = AllowedTypes.of(context.metaclass);
+		if (context.isDefinition()) return target.metaclass.equals(context.metaclass);
+		return target.isDefinition() && (allowed == null || allowed.contains(target.metaclass));
+	}
+
+	/** The closest names that can be written at the element: of it, its owners, generals and imports. */
+	private List<String> closest(String name, Element context, boolean type) {
 		List<Element> namespaces = new ArrayList<>();
 		for (Element s = context; s != null; s = s.owner) namespaces.add(s);
 		namespaces.addAll(workspace.roots);
 		Set<String> found = new LinkedHashSet<>();
 		for (Element s : namespaces) {
-			// A namespace further out is only reached if no closer one answers exactly.
-			String best = near.computeIfAbsent(List.of(s, name, type),
-					k -> Objects.requireNonNullElse(nearest(name, names(visibleIn(s), type)), ""));
-			if (!best.isEmpty()) found.add(best);
+			found.addAll(near.computeIfAbsent(List.of(s, name, type),
+					k -> nearest(name, names(visibleIn(s), type))));
 		}
 		return nearest(name, found);
 	}
@@ -315,20 +376,22 @@ final class NameSuggestions extends Rules {
 		return found;
 	}
 
-	/** The closest candidate within an edit distance that fits the length of the name, or null. */
-	private static String nearest(String name, Set<String> candidates) {
+	/** The candidates closest to the name, at most three, if within an edit distance that fits its length. */
+	private static List<String> nearest(String name, Set<String> candidates) {
 		int allowed = name.length() < 3 ? 0 : name.length() < 6 ? 1 : name.length() < 10 ? 2 : 3;
-		String best = null;
+		List<String> best = new ArrayList<>(3);
 		int distance = allowed + 1;
 		for (String candidate : candidates) {
 			if (candidate.equals(name)) continue;
-			if (candidate.equalsIgnoreCase(name)) return candidate;
-			if (Math.abs(candidate.length() - name.length()) >= distance) continue;
-			int found = Words.distance(name, candidate);
+			boolean cased = candidate.equalsIgnoreCase(name);
+			if (!cased && Math.abs(candidate.length() - name.length()) > Math.min(distance, allowed)) continue;
+			int found = cased ? 0 : Words.distance(name, candidate);
+			if (found > allowed && !cased || found > distance) continue;
 			if (found < distance) {
 				distance = found;
-				best = candidate;
+				best.clear();
 			}
+			if (best.size() < 3) best.add(candidate);
 		}
 		return best;
 	}

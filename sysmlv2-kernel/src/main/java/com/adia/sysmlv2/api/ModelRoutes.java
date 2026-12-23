@@ -12,6 +12,7 @@ import com.adia.sysmlv2.library.Library;
 import com.adia.sysmlv2.model.Element;
 import com.adia.sysmlv2.resolve.Workspace;
 import com.adia.sysmlv2.validate.Advice;
+import com.adia.sysmlv2.validate.SyntaxRepairs;
 import com.adia.sysmlv2.validate.Validator;
 
 /** The /adia/v1 routes that read models: health, catalogue, library browsing and analysis. */
@@ -100,6 +101,7 @@ final class ModelRoutes {
 
 	private static Map<String, Object> analysis(Workspace workspace, boolean method) {
 		Validator.validate(workspace, method);
+		new SyntaxRepairs(workspace).run();
 		ElementView view = new ElementView(workspace.elements);
 		return ElementView.object("elements", workspace.elements.stream().map(view::element).toList(), "diagnostics",
 				workspace.diagnostics.stream().map(ElementView::diagnostic).toList());
