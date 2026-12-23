@@ -1,6 +1,10 @@
 import { test, expect } from '@playwright/test';
 import * as fs from 'fs';
 import * as path from 'path';
+import { createRequire } from 'module';
+import { openWorkspace } from './workspaceNavigation';
+
+const { createProjectFileController } = createRequire(import.meta.url)('../../src/projectFiles/projectFileController.cjs');
 
 test.describe('ADIA Agent Verified X-Bridges Persistence & Restart Flow E2E', () => {
   test.setTimeout(180000);
@@ -41,10 +45,19 @@ test.describe('ADIA Agent Verified X-Bridges Persistence & Restart Flow E2E', ()
     page,
   }) => {
     // 1. Navigate to X-Bridges workspace and open Agent panel
-    await page.getByRole('button', { name: 'X-Bridges' }).first().click();
+    await openWorkspace(page, 'xbridges');
     const agentToggle = page.locator('.adia-agent-toggle-tab');
     await agentToggle.click();
     await expect(page.locator('.delegate-status-xbridges')).toContainText('Ready');
+
+    // The desktop app's own snapshot save / reload, reached from the browser page as preload.cjs exposes it
+    const controller = createProjectFileController({ snapshotBaseDir: process.cwd() });
+    await page.exposeFunction('__saveSnapshot', (snapshot: unknown, options: unknown) => controller.saveSnapshot(snapshot, options));
+    await page.exposeFunction('__reloadSnapshot', (receipt: unknown, options: unknown) => controller.reloadSnapshot(receipt, options ?? undefined));
+    await page.evaluate(() => {
+      const w = window as any;
+      w.electronAPI = { ...w.electronAPI, projectSaveSnapshot: w.__saveSnapshot, projectReloadSnapshot: w.__reloadSnapshot };
+    });
 
     // 2. Perform verified persistence save through IPC bridge
     const initialSnapshot = {

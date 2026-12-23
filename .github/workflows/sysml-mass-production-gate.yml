@@ -59,6 +59,14 @@ jobs:
         run: npm run test:e2e:sysml
       - name: Production build
         run: npm run build
+      # The visual references (light-mode-visual.spec.ts-snapshots) are win32 images: renew them from these files.
+      - name: Upload screenshots of failed browser tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sysml-e2e-screenshots
+          path: test-results/**/*.png
+          if-no-files-found: ignore
 
   # Linux gate job: the tool-backed release-gate activities (clang-tidy, cppcheck + MISRA add-on, the pinned
   # arm-none-eabi-gcc cross compiler, avr-gcc) need real tools; the Windows runner has none of them.

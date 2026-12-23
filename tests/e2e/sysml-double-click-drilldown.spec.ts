@@ -240,9 +240,10 @@ test.describe('double-click drill-down on MR_PLD_A5414465340.adia', () => {
       .filter((d: any) => d.diagramKind === 'bdd').map((d: any) => d.id));
     const failures: string[] = [];
     // BDDs the user can open from the model tree (an empty default BDD may not be listed)
-    const listed: string[] = [];
-    for (const bdd of bdds) if (await page.locator(`[data-diagram-id="${bdd}"]`).count()) listed.push(bdd);
-    expect(listed.length).toBeGreaterThanOrEqual(10);
+    const listedBdds = () => page.evaluate(ids => ids.filter(id => document.querySelector(`[data-diagram-id="${id}"]`)), bdds);
+    // the tree fills in after the repository is loaded
+    await expect.poll(async () => (await listedBdds()).length, { timeout: 30000 }).toBeGreaterThanOrEqual(10);
+    const listed = await listedBdds();
     for (const bdd of listed) {
       await openDiagram(page, bdd);
       const blockIds: string[] = await page.evaluate(() => {
