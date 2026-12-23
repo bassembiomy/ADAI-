@@ -8,8 +8,10 @@ import java.util.List;
 import java.util.stream.Collectors;
 import java.util.Set;
 
+import com.adia.sysmlv2.model.Diagnostic;
 import com.adia.sysmlv2.model.Element;
 import com.adia.sysmlv2.model.Ref;
+import com.adia.sysmlv2.model.Words;
 import com.adia.sysmlv2.resolve.Resolver;
 import com.adia.sysmlv2.resolve.Workspace;
 
@@ -27,7 +29,43 @@ final class TypeRules extends Rules {
 			redefinitions(e);
 			inheritedTwice(e);
 			oldName(e);
+			shadows(e);
 		}
+	}
+
+	/** A member that has the name of an inherited feature without redefining or subsetting it. */
+	private void shadows(Element e) {
+		Element owner = e.owner;
+		if (e.declaredName == null || !e.isFeature() || owner == null || owner.isNamespaceOnly() || e.role != null
+				|| e.isEnd || e.direction != null || !e.redefines.isEmpty()) return;
+		Resolver resolver = workspace.resolver;
+		if (resolver.generals(owner).stream().allMatch(g -> g.isLibrary)) return;
+		for (Element type : resolver.closure(owner)) {
+			if (type == owner) continue;
+			for (Element other : type.children) {
+				if (other == e || !e.declaredName.equals(other.name) || !other.isFeature()
+						|| resolver.redefinesOrIs(e, other) || subsets(e, other, new HashSet<>())) continue;
+				int start = e.nameStart >= 0 ? e.nameStart : e.start;
+				workspace.diagnostics.add(new Diagnostic("warning", "SHADOWS_INHERITED",
+						"'" + e.declaredName + "' is a second feature beside the '" + other.name + "' inherited from "
+								+ label(type) + ", which keeps its own value",
+						e.file, start, e.nameStart >= 0 ? e.nameEnd : e.end, e,
+						"Write ':>> " + e.declaredName + "' instead of declaring it again, for example ':>> "
+								+ e.declaredName + (e.value == null ? ";'" : " = ...;'") + ", or choose another name."));
+				return;
+			}
+		}
+	}
+
+	private static boolean subsets(Element e, Element other, Set<Element> seen) {
+		for (List<Ref> refs : List.of(e.specializes, e.references)) {
+			for (Ref ref : refs) {
+				if (ref.target == other || ref.target != null && seen.add(ref.target) && subsets(ref.target, other, seen)) {
+					return true;
+				}
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -53,7 +91,7 @@ final class TypeRules extends Rules {
 					.filter(m -> e.children.stream().noneMatch(c -> c.isFeature() && resolver.redefinesOrIs(c, m))).toList();
 			if (members.size() < 2 || generals.stream().anyMatch(g -> resolver.closure(g).containsAll(
 					members.stream().map(m -> m.owner).toList()))) continue;
-			String parents = members.stream().map(m -> "'" + (m.owner.name != null ? m.owner.name : m.owner.metaclass)
+			String parents = members.stream().map(m -> "'" + (m.owner.name != null ? m.owner.name : Words.kind(m.owner.metaclass))
 					+ "'").distinct().collect(Collectors.joining(" and "));
 			warning("INHERITED_TWICE", "'" + name + "' is inherited from " + parents + "; redefine them in "
 					+ label(e) + " to settle which applies", e);
@@ -120,8 +158,8 @@ final class TypeRules extends Rules {
 		boolean typed = e.types.stream().anyMatch(r -> r.target != null && r.target.isDefinition());
 		if (allowed != null && typed && !satisfied) {
 			Ref ref = e.types.get(0);
-			error("TYPE_KIND", e.metaclass + " cannot be typed by " + (ref.target == null ? ref.text
-					: ref.target.metaclass + " '" + ref.text + "'"), e, ref);
+			error("TYPE_KIND", Words.aKind(e.metaclass) + " cannot be typed by " + (ref.target == null ? ref.text
+					: "the " + Words.kind(ref.target.metaclass) + " '" + ref.text + "'"), e, ref);
 		}
 	}
 
@@ -131,7 +169,7 @@ final class TypeRules extends Rules {
 			Element general = ref.target;
 			if (general == null) continue;
 			if (e.isDefinition() ? !general.isDefinition() : !general.isFeature()) {
-				error("TYPE_KIND", "'" + ref.text + "' is a " + general.metaclass + " and cannot be specialized here", e,
+				error("TYPE_KIND", "'" + ref.text + "' is " + Words.aKind(general.metaclass) + " and cannot be specialized here", e,
 						ref);
 			}
 		}

@@ -97,6 +97,9 @@ public final class Advice {
 		entry("REQUIREMENT_ID_DUPLICATE", "correctness", "A requirement id is used twice",
 				"The id in '<...>' identifies a requirement in traces and reports, so it has to be unique.",
 				"Give one of the requirements another id, for example 'requirement <'R2'> speed;'.");
+		entry("SHADOWS_INHERITED", "correctness", "An inherited feature is declared again",
+				"A new member with the name of an inherited feature is a second feature; the inherited one is unchanged.",
+				"Redefine the inherited feature with ':>>', for example ':>> speed = 3.0;', or choose another name.");
 		entry("TEMPERATURE_DIFFERENCE", "correctness", "A temperature difference is used as a temperature",
 				"'°C' and '°F' are differences of temperature, which cannot be compared with a temperature on a scale.",
 				"Use '°C_abs' or '°F_abs' for a temperature, for example '80 [°C_abs]'.");

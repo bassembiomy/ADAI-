@@ -16,6 +16,7 @@ abstract class ParserBase {
 	private final Set<String> reserved;
 	protected final List<Diagnostic> diagnostics;
 	protected int pos;
+	private Hints hints;
 	private int lastEnd;
 	private int depth;
 
@@ -108,7 +109,9 @@ abstract class ParserBase {
 	protected void report(SyntaxError e) {
 		int end = Math.max(e.token.end(), e.token.start());
 		if (diagnostics.size() < 200) {
-			diagnostics.add(Diagnostic.error("SYNTAX", e.getMessage(), file, e.token.start(), end, null));
+			if (hints == null) hints = new Hints(file, tokens, reserved);
+			diagnostics.add(Diagnostic.error("SYNTAX", e.getMessage(), file, e.token.start(), end, null)
+					.withFix(hints.fix(e.token, e.getMessage())));
 		}
 	}
 

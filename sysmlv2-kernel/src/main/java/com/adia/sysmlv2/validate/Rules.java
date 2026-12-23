@@ -3,6 +3,7 @@ package com.adia.sysmlv2.validate;
 import com.adia.sysmlv2.model.Diagnostic;
 import com.adia.sysmlv2.model.Element;
 import com.adia.sysmlv2.model.Ref;
+import com.adia.sysmlv2.model.Words;
 import com.adia.sysmlv2.resolve.Workspace;
 
 abstract class Rules {
@@ -40,6 +41,6 @@ abstract class Rules {
 	}
 
 	protected static String label(Element e) {
-		return e.name != null ? "'" + e.name + "'" : e.metaclass;
+		return e.name != null ? "'" + e.name + "'" : Words.kind(e.metaclass);
 	}
 }

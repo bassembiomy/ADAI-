@@ -71,7 +71,7 @@ final class EditContext {
 			entry.put("title", advice.title());
 			entry.put("category", advice.category());
 			entry.put("reason", advice.reason());
-			entry.put("fix", advice.fix());
+			entry.put("fix", d.fix() != null ? d.fix() : advice.fix());
 			out.add(entry);
 		}
 		return out;
