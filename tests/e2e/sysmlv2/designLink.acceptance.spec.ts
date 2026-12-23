@@ -1,9 +1,9 @@
 // Planner-owned acceptance: the user's case. The design is linked once; "the mass shall not exceed 200 kg" is then decided by the
 // design itself, without a verification case, a typed value or a button, after each change of the design or of the model.
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
 
 test.use({ storageState: { cookies: [], origins: [] }, viewport: { width: 1600, height: 900 } });
@@ -30,7 +30,8 @@ let dir: string; let design: string;
 const change = (values: object) => writeFileSync(design, JSON.stringify({ ...JSON.parse(readFileSync(design, 'utf8')), ...values }));
 
 test.beforeEach(() => {
-  dir = mkdtempSync(path.join(tmpdir(), 'adia-e2e-')); design = path.join(dir, 'car.json');
+  // The long path: on Windows the temp folder can be an 8.3 name (RUNNER~1), whose ~ Node and the app escape differently.
+  dir = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'adia-e2e-'))); design = path.join(dir, 'car.json');
   writeFileSync(path.join(dir, 'cad.cjs'), TOOL); writeFileSync(design, '{"density":90,"length":2}');
 });
 test.afterEach(() => rmSync(dir, { recursive: true, force: true }));
@@ -77,7 +78,8 @@ test('the mass requirement follows the design by itself, both ways', async ({ pa
   await expect(page.getByTestId('v2-design-confirm')).toHaveCount(0, { timeout: 20_000 });
   await page.getByTestId('v2-tab-text').click();
   const linked = await page.getByTestId('v2-text-editor').inputValue();
-  expect(linked).toContain('DesignSource'); expect(linked).toContain(pathToFileURL(design).href); expect(linked).not.toMatch(/180/);
+  // The path, not its spelling: `~` in a short Windows path may be written %7E.
+  expect(linked).toContain('DesignSource'); expect(fileURLToPath(/uri = "([^"]+)"/.exec(linked)![1])).toBe(design); expect(linked).not.toMatch(/180/);
 
   // A requirement is written. Nothing else is done: the design decides.
   await setText(page, linked.replace(/}\s*$/, `${REQ(200)}}\n`));
