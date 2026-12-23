@@ -229,3 +229,25 @@
 .v2-alert { position: absolute; right: 12px; bottom: 12px; z-index: 50; width: min(360px, calc(100% - 24px)); max-height: 60%; overflow: auto; box-sizing: border-box; padding: 10px; border: 1px solid var(--status-danger); border-radius: 6px; }
 /* Icons are blocks by default here: keep them on the line of their word. */
 .v2-problem-grid > span:first-child, .v2-alert > strong, .v2-problem-detail > strong { display: flex; gap: 4px; align-items: center; }
+
+/* Linked designs. */
+.v2-design-card { width: 560px; }
+.v2-design-card input, .v2-design-card select { box-sizing: border-box; min-width: 0; width: 100%; }
+.v2-design-card .v2-check input { width: auto; }
+/* The card scrolls; its blocks keep their height. */
+.v2-design-card > * { flex: none; }
+.v2-design-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; align-items: end; }
+.v2-design-file { display: flex; gap: 6px; }
+.v2-design-values ul { margin: 2px 0; padding-left: 16px; max-height: 96px; overflow: auto; }
+.v2-design-status { display: flex; flex-direction: column; gap: 4px; padding: 4px 6px; border-block: 1px solid var(--border-default); background: var(--surface-raised); font-size: 12px; max-height: 120px; overflow: auto; flex: none; }
+.v2-design-line { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
+.v2-design-why { flex-basis: 100%; color: var(--text-secondary); }
+.v2-design-path { overflow-wrap: anywhere; }
+.v2-design-source { display: grid; grid-template-columns: max-content 1fr; gap: 2px 8px; margin: 8px 0; }
+.v2-design-source dt { color: var(--text-muted); }
+.v2-design-source dd { margin: 0; min-width: 0; }
+.v2-design-last { margin: 0; padding-left: 16px; }
+.v2-design-tool { display: flex; flex-direction: column; gap: 6px; max-width: 520px; margin-top: 6px; }
+.v2-design-unit { display: flex; gap: 6px; align-items: center; margin-top: 4px; }
+.v2-design-unit span { color: var(--text-muted); }
+.v2-verdict-checking { color: var(--text-muted); }

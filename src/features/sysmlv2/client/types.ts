@@ -204,8 +204,32 @@ export interface MatrixRow {
   allocatedTo: string[];
   verdict: Verdict;
   cells: MatrixCell[];
+  /** The requirement judged on the linked parts; null or absent when no design value reaches it. */
+  design?: { verdict: Verdict; constraints: ConstraintResult[]; message?: string; elementIds: string[] } | null;
 }
-export interface MatrixResult { cases: MatrixCase[]; rows: MatrixRow[] }
+export interface MatrixResult { cases: MatrixCase[]; rows: MatrixRow[]; designs?: Design[] }
+
+/** A part linked to its design (docs/sysmlv2/DESIGN-LINK.md). */
+export interface Design {
+  elementId: string;
+  name: string;
+  toolName: string;
+  uri: string;
+  configuration: string | null;
+  values: DesignFeature[];
+}
+export interface DesignFeature {
+  featureId: string;
+  feature: string;
+  /** The name in the design. */
+  name: string;
+  direction: 'fromDesign' | 'toDesign';
+  unit: string | null;
+  /** toDesign: the value the model states. */
+  value: unknown;
+}
+/** What the kernel is told the designs have, by attribute id. */
+export type DesignValues = Record<string, { value: number; unit?: string } | { error: string }>;
 export type CaseResults = Record<string, { overrides: Overrides; error?: string }>;
 
 export interface ExternalLink { id: string; kind: string; name: string; elementId: string; relation: string }

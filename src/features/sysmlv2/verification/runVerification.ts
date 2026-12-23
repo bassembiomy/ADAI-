@@ -11,7 +11,7 @@ import { normalizeSolverConfiguration } from '../../../engine/vlab/kernel/Physic
 import { selectSolverConfigurationNode } from '../../../engine/vlab/kernel/SolverConfigurationSelection';
 import { validateSolverConfiguration } from '../../../engine/vlab/kernel/types';
 import type { KernelClient } from '../client/kernelClient';
-import type { CaseResults, KernelFile, MatrixCase, MatrixResult, MatrixVariable } from '../client/types';
+import type { CaseResults, DesignValues, KernelFile, MatrixCase, MatrixResult, MatrixVariable } from '../client/types';
 import type { ExternalSimulationModel, SysmlV2Runtime } from '../project/host';
 import { closestEvents, scheduledEvents, type ScheduledEvents } from './eventTimes';
 
@@ -53,6 +53,8 @@ export interface VerificationOptions {
     runtime: SysmlV2Runtime;
     /** `project.stateMachines`, keyed by the native state machine id. */
     stateMachines?: Record<string, unknown>;
+    /** What the linked designs have; verification cases read it like any other value. */
+    design?: DesignValues;
     signal?: AbortSignal;
     onProgress?: (done: number, total: number, name: string) => void;
 }
@@ -321,7 +323,7 @@ async function simulate(testCase: MatrixCase, run: CaseRun, options: Verificatio
 
 export async function runVerificationCases(options: VerificationOptions): Promise<VerificationOutcome> {
     checkCancelled(options.signal);
-    const model = await options.client.matrix(options.files);
+    const model = await options.client.matrix(options.files, undefined, options.design);
     const cases = model.cases.filter(testCase => testCase.tool);
     const runs: CaseRun[] = [];
     const results: CaseResults = {};
@@ -348,6 +350,6 @@ export async function runVerificationCases(options: VerificationOptions): Promis
     }
     options.onProgress?.(cases.length, cases.length, '');
     checkCancelled(options.signal);
-    const matrix = await options.client.matrix(options.files, results);
+    const matrix = await options.client.matrix(options.files, results, options.design);
     return { runs, matrix, results };
 }

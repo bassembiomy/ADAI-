@@ -1,17 +1,21 @@
 /** Requirements against verification cases. Verdicts come from the kernel only. */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { v4 as uuid } from 'uuid';
-import type { MatrixCell, MatrixResult, MatrixRow, Verdict } from '../../client/types';
+import type { KernelFile, MatrixCell, MatrixResult, MatrixRow, Verdict } from '../../client/types';
 import { runVerificationCases } from '../../verification/runVerification';
 import { latestRecord, verificationSignature, withRecord } from '../../verification/evidence';
 import { appendedBody, childrenOf, displayName, isDefinition, isPackage, referenceName } from '../model';
 import { useSysmlV2Model } from '../store';
 import { AttachWizard } from './AttachWizard';
+import { DesignDialog } from '../../design/DesignDialog';
+import { DesignDetail, DesignStrip } from '../../design/DesignViews';
+import { useModelState } from '../../design/useModelState';
 import type { PanelProps } from './types';
 
 export const verdictText = (verdict: Verdict) => String(verdict).toUpperCase();
 const verdictClass = (verdict: Verdict) => `v2-verdict v2-verdict-${String(verdict)}`;
 
+const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const csvCell = (value: string) => `"${(/^[=+\-@]/.test(value) ? `'${value}` : value).replace(/"/g, '""')}"`;
 
 /** What the panel shows: a verdict of the kernel, or `stale` for one that no longer belongs to the model. */
@@ -19,10 +23,12 @@ type Shown = (row: MatrixRow, cell?: MatrixCell) => string;
 
 export function matrixCsv(matrix: MatrixResult, names: (ids: string[]) => string, staleNote: boolean,
     shown: Shown = (row, cell) => String(cell ? cell.verdict : row.verdict)): string {
-    const header = ['Id', 'Name', 'Statement', 'Satisfied by', 'Verified by', 'Allocated to', ...matrix.cases.map(item => item.name), 'Verdict'];
+    const designed = matrix.rows.some(row => row.design);
+    const header = ['Id', 'Name', 'Statement', 'Satisfied by', 'Verified by', 'Allocated to', ...matrix.cases.map(item => item.name), ...(designed ? ['Design'] : []), 'Verdict'];
     const lines = matrix.rows.map(row => [
         row.reqId ?? '', row.name ?? '', row.statement ?? '', names(row.satisfiedBy), names(row.verifiedBy), names(row.allocatedTo),
         ...matrix.cases.map(item => { const cell = row.cells.find(c => c.caseId === item.id); return cell ? shown(row, cell).toUpperCase() : ''; }),
+        ...(designed ? [row.design ? String(row.design.verdict).toUpperCase() : ''] : []),
         shown(row).toUpperCase(),
     ]);
     const table = [header, ...lines].map(line => line.map(csvCell).join(',')).join('\r\n');
@@ -33,24 +39,39 @@ type Picked = { row: MatrixRow; caseId?: string; satisfy?: boolean };
 
 export function MatrixPanel({ host, store }: PanelProps) {
     const { files, byId, elements, kinds, edit, run: running } = useSysmlV2Model(host, store);
-    const [baseline, setBaseline] = useState<MatrixResult | null>(null);
+    /** The matrix without run results, and the files it answers. */
+    const [baseline, setBaseline] = useState<{ files: KernelFile[]; result: MatrixResult | null; failed: string } | null>(null);
     const [filter, setFilter] = useState('');
     const [only, setOnly] = useState('all');
     const [picked, setPicked] = useState<Picked | null>(null);
     const [wizard, setWizard] = useState(false);
     const [element, setElement] = useState('');
 
+    // With linked designs the store keeps the matrix: only it knows what was read of them.
+    const linked = files.some(file => file.text.includes('DesignSource'));
+    const { link } = useModelState(store);
+    const design = link.files === files ? link.values : undefined;
+    const [linking, setLinking] = useState(false);
+
     useEffect(() => {
+        if (linked) return;
         let stale = false;
-        store.client.matrix(files).then(result => { if (!stale) setBaseline(result); }).catch(error => { if (!stale) store.report(error); });
+        store.client.matrix(files).then(result => { if (!stale) setBaseline({ files, result, failed: '' }); }).catch(error => {
+            if (stale) return;
+            setBaseline({ files, result: null, failed: `The kernel did not answer: ${(error as Error).message}` });
+            store.report(error);
+        });
         return () => { stale = true; };
-    }, [files, store]);
+    }, [files, linked, store]);
 
     const record = latestRecord(host.project);
-    const signature = verificationSignature(files, host.runtime, host.project.stateMachines);
+    const signature = verificationSignature(files, host.runtime, host.project.stateMachines, design);
     const stale = !!record && record.signature !== signature;
     const current = record && !stale && record.matrix ? record.matrix : null;
-    const matrix = current ?? baseline;
+    const matrix = current ?? (linked ? link.matrix : baseline?.result ?? null);
+    // Verdicts of an older text or of older design values must not look current.
+    const pending = !current && (linked ? !link.fresh || link.files !== files : baseline?.files !== files);
+    const failed = current ? '' : linked ? link.failed : baseline?.files === files ? baseline.failed : '';
 
     // A tool case has a verdict only from a current run. Without one, the kernel would be judging nominal values.
     const toolCases = new Set((matrix?.cases ?? []).filter(item => item.tool).map(item => item.id));
@@ -58,7 +79,11 @@ export function MatrixPanel({ host, store }: PanelProps) {
     const previous = (row: MatrixRow, caseId: string): MatrixCell | undefined =>
         current ? undefined : oldRow(row)?.cells.find(cell => cell.caseId === caseId);
     const shown: Shown = (row, cell) => {
+        if (failed) return 'undetermined';
+        if (pending) return 'checking';
         if (cell) return current || !toolCases.has(cell.caseId) ? String(cell.verdict) : previous(row, cell.caseId) ? 'stale' : 'undetermined';
+        // What a linked design decides is current by itself, run or no run.
+        if (row.design && String(row.design.verdict) === 'false') return 'false';
         if (current || !row.cells.some(item => toolCases.has(item.caseId))) return String(row.verdict);
         if (row.cells.some(item => !toolCases.has(item.caseId) && String(item.verdict) === 'false')) return 'false';
         return row.cells.some(item => toolCases.has(item.caseId) && previous(row, item.caseId)) ? 'stale' : 'undetermined';
@@ -66,13 +91,20 @@ export function MatrixPanel({ host, store }: PanelProps) {
     const badge = (value: string, testId?: string, why?: string) => <span className={`v2-verdict v2-verdict-${value}`} data-testid={testId} title={why || undefined}>{value.toUpperCase()}</span>;
     /** Why a row, or one cell of it, is undetermined: the kernel's words, or what is still missing. */
     const reason = (row: MatrixRow, only?: MatrixCell): string => {
+        if (failed) return failed;
         const cells = only ? [only] : row.cells;
-        if (!cells.length) return 'No verification case verifies this requirement.';
+        const judged = !only && row.design && String(row.design.verdict) === 'undetermined' ? row.design : null;
+        if (!cells.length && !row.design) return 'No verification case verifies this requirement.';
         const open = cells.filter(cell => shown(row, cell) === 'undetermined');
-        return [...new Set(open.flatMap(cell => {
+        // The kernel's message of the judgement already carries why a value is missing; say it once.
+        const ofDesign = judged ? (judged.message ? [sentence(judged.message)] : [
+            ...judged.constraints.filter(item => String(item.result) === 'undetermined').map(item => item.message),
+            ...judged.elementIds.map(id => link.status[id]?.message),
+        ].filter(Boolean) as string[]) : [];
+        return [...new Set([...ofDesign, ...open.flatMap(cell => {
             if (!current && toolCases.has(cell.caseId)) return ['The verification has not been run.'];
             return [cell.message, ...cell.constraints.filter(item => String(item.result) === 'undetermined').map(item => item.message)].filter(Boolean) as string[];
-        }))].join(' ');
+        })])].join(' ');
     };
     const why = (row: MatrixRow, cell?: MatrixCell) => (shown(row, cell) === 'undetermined' ? reason(row, cell) : '');
     const ranAt = record ? new Date(record.at).toLocaleString() : '';
@@ -84,7 +116,7 @@ export function MatrixPanel({ host, store }: PanelProps) {
         const { onProjectChange, runtime } = host;
         void store.startRun(async (signal, progress) => {
             const outcome = await runVerificationCases({
-                files, client: store.client, runtime, stateMachines, signal, onProgress: (done, total, name) => progress({ done, total, name }),
+                files, client: store.client, runtime, stateMachines, design, signal, onProgress: (done, total, name) => progress({ done, total, name }),
             });
             const next = { id: uuid(), at: new Date().toISOString(), signature, runs: outcome.runs, matrix: outcome.matrix };
             onProjectChange(project => (project.runs === runs ? withRecord(project, next) : project));
@@ -94,7 +126,7 @@ export function MatrixPanel({ host, store }: PanelProps) {
     const names = (ids: string[]) => ids.map(id => { const item = byId.get(id); return item ? displayName(item, byId) : id; }).join(', ');
     const rows = useMemo(() => (matrix?.rows ?? []).filter(row =>
         `${row.reqId ?? ''} ${row.name ?? ''} ${row.statement ?? ''}`.toLowerCase().includes(filter.toLowerCase())
-        && (only === 'all' || shown(row) === only)), [matrix, current, record, filter, only]); // eslint-disable-line react-hooks/exhaustive-deps
+        && (only === 'all' || shown(row) === only)), [matrix, current, record, filter, only, pending, failed]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const exportCsv = () => {
         const url = URL.createObjectURL(new Blob([matrixCsv(matrix!, names, stale, shown)], { type: 'text/csv' }));
@@ -132,7 +164,7 @@ export function MatrixPanel({ host, store }: PanelProps) {
     };
 
     const detail = () => {
-        if (!picked) return null;
+        if (!picked || !matrix) return null;
         const { caseId } = picked;
         // The row as the matrix now has it: the one picked may be from before an edit or a run.
         const row = matrix!.rows.find(item => item.requirementId === picked.row.requirementId) ?? picked.row;
@@ -143,7 +175,9 @@ export function MatrixPanel({ host, store }: PanelProps) {
         return (
             <aside key={`${row.requirementId}:${caseId ?? 'satisfy'}`} className="v2-matrix-detail ui-card" data-testid="v2-matrix-detail">
                 <div className="v2-inline"><strong>{row.reqId} {row.name}</strong><button type="button" className="ui-control v2-button" onClick={() => setPicked(null)}>Close</button></div>
-                {why(row) && <p className="v2-warning" data-testid="v2-row-reason">Undetermined: {why(row)}</p>}
+                {why(row) && !(row.design && !row.cells.length) && <p className="v2-warning" data-testid="v2-row-reason">Undetermined: {why(row)}</p>}
+                {pending && !failed && <p className="v2-muted" data-testid="v2-row-checking">{badge('checking')} The kernel has not answered for the present model yet.</p>}
+                {!pending && !failed && <DesignDetail row={row} link={link} />}
                 {picked.satisfy ? (
                     <>
                         <p>Satisfied by: {names(row.satisfiedBy) || 'nothing yet'}</p>
@@ -155,7 +189,7 @@ export function MatrixPanel({ host, store }: PanelProps) {
                         </label>
                         <button type="button" className="ui-control v2-button v2-primary" data-testid="v2-create-satisfy-link" disabled={!element} onClick={() => { void createSatisfy(row); }}>Create satisfy</button>
                     </>
-                ) : !cell ? (
+                ) : !caseId || pending || failed ? null : !cell ? (
                     <>
                         <p>“{testCase?.name}” does not verify this requirement.</p>
                         <button type="button" className="ui-control v2-button v2-primary" data-testid="v2-create-verify-link" onClick={() => { void createVerify(row, caseId!); }}>Create verify</button>
@@ -203,13 +237,15 @@ export function MatrixPanel({ host, store }: PanelProps) {
                     <option value="all">All verdicts</option><option value="true">True</option><option value="false">False</option><option value="undetermined">Undetermined</option><option value="stale">Stale</option>
                 </select>
                 <button type="button" className="ui-control v2-button" data-testid="v2-matrix-attach" disabled={!matrix?.rows.length} onClick={() => setWizard(true)}>Attach to simulation…</button>
-                <button type="button" className="ui-control v2-button" data-testid="v2-matrix-csv" disabled={!matrix} onClick={exportCsv}>Export CSV</button>
+                <button type="button" className="ui-control v2-button" data-testid="v2-matrix-csv" disabled={!matrix || pending || !!failed} onClick={exportCsv}>Export CSV</button>
+                <button type="button" className="ui-control v2-button" data-help-topic="sysml-v2" data-testid="v2-design-link" onClick={() => setLinking(true)}>Link to a design…</button>
                 {record && <span className="v2-muted">Last run {ranAt}</span>}
                 {stale && <span className="v2-warning" data-testid="v2-matrix-stale">The model or a simulation model changed after that run: its results are stale.</span>}
             </div>
+            <DesignStrip store={store} />
             <div className="v2-matrix-body">
                 <div className="v2-scroll">
-                    {!matrix ? <p className="v2-empty">Building the matrix…</p> : !matrix.rows.length ? <p className="v2-empty">The model has no requirements yet.</p> : (
+                    {!matrix ? <p className={failed ? 'v2-empty v2-warning' : 'v2-empty'}>{failed || 'Building the matrix…'}</p> : !matrix.rows.length ? <p className="v2-empty">The model has no requirements yet.</p> : (
                         <table className="v2-table">
                             <thead><tr><th>Id</th><th>Requirement</th><th>Statement</th><th>Design element</th><th>Verified by</th>
                                 {matrix.cases.map(item => <th key={item.id}>{item.name}{item.tool && <small className="v2-muted"> {item.tool.toolName}</small>}</th>)}
@@ -233,7 +269,11 @@ export function MatrixPanel({ host, store }: PanelProps) {
                                             </td>
                                         );
                                     })}
-                                    <td>{badge(shown(row), `v2-verdict-${row.reqId ?? row.name}`, why(row))}</td>
+                                    <td>{row.design ? (
+                                        <button type="button" className="v2-cell" aria-label={`Details of ${row.reqId ?? row.name}`} onClick={() => setPicked({ row })}>
+                                            {badge(shown(row), `v2-verdict-${row.reqId ?? row.name}`, why(row))}
+                                        </button>
+                                    ) : badge(shown(row), `v2-verdict-${row.reqId ?? row.name}`, why(row))}</td>
                                 </tr>
                             ))}</tbody>
                         </table>
@@ -241,6 +281,7 @@ export function MatrixPanel({ host, store }: PanelProps) {
                 </div>
                 {detail()}
             </div>
+            {linking && <DesignDialog store={store} onClose={() => setLinking(false)} />}
             {wizard && matrix && <AttachWizard host={host} store={store} matrix={matrix} onClose={() => setWizard(false)} />}
         </div>
     );

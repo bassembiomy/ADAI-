@@ -105,7 +105,7 @@ describe('SysML v2 workspace', () => {
         await create('partDef', 'Pump');
         fireEvent.keyDown(screen.getByRole('tree'), { key: 'Home' });
         fireEvent.contextMenu(tree().getByText('Pump'));
-        fireEvent.click(tree().getByRole('menuitem', { name: 'Delete' }));
+        fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }));
         await waitFor(() => expect(screen.getByRole('alertdialog').textContent).toContain('Model::user'));
         fireEvent.click(screen.getByTestId('v2-delete-force'));
         await waitFor(() => expect(ops.at(-1)).toMatchObject({ type: 'delete', force: true }));

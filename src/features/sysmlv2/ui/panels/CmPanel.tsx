@@ -2,6 +2,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { KernelError } from '../../client/kernelClient';
 import { ExternalAccessCard } from '../../client/ExternalAccessCard';
+import { ToolsCard } from '../../design/ToolsCard';
 import type { ApiRecord } from '../../client/types';
 import { useSysmlV2Model } from '../store';
 import type { PanelProps } from './types';
@@ -436,6 +437,7 @@ export function CmPanel({ host, store }: PanelProps) {
                 </div>
             </section>
             <ExternalAccessCard client={store.client} projectId={repository?.projectId} />
+            <ToolsCard store={store} />
         </div>
     );
 }

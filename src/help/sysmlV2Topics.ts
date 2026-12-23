@@ -38,6 +38,11 @@ export const SYSML_V2_HELP_TOPICS: Record<string, HelpTopic> = {
         sources: ['src/features/sysmlv2/ui/panels/AttachWizard.tsx', 'src/features/sysmlv2/ui/panels/MatrixPanel.tsx'],
       },
       {
+        id: 'design-link', title: 'Checking requirements against the real design',
+        body: 'Link a part of the model to its design once, and every requirement on that part is judged on the values the design tool reports, again by itself after each change of the file or of the model. Choose "Link to a design…" in Verification Matrix, in the tree menu of a part or in its properties. Pick the tool and the file, choose "Read", and say for each attribute which value of the design it stands for. "design → model" reads the value; "model → design" gives the model\'s value to the design. Without "Let ADIA change the design" the file is only read; with it, ADIA writes those values and each requirement\'s id, text, result and measured values into the file. A value is never typed in the model. When a value cannot be read, the verdict is undetermined and the line under the toolbar says why: not allowed on this machine, tool not found, file missing, unsaved in the tool or an error, with what to do. A project cannot start a program or change a file by itself: the person at this computer allows each file. Add your own programs, or set where a tool is installed, in Configuration under "Design tools on this machine".',
+        sources: ['src/features/sysmlv2/design/DesignDialog.tsx', 'src/features/sysmlv2/design/link.ts'],
+      },
+      {
         id: 'verdicts', title: 'What the verdicts mean',
         body: 'Missing information never counts as a pass. Equality between numbers allows a relative difference of 1e-12.',
         table: {

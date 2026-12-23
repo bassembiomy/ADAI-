@@ -8,6 +8,8 @@ import type { Diagnostic, EditOp, EditResult, KernelElement, KernelFile, KernelS
 import type { SysmlV2HostProps } from '../project/host';
 import { reportUnapplied } from '../project/drafts';
 import type { SysmlV2Project } from '../project/types';
+import { createToolClient, type ToolClient } from '../client/toolClient';
+import { createDesignLink, EMPTY_LINK, type LinkState } from '../design/link';
 import { newErrors, problemKey } from './problemList';
 
 export type WorkspaceTab = 'diagram' | 'text' | 'problems' | 'matrix' | 'thread' | 'cm';
@@ -52,6 +54,8 @@ export interface ModelState {
     problem: { key: string; seq: number } | null;
     /** Element the diagram is asked to bring into sight. */
     show: { id: string; seq: number } | null;
+    /** Linked designs: what was read of them and the verdicts that follow. */
+    link: LinkState;
 }
 
 /** The project content besides the text that history and versions carry with it. */
@@ -70,7 +74,7 @@ const withBase = (project: SysmlV2Project, base: RepositoryBase): SysmlV2Project
         ? { ...project, repository: { ...repository, branchId: base.branchId, baseCommitId: base.baseCommitId } } : project;
 };
 
-export interface ModelStoreOptions { debounceMs?: number }
+export interface ModelStoreOptions { debounceMs?: number; tools?: ToolClient; pollMs?: number; designDebounceMs?: number }
 
 /** Why a repair of this file cannot be applied now, or undefined if it can. */
 export function repairBlocked(state: ModelState, path: string): string | undefined {
@@ -88,7 +92,7 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
     let state: ModelState = {
         files: [], elements: [], byId: new Map(), diagnostics: [], kinds: [], status: { state: 'starting' }, busy: false,
         analyzed: false, analyzedFiles: [], notice: null, canUndo: false, canRedo: false, selectionId: null, selectionAuto: false, viewId: null, tab: 'diagram', reveal: null, impactId: null, run: null, drafts: {},
-        method: false, alert: null, problem: null, show: null,
+        method: false, alert: null, problem: null, show: null, link: EMPTY_LINK,
     };
     const listeners = new Set<() => void>();
     const set = (patch: Partial<ModelState>) => {
@@ -128,6 +132,26 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
         set({ notice: { text: (error as Error).message, diagnostics: [] } });
     };
 
+    const tools = options.tools ?? createToolClient();
+    const designs = createDesignLink({
+        kernel: client, tools, pollMs: options.pollMs, debounceMs: options.designDebounceMs,
+        publish: link => set({ link }),
+        persist(update) {
+            const files = state.files;
+            const same = (other: KernelFile[]) => other.length === files.length && other.every((file, i) => file.path === files[i].path && file.text === files[i].text);
+            emit?.(project => (same(project.files) ? update(project) : project));
+        },
+        // With every view closed nothing calls `sync`; reading the project this way finds another one.
+        probe: () => {
+            emit?.(project => {
+                if (lastHost && project.files !== seenHostFiles) queueMicrotask(() => store.sync({ ...lastHost!, project }));
+                return project;
+            });
+        },
+        report: error => fail(error),
+    });
+    let lastHost: SysmlV2HostProps | null = null;
+
     const applyModel = (elements: KernelElement[], diagnostics: Diagnostic[]) => {
         const byId = new Map(elements.map(element => [element.id, element]));
         // A repaired mistake is no longer announced.
@@ -138,6 +162,7 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
             selectionId: state.selectionId && byId.has(state.selectionId) ? state.selectionId : null,
             viewId: state.viewId && byId.has(state.viewId) ? state.viewId : null,
         });
+        void designs.modelChanged(state.files);
     };
 
     async function analyzeNow() {
@@ -209,6 +234,9 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
 
     const store = {
         client,
+        tools,
+        checkDesigns: (id?: string) => designs.checkAgain(id),
+        releaseDesign: (id: string, source: { toolName: string; uri: string }, shared: boolean) => designs.release(id, source, shared),
         getState: () => state,
         subscribe(listener: () => void) {
             listeners.add(listener);
@@ -237,6 +265,7 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
         sync(host: SysmlV2HostProps) {
             emit = host.onProjectChange;
             hostProject = host.project;
+            lastHost = host;
             const method = !!host.project.methodChecks;
             if (method !== state.method) {
                 set({ method });
@@ -256,6 +285,7 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
             revision++;
             epoch++;
             running?.abort();
+            designs.reset(host.project.designs);
             setDrafts({});
             set({ files, elements: [], byId: new Map(), diagnostics: [], analyzed: false, notice: null, canUndo: false, canRedo: false, selectionId: null, viewId: null, alert: null, problem: null, show: null });
             scheduleAnalyze();

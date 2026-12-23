@@ -101,4 +101,10 @@
   Limits: syntax repairs are tried on the changed text, 5 per analysis up to 40,000 characters, 1 up to 200,000, none above (+26 % analysis time for a
   94,000-character text with a syntax error). Name repairs are checked by lookup only: with several similar names a later button can name a feature of
   the wrong kind, which gives another message.
+- 2026-12-23, user request: requirements decided by the real design, both ways and by themselves (contract DESIGN-LINK.md, user guide TOOLS.md).
+  Kernel (`design` in /matrix, eval/DesignLinks.java; oracle 2,500 models, 0 wrong), tool host src/toolLink (SolidWorks, MATLAB, Octave, FreeCAD, own
+  programs; approval per tool and file on the machine), UI src/features/sysmlv2/design. Whole loop tried with real FreeCAD 26.3: 195 kg TRUE, length
+  written from the model, 234 kg FALSE, result written into the file. SolidWorks only against a mock, MATLAB/Simulink not run, nothing tried on Windows.
+  Limits: a DesignValue belongs to the part that carries the DesignSource (an inner part needs its own link); no adapters for CATIA or ANSYS.
+  Open: tests/e2e/sysmlv2-ui/designLink.spec.ts: the resize handle of the tree panel covers a strip of the tree menu; one test reads a half-written file.
 - Open: Windows installer built and tried by the user.

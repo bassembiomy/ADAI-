@@ -3,7 +3,7 @@
  * `/sysmlv2-kernel` proxy. Without a kernel every call rejects with a KernelError; no result is ever made up.
  */
 import type {
-  AnalyzeResult, ApiRecord, CaseResults, Diagnostic, EditOp, EditResult, EvaluateResult, ExpressionResult,
+  AnalyzeResult, ApiRecord, CaseResults, DesignValues, Diagnostic, EditOp, EditResult, EvaluateResult, ExpressionResult,
   ExternalAccess, ExternalAccessOptions, ExternalLink, HealthInfo, ImpactResult, KernelElement, KernelFile, KernelStatus, KindInfo, MatrixResult,
   MergeResult, Overrides, Page, ThreadResult,
 } from './types';
@@ -180,11 +180,11 @@ export function createKernelClient(transport: KernelTransport = defaultTransport
       }
     },
     edit: (files: KernelFile[], op: EditOp) => post<EditResult>('/adia/v1/edit', { files, op }),
-    evaluate: (files: KernelFile[], targetId: string, overrides?: Overrides) =>
-      post<EvaluateResult>('/adia/v1/evaluate', { files, targetId, overrides }),
+    evaluate: (files: KernelFile[], targetId: string, overrides?: Overrides, design?: DesignValues) =>
+      post<EvaluateResult>('/adia/v1/evaluate', { files, targetId, overrides, design }),
     expression: (files: KernelFile[], contextId: string, expression: string, overrides?: Overrides) =>
       post<ExpressionResult>('/adia/v1/expression', { files, contextId, expression, overrides }),
-    matrix: (files: KernelFile[], results?: CaseResults) => post<MatrixResult>('/adia/v1/matrix', { files, results }),
+    matrix: (files: KernelFile[], results?: CaseResults, design?: DesignValues) => post<MatrixResult>('/adia/v1/matrix', { files, results, design }),
     thread: (files: KernelFile[], external?: ExternalLink[]) => post<ThreadResult>('/adia/v1/thread', { files, external }),
     impact: (files: KernelFile[], id: string, direction: 'downstream' | 'upstream' | 'both', depth?: number, external?: ExternalLink[]) =>
       post<ImpactResult>('/adia/v1/impact', { files, id, direction, depth, external }),

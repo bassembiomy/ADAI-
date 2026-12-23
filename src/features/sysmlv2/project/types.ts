@@ -14,6 +14,24 @@ export interface SysmlV2Project {
   repository?: unknown;
   /** Checks of the modelling method (MagicGrid) asked for; absent means off. */
   methodChecks?: boolean;
+  /** What was last read of each linked design, by element id. */
+  designs?: Record<string, DesignEvidence>;
+}
+
+/** Values a design tool reported, and what tells whether they still hold on a machine. */
+export interface DesignEvidence {
+  /** What was asked for: tool, file, configuration, names and values given. */
+  key: string;
+  /** Of the files the values came from, as the tool host computes it. */
+  hash: string;
+  files: string[];
+  at: string;
+  values: { name: string; value: number; unit?: string | null }[];
+  toolVersion: string;
+  tool: string;
+  uri: string;
+  /** The requirement results ADIA wrote into the design, so that one that no longer applies is not left there. */
+  told?: { name: string; text: string }[];
 }
 
 export const DEFAULT_MODEL_TEXT = `package Model {
@@ -78,6 +96,13 @@ export function modelingLanguageErrors(payload: Record<string, unknown>): string
     errors.push("Field 'sysmlV2.stateMachines' must be an object of state machine snapshots.");
   }
   if (project.methodChecks !== undefined && typeof project.methodChecks !== 'boolean') errors.push("Field 'sysmlV2.methodChecks' must be true or false.");
+  if (project.designs !== undefined && !(isRecord(project.designs) && Object.values(project.designs).every(item => isRecord(item)
+    && ['key', 'hash', 'at', 'toolVersion', 'tool', 'uri'].every(name => typeof item[name] === 'string')
+    && Array.isArray(item.files) && item.files.every(file => typeof file === 'string')
+    && Array.isArray(item.values) && item.values.every(value => isRecord(value) && typeof value.name === 'string' && Number.isFinite(value.value))
+    && (item.told === undefined || Array.isArray(item.told) && item.told.every(told => isRecord(told) && typeof told.name === 'string' && typeof told.text === 'string'))))) {
+    errors.push("Field 'sysmlV2.designs' must hold what was read of each linked design: its values as numbers, the files and the date.");
+  }
   if (!Array.isArray(project.runs)) errors.push("Field 'sysmlV2.runs' must be an array.");
   return errors;
 }

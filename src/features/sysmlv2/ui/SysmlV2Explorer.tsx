@@ -12,6 +12,8 @@ import { CreateDialog } from './CreateDialog';
 import { ElementPicker, Popup } from './ElementPicker';
 import { kermlFile, offeredKinds, sectionsFor } from './offers';
 import { useChartTextSync } from './chartText';
+import { DesignDialog } from '../design/DesignDialog';
+import { canLink } from '../design/model';
 import { marksOf } from './problemList';
 import { Advice, ProblemMark, Refusal } from './Problems';
 import { openNativeStateMachine, stateDefinitionOf } from './stateMachine';
@@ -40,6 +42,7 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
     const [renaming, setRenaming] = useState<{ key: string; id: string; name: string } | null>(null);
     const [creating, setCreating] = useState<{ kind: KindInfo; ownerId: string | null } | null>(null);
     const [refused, setRefused] = useState<{ element: KernelElement; message: string; reason?: string; fix?: string; references: string[] } | null>(null);
+    const [linking, setLinking] = useState<string | null>(null);
     const [library, setLibrary] = useState<Map<string, KernelElement[]>>(new Map());
     const [cursor, setCursor] = useState(0);
     const [scroll, setScroll] = useState(0);
@@ -83,6 +86,8 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
             if (!expanded) continue;
             // Parameters, subjects and other role features belong to their owner, not to the area list.
             own.filter(element => !isPackage(element) && areaOf(element) === area && !element.role && !element.direction
+                // The annotations of design links are the bookkeeping of a part, not threads of their own.
+                && !(element['@type'] === 'MetadataUsage' && element.types.some(ref => /(^|::)Design(Source|Value)$/.test(ref.name)))
                 && !ancestors(element, byId).some(owner => !isPackage(owner) && (area === 'Structure' || areaOf(owner) === area)))
                 .forEach(element => push(element, 1, key));
         }
@@ -277,6 +282,9 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
                                 else store.setTab('diagram');
                             })}>Open in diagram</button>
                             <button role="menuitem" type="button" data-help-topic="sysml-v2" onClick={act(() => store.goToText(menu.element!))}>Go to text</button>
+                            {canLink(menu.element) && (
+                                <button role="menuitem" type="button" data-help-topic="sysml-v2" data-testid="v2-menu-design" onClick={act(() => setLinking(menu.element!.id))}>Link to a design…</button>
+                            )}
                             <button role="menuitem" type="button" data-help-topic="sysml-v2" onClick={act(() => store.showImpact(menu.element!.id))}>Impact</button>
                         </div>
                     )}
@@ -299,6 +307,8 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
                     </div>
                 </div>
             )}
+
+            {linking && <DesignDialog store={store} elementId={linking} onClose={() => setLinking(null)} />}
 
             {creating && <CreateDialog kind={creating.kind} ownerId={creating.ownerId} store={store} onClose={() => setCreating(null)} />}
         </div>

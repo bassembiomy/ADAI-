@@ -172,7 +172,8 @@ describe.skipIf(!existsSync(kernelJar))('review findings against the real kernel
         expect(screen.getByTestId('v2-matrix-detail').querySelector('.v2-verdict-true')).toBeNull();
         setProject(p => ({ ...p, files: [{ path: 'model.sysml', text: p.files[0].text.replace('<= 60.0', '<= 70.0') }] }));
         await waitFor(() => expect(screen.getByRole('button', { name: 'R-1 by T' }).textContent).toMatch(/STALE/), { timeout: 10_000 });
-        expect(verdict()).toBe('STALE');
+        // Until the kernel has answered for the new text the badge reads CHECKING.
+        await waitFor(() => expect(verdict()).toBe('STALE'), { timeout: 10_000 });
     }, 60_000);
 
     it('says that no design element claims a requirement, and why a row is undetermined', async () => {

@@ -69,7 +69,8 @@ export function ThreadPanel({ host, store }: PanelProps) {
     useEffect(() => {
         let stale = false;
         (async () => {
-            const matrix = await store.client.matrix(files);
+            const { link } = store.getState();
+            const matrix = await store.client.matrix(files, undefined, link.files === files ? link.values : undefined);
             const external = externalLinks(elements, matrix, host.project);
             const result = await store.client.thread(files, external);
             if (!stale) { setLinks(external); setThread(result); setImpact(null); }

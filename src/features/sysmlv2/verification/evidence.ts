@@ -1,5 +1,5 @@
 /** Run evidence kept in `project.runs`, and the signature that tells whether it is still current. */
-import type { MatrixResult, KernelFile } from '../client/types';
+import type { DesignValues, MatrixResult, KernelFile } from '../client/types';
 import type { SysmlV2Runtime } from '../project/host';
 import type { SysmlV2Project } from '../project/types';
 import type { CaseRun } from './runVerification';
@@ -38,10 +38,14 @@ function hash(text: string): string {
 const stable = (value: unknown) => JSON.stringify(value, (key, item) => (PRESENTATION.has(key) ? undefined : item)) ?? '';
 
 /** Changes when the model text, a simulation model or a native state machine changes; not when a block is moved. */
-export function verificationSignature(files: KernelFile[], runtime: SysmlV2Runtime, stateMachines: Record<string, unknown>): string {
+export function verificationSignature(files: KernelFile[], runtime: SysmlV2Runtime, stateMachines: Record<string, unknown>, design: DesignValues = {}): string {
     const canvas = (models: ReturnType<SysmlV2Runtime['xbridgesModels']>) =>
         models.map(m => ({ id: m.id, nodes: m.nodes.map(drawnFree), edges: m.edges.map(drawnFree), simulation: m.simulation }));
-    return hash(JSON.stringify([files, runtime.tickMs, canvas(runtime.xbridgesModels()), canvas(runtime.vlabModels())]) + stable(stateMachines));
+    // Cases read design values too. Without a linked design the signature is what it was before.
+    const read = Object.entries(design).sort(([a], [b]) => a.localeCompare(b))
+        .map(([id, item]) => ('value' in item ? [id, item.value, item.unit ?? null] : [id, null]));
+    return hash(JSON.stringify([files, runtime.tickMs, canvas(runtime.xbridgesModels()), canvas(runtime.vlabModels())]) + stable(stateMachines)
+        + (read.length ? JSON.stringify(read) : ''));
 }
 
 export function recordsOf(project: SysmlV2Project): VerificationRecord[] {

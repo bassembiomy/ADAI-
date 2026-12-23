@@ -1,4 +1,5 @@
 /** Search box over the offered element kinds, and the small window it lives in (tree menu, double-click on a diagram). */
+import { createPortal } from 'react-dom';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { KindInfo } from '../client/types';
 import { kindTestId } from './model';
@@ -37,7 +38,8 @@ export function Popup({ x, y, onClose, children, ...rest }: {
         };
     }, []);
     const keep = (event: React.SyntheticEvent) => event.stopPropagation();
-    return <div ref={box} {...rest} onClick={keep} onDoubleClick={keep} onContextMenu={event => { event.preventDefault(); keep(event); }}>{children}</div>;
+    // In the body, so that the resize bar of the panel it was opened in cannot lie over it.
+    return createPortal(<div ref={box} {...rest} onClick={keep} onDoubleClick={keep} onContextMenu={event => { event.preventDefault(); keep(event); }}>{children}</div>, document.body);
 }
 
 export function ElementPicker({ sections, itemRole, itemTestId, searchTestId, onPick }: {

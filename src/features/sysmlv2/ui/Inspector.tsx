@@ -6,6 +6,8 @@ import { useSysmlV2Model, type ModelStore } from './store';
 import { appendedBody, childrenOf, displayName, isDefinition, isPackage } from './model';
 import { keywordLabel, notationFor } from './notation/notation';
 import { TypePicker } from './TypePicker';
+import { DesignSection } from '../design/DesignViews';
+import { canLink } from '../design/model';
 import { Advice, Fixes } from './Problems';
 import { openNativeStateMachine, stateDefinitionOf } from './stateMachine';
 
@@ -36,10 +38,12 @@ const METHODS = ['inspect', 'analyze', 'demo', 'test'];
 function CaseResult({ element, result, store }: { element: KernelElement; result: KernelElement | undefined; store: ModelStore }) {
     const [expression, setExpression] = useState('');
     const [value, setValue] = useState('Not evaluated yet.');
-    const { files } = store.getState();
+    const { files, link } = store.getState();
+    // Values of linked designs are part of what a result is computed from.
+    const design = link.files === files ? link.values : undefined;
     useEffect(() => {
         let stale = false;
-        store.client.evaluate(files, element.id)
+        store.client.evaluate(files, element.id, undefined, design)
             .then((reply: EvaluateResult & Partial<ExpressionResult> & { resultMessage?: string }) => {
                 if (stale) return;
                 setValue(reply.value === undefined ? reply.message ?? 'It has no result yet.'
@@ -47,7 +51,7 @@ function CaseResult({ element, result, store }: { element: KernelElement; result
             })
             .catch(error => { if (!stale) setValue((error as Error).message); });
         return () => { stale = true; };
-    }, [files, element.id, store]);
+    }, [files, element.id, store, design]);
     return (
         <section aria-label="Result">
             <h4>Result</h4>
@@ -132,6 +136,8 @@ export function Inspector({ store: injected, ...host }: SysmlV2HostProps & { sto
             {/^(AnalysisCase|Calculation)/.test(element['@type']) && (
                 <CaseResult key={element.id} element={element} result={roleChildren('return')[0]} store={store} />
             )}
+
+            {canLink(element) && <DesignSection key={element.id} store={store} element={element} />}
 
             {requirement && (
                 <section aria-label="Requirement">
