@@ -125,3 +125,33 @@ test('MagicGrid checks are switched on by the user and stay on', async ({ page }
   await page.getByTestId('v2-problem-csv').click();
   expect((await download).suggestedFilename()).toMatch(/\.csv$/);
 });
+
+test('a simple mistake is repaired with one click, from the alert and from the list, and can be undone', async ({ page }) => {
+  await start(page, GOOD);
+  await setText(page, TYPO);
+  const text = () => page.getByTestId('v2-text-editor').inputValue();
+  await page.getByTestId('v2-problem-alert').getByTestId('v2-fix').first().click();
+  await expect(page.getByTestId('v2-problem-alert')).toHaveCount(0);
+  await expect(page.getByTestId('v2-problems')).toContainText('0 errors');
+  expect(await text()).toBe(GOOD);
+  await page.getByTestId('v2-undo').click();
+  await expect(page.getByTestId('v2-problems')).toContainText('1 error');
+  await page.getByTestId('v2-tab-problems').click();
+  await page.getByTestId('v2-problem-row').first().click();
+  await expect(page.getByTestId('v2-problem-detail').getByTestId('v2-fix').first()).toContainText('Engine');
+  await page.getByTestId('v2-problem-detail').getByTestId('v2-fix').first().click();
+  await expect(page.getByTestId('v2-problems')).toContainText('0 errors');
+  await page.getByTestId('v2-tab-text').click();
+  expect(await text()).toBe(GOOD);
+});
+
+test('no repair button where a decision is needed, and none over text that is not applied yet', async ({ page }) => {
+  await start(page, GOOD);
+  await setText(page, model('\tpart q : Zzyzx;'));
+  await expect(page.getByTestId('v2-problem-alert')).toBeVisible();
+  await expect(page.getByTestId('v2-fix')).toHaveCount(0);
+  await setText(page, TYPO);
+  await expect(page.getByTestId('v2-problem-alert').getByTestId('v2-fix').first()).toBeEnabled();
+  await page.getByTestId('v2-text-editor').fill(TYPO + '// draft\n');
+  await expect(page.getByTestId('v2-problem-alert').getByTestId('v2-fix').first()).toBeDisabled();
+});
