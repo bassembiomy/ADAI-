@@ -129,6 +129,14 @@ export interface EditResult extends AnalyzeResult {
   idMap?: Record<string, string>;
 }
 
+/** A package taken out as a library (docs/sysmlv2/LIBRARIES.md). `missing` elements are in no library. */
+export interface ExtractedLibrary {
+  name: string;
+  text: string;
+  uses: { name: string; version: string }[];
+  missing: { name: string; qualifiedName: string; usedBy: string | string[] }[];
+}
+
 export interface CreateOp {
   type: 'create';
   ownerId: string | null;

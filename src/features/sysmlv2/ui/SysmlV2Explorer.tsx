@@ -4,12 +4,14 @@ import { ChevronDown, ChevronRight, Search } from 'lucide-react';
 import type { KernelElement, KindInfo } from '../client/types';
 import type { SysmlV2HostProps } from '../project/host';
 import { useSysmlV2Model, type ModelStore } from './store';
-import { AREAS, ancestors, areaOf, childrenOf, displayName, isPackage, typingSuffix } from './model';
+import { AREAS, ancestors, areaOf, childrenOf, displayName, isLibraryPath, isPackage, isReadOnly, typingSuffix, userFiles } from './model';
+import { importLibrary, rootsOf } from '../libraries/actions';
 import { elementKeyword } from './notation/notation';
 import { MetaclassIcon } from './icons';
 import { KernelNotice } from './KernelNotice';
 import { CreateDialog } from './CreateDialog';
-import { ElementMenu, useRemoval } from './ElementMenu';
+import { Actions, ElementMenu, useRemoval, type MenuAction } from './ElementMenu';
+import { Popup } from './ElementPicker';
 import { RelateDialog } from './RelateDialog';
 import { exposeOnView, showCreated } from './diagrams/onView';
 import { relatedTo } from './diagrams/projection';
@@ -30,12 +32,13 @@ interface Row {
     depth: number;
     label: string;
     element?: KernelElement;
+    /** Of a standard library; its children are asked for when it is opened. */
     library?: boolean;
     expandable: boolean;
     expanded: boolean;
 }
 
-interface Menu { x: number; y: number; element: KernelElement | null }
+interface Menu { x: number; y: number; element: KernelElement | null; rootPackage?: boolean }
 
 export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps & { store?: ModelStore }) {
     const { elements, byId, files, kinds, diagnostics, status, selectionId, notice, store, edit } = useSysmlV2Model(host, injected);
@@ -64,10 +67,10 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
 
     const rows = useMemo(() => {
         const out: Row[] = [];
-        const own = elements.filter(element => !element.isLibrary);
+        const own = elements.filter(element => !isReadOnly(element));
         const text = query.trim().toLowerCase();
         if (text) {
-            for (const element of own) {
+            for (const element of elements.filter(item => !item.isLibrary)) {
                 const label = displayName(element, byId);
                 if (`${label} ${element.shortName ?? ''} ${element['@type']}`.toLowerCase().includes(text)) {
                     out.push({ key: `find:${element.id}`, depth: 0, label, element, expandable: false, expanded: false });
@@ -99,6 +102,11 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
         if (containment) own.filter(element => !element.ownerId || !byId.has(element.ownerId)).forEach(element => push(element, 1, 'containment'));
         const libraries = open.has('libraries');
         out.push({ key: 'libraries', depth: 0, label: 'Libraries', expandable: true, expanded: libraries });
+        // The libraries of the user first: they are what this model brought along.
+        if (libraries) {
+            elements.filter(element => !element.isLibrary && isLibraryPath(element.file) && (!element.ownerId || !byId.has(element.ownerId)))
+                .forEach(element => push(element, 1, 'used'));
+        }
         const pushLibrary = (element: KernelElement, depth: number) => {
             const key = `lib:${element.id}`;
             const expanded = open.has(key);
@@ -124,7 +132,7 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
         const element = row.element;
         if (!element) return toggle(row);
         if (stateDefinitionOf(element, byId)) return void openNativeStateMachine(element, store, host);
-        if (row.library) return toggle(row);
+        if (row.library || (isReadOnly(element) && element['@type'] !== 'ViewUsage')) return toggle(row);
         if (element['@type'] === 'ViewUsage') return store.openView(element.id);
         store.setTab('diagram');
     };
@@ -163,8 +171,8 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
             else for (let i = cursor - 1; i >= 0; i--) if (rows[i].depth < row.depth) { moveCursor(i); break; }
         }
         else if (event.key === 'Enter') { handled(); activate(row); }
-        else if (event.key === 'F2' && row.element && !row.library) { handled(); setRenaming({ key: row.key, id: row.element.id, name: row.element.name ?? '' }); }
-        else if (event.key === 'Delete' && row.element && !row.library) { handled(); void remove(row.element); }
+        else if (event.key === 'F2' && row.element && !row.library && !isReadOnly(row.element)) { handled(); setRenaming({ key: row.key, id: row.element.id, name: row.element.name ?? '' }); }
+        else if (event.key === 'Delete' && row.element && !row.library && !isReadOnly(row.element)) { handled(); void remove(row.element); }
     };
 
     const marks = marksOf(diagnostics, byId);
@@ -174,8 +182,8 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
     const last = virtual ? Math.min(rows.length, first + Math.ceil(height / ROW) + 20) : rows.length;
 
     const menuSections = useMemo(() => {
-        if (!menu) return [];
-        const path = menu.element ? menu.element.file : kermlFile(files) ?? files[0]?.path;
+        if (!menu || (menu.element && isReadOnly(menu.element))) return [];
+        const path = menu.element ? menu.element.file : kermlFile(files) ?? userFiles(files)[0]?.path;
         return sectionsFor(menu.element, offeredKinds(menu.element, kinds, path));
     }, [menu, kinds, files]);
 
@@ -183,6 +191,39 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
         store.showInDiagram(element.id);
         await exposeOnView(store, relatedTo(element, byId).map(item => item.id));
         store.showInDiagram(element.id);
+    };
+
+    const readOnlyMenu = !!menu?.element && isReadOnly(menu.element);
+    const actionsFor = (element: KernelElement): MenuAction[] => {
+        const open: MenuAction = { label: 'Open in diagram', run: () => {
+            if (stateDefinitionOf(element, byId)) void openNativeStateMachine(element, store, host);
+            else if (element['@type'] === 'ViewUsage') store.openView(element.id);
+            else store.setTab('diagram');
+        } };
+        const impact: MenuAction = { label: 'Impact', run: () => store.showImpact(element.id) };
+        const goToText: MenuAction = { label: 'Go to text', run: () => store.goToText(element) };
+        if (isReadOnly(element)) {
+            return [
+                ...(menu?.rootPackage && element.name ? [{ label: 'Import into model', testId: 'v2-menu-import',
+                    run: () => { void importLibrary(store, element.name!).catch(error => store.report(error)); } }] : []),
+                // A standard library element is not part of the model: there is nothing to show of it.
+                ...(element.isLibrary ? [] : [goToText, impact]),
+            ];
+        }
+        return [
+            { label: 'New relationship…', testId: 'v2-menu-relate', run: () => setRelating(element.id) },
+            { label: 'Show with related elements', testId: 'v2-menu-related', run: () => { void showRelated(element); } },
+            { label: 'Rename', run: () => {
+                const row = rows.find(item => item.element?.id === element.id);
+                if (row) setRenaming({ key: row.key, id: element.id, name: element.name ?? '' });
+            } },
+            { label: 'Delete', run: () => { void remove(element); } },
+            open,
+            goToText,
+            ...(canLink(element) ? [{ label: 'Link to a design…', testId: 'v2-menu-design', run: () => setLinking(element.id) }] : []),
+            ...(isPackage(element) && element.name ? [{ label: 'Save as library…', testId: 'v2-menu-save-library', run: () => store.saveAsLibrary(element.id) }] : []),
+            impact,
+        ];
     };
 
     return (
@@ -205,7 +246,9 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
                     {rows.slice(first, last).map((row, offset) => {
                         const index = first + offset;
                         const element = row.element;
-                        const editable = !!element && !row.library;
+                        const editable = !!element && !row.library && !isReadOnly(element);
+                        // An element of a used library may be put on a view, though nothing about it changes.
+                        const draggable = !!element && !row.library;
                         return (
                             <div key={row.key} role="treeitem" aria-level={row.depth + 1}
                                 aria-expanded={row.expandable ? row.expanded : undefined}
@@ -213,12 +256,13 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
                                 className={`v2-row${element && element.id === selectionId ? ' v2-row-selected' : ''}${index === cursor ? ' v2-row-cursor' : ''}${element ? '' : ' v2-row-area'}`}
                                 style={{ paddingLeft: 4 + row.depth * 12 }}
                                 title={element ? `${element.qualifiedName ?? row.label} «${elementKeyword(element)}»` : row.label}
-                                draggable={editable}
+                                draggable={draggable}
                                 onDragStart={event => { if (element) event.dataTransfer.setData('application/x-adia-sysmlv2', element.id); }}
                                 onDragOver={event => { if (editable) event.preventDefault(); }}
                                 onDrop={event => {
                                     const id = event.dataTransfer.getData('application/x-adia-sysmlv2');
-                                    if (!editable || !id || id === element!.id) return;
+                                    const dragged = byId.get(id);
+                                    if (!editable || !id || id === element!.id || (dragged && isReadOnly(dragged))) return;
                                     event.preventDefault();
                                     void edit({ type: 'move', id, ownerId: element!.id });
                                 }}
@@ -227,9 +271,10 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
                                 onContextMenu={event => {
                                     event.preventDefault();
                                     event.stopPropagation();
-                                    if (row.library) return;
-                                    if (element) store.select(element.id);
-                                    setMenu({ x: event.clientX, y: event.clientY, element: element ?? null });
+                                    const rootPackage = !!element && row.depth === 1 && isPackage(element) && (row.library || isLibraryPath(element.file));
+                                    if (row.library && !rootPackage) return;
+                                    if (element && !row.library) store.select(element.id);
+                                    setMenu({ x: event.clientX, y: event.clientY, element: element ?? null, rootPackage });
                                 }}>
                                 <span className="v2-twist" onClick={event => { event.stopPropagation(); if (row.expandable) toggle(row); }}>
                                     {row.expandable && (row.expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />)}
@@ -256,26 +301,16 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
                 </div>
             </div>
 
-            {menu && (
+            {menu && readOnlyMenu && (
+                <Popup key={`${menu.x}:${menu.y}`} x={menu.x} y={menu.y} onClose={() => setMenu(null)} className="v2-popup ui-card" role="menu" aria-label="Library element menu" data-testid="v2-tree-menu">
+                    <div className="v2-popup-head"><strong>{menu.element!.name ?? displayName(menu.element!, byId)}</strong><span className="v2-keyword">read only</span></div>
+                    <Actions actions={actionsFor(menu.element!)} onClose={() => setMenu(null)} />
+                </Popup>
+            )}
+            {menu && !readOnlyMenu && (
                 <ElementMenu key={`${menu.x}:${menu.y}`} x={menu.x} y={menu.y} element={menu.element} byId={byId} sections={menuSections} testId="v2-tree-menu"
                     onClose={() => setMenu(null)} onPick={kind => setCreating({ kind, ownerId: menu.element?.id ?? null })}
-                    actions={menu.element ? [
-                        { label: 'New relationship…', testId: 'v2-menu-relate', run: () => setRelating(menu.element!.id) },
-                        { label: 'Show with related elements', testId: 'v2-menu-related', run: () => { void showRelated(menu.element!); } },
-                        { label: 'Rename', run: () => {
-                            const row = rows.find(item => item.element?.id === menu.element!.id);
-                            if (row) setRenaming({ key: row.key, id: menu.element!.id, name: menu.element!.name ?? '' });
-                        } },
-                        { label: 'Delete', run: () => { void remove(menu.element!); } },
-                        { label: 'Open in diagram', run: () => {
-                            if (stateDefinitionOf(menu.element!, byId)) void openNativeStateMachine(menu.element!, store, host);
-                            else if (menu.element!['@type'] === 'ViewUsage') store.openView(menu.element!.id);
-                            else store.setTab('diagram');
-                        } },
-                        { label: 'Go to text', run: () => store.goToText(menu.element!) },
-                        ...(canLink(menu.element) ? [{ label: 'Link to a design…', testId: 'v2-menu-design', run: () => setLinking(menu.element!.id) }] : []),
-                        { label: 'Impact', run: () => store.showImpact(menu.element!.id) },
-                    ] : []} />
+                    actions={menu.element ? actionsFor(menu.element) : []} />
             )}
 
             {removalDialog}

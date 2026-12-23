@@ -68,6 +68,14 @@ public final class Matrix {
 			if (!e.metaclass.startsWith("VerificationCase") && !e.metaclass.startsWith("AnalysisCase")) continue;
 			if (e.metaclass.endsWith("Usage") || !used.contains(e)) cases.add(e);
 		}
+		Set<Element> claimed = claimedByModel();
+		List<Element> requirements = requirements(used).stream()
+				.filter(r -> !r.inUsedLibrary() || claimed.contains(r)).toList();
+		// A case of a used library is a column only if it checks a requirement that has a row.
+		Set<Element> listed = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+		listed.addAll(requirements);
+		cases.removeIf(c -> c.inUsedLibrary() && plain.verifications(c).stream()
+				.noneMatch(v -> listed.contains(Model.subjectRequirement(v))));
 		List<ModelEvaluator> evaluators = new ArrayList<>();
 		List<Map<Element, List<Element>>> byCase = new ArrayList<>();
 		for (Element caseElement : cases) {
@@ -85,8 +93,22 @@ public final class Matrix {
 		List<Row> rows = new ArrayList<>();
 		Links links = new Links(sources(model.satisfactions()), targets(model.derivations()),
 				sources(model.refinements()), targets(model.allocations()));
-		for (Element requirement : requirements(used)) rows.add(row(requirement, byCase, evaluators, links));
+		for (Element requirement : requirements) rows.add(row(requirement, byCase, evaluators, links));
 		return new Result(cases.stream().map(this::describe).toList(), rows, plain.designs());
+	}
+
+	/** The requirements that the model itself, not a used library, satisfies or verifies. */
+	private Set<Element> claimedByModel() {
+		Set<Element> claimed = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+		for (Element e : workspace.elements) {
+			if (e.inUsedLibrary()) continue;
+			if (e.metaclass.equals("SatisfyRequirementUsage")) claimed.addAll(ModelEvaluator.satisfied(e));
+		}
+		for (Element c : cases) {
+			if (c.inUsedLibrary()) continue;
+			for (Element verify : plain.verifications(c)) claimed.add(Model.subjectRequirement(verify));
+		}
+		return claimed;
 	}
 
 	private Set<Element> usedDefinitions() {

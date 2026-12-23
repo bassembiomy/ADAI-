@@ -256,7 +256,8 @@ final class TraceRoutes {
 		return ElementView.object("files", files.stream().map(f -> {
 			boolean broken = workspace.diagnostics.stream()
 					.anyMatch(d -> d.code().equals("SYNTAX") && d.file().path.equals(f.path));
-			return ElementView.object("path", f.path, "text", broken ? f.text : Formatter.format(f.text));
+			return ElementView.object("path", f.path, "text",
+					broken || f.isUsedLibrary() ? f.text : Formatter.format(f.text));
 		}).toList());
 	}
 }

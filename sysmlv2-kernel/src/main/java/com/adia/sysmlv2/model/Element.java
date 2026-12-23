@@ -88,6 +88,11 @@ public final class Element {
 		children.add(child);
 	}
 
+	/** True for an element of a used library: an ordinary element that may not be changed. */
+	public boolean inUsedLibrary() {
+		return file != null && file.isUsedLibrary();
+	}
+
 	public boolean isDefinition() {
 		return metaclass.endsWith("Definition") || Metaclasses.isKermlType(metaclass);
 	}

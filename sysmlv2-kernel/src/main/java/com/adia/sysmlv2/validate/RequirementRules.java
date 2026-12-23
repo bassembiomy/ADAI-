@@ -34,8 +34,11 @@ final class RequirementRules extends Rules {
 			if (e.metaclass.equals("SatisfyRequirementUsage")) collect(e, satisfied);
 			else if ("verify".equals(e.role)) collect(e, verified);
 		}
-		for (Element e : workspace.elements) {
-			if (isRequirement(e)) check(e);
+		// Ids of used libraries are taken first, so that a clash is reported where it can be repaired.
+		for (boolean library : new boolean[] { true, false }) {
+			for (Element e : workspace.elements) {
+				if (e.inUsedLibrary() == library && isRequirement(e)) check(e);
+			}
 		}
 		offerIds();
 	}
@@ -44,7 +47,7 @@ final class RequirementRules extends Rules {
 	private void offerIds() {
 		if (unnumbered.isEmpty()) return;
 		List<Element> requirements = workspace.elements.stream()
-				.filter(e -> e.metaclass.startsWith("Requirement")).toList();
+				.filter(e -> e.metaclass.startsWith("Requirement") && !e.inUsedLibrary()).toList();
 		RequirementIds numbering = new RequirementIds(requirements);
 		Set<String> taken = new HashSet<>();
 		for (Element e : workspace.elements) {
@@ -78,7 +81,7 @@ final class RequirementRules extends Rules {
 
 	private void check(Element e) {
 		if (e.declaredShortName == null) {
-			unnumbered.put(workspace.diagnostics.size(), e);
+			if (!e.inUsedLibrary()) unnumbered.put(workspace.diagnostics.size(), e);
 			warn("REQUIREMENT_ID_MISSING", label(e) + " has no requirement id", e);
 		} else if (!ids.add(e.declaredShortName)) {
 			error("REQUIREMENT_ID_DUPLICATE", "requirement id '" + e.declaredShortName + "' is already used", e);

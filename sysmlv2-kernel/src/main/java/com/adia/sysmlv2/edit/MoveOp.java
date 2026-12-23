@@ -51,6 +51,7 @@ final class MoveOp {
 	private Layout.Insertion append(Map<?, ?> op, Element e, String member) {
 		String path = Edits.optionalString(op, "file");
 		if (path == null) path = e.file.path;
+		if (path.startsWith(SourceFile.LIBRARIES)) throw EditEngine.readOnly(path);
 		SourceFile file = context.before.file(path);
 		if (file == null) throw Edits.invalid("no file " + path);
 		return Layout.append(path, file.text, member);

@@ -122,6 +122,11 @@
   shown), my own are created with a form. A file can be linked before any value is chosen (kernel lists such a design; kernel rebuilt).
   SolidWorks and FreeCAD now list named dimensions. Acceptance: parameters.acceptance.spec. v2 and tool host code tests 598/598, design link and
   parameter browser tests 8/8 (all v2 browser tests 80/80 by the executor). SolidWorks dimensions tried with the mock only. In-app help has no page for it.
+- 2026-12-23, user request: own libraries, saved and used in other models, and the standard libraries to choose from (contract LIBRARIES.md, guide
+  LIBRARIES-GUIDE.md). Kernel: `/library/extract`, read-only files below `@libraries/`; host src/libraryShelf (folder of `.kpar` files); UI tab Libraries.
+  The vendored OMG libraries (94 files, package 0.64.0) are the newest published on conda-forge on this date. Acceptance: kernelLibraries, libraries.acceptance.spec.
+  Limits: desktop version (native folder dialog, network share) not tried; the OMG interchange schema could not be downloaded, so `.kpar` follows
+  KerML 10.3 as known and was not exchanged with another tool; `satisfy` and `about` written outside a package do not go into its library.
 - Open: Windows installer built and tried by the user.
 - 2026-12-23, user request (with the drone drawing of a SysML v2 studio as reference): parts, ref parts and items with their lines are made from the
   tree or a selected symbol. General view and overview draw owned usages as symbols: filled or hollow diamond to the owner, "defined by" to the

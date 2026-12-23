@@ -22,8 +22,9 @@ final class MethodRules extends Rules {
 	}
 
 	void run() {
-		if (facts.elements.isEmpty()) return;
-		Element model = facts.elements.get(0);
+		// What is missing in the model as a whole is said at its own first element, not in a used library.
+		Element model = facts.elements.stream().filter(e -> !e.inUsedLibrary()).findFirst().orElse(null);
+		if (model == null) return;
 		boolean useCase = false;
 		boolean context = false;
 		boolean measure = false;

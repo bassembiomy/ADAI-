@@ -12,7 +12,7 @@ import { createToolClient, type ToolClient } from '../client/toolClient';
 import { createDesignLink, EMPTY_LINK, type LinkState } from '../design/link';
 import { newErrors, problemKey } from './problemList';
 
-export type WorkspaceTab = 'diagram' | 'text' | 'problems' | 'parameters' | 'matrix' | 'thread' | 'cm';
+export type WorkspaceTab = 'diagram' | 'text' | 'problems' | 'parameters' | 'libraries' | 'matrix' | 'thread' | 'cm';
 
 export interface RunProgress { done: number; total: number; name: string }
 
@@ -54,6 +54,8 @@ export interface ModelState {
     problem: { key: string; seq: number } | null;
     /** Element the diagram is asked to bring into sight. */
     show: { id: string; seq: number } | null;
+    /** A package the Libraries tab is asked to save. */
+    saving: { id: string; seq: number } | null;
     /** Linked designs: what was read of them and the verdicts that follow. */
     link: LinkState;
 }
@@ -92,7 +94,7 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
     let state: ModelState = {
         files: [], elements: [], byId: new Map(), diagnostics: [], kinds: [], status: { state: 'starting' }, busy: false,
         analyzed: false, analyzedFiles: [], notice: null, canUndo: false, canRedo: false, selectionId: null, selectionAuto: false, viewId: null, tab: 'diagram', reveal: null, impactId: null, run: null, drafts: {},
-        method: false, alert: null, problem: null, show: null, link: EMPTY_LINK,
+        method: false, alert: null, problem: null, show: null, saving: null, link: EMPTY_LINK,
     };
     const listeners = new Set<() => void>();
     const set = (patch: Partial<ModelState>) => {
@@ -289,7 +291,7 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
             running?.abort();
             designs.reset(host.project.designs);
             setDrafts({});
-            set({ files, elements: [], byId: new Map(), diagnostics: [], analyzed: false, notice: null, canUndo: false, canRedo: false, selectionId: null, viewId: null, alert: null, problem: null, show: null });
+            set({ files, elements: [], byId: new Map(), diagnostics: [], analyzed: false, notice: null, canUndo: false, canRedo: false, selectionId: null, viewId: null, alert: null, problem: null, show: null, saving: null });
             scheduleAnalyze();
         },
         /** Applies one kernel edit. Resolves to null when it was refused. `history: false` for derived text. */
@@ -367,6 +369,19 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
             commit(files, undefined, extras, base && (project => withBase(project, base.to)));
             scheduleAnalyze();
         },
+        /** Uses, updates and removes libraries: one undoable step, after the edits under way. False: `base` is not the model any more. */
+        replaceFiles(base: KernelFile[], files: KernelFile[]): Promise<boolean> {
+            const run = () => {
+                if (state.files !== base) return false;
+                store.restore(files);
+                return true;
+            };
+            const next = queue.then(run, run);
+            queue = next;
+            return next;
+        },
+        saveAsLibrary: (id: string) => set({ saving: { id, seq: ++reveals }, tab: 'libraries' }),
+        savingShown: () => set({ saving: null }),
         /** Keeps editor text until it is applied or discarded; `null` discards. */
         setDraft(path: string, draft: { base: string; value: string } | null) {
             const { [path]: _old, ...rest } = state.drafts;

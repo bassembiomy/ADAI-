@@ -18,7 +18,7 @@ const ALLOWED_INVOKE_CHANNELS = [
   'project-save-snapshot', 'project-reload-snapshot',
   'pattern-store-get', 'pattern-store-list',
   'requirement-attachment-pick', 'requirement-attachment-open',
-  'sysmlv2:request', 'sysmlv2:status', 'sysmlv2:tools',
+  'sysmlv2:request', 'sysmlv2:status', 'sysmlv2:tools', 'sysmlv2:libraries',
 ];
 
 const ALLOWED_ON_CHANNELS = [

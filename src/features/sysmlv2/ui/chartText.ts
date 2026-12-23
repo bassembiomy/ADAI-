@@ -7,7 +7,7 @@
 import { useEffect, useRef } from 'react';
 import type { KernelElement, KernelFile } from '../client/types';
 import type { StateData, TransitionData, JunctionData } from '../../../types/sm_types';
-import { quoteName } from './model';
+import { quoteName, isReadOnly } from './model';
 import { nativeId } from './stateMachine';
 import type { ModelStore } from './store';
 
@@ -202,7 +202,7 @@ export function useChartTextSync(stateMachines: Record<string, unknown>, store: 
         const timer = setTimeout(async () => {
             const errorsIn = (diagnostics: { severity: string }[]) => diagnostics.filter(item => item.severity === 'error').length;
             for (const definition of store.getState().elements) {
-                if (definition.isLibrary || definition['@type'] !== 'StateDefinition') continue;
+                if (isReadOnly(definition) || definition['@type'] !== 'StateDefinition') continue;
                 const id = nativeId(definition);
                 const chart = id ? stateMachines[id] as Chart | undefined : undefined;
                 if (!chart?.states?.length) continue;

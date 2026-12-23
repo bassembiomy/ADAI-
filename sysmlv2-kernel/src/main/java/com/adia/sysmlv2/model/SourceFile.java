@@ -13,6 +13,13 @@ public final class SourceFile {
 		this.text = text;
 	}
 
+	/** Folder of the used libraries in a project; its files are read-only (docs/sysmlv2/LIBRARIES.md). */
+	public static final String LIBRARIES = "@libraries/";
+
+	public boolean isUsedLibrary() {
+		return path.startsWith(LIBRARIES);
+	}
+
 	public boolean isKerml() {
 		return path.endsWith(".kerml");
 	}

@@ -3,8 +3,11 @@ package com.adia.sysmlv2.edit;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 
 import com.adia.sysmlv2.api.ApiException;
 import com.adia.sysmlv2.library.Library;
@@ -25,19 +28,43 @@ public final class EditEngine {
 	/** Applies one operation; a refusal says why and what to do instead. */
 	public EditResult apply(List<SourceFile> files, Map<?, ?> op) {
 		try {
-			return perform(files, op);
+			EditResult result = perform(files, op);
+			requireLibrariesUnchanged(files, result.files());
+			return result;
 		} catch (ApiException e) {
 			throw explained(e);
 		}
 	}
 
-	private static ApiException explained(ApiException e) {
+	static ApiException explained(ApiException e) {
 		Advice.Refusal advice = Advice.refusal(e.code);
 		if (advice == null) return e;
 		Map<String, Object> details = new LinkedHashMap<>(e.details);
 		details.putIfAbsent("reason", advice.reason());
 		details.putIfAbsent("fix", advice.fix());
 		return new ApiException(e.status, e.code, e.getMessage(), details, e.extra);
+	}
+
+	static ApiException readOnly(String path) {
+		return Edits.refused("LIBRARY_READ_ONLY", "'" + path + "' belongs to a used library, which is read-only");
+	}
+
+	/** Whatever an operation did, no file of a used library may have been changed, added or removed. */
+	private static void requireLibrariesUnchanged(List<SourceFile> before, List<SourceFile> after) {
+		Map<String, String> old = libraryTexts(before);
+		Map<String, String> now = libraryTexts(after);
+		if (old.equals(now)) return;
+		Set<String> paths = new LinkedHashSet<>(old.keySet());
+		paths.addAll(now.keySet());
+		throw readOnly(paths.stream().filter(p -> !Objects.equals(old.get(p), now.get(p))).findFirst().orElseThrow());
+	}
+
+	private static Map<String, String> libraryTexts(List<SourceFile> files) {
+		Map<String, String> result = new LinkedHashMap<>();
+		for (SourceFile file : files) {
+			if (file.isUsedLibrary()) result.put(file.path, file.text);
+		}
+		return result;
 	}
 
 	private EditResult perform(List<SourceFile> files, Map<?, ?> op) {
@@ -79,6 +106,7 @@ public final class EditEngine {
 		int at = indexOf(files, path);
 		if (at < 0) throw Edits.invalid("no file " + path);
 		if (!(op.get("text") instanceof String text)) throw Edits.invalid("'text' must be a string");
+		if (files.get(at).isUsedLibrary() && !files.get(at).text.equals(text)) throw readOnly(path);
 		List<SourceFile> result = new ArrayList<>(files);
 		result.set(at, new SourceFile(path, text));
 		return reparsed(result);
@@ -86,6 +114,7 @@ public final class EditEngine {
 
 	private EditResult addFile(List<SourceFile> files, Map<?, ?> op) {
 		String path = Edits.requiredString(op, "path");
+		if (path.startsWith(SourceFile.LIBRARIES)) throw readOnly(path);
 		boolean extension = path.endsWith(".sysml") || path.endsWith(".kerml");
 		if (!extension || path.startsWith("/") || path.contains("\\") || path.contains("..") || path.contains(":")) {
 			throw Edits.invalid("a file needs a relative .sysml or .kerml path");
@@ -99,6 +128,7 @@ public final class EditEngine {
 	private EditResult removeFile(List<SourceFile> files, Map<?, ?> op) {
 		int at = indexOf(files, Edits.requiredString(op, "path"));
 		if (at < 0) throw Edits.invalid("no such file");
+		if (files.get(at).isUsedLibrary()) throw readOnly(files.get(at).path);
 		List<SourceFile> result = new ArrayList<>(files);
 		result.remove(at);
 		return reparsed(result);

@@ -28,7 +28,7 @@ final class References {
 	}
 
 	/** The steps of a feature chain; each is a possibly qualified name. */
-	private static List<List<Ref.Segment>> steps(Ref ref) {
+	static List<List<Ref.Segment>> steps(Ref ref) {
 		List<List<Ref.Segment>> result = new ArrayList<>(1);
 		int from = 0;
 		for (int i = 1; i <= ref.segments.size(); i++) {
@@ -40,7 +40,7 @@ final class References {
 		return result;
 	}
 
-	private static Element denoted(List<Ref.Segment> step) {
+	static Element denoted(List<Ref.Segment> step) {
 		return step.get(step.size() - 1).target;
 	}
 

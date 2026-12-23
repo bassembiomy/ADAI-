@@ -3,11 +3,12 @@ import { v4 as uuid } from 'uuid';
 import type { KernelElement } from '../client/types';
 import type { SysmlV2HostProps } from '../project/host';
 import type { ModelStore } from './store';
+import { isReadOnly } from './model';
 
 export const NATIVE_METADATA = 'ADIA::NativeStateMachine';
 
 export function stateDefinitionOf(element: KernelElement, byId: Map<string, KernelElement>): KernelElement | null {
-    if (element.isLibrary) return null;
+    if (isReadOnly(element)) return null;
     if (element['@type'] === 'StateDefinition') return element;
     if (element['@type'] !== 'StateUsage' && element['@type'] !== 'ExhibitStateUsage') return null;
     const typed = element.types.map(ref => byId.get(ref.targetId ?? '')).find(type => type?.['@type'] === 'StateDefinition');

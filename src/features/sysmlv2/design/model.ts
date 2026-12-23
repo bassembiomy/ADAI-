@@ -1,4 +1,5 @@
 /** Pure helpers of the design link: the metadata in the model, file places and the text written back into a design. */
+import { isReadOnly } from '../ui/model';
 import type { DesignQuantity, ToolRequest } from '../client/toolClient';
 import type { Design, DesignValues, KernelElement, MatrixResult } from '../client/types';
 import type { DesignEvidence } from '../project/types';
@@ -16,7 +17,7 @@ export const sourceOf = (element: KernelElement): SourceLink | null => {
     return values ? { toolName: String(values.toolName ?? ''), uri: String(values.uri ?? ''), configuration: String(values.configuration ?? '') } : null;
 };
 
-export const canLink = (element: KernelElement) => /^(Part|Item)(Usage|Definition)$/.test(element['@type']) && !element.isLibrary;
+export const canLink = (element: KernelElement) => /^(Part|Item)(Usage|Definition)$/.test(element['@type']) && !isReadOnly(element);
 
 export interface PartAttribute { name: string; element: KernelElement; own: boolean }
 

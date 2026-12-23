@@ -14,7 +14,7 @@ export const SYSML_V2_HELP_TOPICS: Record<string, HelpTopic> = {
       },
       {
         id: 'tree', title: 'The model tree',
-        body: 'A SysML v2 project opens in the SysML v2 Model tab. The tree groups elements into Structure, Behavior, Requirements, Analysis, Verification, Views & Viewpoints and Digital Thread, plus Containment and Libraries. The workspace has the tabs Diagrams, Text, Verification Matrix, Digital Thread and Configuration.',
+        body: 'A SysML v2 project opens in the SysML v2 Model tab. The tree groups elements into Structure, Behavior, Requirements, Analysis, Verification, Views & Viewpoints and Digital Thread, plus Containment and Libraries. The workspace has the tabs Diagrams, Text, Problems, Parameters, Libraries, Verification Matrix, Digital Thread and Configuration.',
         sources: ['src/features/sysmlv2/ui/SysmlV2Explorer.tsx', 'src/features/sysmlv2/ui/SysmlV2Workspace.tsx'],
       },
       {
@@ -31,6 +31,16 @@ export const SYSML_V2_HELP_TOPICS: Record<string, HelpTopic> = {
         id: 'problems', title: 'Problems and how to fix them',
         body: 'The Problems tab lists every message of the model, errors first, with the element and the place. Select a message to read why it matters and how to fix it, then use "Show in diagram" or "Go to text". Where a mistake has a clear repair, such as a misspelled name, a missing semicolon or a requirement without an id, a button says what it will change: in the alert, in the detail of a message and in the properties panel. One click changes the text, and Undo takes it back. The button is off while the model is busy or the file has text that is not applied. Messages that need your decision have no button. Filter by severity or category, search, or export the list as CSV. The count of errors and warnings above the workspace opens the tab. When a change of yours brings a new error, an alert explains it; warnings and information do not interrupt. Elements with an error or warning are marked in the tree and on diagrams. Tick "MagicGrid checks" to add the checks of the modelling method, which are information only and are saved with the project.',
         sources: ['src/features/sysmlv2/ui/panels/ProblemsPanel.tsx', 'src/features/sysmlv2/ui/Problems.tsx'],
+      },
+      {
+        id: 'parameters', title: 'Parameters shared with a design',
+        body: 'The Parameters tab says which of your values equals which value of a linked design. Choose "Link to a design…" first. Then pick one of your parameters under "Mine", one under "In the design" and a direction, and choose "Add". "design → model" reads the value from the design; "model → design" gives yours to the design, which needs a value in the model and your permission. When the design tool gives a plain number, state its unit. "New parameter…" adds an attribute to the part. "Delete" removes a pair. The list on the right shows everything the design offers.',
+        sources: ['src/features/sysmlv2/design/ParametersPanel.tsx'],
+      },
+      {
+        id: 'libraries', title: 'Libraries',
+        body: 'The Libraries tab has three parts. "Used in this model" lists your libraries in this model, with Update and Remove. "My libraries" is a folder of .kpar files on this computer or a shared drive: "Save a package as library…" (also in the menu of a package in the tree) saves a package with a version, "Use" puts it into the model, "Open for editing" lets you change it and save a new version, and "Export" and "Import" exchange files with other people and tools. "Standard libraries" lists the SysML v2 libraries; search them and choose "Import into model". A used library stands under Libraries in the tree and cannot be changed there; you can still use its elements as types and in relationships. Update and Remove first tell you what the model would lose. A library that refers to something outside its package is not saved until you move that element into the package or into another library. Undo takes back Use, Update and Remove in the model; it does not change the folder.',
+        sources: ['src/features/sysmlv2/libraries/LibrariesPanel.tsx', 'src/features/sysmlv2/libraries/actions.ts'],
       },
       {
         id: 'requirements', title: 'Requirements and constraints',

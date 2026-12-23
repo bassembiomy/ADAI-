@@ -8,6 +8,7 @@ import java.util.Map;
 import com.adia.sysmlv2.Version;
 import com.adia.sysmlv2.edit.EditEngine;
 import com.adia.sysmlv2.edit.EditResult;
+import com.adia.sysmlv2.edit.LibraryExtract;
 import com.adia.sysmlv2.library.Library;
 import com.adia.sysmlv2.model.Element;
 import com.adia.sysmlv2.resolve.Workspace;
@@ -40,6 +41,7 @@ final class ModelRoutes {
 		router.add("GET", "/adia/v1/library/search", this::search);
 		router.add("POST", "/adia/v1/analyze", this::analyze);
 		router.add("POST", "/adia/v1/edit", this::edit);
+		router.add("POST", "/adia/v1/library/extract", this::extract);
 	}
 
 	private Object health(Request request) {
@@ -97,6 +99,12 @@ final class ModelRoutes {
 		if (result.createdId() != null) out.put("createdId", result.createdId());
 		if (result.idMap() != null) out.put("idMap", result.idMap());
 		return out;
+	}
+
+	private Object extract(Request request) {
+		Map<?, ?> body = request.object();
+		if (!(body.get("elementId") instanceof String id)) throw ApiException.badRequest("'elementId' must be a string");
+		return LibraryExtract.run(library, Request.files(body), id);
 	}
 
 	private static Map<String, Object> analysis(Workspace workspace, boolean method) {

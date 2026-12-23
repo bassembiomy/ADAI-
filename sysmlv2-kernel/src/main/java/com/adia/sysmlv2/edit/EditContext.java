@@ -24,8 +24,15 @@ final class EditContext {
 		this.before = new Snapshot(library, files);
 	}
 
-	/** A user element named by the operation. */
+	/** A user element named by the operation, which the operation is going to change. */
 	Element target(Map<?, ?> op, String key) {
+		Element e = element(op, key);
+		if (e.inUsedLibrary()) throw EditEngine.readOnly(e.file.path);
+		return e;
+	}
+
+	/** A user element named by the operation, wherever it is. */
+	Element element(Map<?, ?> op, String key) {
 		String id = Edits.requiredString(op, key);
 		Element e = before.element(id);
 		if (e == null) {

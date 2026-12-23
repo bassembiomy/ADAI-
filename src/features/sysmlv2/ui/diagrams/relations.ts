@@ -1,6 +1,6 @@
 /** Which relationships may be made from one element to another, by a drag, a drop or the relationship dialog. */
 import type { CreateOp, EditOp, KernelElement, KernelFile, KindInfo } from '../../client/types';
-import { ancestors, appendedBody, canOwn, childrenOf, isDefinition, isPackage, quoteName, referenceName } from '../model';
+import { ancestors, appendedBody, canOwn, childrenOf, isDefinition, isPackage, isReadOnly, quoteName, referenceName } from '../model';
 import { notationFor } from '../notation/notation';
 import type { DiagramEdge } from './projection';
 
@@ -76,7 +76,8 @@ export function relationOptions(
     source: KernelElement, target: KernelElement, kinds: KindInfo[], byId: Index,
     context: KernelElement | null = null, files: KernelFile[] = [],
 ): RelationOption[] {
-    if (source.id === target.id || source.isLibrary) return [];
+    // A library element is a type or an end of a relationship, never the one that is changed.
+    if (source.id === target.id || isReadOnly(source)) return [];
     const name = (element: KernelElement) => referenceName(element, byId);
     const options: RelationOption[] = [];
     const set = (id: string, label: string, field: 'specializes' | 'typedBy' | 'redefines', present: KernelElement['types']) => {
@@ -102,7 +103,7 @@ export function relationOptions(
                 op: { type: 'create', ownerId: source.id, kind: id, name: usageName(target, source, byId), typedBy: target.id },
             });
         }
-    } else if (usage(target) && !target.role && !target.ends.length && (isPackage(byId.get(target.ownerId ?? '') ?? target) || !target.ownerId)
+    } else if (usage(target) && !isReadOnly(target) && !target.role && !target.ends.length && (isPackage(byId.get(target.ownerId ?? '') ?? target) || !target.ownerId)
         && !sourceOwners.some(item => item.id === target.id) && owns.some(id => kinds.find(kind => kind.kind === id)?.metaclass === target['@type'])) {
         options.push({ id: 'own', label: `Own ${target.name} (moves it into ${source.name})`, op: { type: 'move', id: target.id, ownerId: source.id } });
     }

@@ -237,6 +237,12 @@ public final class Advice {
 				"Check the names and expressions you entered, for example '1.0 + 2' or 'x > 1'.");
 		refuse("BAD_REQUEST", "The request is not in the form the kernel expects, so it cannot be carried out.",
 				"Send the operation with the documented fields, for example {\"type\":\"rename\",\"id\":\"...\",\"name\":\"...\"}.");
+		refuse("LIBRARY_READ_ONLY", "The files below '@libraries/' are the copy of a used library, which every model that uses it shares.",
+				"Specialize or redefine the element in your own package, or change the library where it is kept and update it in this model.");
+		refuse("NOT_A_PACKAGE", "A library is made of one named package and everything in it.",
+				"Select a named package of your model and take that out as a library.");
+		refuse("LIBRARY_INCOMPLETE", "The package cannot be written as a text of its own that means the same as in the model.",
+				"Move what it depends on into the package, or name the elements it uses by their full qualified name, and try again.");
 		refuse("TOO_COMPLEX", "The model is nested more deeply than the kernel can follow.",
 				"Move deeply nested members into separate definitions and use them as types.");
 	}

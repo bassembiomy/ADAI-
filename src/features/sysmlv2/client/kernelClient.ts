@@ -4,7 +4,7 @@
  */
 import type {
   AnalyzeResult, ApiRecord, CaseResults, DesignValues, Diagnostic, EditOp, EditResult, EvaluateResult, ExpressionResult,
-  ExternalAccess, ExternalAccessOptions, ExternalLink, HealthInfo, ImpactResult, KernelElement, KernelFile, KernelStatus, KindInfo, MatrixResult,
+  ExternalAccess, ExternalAccessOptions, ExternalLink, ExtractedLibrary, HealthInfo, ImpactResult, KernelElement, KernelFile, KernelStatus, KindInfo, MatrixResult,
   MergeResult, Overrides, Page, ThreadResult,
 } from './types';
 
@@ -179,6 +179,9 @@ export function createKernelClient(transport: KernelTransport = defaultTransport
         throw error;
       }
     },
+    /** An analysis of files that are only considered; it does not replace the one of the model. */
+    preview: (files: KernelFile[]) => post<AnalyzeResult>('/adia/v1/analyze', { files }),
+    extractLibrary: (files: KernelFile[], elementId: string) => post<ExtractedLibrary>('/adia/v1/library/extract', { files, elementId }),
     edit: (files: KernelFile[], op: EditOp) => post<EditResult>('/adia/v1/edit', { files, op }),
     evaluate: (files: KernelFile[], targetId: string, overrides?: Overrides, design?: DesignValues) =>
       post<EvaluateResult>('/adia/v1/evaluate', { files, targetId, overrides, design }),

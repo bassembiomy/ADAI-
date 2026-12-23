@@ -33,6 +33,13 @@ export function areaOf(element: Pick<KernelElement, '@type'>): Area | null {
     return AREA_EXACT[type] ?? AREA_BY_BASE[type.replace(/(Definition|Usage)$/, '')] ?? null;
 }
 
+/** A file of a used library: `@libraries/<Name>@<version>/<file>` (docs/sysmlv2/LIBRARIES.md). */
+export const isLibraryPath = (path: string) => path.startsWith('@libraries/');
+/** The files of the model itself. */
+export const userFiles = (files: KernelFile[]) => files.filter(file => !isLibraryPath(file.path));
+/** Of a standard or a used library: shown and referred to, never changed. */
+export const isReadOnly = (element: Pick<KernelElement, 'isLibrary' | 'file'>) => element.isLibrary || isLibraryPath(element.file);
+
 export const isDefinition = (element: KernelElement) =>
     notationFor(element['@type']).shape === 'definition';
 export const isPackage = (element: KernelElement) => /^(Library)?Package$|^Namespace$/.test(element['@type']);
@@ -224,9 +231,9 @@ export function endChoices(owner: KernelElement | undefined, elements: KernelEle
 export function defaultOwner(kind: KindInfo, selectionId: string | null, elements: KernelElement[], kinds: KindInfo[]): KernelElement | null {
     const byId = new Map(elements.map(element => [element.id, element]));
     let selected = selectionId ? byId.get(selectionId) ?? null : null;
-    while (selected && (selected.isLibrary || !canOwn(kind, selected, kinds))) selected = selected.ownerId ? byId.get(selected.ownerId) ?? null : null;
+    while (selected && (isReadOnly(selected) || !canOwn(kind, selected, kinds))) selected = selected.ownerId ? byId.get(selected.ownerId) ?? null : null;
     if (selected) return selected;
-    const allowed = elements.filter(element => !element.isLibrary && canOwn(kind, element, kinds));
+    const allowed = elements.filter(element => !isReadOnly(element) && canOwn(kind, element, kinds));
     const packages = allowed.filter(isPackage);
     const area = areaOf({ '@type': kind.metaclass });
     return packages.find(element => element.name === (area && PACKAGE_FOR_AREA[area])) ?? packages[0] ?? (kind.ownerKinds?.length ? allowed[0] ?? null : null);

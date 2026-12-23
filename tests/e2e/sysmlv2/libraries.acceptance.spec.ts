@@ -41,6 +41,7 @@ const ROBOT = `package Robot {
 	part arm { part motor : Drives::Motor; }
 	requirement <'R-1'> light { doc /* The motor shall not exceed 15 kg. */ subject m : Drives::Motor; require constraint { m.mass <= 15 [kg] } }
 	satisfy light by arm.motor;
+	verification def Check { subject m : Drives::Motor; objective { verify light; } }
 }
 `;
 

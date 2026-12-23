@@ -68,8 +68,12 @@ final class CreateOp {
 
 	private String targetFile() {
 		String path = Edits.optionalString(op, "file");
-		if (path == null && !context.before.files.isEmpty()) path = context.before.files.get(0).path;
+		if (path == null) {
+			path = context.before.files.stream().filter(f -> !f.isUsedLibrary()).map(f -> f.path).findFirst()
+					.orElse(null);
+		}
 		if (path == null || context.before.file(path) == null) throw Edits.invalid("no file to create in");
+		if (path.startsWith(SourceFile.LIBRARIES)) throw EditEngine.readOnly(path);
 		return path;
 	}
 

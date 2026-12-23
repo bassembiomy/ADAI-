@@ -4,6 +4,7 @@ import type { Diagnostic } from '../client/types';
 import type { SysmlV2HostProps } from '../project/host';
 import { useSysmlV2Model, type ModelStore } from './store';
 import { Advice } from './Problems';
+import { isLibraryPath, userFiles } from './model';
 
 const offsetOf = (text: string, line: number, column: number) => {
     let offset = 0;
@@ -25,8 +26,10 @@ const freePath = (name: string, taken: Set<string>) => {
 
 export function TextEditor({ host, store: injected }: { host: SysmlV2HostProps; store?: ModelStore }) {
     const { files, diagnostics, reveal, drafts, store, edit } = useSysmlV2Model(host, injected);
-    const [path, setPath] = useState(() => reveal?.file ?? files[0]?.path ?? '');
-    const file = files.find(item => item.path === path) ?? files[0];
+    const [path, setPath] = useState(() => reveal?.file ?? userFiles(files)[0]?.path ?? '');
+    const file = files.find(item => item.path === path) ?? userFiles(files)[0] ?? files[0];
+    /** A file of a used library is shown, not edited. */
+    const readOnly = !!file && isLibraryPath(file.path);
     // Unapplied text lives in the store, so it survives tab and file changes and a kernel restart.
     const draft = file ? drafts[file.path] : undefined;
     const mine = draft && draft.value !== file!.text ? draft : null;
@@ -86,12 +89,12 @@ export function TextEditor({ host, store: injected }: { host: SysmlV2HostProps; 
     return (
         <div className="v2-text">
             <div className="v2-toolbar">
-                {files.map(item => (
-                    <button type="button" key={item.path} className="ui-control v2-button" aria-pressed={item.path === file?.path} onClick={() => setPath(item.path)}>{item.path}{drafts[item.path] && <span className="v2-warning"> (unapplied)</span>}</button>
+                {[...userFiles(files), ...files.filter(item => isLibraryPath(item.path))].map(item => (
+                    <button type="button" key={item.path} className="ui-control v2-button" aria-pressed={item.path === file?.path} onClick={() => setPath(item.path)}>{item.path}{isLibraryPath(item.path) && <span className="v2-muted"> (read only)</span>}{drafts[item.path] && <span className="v2-warning"> (unapplied)</span>}</button>
                 ))}
                 <input aria-label="New file name" placeholder="new file name" value={newPath} onChange={event => setNewPath(event.target.value)} />
                 <button type="button" className="ui-control v2-button" disabled={!newPath.trim()} onClick={() => { void add(newPath.trim()); }}>Add file</button>
-                <button type="button" className="ui-control v2-button" disabled={files.length < 2 || !file}
+                <button type="button" className="ui-control v2-button" disabled={userFiles(files).length < 2 || !file || readOnly}
                     onClick={() => { if (window.confirm(`Remove ${file!.path} from the project?`)) void edit({ type: 'removeFile', path: file!.path }).then(done => { if (done) store.setDraft(file!.path, null); }); }}>Remove file</button>
                 <label className="ui-control v2-button">Import
                     <input type="file" accept=".sysml,.kerml" data-testid="v2-import" className="v2-hidden" onChange={event => {
@@ -111,12 +114,12 @@ export function TextEditor({ host, store: injected }: { host: SysmlV2HostProps; 
             )}
             <div className="v2-code">
                 <pre ref={gutter} aria-hidden="true">{numbers}</pre>
-                <textarea ref={area} data-testid="v2-text-editor" aria-label="SysML v2 text" spellCheck={false} wrap="off" value={value}
+                <textarea ref={area} data-testid="v2-text-editor" aria-label="SysML v2 text" spellCheck={false} wrap="off" value={value} readOnly={readOnly}
                     onScroll={event => { if (gutter.current) gutter.current.scrollTop = event.currentTarget.scrollTop; }}
                     onChange={event => setDraft(event.target.value)}
                     onKeyDown={event => {
                         if (event.key === 's' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); event.stopPropagation(); void apply(); }
-                        if (event.key !== 'Tab' || event.shiftKey) return;
+                        if (readOnly || event.key !== 'Tab' || event.shiftKey) return;
                         event.preventDefault();
                         const node = event.currentTarget;
                         node.setRangeText('\t', node.selectionStart, node.selectionEnd, 'end');

@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import type { CreateOp, KernelElement, KindInfo } from '../client/types';
 import type { ModelStore, Notice } from './store';
 import { Refusal } from './Problems';
-import { ancestors, appendedBody, canOwn, defaultOwner, endChoices, isDefinition, isPackage, nameList, quoteName, referenceName } from './model';
+import { ancestors, appendedBody, canOwn, defaultOwner, endChoices, isDefinition, isPackage, nameList, quoteName, referenceName, isReadOnly } from './model';
 import { notationFor } from './notation/notation';
 import { TypePicker, writtenTypes } from './TypePicker';
 import { targetFile } from './offers';
@@ -63,7 +63,7 @@ export function CreateDialog({ kind, ownerId, preset, store, onClose, onCreated 
     const definitionKind = kinds.find(item => item.kind === DEFINITION_OF[kind.metaclass]);
     /** A plain name that no element of the model has. It may still be in the libraries: that is looked up before creating. */
     const unknownType = !!definitionKind && /^[A-Za-z_]\w*$/.test(type.trim()) && !elements.some(element => element.name === type.trim() || element.shortName === type.trim());
-    const owners = elements.filter(element => !element.isLibrary && fits(element) && canOwn(kind, element, kinds));
+    const owners = elements.filter(element => !isReadOnly(element) && fits(element) && canOwn(kind, element, kinds));
     const ends = endChoices(byId.get(owner), elements, byId);
 
     const submit = async (event: React.FormEvent) => {

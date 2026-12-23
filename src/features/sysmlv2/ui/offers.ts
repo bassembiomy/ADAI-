@@ -1,6 +1,6 @@
 /** What can be added where: the offered kinds, how a search ranks them and what is listed first for an owner. */
 import type { KernelElement, KernelFile, KindGroup, KindInfo } from '../client/types';
-import { canOwn, isPackage } from './model';
+import { canOwn, isPackage, isReadOnly, userFiles } from './model';
 
 export const GROUP_NAMES: Record<KindGroup, string> = {
     package: 'Packages', structure: 'Structure', connection: 'Connections', behavior: 'Behavior', state: 'States', case: 'Cases',
@@ -9,19 +9,20 @@ export const GROUP_NAMES: Record<KindGroup, string> = {
 };
 
 const isKermlPath = (path: string) => /\.kerml$/.test(path);
-export const kermlFile = (files: KernelFile[]) => files.find(file => isKermlPath(file.path))?.path;
+export const kermlFile = (files: KernelFile[]) => userFiles(files).find(file => isKermlPath(file.path))?.path;
 /** The file a top-level element of this kind goes to. */
-export const targetFile = (kind: KindInfo, files: KernelFile[]) => (kind.language === 'kerml' ? kermlFile(files) : undefined) ?? files[0]?.path;
+export const targetFile = (kind: KindInfo, files: KernelFile[]) => (kind.language === 'kerml' ? kermlFile(files) : undefined) ?? userFiles(files)[0]?.path;
 
 /** `filePath`: where the new text would go. The kernel refuses KerML outside .kerml files. */
 export function offeredKinds(owner: KernelElement | null, kinds: KindInfo[], filePath: string | undefined): KindInfo[] {
+    if (owner && isReadOnly(owner)) return [];
     return kinds.filter(kind => canOwn(kind, owner, kinds) && (kind.language !== 'kerml' || isKermlPath(filePath ?? '')));
 }
 
 /** Kinds that have somewhere to go in this model, at the top level or inside one of its elements. */
 export function creatableKinds(kinds: KindInfo[], elements: KernelElement[], files: KernelFile[]): KindInfo[] {
     // One element per metaclass and file is enough to decide.
-    const owners = [...new Map(elements.filter(element => !element.isLibrary).map(element => [`${element['@type']} ${element.file}`, element])).values()];
+    const owners = [...new Map(elements.filter(element => !isReadOnly(element)).map(element => [`${element['@type']} ${element.file}`, element])).values()];
     return kinds.filter(kind => offeredKinds(null, kinds, targetFile(kind, files)).includes(kind)
         || owners.some(owner => offeredKinds(owner, kinds, owner.file).includes(kind)));
 }

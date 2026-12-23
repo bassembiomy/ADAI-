@@ -4,7 +4,7 @@ import { v4 as uuid } from 'uuid';
 import type { KernelFile, MatrixCell, MatrixResult, MatrixRow, Verdict } from '../../client/types';
 import { runVerificationCases } from '../../verification/runVerification';
 import { latestRecord, verificationSignature, withRecord } from '../../verification/evidence';
-import { appendedBody, childrenOf, displayName, isDefinition, isPackage, referenceName } from '../model';
+import { appendedBody, childrenOf, displayName, isDefinition, isPackage, isReadOnly, referenceName, userFiles } from '../model';
 import { useSysmlV2Model } from '../store';
 import { AttachWizard } from './AttachWizard';
 import { DesignDialog } from '../../design/DesignDialog';
@@ -143,9 +143,9 @@ export function MatrixPanel({ host, store }: PanelProps) {
         const target = byId.get(element);
         if (!kind || !requirement || !target) return;
         let owner = byId.get(requirement.ownerId ?? '');
-        while (owner && !isPackage(owner)) owner = byId.get(owner.ownerId ?? '');
+        while (owner && (!isPackage(owner) || isReadOnly(owner))) owner = byId.get(owner.ownerId ?? '');
         const result = await edit({
-            type: 'create', ownerId: owner?.id ?? null, ...(owner ? {} : { file: requirement.file }), kind: kind.kind,
+            type: 'create', ownerId: owner?.id ?? null, ...(owner ? {} : { file: isReadOnly(requirement) ? userFiles(files)[0].path : requirement.file }), kind: kind.kind,
             source: referenceName(requirement, byId), target: referenceName(target, byId),
         });
         if (result) setPicked(null);

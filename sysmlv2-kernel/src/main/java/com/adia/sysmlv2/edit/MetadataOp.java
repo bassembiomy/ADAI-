@@ -42,8 +42,9 @@ final class MetadataOp {
 	}
 
 	EditResult set(Map<?, ?> op) {
-		Element e = context.target(op, "id");
+		Element e = context.element(op, "id");
 		Element definition = definition(e, op);
+		requireWritable(e, definition);
 		if (usages(e, definition).isEmpty()) {
 			List<Element> applied = appliedAbout(e, definition);
 			// A usage shared with other elements is detached below and replaced by an owned one.
@@ -86,8 +87,9 @@ final class MetadataOp {
 	}
 
 	EditResult remove(Map<?, ?> op) {
-		Element e = context.target(op, "id");
+		Element e = context.element(op, "id");
 		Element definition = definition(e, op);
+		requireWritable(e, definition);
 		List<Element> owned = usages(e, definition);
 		List<Element> applied = appliedAbout(e, definition);
 		if (owned.isEmpty() && applied.isEmpty()) throw Edits.invalid("the element has no such metadata");
@@ -98,6 +100,13 @@ final class MetadataOp {
 			EditContext.requireUnchanged(context.before, e, after, after.element(e.id));
 		}
 		return EditContext.result(after, null, null);
+	}
+
+	/** Metadata of a library element can only be changed where the model itself applies it from outside. */
+	private void requireWritable(Element e, Element definition) {
+		if (e.inUsedLibrary() && appliedAbout(e, definition).stream().allMatch(Element::inUsedLibrary)) {
+			throw EditEngine.readOnly(e.file.path);
+		}
 	}
 
 	/** Usages elsewhere that name the element after 'about'. */

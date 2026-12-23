@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import type { EvaluateResult, ExpressionResult, KernelElement, SetField } from '../client/types';
 import type { SysmlV2HostProps } from '../project/host';
 import { useSysmlV2Model, type ModelStore } from './store';
-import { appendedBody, childrenOf, displayName, isDefinition, isPackage, nameList } from './model';
+import { appendedBody, childrenOf, displayName, isDefinition, isPackage, nameList, isReadOnly } from './model';
 import { COMPOSABLE, elementKeyword, notationFor } from './notation/notation';
 import { TypePicker } from './TypePicker';
 import { DesignSection } from '../design/DesignViews';
@@ -93,6 +93,7 @@ export function Inspector({ store: injected, ...host }: SysmlV2HostProps & { sto
     const mine = diagnostics.filter(diagnostic => diagnostic.elementId === element.id);
     const meta = (name: string) => element.metadata.find(item => item.type.split('::').pop() === name);
     const text = (value: unknown) => String(value ?? '').split('::').pop()!;
+    const readOnly = isReadOnly(element);
 
     return (
         <aside className="v2-inspector ui-card" data-testid="v2-inspector">
@@ -101,6 +102,8 @@ export function Inspector({ store: injected, ...host }: SysmlV2HostProps & { sto
                 <strong>{displayName(element, byId)}</strong>
                 <small className="v2-muted">{element.qualifiedName}</small>
             </header>
+            {readOnly && <p className="v2-muted" data-testid="v2-readonly">Part of a library: read only.</p>}
+            <fieldset className="v2-fieldset" disabled={readOnly}>
 
             {!note && <Field label="Name" testId="v2-field-name" value={element.declaredName ?? ''}
                 onCommit={name => { if (name.trim()) void edit({ type: 'rename', id: element.id, name: name.trim() }); }} />}
@@ -206,6 +209,8 @@ export function Inspector({ store: injected, ...host }: SysmlV2HostProps & { sto
                     ))}
                 </section>
             )}
+
+            </fieldset>
 
             {stateDefinitionOf(element, byId) && (
                 <button type="button" className="ui-control v2-button v2-primary" onClick={() => { void openNativeStateMachine(element, store, host); }}>Open in state machine</button>

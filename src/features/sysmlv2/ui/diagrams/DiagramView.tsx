@@ -5,7 +5,7 @@ import type { KernelElement, KindInfo } from '../../client/types';
 import type { Layout } from '../../project/types';
 import type { SysmlV2HostProps } from '../../project/host';
 import { useSysmlV2Model, type ModelStore } from '../store';
-import { ancestors, appendedBody, childrenOf, defaultOwner, displayName, isDefinition, isPackage, quoteName, referenceName } from '../model';
+import { ancestors, appendedBody, childrenOf, defaultOwner, displayName, isDefinition, isPackage, quoteName, referenceName, isReadOnly, userFiles } from '../model';
 import { openNativeStateMachine, stateDefinitionOf } from '../stateMachine';
 import { COMPOSABLE, notationFor } from '../notation/notation';
 import { CreateDialog } from '../CreateDialog';
@@ -44,10 +44,10 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
     const [creating, setCreating] = useState<{ kind: KindInfo; ownerId: string | null; at: Layout | null } | null>(null);
     const flow = useRef<ReactFlowInstance | null>(null);
 
-    const views = elements.filter(element => !element.isLibrary && element['@type'] === 'ViewUsage');
+    const views = elements.filter(element => !isReadOnly(element) && element['@type'] === 'ViewUsage');
     const view = viewId ? byId.get(viewId) ?? null : null;
     const kind = viewKindOf(view);
-    const own = useMemo(() => elements.filter(element => !element.isLibrary), [elements]);
+    const own = useMemo(() => elements.filter(element => !isReadOnly(element)), [elements]);
     const shown = useMemo(() => view ? exposedElements(view, byId) : own, [view, byId, own]);
     const needsContext = kind === 'InterconnectionView' || kind === 'ActionFlowView' || kind === 'StateTransitionView' || kind === 'SequenceView';
     const context = useMemo(() => needsContext ? contextFor(kind, shown, byId) : null, [needsContext, kind, shown, byId]);
@@ -167,7 +167,10 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
         if (!exposed.has(id) && !inContext) await exposeOnView(store, [id]);
     };
 
-    const elementActions = (element: KernelElement): MenuAction[] => [
+    const elementActions = (element: KernelElement): MenuAction[] => isReadOnly(element) ? [
+        { label: 'Go to text', run: () => store.goToText(element) },
+        { label: 'Impact', run: () => store.showImpact(element.id) },
+    ] : [
         { label: 'New relationship…', testId: 'v2-menu-relate', run: () => setRelating(element.id) },
         ...(view && kind === 'GeneralView' ? [{ label: 'Show related elements', testId: 'v2-menu-related', run: () => { void exposeOnView(store, relatedTo(element, byId).map(item => item.id)); } }] : []),
         { label: 'Delete', run: () => { void remove(element); } },
@@ -178,6 +181,7 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
         const element = byId.get(edge.elementId ?? '');
         const removal = removalOf(edge, byId);
         if (!element) return [];
+        if (isReadOnly(element)) return [{ label: 'Go to text', run: () => store.goToText(element) }];
         const owned = edge.kind === 'composite' || edge.kind === 'noncomposite';
         return [
             ...(owned && COMPOSABLE.test(element['@type']) ? [{
@@ -198,7 +202,7 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
         let name = stem;
         for (let i = 2; names.has(name); i++) name = `${stem}${i}`;
         const result = await edit({
-            type: 'create', ownerId: owner?.id ?? null, ...(owner ? {} : { file: files[0]?.path }), kind: viewKind.kind,
+            type: 'create', ownerId: owner?.id ?? null, ...(owner ? {} : { file: userFiles(files)[0]?.path }), kind: viewKind.kind,
             name: quoteName(name) === name ? name : stem, typedBy: `StandardViewDefinitions::${newViewKind}`,
         });
         if (result?.createdId) store.openView(result.createdId);
@@ -251,7 +255,7 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
                 </select>
                 <button type="button" className="ui-control v2-button" data-testid="v2-expose" disabled={!view || !selected || selected.id === view.id}
                     onClick={() => { void exposeOnView(store, [selected!.id]); }}>Show selection on view</button>
-                <button type="button" className="ui-control v2-button" data-help-topic="sysml-v2" data-testid="v2-relate" disabled={!selected || selected.isLibrary}
+                <button type="button" className="ui-control v2-button" data-help-topic="sysml-v2" data-testid="v2-relate" disabled={!selected || isReadOnly(selected)}
                     title="Join the selected element to another one: own it as a part, ref part or item, define, specialize, connect, allocate, satisfy…"
                     onClick={() => setRelating(selected!.id)}>New relationship…</button>
                 <button type="button" className="ui-control v2-button" data-help-topic="sysml-v2" data-testid="v2-overview-parts" aria-pressed={partSymbols} disabled={!!view}
@@ -286,7 +290,13 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
                 onCreated={id => { void show(id, creating.at); }} />}
             {asking && <AskUsage option={asking} store={store} onClose={() => setAsking(null)} />}
             {relating && <RelateDialog store={store} sourceId={relating} onClose={() => setRelating(null)} />}
-            {menuElement && (
+            {menuElement && isReadOnly(menuElement) && (
+                <Popup key={`${menu!.x}:${menu!.y}`} x={menu!.x} y={menu!.y} onClose={() => setMenu(null)} className="v2-popup ui-card" role="menu" aria-label="Library element menu" data-testid="v2-node-menu">
+                    <div className="v2-popup-head"><strong>{displayName(menuElement, byId)}</strong><span className="v2-keyword">read only</span></div>
+                    <Actions actions={elementActions(menuElement)} onClose={() => setMenu(null)} />
+                </Popup>
+            )}
+            {menuElement && !isReadOnly(menuElement) && (
                 <ElementMenu key={`${menu!.x}:${menu!.y}`} x={menu!.x} y={menu!.y} element={menuElement} byId={byId} testId="v2-node-menu"
                     sections={sectionsFor(menuElement, offeredKinds(menuElement, kinds, menuElement.file))} actions={elementActions(menuElement)}
                     onPick={chosen => setCreating({ kind: chosen, ownerId: menuElement.id, at: null })} onClose={() => setMenu(null)} />

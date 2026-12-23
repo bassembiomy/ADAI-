@@ -3,7 +3,7 @@ import React, { useMemo, useState } from 'react';
 import type { KernelElement, MatrixResult } from '../../client/types';
 import { MEASURES, TOOLS, toolUri, DEFAULT_STOP_TIME } from '../../verification/runVerification';
 import { modelChoices, type ToolId } from '../../verification/signals';
-import { appendedBody, childrenOf, defaultOwner, displayName, referenceName } from '../model';
+import { appendedBody, childrenOf, defaultOwner, displayName, isReadOnly, referenceName, userFiles } from '../model';
 import { nativeId } from '../stateMachine';
 import { useSysmlV2Model } from '../store';
 import type { PanelProps } from './types';
@@ -91,7 +91,7 @@ export function AttachWizard({ host, store, matrix, onClose }: PanelProps & { ma
             if (!kind) return fail();
             const name = caseName.trim() || `Verify ${requirement.name ?? requirement.shortName ?? 'requirement'}`;
             const owner = defaultOwner(kind, null, elements, kinds);
-            const made = await store.edit({ type: 'create', ownerId: owner?.id ?? null, ...(owner ? {} : { file: requirement.file }), kind: kind.kind, name });
+            const made = await store.edit({ type: 'create', ownerId: owner?.id ?? null, ...(owner ? {} : { file: isReadOnly(requirement) ? userFiles(store.getState().files)[0].path : requirement.file }), kind: kind.kind, name });
             if (!made?.createdId) return fail();
             target = made.createdId;
         }

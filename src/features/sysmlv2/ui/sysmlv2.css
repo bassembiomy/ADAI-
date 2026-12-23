@@ -271,3 +271,20 @@
 .v2-edge-selected path.react-flow__edge-path { stroke: var(--diagram-node-selected); stroke-width: 2; }
 .v2-relate-list { height: 200px; flex: none; border: 1px solid var(--border-default); border-radius: 4px; }
 .v2-check input { margin: 0; }
+/* Libraries tab. */
+.v2-lib { flex: 1; min-height: 0; overflow: auto; padding: 8px 10px; font-size: 12px; }
+.v2-lib section { margin-bottom: 14px; display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
+.v2-lib h4, .v2-lib h5 { margin: 0; }
+.v2-lib h5 { color: var(--text-muted); margin-top: 4px; }
+.v2-lib ul { list-style: none; margin: 0; padding: 0; }
+.v2-lib li { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--border-default); }
+.v2-lib li > strong { min-width: 150px; overflow-wrap: anywhere; }
+.v2-lib-doc { flex: 1; min-width: 0; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.v2-lib-done { color: var(--status-success); }
+.v2-lib-folder { overflow-wrap: anywhere; }
+.v2-lib > section > .v2-inline { flex-wrap: wrap; justify-content: flex-start; }
+.v2-lib-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; padding: 8px; border: 1px solid var(--border-default); border-radius: 6px; }
+.v2-lib-wide { flex-basis: 100%; }
+.v2-lib-form select { min-width: 180px; }
+/* The fields of an element, switched off as one for a library element. */
+.v2-fieldset { display: contents; border: 0; margin: 0; padding: 0; min-width: 0; }
