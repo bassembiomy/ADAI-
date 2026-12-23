@@ -6411,7 +6411,8 @@
    "dynamicOutputs": false,
    "capability": "host-only",
    "namedInTests": [
-    "engine"
+    "engine",
+    "other"
    ]
   },
   {
