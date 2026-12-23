@@ -66,4 +66,7 @@
   fails until it lands) with a route-comparison test over random models.
 - K16 (one effective-value lookup over all inheritance branches) and K17 (`eval/SameFeatures.java`, a feature that redefines several) done.
   `kernelRoutes.test.ts` asks each value of random models in 13 equivalent forms; four generators at 3,000 models each: 0 wrong, 0 needless.
-- Open: check of this version, final run in the real checkout (browser v2, build, provision, vitest), Windows build by the user.
+- Check of e9ccab3: 1,600 fresh models without a disagreement, 38 customer models and the GUI pass are clean; one blocker: when two parents each redefine
+  the same part, only the first parent's statements count (false TRUE). Package K18 (`kernelTwoParents.acceptance.test.ts`, fails until it lands).
+  Final run on e9ccab3: browser v2 17/17, build, provision, theme, security, project-files, npm audit pass; vitest stopped for K18.
+- Open: K18, short re-check (two-parent forms, one route-comparison seed), final run incl. vitest, Windows build by the user.
