@@ -89,6 +89,10 @@
 - 2026-12-23, user requests: double-click on the diagram searches and creates an element there; the tree menu lists what an element can own at
   once with a search; the palette is a foldable column with categories and search; "No thread node with that id" fixed. Acceptance:
   tests/e2e/sysmlv2/createElements.acceptance.spec.ts. The canvas-share check now counts canvas + palette, and the canvas alone when folded.
-- In work: every message with reason and repair, model rules after Cameo's suites, MagicGrid checks on request (kernelAdvice.acceptance.test.ts,
-  red until the kernel part is merged), then a Problems tab, marks in tree and diagram and a message for new errors (problems.acceptance.spec.ts).
+- 2026-12-23, user request: every message says what, why and how to fix (validate/Advice.java, syntax/Hints.java, NameSuggestions; GET /adia/v1/rules).
+  21 model rules after the kinds of checks in Cameo's published suites, MagicGrid checks on request (`checks: ["method"]`, saved per project), follow-up
+  remarks of a syntax error or unresolved name are held back. UI: Problems tab, alert for new errors, marks in tree and diagram.
+  Acceptance: kernelAdvice, kernelRepair, problems.acceptance.spec. v2 code tests 538/538, v2 browser tests 30/30 (Chromium).
+  Benchmark limits: Cameo's rule pages were read as lists of names (no public list of SysML v2 rules found); no other tool compared.
+  Known: one weak requirement gives up to six remarks; `part car { mass = 5; }` is valid and gets no remark. No automatic repair buttons, no "ignore".
 - Open: Windows installer built and tried by the user.

@@ -82,7 +82,8 @@ final class ConnectionRules extends Rules {
 		List<Item> to = items(b);
 		if (from == null || to == null || from.isEmpty() || to.isEmpty()) return;
 		boolean related = related(first.target, second.target);
-		if (!related && from.stream().noneMatch(x -> to.stream().anyMatch(y -> fits(x.type(), y.type())))) {
+		boolean typed = from.stream().allMatch(x -> x.type() != null) && to.stream().allMatch(y -> y.type() != null);
+		if (!related && typed && from.stream().noneMatch(x -> to.stream().anyMatch(y -> fits(x.type(), y.type())))) {
 			report("warning", "CONNECTION_TYPES", "'" + a.text() + "' of type '" + ModelFacts.name(first.target)
 					+ "' cannot be connected to '" + b.text() + "' of type '" + ModelFacts.name(second.target) + "'", e,
 					"Type '" + b.text() + "' as '~" + ModelFacts.name(first.target)
@@ -120,7 +121,7 @@ final class ConnectionRules extends Rules {
 		return type.isLibrary || !type.metaclass.equals("PortDefinition") ? null : types.get(0);
 	}
 
-	/** The directed features of a port; null if one of them has no known type. */
+	/** The directed features of a port; null if a type cannot be told. A feature may have no type. */
 	private List<Item> items(End end) {
 		Element port = end.leaf();
 		boolean conjugated = conjugated(end.chain(), end.chain().size());
@@ -131,10 +132,10 @@ final class ConnectionRules extends Rules {
 		List<Item> items = new ArrayList<>();
 		for (Element feature : facts.resolver.unredefined(features)) {
 			List<Ref> types = facts.types(feature);
-			if (types == null || types.size() != 1) return null;
+			if (types == null || types.size() > 1) return null;
 			String direction = facts.direction(feature);
 			if (conjugated && feature.owner != port) direction = flip(direction);
-			items.add(new Item(feature, direction, types.get(0).target));
+			items.add(new Item(feature, direction, types.isEmpty() ? null : types.get(0).target));
 		}
 		return items;
 	}
@@ -161,7 +162,7 @@ final class ConnectionRules extends Rules {
 	}
 
 	private boolean fits(Element a, Element b) {
-		return facts.resolver.conforms(a, b) || facts.resolver.conforms(b, a);
+		return a != null && b != null && (facts.resolver.conforms(a, b) || facts.resolver.conforms(b, a));
 	}
 
 	private boolean sameFeature(Element a, Element b) {

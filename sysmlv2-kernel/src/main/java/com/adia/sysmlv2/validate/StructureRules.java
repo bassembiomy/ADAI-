@@ -1,6 +1,8 @@
 package com.adia.sysmlv2.validate;
 
 import java.util.HashSet;
+import java.util.Map;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Set;
 
@@ -16,10 +18,10 @@ final class StructureRules extends Rules {
 	}
 
 	void run() {
-		Set<String> global = new HashSet<>();
+		Map<String, Element> global = new HashMap<>();
 		for (Element root : workspace.roots) duplicates(root, global);
 		for (Element e : workspace.elements) {
-			duplicates(e, new HashSet<>());
+			duplicates(e, new HashMap<>(2));
 			multiplicity(e);
 			connectorEnds(e);
 			subjectOrder(e);
@@ -30,13 +32,18 @@ final class StructureRules extends Rules {
 		}
 	}
 
-	private void duplicates(Element namespace, Set<String> taken) {
+	private void duplicates(Element namespace, Map<String, Element> taken) {
 		for (Element member : namespace.children) {
 			Set<String> own = new HashSet<>(2);
 			if (member.declaredName != null) own.add(member.declaredName);
 			if (member.declaredShortName != null) own.add(member.declaredShortName);
 			for (String name : own) {
-				if (!taken.add(name)) error("DUPLICATE_NAME", "'" + name + "' is already used in this namespace", member);
+				Element first = taken.putIfAbsent(name, member);
+				if (first != null) {
+					error("DUPLICATE_NAME", "'" + name + "' is already used in this namespace, first on line "
+							+ first.file.position(first.start)[0]
+							+ (first.file == member.file ? "" : " of " + first.file.path), member);
+				}
 			}
 		}
 	}
