@@ -17,7 +17,8 @@ part car : Car {
 ```
 (OMG's `ToolExecution` annotates an action, so it stays what it is for cases; a part gets ADIA's own metadata.) `DesignSource` stands on a part/item
 usage or definition; `DesignValue` on one of its attributes (own or redefined there). Default direction fromDesign. `unit` is only for tools that
-report plain numbers; without it such a number is in the coherent SI unit of the attribute.
+report plain numbers. A tool that gives a number without a unit answers `unit: ""`. For an attribute with a quantity such a number counts only
+when `unit` is stated in DesignValue; otherwise it is undetermined, with the advice to state the unit (a mm read as m would be a false verdict).
 
 ## Kernel
 - `POST /matrix {files, results?, design?}`; `design: {[featureId]: {value, unit?} | {error}}`, featureId = element id of the attribute with DesignValue.
@@ -25,7 +26,8 @@ report plain numbers; without it such a number is in the coherent SI unit of the
   (`unit`: the one stated in DesignValue, else the coherent SI unit of the attribute's quantity, null for plain numbers; `value`: for toDesign the
   value the model states, in that unit).
 - A fromDesign attribute takes its value ONLY from `design`. Missing or an error: undetermined, with the reason, also when a value is typed in the
-  model (warning DESIGN_VALUE_TYPED). A unit of another dimension: undetermined. Units are converted. Same rule in /evaluate and /expression, which
+  model (warning DESIGN_VALUE_TYPED). `unit` left out in the request = coherent SI unit; `unit: ""` = the tool gave none: DesignValue's unit, or
+undetermined if the attribute has a quantity and none is stated. A unit of another dimension: undetermined. Units are converted. Same rule in /evaluate and /expression, which
   take `design` too. A toDesign attribute keeps the value of the model.
 - Row: `design: {verdict, constraints, message?, elementIds} | null`: the requirement judged on each element that satisfies it, or on the element its
   subject is bound to, when that judgement reads at least one fromDesign value (directly or through other attributes, sums, inherited parts).

@@ -45,6 +45,8 @@ module.exports = {
       // SysML v2: bundled Java runtime and kernel (npm run provision:sysmlv2), outside the asar.
       path.resolve(__dirname, 'resources/sysmlv2-runtime'),
       path.resolve(__dirname, 'resources/sysmlv2-kernel'),
+      // Design link adapter scripts (resources/adapters): other programs read them, so they are outside the asar.
+      path.resolve(__dirname, 'src/toolLink/adapters'),
       path.resolve(__dirname, 'icon.ico'),
     ],
     fileAssociations: [

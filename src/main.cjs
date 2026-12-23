@@ -12,6 +12,7 @@ const { inspectElf } = require('./security/elfInspector.cjs');
 const asarGuard = require('./security/asarGuard.cjs');
 const requirementAttachments = require('./projectFiles/requirementAttachments.cjs');
 const { registerSysmlv2Ipc } = require('./sysmlv2Kernel/ipc.cjs');
+const { registerToolLinkIpc } = require('./toolLink/ipc.cjs');
 
 // GPU rasterization and zero-copy texture upload for smoother rendering
 app.commandLine.appendSwitch('enable-gpu-rasterization');
@@ -1779,6 +1780,7 @@ ipcMain.handle('local-llm-models', async (_, { baseUrl }) => {
 
 // SysML v2 kernel: one Java process for every window; it and its token live in the main process only.
 registerSysmlv2Ipc({ ipcMain, app, appDir: __dirname });
+registerToolLinkIpc({ ipcMain, app, appDir: __dirname, dialog, BrowserWindow });
 
 ipcMain.handle('sm-verify-generated-c', async (_, payload) => {
   const role = await getCurrentRole();

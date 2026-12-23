@@ -1,0 +1,181 @@
+# Design tools: connecting a requirement to the real design
+
+ADIA can ask a design tool for a value (the mass of an assembly, a result of a simulation) and judge requirements with it.
+The project file only names the tool and the design file. Which program is started, and which files it may open or change,
+is decided on your computer and kept there, never in the project.
+
+## What "allow" means
+
+The first time a tool is used on a file, ADIA asks you. There are two levels:
+
+- **Read**: the tool may open this file and report values. ADIA does not change the design.
+- **Read and change**: the tool may also write values of the model into the design (dimensions, global variables), write
+  requirement results into it, and **save the file**. Keep a backup or version control of designs you allow to change.
+
+The permission is for one tool, its program path and arguments, and one file, on this computer. Another file, or a changed
+program or argument, is asked again. Network files (`\\server\share\...`) are named in the question and are not looked at
+before you allow them.
+
+Allowing a MATLAB or Octave file means **running a program** with your rights. Anyone who can edit that file (or a file it
+calls) can change what runs; the permission is not tied to its content. Only allow files you trust. A program of your own
+runs with your rights too.
+
+With `npm run dev` (development only) there are no dialogs: every question is answered "yes" for pages of the local server.
+
+## When a value is unavailable
+
+ADIA never invents a value. All asked values come back, or none, with the reason:
+
+| Reason | What to do |
+|---|---|
+| The tool is not set up or not found | Install it, or set the path of its program |
+| Not allowed | Allow the file (and "change" if ADIA must write) |
+| The file does not exist | Fix the address in the model |
+| Unsaved changes (SolidWorks) | Save in SolidWorks |
+| A part has no material | Give it a material, or override its mass |
+| Components missing or not loaded, rebuild or recompute errors | Repair the design |
+| The model and the design differ, and changing is not allowed | Allow changing, or make them equal |
+| No answer within 10 minutes, or cancelled | The tool and what it started are stopped |
+| The design kept changing while it was read | Finish saving, check again |
+| The value is not a finite number | Fix the design or script |
+
+A change is seen by the content of the design and the files it depends on, so saving without a change does not count.
+
+Units: the tools report SI units (`m`, `m²`, `m³`, `kg`, `kg/m³`, `rad`). A number without a unit (a MATLAB variable, a
+global variable without a unit) is read in the unit you state for the design value in the model, or else in the SI unit of the
+attribute. **State the unit when your script works in other units** (for example millimetres), or the value is wrong by that factor.
+
+## SolidWorks (Windows)
+
+Found through its Windows registration; nothing to set up. A running SolidWorks is used and never closed, and documents you
+have open are never closed. Otherwise SolidWorks is started hidden and closed again.
+
+Names: `Mass`, `Volume`, `SurfaceArea`, `Density`, `CenterOfMassX`, `CenterOfMassY`, `CenterOfMassZ`, a global variable
+(`wheel` or `global:wheel`), a dimension (`D1@Sketch1@frame.Part`), a custom property (`property:Weight`). A configuration
+can be named; the one you had active is restored.
+
+- Mass is checked: volume times the density of each material must agree with the mass SolidWorks reports (this also settles
+  whether it reports kilograms or grams). A part without a material gives no mass, because SolidWorks would assume a density.
+  With overridden mass properties that check is not possible; the override is reported and a message says so.
+- Suppressed and envelope components are not counted; a message says how many.
+- Only global variables and dimensions of the document itself are written (not dimensions inside components). A global
+  variable must have its unit in the equation (`"wheel"= 300mm`) to take a value with a unit.
+- A document you have open with unsaved changes gives no value. One that needs a rebuild gives no value: press Ctrl+Q and save.
+- Results are written as custom properties `ADIA <requirement>`.
+- If a run is stopped by the time limit while SolidWorks was already open, a document ADIA opened may stay open.
+
+**Tested only against a stand-in object model, never against SOLIDWORKS.** Check the first values against SolidWorks' own
+Mass Properties window before you rely on them, including after writing a value.
+
+## MATLAB (R2019a or newer) and Simulink
+
+`matlab` is looked for on the PATH and in the usual install folders, or set its path. ADIA runs `matlab -batch` for each check.
+
+- A `.m` **script** (not a function). Values of the model arrive in the struct `adia` (`adia.wheel`). Use them like this, so
+  that the script also runs on its own:
+  ```matlab
+  wheel = 0.3;
+  if exist('adia', 'var') && isfield(adia, 'wheel'), wheel = adia.wheel; end
+  mass = 100 + 1000 * wheel;
+  ```
+  A script that never mentions an input, or removes `adia` with `clear`, is refused when the model gives it inputs.
+- Outputs: a variable or field (`mass`, `result.total`), with `final:`, `max:`, `min:`, `mean:` or `rms:` in front for
+  a series. A vector without one of these, complex numbers, NaN and Inf give no value. `mean` and `rms` of a plain vector are
+  over its samples; of a logged Simulink signal they are over time.
+- A `.slx` or `.mdl` model is simulated. Inputs set variables the model uses (or `adia.<name>`); a model that uses neither is
+  refused. Outputs are logged signals and workspace outputs. The model is not saved.
+- Inputs change no file.
+- Seen as dependencies: files of the script's folder (`.m`, `.mat`, data and model files; at most 500) and what MATLAB's own
+  dependency analysis finds. A data file elsewhere is not watched. Files the run itself writes are not counted.
+
+**Not tested with MATLAB or Simulink** (the `.m` part was tested with GNU Octave; the Simulink part not at all).
+
+## GNU Octave (7 or newer)
+
+The same `.m` rules, run with `octave-cli`. Simulink models cannot be run. Tested with Octave 8.4.
+
+## FreeCAD (0.21 or newer)
+
+`freecadcmd` is looked for on the PATH and in the usual install folders, or set its path.
+
+Names: `Mass`, `Volume`, `SurfaceArea`, `CenterOfMassX/Y/Z`; the same for one object (`Body.Mass`); an object property or
+spreadsheet alias (`Body.Length`, `Parameters.length_`).
+
+- Every solid that is not an ingredient of another solid counts, **also hidden ones** (a message names them).
+- Mass needs a material with a density on every counted body. FreeCAD's "Default" material does not count. No density is assumed.
+- Overlapping bodies are counted twice; FreeCAD does not check that and neither does ADIA.
+- A visible object that a link also shows is ambiguous: hide the original, or ask for `<Object>.Mass`.
+- Writing changes a plain value or spreadsheet constant (not one computed by an expression), recomputes and saves. Without the
+  graphical interface FreeCAD would drop view settings on save; ADIA puts them back into the file.
+- Results are written as document properties `ADIA <requirement>`.
+
+Tested with FreeCAD 26.3 (a development version) on Linux: single and several bodies with materials, a cut, a part
+container, a link, spreadsheet and property writes, feedback. Not tested: the Assembly workbench, links to other files,
+Windows and macOS.
+
+## Your own program
+
+Add it as a tool with its program path and, if wanted, arguments. ADIA starts it without a shell (so no `.bat` or `.cmd`;
+give `python.exe` and the script instead) with two more arguments: a request file and a response file, both UTF-8 JSON.
+
+Request:
+```
+{"protocol":1, "action":"run"|"names"|"feedback", "file":"...", "configuration":null|"...",
+ "inputs":[{"name","value","unit"}], "outputs":[{"name","unit"}], "items":[{"name","text"}], "change":true|false}
+```
+Response: `{"ok":true, "values":[{"name","value","unit"}], "files":[...], "toolVersion":"...", "messages":[...], "changed":false}`
+or `{"ok":false, "code":"...", "message":"..."}`. For `names` answer `names: [{name,label,value,unit,canSet}]`.
+`files` must list every file the result depends on (full paths). If an input differs from the design and `change` is false,
+answer the code `CHANGE_NOT_APPROVED` and write nothing.
+
+A complete example (`my_tool.py`), for a design such as `{"parts": [{"name": "frame", "mass_kg": 120}]}`. On Windows the
+program is `python.exe` and the argument is the full path of `my_tool.py`.
+
+```python
+"""A design tool for ADIA: the design is a JSON file with a list of parts."""
+import json
+import sys
+
+request_file, response_file = sys.argv[1], sys.argv[2]
+with open(request_file, encoding="utf-8") as f:
+    request = json.load(f)
+
+
+def answer(reply):
+    with open(response_file, "w", encoding="utf-8") as f:
+        json.dump(reply, f, allow_nan=False)
+    sys.exit(0)
+
+
+try:
+    with open(request["file"], encoding="utf-8") as f:
+        design = json.load(f)
+
+    if request["action"] == "feedback":
+        answer({"ok": False, "message": "This tool does not write results into the design"})
+
+    missing = [p["name"] for p in design["parts"] if "mass_kg" not in p]
+    if missing:
+        answer({"ok": False, "code": "NO_VALUE", "message": "No mass for: " + ", ".join(missing)})
+    values = {"Mass": (sum(p["mass_kg"] for p in design["parts"]), "kg")}
+
+    if request["action"] == "names":
+        answer({"ok": True, "names": [
+            {"name": n, "label": n, "value": v, "unit": u, "canSet": False} for n, (v, u) in values.items()]})
+
+    if request["inputs"]:
+        answer({"ok": False, "code": "TOOL_ERROR", "message": "This tool cannot change the design"})
+    unknown = [o["name"] for o in request["outputs"] if o["name"] not in values]
+    if unknown:
+        answer({"ok": False, "code": "NO_VALUE", "message": "Unknown value: " + ", ".join(unknown)})
+    answer({
+        "ok": True,
+        "values": [{"name": o["name"], "value": values[o["name"]][0], "unit": values[o["name"]][1]}
+                   for o in request["outputs"]],
+        "files": [request["file"]],
+        "toolVersion": "my_tool 1.0",
+        "changed": False,
+    })
+except Exception as error:
+    answer({"ok": False, "message": str(error)})
+```

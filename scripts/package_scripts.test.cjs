@@ -8,7 +8,7 @@ const root = path.join(__dirname, '..');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 const forge = fs.readFileSync(path.join(root, 'forge.config.cjs'), 'utf8');
 
-assert.equal(pkg.scripts.start, 'npm run build:offline && electron-forge start');
+assert.equal(pkg.scripts.start, 'npm run provision:sysmlv2 && npm run build:offline && electron-forge start');
 assert.equal(pkg.scripts['build:offline'], 'npm run build:sm-runtime && tsc && vite build && npm run build:electron');
 assert.equal(pkg.scripts['start:prebuilt'], 'electron-forge start');
 // HIL runtime provisioning/verification added on purpose in 4fa01c43 (HIL runtime).
