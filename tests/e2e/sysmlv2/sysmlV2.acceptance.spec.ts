@@ -20,7 +20,7 @@ async function setText(page: Page, text: string) {
 
 test('the question appears, and v1 keeps the existing application', async ({ page }) => {
   await page.goto('/');
-  await page.keyboard.press('Escape');
+  await closeWelcome(page);
   await expect(page.getByTestId('modeling-language-dialog')).toBeVisible({ timeout: 30_000 });
   await page.getByTestId('choose-sysml-v1').click();
   await expect(page.getByTestId('modeling-language-dialog')).toHaveCount(0);

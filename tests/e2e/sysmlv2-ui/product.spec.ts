@@ -1,5 +1,6 @@
 // Customer paths through SysML v2 in the real app: native chart, simulation attachment, save and reload, CM, API.
 import { expect, test, type Page } from '@playwright/test';
+import { closeWelcome } from '../welcome';
 import { readFileSync, writeFileSync } from 'node:fs';
 
 test.use({ storageState: { cookies: [], origins: [] } });
@@ -7,7 +8,7 @@ test.setTimeout(150_000);
 
 async function start(page: Page) {
   await page.goto('/');
-  await page.keyboard.press('Escape');
+  await closeWelcome(page);
   await page.getByTestId('choose-sysml-v2').click();
   await expect(page.getByTestId('v2-kernel-status')).toHaveText(/ready/i, { timeout: 60_000 });
 }
@@ -118,7 +119,7 @@ test('a chart drawn in the native editor becomes state def text, generates C/H a
   const path = info.outputPath('chart.adia');
   const saved = await save(page, path);
   await page.reload();
-  await page.keyboard.press('Escape');
+  await closeWelcome(page);
   await open(page, path);
   await expect.poll(() => text(page)).toContain('ChartTest');
   const again = await save(page, info.outputPath('chart-again.adia'));
@@ -204,7 +205,7 @@ test('commit, branch, merge conflict, layouts and history survive save and reloa
   const saved = await save(page, path);
   expect(Object.keys(saved.sysmlV2.layouts)).toHaveLength(1);
   await page.reload();
-  await page.keyboard.press('Escape');
+  await closeWelcome(page);
   await open(page, path);
   await page.getByTestId('v2-model-tab').click();
   await page.getByTestId('v2-tab-cm').click();

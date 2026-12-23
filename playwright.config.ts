@@ -13,7 +13,11 @@ export default defineConfig({
   reporter: 'list',
   use: {
     baseURL: 'http://127.0.0.1:3000',
-    trace: 'on-first-retry',
+    // ADIA_E2E_TRACE keeps the requests and console of a failed test (about 40 % slower). On Windows the app sometimes
+    // does not start: a blank page. Only its requests can tell which file failed and why.
+    trace: process.env.ADIA_E2E_TRACE
+      ? { mode: 'retain-on-failure', screenshots: false, snapshots: true, sources: false }
+      : 'on-first-retry',
     screenshot: 'only-on-failure',
     viewport: { width: 1280, height: 800 },
     // The modeling-language question is answered "v1" for existing specs; tests/e2e/sysmlv2 clears this.

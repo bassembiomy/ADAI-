@@ -1,5 +1,6 @@
 // Canvas gestures need a real browser: React Flow measures handles that jsdom does not lay out.
 import { expect, test } from '@playwright/test';
+import { closeWelcome } from '../welcome';
 
 test.use({ storageState: { cookies: [], origins: [] } });
 
@@ -14,7 +15,7 @@ const model = `package P {
 
 test('dragging from port to port creates a connection through the kernel', async ({ page }) => {
   await page.goto('/');
-  await page.keyboard.press('Escape');
+  await closeWelcome(page);
   await page.getByTestId('choose-sysml-v2').click();
   await expect(page.getByTestId('v2-kernel-status')).toHaveText(/ready/i, { timeout: 60_000 });
   await page.getByTestId('v2-tab-text').click();
