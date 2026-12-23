@@ -127,7 +127,7 @@ describe('§16.3.2.4 Requirement — id and text properties', () => {
 
   it('two requirements created from the model explorer get distinct ids (Cameo auto-numbers REQ ids)', () => {
     const a = createRequirement({ ownerId: 'model', existingNames: [] });
-    const b = createRequirement({ ownerId: 'model', existingNames: [a.name] });
+    const b = createRequirement({ ownerId: 'model', existingNames: [a.name], existingRequirementIds: [a.requirementId] });
     expect(a.requirementId).not.toBe('');
     expect(a.requirementId).not.toBe(b.requirementId);
   });

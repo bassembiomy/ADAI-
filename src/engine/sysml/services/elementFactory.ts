@@ -29,6 +29,7 @@ import type {
 import type { SysmlRepositoryV4 } from '../domain';
 import type { SysmlRepository } from '../model';
 import { resolveType } from './typeResolution';
+import { collectRequirementIds, nextRequirementId } from './requirementIds';
 import type { TypeCandidate } from '../commands/commandResult';
 
 export interface CreateElementInput {
@@ -293,14 +294,13 @@ export function createSemanticElement(
     }
 
     case 'Requirement': {
-      const reqNum = Math.floor(100 + Math.random() * 900);
       const req: Requirement = {
         id: elementId,
         name: finalName,
         metaclass: 'Requirement',
         namespace,
         ownerId,
-        requirementId: input.requirementId ?? `REQ-${reqNum}`,
+        requirementId: input.requirementId ?? nextRequirementId(collectRequirementIds(repo)),
         text: input.text ?? '',
         status: 'draft',
         version: '1.0',

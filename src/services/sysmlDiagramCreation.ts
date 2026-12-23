@@ -8,6 +8,7 @@ import {
   createVerificationCase,
   createUseCase,
 } from '../features/modelExplorer/adapters/modelExplorerFactories';
+import { collectRequirementIds } from '../engine/sysml/services/requirementIds';
 
 /**
  * Public normative creation kinds for SysML diagrams.
@@ -144,7 +145,7 @@ export function buildDiagramCreationCommand(input: DiagramCreationInput): Diagra
   const element = input.kind === 'Package' ? createPackage({ ownerId: effectiveOwnerId, existingNames: names })
     : input.kind === 'ModelLibrary' ? createPackage({ ownerId: effectiveOwnerId, existingNames: names, stereotype: 'modelLibrary' })
     : input.kind === 'Block' ? createBlock({ ownerId: effectiveOwnerId, existingNames: names })
-    : input.kind === 'Requirement' ? createRequirement({ ownerId: effectiveOwnerId, existingNames: names })
+    : input.kind === 'Requirement' ? createRequirement({ ownerId: effectiveOwnerId, existingNames: names, existingRequirementIds: collectRequirementIds(input.repository) })
     : input.kind === 'TestCase' ? createVerificationCase({ ownerId: effectiveOwnerId, existingNames: names })
     : createUseCase({ ownerId: effectiveOwnerId });
 
