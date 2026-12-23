@@ -11,6 +11,7 @@ import com.adia.sysmlv2.model.Docs;
 import com.adia.sysmlv2.model.Element;
 import com.adia.sysmlv2.model.Expr;
 import com.adia.sysmlv2.model.Ref;
+import com.adia.sysmlv2.validate.Advice;
 
 /** Converts model objects to the JSON shapes of the API. */
 final class ElementView {
@@ -74,7 +75,17 @@ final class ElementView {
 		out.put("line", position[0]);
 		out.put("column", position[1]);
 		out.put("elementId", d.element() == null ? null : d.element().id);
+		advise(out, d);
 		return out;
+	}
+
+	private static void advise(Map<String, Object> out, Diagnostic d) {
+		Advice.Entry advice = Advice.of(d.code());
+		if (advice == null) return;
+		out.put("title", advice.title());
+		out.put("category", advice.category());
+		out.put("reason", advice.reason());
+		out.put("fix", d.fix() != null ? d.fix() : advice.fix());
 	}
 
 	static Map<String, Object> object(Object... keysAndValues) {

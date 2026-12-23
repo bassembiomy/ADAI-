@@ -10,6 +10,7 @@ import com.adia.sysmlv2.library.Library;
 import com.adia.sysmlv2.model.Diagnostic;
 import com.adia.sysmlv2.model.Element;
 import com.adia.sysmlv2.model.SourceFile;
+import com.adia.sysmlv2.validate.Advice;
 
 /** The state an operation starts from and the checks every text change has to pass. */
 final class EditContext {
@@ -66,6 +67,11 @@ final class EditContext {
 			entry.put("file", path);
 			entry.put("line", position[0]);
 			entry.put("column", position[1]);
+			Advice.Entry advice = Advice.of(d.code());
+			entry.put("title", advice.title());
+			entry.put("category", advice.category());
+			entry.put("reason", advice.reason());
+			entry.put("fix", advice.fix());
 			out.add(entry);
 		}
 		return out;

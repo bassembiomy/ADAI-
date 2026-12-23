@@ -11,6 +11,7 @@ import com.adia.sysmlv2.edit.EditResult;
 import com.adia.sysmlv2.library.Library;
 import com.adia.sysmlv2.model.Element;
 import com.adia.sysmlv2.resolve.Workspace;
+import com.adia.sysmlv2.validate.Advice;
 import com.adia.sysmlv2.validate.Validator;
 
 /** The /adia/v1 routes that read models: health, catalogue, library browsing and analysis. */
@@ -30,6 +31,10 @@ final class ModelRoutes {
 	void register(Router router) {
 		router.add("GET", "/adia/v1/health", this::health);
 		router.add("GET", "/adia/v1/kinds", request -> KindCatalogue.asJson());
+		router.add("GET", "/adia/v1/rules", request -> Advice.entries().stream()
+				.map(a -> ElementView.object("code", a.code(), "title", a.title(), "category", a.category(), "reason",
+						a.reason(), "fix", a.fix()))
+				.toList());
 		router.add("GET", "/adia/v1/library", this::browse);
 		router.add("GET", "/adia/v1/library/search", this::search);
 		router.add("POST", "/adia/v1/analyze", this::analyze);
@@ -87,20 +92,22 @@ final class ModelRoutes {
 		EditResult result = editor.apply(Request.files(body), op);
 		Map<String, Object> out = ElementView.object("files",
 				result.files().stream().map(f -> ElementView.object("path", f.path, "text", f.text)).toList());
-		out.putAll(analysis(result.workspace()));
+		out.putAll(analysis(result.workspace(), false));
 		if (result.createdId() != null) out.put("createdId", result.createdId());
 		if (result.idMap() != null) out.put("idMap", result.idMap());
 		return out;
 	}
 
-	private static Map<String, Object> analysis(Workspace workspace) {
-		Validator.validate(workspace);
+	private static Map<String, Object> analysis(Workspace workspace, boolean method) {
+		Validator.validate(workspace, method);
 		ElementView view = new ElementView(workspace.elements);
 		return ElementView.object("elements", workspace.elements.stream().map(view::element).toList(), "diagnostics",
 				workspace.diagnostics.stream().map(ElementView::diagnostic).toList());
 	}
 
 	private Object analyze(Request request) {
-		return analysis(new Workspace(library, Request.files(request.object())));
+		Map<?, ?> body = request.object();
+		boolean method = body.get("checks") instanceof List<?> checks && checks.contains("method");
+		return analysis(new Workspace(library, Request.files(body)), method);
 	}
 }

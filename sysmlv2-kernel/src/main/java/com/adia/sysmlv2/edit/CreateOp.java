@@ -2,8 +2,11 @@ package com.adia.sysmlv2.edit;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.stream.Collectors;
 
+import com.adia.sysmlv2.api.ApiException;
 import com.adia.sysmlv2.api.Kind;
 import com.adia.sysmlv2.api.KindCatalogue;
 import com.adia.sysmlv2.model.Element;
@@ -31,7 +34,8 @@ final class CreateOp {
 		this.owner = owner();
 		this.file = owner != null ? owner.file.path : targetFile();
 		if (kind.language().equals("kerml") && !file.endsWith(".kerml")) {
-			throw Edits.refused("ILLEGAL_OWNER", "KerML elements can only be created in .kerml files");
+			throw new ApiException(422, "ILLEGAL_OWNER", "KerML elements can only be created in .kerml files",
+					Map.of("fix", "Create it in a file ending in .kerml, or choose the matching SysML kind."), Map.of());
 		}
 	}
 
@@ -50,7 +54,20 @@ final class CreateOp {
 	}
 
 	private RuntimeException illegalOwner() {
-		return Edits.refused("ILLEGAL_OWNER", "a " + kind.label() + " cannot be owned by this element");
+		return refusedOwner("a " + kind.label() + " cannot be owned by this element");
+	}
+
+	private ApiException refusedOwner(String message) {
+		String allowed = kind.ownerKinds().isEmpty() ? "a package, definition or usage that can have members"
+				: kind.ownerKinds().stream().map(CreateOp::words).collect(Collectors.joining(", "));
+		return new ApiException(422, "ILLEGAL_OWNER", message,
+				Map.of("fix", "A " + kind.label() + " can be owned by: " + allowed + ". Select one of these as the owner."),
+				Map.of());
+	}
+
+	/** 'ActionDefinition' as 'action definition'. */
+	private static String words(String metaclass) {
+		return metaclass.replaceAll("(?<=[a-z])(?=[A-Z])", " ").toLowerCase(Locale.ROOT);
 	}
 
 	private String targetFile() {
@@ -91,7 +108,7 @@ final class CreateOp {
 		Element created = after.all.stream().filter(e -> e.file.path.equals(file) && e.start >= insertion.memberStart()
 				&& e.start < insertion.memberStart() + member.length()).findFirst().orElse(null);
 		if (created == null || !created.metaclass.equals(kind.metaclass())) {
-			throw Edits.refused("ILLEGAL_OWNER", "a " + kind.label() + " cannot be created here");
+			throw refusedOwner("a " + kind.label() + " cannot be created here");
 		}
 		EditContext.requireUnchanged(context.before, null, after, created);
 		if (!operands.resolvedWithin(created)) throw new Unresolved();

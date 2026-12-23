@@ -72,3 +72,15 @@ Not covered:
 
 This is ADIA's own implementation. It is not the OMG Pilot Implementation, has not been conformance tested against
 the API specification and is not OMG certified.
+
+## Messages with reason and repair (ADIA's own routes)
+These belong to the `/adia/v1` routes that ADIA itself uses; they are not reachable from the external listener.
+
+- Every diagnostic of `/adia/v1/analyze` and `/adia/v1/edit` has `severity`, `code`, `message`, `elementId` and position,
+  and `title`, `category` (`language`, `correctness`, `completeness` or `method`), `reason` and `fix` in plain English.
+  For a name that cannot be found the `fix` proposes the name that was meant, or where it is declared and how to import
+  it.
+- `GET /adia/v1/rules` lists every message code with its `title`, `category`, `reason` and general `fix`.
+- `POST /adia/v1/analyze` with `"checks": ["method"]` adds the checks of the modelling method (after MagicGrid). They
+  are information only; without it none is reported.
+- A refused edit answers 422 with `error.code`, `error.message`, `error.reason` and `error.fix`.

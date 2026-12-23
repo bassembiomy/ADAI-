@@ -89,7 +89,18 @@ export interface Diagnostic {
   line: number;
   column: number;
   elementId: string | null;
+  /** What the message means, why it matters and how to repair it. */
+  title?: string;
+  category?: 'language' | 'correctness' | 'completeness' | 'method';
+  reason?: string;
+  fix?: string;
 }
+
+/** An entry of GET /adia/v1/rules. */
+export type RuleInfo = Required<Pick<Diagnostic, 'code' | 'title' | 'category' | 'reason' | 'fix'>>;
+
+/** The 'error' of a refused request; a refused edit also says why and what to do instead. */
+export interface KernelErrorBody { code: string; message: string; reason?: string; fix?: string }
 
 export interface HealthInfo {
   status: 'ok';

@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
@@ -29,6 +30,19 @@ public final class Library {
 	private final List<Element> elements = new ArrayList<>();
 	private final List<UnitErratum> errata = new ArrayList<>();
 	private int files;
+
+	private Map<String, List<Element>> named;
+
+	/** The library elements by name, indexed on first use. */
+	public synchronized Map<String, List<Element>> named() {
+		if (named == null) {
+			named = new HashMap<>();
+			for (Element e : elements) {
+				if (e.name != null) named.computeIfAbsent(e.name, k -> new ArrayList<>(1)).add(e);
+			}
+		}
+		return named;
+	}
 
 	public static Library load(List<Path> directories) {
 		Library library = new Library();
