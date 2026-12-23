@@ -200,6 +200,7 @@ import {
   generateId,
   generateUniqueName,
 } from './modelExplorerFactories';
+import { collectRequirementIds } from '../../../engine/sysml/services/requirementIds';
 import { copyOwnershipForest, remapClipboardPayload } from '../modelExplorerClipboard';
 import type {
   SysmlGatewayState,
@@ -1465,7 +1466,7 @@ export function createSysmlExplorerAdapter(harness: SysmlExplorerAdapterHarness)
           }
 
           if (requestedKind === 'requirement') {
-            const req = createRequirement({ name: command.name, ownerId, existingNames });
+            const req = createRequirement({ name: command.name, ownerId, existingNames, existingRequirementIds: collectRequirementIds(repo) });
             const result = dispatchCommand({ type: 'createElement', element: req });
             return toExplorerResult(result, [req.id]);
           }

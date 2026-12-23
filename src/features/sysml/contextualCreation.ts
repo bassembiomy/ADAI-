@@ -9,6 +9,8 @@ import {
   type InteractionContextInput,
 } from './interactionContext';
 import { resolveSemanticElement } from '../../engine/sysml/capabilities/ownershipPolicy';
+import { collectRequirementIds, nextRequirementId } from '../../engine/sysml/services/requirementIds';
+import { generateUniqueName } from '../modelExplorer/adapters/modelExplorerFactories';
 
 export type PropertyMetaclass =
   | 'PartProperty'
@@ -201,10 +203,13 @@ export function buildOwnedElementPlan(
       break;
     }
     case 'Requirement': {
+      // The gateway refuses two siblings with one name, so the default name is numbered like the other creation paths'.
+      const names = Object.values<{ name?: string }>({ ...repository.requirements, ...repository.elements })
+        .flatMap(existing => (existing.name ? [existing.name] : []));
       element = {
         id: `req_${Date.now()}_${uid}`,
-        requirementId: `REQ-${Date.now().toString().slice(-4)}`,
-        name: intent.name ?? 'Requirement',
+        requirementId: nextRequirementId(collectRequirementIds(repository)),
+        name: intent.name ?? generateUniqueName('Requirement', names),
         text: '',
         status: 'draft',
         version: '1.0',

@@ -38,6 +38,7 @@ import type {
   ValueType,
   UseCase,
 } from '../../../engine/sysml/domain';
+import { nextRequirementId } from '../../../engine/sysml/services/requirementIds';
 import { createSemanticElement } from '../../../engine/sysml/services/elementFactory';
 import { createEmptyRepository } from '../../../engine/sysml/model';
 
@@ -336,6 +337,8 @@ export function createRequirement(options: {
   ownerId: string;
   existingNames?: Iterable<string>;
   text?: string;
+  /** The model's requirement Ids; the new requirement gets the next unused one. */
+  existingRequirementIds?: Iterable<string>;
 }): RequirementDefinition {
   const chosenId = options.id ?? generateId('req');
   const chosenName = options.name ?? (options.existingNames ? generateUniqueName('Requirement', options.existingNames) : 'Requirement');
@@ -346,6 +349,7 @@ export function createRequirement(options: {
       name: chosenName,
       ownerId: options.ownerId,
       text: options.text,
+      requirementId: nextRequirementId(options.existingRequirementIds ?? []),
     },
     DUMMY_REPO
   );
