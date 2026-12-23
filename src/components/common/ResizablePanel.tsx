@@ -165,7 +165,8 @@ export const ResizablePanel: React.FC<ResizablePanelProps> = ({
         onDoubleClick={onHandleDoubleClick}
         onKeyDown={onHandleKeyDown}
         className="group absolute focus:outline-none"
-        style={{ ...handlePosition, cursor, zIndex: 70 }}
+        // Below the dialogs' z-50, so the handle never paints over an open dialog.
+        style={{ ...handlePosition, cursor, zIndex: 45 }}
       >
         <span
           aria-hidden="true"
