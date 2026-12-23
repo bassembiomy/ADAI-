@@ -64,7 +64,7 @@ const RULES: [string, string, string, string, string, RegExp][] = [
     TRAFFIC('attribute x : Integer; entry; then red; state red; state green; state blue; transition t1 first red accept Go if x > 1 then green; transition t2 first red accept Go if x <= 1 then blue; transition t3 first green accept Stop then red; transition t4 first blue accept Stop then red;'), /t1[\s\S]*t2|t2[\s\S]*t1/],
   ['DECISION_GUARD', 'warning', 'completeness',
     'action def A { attribute x : Integer; action b; action c; first start; then decide d; first d then b; first d then c; }',
-    'action def A { attribute x : Integer; action b; action c; first start; then decide d; first d if x > 1 then b; first d else c; }', /'d'/],
+    'action def A { attribute x : Integer; action b; action c; first start; then decide d; if x > 1 then b; else c; }', /'d'/],
   ['ACTION_UNREACHABLE', 'info', 'completeness',
     'action def A { action b; action c; action lost; first start then b; first b then c; first c then done; }',
     'action def A { action b; action c; first start then b; first b then c; first c then done; }', /lost/],
