@@ -1,12 +1,13 @@
 // Acceptance for a user request: a full general view (parts, ref parts, items, their definitions and the lines
 // between them) is made from the tree and from a selected symbol, without writing text.
 import { expect, test, type Page } from '@playwright/test';
+import { closeWelcome } from '../welcome';
 
 test.use({ storageState: { cookies: [], origins: [] }, viewport: { width: 1600, height: 900 }, actionTimeout: 10_000 });
 
 async function start(page: Page, text: string) {
   await page.goto('/');
-  if (await page.getByTestId('welcome-overlay').isVisible().catch(() => false)) await page.keyboard.press('Escape');
+  await closeWelcome(page);
   await expect(page.getByTestId('modeling-language-dialog')).toBeVisible({ timeout: 30_000 });
   await page.getByTestId('choose-sysml-v2').click();
   await expect(page.getByTestId('v2-kernel-status')).toHaveText(/ready/i, { timeout: 60_000 });

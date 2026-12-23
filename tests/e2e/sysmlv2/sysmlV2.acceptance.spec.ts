@@ -1,12 +1,12 @@
 // Planner-owned acceptance: a customer's path through SysML v2 with the real Java kernel behind the GUI.
 import { expect, test, type Page } from '@playwright/test';
+import { closeWelcome } from '../welcome';
 
 test.use({ storageState: { cookies: [], origins: [] } }); // no remembered language: the question must appear
 
 async function chooseV2(page: Page) {
   await page.goto('/');
-  const welcome = page.getByTestId('welcome-overlay');
-  if (await welcome.isVisible().catch(() => false)) await page.keyboard.press('Escape');
+  await closeWelcome(page);
   await expect(page.getByTestId('modeling-language-dialog')).toBeVisible({ timeout: 30_000 });
   await page.getByTestId('choose-sysml-v2').click();
   await expect(page.getByTestId('v2-explorer')).toBeVisible();

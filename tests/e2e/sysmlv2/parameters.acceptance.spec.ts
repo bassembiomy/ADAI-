@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
+import { closeWelcome } from '../welcome';
 
 test.use({ storageState: { cookies: [], origins: [] }, viewport: { width: 1600, height: 900 } });
 test.setTimeout(180_000);
@@ -58,7 +59,7 @@ async function equals(page: Page, mine: string, theirs: string, way?: 'toDesign'
 
 test('the designer creates a parameter, it appears, and I choose which of mine it equals', async ({ page }) => {
   await page.goto('/');
-  if (await page.getByTestId('welcome-overlay').isVisible().catch(() => false)) await page.keyboard.press('Escape');
+  await closeWelcome(page);
   await page.getByTestId('choose-sysml-v2').click();
   await expect(page.getByTestId('v2-kernel-status')).toHaveText(/ready/i, { timeout: 60_000 });
   expect(await page.evaluate(async body => (await (await fetch('/sysmlv2-tools', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json()).ok,

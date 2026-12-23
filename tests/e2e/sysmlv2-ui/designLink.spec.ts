@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
+import { closeWelcome } from '../welcome';
 
 test.use({ storageState: { cookies: [], origins: [] }, viewport: { width: 1600, height: 900 } });
 test.setTimeout(150_000);
@@ -62,7 +63,7 @@ test.afterEach(async ({ page }) => {
 
 async function start(page: Page) {
   await page.goto('/');
-  if (await page.getByTestId('welcome-overlay').isVisible().catch(() => false)) await page.keyboard.press('Escape');
+  await closeWelcome(page);
   await page.getByTestId('choose-sysml-v2').click();
   await expect(page.getByTestId('v2-kernel-status')).toHaveText(/ready/i, { timeout: 60_000 });
   expect((await tool(page, { action: 'setTool', name: TOOL_NAME, path: process.execPath, args: [file('cad.cjs'), log] })).ok).toBe(true);

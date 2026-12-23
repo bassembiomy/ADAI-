@@ -14,6 +14,7 @@ export default defineConfig({
   use: {
     baseURL: 'http://127.0.0.1:3000',
     trace: 'on-first-retry',
+    screenshot: 'only-on-failure',
     viewport: { width: 1280, height: 800 },
     // The modeling-language question is answered "v1" for existing specs; tests/e2e/sysmlv2 clears this.
     storageState: {

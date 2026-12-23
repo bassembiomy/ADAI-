@@ -1,13 +1,14 @@
 // Planner-owned acceptance: finding and adding elements as in Cameo (Create Element with a search box, a palette
 // column with categories) and as in ADIA's v1.6 tree menu.
 import { expect, test, type Page } from '@playwright/test';
+import { closeWelcome } from '../welcome';
 
 test.use({ storageState: { cookies: [], origins: [] }, viewport: { width: 1600, height: 900 } });
 
 const MODEL = 'package M {\n\tpart def Car;\n\trequirement <\'R-1\'> light;\n\tstate def Modes;\n}\n';
 async function start(page: Page, text = MODEL) {
   await page.goto('/');
-  if (await page.getByTestId('welcome-overlay').isVisible().catch(() => false)) await page.keyboard.press('Escape');
+  await closeWelcome(page);
   await expect(page.getByTestId('modeling-language-dialog')).toBeVisible({ timeout: 30_000 });
   await page.getByTestId('choose-sysml-v2').click();
   await expect(page.getByTestId('v2-kernel-status')).toHaveText(/ready/i, { timeout: 60_000 });

@@ -65,10 +65,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: sysml-e2e-screenshots
-          # error-context.md holds what was on the page when the test failed
-          path: |
-            test-results/**/*.png
-            test-results/**/error-context.md
+          path: test-results/**/*.png
           if-no-files-found: ignore
 
   # Linux gate job: the tool-backed release-gate activities (clang-tidy, cppcheck + MISRA add-on, the pinned

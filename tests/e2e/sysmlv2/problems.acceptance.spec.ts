@@ -1,5 +1,6 @@
 // Planner-owned acceptance: a mistake in the model is announced, explained and led to (after Cameo's Validation Results).
 import { expect, test, type Page } from '@playwright/test';
+import { closeWelcome } from '../welcome';
 
 test.use({ storageState: { cookies: [], origins: [] }, viewport: { width: 1600, height: 900 } });
 
@@ -16,7 +17,7 @@ async function setText(page: Page, text: string) {
 }
 async function start(page: Page, text: string) {
   await page.goto('/');
-  if (await page.getByTestId('welcome-overlay').isVisible().catch(() => false)) await page.keyboard.press('Escape');
+  await closeWelcome(page);
   await expect(page.getByTestId('modeling-language-dialog')).toBeVisible({ timeout: 30_000 });
   await page.getByTestId('choose-sysml-v2').click();
   await expect(page.getByTestId('v2-kernel-status')).toHaveText(/ready/i, { timeout: 60_000 });
