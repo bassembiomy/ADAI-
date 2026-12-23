@@ -1,7 +1,7 @@
 /** Turns kernel elements into the nodes and edges of one standard view. Pure: nothing is added to the model. */
 import type { ElementEnd, KernelElement } from '../../client/types';
 import { childrenOf, displayName, featureLine, isDefinition, isPackage, typingSuffix } from '../model';
-import { keywordLabel, notationFor, type EdgeKind, type NodeShape } from '../notation/notation';
+import { elementKeyword, keywordLabel, notationFor, type EdgeKind, type NodeShape } from '../notation/notation';
 
 export const VIEW_KINDS = [
     { id: 'GeneralView', label: 'General View' },
@@ -41,6 +41,9 @@ export interface DiagramEdge {
     label?: string;
     sourceHandle?: string;
     targetHandle?: string;
+    /** The element that states this relationship, and what it points at. */
+    elementId?: string;
+    refId?: string;
 }
 export interface Projection { nodes: DiagramNode[]; edges: DiagramEdge[] }
 
@@ -134,7 +137,7 @@ export function nodeFor(element: KernelElement, byId: Index, options: { compartm
         id: element.id,
         element,
         shape,
-        keyword: `${prefix ? `${prefix} ` : ''}${keywordLabel(element['@type'])}`,
+        keyword: `${prefix ? `${prefix} ` : ''}«${elementKeyword(element)}»`,
         title: shape === 'note' ? element.body ?? element.doc ?? '' : displayName(element, byId),
         suffix: shape === 'note' ? '' : typingSuffix(element).replace('StandardViewDefinitions::', ''),
         compartments: options.compartments === false || ['note', 'bar', 'diamond', 'start', 'done', 'terminate', 'package'].includes(shape) ? [] : compartmentsOf(element, byId),
@@ -151,11 +154,14 @@ const endPair = (element: KernelElement): [ElementEnd | undefined, ElementEnd | 
     return [plain[0], plain[1]];
 };
 
+/** `perform drive;` says that the owner performs an action declared elsewhere: a line, as long as the action is drawn. */
+const REFERRED: Record<string, EdgeKind | undefined> = { PerformActionUsage: 'perform', ExhibitStateUsage: 'exhibit', IncludeUseCaseUsage: 'include' };
+
 /** Relationships of the whole model, as pairs of element ids. */
 export function relationshipsOf(elements: KernelElement[], byId: Index): (DiagramEdge & { element: KernelElement })[] {
     const out: (DiagramEdge & { element: KernelElement })[] = [];
     const push = (element: KernelElement, kind: EdgeKind, source?: string | null, target?: string | null, label?: string, tag: string = kind) => {
-        if (source && target && source !== target) out.push({ id: `${element.id}:${tag}:${target}`, element, source, target, kind, label });
+        if (source && target && source !== target) out.push({ id: `${element.id}:${tag}:${target}`, element, source, target, kind, label, elementId: element.id, refId: target });
     };
     for (const element of elements) {
         if (element.isLibrary) continue;
@@ -176,6 +182,11 @@ export function relationshipsOf(elements: KernelElement[], byId: Index): (Diagra
             push(element, 'satisfy', by?.targetId, other?.targetId ?? element.references[0]?.targetId);
             continue;
         }
+        const behaviour = REFERRED[element['@type']];
+        if (behaviour) {
+            push(element, behaviour, element.declaredName ? element.id : owner?.id, element.references[0]?.targetId);
+            continue;
+        }
         if (entry.edge) {
             const [source, target] = endPair(element);
             const item = endOf(element, 'item');
@@ -194,10 +205,41 @@ const endsOfConnector = (element: KernelElement) => element.ends.filter(end => e
 const symbol = (id: string, element: KernelElement | null, shape: NodeShape, title: string, parentId?: string): DiagramNode =>
     ({ id, element, shape, keyword: '', title, suffix: '', compartments: [], ports: [], parentId });
 
+const STRUCTURAL = /^(Part|Item|Occurrence|Reference)Usage$/;
+export const isStructural = (element: KernelElement) => STRUCTURAL.test(element['@type']) && !element.role;
+
+/** `listed` and the parts, items and references inside them, at every level. */
+export function withOwnedUsages(listed: KernelElement[], byId: Index): KernelElement[] {
+    const found = new Map(listed.map(element => [element.id, element]));
+    const add = (owner: KernelElement) => childrenOf(owner, byId).filter(isStructural).forEach(child => {
+        found.set(child.id, child);
+        add(child);
+    });
+    listed.filter(element => !isPackage(element)).forEach(add);
+    return [...found.values()];
+}
+
+/** What a view needs for an element and its relationships: its owner, its definitions and what it owns. */
+export function relatedTo(element: KernelElement, byId: Index): KernelElement[] {
+    const found = new Map<string, KernelElement>();
+    const add = (item: KernelElement | undefined) => { if (item && !item.isLibrary && !isPackage(item)) found.set(item.id, item); };
+    const pointed = (item: KernelElement) => [...item.types, ...item.specializes, ...item.redefines].forEach(ref => add(byId.get(ref.targetId ?? '')));
+    add(byId.get(element.ownerId ?? ''));
+    add(element);
+    pointed(element);
+    for (const child of childrenOf(element, byId).filter(isStructural)) {
+        add(child);
+        pointed(child);
+    }
+    return [...found.values()];
+}
+
 /** General view: definitions, usages and the relationships between what is shown. */
 export function generalProjection(shown: KernelElement[], elements: KernelElement[], byId: Index): Projection {
+    const asked = new Set(shown.map(element => element.id));
     const nodes = shown.filter(element => {
         const entry = notationFor(element['@type']);
+        if (REFERRED[element['@type']] && !element.declaredName && asked.has(element.references[0]?.targetId ?? '')) return false;
         return !element.isLibrary && DRAWN_AS_NODE.has(entry.shape) && !element.role && (!!element.declaredName || (!!element.name && entry.shape !== 'usage') || entry.shape === 'note'
             || (!!element.name && !entry.edge));
     });
@@ -215,7 +257,7 @@ export function generalProjection(shown: KernelElement[], elements: KernelElemen
         const target = visible(relation.target);
         const exact = relation.kind === 'subclassification' || relation.kind === 'subsetting' || relation.kind === 'redefinition';
         if (exact && (source !== relation.source || target !== relation.target)) continue;
-        if (source && target && source !== target) edges.push({ id: relation.id, source, target, kind: relation.kind, label: relation.label });
+        if (source && target && source !== target) edges.push({ id: relation.id, source, target, kind: relation.kind, label: relation.label, elementId: relation.elementId, refId: relation.refId });
     }
     // Connections with more than two ends meet in a dot.
     for (const element of elements) {
@@ -225,23 +267,34 @@ export function generalProjection(shown: KernelElement[], elements: KernelElemen
         const targets = [...new Set(ends.map(end => visible(end.targetId)).filter((id): id is string => !!id && id !== element.id))];
         if (targets.length < 2) continue;
         dots.push(symbol(element.id, element, 'dot', element.declaredName ?? ''));
-        targets.forEach(target => edges.push({ id: `${element.id}:${target}`, source: element.id, target, kind }));
+        targets.forEach(target => edges.push({ id: `${element.id}:${target}`, source: element.id, target, kind, elementId: element.id }));
     }
     for (const element of elements) {
         if (element.isLibrary || isDefinition(element) || element.role || notationFor(element['@type']).edge) continue;
-        const type = element.types.map(ref => ref.targetId).find(id => id && ids.has(id));
-        if (!type) continue;
-        if (ids.has(element.id)) edges.push({ id: `${element.id}:typing`, source: element.id, target: type, kind: 'typing' });
-        const owner = element.ownerId;
-        if (owner && ids.has(owner) && owner !== type && !ids.has(element.id) && /^(Part|Item|Occurrence|Reference)Usage$/.test(element['@type'])) {
+        const type = element.types.map(ref => ref.targetId).find((id): id is string => !!id && ids.has(id));
+        const owner = byId.get(element.ownerId ?? '');
+        const owned = owner && ids.has(owner.id) && !isPackage(owner);
+        const kind = element.isComposite && !element.isReference ? 'composite' : 'noncomposite';
+        if (ids.has(element.id)) {
+            // A usage drawn as a symbol of its own hangs on its owner and points at each definition it has.
+            if (owned) edges.push({ id: `${element.id}:membership`, source: owner.id, target: element.id, kind, elementId: element.id });
+            for (const ref of element.types) {
+                if (ref.targetId && ids.has(ref.targetId)) edges.push({ id: `${element.id}:typing${ref.targetId === type ? '' : `:${ref.targetId}`}`, source: element.id, target: ref.targetId, kind: 'typing', elementId: element.id, refId: ref.targetId });
+            }
+        } else if (type && owned && owner.id !== type && STRUCTURAL.test(element['@type'])) {
             edges.push({
-                id: `${element.id}:membership`, source: owner, target: type,
-                kind: element.isComposite && !element.isReference ? 'composite' : 'noncomposite',
+                id: `${element.id}:membership`, source: owner.id, target: type, kind, elementId: element.id,
                 label: `${displayName(element, byId)}${element.multiplicity ? ` [${element.multiplicity}]` : ''}`,
             });
         }
     }
     const boxes = nodes.map(element => nodeFor(element, byId, { ports: false }));
+    // What is drawn as a symbol of its own is not listed in its owner as well.
+    for (const box of boxes) {
+        box.compartments = box.compartments
+            .map(compartment => ({ ...compartment, lines: compartment.lines.filter(line => !ids.has(line.id)) }))
+            .filter(compartment => compartment.lines.length);
+    }
     // Actors of use cases are stick figures joined to the use case.
     const actors: DiagramNode[] = [];
     for (const box of boxes) {
@@ -249,14 +302,13 @@ export function generalProjection(shown: KernelElement[], elements: KernelElemen
         for (const actor of childrenOf(box.element!, byId).filter(child => child.role === 'actor')) {
             const id = `${box.id}/${actor.id}`;
             actors.push(symbol(id, actor, 'actor', displayName(actor, byId)));
-            edges.push({ id: `${id}:actor`, source: id, target: box.id, kind: 'connection' });
+            edges.push({ id: `${id}:actor`, source: id, target: box.id, kind: 'connection', elementId: actor.id });
         }
         box.compartments = box.compartments.filter(compartment => compartment.title !== 'actors');
     }
     return { nodes: [...boxes, ...dots, ...actors], edges };
 }
 
-const INNER = /^(Part|Item|Occurrence|Reference)Usage$/;
 /** The kernel leaves an end's name empty when it points at an unnamed element (such as `entry`). */
 const segments = (name: string | null | undefined) => (name ?? '').split(/\.|::/).map(part => unquote(part.trim()));
 
@@ -296,7 +348,7 @@ export function interconnectionProjection(context: KernelElement, byId: Index): 
     const fill = (scope: DiagramNode, features: KernelElement[], seen: Set<string>, depth: number) => {
         const own: DiagramNode[] = [];
         inside.set(scope.id, own);
-        for (const part of features.filter(child => INNER.test(child['@type']) && !child.role)) {
+        for (const part of features.filter(child => STRUCTURAL.test(child['@type']) && !child.role)) {
             // The same definition may be used twice, so nested symbols are identified by their path.
             const id = depth === 0 ? part.id : `${scope.id}/${part.id}`;
             const node = { ...nodeFor(part, byId), id, parentId: scope.id };
@@ -318,7 +370,7 @@ export function interconnectionProjection(context: KernelElement, byId: Index): 
                 const points = ends.map(end => locate(scope, end)).filter((point): point is { node: string; handle?: string } => !!point);
                 if (points.length < 2) continue;
                 dots.push(symbol(id, connector, 'dot', connector.declaredName ?? '', scope.id));
-                points.forEach((point, index) => edges.push({ id: `${id}:${index}`, source: id, target: point.node, targetHandle: point.handle, kind }));
+                points.forEach((point, index) => edges.push({ id: `${id}:${index}`, source: id, target: point.node, targetHandle: point.handle, kind, elementId: connector.id }));
                 continue;
             }
             const [first, second] = endPair(connector);
@@ -327,7 +379,7 @@ export function interconnectionProjection(context: KernelElement, byId: Index): 
             if (!source || !target) continue;
             const flowing = item ?? (kind === 'flow' && first ? segments(first.name)[2] : undefined);
             edges.push({
-                id, source: source.node, target: target.node, kind, sourceHandle: source.handle, targetHandle: target.handle,
+                id, source: source.node, target: target.node, kind, sourceHandle: source.handle, targetHandle: target.handle, elementId: connector.id,
                 label: [connector.declaredName, flowing].filter(Boolean).join(' ') || undefined,
             });
         }
@@ -485,5 +537,5 @@ export function contextFor(kind: ViewKind, candidates: KernelElement[], byId: In
     if (kind === 'ActionFlowView') {
         return own.find(element => /^Action(Definition|Usage)$/.test(element['@type']) && has(element, child => /Action|Node$/.test(child['@type']))) ?? null;
     }
-    return own.find(element => !isPackage(element) && has(element, child => INNER.test(child['@type']) && !child.role)) ?? null;
+    return own.find(element => !isPackage(element) && has(element, child => STRUCTURAL.test(child['@type']) && !child.role)) ?? null;
 }

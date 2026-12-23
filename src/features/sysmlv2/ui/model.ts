@@ -109,6 +109,12 @@ export function ancestors(element: KernelElement, byId: Map<string, KernelElemen
 export const quoteName = (name: string) =>
     /^[A-Za-z_]\w*$/.test(name) ? name : `'${name.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
 
+/** The names of a comma-separated list as the kernel takes them: one as text, several as a list. */
+export function nameList(text: string): string | string[] {
+    const names = (text.match(/(?:'(?:[^'\\]|\\.)*'|[^,'])+/g) ?? []).map(name => name.trim()).filter(Boolean);
+    return names.length > 1 ? names : names[0] ?? '';
+}
+
 /** Qualified name in notation form, built from the ownership chain. */
 export function referenceName(element: KernelElement, byId: Map<string, KernelElement>): string {
     const chain = [...ancestors(element, byId).reverse(), element].map(item => item.name ?? item.shortName);
@@ -159,15 +165,15 @@ export function resolveTypeName(written: string, from: KernelElement | null, ele
 }
 
 /**
- * New text for the body of `element` with `statement` appended before the closing brace. The kernel applies it
+ * New text for the body of `element` with `statement` (or several) appended before the closing brace. The kernel applies it
  * with `replaceBody`; everything already in the body stays byte-identical.
  */
-export function appendedBody(element: KernelElement, files: KernelFile[], statement: string): string {
+export function appendedBody(element: KernelElement, files: KernelFile[], statement: string | string[]): string {
     const text = files.find(file => file.path === element.file)?.text ?? '';
     const body = element.bodyRange ? text.slice(element.bodyRange.start, element.bodyRange.end) : '';
     const line = text.slice(text.lastIndexOf('\n', element.range.start) + 1, element.range.start);
     const indent = /^[\t ]*/.exec(line)![0];
-    return `${body.replace(/[\t\r\n ]+$/, '')}\n${indent}\t${statement}\n${indent}`;
+    return `${body.replace(/[\t\r\n ]+$/, '')}${[statement].flat().map(line => `\n${indent}\t${line}`).join('')}\n${indent}`;
 }
 
 /** Test id stem of a catalogue kind: `part-def` is `partDef`. */

@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { openWorkspace } from './workspaceNavigation';
 
 test.describe('Prompt-Driven ADIA Agent Approval Flow E2E', () => {
   test.setTimeout(180000);
@@ -141,7 +142,7 @@ test.describe('Prompt-Driven ADIA Agent Approval Flow E2E', () => {
   });
 
   test('builds a three-phase inverter after approvals and shows a measured engine run', async ({ page }) => {
-    await page.getByRole('button', { name: 'X-Bridges' }).first().click();
+    await openWorkspace(page, 'xbridges');
     await page.locator('.adia-agent-toggle-tab').click();
     await expect(page.locator('.delegate-status-xbridges')).toContainText('Ready');
     const input = page.locator('.adia-agent-input');

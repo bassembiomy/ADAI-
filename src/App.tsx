@@ -9016,6 +9016,13 @@ const ADIA = () => {
 
   /** Set when an IBD is opened: the view is fitted to the diagram once the IBD is on the canvas (see the effect below). */
   const pendingIbdFitRef = useRef<string | null>(null);
+
+  /** Show an IBD that exists in the repository in its own workspace tab (no switch to a module file). */
+  const activateIbdDiagramTab = useCallback((diagramId: string) => {
+    const tab: DiagramWorkspaceTab = { kind: 'sysmlDiagram', diagramId };
+    setDiagramWorkspace(previous => ({ tabs: openDiagramWorkspaceTab(previous.tabs, tab), activeTab: tab }));
+  }, []);
+
   const enterBlock = useCallback((blockId: string, options?: { diagramId?: string; repository?: typeof canonicalSysmlRepository }) => {
     const repo = options?.repository ?? canonicalSysmlRepository;
     const block = blocks.find(b => b.id === blockId) ?? (repo.definitions[blockId]?.kind === 'block' ? { id: blockId, name: repo.definitions[blockId].name } : null);
@@ -9039,11 +9046,21 @@ const ADIA = () => {
     setLayerStack(prev => [...prev, currentLayerId]);
     setLayerPath(prev => [...prev, block.name]);
     setCurrentLayerId(blockId);
-    setDiagramMode('ibd');
+    if (repo.diagrams[openedDiagramId]?.diagramKind === 'ibd') {
+      // As setDiagramMode('ibd'), but the diagram gets its own tab instead of the IBD module file.
+      activateIbdDiagramTab(openedDiagramId);
+      setV2ShowModel(false);
+      setPackageRelationshipTool(null);
+      setPackageRelationshipSourceId(null);
+      setDiagramModeState('ibd');
+      setOpenTabs(prev => (prev.includes('ibd') ? prev : [...prev, 'ibd']));
+    } else {
+      setDiagramMode('ibd');
+    }
     setSelectedIds([]);
     setView({ scale: 1, offsetX: 0, offsetY: 0 });
     addError('info', `Entered block: ${block.name}`);
-  }, [blocks, currentLayerId, addError, activeSysmlDiagramIdState, activeSysmlDiagramId, diagramMode, diagramNavigationStack, canonicalSysmlRepository, setDiagramMode]);
+  }, [blocks, currentLayerId, addError, activeSysmlDiagramIdState, activeSysmlDiagramId, diagramMode, diagramNavigationStack, canonicalSysmlRepository, setDiagramMode, activateIbdDiagramTab]);
 
   /**
    * Double-click drill-down (Cameo practice): a Block opens its IBD, an IBD part opens the IBD of its type,
@@ -9175,7 +9192,8 @@ const ADIA = () => {
       setActiveSysmlDiagramIdState(nav.activeDiagramId);
       if (nav.activeDiagramId && (canonicalSysmlRepository.diagrams[nav.activeDiagramId] || seededStateMachineDiagrams.some(d => d.id === nav.activeDiagramId))) {
         openExactDiagramById(nav.activeDiagramId, { preserveReturnStack: true });
-      } else if (nav.diagramKind !== diagramMode) {
+      } else {
+        // Also for a parent IBD with no diagram of its own: the tab strip must leave the child's tab.
         setDiagramMode(nav.diagramKind as DiagramMode);
       }
     }
@@ -9217,13 +9235,16 @@ const ADIA = () => {
         setDiagramNavigationStack(prev => prev.slice(0, index));
         if (layerOrigin && canonicalSysmlRepository.diagrams[layerOrigin.diagramId]?.diagramKind === 'ibd') {
           setActiveSysmlDiagramIdState(layerOrigin.diagramId);
+          activateIbdDiagramTab(layerOrigin.diagramId);
+        } else {
+          setDiagramMode('ibd');
         }
       }
     }
 
     setSelectedIds([]);
     addError('info', `Navigated to layer: ${layerPath[index]}`);
-  }, [layerStack, layerPath, diagramMode, addError, activeSysmlDiagramIdState, activeSysmlDiagramId, currentLayerId, diagramNavigationStack, canonicalSysmlRepository, seededStateMachineDiagrams, openExactDiagramById, setDiagramMode, syncStateMachineWorkspaceToLayer]);
+  }, [layerStack, layerPath, diagramMode, addError, activeSysmlDiagramIdState, activeSysmlDiagramId, currentLayerId, diagramNavigationStack, canonicalSysmlRepository, seededStateMachineDiagrams, openExactDiagramById, setDiagramMode, syncStateMachineWorkspaceToLayer, activateIbdDiagramTab]);
 
   // STATE MACHINE EDITOR
   const createState = useCallback((x: number, y: number, parentId?: string) => {

@@ -27,11 +27,13 @@ export async function writtenTypes(text: string, from: KernelElement | null, sto
     return out.join(', ');
 }
 
-export function TypePicker({ label, value, store, onCommit, testId, accepts = isDefinition, from }: {
+export function TypePicker({ label, value, store, onCommit, onDraft, testId, accepts = isDefinition, from }: {
     label: string;
     value: string;
     store: ModelStore;
     onCommit: (name: string) => void;
+    /** Every keystroke, before it is committed. */
+    onDraft?: (name: string) => void;
     testId?: string;
     accepts?: (element: KernelElement) => boolean;
     /** Where a type name is written; with it, a name not visible there is qualified. */
@@ -71,7 +73,7 @@ export function TypePicker({ label, value, store, onCommit, testId, accepts = is
             <span>{label}</span>
             <input list={listId} data-testid={testId} value={text}
                 onFocus={() => setEditing(true)}
-                onChange={event => { setEditing(true); setText(event.target.value); }}
+                onChange={event => { setEditing(true); setText(event.target.value); onDraft?.(event.target.value); }}
                 onBlur={commit}
                 onKeyDown={event => { if (event.key === 'Enter') commit(); }} />
             <datalist id={listId}>{names.map(name => <option key={name} value={name} />)}</datalist>

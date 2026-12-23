@@ -114,8 +114,8 @@ describe('SysML v2 workspace', () => {
     it('offers only valid relationships for a drag', async () => {
         const byId = new Map([element('a', 'PartDefinition', 'A'), element('b', 'PartDefinition', 'B'), element('p', 'PartUsage', 'p')].map(item => [item.id, item]));
         const ids = (from: string, to: string) => relationOptions(byId.get(from)!, byId.get(to)!, KINDS, byId).map(option => option.id);
-        expect(ids('a', 'b')).toEqual(['subclassification']);
-        expect(ids('p', 'a')).toEqual(['typing']);
+        expect(ids('a', 'b')).toEqual(['subclassification', 'own-part']);
+        expect(ids('p', 'a')).toEqual(['typing', 'own-part']);
     });
 
     it('moves an element by dragging it onto a new owner in the tree', async () => {

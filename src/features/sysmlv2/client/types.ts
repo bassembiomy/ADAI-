@@ -78,6 +78,8 @@ export interface KindInfo {
   needsEnds: boolean;
   ownerKinds?: string[];
   symbol: string;
+  /** One member in textual notation with the placeholders {name}, {source} and {target}. */
+  template?: string;
 }
 
 export interface Diagnostic {
@@ -151,7 +153,7 @@ export interface CreateOp {
 
 export type SetField =
   | 'shortName' | 'doc' | 'value' | 'typedBy' | 'specializes' | 'redefines' | 'multiplicity'
-  | 'direction' | 'expression' | 'abstract' | 'visibility';
+  | 'direction' | 'expression' | 'abstract' | 'reference' | 'visibility';
 
 export type EditOp =
   | CreateOp

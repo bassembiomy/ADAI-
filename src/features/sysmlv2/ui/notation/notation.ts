@@ -11,7 +11,7 @@ export type NodeShape =
 export type EdgeKind =
     | 'subclassification' | 'typing' | 'subsetting' | 'redefinition' | 'reference' | 'composite' | 'noncomposite'
     | 'import' | 'dependency' | 'connection' | 'binding' | 'flow' | 'succession' | 'transition'
-    | 'satisfy' | 'verify' | 'allocate' | 'frame' | 'expose';
+    | 'satisfy' | 'verify' | 'allocate' | 'frame' | 'expose' | 'perform' | 'exhibit' | 'include';
 
 export interface NotationEntry {
     keyword: string;
@@ -136,10 +136,15 @@ export function notationFor(metaclass: string): NotationEntry {
 
 export const keywordLabel = (metaclass: string): string => `«${notationFor(metaclass).keyword}»`;
 
+/** `ref` is part of the keyword of a usage that could also be composite; attributes are always referential. */
+export const COMPOSABLE = /^(Part|Item|Occurrence|Port|Action|State)Usage$/;
+export const elementKeyword = (element: { '@type': string; isReference: boolean }): string =>
+    `${element.isReference && COMPOSABLE.test(element['@type']) ? 'ref ' : ''}${notationFor(element['@type']).keyword}`;
+
 export const EDGE_STYLES: Readonly<Record<EdgeKind, EdgeStyle>> = {
     subclassification: { kind: 'subclassification', dashed: false, markerEnd: 'hollow-triangle' },
     typing: { kind: 'typing', dashed: false, markerEnd: 'typing-triangle' },
-    subsetting: { kind: 'subsetting', dashed: false, markerEnd: 'open-arrow' },
+    subsetting: { kind: 'subsetting', dashed: false, markerEnd: 'hollow-triangle' },
     redefinition: { kind: 'redefinition', dashed: false, markerEnd: 'redefinition-triangle' },
     reference: { kind: 'reference', dashed: false, markerEnd: 'reference-arrow' },
     composite: { kind: 'composite', dashed: false, markerStart: 'filled-diamond' },
@@ -156,4 +161,7 @@ export const EDGE_STYLES: Readonly<Record<EdgeKind, EdgeStyle>> = {
     allocate: { kind: 'allocate', dashed: true, markerEnd: 'open-arrow', label: '«allocate»' },
     frame: { kind: 'frame', dashed: true, markerEnd: 'open-arrow', label: '«frame»' },
     expose: { kind: 'expose', dashed: true, markerEnd: 'open-arrow', label: '«expose»' },
+    perform: { kind: 'perform', dashed: true, markerEnd: 'open-arrow', label: '«perform»' },
+    exhibit: { kind: 'exhibit', dashed: true, markerEnd: 'open-arrow', label: '«exhibit»' },
+    include: { kind: 'include', dashed: true, markerEnd: 'open-arrow', label: '«include»' },
 };

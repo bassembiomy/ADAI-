@@ -38,16 +38,35 @@ jobs:
           New-Item -ItemType Directory -Path $dest -Force | Out-Null
           Expand-Archive -LiteralPath $zip -DestinationPath $dest -Force
           & (Join-Path $dest 'w64devkit/bin/gcc.exe') --version
+      # The SysML v2 browser specs start the Java kernel; its jar is not in the repository.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build the SysML v2 kernel
+        run: npm run kernel:build
       - name: Install Playwright chromium
         run: npx playwright install chromium
       - name: Workspace hygiene
         run: git diff --check
       - name: SysML full release qualification
+        # This runner has no sanitizers, cppcheck MISRA add-on, clang-tidy or arm-none-eabi-gcc;
+        # mass-production-gate-linux runs those gates, fail-closed.
+        env:
+          ADIA_TOOL_GATES_IN_LINUX_JOB: '1'
         run: npm run test:sysml:full-release
       - name: SysML real-browser end-to-end
         run: npm run test:e2e:sysml
       - name: Production build
         run: npm run build
+      # The visual references (light-mode-visual.spec.ts-snapshots) are win32 images: renew them from these files.
+      - name: Upload screenshots of failed browser tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sysml-e2e-screenshots
+          path: test-results/**/*.png
+          if-no-files-found: ignore
 
   # Linux gate job: the tool-backed release-gate activities (clang-tidy, cppcheck + MISRA add-on, the pinned
   # arm-none-eabi-gcc cross compiler, avr-gcc) need real tools; the Windows runner has none of them.

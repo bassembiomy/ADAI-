@@ -90,6 +90,12 @@ test.describe('Scalability Real-Workflow Functional Verification (Development Se
       expectedDefsCount
     );
 
+    // The gateway holds the repository before React has rendered it: wait for the rendered import
+    await page.waitForFunction(
+      (expected) => (window as any).__adiaTestHooks?.getRenderedDefinitionCount() === expected,
+      expectedDefsCount
+    );
+
     // Wait 2 animation frames to settle paint
     await page.evaluate(
       () =>

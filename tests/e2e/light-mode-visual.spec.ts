@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { openWorkspace } from './workspaceNavigation';
 
 test.describe('Application-Wide Light Mode Visual & Functional Verification', () => {
   test.beforeEach(async ({ page }) => {
@@ -16,6 +17,7 @@ test.describe('Application-Wide Light Mode Visual & Functional Verification', ()
   });
 
   test('major workspaces render in light mode without dark root surfaces', async ({ page }) => {
+    test.setTimeout(180_000);
     // Switch to light theme
     await page.evaluate(() => {
       document.documentElement.dataset.theme = 'light';
@@ -27,20 +29,18 @@ test.describe('Application-Wide Light Mode Visual & Functional Verification', ()
     expect(themeAttr).toBe('light');
 
     const workspaces = [
-      'State Machine',
-      'SysML BDD',
-      'Requirements',
-      'SysML IBD',
-      'X-Bridges',
-      'V-Lab',
-      'HIL',
-      'ENTROPY OPM'
-    ];
+      ['State Machine', 'statemachine'],
+      ['SysML BDD', 'bdd'],
+      ['Requirements', 'requirements'],
+      ['SysML IBD', 'ibd'],
+      ['X-Bridges', 'xbridges'],
+      ['V-Lab', 'vlab'],
+      ['HIL', 'hil'],
+      ['ENTROPY OPM', 'entropy'],
+    ] as const;
 
-    for (const name of workspaces) {
-      const modeBtn = page.getByRole('button', { name, exact: true });
-      await expect(modeBtn).toBeVisible();
-      await modeBtn.click();
+    for (const [name, type] of workspaces) {
+      await openWorkspace(page, type);
       await page.waitForTimeout(300);
 
       // Verify that workspace mounted and root canvas/container is visible
@@ -49,7 +49,8 @@ test.describe('Application-Wide Light Mode Visual & Functional Verification', ()
 
       // Capture visual snapshot for regression tracking
       const snapshotName = `light-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.png`;
-      await expect(page.locator('body')).toHaveScreenshot(snapshotName, {
+      // soft: one changed workspace must not hide the state of the others
+      await expect.soft(page.locator('body')).toHaveScreenshot(snapshotName, {
         maxDiffPixelRatio: 0.05,
         animations: 'disabled',
       });

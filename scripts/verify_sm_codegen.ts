@@ -13,6 +13,85 @@ import { createGeneratedCodeTestWorkspace } from '../src/utils/generatedCodeTest
 import { analyzeSemanticModel } from '../src/utils/smAnalysisEngine';
 import { renderTestingReport } from '../src/utils/stateMachine/smReports';
 import type { LegacyStateMachineModel } from '../src/utils/stateMachine/smModel';
+import type {
+  VerificationActivity,
+  VerificationStatus,
+} from '../src/utils/stateMachine/smVerificationEvidence';
+
+/** Set to '1' only in a CI job whose runner lacks the tools for LINUX_JOB_ACTIVITIES. */
+export const TOOL_GATES_IN_LINUX_JOB_ENV = 'ADIA_TOOL_GATES_IN_LINUX_JOB';
+
+/** Activities that job hands to the mass-production-gate-linux job. */
+export const LINUX_JOB_ACTIVITIES = [
+  'sanitizers',
+  'static-analysis',
+  'misra-analysis',
+  'target-compilation',
+] as const;
+
+// A Record so that the compiler rejects this list when VerificationActivity changes.
+const EXPECTED_ACTIVITIES: Record<VerificationActivity, true> = {
+  'structural': true,
+  'semantic': true,
+  'test-generation': true,
+  'host-compilation': true,
+  'host-runtime': true,
+  'sanitizers': true,
+  'statement-coverage': true,
+  'branch-coverage': true,
+  'mcdc-coverage': true,
+  'differential': true,
+  'static-analysis': true,
+  'misra-analysis': true,
+  'target-compilation': true,
+  'hardware': true,
+};
+
+export interface ReleaseDecision {
+  accepted: boolean;
+  reasons: string[];
+  handedOver: string[];
+}
+
+export const decideRelease = (
+  bundle: {
+    acceptance: boolean;
+    activities: Readonly<Record<string, { status: VerificationStatus }>>;
+  },
+  toolGatesInLinuxJob: boolean,
+): ReleaseDecision => {
+  const satisfied = (status: VerificationStatus) => status === 'PASS' || status === 'NOT_APPLICABLE';
+
+  if (!toolGatesInLinuxJob) {
+    const reasons: string[] = Array.isArray((bundle as any).reasons) ? [...(bundle as any).reasons] : [];
+    if (reasons.length === 0 && !bundle.acceptance) {
+      for (const [name, act] of Object.entries(bundle.activities)) {
+        if (!satisfied(act.status) && act.status !== 'PENDING') {
+          reasons.push(`${name} was ${act.status}`);
+        }
+      }
+    }
+    return { accepted: bundle.acceptance, reasons, handedOver: [] };
+  }
+
+  const linux: readonly string[] = LINUX_JOB_ACTIVITIES;
+  const reasons: string[] = [];
+  const handedOver: string[] = [];
+  const names = new Set([...Object.keys(EXPECTED_ACTIVITIES), ...Object.keys(bundle.activities)]);
+  for (const name of names) {
+    const status = bundle.activities[name]?.status;
+    if (linux.includes(name)) {
+      if (status !== undefined && !satisfied(status)) handedOver.push(name);
+    } else if (status === undefined) {
+      reasons.push(`${name} was missing`);
+    } else if (!(status === 'PASS'
+      || (name === 'mcdc-coverage' && status === 'NOT_APPLICABLE')
+      || (name === 'hardware' && status === 'PENDING'))) {
+      reasons.push(`${name} was ${status}`);
+    }
+  }
+  return { accepted: reasons.length === 0, reasons, handedOver };
+};
 
 export interface VerifySmCodegenOptions {
   modelPath?: string;
@@ -136,14 +215,12 @@ export const runVerifySmCodegen = async (
   log('');
   log('--- Final Acceptance Decision ---');
   log(`Overall Status: ${bundle.overallStatus}`);
-  log(`Acceptance:     ${bundle.acceptance ? 'ACCEPTED (PASS)' : 'REJECTED (FAIL / UNMET GATES)'}`);
-  const reasons: string[] = Array.isArray((bundle as any).reasons) ? [...(bundle as any).reasons] : [];
-  if (reasons.length === 0 && !bundle.acceptance) {
-    for (const [name, act] of Object.entries(bundle.activities)) {
-      if (act.status !== 'PASS' && act.status !== 'NOT_APPLICABLE' && act.status !== 'PENDING') {
-        reasons.push(`${name} was ${act.status}`);
-      }
-    }
+  const toolGatesInLinuxJob = process.env[TOOL_GATES_IN_LINUX_JOB_ENV] === '1';
+  const { accepted, reasons, handedOver } = decideRelease(bundle, toolGatesInLinuxJob);
+  const acceptedText = toolGatesInLinuxJob ? 'ACCEPTED (PASS) for the gates of this job only' : 'ACCEPTED (PASS)';
+  log(`Acceptance:     ${accepted ? acceptedText : 'REJECTED (FAIL / UNMET GATES)'}`);
+  if (handedOver.length > 0) {
+    log(`Not checked here (checked by the mass-production-gate-linux job): ${handedOver.join(', ')}`);
   }
   if (reasons.length > 0) {
     log('Reasons:');
@@ -163,7 +240,7 @@ export const runVerifySmCodegen = async (
     log(`\nUpdated honest verification bundle & report in ${resolvedOutputDir}/verification/`);
   }
 
-  return bundle.acceptance ? 0 : 1;
+  return accepted ? 0 : 1;
 };
 
 const isMainModule = process.argv[1] && (
