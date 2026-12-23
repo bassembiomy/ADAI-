@@ -7,7 +7,7 @@
 | U1 | Language choice, project persistence, kernel host (Electron + dev) | done |
 | U2 | v2 tree, diagrams, symbols, inspector, text editor | done |
 | U3 | Verification matrix, X-Bridges/V-Lab binding, native state machine, CM and thread panels | done |
-| R1 | Packaging with a Java runtime, e2e, help, release checks | Linux runtime and Electron smoke done; Windows build, help, release checks open |
+| R1 | Packaging with a Java runtime, e2e, help, release checks | done on Linux; Windows installer to be built and tried by the user |
 
 ## Notes
 - The OMG Pilot Implementation jar was considered as the engine. Running it was blocked in the build environment, so the
@@ -77,4 +77,8 @@
   (a) a part renamed while redefined (`part motor :>> eng`) and its old name redefined again can give a silent false TRUE; (b) a usage that subsets two
   contradictory parts. Package K19 (`kernelRenamed.acceptance.test.ts`, fails until it lands) fixes (a).
 - K19 done: (a) and (b) fixed, warning RENAMED.
-- Open: short check of K19 and v2 browser tests; Windows build by the user.
+- Closing check of 6a103f3: **ship** for the browser build, no blocker, no false TRUE in about 7,200 models; 38 customer models unchanged.
+  On 6a103f3: sysmlv2 code tests 456/456, v2 browser tests 17/17, provision pass. Last full v1 + v2 run: 8bbc8b4 (only kernel changes since).
+- Limits, never a false TRUE: a whole-part value beside another statement about the part; a usage of two parts that differ; a new member declared in
+  only one of two parents (may be unresolved, with an error). Wish: a model warning when one owner redefines a single-valued part twice.
+- Open: Windows installer built and tried by the user.
