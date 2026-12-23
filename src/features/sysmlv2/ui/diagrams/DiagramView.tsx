@@ -37,7 +37,7 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
     const [relating, setRelating] = useState<string | null>(null);
     const [menu, setMenu] = useState<{ x: number; y: number; elementId?: string; edge?: DiagramEdge } | null>(null);
     /** The overview draws parts and items as symbols joined to their owner, or lists them inside it. */
-    const [parts, setParts] = useState(partsAsSymbols);
+    const [partSymbols, setPartSymbols] = useState(partsAsSymbols);
     const { remove, dialog: removalDialog } = useRemoval(store);
     /** Double-click on empty space: where the search opened, and the element being created from it. `at` is in diagram coordinates. */
     const [quick, setQuick] = useState<{ x: number; y: number; at: Layout | null } | null>(null);
@@ -67,8 +67,8 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
             const owner = byId.get(element.ownerId ?? '');
             return !isPackage(element) && (!owner || isPackage(owner));
         });
-        return generalProjection(!view && parts ? withOwnedUsages(listed, byId) : listed, elements, byId);
-    }, [kind, context, byId, view, shown, elements, files, parts]);
+        return generalProjection(!view && partSymbols ? withOwnedUsages(listed, byId) : listed, elements, byId);
+    }, [kind, context, byId, view, shown, elements, files, partSymbols]);
 
     // A large overview shows names only; the selected element keeps its compartments.
     const drawn: Projection = useMemo(() => view || projection.nodes.length <= 12 ? projection : {
@@ -254,11 +254,11 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
                 <button type="button" className="ui-control v2-button" data-help-topic="sysml-v2" data-testid="v2-relate" disabled={!selected || selected.isLibrary}
                     title="Join the selected element to another one: own it as a part, ref part or item, define, specialize, connect, allocate, satisfy…"
                     onClick={() => setRelating(selected!.id)}>New relationship…</button>
-                <button type="button" className="ui-control v2-button" data-help-topic="sysml-v2" data-testid="v2-overview-parts" aria-pressed={parts} disabled={!!view}
+                <button type="button" className="ui-control v2-button" data-help-topic="sysml-v2" data-testid="v2-overview-parts" aria-pressed={partSymbols} disabled={!!view}
                     title="In the model overview, draw parts, references and items as symbols joined to their owner and definition. Off: list them inside their owner."
                     onClick={() => {
-                        setParts(!parts);
-                        try { localStorage.setItem(PARTS_KEY, parts ? 'off' : 'on'); } catch { /* not remembered */ }
+                        setPartSymbols(!partSymbols);
+                        try { localStorage.setItem(PARTS_KEY, partSymbols ? 'off' : 'on'); } catch { /* not remembered */ }
                     }}>Parts as symbols</button>
                 {stateContext && (
                     <button type="button" className="ui-control v2-button v2-primary" data-testid="v2-open-statemachine"
