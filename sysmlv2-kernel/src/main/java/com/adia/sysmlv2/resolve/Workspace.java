@@ -30,6 +30,11 @@ public final class Workspace {
 		return type.cast(derived.computeIfAbsent(type, k -> build.apply(this)));
 	}
 
+	/** Drops what was computed from the workspace, after its elements were changed and put back. */
+	public void forgetDerived() {
+		derived.clear();
+	}
+
 	public Workspace(Library library, List<SourceFile> files) {
 		this.library = library;
 		for (SourceFile file : files) roots.add(Parsers.parse(file, false, diagnostics));

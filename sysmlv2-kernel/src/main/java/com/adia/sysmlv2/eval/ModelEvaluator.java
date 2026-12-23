@@ -32,7 +32,15 @@ public final class ModelEvaluator {
 	private final SubjectBinding subjects;
 	private final Occurrences occurrences;
 	private final Bindings bindings;
-	private final Map<Bindings.Assertion, Verdict> assertedResults = new HashMap<>();
+	/** An assertion's verdict, and whether deciding it read a design value. */
+	private record Asserted(Verdict verdict, boolean design) {
+	}
+
+	private final Map<Bindings.Assertion, Asserted> assertedResults = new HashMap<>();
+	private final DesignLinks links;
+	/** What the last requirement was judged on, and why nothing claims it, or null. */
+	private final Set<String> judgedElements = new LinkedHashSet<>();
+	private boolean designJudged;
 	private final Map<String, Object> overrides;
 	private final Taint taint;
 	/** A measured value that names nothing: the value meant to replace a nominal one was not used. */
@@ -51,6 +59,9 @@ public final class ModelEvaluator {
 		this.overrides = overrides == null ? Map.of() : overrides;
 		this.evaluator = new Evaluator(resolver, this.overrides);
 		this.evaluator.writes(new Writes(resolver, workspace.elements));
+		// Before anything reads a value: linked attributes get theirs from the design.
+		this.links = DesignLinks.isUsed(workspace) ? DesignLinks.of(workspace) : null;
+		this.evaluator.design(links);
 		this.bindings = Bindings.of(workspace);
 		this.evaluator.bindings(bindings);
 		this.occurrences = new Occurrences(evaluator, workspace.elements);
@@ -109,6 +120,9 @@ public final class ModelEvaluator {
 		evaluator.restart();
 		evaluator.touched.clear();
 		evaluator.read.clear();
+		evaluator.designRead = false;
+		judgedElements.clear();
+		designJudged = false;
 		involved.clear();
 		contents.clear();
 		evaluated.clear();
@@ -131,6 +145,78 @@ public final class ModelEvaluator {
 		Verdict verdict = new Evidence(true, obstacle).verdict();
 		return new Evaluation(verdict, evaluation.constraints(), obstacle != null ? obstacle : evaluation.message(),
 				evaluation.result());
+	}
+
+	/** A requirement judged on the design: the verdict, and the elements it was judged on. */
+	public record DesignJudgement(Evaluation evaluation, List<String> elementIds) {
+	}
+
+	/**
+	 * The requirement judged on what claims to satisfy it, or what its subject is bound to, if that
+	 * reads a value the design gives; else null.
+	 */
+	public DesignJudgement design(Element requirement) {
+		if (links == null) return null;
+		Evaluation evaluation = evaluate(requirement);
+		if (!evaluator.designRead || !designJudged) return null;
+		String message = evaluation.message();
+		if (message == null && evaluation.verdict() == Verdict.UNDETERMINED) {
+			message = evaluation.constraints().stream().filter(c -> c.result() == Verdict.UNDETERMINED)
+					.map(Evaluation.Constraint::message).filter(m -> m != null).findFirst().orElse(null);
+		}
+		return new DesignJudgement(new Evaluation(evaluation.verdict(), evaluation.constraints(), message),
+				List.copyOf(judgedElements));
+	}
+
+	/** One value of a design: where it stands, and for a value given to the design what the model states. */
+	public record DesignValue(String featureId, String feature, String name, boolean toDesign, String unit,
+			Object value) {
+	}
+
+	/** A part with a design, and the values linked to it. */
+	public record Design(String elementId, String name, String toolName, String uri, String configuration,
+			List<DesignValue> values) {
+	}
+
+	/** The designs the model links, in document order. */
+	public List<Design> designs() {
+		if (links == null) return List.of();
+		Map<Element, List<DesignValue>> values = new IdentityHashMap<>();
+		for (DesignLinks.Link link : links.links().values()) {
+			DesignLinks.Source source = links.sourceOf(link);
+			if (source == null || !source.isComplete() || link.name().isEmpty()) continue;
+			restart();
+			Element feature = link.feature();
+			String unit = null;
+			Object value = null;
+			try {
+				unit = evaluator.unitOf(feature, link);
+				if (link.toDesign()) value = stated(source.part(), feature, unit);
+			} catch (Undetermined e) {
+				// What cannot be computed is not given to the design.
+			}
+			values.computeIfAbsent(source.part(), k -> new ArrayList<>())
+					.add(new DesignValue(link.id(), feature.name, link.name(), link.toDesign(), unit, value));
+		}
+		List<Design> designs = new ArrayList<>();
+		links.sources().forEach((part, source) -> {
+			List<DesignValue> own = values.get(part);
+			if (own != null) {
+				designs.add(new Design(part.id, part.name, source.toolName(), source.uri(), source.configuration(), own));
+			}
+		});
+		return designs;
+	}
+
+	private Object stated(Element part, Element feature, String unit) {
+		Instance instance = evaluator.instance(part);
+		evaluator.scope(instance);
+		Object value = Evaluator.set(evaluator.feature(evaluator.effective(part, feature), instance));
+		if (value instanceof Quantity q) {
+			Double number = evaluator.inUnit(q, feature, unit);
+			return number == null ? null : Values.json(Quantity.finite(number, Dimension.ONE));
+		}
+		return value instanceof Boolean || value instanceof String ? value : null;
 	}
 
 	/** Evaluates a linked free expression in the context of an element. */
@@ -463,7 +549,16 @@ public final class ModelEvaluator {
 		about.addAll(bindings.assertionsReaching(features));
 		for (Bindings.Assertion assertion : about) {
 			evaluator.restart();
-			Verdict result = assertedResults.computeIfAbsent(assertion, this::holds);
+			Asserted known = assertedResults.get(assertion);
+			if (known == null) {
+				boolean read = evaluator.designRead;
+				evaluator.designRead = false;
+				known = new Asserted(holds(assertion), evaluator.designRead);
+				evaluator.designRead = read;
+				assertedResults.put(assertion, known);
+			}
+			evaluator.designRead |= known.design();
+			Verdict result = known.verdict();
 			if (result == Verdict.TRUE) continue;
 			Element stated = stated(assertion.element());
 			String text = stated == null ? String.valueOf(assertion.element().name)
@@ -542,6 +637,10 @@ public final class ModelEvaluator {
 			if (tested != null) instance.bound.put(subject, tested);
 			if (tested instanceof Instance part && ownFailure == null) ownFailure = ownConstraint(part);
 			evaluator.testing(tested instanceof Instance part ? part : null);
+			if (tested == null) tested = statedSubject(requirement, instance);
+			if (tested instanceof Instance part && part.identity.id != null) judgedElements.add(part.identity.id);
+			designJudged |= judgedOn.unclaimed() == null && (tested != null || subject == null
+					|| !subject.specializes.isEmpty() || !subject.references.isEmpty());
 			int first = verdicts.size();
 			Evaluation one = judged(requirement, instance, tested);
 			results.addAll(one.constraints());
@@ -608,8 +707,10 @@ public final class ModelEvaluator {
 		List<Evaluation.Constraint> own = new ArrayList<>();
 		// What is read only to report on the part is not what the verdict rests on.
 		Set<List<Element>> read = new LinkedHashSet<>(evaluator.read);
+		boolean design = evaluator.designRead;
 		assertions(part.element, part, own, Collections.newSetFromMap(new IdentityHashMap<>()), 0);
 		evaluator.read.retainAll(read);
+		evaluator.designRead = design;
 		return own.stream().filter(c -> c.result() != Verdict.TRUE).findFirst()
 				.map(c -> "the tested part's own constraint "
 						+ (c.result() == Verdict.FALSE ? "does not hold: " : "cannot be decided: ") + c.text())
@@ -794,7 +895,7 @@ public final class ModelEvaluator {
 		Expr x = stated.expression;
 		String text = stated.file.text.substring(x.start, x.end);
 		List<Evaluation.Operand> operands = new ArrayList<>();
-		operands(x, instance, operands);
+		listed(x, instance, operands);
 		Boolean holds = null;
 		String message = null;
 		try {
@@ -815,6 +916,13 @@ public final class ModelEvaluator {
 		List<Element> found = resolver.mostSpecific(
 				resolver.closure(element).stream().filter(e -> e.expression != null).toList());
 		return found.size() == 1 ? found.get(0) : null;
+	}
+
+	/** The values of the names in a constraint, for the reader: looking them up judges nothing. */
+	private void listed(Expr x, Instance instance, List<Evaluation.Operand> into) {
+		boolean read = evaluator.designRead;
+		operands(x, instance, into);
+		evaluator.designRead = read;
 	}
 
 	private void operands(Expr x, Instance instance, List<Evaluation.Operand> into) {

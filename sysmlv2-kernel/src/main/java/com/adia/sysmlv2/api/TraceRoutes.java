@@ -6,10 +6,12 @@ import java.util.List;
 import java.util.Map;
 
 import com.adia.sysmlv2.edit.Formatter;
+import com.adia.sysmlv2.eval.DesignLinks;
 import com.adia.sysmlv2.eval.Evaluation;
 import com.adia.sysmlv2.eval.ModelEvaluator;
 import com.adia.sysmlv2.eval.Undetermined;
 import com.adia.sysmlv2.eval.Values;
+import com.adia.sysmlv2.eval.Verdict;
 import com.adia.sysmlv2.library.Library;
 import com.adia.sysmlv2.model.Diagnostic;
 import com.adia.sysmlv2.model.Element;
@@ -61,6 +63,7 @@ final class TraceRoutes {
 		Map<?, ?> body = request.object();
 		Workspace workspace = workspace(body);
 		Validator.validate(workspace);
+		design(workspace, body.get("design"));
 		ModelEvaluator evaluator = new ModelEvaluator(workspace, overrides(body.get("overrides")));
 		Evaluation evaluation = evaluator.evaluate(element(workspace, body, "targetId"));
 		Map<String, Object> out = ElementView.object("verdict", evaluation.verdict().text(), "constraints",
@@ -94,6 +97,7 @@ final class TraceRoutes {
 		Workspace workspace = workspace(body);
 		Element context = element(workspace, body, "contextId");
 		Map<String, Object> overrides = overrides(body.get("overrides"));
+		design(workspace, body.get("design"));
 		Expr expression = Parsers.expression(new SourceFile(context.file.isKerml() ? "e.kerml" : "e.sysml", text));
 		if (expression == null) return undetermined("the text is not an expression");
 		List<Diagnostic> problems = new ArrayList<>();
@@ -126,9 +130,53 @@ final class TraceRoutes {
 		}
 		Workspace workspace = workspace(body);
 		Validator.validate(workspace);
+		design(workspace, body.get("design"));
 		Matrix.Result matrix = Matrix.build(workspace, results);
 		return ElementView.object("cases", matrix.cases().stream().map(TraceRoutes::column).toList(), "rows",
-				matrix.rows().stream().map(TraceRoutes::row).toList());
+				matrix.rows().stream().map(TraceRoutes::row).toList(), "designs",
+				matrix.designs().stream().map(TraceRoutes::design).toList());
+	}
+
+	/** Hands the values the design tools reported, by feature id, to the workspace. */
+	private static void design(Workspace workspace, Object value) {
+		if (value == null) return;
+		if (!(value instanceof Map<?, ?> map)) throw ApiException.badRequest("'design' must be an object");
+		if (map.isEmpty()) return;
+		DesignLinks links = DesignLinks.of(workspace);
+		Map<String, DesignLinks.Input> inputs = new HashMap<>();
+		map.forEach((id, given) -> {
+			if (!links.has(String.valueOf(id))) throw ApiException.badRequest("'design' names no linked attribute: " + id);
+			if (!(given instanceof Map<?, ?> entry)) throw ApiException.badRequest("each design value must be an object");
+			Object unit = entry.get("unit");
+			Object error = entry.get("error");
+			if (error != null) {
+				inputs.put(String.valueOf(id), new DesignLinks.Input(null, null, error.toString()));
+			} else if (entry.get("value") instanceof Number number && (unit == null || unit instanceof String)) {
+				inputs.put(String.valueOf(id), new DesignLinks.Input(number, (String) unit, null));
+			} else {
+				throw ApiException.badRequest("each design value needs a number 'value', with an optional 'unit', or an 'error'");
+			}
+		});
+		links.give(inputs);
+	}
+
+	private static Object design(ModelEvaluator.Design d) {
+		return ElementView.object("elementId", d.elementId(), "name", d.name(), "toolName", d.toolName(), "uri", d.uri(),
+				"configuration", d.configuration(), "values", d.values().stream()
+						.map(v -> ElementView.object("featureId", v.featureId(), "feature", v.feature(), "name", v.name(),
+								"direction", v.toDesign() ? "toDesign" : "fromDesign", "unit", v.unit(), "value", v.value()))
+						.toList());
+	}
+
+	private static Object designRow(ModelEvaluator.DesignJudgement d) {
+		if (d == null) return null;
+		Verdict verdict = d.evaluation().verdict();
+		Map<String, Object> out = ElementView.object("verdict",
+				verdict == Verdict.UNDETERMINED ? verdict.text() : (Object) (verdict == Verdict.TRUE), "constraints",
+				constraints(d.evaluation().constraints()));
+		if (d.evaluation().message() != null) out.put("message", d.evaluation().message());
+		out.put("elementIds", d.elementIds());
+		return out;
 	}
 
 	private static Object column(Matrix.Case c) {
@@ -150,7 +198,7 @@ final class TraceRoutes {
 							cell.verdict().text(), "constraints", constraints(cell.constraints()));
 					if (cell.message() != null) out.put("message", cell.message());
 					return out;
-				}).toList());
+				}).toList(), "design", designRow(r.design()));
 	}
 
 	private TraceGraph graph(Map<?, ?> body) {

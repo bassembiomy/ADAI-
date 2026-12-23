@@ -144,21 +144,41 @@ final class NameSuggestions extends Rules {
 
 	/** A name selected from an element that does not have it. */
 	private String member(String name, Ref.Segment segment, Element from, Element context) {
-		Set<String> has = names(members(from), false);
+		boolean plain = from.isFeature() && from.types.isEmpty() && from.specializes.isEmpty()
+				&& from.redefines.isEmpty() && from.references.isEmpty();
+		Element bound = plain && from.value != null && from.value.expr.kind == Expr.Kind.NAME
+				? from.value.expr.ref.target : null;
+		// An undirected feature takes its type from its value; a parameter, such as a subject, does not.
+		Set<String> has = names(members(bound != null && from.direction == null ? bound : from), false);
 		List<String> near = nearest(name, has);
 		if (!near.isEmpty()) {
 			near.forEach(n -> replace(context, segment.start, segment.end, name, Ids.quote(n)));
 			return "Did you mean " + either(near) + "? '" + ModelFacts.name(from) + "' has no '" + name + "'.";
 		}
-		boolean untyped = from.isFeature() && from.types.isEmpty() && from.specializes.isEmpty()
-				&& from.redefines.isEmpty() && from.references.isEmpty() && has.isEmpty();
-		if (untyped) {
+		if (plain && has.isEmpty()) {
+			String typed = from.direction == null ? null : typeAsBound(name, from, bound);
+			if (typed != null) return typed;
 			String keyword = "subject".equals(from.role) ? "subject" : "part";
 			return "'" + ModelFacts.name(from) + "' has no type, so it has no '" + name + "': give it one, for example '"
 					+ keyword + " " + ModelFacts.name(from) + " : Car;'.";
 		}
 		return has.isEmpty() ? null
 				: "'" + ModelFacts.name(from) + "' has no '" + name + "'. It has: " + listed(has) + ".";
+	}
+
+	/** For a parameter bound to an element of one type that has the name: write that type, or null. */
+	private String typeAsBound(String name, Element parameter, Element bound) {
+		if (bound == null || bound.types.size() != 1 || parameter.nameEnd < 0) return null;
+		Element type = bound.types.get(0).target;
+		if (type == null || type.name == null || !names(members(type), false).contains(name)) return null;
+		Ref written = Parsers.reference(new SourceFile(parameter.file.path, Ids.quote(type.name)));
+		boolean visible = written != null && workspace.resolver.resolve(written, parameter.owner, parameter) == type;
+		String text = visible ? Ids.quote(type.name) : type.qualifiedName;
+		String keyword = "subject".equals(parameter.role) ? "subject " : "";
+		offered.add(Repair.replace("Give '" + parameter.name + "' the type '" + text + "'", parameter.file,
+				parameter.nameEnd, parameter.nameEnd, " : " + text));
+		return "'" + parameter.name + "' has no type, so it has no '" + name + "': write '" + keyword + parameter.name
+				+ " : " + text + " = " + parameter.value.expr.ref.text + ";'.";
 	}
 
 	/** ':>>' on a name that the owner does not inherit: what it does inherit. */

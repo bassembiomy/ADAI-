@@ -236,7 +236,22 @@ public final class Resolver {
 					|| !redefines(best, found) && found.owner != best.owner && found.owner != null && best.owner != null
 							&& conforms(found.owner, best.owner)) best = found;
 		}
-		return best;
+		return best != null ? best : ofValue(namespace, name, from, exclude);
+	}
+
+	/**
+	 * A member of the result of a feature's value. KerML types a feature by it (checkFeatureValuationSpecialization)
+	 * if the feature specializes nothing itself and has no direction; a parameter, such as a subject, gets none.
+	 */
+	private Element ofValue(Element feature, String name, Access access, Element exclude) {
+		if (feature.value == null || feature.direction != null || !feature.types.isEmpty()
+				|| !feature.specializes.isEmpty() || !feature.redefines.isEmpty() || !feature.references.isEmpty()) {
+			return null;
+		}
+		Expr x = feature.value.expr;
+		if (x.kind != Expr.Kind.NAME && x.kind != Expr.Kind.NEW) return null;
+		Element result = resolve(x.ref, feature, null);
+		return result == null || result == feature ? null : member(result, name, access, exclude);
 	}
 
 	/** True if {@code feature} redefines {@code other}, directly or indirectly, as far as resolved. */

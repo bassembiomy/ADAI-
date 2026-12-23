@@ -34,9 +34,9 @@ for user input.
 `GET /library?parentId=` -> `{elements}` (roots without parentId), `GET /library/search?q=&metaclass=&limit=`.
 `POST /analyze {files}` -> `{elements, diagnostics}`
 `POST /edit {files, op}` -> `{files, elements, diagnostics, createdId?}` or 422 `{error, diagnostics}`
-`POST /evaluate {files, targetId, overrides?}` -> `{verdict, constraints:[{id,text,role,result,operands:[{name,value,unit}],message?}]}`
-`POST /expression {files, contextId, expression, overrides?}` -> `{value, unit, undetermined, message?}`
-`POST /matrix {files, results?:{[caseId]:{overrides, error?}}}` -> `{cases:[{id,name,qualifiedName,tool:{toolName,uri}|null,variables:[{feature,name,measure,startTime,stopTime}]}], rows:[{requirementId,reqId,name,statement,satisfiedBy:[id],verifiedBy:[id],derivedFrom:[id],refinedBy:[id],allocatedTo:[id],verdict,cells:[{caseId,verdict,constraints,message?}]}]}`
+`POST /evaluate {files, targetId, overrides?, design?}` -> `{verdict, constraints:[{id,text,role,result,operands:[{name,value,unit}],message?}]}`
+`POST /expression {files, contextId, expression, overrides?, design?}` -> `{value, unit, undetermined, message?}`
+`POST /matrix {files, results?:{[caseId]:{overrides, error?}}, design?}` -> `{cases:[{id,name,qualifiedName,tool:{toolName,uri}|null,variables:[{feature,name,measure,startTime,stopTime}]}], rows:[{requirementId,reqId,name,statement,satisfiedBy:[id],verifiedBy:[id],derivedFrom:[id],refinedBy:[id],allocatedTo:[id],verdict,cells:[{caseId,verdict,constraints,message?}],design}], designs}` (design link: see DESIGN-LINK.md)
 `POST /thread {files, external?:[{id,kind,name,elementId,relation}]}` -> `{nodes, edges}`
 `POST /impact {files, id, direction:'downstream'|'upstream'|'both', depth?, external?}` -> `{nodes, edges, paths}`
 `POST /format {files}` -> `{files}`
@@ -76,7 +76,8 @@ Imports and exposes carry `ends:[{role:'target', name, targetId}]` with `isRecur
 `{severity:'error'|'warning'|'info', code, message, file, range, line, column, elementId|null}`. Codes: SYNTAX, UNRESOLVED,
 DUPLICATE_NAME, TYPE_KIND (e.g. part typed by a port def), CYCLIC_SPECIALIZATION, REDEFINITION, MULTIPLICITY, CONNECTOR_ENDS,
 CONJUGATION, REQUIREMENT_ID_MISSING (warning), REQUIREMENT_ID_DUPLICATE, REQUIREMENT_TEXT_MISSING, REQUIREMENT_SHALL (warning: the
-text must contain a normative "shall"), REQUIREMENT_UNVERIFIED / REQUIREMENT_UNSATISFIED (info), SUBJECT_ORDER, UNIT.
+text must contain a normative "shall"), REQUIREMENT_UNVERIFIED / REQUIREMENT_UNSATISFIED (info), SUBJECT_ORDER, UNIT, DESIGN_SOURCE, DESIGN_VALUE,
+DESIGN_VALUE_TYPED (warnings).
 
 ## Digital thread and configuration management
 OMG Systems Modeling API & Services paths at the root: `/projects`, `/projects/{p}`, `/projects/{p}/branches[/{b}]`,

@@ -43,6 +43,7 @@ Codes: UNKNOWN_TOOL, TOOL_MISSING, NOT_APPROVED, FILE_MISSING, UNSAVED, TIMEOUT,
 - `{action:'pick', tool}` -> `{ok, uri}|{ok:false, code:'CANCELLED'}`.
 - `{action:'approve', tool, uri, change}` asks `confirm({title, message, detail})`; kept in `dataDir`, per tool and file. A project can never start a
   program or change a file that the person at this machine has not approved, and it never carries paths of programs.
+  `change:false` on a file that may be changed takes that permission back; `{action:'revoke', tool, uri}` forgets the file. Neither asks.
 - `{action:'state', tool, uri, files?}` -> `{ok, exists, approved, change, hash}`; cheap (time and size first); `hash` covers all `files`.
 - `{action:'run', tool, uri, configuration?, inputs:[{name,value,unit}], outputs:[{name,unit}]}` ->
   `{ok, values:[{name,value,unit}], hash, files, toolVersion, messages, changed}`. All outputs or an error; never a part of them, never NaN.

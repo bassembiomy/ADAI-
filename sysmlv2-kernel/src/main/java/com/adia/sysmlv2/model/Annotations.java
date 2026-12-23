@@ -13,18 +13,23 @@ public final class Annotations {
 		for (Element child : owner.children) {
 			if (!child.metaclass.startsWith("Metadata") || child.types.isEmpty()
 					|| !child.types.get(0).simpleName().equals(type)) continue;
-			Map<String, Object> values = new LinkedHashMap<>();
-			for (Element feature : child.children) {
-				if (feature.value == null) continue;
-				Expr x = feature.value.expr;
-				if (x.kind == Expr.Kind.LITERAL) values.put(feature.name, x.value);
-				else if (x.kind == Expr.Kind.NAME) values.put(feature.name, x.ref.simpleName());
-				else if (x.kind == Expr.Kind.UNARY && "-".equals(x.op) && x.args.get(0).value instanceof Number n) {
-					values.put(feature.name, -n.doubleValue());
-				}
-			}
-			return values;
+			return of(child);
 		}
 		return null;
+	}
+
+	/** The literal values written in one metadata annotation. */
+	public static Map<String, Object> of(Element metadata) {
+		Map<String, Object> values = new LinkedHashMap<>();
+		for (Element feature : metadata.children) {
+			if (feature.value == null) continue;
+			Expr x = feature.value.expr;
+			if (x.kind == Expr.Kind.LITERAL) values.put(feature.name, x.value);
+			else if (x.kind == Expr.Kind.NAME) values.put(feature.name, x.ref.simpleName());
+			else if (x.kind == Expr.Kind.UNARY && "-".equals(x.op) && x.args.get(0).value instanceof Number n) {
+				values.put(feature.name, -n.doubleValue());
+			}
+		}
+		return values;
 	}
 }

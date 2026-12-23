@@ -209,6 +209,11 @@ function createToolLink({ dataDir, scriptsDir, env = process.env, platform = pro
     checkType(spec, file);
     const wants = change === true;
     const current = approvalOf(spec, file);
+    // Taking a permission back needs no question.
+    if (current && current.change && change === false) {
+      current.change = false;
+      save();
+    }
     if (current && (current.change || !wants)) return { ok: true, change: current.change };
     // A network path is only looked at after the person has allowed it: looking already sends the Windows sign-in.
     if (!isShare(file)) mustExist(file);
@@ -227,6 +232,14 @@ function createToolLink({ dataDir, scriptsDir, env = process.env, platform = pro
     settings.approvals.push({ tool: spec.name, identity: spec.identity, file, change: wants, known: current?.known ?? [], last: current?.last ?? [] });
     save();
     return { ok: true, change: wants };
+  }
+
+  /** Forgets that a tool may open a file; a run that is under way is stopped. */
+  function revoke({ tool, uri }) {
+    const file = fold(fileOf(uri));
+    settings.approvals = settings.approvals.filter(a => !(a.tool === tool && fold(a.file) === file));
+    save();
+    return cancel({ tool, uri });
   }
 
   // ---- hashes ---------------------------------------------------------------------------------------
@@ -441,7 +454,7 @@ function createToolLink({ dataDir, scriptsDir, env = process.env, platform = pro
     return picked ? { ok: true, uri: pathToFileURL(picked).href } : { ok: false, code: 'CANCELLED', message: 'No file chosen' };
   }
 
-  const actions = { tools: listTools, setTool, removeTool, pick: choose, approve, state, run, names, feedback, cancel };
+  const actions = { tools: listTools, setTool, removeTool, pick: choose, approve, revoke, state, run, names, feedback, cancel };
 
   return {
     /** Never throws: `{ok:false, code, message}`. */

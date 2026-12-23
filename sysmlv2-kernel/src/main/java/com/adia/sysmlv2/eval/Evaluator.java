@@ -11,6 +11,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Supplier;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import com.adia.sysmlv2.Deadline;
@@ -52,6 +54,9 @@ public final class Evaluator {
 	/** Equalities the model states between features of a usage context. */
 	private Bindings bindings;
 	private Occurrences occurrences;
+	/** The attributes whose values a design tool gives, and whether one was read since the last reset. */
+	private DesignLinks design;
+	boolean designRead;
 	/** The element a requirement is being judged on, and whether any stated value of it was read. */
 	private Instance tested;
 	private boolean testedRead;
@@ -120,6 +125,10 @@ public final class Evaluator {
 
 	void bindings(Bindings stated) {
 		bindings = stated;
+	}
+
+	void design(DesignLinks links) {
+		design = links;
 	}
 
 	void writes(Writes written) {
@@ -229,8 +238,181 @@ public final class Evaluator {
 			case CLASSIFY -> classify(x, context, locals);
 			case NEW -> functions.construct(x, context, locals);
 			case BODY -> evaluate(result(x.body), context, locals);
+			case MEASURED -> measured((DesignLinks.Use) x.value, context);
 			case EXTENT, METADATA_ACCESS -> throw new Undetermined("this expression cannot be evaluated");
 		};
+	}
+
+	/** The value the design tool gave, converted; anything doubtful about it gives none. */
+	private Object measured(DesignLinks.Use use, Instance context) {
+		designRead = true;
+		DesignLinks.Link link = use.link();
+		String problem = design.problem(link, context.element);
+		if (problem != null) throw new Undetermined(problem);
+		DesignLinks.Input input = design.input(link);
+		String feature = String.valueOf(use.declaration().name);
+		if (input == null) throw new Undetermined("the value of '" + feature + "' has not been read from the design");
+		if (input.error() != null) {
+			throw new Undetermined("the design gives no value for '" + feature + "': " + input.error());
+		}
+		if (!takesNumbers(use.declaration())) {
+			throw new Undetermined("'" + feature + "' is not a number, which is what a design gives");
+		}
+		return converted(use, link, input);
+	}
+
+	/** Units that stand for a plain number. */
+	private static final Set<String> NO_UNIT = Set.of("", "1", "one");
+
+	private Quantity converted(DesignLinks.Use use, DesignLinks.Link link, DesignLinks.Input input) {
+		String feature = String.valueOf(use.declaration().name);
+		double number = input.value().doubleValue();
+		Dimension expected = units.ofQuantityFeature(use.declaration());
+		if (expected == null) {
+			// A plain number has no unit to convert from: a unit of its own would change what the number means.
+			if (input.unit() == null || NO_UNIT.contains(input.unit()) || input.unit().equals(link.unit())) {
+				return Quantity.finite(number, Dimension.ONE);
+			}
+			throw new Undetermined("'" + feature + "' is a plain number, but the design gives it in the unit '"
+					+ input.unit() + "'");
+		}
+		// Left out, the number is in coherent units; empty, the tool knows no unit and the model has to say it.
+		String unitName = input.unit();
+		if (unitName != null && unitName.isEmpty()) {
+			unitName = link.unit();
+			if (unitName == null) {
+				throw new Undetermined("the design gives '" + feature + "' without a unit; state the unit of the number, "
+						+ "as in '@DesignValue { name = \"" + link.name() + "\"; unit = \"mm\"; }'");
+			}
+		}
+		if (unitName == null) return Quantity.finite(number, expected);
+		Quantity value;
+		Units.Scale scale = scaleNamed(unitName);
+		if (scale != null) {
+			value = scale.at(number);
+		} else {
+			Quantity unit = unitValue(unitName);
+			value = Quantity.finite(number * unit.value(), unit.dimension()).as(unit.temperature());
+		}
+		if (!value.dimension().equals(expected)) {
+			throw new Undetermined("the unit '" + unitName + "' of the design value does not fit '" + feature + "'");
+		}
+		return value;
+	}
+
+	/* ---- units as tools write them ---- */
+
+	private static final Map<String, String> SPELLINGS = Map.of("deg", "°", "degC", "°C", "degF", "°F", "degC_abs",
+			"°C_abs", "degF_abs", "°F_abs");
+	/** The SI prefixes, and the symbols they are written before where the libraries do not name the result. */
+	private static final Map<String, Double> PREFIXES = Map.ofEntries(Map.entry("G", 1e9), Map.entry("M", 1e6),
+			Map.entry("k", 1e3), Map.entry("h", 1e2), Map.entry("d", 1e-1), Map.entry("c", 1e-2), Map.entry("m", 1e-3),
+			Map.entry("μ", 1e-6), Map.entry("µ", 1e-6), Map.entry("u", 1e-6), Map.entry("n", 1e-9));
+	private static final Set<String> PREFIXED = Set.of("m", "g", "s", "A", "K", "mol", "Pa", "N", "J", "W", "V", "Hz",
+			"C", "F", "H", "T", "Wb", "S", "L", "Ω");
+	private static final Pattern FACTOR = Pattern.compile("([^*/^()]+?)(?:\\^(-?\\d{1,2}))?");
+
+	private Units.Scale scaleNamed(String name) {
+		try {
+			Element named = unitNamed(SPELLINGS.getOrDefault(name, name));
+			return units.isScale(named) ? units.scale(named) : null;
+		} catch (Undetermined e) {
+			return null;
+		}
+	}
+
+	/**
+	 * The size of a unit in coherent units: one the libraries name, or a product of powers of them over at
+	 * most one quotient, such as kg/m³, N*m or W/(m*K).
+	 */
+	private Quantity unitValue(String written) {
+		try {
+			return simpleUnit(written);
+		} catch (Undetermined unnamed) {
+			String text = written.replace("²", "^2").replace("³", "^3").replace("·", "*").replace("⋅", "*")
+					.replace(" ", "");
+			String[] parts = text.split("/", -1);
+			if (parts.length > 2) throw unnamed;
+			Quantity result = product(parts[0], unnamed);
+			if (parts.length == 1) return result;
+			String below = parts[1];
+			if (below.startsWith("(") && below.endsWith(")")) below = below.substring(1, below.length() - 1);
+			// Without brackets it is not said what a further factor belongs to.
+			else if (below.contains("*")) throw unnamed;
+			Quantity divisor = product(below, unnamed);
+			return Quantity.finite(result.value() / divisor.value(), result.dimension().times(divisor.dimension(), -1));
+		}
+	}
+
+	private Quantity product(String text, Undetermined unnamed) {
+		Quantity result = Quantity.of(1);
+		for (String factor : text.split("\\*", -1)) {
+			Matcher m = FACTOR.matcher(factor);
+			if (!m.matches()) throw unnamed;
+			Quantity unit = simpleUnit(m.group(1));
+			int power = m.group(2) == null ? 1 : Integer.parseInt(m.group(2));
+			result = Quantity.finite(result.value() * Math.pow(unit.value(), power),
+					result.dimension().times(unit.dimension(), power));
+		}
+		return result;
+	}
+
+	private static Quantity times(double factor, Quantity unit) {
+		return Quantity.finite(factor * unit.value(), unit.dimension());
+	}
+
+	private Quantity simpleUnit(String written) {
+		Element named;
+		try {
+			named = unitNamed(SPELLINGS.getOrDefault(written, written));
+		} catch (Undetermined unnamed) {
+			// The tonne is not among the library's units.
+			if (written.equals("t")) return times(1e3, simpleUnit("kg"));
+			Double factor = written.isEmpty() ? null : PREFIXES.get(written.substring(0, 1));
+			if (factor == null || !PREFIXED.contains(written.substring(1))) throw unnamed;
+			return times(factor, simpleUnit(written.substring(1)));
+		}
+		if (units.isScale(named)) throw new Undetermined("unknown unit '" + written + "'");
+		Quantity unit = units.of(named);
+		return new Quantity(unit.value(), unit.dimension(), kindOf(named));
+	}
+
+	private boolean takesNumbers(Element feature) {
+		for (String type : new String[] { "ScalarValues::Boolean", "ScalarValues::String" }) {
+			Element other = resolver.find(type);
+			if (other != null && resolver.conforms(feature, other)) return false;
+		}
+		return resolver.closure(feature).stream().noneMatch(e -> e.metaclass.equals("EnumerationDefinition"));
+	}
+
+	/** The unit of a link, or the coherent one of the attribute; null for a plain number. */
+	String unitOf(Element feature, DesignLinks.Link link) {
+		if (link.unit() != null) return link.unit();
+		Dimension dimension = units.ofQuantityFeature(feature);
+		return dimension == null || dimension.isOne() ? null : dimension.inBaseUnits();
+	}
+
+	/** A quantity as a number in a unit, or null if it is not of that unit's kind. */
+	Double inUnit(Quantity quantity, Element feature, String unitName) {
+		Dimension dimension = units.ofQuantityFeature(feature);
+		if (unitName == null) return quantity.dimension().isOne() ? quantity.value() : null;
+		if (dimension != null && unitName.equals(dimension.inBaseUnits())) {
+			return quantity.dimension().equals(dimension) ? quantity.value() : null;
+		}
+		Units.Scale scale = scaleNamed(unitName);
+		if (scale != null) {
+			return quantity.dimension().equals(scale.step().dimension())
+					? (quantity.value() - scale.zero()) / scale.step().value() : null;
+		}
+		Quantity unit = unitValue(unitName);
+		return quantity.dimension().equals(unit.dimension()) ? quantity.value() / unit.value() : null;
+	}
+
+	/** The declarations that give a feature of an occurrence its value from the design. */
+	private List<Element> fromDesign(Element feature, Instance owner) {
+		if (design == null) return List.of();
+		return valueSources(feature, owner.element).stream()
+				.filter(source -> source.value.expr.kind == Expr.Kind.MEASURED).toList();
 	}
 
 	private static Expr result(Element body) {
@@ -482,6 +664,8 @@ public final class Evaluator {
 		if (named != owner) return feature(effective(named.element, Bindings.canonical(resolver, feature)), named);
 		String path = owner.path.isEmpty() ? String.valueOf(feature.name) : owner.path + "." + feature.name;
 		touched.add(feature);
+		String hidden = design == null ? null : design.hides(feature, owner.element);
+		if (hidden != null) throw new Undetermined(hidden);
 		if (bindings != null && bindings.hasAssertions()) read.add(path(feature, owner));
 		if (!watchedRead) watchedRead = watched.stream().anyMatch(w -> resolver.redefinesOrIs(feature, w));
 		Object override = override(feature, owner, path);
@@ -491,7 +675,12 @@ public final class Evaluator {
 			if (bound.getKey() == feature || resolver.redefinesOrIs(feature, bound.getKey())
 					|| resolver.redefinesOrIs(bound.getKey(), feature)) {
 				if (bound.getValue() instanceof Undetermined unknown) throw unknown;
-				return bound.getValue();
+				// A value handed in cannot take the place of the design's.
+				List<Element> linked = fromDesign(feature, owner);
+				if (linked.isEmpty()) return bound.getValue();
+				List<Object> both = new ArrayList<>(List.of(bound.getValue()));
+				for (Element source : linked) both.add(statedValue(feature, source, owner, path));
+				return agreed(feature, both);
 			}
 		}
 		if (bindings != null && !bindings.isEmpty()) {
@@ -749,7 +938,16 @@ public final class Evaluator {
 			touched.add(m.feature());
 			if (value != null) measured.add(value);
 		}
-		if (!measured.isEmpty()) return agreed(asked, measured);
+		if (!measured.isEmpty()) {
+			// What the design gives is not replaced by a result for another name of the same value.
+			for (Member m : members) {
+				Member one = m == null ? member(askedPath) : m;
+				for (Element source : fromDesign(one.feature(), one.owner())) {
+					measured.add(statedValue(one.feature(), source, one.owner(), one.owner().path));
+				}
+			}
+			return agreed(asked, measured);
+		}
 
 		List<Element> unsourced = new ArrayList<>();
 		List<Object> fixed = new ArrayList<>();
@@ -999,7 +1197,7 @@ public final class Evaluator {
 			key = feature.qualifiedName;
 		} else if (path.indexOf('.') > 0 && overrides.containsKey(path)) key = path;
 		else if (owner == scope && feature.name != null && overrides.containsKey(feature.name)) key = feature.name;
-		if (key == null) return null;
+		if (key == null || !fromDesign(feature, owner).isEmpty()) return null;
 		Object raw = overrides.get(key);
 		if (raw == null) throw new Undetermined("the value given for '" + feature.name + "' is empty");
 		Object value = external(raw, feature);

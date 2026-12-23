@@ -125,6 +125,18 @@ describe('tool host', () => {
     expect((await link.request({ action: 'state', tool: 'My CAD', uri, files: done.files })).hash).toBe(told.hash);
   });
 
+  it('a permission can be taken back without a question', async () => {
+    await register(); await approve(true); const questions = asked.length;
+    expect((await approve(false))).toMatchObject({ ok: true, change: false });
+    expect(await run({ inputs: [{ name: 'body', value: 120, unit: 'kg' }] })).toMatchObject({ code: 'CHANGE_NOT_APPROVED' });
+    expect((await run()).ok).toBe(true);
+    await link.stop(); link = start();
+    expect(await link.request({ action: 'state', tool: 'My CAD', uri })).toMatchObject({ approved: true, change: false });
+    expect((await link.request({ action: 'revoke', tool: 'My CAD', uri })).ok).toBe(true);
+    expect(await run()).toMatchObject({ code: 'NOT_APPROVED' });
+    expect(asked.length).toBe(questions);
+  });
+
   it.each([['crash', 'TOOL_ERROR', /licence server/], ['silent', 'TOOL_ERROR', /./], ['garbage', 'TOOL_ERROR', /./], ['nan', 'NO_VALUE', /Mass/],
     ['part', 'NO_VALUE', /Mass/], ['says-no', 'TOOL_ERROR', /no material/]])('a tool that fails (%s) gives a reason and no value', async (mode, code, words) => {
     await register(); await approve(); write(mode);

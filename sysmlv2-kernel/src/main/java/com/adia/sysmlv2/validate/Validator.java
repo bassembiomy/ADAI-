@@ -27,5 +27,6 @@ public final class Validator {
 		if (method) new MethodRules(facts).run();
 		new NameSuggestions(workspace).run();
 		new FollowUps(workspace).run();
+		new DesignRules(workspace).run();
 	}
 }

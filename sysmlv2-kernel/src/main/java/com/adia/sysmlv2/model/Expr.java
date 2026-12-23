@@ -42,7 +42,9 @@ public final class Expr {
 		/** body: parameters as owned elements plus its result expression. */
 		BODY,
 		/** ref.metadata */
-		METADATA_ACCESS
+		METADATA_ACCESS,
+		/** Never written: stands for the value a design tool gives an attribute; value says which. */
+		MEASURED
 	}
 
 	public final Kind kind;

@@ -89,3 +89,19 @@ These belong to the `/adia/v1` routes that ADIA itself uses; they are not reacha
 - `POST /adia/v1/analyze` with `"checks": ["method"]` adds the checks of the modelling method (after MagicGrid). They
   are information only; without it none is reported.
 - A refused edit answers 422 with `error.code`, `error.message`, `error.reason` and `error.fix`.
+
+## Design link (ADIA's own routes)
+The model side is described in `DESIGN-LINK.md`.
+
+- `/adia/v1/evaluate`, `/expression` and `/matrix` take `design: {[featureId]: {"value": number, "unit"?} | {"error"}}`.
+  A `featureId` that is no linked attribute, or an entry of another shape, answers 400.
+- `unit` left out: the number is in the coherent SI unit of the attribute. `""`: the tool knows no unit, so the unit of
+  `DesignValue` applies; without one an attribute with a quantity stays undetermined. Units are read as the libraries
+  write them, and as products of powers over at most one quotient (`kg/m³`, `N*m`, `W/(m*K)`), with SI prefixes, `deg`
+  and `t`. A plain-number attribute accepts no unit other than the one its `DesignValue` states.
+- `/matrix` answers `designs` and, on each row, `design`, whose `verdict` is `true`, `false` or `"undetermined"` (the
+  row's own `verdict` is text).
+- A linked attribute, and every redefinition of it, takes no value from the model, from `overrides` or from a case's
+  `results`.
+- A part with its own `DesignSource` does not take linked values from the design its type states: redefine the attribute
+  there with `@DesignValue`.

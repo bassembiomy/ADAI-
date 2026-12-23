@@ -139,6 +139,16 @@ public final class Advice {
 		entry("REQUIREMENT_UNVERIFIED", "completeness", "A requirement is not verified",
 				"No verification case checks this requirement, so it cannot be shown to hold.",
 				"Add 'verification def T { subject v : V; objective { verify r; } }'.");
+		entry("DESIGN_SOURCE", "correctness", "A design link does not say where the design is",
+				"Without the tool and the file no value can be read, so requirements on it stay undetermined.",
+				"Give both: '@DesignSource { toolName = \"SolidWorks\"; uri = \"file:///C:/cad/car.SLDASM\"; }'.");
+		entry("DESIGN_VALUE", "correctness", "A design value link is not complete",
+				"The attribute cannot be read from the design, and a value written in the model is not used for it.",
+				"Put it on an attribute of a part with a '@DesignSource' and say what it is called there: "
+						+ "'@DesignValue { name = \"Mass\"; }'.");
+		entry("DESIGN_VALUE_TYPED", "correctness", "A value from the design is also written in the model",
+				"The design is the only source of this value: what is written here is not used.",
+				"Remove the written value, or set 'direction = DesignDirection::toDesign' to give it to the design.");
 		entry("TOOL_VARIABLE_UNUSED", "completeness", "A tool result is not used",
 				"A value delivered by an external tool decides nothing unless a requirement of the case names it.",
 				"Use it in the objective, for example 'verify r { :>> speed = measured; }'.");

@@ -37,10 +37,10 @@ public final class Matrix {
 
 	public record Row(String requirementId, String reqId, String name, String statement, List<String> satisfiedBy,
 			List<String> verifiedBy, List<String> derivedFrom, List<String> refinedBy, List<String> allocatedTo,
-			Verdict verdict, List<Cell> cells) {
+			Verdict verdict, List<Cell> cells, ModelEvaluator.DesignJudgement design) {
 	}
 
-	public record Result(List<Case> cases, List<Row> rows) {
+	public record Result(List<Case> cases, List<Row> rows, List<ModelEvaluator.Design> designs) {
 	}
 
 	private final Workspace workspace;
@@ -86,7 +86,7 @@ public final class Matrix {
 		Links links = new Links(sources(model.satisfactions()), targets(model.derivations()),
 				sources(model.refinements()), targets(model.allocations()));
 		for (Element requirement : requirements(used)) rows.add(row(requirement, byCase, evaluators, links));
-		return new Result(cases.stream().map(this::describe).toList(), rows);
+		return new Result(cases.stream().map(this::describe).toList(), rows, plain.designs());
 	}
 
 	private Set<Element> usedDefinitions() {
@@ -132,11 +132,14 @@ public final class Matrix {
 			List<Element> verifies = byCase.get(i).get(requirement);
 			if (verifies != null) cells.add(cell(cases.get(i), verifies, evaluators.get(i)));
 		}
-		Verdict verdict = Verdict.all(cells.stream().map(Cell::verdict).toList());
+		ModelEvaluator.DesignJudgement design = plain.design(requirement);
+		List<Verdict> verdicts = new ArrayList<>(cells.stream().map(Cell::verdict).toList());
+		if (design != null) verdicts.add(design.evaluation().verdict());
+		Verdict verdict = Verdict.all(verdicts);
 		return new Row(requirement.id, requirement.declaredShortName, requirement.name, statement(requirement),
 				ids(links.satisfiedBy(), requirement), cells.stream().map(Cell::caseId).toList(),
 				ids(links.derivedFrom(), requirement), ids(links.refinedBy(), requirement),
-				ids(links.allocatedTo(), requirement), verdict, cells);
+				ids(links.allocatedTo(), requirement), verdict, cells, design);
 	}
 
 	private Cell cell(Element caseElement, List<Element> verifies, ModelEvaluator evaluator) {

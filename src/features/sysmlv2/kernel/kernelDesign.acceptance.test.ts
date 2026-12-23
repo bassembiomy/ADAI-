@@ -74,6 +74,29 @@ describe('design link', () => {
     expect((await judge(text, 'mass', { value: 1, unit: 'nonsense' })).verdict).toBe('undetermined');
   });
 
+  it('a number without a unit counts only when the model states the unit', async () => {
+    const text = CAR + REQ('c.mass <= 200 [kg]') + REQ('c.count <= 5', 'R-2', 's');
+    const open = await judge(text, 'mass', { value: 180, unit: '' });
+    expect(open.verdict).toBe('undetermined');
+    expect(open.row.design.message).toMatch(/unit/i);
+    const stated = text.replace('name = "Mass";', 'name = "Mass"; unit = "g";');
+    expect((await matrix(stated)).designs[0].values.find((v: any) => v.feature === 'mass').unit).toBe('g');
+    expect((await judge(stated, 'mass', { value: 180000, unit: '' })).verdict).toBe('true');
+    expect((await judge(stated, 'mass', { value: 215000, unit: '' })).verdict).toBe('false');
+    expect((await judge(stated, 'mass', { value: 215, unit: 'kg' })).verdict).toBe('false');
+    expect((await judge(text, 'count', { value: 4, unit: '' }, 'R-2')).verdict).toBe('true');
+    expect((await judge(text, 'count', { value: 6 }, 'R-2')).verdict).toBe('false');
+  });
+
+  it('knows the units the adapters write', async () => {
+    const make = (type: string) => `\tpart def Q { attribute q : ${type}; }\n\tpart car : Q { ${LINK} :>> q { @DesignValue { name = "q"; } } }\n\trequirement <'R-1'> r { doc /* It shall hold. */ subject c : Q = car; require constraint { c.q <= LIMIT } }\n`;
+    for (const [type, limit, unit, good, bad] of [['LengthValue', '1 [m]', 'mm', 900, 1100], ['AreaValue', '1 [m^2]', 'm²', 0.9, 1.1], ['VolumeValue', '1 [m^3]', 'm³', 0.9, 1.1],
+      ['MassValue', '1 [kg]', 'g', 900, 1100], ['LengthValue', '1 [m]', 'in', 39, 40], ['MassDensityValue', '1000 [kg/m^3]', 'kg/m³', 900, 1100]] as const) {
+      const text = make(type).replace('LIMIT', limit);
+      expect([(await judge(text, 'q', { value: good, unit })).verdict, (await judge(text, 'q', { value: bad, unit })).verdict], `${type} ${unit}`).toEqual(['true', 'false']);
+    }
+  });
+
   it('never uses a value typed in the model for what the design gives', async () => {
     const text = CAR.replace(':>> mass {', ':>> mass = 100 [kg] {') + REQ('c.mass <= 200 [kg]');
     expect(verdict(await matrix(text))).toBe('undetermined');
@@ -98,7 +121,7 @@ describe('design link', () => {
 
   it('keeps two linked parts of one type apart, and judges the subject a requirement names', async () => {
     const part = (n: string) => `	part ${n} : Car { @DesignSource { toolName = "SolidWorks"; uri = "file:///C:/${n}.SLDPRT"; } :>> mass { @DesignValue { name = "Mass"; } } }\n`;
-    const req = (n: string) => `	requirement <'R-${n}'> r${n} { doc /* It shall hold. */ subject c = ${n}; require constraint { c.mass <= 200 [kg] } }\n`;
+    const req = (n: string) => `	requirement <'R-${n}'> r${n} { doc /* It shall hold. */ subject c : Car = ${n}; require constraint { c.mass <= 200 [kg] } }\n`;
     const text = part('x') + part('y') + req('x') + req('y');
     const m = await matrix(text);
     const design = { [idOf(m, 'mass', 0)]: { value: 100, unit: 'kg' }, [idOf(m, 'mass', 1)]: { value: 300, unit: 'kg' } };
@@ -130,12 +153,17 @@ describe('design link', () => {
   });
 
   it('joins with verification cases, and cases read the design too', async () => {
-    const text = `${CAR}${REQ('c.mass <= 200 [kg]')}	verification def V { subject c = car; objective { verify r { subject c = V::c; } } }\n`;
+    const text = `${CAR}${REQ('c.mass <= 200 [kg]')}	verification def V { subject c : Car = car; objective { verify r { subject c = V::c; } } }\n`;
     const m = await matrix(text);
     const id = idOf(m, 'mass');
     expect(String((await matrix(text, { [id]: { value: 215 } })).rows[0].verdict)).toBe('false');
     expect(String((await matrix(text, { [id]: { value: 115 } })).rows[0].verdict)).toBe('true');
     expect(String(m.rows[0].verdict)).toBe('undetermined');
+  });
+
+  it('keeps to the standard: a subject gets no type from its value', async () => {
+    expect(await codes(`	part car : Car;\n	requirement <'R-1'> r { doc /* It shall hold. */ subject c = car; require constraint { c.mass <= 200 [kg] } }\n`)).toContain('UNRESOLVED');
+    expect(await codes('	part car : Car;\n	part p { ref c = car; attribute m = c.mass; }\n')).not.toContain('UNRESOLVED');
   });
 
   it('works in /evaluate and /expression and refuses bad input', async () => {
