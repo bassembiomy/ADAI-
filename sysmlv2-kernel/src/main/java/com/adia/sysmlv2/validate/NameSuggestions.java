@@ -1,6 +1,7 @@
 package com.adia.sysmlv2.validate;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
@@ -13,8 +14,10 @@ import com.adia.sysmlv2.model.Diagnostic;
 import com.adia.sysmlv2.model.Element;
 import com.adia.sysmlv2.model.Elements;
 import com.adia.sysmlv2.model.Expr;
+import com.adia.sysmlv2.model.Ids;
 import com.adia.sysmlv2.model.Ref;
 import com.adia.sysmlv2.model.Refs;
+import com.adia.sysmlv2.model.Words;
 import com.adia.sysmlv2.resolve.Workspace;
 
 /**
@@ -26,12 +29,16 @@ final class NameSuggestions extends Rules {
 	private static final int LIMIT = 500;
 	private static final List<String> COMMON = List.of("ScalarValues", "ISQ", "SI");
 
-	/**
-	 * A reference that failed, the namespace it was selected from if it is part of a chain, and whether
-	 * a definition is wanted there.
-	 */
-	private record Lost(Ref ref, Element from, boolean type) {
+	/** Where the reference that failed stands, which decides what may be meant. */
+	private enum Place { TYPE, REDEFINITION, UNIT, OTHER }
+
+	/** A reference that failed, with the namespace it was selected from if it is part of a chain. */
+	private record Lost(Ref ref, Element from, Place place) {
 	}
+
+	/** The libraries whose members are units. */
+	private static final List<String> UNIT_LIBRARIES = List.of("SI", "USCustomaryUnits");
+	private static final int LISTED = 6;
 
 	private final Map<List<Object>, Lost> lost = new HashMap<>();
 	private final Map<String, List<Element>> model = new HashMap<>();
@@ -39,6 +46,7 @@ final class NameSuggestions extends Rules {
 	/** The closest name declared in one namespace, shared by everything that looks from inside it. */
 	private final Map<List<Object>, String> near = new HashMap<>();
 	private final Map<List<Object>, List<String>> declared = new HashMap<>();
+	private Map<String, List<String>> units;
 
 	NameSuggestions(Workspace workspace) {
 		super(workspace);
@@ -46,18 +54,22 @@ final class NameSuggestions extends Rules {
 
 	void run() {
 		List<Diagnostic> all = workspace.diagnostics;
-		if (all.stream().noneMatch(d -> d.code().equals("UNRESOLVED"))) return;
+		if (all.stream().noneMatch(NameSuggestions::isLost)) return;
 		index();
 		int done = 0;
 		for (int i = 0; i < all.size() && done < LIMIT; i++) {
 			Diagnostic d = all.get(i);
-			if (!d.code().equals("UNRESOLVED") || d.element() == null) continue;
+			if (!isLost(d) || d.element() == null) continue;
 			Lost found = lost.get(List.of(d.file(), d.start(), d.end()));
 			if (found == null) continue;
 			done++;
 			String fix = fix(found, d.element());
 			if (fix != null) all.set(i, d.withFix(fix));
 		}
+	}
+
+	private static boolean isLost(Diagnostic d) {
+		return d.code().equals("UNRESOLVED") || d.code().equals("REDEFINITION");
 	}
 
 	private void index() {
@@ -72,7 +84,7 @@ final class NameSuggestions extends Rules {
 		}
 	}
 
-	/** Names selected from an expression are sought in the type of what they are selected from. */
+	/** Names selected from an expression are sought in its type; those in '[...]' are units. */
 	private void selections(Expr x, Element context) {
 		if (x.kind == Expr.Kind.BODY) return;
 		boolean selection = x.kind == Expr.Kind.CHAIN || x.kind == Expr.Kind.ARROW && ".".equals(x.op);
@@ -80,13 +92,23 @@ final class NameSuggestions extends Rules {
 			Expr left = x.args.get(0);
 			if (left.ref != null && left.ref.target != null) remember(context, x.ref, left.ref.target);
 		}
+		if (x.kind == Expr.Kind.QUANTITY) units(x.args.get(1), context);
 		x.args.forEach(arg -> selections(arg, context));
+	}
+
+	private void units(Expr x, Element context) {
+		if (x.ref != null && x.ref.target == null) {
+			lost.put(List.of(context.file, x.ref.start(), x.ref.end()), new Lost(x.ref, null, Place.UNIT));
+		}
+		x.args.forEach(arg -> units(arg, context));
 	}
 
 	private void remember(Element writer, Ref ref, Element from) {
 		List<Object> key = List.of(writer.file, ref.start(), ref.end());
-		boolean type = writer.types.contains(ref) || writer.isDefinition() && writer.specializes.contains(ref);
-		if (from != null || !lost.containsKey(key)) lost.put(key, new Lost(ref, from, type));
+		Place place = writer.redefines.contains(ref) ? Place.REDEFINITION
+				: writer.types.contains(ref) || writer.isDefinition() && writer.specializes.contains(ref) ? Place.TYPE
+						: Place.OTHER;
+		if (from != null || !lost.containsKey(key)) lost.put(key, new Lost(ref, from, place));
 	}
 
 	private String fix(Lost found, Element context) {
@@ -96,12 +118,112 @@ final class NameSuggestions extends Rules {
 		if (at == ref.segments.size()) at--;
 		String name = ref.segments.get(at).name;
 		Element from = at > 0 ? ref.segments.get(at - 1).target : found.from();
-		if (from != null) {
-			String near = nearest(name, names(members(from), false));
-			return near == null ? null : "Did you mean '" + near + "'? '" + ModelFacts.name(from) + "' has no '" + name
-					+ "'.";
+		if (from != null) return member(name, from);
+		if (found.place() == Place.REDEFINITION && ref.segments.size() == 1) return redefinition(name, context);
+		if (found.place() == Place.UNIT) return unit(name, context);
+		return lexical(name, context, found.place() == Place.TYPE && at == ref.segments.size() - 1);
+	}
+
+	/** A name selected from an element that does not have it. */
+	private String member(String name, Element from) {
+		Set<String> has = names(members(from), false);
+		String near = nearest(name, has);
+		if (near != null) return "Did you mean '" + near + "'? '" + ModelFacts.name(from) + "' has no '" + name + "'.";
+		boolean untyped = from.isFeature() && from.types.isEmpty() && from.specializes.isEmpty()
+				&& from.redefines.isEmpty() && from.references.isEmpty() && has.isEmpty();
+		if (untyped) {
+			String keyword = "subject".equals(from.role) ? "subject" : "part";
+			return "'" + ModelFacts.name(from) + "' has no type, so it has no '" + name + "': give it one, for example '"
+					+ keyword + " " + ModelFacts.name(from) + " : Car;'.";
 		}
-		return lexical(name, context, found.type() && at == ref.segments.size() - 1);
+		return has.isEmpty() ? null
+				: "'" + ModelFacts.name(from) + "' has no '" + name + "'. It has: " + listed(has) + ".";
+	}
+
+	/** ':>>' on a name that the owner does not inherit: what it does inherit. */
+	private String redefinition(String name, Element redefining) {
+		Element owner = redefining.owner;
+		if (owner == null || owner.isNamespaceOnly()) return null;
+		Set<String> inherited = new LinkedHashSet<>();
+		for (Element type : workspace.resolver.closure(owner)) {
+			if (type == owner) continue;
+			for (Element child : type.children) {
+				if (child != redefining && child.name != null && child.isFeature()) inherited.add(child.name);
+			}
+		}
+		String of = owner.types.isEmpty() ? ModelFacts.name(owner) : owner.types.get(0).simpleName();
+		String near = nearest(name, inherited);
+		if (near != null) return "Did you mean '" + near + "'? It is a feature of '" + of + "' that can be redefined.";
+		if (!inherited.isEmpty()) {
+			return "'" + of + "' has no feature '" + name + "'; it has: " + listed(inherited)
+					+ ". Redefine one of these, or declare '" + name + "' without ':>>'.";
+		}
+		if (owner.types.isEmpty() && owner.specializes.isEmpty() && owner.redefines.isEmpty()) {
+			return "'" + ModelFacts.name(owner) + "' has no type, so there is nothing to redefine: give it one "
+					+ "(': TypeName') or remove ':>>'.";
+		}
+		return null;
+	}
+
+	private static String listed(Set<String> names) {
+		String shown = String.join(", ", names.stream().limit(LISTED).toList());
+		return names.size() > LISTED ? shown + ", ..." : shown;
+	}
+
+	/** A unit by its symbol or name in the unit libraries, or the closest ones. */
+	private String unit(String name, Element context) {
+		String close = closest(name, context, false);
+		if (close != null) return "Did you mean '" + close + "'? Names are case sensitive.";
+		if (units == null) units = unitNames();
+		List<String> exact = units.get(name);
+		if (exact != null) {
+			String library = exact.get(0).substring(0, exact.get(0).indexOf("::"));
+			return "'" + name + "' is a unit of " + library + ": write " + exact.get(0) + " or add 'private import "
+					+ library + "::*;'.";
+		}
+		int allowed = name.length() < 3 ? 0 : name.length() < 6 ? 1 : 2;
+		List<Map.Entry<String, List<String>>> near = units.entrySet().stream()
+				.filter(u -> u.getKey().equalsIgnoreCase(name) || u.getKey().length() > 1
+						&& Math.abs(u.getKey().length() - name.length()) <= allowed
+						&& Words.distance(name, u.getKey()) <= allowed)
+				.sorted(Comparator.<Map.Entry<String, List<String>>>comparingInt(u -> Words.distance(name, u.getKey()))
+						.thenComparingInt(u -> u.getValue().get(0).startsWith("SI::") ? 0 : 1)
+						.thenComparingInt(u -> u.getKey().length()).thenComparing(u -> u.getKey()))
+				.limit(3).toList();
+		if (near.isEmpty()) return null;
+		String first = near.get(0).getValue().get(0);
+		return "Did you mean the unit " + String.join(" or ", near.stream().map(u -> u.getValue().get(0)).toList())
+				+ "? Write " + first + " or add 'private import " + first.substring(0, first.indexOf("::")) + "::*;'.";
+	}
+
+	/** Symbol and long name of every unit, each with how to write it in full. */
+	private Map<String, List<String>> unitNames() {
+		Map<String, List<String>> found = new HashMap<>();
+		for (List<Element> same : workspace.library.named().values()) {
+			for (Element e : same) {
+				if (!e.metaclass.equals("AttributeUsage") || e.owner.owner == null || e.owner.owner.owner != null
+						|| !UNIT_LIBRARIES.contains(e.owner.name)) continue;
+				for (String written : new String[] { e.declaredShortName, e.declaredName }) {
+					if (written == null) continue;
+					found.computeIfAbsent(written, k -> new ArrayList<>(1)).add(e.owner.name + "::" + Ids.quote(written));
+				}
+			}
+		}
+		found.values().forEach(list -> list.sort(null));
+		return found;
+	}
+
+	/** Names that can be written at the element, the closest first. */
+	private String usable(String name, Element context, boolean type) {
+		Set<String> found = new LinkedHashSet<>();
+		for (Element s = context; s != null && found.size() <= LISTED; s = s.owner) {
+			for (Element e : visibleIn(s)) {
+				if (e != context && !e.isLibrary && (type ? e.isDefinition() : e.isFeature())) found.add(e.name);
+			}
+		}
+		if (found.isEmpty()) return null;
+		return "Nothing named '" + name + "' can be seen here. " + (type ? "Definitions" : "Names")
+				+ " you can use: " + listed(found) + ".";
 	}
 
 	private static Set<String> names(Set<Element> candidates, boolean type) {
@@ -115,8 +237,9 @@ final class NameSuggestions extends Rules {
 	private String lexical(String name, Element context, boolean type) {
 		String close = closest(name, context, type);
 		if (close != null) return "Did you mean '" + close + "'? Names are case sensitive.";
-		List<String> places = declared.computeIfAbsent(List.of(name, type), k -> places(name, type));
-		if (places.isEmpty()) return null;
+		List<String> places = declared.computeIfAbsent(List.of(name, type), k -> places(name, type)).stream()
+				.filter(p -> !p.equals(context.qualifiedName)).toList();
+		if (places.isEmpty()) return usable(name, context, type);
 		String first = places.get(0);
 		int cut = first.lastIndexOf("::");
 		String imported = cut < 0 ? "" : " or add 'private import " + first.substring(0, cut) + "::*;'";
@@ -201,34 +324,12 @@ final class NameSuggestions extends Rules {
 			if (candidate.equals(name)) continue;
 			if (candidate.equalsIgnoreCase(name)) return candidate;
 			if (Math.abs(candidate.length() - name.length()) >= distance) continue;
-			int found = distance(name, candidate);
+			int found = Words.distance(name, candidate);
 			if (found < distance) {
 				distance = found;
 				best = candidate;
 			}
 		}
 		return best;
-	}
-
-	private static int distance(String a, String b) {
-		int[] before = new int[b.length() + 1];
-		int[] last = new int[b.length() + 1];
-		int[] next = new int[b.length() + 1];
-		for (int j = 0; j <= b.length(); j++) last[j] = j;
-		for (int i = 1; i <= a.length(); i++) {
-			next[0] = i;
-			for (int j = 1; j <= b.length(); j++) {
-				int cost = a.charAt(i - 1) == b.charAt(j - 1) ? 0 : 1;
-				next[j] = Math.min(Math.min(next[j - 1] + 1, last[j] + 1), last[j - 1] + cost);
-				if (i > 1 && j > 1 && a.charAt(i - 1) == b.charAt(j - 2) && a.charAt(i - 2) == b.charAt(j - 1)) {
-					next[j] = Math.min(next[j], before[j - 2] + 1);
-				}
-			}
-			int[] free = before;
-			before = last;
-			last = next;
-			next = free;
-		}
-		return last[b.length()];
 	}
 }

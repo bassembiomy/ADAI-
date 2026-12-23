@@ -10,6 +10,7 @@ import java.util.Set;
 
 import com.adia.sysmlv2.model.Element;
 import com.adia.sysmlv2.model.Ref;
+import com.adia.sysmlv2.model.Words;
 
 /** Missing types and names, unused definitions and unconnected ports. */
 final class CompletenessRules extends Rules {
@@ -66,7 +67,7 @@ final class CompletenessRules extends Rules {
 		if (!kind || e.name != null || e.declaredShortName != null || e.role != null || e.isEnd
 				|| !e.specializes.isEmpty() || !e.redefines.isEmpty() || !e.references.isEmpty()
 				|| !facts.resolver.redefinedFeatures(e).isEmpty()) return;
-		report("info", "NAMELESS", "a " + e.metaclass + " has no name", e, null);
+		report("info", "NAMELESS", Words.aKind(e.metaclass) + " has no name", e, null);
 	}
 
 	private void unused() {

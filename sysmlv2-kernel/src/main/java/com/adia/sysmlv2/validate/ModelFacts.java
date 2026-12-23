@@ -10,6 +10,7 @@ import java.util.Set;
 import com.adia.sysmlv2.model.Element;
 import com.adia.sysmlv2.model.Ref;
 import com.adia.sysmlv2.model.Refs;
+import com.adia.sysmlv2.model.Words;
 import com.adia.sysmlv2.resolve.Resolver;
 import com.adia.sysmlv2.resolve.Workspace;
 
@@ -140,6 +141,6 @@ final class ModelFacts {
 	}
 
 	static String name(Element e) {
-		return e.name != null ? e.name : e.metaclass;
+		return e.name != null ? e.name : Words.kind(e.metaclass);
 	}
 }

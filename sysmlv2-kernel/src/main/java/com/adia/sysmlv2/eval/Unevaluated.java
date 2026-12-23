@@ -6,6 +6,7 @@ import java.util.Set;
 import java.util.stream.Stream;
 
 import com.adia.sysmlv2.model.Element;
+import com.adia.sysmlv2.model.Words;
 
 /**
  * Looks for content of a case or requirement that could change the outcome and that no rule
@@ -37,8 +38,9 @@ final class Unevaluated {
 		for (Element container : containers) {
 			for (Element member : container.children) {
 				if (evaluated.contains(member) || harmless(member)) continue;
-				String name = member.name != null ? "'" + member.name + "'" : member.metaclass;
-				return name + " (" + member.metaclass + ") is not evaluated, so the result cannot be confirmed";
+				String name = member.name != null ? "'" + member.name + "' (" + Words.kind(member.metaclass) + ")"
+						: Words.aKind(member.metaclass) + " without a name";
+				return name + " is not evaluated, so the result cannot be confirmed";
 			}
 		}
 		return null;

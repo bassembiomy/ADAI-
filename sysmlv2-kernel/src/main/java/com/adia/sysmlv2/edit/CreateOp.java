@@ -2,7 +2,6 @@ package com.adia.sysmlv2.edit;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.stream.Collectors;
 
@@ -11,6 +10,7 @@ import com.adia.sysmlv2.api.Kind;
 import com.adia.sysmlv2.api.KindCatalogue;
 import com.adia.sysmlv2.model.Element;
 import com.adia.sysmlv2.model.SourceFile;
+import com.adia.sysmlv2.model.Words;
 
 /** Writes a new member from the kind's template and puts it into its owner. */
 final class CreateOp {
@@ -59,16 +59,12 @@ final class CreateOp {
 
 	private ApiException refusedOwner(String message) {
 		String allowed = kind.ownerKinds().isEmpty() ? "a package, definition or usage that can have members"
-				: kind.ownerKinds().stream().map(CreateOp::words).collect(Collectors.joining(", "));
+				: kind.ownerKinds().stream().map(Words::kind).collect(Collectors.joining(", "));
 		return new ApiException(422, "ILLEGAL_OWNER", message,
 				Map.of("fix", "A " + kind.label() + " can be owned by: " + allowed + ". Select one of these as the owner."),
 				Map.of());
 	}
 
-	/** 'ActionDefinition' as 'action definition'. */
-	private static String words(String metaclass) {
-		return metaclass.replaceAll("(?<=[a-z])(?=[A-Z])", " ").toLowerCase(Locale.ROOT);
-	}
 
 	private String targetFile() {
 		String path = Edits.optionalString(op, "file");
