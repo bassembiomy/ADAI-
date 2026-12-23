@@ -153,9 +153,15 @@ export function createDesignLink({ kernel, tools, publish, persist, probe, repor
     }
 
     let telling = false;
+    /** Verdicts arrived while results were being written: look at them afterwards. */
+    let again = false;
     /** Writes requirement results into the designs the person allowed to be changed, when they differ from the last ones. */
     async function tell() {
-        if (telling || !matrix || matrixFiles !== files) return;
+        if (telling) {
+            again = true;
+            return;
+        }
+        if (!matrix || matrixFiles !== files) return;
         telling = true;
         const at = epoch;
         try {
@@ -195,6 +201,10 @@ export function createDesignLink({ kernel, tools, publish, persist, probe, repor
             }
         } finally {
             telling = false;
+        }
+        if (again) {
+            again = false;
+            await tell();
         }
     }
 

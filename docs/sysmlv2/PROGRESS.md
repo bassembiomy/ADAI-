@@ -106,5 +106,6 @@
   programs; approval per tool and file on the machine), UI src/features/sysmlv2/design. Whole loop tried with real FreeCAD 26.3: 195 kg TRUE, length
   written from the model, 234 kg FALSE, result written into the file. SolidWorks only against a mock, MATLAB/Simulink not run, nothing tried on Windows.
   Limits: a DesignValue belongs to the part that carries the DesignSource (an inner part needs its own link); no adapters for CATIA or ANSYS.
-  Open: tests/e2e/sysmlv2-ui/designLink.spec.ts: the resize handle of the tree panel covers a strip of the tree menu; one test reads a half-written file.
+  A deleted or no longer judged requirement is marked "NOT CHECKED" in the design; undoing a new link or editing it away by hand does not mark it.
+  Code tests 612/612 (v2, kernel host, tool host with FreeCAD and Octave), v2 browser tests 39/39 (Chromium).
 - Open: Windows installer built and tried by the user.
