@@ -16,7 +16,7 @@ const nodeTypes = { sysml: NotationNode };
 const edgeTypes = { routed: RoutedEdge };
 const elementOf = (node: Node) => (node.data as unknown as DiagramNode).element?.id ?? null;
 
-export function Canvas({ projection, layout, selectionId, onSelect, onOpen, onMove, onConnect, readOnly }: {
+export function Canvas({ projection, layout, selectionId, onSelect, onOpen, onMove, onConnect, readOnly, onFlow }: {
     projection: Projection;
     layout: Record<string, Layout>;
     selectionId: string | null;
@@ -25,6 +25,8 @@ export function Canvas({ projection, layout, selectionId, onSelect, onOpen, onMo
     onMove: (id: string, position: Layout) => void;
     onConnect: (source: string, target: string, sourceHandle: string | null, targetHandle: string | null) => void;
     readOnly?: boolean;
+    /** The flow, for turning a screen position into a diagram position; null once it is gone. */
+    onFlow?: (instance: ReactFlowInstance | null) => void;
 }) {
     const automatic = useMemo(() => autoLayout(projection), [projection]);
     // The layered layout arrives a moment later (it runs in a worker); until then the simple placement is shown.
@@ -39,6 +41,7 @@ export function Canvas({ projection, layout, selectionId, onSelect, onOpen, onMo
     const [dragging, setDragging] = useState(false);
     const flow = useRef<ReactFlowInstance | null>(null);
     const [ready, setReady] = useState(false);
+    useEffect(() => () => onFlow?.(null), []); // eslint-disable-line react-hooks/exhaustive-deps
     const [failed, setFailed] = useState(false);
     const opened = useRef(false);
     // Once, when the placement is known. Its boxes are used directly: the flow may not have taken them over yet.
@@ -82,9 +85,9 @@ export function Canvas({ projection, layout, selectionId, onSelect, onOpen, onMo
         <ReactFlowProvider>
             <NotationMarkers />
             <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} minZoom={0.1} onlyRenderVisibleElements={nodes.length > 150} connectionMode={ConnectionMode.Loose}
-                nodesConnectable={!readOnly} nodesDraggable deleteKeyCode={null}
+                nodesConnectable={!readOnly} nodesDraggable deleteKeyCode={null} zoomOnDoubleClick={false}
                 onNodesChange={(changes: NodeChange[]) => setNodes(current => applyNodeChanges(changes, current))}
-                onInit={instance => { flow.current = instance as unknown as ReactFlowInstance; setReady(true); }}
+                onInit={instance => { flow.current = instance as unknown as ReactFlowInstance; onFlow?.(flow.current); setReady(true); }}
                 onNodeDragStart={() => setDragging(true)}
                 onNodeClick={(_, node) => onSelect(elementOf(node))}
                 onPaneClick={() => onSelect(null)}

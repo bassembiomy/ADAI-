@@ -1,20 +1,25 @@
 import React, { useState } from 'react';
-import type { CreateOp, KindInfo } from '../client/types';
+import type { CreateOp, KernelElement, KindInfo } from '../client/types';
 import type { ModelStore } from './store';
 import { appendedBody, canOwn, defaultOwner, endChoices, isPackage, referenceName } from './model';
 import { notationFor } from './notation/notation';
 import { TypePicker, writtenTypes } from './TypePicker';
+import { targetFile } from './offers';
 
-export function CreateDialog({ kind, ownerId, store, onClose }: {
+export function CreateDialog({ kind, ownerId, store, onClose, onCreated }: {
     kind: KindInfo;
     /** Owner chosen by the caller; undefined lets the dialog pick one from the selection. */
     ownerId?: string | null;
     store: ModelStore;
     onClose: () => void;
+    onCreated?: (id: string) => void;
 }) {
     const state = store.getState();
     const { elements, byId, kinds, files } = state;
-    const [owner, setOwner] = useState(() => (ownerId !== undefined ? ownerId : defaultOwner(kind, state.selectionAuto ? null : state.selectionId, elements, kinds)?.id ?? null) ?? '');
+    // KerML is written in .kerml files only, so its owners and the top level come from one.
+    const path = targetFile(kind, files);
+    const fits = (element: KernelElement) => kind.language !== 'kerml' || element.file.endsWith('.kerml');
+    const [owner, setOwner] = useState(() => (ownerId !== undefined ? ownerId : defaultOwner(kind, state.selectionAuto ? null : state.selectionId, elements.filter(fits), kinds)?.id ?? null) ?? '');
     const [name, setName] = useState('');
     const [type, setType] = useState('');
     const [reqId, setReqId] = useState('');
@@ -35,7 +40,7 @@ export function CreateDialog({ kind, ownerId, store, onClose }: {
     const needsTarget = template ? template.includes('{target}') : kind.needsEnds || isImport;
     const nameRequired = kind.isDefinition || /Package$/.test(kind.metaclass);
     const takesType = named && !isAnnotation && /Usage$/.test(kind.metaclass) && !kind.needsEnds;
-    const owners = elements.filter(element => !element.isLibrary && canOwn(kind, element, kinds));
+    const owners = elements.filter(element => !element.isLibrary && fits(element) && canOwn(kind, element, kinds));
     const ends = endChoices(byId.get(owner), elements, byId);
 
     const submit = async (event: React.FormEvent) => {
@@ -43,7 +48,7 @@ export function CreateDialog({ kind, ownerId, store, onClose }: {
         if (nameRequired && !name.trim()) return setError('A name is required.');
         if ((needsSource && !source) || (needsTarget && !target)) return setError('Choose the elements this relationship joins.');
         const op: CreateOp = { type: 'create', ownerId: owner || null, kind: kind.kind };
-        if (!owner) op.file = files[0]?.path;
+        if (!owner) op.file = path;
         if (named && name.trim()) op.name = name.trim();
         if (type.trim()) {
             const written = await writtenTypes(type, byId.get(owner) ?? null, store, setError);
@@ -64,7 +69,10 @@ export function CreateDialog({ kind, ownerId, store, onClose }: {
             const created = result.elements.find(element => element.id === result.createdId);
             if (created) await store.edit({ type: 'replaceBody', id: created.id, text: appendedBody(created, result.files, `require constraint { ${constraint.trim()} }`) });
         }
-        if (result.createdId) store.select(result.createdId, { auto: true });
+        if (result.createdId) {
+            store.select(result.createdId, { auto: true });
+            onCreated?.(result.createdId);
+        }
         onClose();
     };
 
@@ -80,7 +88,7 @@ export function CreateDialog({ kind, ownerId, store, onClose }: {
                 )}
                 <label className="v2-field"><span>Owner</span>
                     <select value={owner} onChange={event => setOwner(event.target.value)}>
-                        {(!kind.ownerKinds?.length || !owner) && <option value="">{files[0]?.path ?? 'root'} (top level)</option>}
+                        {(!kind.ownerKinds?.length || !owner) && <option value="">{path ?? 'root'} (top level)</option>}
                         {owners.map(element => <option key={element.id} value={element.id}>{isPackage(element) ? 'package ' : ''}{referenceName(element, byId)}</option>)}
                     </select>
                 </label>

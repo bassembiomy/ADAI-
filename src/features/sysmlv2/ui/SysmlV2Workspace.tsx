@@ -4,9 +4,9 @@ import { Redo2, Undo2 } from 'lucide-react';
 import type { KindGroup, KindInfo } from '../client/types';
 import type { SysmlV2HostProps } from '../project/host';
 import { useSysmlV2Model, type ModelStore, type WorkspaceTab } from './store';
-import { MetaclassIcon } from './icons';
+import { Palette } from './Palette';
+import { kermlFile } from './offers';
 import { KernelNotice } from './KernelNotice';
-import { kindTestId } from './model';
 import { CreateDialog } from './CreateDialog';
 import { DiagramView } from './diagrams/DiagramView';
 import { viewKindOf, type ViewKind } from './diagrams/projection';
@@ -34,7 +34,7 @@ const TABS: { id: WorkspaceTab; label: string }[] = [
 
 /** `externalInspector`: the app shows the inspector in its own Properties panel. */
 export function SysmlV2Workspace({ store: injected, externalInspector, ...host }: SysmlV2HostProps & { store?: ModelStore; externalInspector?: boolean }) {
-    const { byId, viewId, kinds, status, busy, analyzed, diagnostics, notice, tab, canUndo, canRedo, store } = useSysmlV2Model(host, injected);
+    const { byId, files, viewId, kinds, status, busy, analyzed, diagnostics, notice, tab, canUndo, canRedo, store } = useSysmlV2Model(host, injected);
     const [creating, setCreating] = useState<KindInfo | null>(null);
     /** The group chosen by hand, for the view it was chosen on. */
     const [chosen, setChosen] = useState<{ viewId: string | null; group: string } | null>(null);
@@ -44,8 +44,6 @@ export function SysmlV2Workspace({ store: injected, externalInspector, ...host }
     const ready = status.state === 'ready';
     const errors = diagnostics.filter(item => item.severity === 'error').length;
     const warnings = diagnostics.filter(item => item.severity === 'warning').length;
-    const groups = new Map<KindGroup, KindInfo[]>();
-    kinds.forEach(kind => groups.set(kind.group, [...(groups.get(kind.group) ?? []), kind]));
     const Panel = tab === 'matrix' || tab === 'thread' || tab === 'cm' ? panels[tab] : null;
 
     // On the window: the keys also count after a delete in the model tree or a click that leaves nothing focused.
@@ -91,31 +89,17 @@ export function SysmlV2Workspace({ store: injected, externalInspector, ...host }
             {!ready ? <KernelNotice status={status} store={store} /> : (
                 <div className="v2-body">
                     {(tab === 'diagram' || tab === 'text') && (
-                        <nav className="v2-palette ui-card" aria-label="Palette">
-                            <select aria-label="Palette group" data-testid="v2-palette-group" value={paletteGroup} onChange={event => setChosen({ viewId, group: event.target.value })}>
-                                {suited && <option value="">Suited to this view</option>}
-                                <option value="all">All elements</option>
-                                {[...groups.keys()].map(group => <option key={group} value={group}>{group}</option>)}
-                            </select>
-                            {[...groups].filter(([group]) => paletteGroup === 'all' || (paletteGroup ? group === paletteGroup : suited!.includes(group))).map(([group, list]) => (
-                                <div key={group} className="v2-palette-group" role="group" aria-label={group}>
-                                    <span className="v2-palette-title">{group}</span>
-                                    {list.map(kind => (
-                                        <button key={kind.kind} type="button" className="v2-palette-item" data-testid={`v2-create-${kindTestId(kind.kind)}`}
-                                            title={`«${kind.keyword}»`} disabled={busy} onClick={() => setCreating(kind)}>
-                                            <MetaclassIcon metaclass={kind.metaclass} /> {kind.label}
-                                        </button>
-                                    ))}
-                                </div>
-                            ))}
-                        </nav>
+                        <Palette kinds={kinds} group={paletteGroup} suited={suited} hasKermlFile={!!kermlFile(files)} busy={busy}
+                            onGroup={group => setChosen({ viewId, group })} onPick={setCreating} />
                     )}
-                    <div className="v2-main">
-                        {tab === 'diagram' && <DiagramView host={host} store={store} />}
-                        {tab === 'text' && <TextEditor host={host} store={store} />}
-                        {Panel && <Panel host={host} store={store} />}
+                    <div className="v2-center">
+                        <div className="v2-main">
+                            {tab === 'diagram' && <DiagramView host={host} store={store} />}
+                            {tab === 'text' && <TextEditor host={host} store={store} />}
+                            {Panel && <Panel host={host} store={store} />}
+                        </div>
+                        {!externalInspector && (tab === 'diagram' || tab === 'text') && <Inspector {...host} store={store} />}
                     </div>
-                    {!externalInspector && (tab === 'diagram' || tab === 'text') && <Inspector {...host} store={store} />}
                 </div>
             )}
             {creating && <CreateDialog kind={creating} store={store} onClose={() => setCreating(null)} />}

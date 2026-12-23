@@ -4,11 +4,13 @@ import { ChevronDown, ChevronRight, Search } from 'lucide-react';
 import type { KernelElement, KindInfo } from '../client/types';
 import type { SysmlV2HostProps } from '../project/host';
 import { useSysmlV2Model, type ModelStore } from './store';
-import { AREAS, ancestors, areaOf, canOwn, childrenOf, displayName, isPackage, typingSuffix } from './model';
+import { AREAS, ancestors, areaOf, childrenOf, displayName, isPackage, typingSuffix } from './model';
 import { notationFor } from './notation/notation';
 import { MetaclassIcon } from './icons';
 import { KernelNotice } from './KernelNotice';
 import { CreateDialog } from './CreateDialog';
+import { ElementPicker, Popup } from './ElementPicker';
+import { kermlFile, offeredKinds, sectionsFor } from './offers';
 import { useChartTextSync } from './chartText';
 import { openNativeStateMachine, stateDefinitionOf } from './stateMachine';
 import './sysmlv2.css';
@@ -29,7 +31,7 @@ interface Row {
 interface Menu { x: number; y: number; element: KernelElement | null }
 
 export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps & { store?: ModelStore }) {
-    const { elements, byId, kinds, status, selectionId, notice, store, edit } = useSysmlV2Model(host, injected);
+    const { elements, byId, files, kinds, status, selectionId, notice, store, edit } = useSysmlV2Model(host, injected);
     const [open, setOpen] = useState<Set<string>>(() => new Set(AREAS.map(area => `area:${area}`)));
     const [query, setQuery] = useState('');
     const [menu, setMenu] = useState<Menu | null>(null);
@@ -171,15 +173,11 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
     const first = virtual ? Math.max(0, Math.floor(scroll / ROW) - 10) : 0;
     const last = virtual ? Math.min(rows.length, first + Math.ceil(height / ROW) + 20) : rows.length;
 
-    const menuKinds = useMemo(() => {
-        const groups = new Map<string, KindInfo[]>();
-        if (!menu) return groups;
-        for (const kind of kinds) {
-            if (!canOwn(kind, menu.element, kinds)) continue;
-            groups.set(kind.group, [...(groups.get(kind.group) ?? []), kind]);
-        }
-        return groups;
-    }, [menu, kinds]);
+    const menuSections = useMemo(() => {
+        if (!menu) return [];
+        const path = menu.element ? menu.element.file : kermlFile(files) ?? files[0]?.path;
+        return sectionsFor(menu.element, offeredKinds(menu.element, kinds, path));
+    }, [menu, kinds, files]);
 
     const act = (action: () => void) => () => { setMenu(null); action(); };
 
@@ -254,37 +252,31 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
             </div>
 
             {menu && (
-                <div className="v2-menu ui-card" role="menu" style={{ left: menu.x, top: Math.min(menu.y, Math.max(0, (typeof window !== 'undefined' ? window.innerHeight : 800) - 360)) }}
-                    onClick={event => event.stopPropagation()}>
-                    <details open={!menu.element}>
-                        <summary>New Element</summary>
-                        {[...menuKinds].map(([group, list]) => (
-                            <details key={group}>
-                                <summary>{group}</summary>
-                                {list.map(kind => (
-                                    <button key={kind.kind} role="menuitem" type="button"
-                                        onClick={act(() => setCreating({ kind, ownerId: menu.element?.id ?? null }))}>{kind.label}</button>
-                                ))}
-                            </details>
-                        ))}
-                    </details>
+                <Popup key={`${menu.x}:${menu.y}`} x={menu.x} y={menu.y} onClose={() => setMenu(null)}
+                    className="v2-popup ui-card" role="menu" aria-label="Model element menu" data-testid="v2-tree-menu">
+                    <div className="v2-popup-head">
+                        <strong>{menu.element ? displayName(menu.element, byId) : 'Model'}</strong>
+                        <span className="v2-keyword">{menu.element ? `«${notationFor(menu.element['@type']).keyword}»` : 'top level'}</span>
+                    </div>
+                    <ElementPicker sections={menuSections} itemRole="menuitem" itemTestId="v2-menu-create-" searchTestId="v2-menu-search"
+                        onPick={kind => act(() => setCreating({ kind, ownerId: menu.element?.id ?? null }))()} />
                     {menu.element && (
-                        <>
-                            <button role="menuitem" type="button" onClick={act(() => {
+                        <div className="v2-popup-actions">
+                            <button role="menuitem" type="button" data-help-topic="sysml-v2" onClick={act(() => {
                                 const row = rows.find(item => item.element?.id === menu.element!.id);
                                 if (row) setRenaming({ key: row.key, id: menu.element!.id, name: menu.element!.name ?? '' });
                             })}>Rename</button>
-                            <button role="menuitem" type="button" onClick={act(() => { void remove(menu.element!, false); })}>Delete</button>
-                            <button role="menuitem" type="button" onClick={act(() => {
+                            <button role="menuitem" type="button" data-help-topic="sysml-v2" onClick={act(() => { void remove(menu.element!, false); })}>Delete</button>
+                            <button role="menuitem" type="button" data-help-topic="sysml-v2" onClick={act(() => {
                                 if (stateDefinitionOf(menu.element!, byId)) void openNativeStateMachine(menu.element!, store, host);
                                 else if (menu.element!['@type'] === 'ViewUsage') store.openView(menu.element!.id);
                                 else store.setTab('diagram');
                             })}>Open in diagram</button>
-                            <button role="menuitem" type="button" onClick={act(() => store.goToText(menu.element!))}>Go to text</button>
-                            <button role="menuitem" type="button" onClick={act(() => store.showImpact(menu.element!.id))}>Impact</button>
-                        </>
+                            <button role="menuitem" type="button" data-help-topic="sysml-v2" onClick={act(() => store.goToText(menu.element!))}>Go to text</button>
+                            <button role="menuitem" type="button" data-help-topic="sysml-v2" onClick={act(() => store.showImpact(menu.element!.id))}>Impact</button>
+                        </div>
                     )}
-                </div>
+                </Popup>
             )}
 
             {refused && (

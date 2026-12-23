@@ -86,7 +86,12 @@ export function ThreadPanel({ host, store }: PanelProps) {
             store.report(error);
         }
     };
-    useEffect(() => { if (thread && target) void analyze(target); }, [thread, direction]); // eslint-disable-line react-hooks/exhaustive-deps
+    useEffect(() => {
+        if (!thread || !target) return;
+        // An element that has since been deleted or renamed has no impact to show.
+        if (!thread.nodes.some(node => node.id === target)) { setTarget(''); setImpact(null); }
+        else void analyze(target);
+    }, [thread, direction]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const graph = useMemo(() => {
         const links = (thread?.edges ?? []).filter(edge => isShown(relationOf(edge)));

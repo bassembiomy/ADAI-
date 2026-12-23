@@ -18,6 +18,11 @@ export const SYSML_V2_HELP_TOPICS: Record<string, HelpTopic> = {
         sources: ['src/features/sysmlv2/ui/SysmlV2Explorer.tsx', 'src/features/sysmlv2/ui/SysmlV2Workspace.tsx'],
       },
       {
+        id: 'create', title: 'Adding elements',
+        body: 'Add elements in three ways. Right-click an element in the tree: the menu lists what it can contain, the usual ones first under "Common", with a search box above and Rename, Delete, Open in diagram, Go to text and Impact below. Double-click empty space on a diagram to search for an element by name; on the general view and the overview the new element is placed where you double-clicked, and a view that does not show it yet exposes it. In a state transition view, states are edited with "Open in state machine". Or use the palette, the column left of the diagram: choose a group, search, open or close categories, or fold the palette away. KerML elements can only be created in a .kerml file.',
+        sources: ['src/features/sysmlv2/ui/ElementPicker.tsx', 'src/features/sysmlv2/ui/Palette.tsx', 'src/features/sysmlv2/ui/diagrams/DiagramView.tsx'],
+      },
+      {
         id: 'requirements', title: 'Requirements and constraints',
         body: 'A requirement has an Id, a statement (use the word "shall") and optional assume and require constraints. A constraint is an expression over attributes, such as a limit on a temperature. State a temperature on an absolute scale, such as °C_abs, °F_abs or K; °C and °F on their own are temperature differences. Edit them when you create the requirement or later in the properties panel.',
         sources: ['src/features/sysmlv2/ui/Inspector.tsx', 'src/features/sysmlv2/ui/CreateDialog.tsx'],

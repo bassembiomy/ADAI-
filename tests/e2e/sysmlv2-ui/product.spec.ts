@@ -62,8 +62,13 @@ test('a v2 project offers no SysML v1 diagrams and the canvas keeps most of the 
     await page.setViewportSize({ width, height });
     if (width === 1440) await start(page);
     await expect(page.getByTestId('v2-diagram')).toBeVisible();
-    const box = await page.locator('.v2-canvas').boundingBox();
-    expect(box!.width / width).toBeGreaterThanOrEqual(share);
+    // The palette is a column beside the canvas: together they keep the share, folded away the canvas has it alone.
+    const canvas = async () => (await page.locator('.v2-canvas').boundingBox())!.width;
+    const palette = (await page.getByRole('navigation', { name: 'Palette' }).boundingBox())!.width;
+    expect(((await canvas()) + palette) / width).toBeGreaterThanOrEqual(share);
+    await page.getByTestId('v2-palette-toggle').click();
+    await expect.poll(async () => (await canvas()) / width).toBeGreaterThanOrEqual(share);
+    await page.getByTestId('v2-palette-toggle').click();
   }
   await expect(page.locator('#shell\\.variables, [aria-label="Variables"]')).toHaveCount(0);
   await expect(page.locator('.v2-dock').getByTestId('v2-inspector')).toBeVisible();

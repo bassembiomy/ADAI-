@@ -1,12 +1,16 @@
 /** The diagram tab: the eight OMG standard views plus an unsaved overview of the model. */
-import React, { useMemo, useState } from 'react';
-import type { KernelElement } from '../../client/types';
+import React, { useMemo, useRef, useState } from 'react';
+import type { ReactFlowInstance } from '@xyflow/react';
+import type { KernelElement, KindInfo } from '../../client/types';
 import type { Layout } from '../../project/types';
 import type { SysmlV2HostProps } from '../../project/host';
 import { useSysmlV2Model, type ModelStore } from '../store';
-import { appendedBody, childrenOf, defaultOwner, displayName, isPackage, quoteName, referenceName } from '../model';
+import { ancestors, appendedBody, childrenOf, defaultOwner, displayName, isDefinition, isPackage, quoteName, referenceName } from '../model';
 import { openNativeStateMachine, stateDefinitionOf } from '../stateMachine';
 import { notationFor } from '../notation/notation';
+import { CreateDialog } from '../CreateDialog';
+import { ElementPicker, Popup } from '../ElementPicker';
+import { creatableKinds, offeredKinds, sectionsFor } from '../offers';
 import { Canvas } from './Canvas';
 import { BrowserView, GeometryView, GridView, SequenceView } from './TextualViews';
 import { relationOptions, type RelationOption } from './relations';
@@ -16,10 +20,16 @@ import {
 } from './projection';
 
 const OVERVIEW = '__overview__';
+/** A double-click on any of these is about that thing, not about empty space. */
+const NOT_EMPTY = '.react-flow__node, .react-flow__edge, .react-flow__controls, .react-flow__attribution, button, input, select, textarea, label, a, table, li, .v2-lifeline, .v2-message-line';
 
 export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps; store?: ModelStore }) {
     const { elements, byId, files, kinds, viewId, selectionId, store, edit } = useSysmlV2Model(host, injected);
     const [options, setOptions] = useState<RelationOption[] | null>(null);
+    /** Double-click on empty space: where the search opened, and the element being created from it. `at` is in diagram coordinates. */
+    const [quick, setQuick] = useState<{ x: number; y: number; at: Layout | null } | null>(null);
+    const [creating, setCreating] = useState<{ kind: KindInfo; ownerId: string | null; at: Layout | null } | null>(null);
+    const flow = useRef<ReactFlowInstance | null>(null);
 
     const views = elements.filter(element => !element.isLibrary && element['@type'] === 'ViewUsage');
     const view = viewId ? byId.get(viewId) ?? null : null;
@@ -99,11 +109,50 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
         else store.select(id);
     };
 
+    /** Reads the store: it is also called right after a creation, before this component has seen the new model. */
     const expose = async (id: string) => {
-        const element = byId.get(id);
-        if (!view || !element) return;
-        const statement = `expose ${referenceName(element, byId)}${isPackage(element) ? '::**' : ''};`;
-        await edit({ type: 'replaceBody', id: view.id, text: appendedBody(view, store.getState().files, statement) });
+        const now = store.getState();
+        const element = now.byId.get(id);
+        const current = now.viewId ? now.byId.get(now.viewId) : undefined;
+        if (!current || !element) return;
+        const statement = `expose ${referenceName(element, now.byId)}${isPackage(element) ? '::**' : ''};`;
+        await edit({ type: 'replaceBody', id: current.id, text: appendedBody(current, now.files, statement) });
+    };
+
+    const askCreate = (event: React.MouseEvent) => {
+        if ((event.target as Element).closest(NOT_EMPTY)) return;
+        if (stateContext) return store.notify('States of this view are edited with "Open in state machine".');
+        const at = flow.current?.screenToFlowPosition({ x: event.clientX, y: event.clientY });
+        setQuick({ x: event.clientX, y: event.clientY, at: at ? { x: Math.round(at.x), y: Math.round(at.y) } : null });
+    };
+
+    const pick = (chosen: KindInfo) => {
+        const inContext = !!context && offeredKinds(context, kinds, context.file).includes(chosen);
+        const owners = chosen.language === 'kerml' ? elements.filter(element => element.file.endsWith('.kerml')) : elements;
+        const owner = inContext ? context : defaultOwner(chosen, null, owners, kinds);
+        setCreating({ kind: chosen, ownerId: owner?.id ?? null, at: quick!.at });
+        setQuick(null);
+    };
+
+    /** The new element appears on the open diagram, where it was asked for. */
+    const show = async (id: string, at: Layout | null) => {
+        const now = store.getState();
+        const element = now.byId.get(id);
+        if (!element) return;
+        const current = now.viewId ? now.byId.get(now.viewId) : undefined;
+        const general = viewKindOf(current ?? null) === 'GeneralView';
+        // The general view and the overview keep the place; the other views arrange themselves.
+        if (general && at) host.onProjectChange(project => {
+            const key = current?.id ?? OVERVIEW;
+            return { ...project, layouts: { ...project.layouts, [key]: { ...project.layouts[key], [id]: at } } };
+        });
+        if (!current) return;
+        const exposed = new Set(exposedElements(current, now.byId).map(item => item.id));
+        const inContext = !!context && ancestors(element, now.byId).some(item => item.id === context.id);
+        // A feature of an exposed element already shows in its compartments.
+        const owner = now.byId.get(element.ownerId ?? '');
+        const listed = general && !!owner && !isPackage(owner) && !isDefinition(element) && exposed.has(owner.id);
+        if (!exposed.has(id) && !inContext && !listed) await expose(id);
     };
 
     const createView = async (newViewKind: ViewKind) => {
@@ -124,6 +173,7 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
     const select = (id: string | null) => store.select(id && byId.has(id) ? id : null);
     const textual = { shown, elements, byId, selectionId, onSelect: select };
     const stateContext = kind === 'StateTransitionView' ? context : null;
+    const quickSections = quick ? sectionsFor(context, creatableKinds(kinds, elements, files)) : [];
     const selected = selectionId ? byId.get(selectionId) : undefined;
 
     let body: React.ReactNode;
@@ -132,9 +182,9 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
     else if (kind === 'GeometryView') body = <GeometryView {...textual} />;
     else if (kind === 'GridView') body = <GridView {...textual} />;
     else if (kind === 'BrowserView') body = <BrowserView {...textual} />;
-    else if (!projection.nodes.length) body = <p className="v2-empty">{view ? 'This view exposes nothing yet. Drag an element here from the model tree.' : 'The model has no elements to draw yet. Create one from the palette.'}</p>;
+    else if (!projection.nodes.length) body = <p className="v2-empty">{view ? 'This view exposes nothing yet. Drag an element here from the model tree.' : 'The model has no elements to draw yet. Double-click here or use the palette to create one.'}</p>;
     else {
-        body = <Canvas key={layoutKey} projection={drawn} layout={layout} selectionId={selectionId} onSelect={select} onOpen={open} onMove={move} onConnect={connect} readOnly={kind === 'StateTransitionView'} />;
+        body = <Canvas key={layoutKey} projection={drawn} layout={layout} selectionId={selectionId} onSelect={select} onOpen={open} onMove={move} onConnect={connect} readOnly={kind === 'StateTransitionView'} onFlow={instance => { flow.current = instance; }} />;
     }
 
     return (
@@ -168,9 +218,18 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
                     <div className="v2-view-title">
                         «view» {displayName(view, byId)} : {VIEW_KINDS.find(item => item.id === kind)!.label}
                     </div>
-                    <div className="v2-canvas engineering-canvas">{body}</div>
+                    <div className="v2-canvas engineering-canvas" onDoubleClick={askCreate}>{body}</div>
                 </div>
-            ) : <div className="v2-canvas engineering-canvas">{body}</div>}
+            ) : <div className="v2-canvas engineering-canvas" onDoubleClick={askCreate}>{body}</div>}
+            {quick && (
+                <Popup key={`${quick.x}:${quick.y}`} x={quick.x} y={quick.y} onClose={() => setQuick(null)}
+                    className="v2-popup ui-card" role="dialog" aria-label="Create element" data-testid="v2-quick-create">
+                    <div className="v2-popup-head"><strong>New element</strong></div>
+                    <ElementPicker sections={quickSections} itemRole="option" itemTestId="v2-quick-item-" searchTestId="v2-quick-search" onPick={pick} />
+                </Popup>
+            )}
+            {creating && <CreateDialog kind={creating.kind} ownerId={creating.ownerId} store={store} onClose={() => setCreating(null)}
+                onCreated={id => { void show(id, creating.at); }} />}
             {options && (
                 <div className="v2-modal" role="dialog" aria-label="Choose relationship" onClick={() => setOptions(null)}>
                     <div className="v2-modal-card ui-card" onClick={event => event.stopPropagation()}>

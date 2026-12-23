@@ -86,4 +86,9 @@
   followed by the next one, and `npm start` uses the runtime made by `provision:sysmlv2`. The user confirms "Kernel ready" on Windows
   after the update; the original cause there was not seen (old Java likely).
 - Same day: undo pressed right after an edit could empty the undo history (the late host state was taken for another project). Fixed.
+- 2026-12-23, user requests: double-click on the diagram searches and creates an element there; the tree menu lists what an element can own at
+  once with a search; the palette is a foldable column with categories and search; "No thread node with that id" fixed. Acceptance:
+  tests/e2e/sysmlv2/createElements.acceptance.spec.ts. The canvas-share check now counts canvas + palette, and the canvas alone when folded.
+- In work: every message with reason and repair, model rules after Cameo's suites, MagicGrid checks on request (kernelAdvice.acceptance.test.ts,
+  red until the kernel part is merged), then a Problems tab, marks in tree and diagram and a message for new errors (problems.acceptance.spec.ts).
 - Open: Windows installer built and tried by the user.
