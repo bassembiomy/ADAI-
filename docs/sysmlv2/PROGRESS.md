@@ -108,4 +108,13 @@
   Limits: a DesignValue belongs to the part that carries the DesignSource (an inner part needs its own link); no adapters for CATIA or ANSYS.
   A deleted or no longer judged requirement is marked "NOT CHECKED" in the design; undoing a new link or editing it away by hand does not mark it.
   Code tests 612/612 (v2, kernel host, tool host with FreeCAD and Octave), v2 browser tests 39/39 (Chromium).
+- Same day, found by changing the design in FreeCAD during the loop: a write of ADIA could replace work the designer saved at the same moment (lost
+  update). A write now goes over the opened state only (`DESIGN_CHANGED`, tried again by the host); deterministic test with FreeCAD, SolidWorks with
+  the mock. Loop from the design side: 1300 mm in FreeCAD, FALSE at 253.5 kg after 2.6 s. While a file is open in the FreeCAD window, a save there
+  still replaces what ADIA wrote (FreeCAD has no lock); see TOOLS.md.
+- 2026-12-23, the user tried the link with real SOLIDWORKS on Windows (one part): 8 mm 0.15552 kg TRUE, 12 mm 0.23328 kg FALSE, back to 8 mm TRUE, a save
+  noticed in about two seconds, link kept in the project file. Found by the user: a read while SolidWorks closes ended in an error for ever. Now the
+  code TOOL_BUSY (COM errors of a starting or ending program, or its process gone): state "waiting for SolidWorks", asked again by itself with growing
+  pauses, 30 times; results are written later too. Tested with the mock, not yet with the real program.
+  Still to be tried with SOLIDWORKS: assemblies, configurations, writing into the design, the desktop version.
 - Open: Windows installer built and tried by the user.

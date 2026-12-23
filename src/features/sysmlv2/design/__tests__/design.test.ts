@@ -15,7 +15,7 @@ const design = (configuration: string | null = null): Design => ({
 const file = (text: string): KernelFile[] => [{ path: 'm.sysml', text: `DesignSource ${text}` }];
 
 function world() {
-    const host = { hash: 'h1', mass: 180, approved: true, change: false, fails: '', writing: Promise.resolve() };
+    const host = { hash: 'h1', mass: 180, approved: true, change: false, fails: '', code: 'TOOL_ERROR', busyFeedback: false, writing: Promise.resolve() };
     const calls: ToolRequest[] = [];
     let limit = 200;
     const maps: DesignValues[] = [];
@@ -34,8 +34,9 @@ function world() {
             async request(payload): Promise<ToolReply> {
                 calls.push(payload);
                 if (payload.action === 'state') return { ok: true, exists: true, approved: host.approved, change: host.change, hash: host.hash };
-                if (payload.action === 'run') return host.fails ? { ok: false, code: 'TOOL_ERROR', message: host.fails } : { ok: true, values: [{ name: 'Mass', value: host.mass, unit: 'kg' }], hash: host.hash, files: ['car.json'], toolVersion: '7' };
+                if (payload.action === 'run') return host.fails ? { ok: false, code: host.code, message: host.fails } : { ok: true, values: [{ name: 'Mass', value: host.mass, unit: 'kg' }], hash: host.hash, files: ['car.json'], toolVersion: '7' };
                 // The file has changed before the reply is there.
+                if (payload.action === 'feedback' && host.busyFeedback) return { ok: false, code: 'TOOL_BUSY', message: 'closing' };
                 if (payload.action === 'feedback') { host.hash += '+note'; await host.writing; return { ok: true, hash: host.hash, changed: true }; }
                 return { ok: true };
             },
@@ -85,6 +86,44 @@ describe('design link service', () => {
         w.host.fails = '';
         await w.link.checkAgain();
         expect(w.state().status.car.state).toBe('current');
+    });
+
+    it('asks a tool that is opening or closing again by itself, with growing pauses, and gives up in the end', async () => {
+        const w = world();
+        Object.assign(w.host, { fails: 'SOLIDWORKS is closing.', code: 'TOOL_BUSY' });
+        await w.link.modelChanged(file('a'));
+        await w.pass();
+        expect(w.state().status.car).toMatchObject({ state: 'waiting', message: expect.stringContaining('by itself') });
+        expect(w.maps.at(-1)!.mass).toHaveProperty('error');
+        await vi.advanceTimersByTimeAsync(15_000);
+        expect(w.count('run')).toBeGreaterThan(1);
+        w.host.fails = '';
+        await vi.advanceTimersByTimeAsync(33_000);
+        expect(w.state().status.car.state).toBe('current');
+        expect(w.state().matrix!.rows[0].design!.verdict).toBe('true');
+
+        w.host.fails = 'SOLIDWORKS cannot be reached.';
+        w.host.hash = 'h2';
+        const before = w.count('run');
+        await vi.advanceTimersByTimeAsync(3 * 3600_000);
+        expect(w.count('run') - before).toBe(31);
+        expect(w.state().status.car).toMatchObject({ state: 'error', message: expect.stringContaining('Check again') });
+        w.host.fails = '';
+        await w.link.checkAgain();
+        expect(w.state().status.car.state).toBe('current');
+    });
+
+    it('writes the results later when the tool is busy at that moment', async () => {
+        const w = world();
+        Object.assign(w.host, { change: true, busyFeedback: true });
+        await w.link.modelChanged(file('a'));
+        await w.pass();
+        expect(w.count('feedback')).toBe(1);
+        expect(w.state().feedbackError).toBe('');
+        w.host.busyFeedback = false;
+        await vi.advanceTimersByTimeAsync(12_000);
+        expect(w.count('feedback')).toBe(2);
+        expect(w.project().designs!.car.told![0].text).toMatch(/^TRUE/);
     });
 
     it('starts nothing that is not allowed, and uses saved values only for the same file', async () => {

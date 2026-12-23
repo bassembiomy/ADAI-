@@ -9,7 +9,7 @@ import type { Design, DesignValues, KernelFile, MatrixResult } from '../client/t
 import type { DesignEvidence, SysmlV2Project } from '../project/types';
 import { feedbackItems, runKey, runRequest, valuesFor, filePath } from './model';
 
-export type DesignState = 'checking' | 'current' | 'stale' | 'not-allowed' | 'unknown-tool' | 'tool-missing' | 'file-missing' | 'unsaved' | 'error';
+export type DesignState = 'checking' | 'current' | 'stale' | 'not-allowed' | 'unknown-tool' | 'tool-missing' | 'file-missing' | 'unsaved' | 'waiting' | 'error';
 
 export interface DesignStatus {
     state: DesignState;
@@ -49,6 +49,7 @@ export interface DesignLinkOptions {
     probe?(): void;
     report(error: unknown): void;
     pollMs?: number;
+    retryMs?: number[];
     debounceMs?: number;
 }
 
@@ -59,6 +60,7 @@ const FAILURES: Record<string, { state: DesignState; fix: string }> = {
     FILE_MISSING: { state: 'file-missing', fix: 'Put the file back, or choose "Choose file…" and link the file where it is now.' },
     UNSAVED: { state: 'unsaved', fix: 'Save the design in its tool, then it is read again by itself.' },
     CHANGE_NOT_APPROVED: { state: 'error', fix: 'Edit the link and tick "Let ADIA change the design", or give the model the value the design has.' },
+    TOOL_BUSY: { state: 'waiting', fix: 'ADIA tries again by itself.' },
     NO_HOST: { state: 'error', fix: '' },
 };
 
@@ -72,11 +74,15 @@ export function failure(design: Design, code: string | undefined, message: strin
     return { state: known.state, message: [message || defaults[code ?? ''] || `${design.toolName} gave no result.`, known.fix].filter(Boolean).join(' ') };
 }
 
+/** Pauses before a busy tool (SolidWorks opening or closing) is asked again; the last one repeats up to `RETRIES`. */
+const RETRY_MS = [3000, 5000, 10_000, 20_000, 30_000];
+const RETRIES = 30;
+
 const NOT_CHECKED = 'NOT CHECKED: the model no longer judges this requirement on this design.';
 
 const sameDesignText = (files: KernelFile[]) => files.some(file => file.text.includes('DesignSource'));
 
-export function createDesignLink({ kernel, tools, publish, persist, probe, report, pollMs = 3000, debounceMs = 1000 }: DesignLinkOptions) {
+export function createDesignLink({ kernel, tools, publish, persist, probe, report, pollMs = 3000, retryMs = RETRY_MS, debounceMs = 1000 }: DesignLinkOptions) {
     let files: KernelFile[] = [];
     let designs: Design[] = [];
     let matrix: MatrixResult | null = null;
@@ -91,6 +97,10 @@ export function createDesignLink({ kernel, tools, publish, persist, probe, repor
     const verified = new Set<string>();
     /** A failed run is not repeated until what it depends on changes. */
     const failed = new Map<string, string>();
+    /** Designs whose tool was busy: how often it was asked, and when it is asked again. */
+    const later = new Map<string, { count: number; at: number }>();
+    /** Results that a busy tool could not take yet. */
+    let untold = 0;
     /** A check in flight, by element id, with the run key it works for. */
     const busy = new Map<string, string>();
     /** What was last sent per design file, so that a refused write is not repeated. */
@@ -188,8 +198,10 @@ export function createDesignLink({ kernel, tools, publish, persist, probe, repor
                 writes++;
                 const reply = await tools.request({ action: 'feedback', tool: first.toolName, uri, items: all });
                 if (at !== epoch) return;
-                told.set(uri, text);
-                feedbackError = reply.ok ? '' : `The results could not be written into ${filePath(uri)}: ${reply.message ?? 'no reason given'}`;
+                // A busy tool is told with a later poll.
+                if (reply.code === 'TOOL_BUSY') untold = Date.now() + retryMs[Math.min(1, retryMs.length - 1)];
+                else told.set(uri, text);
+                feedbackError = reply.ok || reply.code === 'TOOL_BUSY' ? '' : `The results could not be written into ${filePath(uri)}: ${reply.message ?? 'no reason given'}`;
                 if (reply.ok) {
                     for (const { elementId } of sharing) {
                         evidence = { ...evidence, [elementId]: { ...evidence[elementId], hash: reply.hash ?? evidence[elementId].hash, told: items } };
@@ -258,20 +270,33 @@ export function createDesignLink({ kernel, tools, publish, persist, probe, repor
             if (read && read.key === key && read.hash === state.hash) {
                 verified.add(id);
                 await settle(design, { state: 'current', message: '', at: read.at, change });
+                if (untold && Date.now() >= untold) {
+                    untold = 0;
+                    await tell();
+                }
                 return;
             }
             const attempt = `${key}\n${state.hash}\n${change}`;
-            if (failed.get(id) === attempt) return;
+            const waiting = later.get(id);
+            if (failed.get(id) === attempt && !(waiting && waiting.count <= RETRIES && Date.now() >= waiting.at)) return;
+            const retrying = failed.get(id) === attempt;
             verified.delete(id);
-            await settle(design, { state: 'checking', message: '', at: read?.at, change });
+            if (!retrying) await settle(design, { state: 'checking', message: '', at: read?.at, change });
             const reply = await tools.request(runRequest(design));
             if (outdated()) return;
             if (!reply.ok || !reply.values || !reply.hash) {
                 if (reply.code !== 'CANCELLED') failed.set(id, attempt);
-                await settle(design, { ...failure(design, reply.code, reply.message), at: read?.at, change });
+                const count = reply.code === 'TOOL_BUSY' ? (retrying ? waiting!.count : 0) + 1 : 0;
+                if (count) later.set(id, { count, at: Date.now() + retryMs[Math.min(count, retryMs.length) - 1] });
+                else later.delete(id);
+                const given = count > RETRIES
+                    ? { state: 'error' as const, message: `${reply.message} ADIA stopped trying. Close the tool or start it without administrator rights, then choose "Check again".` }
+                    : failure(design, reply.code, reply.message);
+                await settle(design, { ...given, at: read?.at, change });
                 return;
             }
             failed.delete(id);
+            later.delete(id);
             const next: DesignEvidence = {
                 key, hash: reply.hash, files: reply.files ?? [], at: new Date().toISOString(), values: reply.values,
                 toolVersion: reply.toolVersion ?? '', tool: design.toolName, uri: design.uri,
@@ -339,7 +364,7 @@ export function createDesignLink({ kernel, tools, publish, persist, probe, repor
         /** "Check again", or a tool or permission changed. */
         async checkAgain(id?: string) {
             const ids = id ? [id] : designs.map(design => design.elementId);
-            ids.forEach(item => failed.delete(item));
+            ids.forEach(item => { failed.delete(item); later.delete(item); });
             told.clear();
             await Promise.all(ids.map(item => check(item)));
         },
@@ -386,6 +411,8 @@ export function createDesignLink({ kernel, tools, publish, persist, probe, repor
             evidence = { ...saved };
             verified.clear();
             failed.clear();
+            later.clear();
+            untold = 0;
             busy.clear();
             told.clear();
             writing.clear();
