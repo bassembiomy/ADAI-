@@ -3,7 +3,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
 
 test.use({ storageState: { cookies: [], origins: [] }, viewport: { width: 1600, height: 900 } });
@@ -77,7 +77,8 @@ test('the mass requirement follows the design by itself, both ways', async ({ pa
   await expect(page.getByTestId('v2-design-confirm')).toHaveCount(0, { timeout: 20_000 });
   await page.getByTestId('v2-tab-text').click();
   const linked = await page.getByTestId('v2-text-editor').inputValue();
-  expect(linked).toContain('DesignSource'); expect(linked).toContain(pathToFileURL(design).href); expect(linked).not.toMatch(/180/);
+  // The path, not its spelling: `~` in a short Windows path may be written %7E.
+  expect(linked).toContain('DesignSource'); expect(fileURLToPath(/uri = "([^"]+)"/.exec(linked)![1])).toBe(design); expect(linked).not.toMatch(/180/);
 
   // A requirement is written. Nothing else is done: the design decides.
   await setText(page, linked.replace(/}\s*$/, `${REQ(200)}}\n`));
