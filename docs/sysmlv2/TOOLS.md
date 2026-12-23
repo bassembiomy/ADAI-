@@ -22,6 +22,19 @@ runs with your rights too.
 
 With `npm run dev` (development only) there are no dialogs: every question is answered "yes" for pages of the local server.
 
+## The Parameters tab: "this equals that"
+
+1. Open the **Parameters** tab and choose **Link to a design…**. Pick the part, the tool and the file. Nothing else has to be
+   chosen. (With several linked parts, a list at the top picks which one is shown.)
+2. **In the design** (right) lists what the design offers, with present values. When the designer adds something and saves, it
+   appears there by itself, marked "new".
+3. Under the pairs choose one of **my parameters**, then what it **equals** in the design, and the direction:
+   "the design gives the value" or "my value is written into the design" (needs your permission to change the file). Choose **Add**.
+4. A parameter you do not have yet: **New parameter** (name, type, unit, value). A value written into the design needs a value.
+5. The bin removes a pair. Add, remove and new parameter can each be undone with one Undo.
+
+If the design no longer has a name you use, the pair says "not in the design any more" and the requirement is undetermined.
+
 ## When a value is unavailable
 
 ADIA never invents a value. All asked values come back, or none, with the reason:
@@ -51,7 +64,8 @@ Found through its Windows registration; nothing to set up. A running SolidWorks 
 have open are never closed. Otherwise SolidWorks is started hidden and closed again.
 
 Names: `Mass`, `Volume`, `SurfaceArea`, `Density`, `CenterOfMassX`, `CenterOfMassY`, `CenterOfMassZ`, a global variable
-(`wheel` or `global:wheel`), a dimension (`D1@Sketch1@frame.Part`), a custom property (`property:Weight`). A configuration
+(`wheel` or `global:wheel`), a dimension of the document itself (`D1@Sketch1`; a driven one can only be read), a custom property
+(`property:Weight`). A configuration
 can be named; the one you had active is restored.
 
 - Mass is checked: volume times the density of each material must agree with the mass SolidWorks reports (this also settles
@@ -103,7 +117,8 @@ The same `.m` rules, run with `octave-cli`. Simulink models cannot be run. Teste
 `freecadcmd` is looked for on the PATH and in the usual install folders, or set its path.
 
 Names: `Mass`, `Volume`, `SurfaceArea`, `CenterOfMassX/Y/Z`; the same for one object (`Body.Mass`); an object property or
-spreadsheet alias (`Body.Length`, `Parameters.length_`).
+spreadsheet alias (`Body.Length`, `Parameters.length_`); a named dimension of a sketch (`Sketch.Constraints.width`; a
+reference dimension can only be read).
 
 - Every solid that is not an ingredient of another solid counts, **also hidden ones** (a message names them).
 - Mass needs a material with a density on every counted body. FreeCAD's "Default" material does not count. No density is assumed.

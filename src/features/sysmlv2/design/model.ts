@@ -2,6 +2,7 @@
 import type { DesignQuantity, ToolRequest } from '../client/toolClient';
 import type { Design, DesignValues, KernelElement, MatrixResult } from '../client/types';
 import type { DesignEvidence } from '../project/types';
+import type { MappedValue } from './edits';
 
 export const SOURCE_TYPE = 'DesignSource';
 export const VALUE_TYPE = 'DesignValue';
@@ -57,6 +58,38 @@ export function isQuantity(attribute: KernelElement, byId: Map<string, KernelEle
             const next = byId.get(ref.targetId ?? '');
             if (next && !next.isLibrary) queue.push(next);
             else if (/Value$/.test(name) && !PLAIN.test(name)) return true;
+        }
+    }
+    return false;
+}
+
+/** The values chosen for a part's own attributes, as the model text says them. */
+export function pairsOf(part: KernelElement, byId: Map<string, KernelElement>): MappedValue[] {
+    return attributesOfPart(part, byId).flatMap(({ name, element, own }) => {
+        const values = own ? metadataOf(element, VALUE_TYPE)?.values : undefined;
+        if (!values) return [];
+        return [{
+            attribute: name, name: String(values.name ?? ''),
+            direction: String(values.direction ?? '').endsWith('toDesign') ? 'toDesign' as const : 'fromDesign' as const,
+            ...(values.unit ? { unit: String(values.unit) } : {}),
+        }];
+    });
+}
+
+/** Whether the part's attribute has a value in the model, its own or one it inherits. */
+export function hasValue(part: KernelElement, attribute: string, byId: Map<string, KernelElement>): boolean {
+    const seen = new Set<string>();
+    const queue = [part];
+    for (let at = queue.shift(); at; at = queue.shift()) {
+        if (seen.has(at.id)) continue;
+        seen.add(at.id);
+        for (const id of at.childIds) {
+            const child = byId.get(id);
+            if (child?.['@type'] === 'AttributeUsage' && (child.name ?? child.redefines[0]?.name.split('::').pop()) === attribute && child.value) return true;
+        }
+        for (const ref of [...at.types, ...at.specializes]) {
+            const next = byId.get(ref.targetId ?? '');
+            if (next && !next.isLibrary) queue.push(next);
         }
     }
     return false;

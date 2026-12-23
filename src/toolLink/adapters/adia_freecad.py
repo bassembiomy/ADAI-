@@ -201,10 +201,28 @@ def find_object(doc, name):
     return matches[0] if matches else None
 
 
+# A named dimension of a sketch is written "<Sketch>.Constraints.<name>".
+CONSTRAINT = 'Constraints.'
+DIMENSIONS = ('Distance', 'DistanceX', 'DistanceY', 'Radius', 'Diameter', 'Angle')
+
+
+def constraint_of(o, prop):
+    """The index of the named dimension of a sketch that prop stands for, or None."""
+    if not prop.startswith(CONSTRAINT) or not o.isDerivedFrom('Sketcher::SketchObject'):
+        return None
+    for index, c in enumerate(o.Constraints):
+        if c.Name == prop[len(CONSTRAINT):] and c.Type in DIMENSIONS:
+            return index
+    return None
+
+
 def split_name(doc, name):
     if '.' not in name:
         return None, name
     head, tail = name.rsplit('.', 1)
+    if '.' + CONSTRAINT in name:
+        head, tail = name.split('.' + CONSTRAINT, 1)
+        tail = CONSTRAINT + tail
     o = find_object(doc, head)
     if o is None:
         raise Failure('NO_VALUE', 'There is no object "%s" in the document' % head)
@@ -238,6 +256,8 @@ def si_factor(signature):
 def read_property(doc, o, prop):
     if alias_cell(o, prop):
         return o.get(prop)
+    if constraint_of(o, prop) is not None:
+        return o.getDatum(prop[len(CONSTRAINT):])
     if prop in o.PropertiesList:
         return getattr(o, prop)
     raise Failure('NO_VALUE', '"%s" has no property or alias "%s"' % (o.Label, prop))
@@ -299,7 +319,8 @@ def plan_inputs(doc, inputs):
         else:
             if any(path.lstrip('.') == prop for path, _ in o.ExpressionEngine):
                 raise Failure('TOOL_ERROR', '%s is computed by an expression; it cannot be set' % name)
-            if 'ReadOnly' in o.getEditorMode(prop):
+            index = constraint_of(o, prop)
+            if not o.getDriving(index) if index is not None else 'ReadOnly' in o.getEditorMode(prop):
                 raise Failure('TOOL_ERROR', '%s is read-only' % name)
         if isinstance(current, App.Units.Quantity) and tuple(current.Unit.Signature) != (0,) * len(current.Unit.Signature):
             signature = tuple(current.Unit.Signature)
@@ -403,6 +424,18 @@ def names_of(doc, messages):
             except Failure:
                 continue
             add('%s.%s' % (o.Name, prop), '%s: %s' % (o.Label, prop), value, unit, True)
+        if o.isDerivedFrom('Sketcher::SketchObject'):
+            computed = {path.lstrip('.') for path, _ in o.ExpressionEngine}
+            for index, c in enumerate(o.Constraints):
+                if not c.Name or c.Type not in DIMENSIONS:
+                    continue
+                prop = CONSTRAINT + c.Name
+                try:
+                    value, unit = number_of(o.getDatum(c.Name), c.Name)
+                except Exception:  # one that cannot be read leaves the rest of the list
+                    continue
+                add('%s.%s' % (o.Name, prop), '%s: %s' % (o.Label, c.Name), value, unit,
+                    o.getDriving(index) and prop not in computed)
     return names
 
 
@@ -450,6 +483,8 @@ def handle(request):
         for o, prop, cell, new, _ in writes:
             if cell:
                 o.set(cell, str(new) if not isinstance(new, App.Units.Quantity) else '%.17g %s' % (new.Value, str(new.Unit).split()[1]))
+            elif constraint_of(o, prop) is not None:
+                o.setDatum(prop[len(CONSTRAINT):], new)
             else:
                 setattr(o, prop, new)
         recompute(doc)

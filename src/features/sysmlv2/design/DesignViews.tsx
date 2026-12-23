@@ -15,7 +15,7 @@ export function statusText(status: DesignStatus | undefined, tool: string): stri
     const words: Record<DesignState, string> = {
         checking: `${tool} is reading…`, current: `up to date since ${time(status?.at)}`, stale: `stale, read ${time(status?.at)}`,
         'not-allowed': 'not allowed here', 'unknown-tool': 'tool not known here', 'tool-missing': 'tool not found here',
-        'file-missing': 'file missing', unsaved: `unsaved in ${tool}`, waiting: `waiting for ${tool}`, error: 'error',
+        'file-missing': 'file missing', unsaved: `unsaved in ${tool}`, waiting: `waiting for ${tool}`, idle: 'No parameter linked yet', error: 'error',
     };
     return words[state];
 }
@@ -24,16 +24,17 @@ const button = (label: string, testId: string, onClick: () => void) => (
     <button type="button" className="ui-control v2-button" data-help-topic="sysml-v2" data-testid={testId} onClick={onClick}>{label}</button>
 );
 
-export function DesignStrip({ store }: { store: ModelStore }) {
+/** `only`: one design; `refresh`: with a button that lists it again. */
+export function DesignStrip({ store, only, refresh }: { store: ModelStore; only?: string; refresh?: boolean }) {
     const { link } = useModelState(store);
     const [allowing, setAllowing] = useState<Design | null>(null);
     const [editing, setEditing] = useState<string | null>(null);
     if (!link.designs.length) return null;
     return (
         <div className="v2-design-status" data-testid="v2-design-status" aria-label="Linked designs" role="region">
-            {link.designs.map(design => {
+            {link.designs.filter(design => !only || design.elementId === only).map(design => {
                 const status = link.status[design.elementId];
-                const fine = !status || status.state === 'current' || status.state === 'checking';
+                const fine = !status || ['current', 'checking', 'idle'].includes(status.state);
                 const old = !fine && status.at ? ` The values read ${time(status.at)} are not used.` : '';
                 return (
                     <div key={design.elementId} className="v2-design-line">
@@ -44,6 +45,7 @@ export function DesignStrip({ store }: { store: ModelStore }) {
                         {status?.state === 'file-missing' && button('Choose file…', 'v2-design-choose', () => setEditing(design.elementId))}
                         {button('Check again', 'v2-design-check', () => { void store.checkDesigns(design.elementId); })}
                         {button('Edit…', 'v2-design-edit', () => setEditing(design.elementId))}
+                        {refresh && button('Refresh', 'v2-param-refresh', () => { void store.refreshDesign(design.elementId); })}
                         {!fine && <span className="v2-design-why">{status.message}{old}</span>}
                     </div>
                 );

@@ -12,7 +12,7 @@ import { createToolClient, type ToolClient } from '../client/toolClient';
 import { createDesignLink, EMPTY_LINK, type LinkState } from '../design/link';
 import { newErrors, problemKey } from './problemList';
 
-export type WorkspaceTab = 'diagram' | 'text' | 'problems' | 'matrix' | 'thread' | 'cm';
+export type WorkspaceTab = 'diagram' | 'text' | 'problems' | 'parameters' | 'matrix' | 'thread' | 'cm';
 
 export interface RunProgress { done: number; total: number; name: string }
 
@@ -236,6 +236,8 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
         client,
         tools,
         checkDesigns: (id?: string) => designs.checkAgain(id),
+        watchDesigns: (on: boolean) => designs.watch(on),
+        refreshDesign: (id: string) => designs.refresh(id),
         releaseDesign: (id: string, source: { toolName: string; uri: string }, shared: boolean) => designs.release(id, source, shared),
         getState: () => state,
         subscribe(listener: () => void) {

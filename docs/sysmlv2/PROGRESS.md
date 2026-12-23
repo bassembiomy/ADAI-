@@ -117,4 +117,9 @@
   code TOOL_BUSY (COM errors of a starting or ending program, or its process gone): state "waiting for SolidWorks", asked again by itself with growing
   pauses, 30 times; results are written later too. Tested with the mock, not yet with the real program.
   Still to be tried with SOLIDWORKS: assemblies, configurations, writing into the design, the desktop version.
+- 2026-12-23, user request: a permanent place for parameters, in the style of the Factory I/O gateway. New tab Parameters (design/ParametersPanel.tsx):
+  "mine = theirs" chosen from two lists, new parameters of the designer appear by themselves (listed again only when the file changed and the tab is
+  shown), my own are created with a form. A file can be linked before any value is chosen (kernel lists such a design; kernel rebuilt).
+  SolidWorks and FreeCAD now list named dimensions. Acceptance: parameters.acceptance.spec. v2 and tool host code tests 598/598, design link and
+  parameter browser tests 8/8 (all v2 browser tests 80/80 by the executor). SolidWorks dimensions tried with the mock only. In-app help has no page for it.
 - Open: Windows installer built and tried by the user.

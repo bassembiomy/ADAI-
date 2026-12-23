@@ -25,7 +25,7 @@ function run(design: any, request: any = {}, spec: any = {}) {
   const specFile = path.join(dir, 'spec.json'); const q = path.join(dir, 'q.json'); const r = path.join(dir, 'r.json');
   writeFileSync(specFile, JSON.stringify({
     log, database, densities: { Steel: 7800, Alu: 2700 }, massScale: 1, started: true, openByUser: [], unsaved: [], dependencies: [], ...spec,
-    design: { globals: [], dimensions: {}, properties: {}, components: [], bodies: [], errors: [], ...design },
+    design: { globals: [], dimensions: {}, features: [], properties: {}, components: [], bodies: [], errors: [], ...design },
   }));
   writeFileSync(q, JSON.stringify({ protocol: 1, action: 'run', file, configuration: null, inputs: [], outputs: [{ name: 'Mass', unit: 'kg' }], items: [], change: false, ...request }));
   rmSync(r, { force: true });
@@ -144,5 +144,26 @@ describe.skipIf(!available)('SolidWorks adapter against a stand-in (not SOLIDWOR
     const names = run({ ...design, globals: ['"wheel"= 300mm'] }, { action: 'names' });
     expect(names.names.map((n: any) => n.name)).toEqual(expect.arrayContaining(['Mass', 'global:wheel', 'property:Weight']));
     expect(existsSync(part)).toBe(true);
+  });
+
+  it('lists the dimensions of the document once each, sub-features included, and keeps the list when one feature fails', () => {
+    const dim = (full: string, value: number, more: object = {}) => ({ full, value, type: 0, ...more });
+    const features = [
+      { dimensions: [dim('D1@Sketch1@frame.Part', 0.1), dim('D2@Sketch1@frame.Part', Math.PI, { type: 1, driven: 1 })],
+        sub: [{ dimensions: [dim('D1@Distance1@frame.Part', 0.25)] }, { dimensions: [dim('D1@Sketch1@frame.Part', 0.1)] }] },
+      { broken: true, dimensions: [dim('D1@Lost@frame.Part', 1)] },
+      { dimensions: [dim('D1@Sketch9@wheel<1>@car.Assembly', 1), dim('D1@Boss@frame.Part', 0.02)] },
+    ];
+    const reply = run({ ...plate, features, globals: ['"wheel"= 300mm'] }, { action: 'names' });
+    expect(reply, JSON.stringify(reply)).toMatchObject({ ok: true });
+    const found = reply.names.filter((n: any) => n.label.startsWith('Dimension '));
+    expect(found.map((n: any) => [n.name, n.value, n.unit, n.canSet])).toEqual([
+      ['D1@Sketch1', 0.1, 'm', true], ['D2@Sketch1', expect.closeTo(Math.PI, 9), 'rad', false],
+      ['D1@Distance1', 0.25, 'm', true], ['D1@Boss', 0.02, 'm', true]]);
+    expect(found[0].label).toBe('Dimension D1@Sketch1');
+    expect(reply.names.map((n: any) => n.name)).toEqual(expect.arrayContaining(['Mass', 'global:wheel']));
+    // A listed name is one that can be read and set.
+    const set = run({ ...plate, features }, { inputs: [{ name: 'D1@Sketch1', value: 0.2, unit: 'm' }], change: true, outputs: [{ name: 'D1@Sketch1' }] });
+    expect(set, JSON.stringify(set)).toMatchObject({ ok: true, changed: true, values: [{ value: 0.2, unit: 'm' }] });
   });
 });

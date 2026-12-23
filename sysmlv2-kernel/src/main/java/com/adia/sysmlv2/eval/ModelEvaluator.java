@@ -199,10 +199,12 @@ public final class ModelEvaluator {
 					.add(new DesignValue(link.id(), feature.name, link.name(), link.toDesign(), unit, value));
 		}
 		List<Design> designs = new ArrayList<>();
+		// A design whose file is named but from which nothing is chosen yet is listed too: its parameters can be offered.
 		links.sources().forEach((part, source) -> {
 			List<DesignValue> own = values.get(part);
-			if (own != null) {
-				designs.add(new Design(part.id, part.name, source.toolName(), source.uri(), source.configuration(), own));
+			if (own != null || source.isComplete()) {
+				designs.add(new Design(part.id, part.name, source.toolName(), source.uri(), source.configuration(),
+						own == null ? List.of() : own));
 			}
 		});
 		return designs;

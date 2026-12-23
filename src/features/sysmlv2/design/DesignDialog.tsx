@@ -5,8 +5,10 @@ import type { DesignName, ToolInfo, ToolReply } from '../client/toolClient';
 import type { ModelStore } from '../ui/store';
 import { displayName, referenceName } from '../ui/model';
 import { useModelState } from './useModelState';
-import { attributesOfPart, canLink, filePath, fileUri, isQuantity, metadataOf, quantityText, sourceOf, VALUE_TYPE } from './model';
+import { attributesOfPart, canLink, filePath, fileUri, quantityText, sourceOf } from './model';
 import { removeLink, writeLink, type MappedValue } from './edits';
+import { needsUnit, UNIT_REASON, UnitField } from './UnitField';
+import { pairsOf } from './model';
 
 const desktop = () => typeof window !== 'undefined' && !!(window as any).electronAPI;
 const plain = (text: string) => text.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -58,12 +60,10 @@ export function DesignDialog({ store, elementId, onClose }: { store: ModelStore;
         const mapped: Record<string, string> = {};
         const ways: Record<string, MappedValue['direction']> = {};
         const stated: Record<string, string> = {};
-        for (const { name, element: attribute, own } of element ? attributesOfPart(element, store.getState().byId) : []) {
-            const values = own ? metadataOf(attribute, VALUE_TYPE)?.values : undefined;
-            if (!values) continue;
-            mapped[name] = String(values.name ?? '');
-            if (values.unit) stated[name] = String(values.unit);
-            if (String(values.direction ?? '').endsWith('toDesign')) ways[name] = 'toDesign';
+        for (const pair of element ? pairsOf(element, store.getState().byId) : []) {
+            mapped[pair.attribute] = pair.name;
+            if (pair.unit) stated[pair.attribute] = pair.unit;
+            if (pair.direction === 'toDesign') ways[pair.attribute] = 'toDesign';
         }
         setMapping(mapped);
         setDirections(ways);
@@ -127,7 +127,7 @@ export function DesignDialog({ store, elementId, onClose }: { store: ModelStore;
 
     const names = new Map((offered ?? []).map(item => [item.name, item]));
     /** A quantity whose value the tool gives as a plain number: the person says which unit it is in. */
-    const unitless = new Set(attributes.filter(item => names.get(mapping[item.name])?.unit === '' && isQuantity(item.element, byId)).map(item => item.name));
+    const unitless = new Set(attributes.filter(item => needsUnit(names.get(mapping[item.name]), item.element, byId)).map(item => item.name));
     // Before "Read" nothing is known of the design, so a stated unit stays.
     const unitShown = (name: string) => !!mapping[name] && (offered ? unitless.has(name) : units[name] !== undefined);
     const mapped: MappedValue[] = attributes.filter(item => mapping[item.name]).map(item => ({
@@ -138,7 +138,6 @@ export function DesignDialog({ store, elementId, onClose }: { store: ModelStore;
     const confirm = async () => {
         const missing = incomplete();
         if (missing) return setError(missing);
-        if (!mapped.length) return setError('Choose for at least one attribute the value of the design it stands for. "Read" lists them.');
         const twice = mapped.find((item, index) => mapped.findIndex(other => other.name === item.name) !== index);
         if (twice) return setError(`"${twice.name}" is chosen for two attributes. Give each attribute its own value of the design.`);
         const bare = mapped.find(item => unitless.has(item.attribute) && !item.unit);
@@ -222,12 +221,8 @@ export function DesignDialog({ store, elementId, onClose }: { store: ModelStore;
                                     <option value="">not linked</option>
                                     {options.map(option => <option key={option} value={option}>{names.get(option)?.label || option}</option>)}
                                 </select>
-                                {unitShown(name) && (
-                                    <label className="v2-design-unit"><span>Unit</span>
-                                        <input aria-label={`Unit of ${name}`} data-help-topic="sysml-v2" data-testid={`v2-design-unit-${name}`} placeholder="mm, kg, …" spellCheck={false}
-                                            value={units[name] ?? ''} onChange={event => setUnits(current => ({ ...current, [name]: event.target.value }))} />
-                                    </label>
-                                )}</td>
+                                {unitShown(name) && <UnitField name={name} testId={`v2-design-unit-${name}`} value={units[name] ?? ''}
+                                    onChange={unit => setUnits(current => ({ ...current, [name]: unit }))} />}</td>
                                 <td><select aria-label={`Direction of ${name}`} data-help-topic="sysml-v2" data-testid={`v2-design-direction-${name}`} value={directions[name] ?? 'fromDesign'}
                                     disabled={!mapping[name]} onChange={event => setDirections(current => ({ ...current, [name]: event.target.value as MappedValue['direction'] }))}>
                                     <option value="fromDesign">design → model</option>
@@ -237,7 +232,7 @@ export function DesignDialog({ store, elementId, onClose }: { store: ModelStore;
                         ))}</tbody>
                     </table>
                 ) : <p className="v2-warning">This part has no attributes. Add one for each value to check, for example "attribute mass : ISQ::MassValue;".</p>)}
-                {!!unitless.size && <span className="v2-muted">{tool} gives these numbers without a unit. State the unit they are in: a mm read as m would give a false verdict.</span>}
+                {!!unitless.size && <span className="v2-muted">{tool} gives these numbers without a unit. {UNIT_REASON}</span>}
                 <label className="v2-check">
                     <input type="checkbox" data-help-topic="sysml-v2" data-testid="v2-design-change" checked={change} onChange={event => { touched.current = true; setChange(event.target.checked); }} />
                     {' '}Let ADIA change the design
@@ -257,13 +252,18 @@ export function DesignDialog({ store, elementId, onClose }: { store: ModelStore;
 }
 
 /** Lets ADIA open the design of an existing link on this machine. */
-export function AllowDialog({ store, tool, uri, onClose }: { store: ModelStore; tool: string; uri: string; onClose: () => void }) {
+export function AllowDialog({ store, tool, uri, onClose, onAllowed }: {
+    store: ModelStore; tool: string; uri: string; onClose: () => void;
+    /** After "Allow", with whether changing was allowed too. */
+    onAllowed?: (change: boolean) => void;
+}) {
     const [change, setChange] = useState(false);
     const [error, setError] = useState('');
     const allow = async () => {
         const reply = await store.tools.request({ action: 'approve', tool, uri, change });
         if (!reply.ok) return setError(reply.message ?? 'The permission was not given.');
         void store.checkDesigns();
+        onAllowed?.(!!reply.change);
         onClose();
     };
     return createPortal(

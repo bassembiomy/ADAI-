@@ -29,6 +29,33 @@ function global:New-MockPart($bodies, $override, $overrideMass) {
     }
     MockObj @{ Extension = $extension; volume = $volume; mass = $mass } @{ GetType = { return 1 }; GetMaterialPropertyName2 = { $args[1].Value = ''; return '' } }
 }
+# The feature tree: each feature shows dimensions and may have sub-features. "broken" features fail when asked.
+function global:New-MockFeatures($features, $dimensions) {
+    $next = $null
+    $all = @($features | Where-Object { $_ })
+    for ($i = $all.Count - 1; $i -ge 0; $i--) {
+        $f = $all[$i]
+        $shown = @()
+        foreach ($d in @($f.dimensions | Where-Object { $_ })) {
+            $key = ($d.full -split '@')[0..1] -join '@'
+            $dimension = MockObj @{ SystemValue = [double]$d.value; FullName = [string]$d.full; DrivenState = [int]$d.driven; type = [int]$d.type } @{
+                GetType = { return $this.type }
+                SetSystemValue3 = { $this.SystemValue = [double]$args[0]; MockNote "dimension $($args[0])"; return 0 }
+            }
+            $dimensions[$key] = $dimension
+            $shown += MockObj @{ dimension = $dimension; index = $shown.Count } @{ GetDimension2 = { return $this.dimension } }
+        }
+        $sub = New-MockFeatures $f.sub $dimensions
+        $next = MockObj @{ shown = $shown; sub = $sub; next = $next; broken = [bool]$f.broken } @{
+            GetNextFeature = { return $this.next }
+            GetNextSubFeature = { return $this.next }
+            GetFirstSubFeature = { return $this.sub }
+            GetFirstDisplayDimension = { if ($this.broken) { throw 'broken feature' }; if ($this.shown.Count) { return $this.shown[0] }; return $null }
+            GetNextDisplayDimension = { $i = $args[0].index + 1; if ($i -lt $this.shown.Count) { return $this.shown[$i] }; return $null }
+        }
+    }
+    return $next
+}
 function global:New-MockDocument {
     $design = $global:spec.design
     $equations = New-Object System.Collections.ArrayList
@@ -48,6 +75,7 @@ function global:New-MockDocument {
             SetSystemValue3 = { $this.SystemValue = [double]$args[0]; MockNote "dimension $($args[0])"; return 0 }
         }
     }
+    $features = New-MockFeatures $design.features $dimensions
     $properties = @{}
     foreach ($p in $design.properties.PSObject.Properties) { $properties[$p.Name] = [string]$p.Value }
     $custom = MockObj @{ items = $properties } @{
@@ -86,7 +114,7 @@ function global:New-MockDocument {
     }
     $configuration = MockObj @{ ActiveConfiguration = (MockObj @{ Name = 'Default' } @{}) } @{}
     $config = if ($design.configurations) { @($design.configurations) } else { @('Default') }
-    MockObj @{ Extension = $extension; ConfigurationManager = $configuration; type = [int]$design.type; dimensions = $dimensions; equations = $manager
+    MockObj @{ feature = $features; Extension = $extension; ConfigurationManager = $configuration; type = [int]$design.type; dimensions = $dimensions; equations = $manager
            components = $components; bodies = @($design.bodies); configurations = $config; dirty = $false } @{
         GetType = { return $this.type }
         GetTitle = { return 'mock title' }
@@ -96,6 +124,7 @@ function global:New-MockDocument {
         ShowConfiguration2 = { MockNote "configuration $($args[0])"; return ($this.configurations -contains $args[0]) }
         GetEquationMgr = { return $this.equations }
         Parameter = { return $this.dimensions[$args[0]] }
+        FirstFeature = { return $this.feature }
         ResolveAllLightWeightComponents = { MockNote 'resolve'; foreach ($c in $this.components) { if ($c.c.state -eq 1 -and -not $c.c.stuck) { $c.c.state = 2 } }; return 0 }
         GetComponents = { return , $this.components }
         GetBodies2 = { return , @($this.bodies | ForEach-Object { New-MockBody $_ }) }

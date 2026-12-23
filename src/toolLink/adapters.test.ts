@@ -131,6 +131,22 @@ a = box('A', 100); t = box('T', 50); c = d.addObject('Part::Cut', 'C'); c.Base =
     expect((await bare.go(['Volume'], [{ name: 'Frame.Length', value: 1, unit: 'kg' }])).message).toMatch(/unit/);
   });
 
+  it('lists the named dimensions of a sketch and writes the driving ones', async () => {
+    const made = await make('sketch', `
+import Part, Sketcher
+s = d.addObject('Sketcher::SketchObject', 'Sketch')
+s.addGeometry(Part.LineSegment(App.Vector(0, 0, 0), App.Vector(10, 0, 0)), False)
+s.addGeometry(Part.Circle(App.Vector(0, 0, 0), App.Vector(0, 0, 1), 5), False)
+s.renameConstraint(s.addConstraint(Sketcher.Constraint('Distance', 0, 10.0)), 'width')
+i = s.addConstraint(Sketcher.Constraint('Radius', 1, 5.0)); s.renameConstraint(i, 'hole'); s.setDriving(i, False)`);
+    const names = await link.request({ action: 'names', tool: 'FreeCAD', uri: made.uri });
+    expect(names.names.filter((n: any) => n.name.includes('.Constraints.')).map((n: any) => [n.name, n.value, n.unit, n.canSet]))
+      .toEqual([['Sketch.Constraints.width', 0.01, 'm', true], ['Sketch.Constraints.hole', 0.005, 'm', false]]);
+    const set = await made.go(['Sketch.Constraints.width'], [{ name: 'Sketch.Constraints.width', value: 0.025, unit: 'm' }]);
+    expect(set, JSON.stringify(set)).toMatchObject({ ok: true, changed: true, values: [{ value: expect.closeTo(0.025, 9), unit: 'm' }] });
+    expect((await made.go([], [{ name: 'Sketch.Constraints.hole', value: 1, unit: 'm' }])).message).toMatch(/read-only/);
+  });
+
   it('keeps the view settings when it saves, and writes results once', async () => {
     const made = await make('view', "box('A', 100, steel)");
     execFileSync('python3', ['-I', '-c', 'import sys,zipfile; zipfile.ZipFile(sys.argv[1], "a").writestr("GuiDocument.xml", "<gui/>")', made.file]);

@@ -6,19 +6,21 @@
 #   ISldWorks: OpenDoc6, GetOpenDocumentByName, CloseDoc, ExitApp, Visible, UserControl, GetProcessID, RevisionNumber,
 #     GetDocumentDependencies2, GetMaterialDatabases
 #   IModelDoc2: GetType, GetTitle, GetSaveFlag, IsOpenedReadOnly, ForceRebuild3, Save3, Extension, ConfigurationManager,
-#     ShowConfiguration2, GetEquationMgr, Parameter
+#     ShowConfiguration2, GetEquationMgr, Parameter, FirstFeature
+#   IFeature: GetNextFeature, GetFirstSubFeature, GetNextSubFeature, GetFirstDisplayDimension, GetNextDisplayDimension
+#   IDisplayDimension: GetDimension2
 #   IModelDocExtension: CreateMassProperty, CustomPropertyManager, NeedsRebuild2, GetWhatsWrongCount, GetWhatsWrong
 #   IMassProperty: UseSystemUnits, IncludeHiddenBodiesOrComponents, OverrideMass, Mass, Volume, SurfaceArea, CenterOfMass
 #   IAssemblyDoc: ResolveAllLightWeightComponents, GetComponents
 #   IComponent2: Name2, GetPathName, GetSuppression2, IsEnvelope, GetModelDoc2, GetBodies3, ReferencedConfiguration
 #   IPartDoc: GetBodies2, GetMaterialPropertyName2        IBody2: Name, GetMaterialPropertyName, GetMassProperties
 #   IEquationMgr: GetCount, Equation, GlobalVariable, Value, EvaluateAll
-#   IDimension: GetType, SystemValue, SetSystemValue3     ICustomPropertyManager: Get5, Add3, GetNames
+#   IDimension: GetType, SystemValue, SetSystemValue3, FullName, DrivenState     ICustomPropertyManager: Get5, Add3, GetNames
 # Enumerations (SolidWorks.Interop.swconst): swDocumentTypes_e PART=1 ASSEMBLY=2; swOpenDocOptions_e Silent=1 ReadOnly=2;
 #   swComponentSuppressionState_e Suppressed=0 Lightweight=1 FullyResolved=2 Resolved=3 FullyLightweight=4;
 #   swBodyType_e SolidBody=0; swSaveAsOptions_e Silent=1; swCustomInfoType_e Text=30;
 #   swCustomPropertyAddOption_e ReplaceValue=2; swInConfigurationOpts_e ThisConfiguration=1;
-#   swDimensionParamType_e DoubleLinear=0 DoubleAngular=1 Integer=2
+#   swDimensionParamType_e DoubleLinear=0 DoubleAngular=1 Integer=2; swDimensionDrivenState_e Driven=1
 # NOT tested against SOLIDWORKS (only against a mock object model): see docs/sysmlv2/TOOLS.md.
 param(
     [Parameter(Position = 0)][string]$RequestFile,
@@ -459,6 +461,55 @@ function Read-Values($app, $doc, [string]$configuration, $names) {
     return , $values
 }
 
+# The dimensions shown by one feature, as "D1@Sketch1". One that cannot be read is left out; the others stay.
+function Add-Dimensions($app, $doc, [string]$configuration, $feature, $list, $seen) {
+    $display = Call $feature 'GetFirstDisplayDimension'
+    while ($null -ne $display -and $seen.Count -lt 1000) {
+        try {
+            $dimension = Call $display 'GetDimension2' @(0)
+            $parts = ([string](Get-Member2 $dimension 'FullName')).Split('@')
+            # A dimension of a component ("<1>") cannot be written from here and is not offered.
+            if ($parts.Count -ge 2 -and -not ($parts -match '<')) {
+                $name = "$($parts[0])@$($parts[1])"
+                if (-not $seen.ContainsKey($name)) {
+                    $seen[$name] = $true
+                    $v = (Read-Values $app $doc $configuration @($name))[0]
+                    $driven = $false
+                    try { $driven = [int](Get-Member2 $dimension 'DrivenState') -eq 1 } catch { }
+                    $null = $list.Add(@{ name = $name; label = "Dimension $name"; value = $v.value; unit = $v.unit; canSet = -not $driven })
+                }
+            }
+        } catch {
+            if (Is-Closing $_.Exception) { throw }
+        }
+        $display = Call $feature 'GetNextDisplayDimension' @($display)
+    }
+}
+
+function List-Dimensions($app, $doc, [string]$configuration, $list) {
+    $seen = @{}
+    try {
+        $feature = Call $doc 'FirstFeature'
+        while ($null -ne $feature -and $seen.Count -lt 1000) {
+            # The feature itself, then what is under it (mates, absorbed sketches).
+            $under = New-Object System.Collections.ArrayList
+            $null = $under.Add($feature)
+            try {
+                $sub = Call $feature 'GetFirstSubFeature'
+                while ($null -ne $sub -and $under.Count -lt 1000) { $null = $under.Add($sub); $sub = Call $sub 'GetNextSubFeature' }
+            } catch { if (Is-Closing $_.Exception) { throw } }
+            foreach ($one in $under) {
+                try { Add-Dimensions $app $doc $configuration $one $list $seen } catch { if (Is-Closing $_.Exception) { throw } }
+            }
+            $feature = Call $feature 'GetNextFeature'
+        }
+    } catch {
+        # A partial list because SOLIDWORKS is going away would look like removed dimensions: asked again instead.
+        if (Is-Closing $_.Exception) { throw }
+        $null = $script:messages.Add("Not all dimensions could be listed: $($_.Exception.Message)")
+    }
+}
+
 function List-Names($app, $doc, [string]$configuration) {
     $list = New-Object System.Collections.ArrayList
     foreach ($name in @('Mass', 'Volume', 'SurfaceArea', 'Density', 'CenterOfMassX', 'CenterOfMassY', 'CenterOfMassZ')) {
@@ -488,6 +539,7 @@ function List-Names($app, $doc, [string]$configuration) {
             if ($n) { $null = $list.Add(@{ name = "property:$key"; label = "Custom property $key"; value = $n.value; unit = $n.unit; canSet = $false }) }
         }
     }
+    List-Dimensions $app $doc $configuration $list
     return , $list
 }
 

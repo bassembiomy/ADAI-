@@ -251,3 +251,19 @@
 .v2-design-unit { display: flex; gap: 6px; align-items: center; margin-top: 4px; }
 .v2-design-unit span { color: var(--text-muted); }
 .v2-verdict-checking { color: var(--text-muted); }
+
+/* Parameters tab. */
+.v2-param { flex: 1; display: flex; flex-direction: column; min-height: 0; font-size: 12px; }
+.v2-param-body { flex: 1; display: flex; min-height: 0; }
+.v2-param-main { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
+.v2-param h4 { margin: 0; }
+.v2-param-add, .v2-param-create { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
+.v2-param-add select, .v2-param-create input, .v2-param-create select { min-width: 110px; max-width: 220px; }
+.v2-param-create input[inputmode="decimal"] { width: 90px; min-width: 0; }
+.v2-param-create .v2-error { flex-basis: 100%; }
+.v2-param-equals { font-weight: 700; padding-bottom: 3px; }
+.v2-param-design { width: 250px; flex: none; overflow: auto; padding: 8px; }
+.v2-param-design ul { list-style: none; margin: 6px 0 0; padding: 0; }
+.v2-param-design li { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; border-bottom: 1px solid var(--border-default); overflow-wrap: anywhere; }
+.v2-param-old { color: var(--text-muted); }
+.v2-param-new { margin-left: 6px; color: var(--status-success); }

@@ -15,7 +15,7 @@ const design = (configuration: string | null = null): Design => ({
 const file = (text: string): KernelFile[] => [{ path: 'm.sysml', text: `DesignSource ${text}` }];
 
 function world() {
-    const host = { hash: 'h1', mass: 180, approved: true, change: false, fails: '', code: 'TOOL_ERROR', busyFeedback: false, writing: Promise.resolve() };
+    const host = { hash: 'h1', mass: 180, approved: true, change: false, fails: '', code: 'TOOL_ERROR', busyFeedback: false, writing: Promise.resolve(), names: ['Mass', 'Width'], unchosen: false, listing: Promise.resolve() };
     const calls: ToolRequest[] = [];
     let limit = 200;
     const maps: DesignValues[] = [];
@@ -24,10 +24,12 @@ function world() {
     const link = createDesignLink({
         kernel: {
             async matrix(_files, _results, map): Promise<MatrixResult> {
+                const unchosen = host.unchosen;
                 if (map) maps.push(map);
+                else await host.listing;
                 const value = map?.mass && 'value' in map.mass ? map.mass.value : null;
                 const verdict = value === null ? 'undetermined' : value <= limit ? 'true' : 'false';
-                return { cases: [], designs: [design()], rows: [{ requirementId: 'r', reqId: 'R-1', name: 'massReq', statement: 'Mass limit.', satisfiedBy: [], verifiedBy: [], derivedFrom: [], refinedBy: [], allocatedTo: [], verdict: verdict as any, cells: [], design: { verdict: verdict as any, constraints: [], elementIds: ['car'] } }] };
+                return { cases: [], designs: [unchosen ? { ...design(), values: [] } : design()], rows: [{ requirementId: 'r', reqId: 'R-1', name: 'massReq', statement: 'Mass limit.', satisfiedBy: [], verifiedBy: [], derivedFrom: [], refinedBy: [], allocatedTo: [], verdict: verdict as any, cells: [], design: { verdict: verdict as any, constraints: [], elementIds: ['car'] } }] };
             },
         },
         tools: {
@@ -38,6 +40,10 @@ function world() {
                 // The file has changed before the reply is there.
                 if (payload.action === 'feedback' && host.busyFeedback) return { ok: false, code: 'TOOL_BUSY', message: 'closing' };
                 if (payload.action === 'feedback') { host.hash += '+note'; await host.writing; return { ok: true, hash: host.hash, changed: true }; }
+                if (payload.action === 'names') {
+                    return host.fails ? { ok: false, code: host.code, message: host.fails }
+                        : { ok: true, names: host.names.map(name => ({ name, label: name, value: host.mass, unit: 'kg', canSet: true })) };
+                }
                 return { ok: true };
             },
         },
@@ -172,6 +178,109 @@ describe('design link service', () => {
         await w.pass();
         expect(w.calls.length).toBe(calls);
         expect(w.state().matrix).toBeNull();
+    });
+});
+
+describe('the list of what a design offers', () => {
+    it('is asked for only while shown, and once for each content of the file', async () => {
+        const w = world();
+        await w.link.modelChanged(file('a'));
+        await w.pass();
+        w.host.hash = 'h2';
+        await w.pass();
+        expect(w.count('names')).toBe(0);
+        w.link.watch(true);
+        await w.pass();
+        await w.pass();
+        expect(w.count('names')).toBe(1);
+        expect(w.state().lists.car).toMatchObject({ current: true, added: [] });
+        w.host.names = ['Mass', 'Width', 'Total'];
+        w.host.hash = 'h3';
+        await w.pass();
+        expect(w.count('names')).toBe(2);
+        expect(w.state().lists.car.added).toEqual(['Total']);
+        w.link.watch(false);
+        w.host.hash = 'h4';
+        await w.pass();
+        expect(w.count('names')).toBe(2);
+    });
+
+    it('is not asked for again after ADIA wrote the results or the value itself', async () => {
+        const w = world();
+        w.host.change = true;
+        w.link.watch(true);
+        await w.link.modelChanged(file('a'));
+        await w.pass();
+        await w.pass();
+        await w.pass();
+        expect(w.count('feedback')).toBe(1);
+        expect(w.count('names')).toBe(1);
+        expect(w.state().lists.car.current).toBe(true);
+    });
+
+    it('of a design with nothing chosen: no tool run, no error, the file still watched', async () => {
+        const w = world();
+        w.host.unchosen = true;
+        w.link.watch(true);
+        await w.link.modelChanged(file('a'));
+        await w.pass();
+        await w.pass();
+        expect(w.state().status.car).toMatchObject({ state: 'idle', message: '' });
+        expect(w.count('run')).toBe(0);
+        expect(w.count('names')).toBe(1);
+        w.host.hash = 'h2';
+        await w.pass();
+        expect(w.count('names')).toBe(2);
+    });
+
+    it('writes nothing into an allowed design from which nothing was ever chosen', async () => {
+        const w = world();
+        Object.assign(w.host, { unchosen: true, change: true });
+        await w.link.modelChanged(file('a'));
+        await w.pass();
+        await w.pass();
+        expect(w.count('feedback')).toBe(0);
+        expect(w.state().failed).toBe('');
+    });
+
+    it('takes the newly chosen value although a verdict was asked for while the kernel listed it', async () => {
+        const w = world();
+        w.host.unchosen = true;
+        await w.link.modelChanged(file('a'));
+        let release = () => {};
+        w.host.listing = new Promise<void>(done => { release = done; });
+        w.host.unchosen = false;
+        const listed = w.link.modelChanged(file('b'));
+        // A poll of the unchosen design sets its state, which asks for a verdict.
+        await w.pass();
+        release();
+        await listed;
+        await w.pass();
+        expect(w.state().status.car.state).toBe('current');
+        expect(w.state().matrix!.rows[0].design!.verdict).toBe('true');
+    });
+
+    it('asks a busy tool again, shows any other reason, and keeps nothing of a replaced project', async () => {
+        const w = world();
+        w.host.unchosen = true;
+        Object.assign(w.host, { fails: 'SOLIDWORKS is closing.', code: 'TOOL_BUSY' });
+        w.link.watch(true);
+        await w.link.modelChanged(file('a'));
+        await w.pass();
+        expect(w.state().lists.car).toMatchObject({ current: false, error: expect.stringContaining('closing') });
+        w.host.fails = '';
+        await vi.advanceTimersByTimeAsync(12_000);
+        expect(w.state().lists.car).toMatchObject({ current: true, error: '' });
+        Object.assign(w.host, { fails: 'The licence is in use.', code: 'TOOL_ERROR', hash: 'h2' });
+        await w.pass();
+        const asked = w.count('names');
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(w.count('names')).toBe(asked);
+        expect(w.state().lists.car).toMatchObject({ current: false, error: expect.stringContaining('licence') });
+        w.link.reset();
+        await w.pass();
+        expect(w.state().lists).toEqual({});
+        expect(w.count('names')).toBe(asked);
     });
 });
 

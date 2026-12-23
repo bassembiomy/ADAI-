@@ -29,6 +29,7 @@ const TABS: { id: WorkspaceTab; label: string }[] = [
     { id: 'diagram', label: 'Diagrams' },
     { id: 'text', label: 'Text' },
     { id: 'problems', label: 'Problems' },
+    { id: 'parameters', label: 'Parameters' },
     { id: 'matrix', label: 'Verification Matrix' },
     { id: 'thread', label: 'Digital Thread' },
     { id: 'cm', label: 'Configuration' },
@@ -48,7 +49,7 @@ export function SysmlV2Workspace({ store: injected, externalInspector, ...host }
     const ready = status.state === 'ready';
     const errors = diagnostics.filter(item => item.severity === 'error').length;
     const warnings = diagnostics.filter(item => item.severity === 'warning').length;
-    const Panel = tab === 'problems' || tab === 'matrix' || tab === 'thread' || tab === 'cm' ? panels[tab] : null;
+    const Panel = tab === 'problems' || tab === 'parameters' || tab === 'matrix' || tab === 'thread' || tab === 'cm' ? panels[tab] : null;
 
     // On the window: the keys also count after a delete in the model tree or a click that leaves nothing focused.
     useEffect(() => {

@@ -3,13 +3,13 @@
  * workspace is shown. It asks the kernel which designs the model has, reads a design again only when the file or what is
  * asked of it changed, and hands the kernel either the values read or the reason why there are none.
  */
-import type { ToolClient, ToolReply } from '../client/toolClient';
+import type { DesignName, ToolClient, ToolReply } from '../client/toolClient';
 import type { KernelClient } from '../client/kernelClient';
 import type { Design, DesignValues, KernelFile, MatrixResult } from '../client/types';
 import type { DesignEvidence, SysmlV2Project } from '../project/types';
-import { feedbackItems, runKey, runRequest, valuesFor, filePath } from './model';
+import { feedbackItems, inputsOf, runKey, runRequest, valuesFor, filePath } from './model';
 
-export type DesignState = 'checking' | 'current' | 'stale' | 'not-allowed' | 'unknown-tool' | 'tool-missing' | 'file-missing' | 'unsaved' | 'waiting' | 'error';
+export type DesignState = 'checking' | 'current' | 'stale' | 'not-allowed' | 'unknown-tool' | 'tool-missing' | 'file-missing' | 'unsaved' | 'waiting' | 'idle' | 'error';
 
 export interface DesignStatus {
     state: DesignState;
@@ -21,7 +21,23 @@ export interface DesignStatus {
     change?: boolean;
 }
 
+/** What a linked design offers, as last listed. */
+export interface DesignList {
+    /** Tool, file and configuration the list was made for. */
+    source: string;
+    names: DesignName[] | null;
+    /** Names that appeared after the first listing. */
+    added: string[];
+    /** Of the file when it was listed; another one means listing again. */
+    hash: string;
+    /** `names` are those of the file as it is now. */
+    current: boolean;
+    reading: boolean;
+    error: string;
+}
+
 export interface LinkState {
+    lists: Record<string, DesignList>;
     /** The files `designs`, `values` and `matrix` belong to. */
     files: KernelFile[] | null;
     designs: Design[];
@@ -37,7 +53,7 @@ export interface LinkState {
     feedbackError: string;
 }
 
-export const EMPTY_LINK: LinkState = { files: null, designs: [], values: {}, matrix: null, status: {}, evidence: {}, feedbackError: '', fresh: false, failed: '' };
+export const EMPTY_LINK: LinkState = { files: null, designs: [], values: {}, matrix: null, status: {}, evidence: {}, feedbackError: '', fresh: false, failed: '', lists: {} };
 
 export interface DesignLinkOptions {
     kernel: Pick<KernelClient, 'matrix'>;
@@ -93,6 +109,11 @@ export function createDesignLink({ kernel, tools, publish, persist, probe, repor
     let feedbackError = '';
     let fresh = false;
     let failedMatrix = '';
+    let lists: Record<string, DesignList> = {};
+    /** The lists are asked for only while they are shown. */
+    let watching = false;
+    /** Lists a busy tool could not give yet. */
+    const listLater = new Map<string, { count: number; at: number }>();
     /** Designs whose evidence was compared with the file on this machine. */
     const verified = new Set<string>();
     /** A failed run is not repeated until what it depends on changes. */
@@ -111,10 +132,12 @@ export function createDesignLink({ kernel, tools, publish, persist, probe, repor
     /** Bumped when the project is replaced: answers for the old one are dropped. */
     let epoch = 0;
     let asked = 0;
+    /** The files `designs` was listed from. */
+    let listedFor: KernelFile[] | null = null;
     let poll: ReturnType<typeof setInterval> | undefined;
     let wait: ReturnType<typeof setTimeout> | undefined;
 
-    const emit = () => publish({ files: matrixFiles, designs, values, matrix, status, evidence, feedbackError, fresh, failed: failedMatrix });
+    const emit = () => publish({ files: matrixFiles, designs, values, matrix, status, evidence, feedbackError, fresh, failed: failedMatrix, lists });
     const unanswered = (why = '') => {
         fresh = false;
         failedMatrix = why;
@@ -131,13 +154,18 @@ export function createDesignLink({ kernel, tools, publish, persist, probe, repor
     const problemOf = (design: Design) => {
         const now = status[design.elementId];
         const read = evidence[design.elementId];
+        // Without a chosen value nothing is read and nothing can be wrong.
+        if (!design.values.length && now?.state === 'idle') return '';
         if (verified.has(design.elementId) && read?.key === runKey(design) && now?.state === 'current') return '';
-        if (now && now.state !== 'current' && now.state !== 'checking') return now.message;
+        // `idle` of a design that has values by now: they were not read yet, whatever an earlier link had read.
+        if (now && now.state !== 'current' && now.state !== 'checking' && now.state !== 'idle') return now.message;
         return now ? `${design.toolName} is reading the design again.` : 'The design has not been read yet.';
     };
 
     /** Asks the kernel for the verdicts with what is known about the designs now. */
     async function judge() {
+        // The designs of these files are still being asked for; the listing judges when it has them.
+        if (listedFor !== files) return;
         const mine = ++asked;
         const at = epoch;
         const judged = files;
@@ -176,8 +204,10 @@ export function createDesignLink({ kernel, tools, publish, persist, probe, repor
         const at = epoch;
         try {
             for (const uri of new Set(designs.map(design => design.uri))) {
-                const sharing = designs.filter(design => design.uri === uri);
-                const [first] = sharing;
+                // A part with nothing chosen counts only to take back results written while something was.
+                const sharing = designs.filter(design => design.uri === uri && (design.values.length || evidence[design.elementId]?.uri === uri));
+                if (!sharing.length) continue;
+                const first = sharing.find(design => design.values.length) ?? sharing[0];
                 // One write per file: two parts in one design must not overwrite each other in turn.
                 if (!sharing.every(design => !problemOf(design)) || !status[first.elementId]?.change) continue;
                 const items = feedbackItems(matrix, sharing, id => evidence[id]);
@@ -206,6 +236,7 @@ export function createDesignLink({ kernel, tools, publish, persist, probe, repor
                     for (const { elementId } of sharing) {
                         evidence = { ...evidence, [elementId]: { ...evidence[elementId], hash: reply.hash ?? evidence[elementId].hash, told: items } };
                     }
+                    if (reply.hash) carry(uri, read.hash, reply.hash);
                     save(sharing.map(design => design.elementId));
                 }
                 writing.delete(uri);
@@ -223,6 +254,58 @@ export function createDesignLink({ kernel, tools, publish, persist, probe, repor
     const save = (ids: string[]) => persist(project => ({
         ...project, designs: { ...project.designs, ...Object.fromEntries(ids.filter(id => evidence[id]).map(id => [id, evidence[id]])) },
     }));
+
+    /**
+     * ADIA's own write (or a run that learned which files count) is not a change of the designer: a list made for the file
+     * before it stays the list of the file after it, with the values the tool just reported or was given.
+     */
+    function carry(uri: string, from: string, to: string, values: { name: string; value: number; unit?: string | null }[] = []) {
+        const given = new Map(values.map(value => [value.name, value]));
+        for (const design of designs.filter(item => item.uri === uri)) {
+            const list = lists[design.elementId];
+            if (!list?.names || (list.hash !== from && list.hash !== to)) continue;
+            lists = { ...lists, [design.elementId]: { ...list, hash: to, names: list.names.map(item => {
+                const value = given.get(item.name);
+                return value ? { ...item, value: value.value, unit: value.unit ?? item.unit } : item;
+            }) } };
+        }
+    }
+
+    const put = (id: string, list: DesignList) => {
+        lists = { ...lists, [id]: list };
+        emit();
+    };
+
+    /** Asks what the design offers, once for each content of the file. */
+    async function list(design: Design, hash: string) {
+        const id = design.elementId;
+        const source = JSON.stringify([design.toolName, design.uri, design.configuration ?? '']);
+        const last: DesignList = lists[id]?.source === source ? lists[id] : { source, names: null, added: [], hash: '', current: false, reading: false, error: '' };
+        const waiting = listLater.get(id);
+        if (last.hash === hash && !(waiting && waiting.count <= RETRIES && Date.now() >= waiting.at)) {
+            if (!last.current && !last.error && last.names) put(id, { ...last, current: true });
+            return;
+        }
+        const at = epoch;
+        put(id, { ...last, current: false, reading: true });
+        const reply = await tools.request({ action: 'names', tool: design.toolName, uri: design.uri, ...(design.configuration ? { configuration: design.configuration } : {}) });
+        if (at !== epoch) return;
+        if (reply.ok && reply.names) {
+            const before = last.names && new Set(last.names.map(item => item.name));
+            listLater.delete(id);
+            put(id, {
+                source, names: reply.names, hash, current: true, reading: false, error: '',
+                added: before ? reply.names.map(item => item.name).filter(name => !before.has(name) || last.added.includes(name)) : [],
+            });
+        } else if (reply.code === 'CANCELLED') {
+            put(id, { ...last, current: false, reading: false });
+        } else {
+            const count = reply.code === 'TOOL_BUSY' ? (waiting?.count ?? 0) + 1 : 0;
+            if (count) listLater.set(id, { count, at: Date.now() + retryMs[Math.min(count, retryMs.length) - 1] });
+            else listLater.delete(id);
+            put(id, { ...last, hash, current: false, reading: false, error: failure(design, reply.code, reply.message).message });
+        }
+    }
 
     /** Sets the state of a design; the kernel is asked again only when something it sees changed. */
     async function settle(design: Design, next: DesignStatus) {
@@ -244,17 +327,13 @@ export function createDesignLink({ kernel, tools, publish, persist, probe, repor
             return;
         }
         const at = epoch;
-        if (!design.values.length) {
-            await settle(design, { state: 'error', message: 'No attribute of this part is linked to a value of the design. Edit the link and choose one.' });
-            return;
-        }
         busy.set(id, key);
         const outdated = () => at !== epoch || runKey(designs.find(item => item.elementId === id) ?? design) !== key;
         try {
             if (writing.has(design.uri)) return;
             const seen = writes;
             const read = evidence[id];
-            const state = await tools.request({ action: 'state', tool: design.toolName, uri: design.uri, ...(read?.files ? { files: read.files } : {}) });
+            const state = await tools.request({ action: 'state', tool: design.toolName, uri: design.uri, ...(read?.files && read.uri === design.uri ? { files: read.files } : {}) });
             // The next poll looks again, with the hash the write returned.
             if (outdated() || seen !== writes) return;
             const refused: ToolReply | null = !state.ok ? state : state.exists === false ? { ok: false, code: 'FILE_MISSING' }
@@ -262,11 +341,21 @@ export function createDesignLink({ kernel, tools, publish, persist, probe, repor
             if (refused) {
                 verified.delete(id);
                 failed.delete(id);
+                if (lists[id]?.current) put(id, { ...lists[id], current: false, hash: '' });
                 await settle(design, { ...failure(design, refused.code, refused.message), at: read?.at });
                 return;
             }
             const change = !!state.change;
             if (!change) told.delete(design.uri);
+            if (watching) {
+                await list(design, state.hash ?? '');
+                if (outdated() || seen !== writes) return;
+            }
+            // Only the file is linked: it is watched, and no tool is run for it.
+            if (!design.values.length) {
+                await settle(design, { state: 'idle', message: '', change });
+                return;
+            }
             if (read && read.key === key && read.hash === state.hash) {
                 verified.add(id);
                 await settle(design, { state: 'current', message: '', at: read.at, change });
@@ -304,6 +393,10 @@ export function createDesignLink({ kernel, tools, publish, persist, probe, repor
                 ...(evidence[id]?.told ? { told: evidence[id].told!.map(item => ({ name: item.name, text: '' })) } : {}),
             };
             told.delete(design.uri);
+            const sameFiles = JSON.stringify(read?.files ?? []) === JSON.stringify(next.files);
+            // Values of a list are those the tool reported, and after a write those it was given.
+            if (reply.changed || !sameFiles) carry(design.uri, state.hash ?? '', next.hash, [...reply.values, ...(reply.changed ? inputsOf(design) : [])]);
+            else carry(design.uri, next.hash, next.hash, reply.values);
             evidence = { ...evidence, [id]: next };
             save([id]);
             verified.add(id);
@@ -334,11 +427,13 @@ export function createDesignLink({ kernel, tools, publish, persist, probe, repor
                 return;
             }
             const at = epoch;
-            const mine = ++asked;
+            // Answers for the earlier files are dropped. A verdict asked for meanwhile must not drop this listing.
+            asked++;
             unanswered();
             try {
                 const listed = await kernel.matrix(next);
-                if (at !== epoch || mine !== asked) return;
+                if (at !== epoch || next !== files) return;
+                listedFor = next;
                 designs = listed.designs ?? [];
                 const present = new Set(designs.map(design => design.elementId));
                 status = Object.fromEntries(Object.entries(status).filter(([id]) => present.has(id)));
@@ -355,16 +450,31 @@ export function createDesignLink({ kernel, tools, publish, persist, probe, repor
                 wait = setTimeout(() => { void checkAll(); }, debounceMs);
                 poll ??= setInterval(() => { probe?.(); void checkAll(); }, pollMs);
             } catch (error) {
-                if (at !== epoch || mine !== asked) return;
+                if (at !== epoch || next !== files) return;
                 matrix = null;
                 unanswered(whyNot(error));
                 report(error);
             }
         },
+        /** Whether the parameter lists are on screen. */
+        watch(on: boolean) {
+            watching = on;
+            if (on) void checkAll();
+        },
+        /** "Refresh": list the design again, whether it changed or not. */
+        refresh(id: string) {
+            if (lists[id]) lists = { ...lists, [id]: { ...lists[id], hash: '' } };
+            return this.checkAgain(id);
+        },
         /** "Check again", or a tool or permission changed. */
         async checkAgain(id?: string) {
             const ids = id ? [id] : designs.map(design => design.elementId);
-            ids.forEach(item => { failed.delete(item); later.delete(item); });
+            ids.forEach(item => {
+                failed.delete(item);
+                later.delete(item);
+                listLater.delete(item);
+                if (lists[item]?.error) lists = { ...lists, [item]: { ...lists[item], hash: '' } };
+            });
             told.clear();
             await Promise.all(ids.map(item => check(item)));
         },
@@ -378,6 +488,8 @@ export function createDesignLink({ kernel, tools, publish, persist, probe, repor
             const gone = [...new Set((evidence[id]?.uri === source.uri ? evidence[id].told ?? [] : []).map(item => item.name))]
                 .filter(name => !kept.some(item => item.name === name));
             const at = epoch;
+            const { [id]: _list, ...otherLists } = lists;
+            lists = otherLists;
             const { [id]: _old, ...rest } = evidence;
             evidence = rest;
             verified.delete(id);
@@ -408,6 +520,8 @@ export function createDesignLink({ kernel, tools, publish, persist, probe, repor
             feedbackError = '';
             fresh = false;
             failedMatrix = '';
+            lists = {};
+            listLater.clear();
             evidence = { ...saved };
             verified.clear();
             failed.clear();

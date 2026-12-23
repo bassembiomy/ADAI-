@@ -35,6 +35,8 @@ undetermined if the attribute has a quantity and none is stated. A unit of anoth
   value reaches keep today's behaviour. Info REQUIREMENT_UNVERIFIED is not given to a row with `design`.
 - Diagnostics (with reason and fix): DESIGN_SOURCE (no tool name or uri), DESIGN_VALUE (no name, or outside a part with DesignSource), DESIGN_VALUE_TYPED.
 
+- `designs` also lists a part whose DesignSource is complete although no attribute has a DesignValue yet (`values: []`).
+
 ## Tool host `src/toolLink/toolLink.cjs` (main process; the development server for `npm run dev`)
 `createToolLink({dataDir, scriptsDir, env, platform, confirm, pick, log})` -> `{request(payload), stop()}`. `request` never throws: `{ok:false, code, message}`.
 Codes: UNKNOWN_TOOL, TOOL_MISSING, NOT_APPROVED, FILE_MISSING, UNSAVED, TIMEOUT, CANCELLED, TOOL_BUSY (the tool is opening or closing; the app asks again by itself), DESIGN_CHANGED (saved by someone else while ADIA wrote; nothing was written, tried three times), TOOL_ERROR, NO_VALUE, BAD_REQUEST, CHANGE_NOT_APPROVED.
@@ -61,5 +63,9 @@ The program is started with two arguments, a request file and a response file, b
 `{ok:true, values, files?, toolVersion?, messages?, changed?}` or `{ok:false, code?, message}`. `files`: every file the result depends on.
 
 ## App
+The Parameters tab (`design/ParametersPanel.tsx`) edits the same two annotations; a pair is added or removed as one undo step.
+A design with no chosen value is in state `idle`: no tool is run, the file is still watched.
+While the tab is shown, `names` is asked once for each content of the file (`link.ts`, `watch`/`list`); ADIA's own writes do not
+count as new content. A busy tool is asked again; any other error is shown and the last list is marked as not current.
 IPC `sysmlv2:tools` (same page check as the kernel); in development `POST /sysmlv2-tools`.
 A program that writes must save only over the state it opened: compare time and size right before saving, else answer `DESIGN_CHANGED`.
