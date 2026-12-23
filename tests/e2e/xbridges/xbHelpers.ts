@@ -58,7 +58,7 @@ export async function openXbridges(page: Page, switchToTab = true): Promise<void
   await page.waitForTimeout(2500);
   if (await overlay.count()) {
     await page.keyboard.press('Escape');
-    await overlay.first().click({ position: { x: 10, y: 10 }, force: true }).catch(() => {});
+    await overlay.first().click({ position: { x: 10, y: 10 }, force: true, timeout: 2000 }).catch(() => {});
   }
   if (!switchToTab) return;
   await page.getByText('Main X-Bridges', { exact: true }).click();

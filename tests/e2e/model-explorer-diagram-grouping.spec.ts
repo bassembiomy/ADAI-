@@ -17,7 +17,7 @@ async function openModelExplorer(page: Page): Promise<void> {
   const intro = page.locator('[data-testid="welcome-overlay"], .fixed.inset-0.z-\\[9999\\]');
   if (await intro.count() > 0) {
     await page.keyboard.press('Escape');
-    await intro.first().click({ position: { x: 10, y: 10 }, force: true }).catch(() => {});
+    await intro.first().click({ position: { x: 10, y: 10 }, force: true, timeout: 2000 }).catch(() => {});
     await intro.waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(300);
   }

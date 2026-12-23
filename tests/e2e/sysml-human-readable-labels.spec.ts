@@ -3,7 +3,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 async function dismissWelcome(page: Page) {
   const overlay = page.locator('[data-testid="welcome-overlay"]');
   if (await overlay.count()) {
-    await overlay.first().click({ position: { x: 10, y: 10 }, force: true }).catch(() => {});
+    await overlay.first().click({ position: { x: 10, y: 10 }, force: true, timeout: 2000 }).catch(() => {});
     await overlay.first().waitFor({ state: 'detached', timeout: 10000 }).catch(() => {});
   }
 }
