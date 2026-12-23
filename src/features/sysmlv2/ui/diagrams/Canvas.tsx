@@ -10,7 +10,7 @@ import { autoLayout } from './layout';
 import { layoutDiagram, nodeBoxes, type Routed } from './elkLayout';
 import { RoutedEdge } from './RoutedEdge';
 import { showReadably } from './readable';
-import type { Mark } from '../problems';
+import type { Mark } from '../problemList';
 import type { DiagramNode, Projection } from './projection';
 
 const nodeTypes = { sysml: NotationNode };

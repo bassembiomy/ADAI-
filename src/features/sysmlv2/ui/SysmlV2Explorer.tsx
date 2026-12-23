@@ -12,7 +12,7 @@ import { CreateDialog } from './CreateDialog';
 import { ElementPicker, Popup } from './ElementPicker';
 import { kermlFile, offeredKinds, sectionsFor } from './offers';
 import { useChartTextSync } from './chartText';
-import { marksOf } from './problems';
+import { marksOf } from './problemList';
 import { Advice, ProblemMark, Refusal } from './Problems';
 import { openNativeStateMachine, stateDefinitionOf } from './stateMachine';
 import './sysmlv2.css';

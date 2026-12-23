@@ -2,7 +2,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { Diagnostic } from '../../client/types';
 import { Advice, SeverityIcon } from '../Problems';
-import { bySeverityThenPlace, elementName, problemKey, problemsCsv } from '../problems';
+import { bySeverityThenPlace, elementName, problemKey, problemsCsv } from '../problemList';
 import { exposedElements } from '../diagrams/projection';
 import { ancestors } from '../model';
 import { useSysmlV2Model } from '../store';

@@ -3,7 +3,7 @@ import React from 'react';
 import { CircleX, Info, TriangleAlert, X } from 'lucide-react';
 import type { Diagnostic } from '../client/types';
 import type { ModelStore, Notice } from './store';
-import { problemKey, type Mark, type Severity } from './problems';
+import { problemKey, type Mark, type Severity } from './problemList';
 
 export function SeverityIcon({ severity }: { severity: Severity }) {
     const Icon = severity === 'error' ? CircleX : severity === 'warning' ? TriangleAlert : Info;

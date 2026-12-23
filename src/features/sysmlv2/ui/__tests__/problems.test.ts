@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Diagnostic } from '../../client/types';
-import { marksOf, newErrors, problemsCsv } from '../problems';
+import { marksOf, newErrors, problemsCsv } from '../problemList';
 import { element } from './fakeKernel';
 
 const item = (message: string, elementId: string | null, severity: Diagnostic['severity'] = 'error'): Diagnostic => ({

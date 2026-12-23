@@ -8,7 +8,7 @@ import type { Diagnostic, EditOp, EditResult, KernelElement, KernelFile, KernelS
 import type { SysmlV2HostProps } from '../project/host';
 import { reportUnapplied } from '../project/drafts';
 import type { SysmlV2Project } from '../project/types';
-import { newErrors, problemKey } from './problems';
+import { newErrors, problemKey } from './problemList';
 
 export type WorkspaceTab = 'diagram' | 'text' | 'problems' | 'matrix' | 'thread' | 'cm';
 
