@@ -10,7 +10,7 @@ test.describe('Application-Wide Light Mode Visual & Functional Verification', ()
     const overlay = page.locator('[data-testid="welcome-overlay"], .fixed.inset-0.z-\\[9999\\]');
     if (await overlay.count() > 0) {
       await page.keyboard.press('Escape');
-      await overlay.first().click({ position: { x: 10, y: 10 }, force: true }).catch(() => {});
+      await overlay.first().click({ position: { x: 10, y: 10 }, force: true, timeout: 2000 }).catch(() => {});
       await overlay.waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
       await page.waitForTimeout(400);
     }
@@ -54,6 +54,28 @@ test.describe('Application-Wide Light Mode Visual & Functional Verification', ()
         maxDiffPixelRatio: 0.05,
         animations: 'disabled',
       });
+    }
+  });
+
+  test('the generated code in HIL is readable in light and dark mode', async ({ page }) => {
+    await openWorkspace(page, 'hil');
+    const terminal = page.locator('.hil-workspace .hil-terminal').first();
+    await expect(terminal).toBeVisible();
+    for (const theme of ['light', 'dark'] as const) {
+      await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+      // WCAG AA: text needs a contrast of at least 4.5 to its background
+      await expect.poll(() => terminal.evaluate(element => {
+        const luminance = (color: string) => {
+          const [r, g, b] = color.match(/[\d.]+/g)!.slice(0, 3).map(Number).map(channel => {
+            const c = channel / 255;
+            return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+          });
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        const style = getComputedStyle(element);
+        const [low, high] = [luminance(style.color), luminance(style.backgroundColor)].sort((a, b) => a - b);
+        return (high + 0.05) / (low + 0.05);
+      }), { message: `contrast in ${theme} mode` }).toBeGreaterThanOrEqual(4.5);
     }
   });
 

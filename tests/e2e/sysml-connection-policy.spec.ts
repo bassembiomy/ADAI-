@@ -25,7 +25,7 @@ test.describe('SysML Connection Policy & Error Qualification', () => {
     // Dismiss welcome overlay if present
     const intro = page.locator('.fixed.inset-0.z-\\[9999\\], [data-testid="welcome-overlay"]');
     if (await intro.isVisible()) {
-      await intro.click({ force: true }).catch(() => {});
+      await intro.click({ force: true, timeout: 2000 }).catch(() => {});
       await intro.waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
       await page.waitForTimeout(400);
     }

@@ -8,7 +8,7 @@ async function openModeler(page: import('@playwright/test').Page) {
   await intro.waitFor({ state: 'visible', timeout: 3000 }).catch(() => {});
   if (await intro.isVisible()) {
     await page.keyboard.press('Escape').catch(() => {});
-    await intro.click({ position: { x: 10, y: 10 }, force: true }).catch(() => {});
+    await intro.click({ position: { x: 10, y: 10 }, force: true, timeout: 2000 }).catch(() => {});
     await intro.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(600);
   }

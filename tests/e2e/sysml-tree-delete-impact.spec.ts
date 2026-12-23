@@ -7,7 +7,7 @@ async function openModeler(page: Page) {
 
   const intro = page.locator('[data-testid="welcome-overlay"]');
   if (await intro.count() > 0) {
-    await intro.first().click({ position: { x: 10, y: 10 }, force: true }).catch(() => {});
+    await intro.first().click({ position: { x: 10, y: 10 }, force: true, timeout: 2000 }).catch(() => {});
     await intro.first().waitFor({ state: 'detached', timeout: 10000 }).catch(() => {});
   }
 }
