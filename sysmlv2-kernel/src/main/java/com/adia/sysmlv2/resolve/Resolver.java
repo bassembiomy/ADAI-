@@ -315,7 +315,7 @@ public final class Resolver {
 		for (Ref ref : e.references) add(result, e, resolve(ref, referenceScope(e), e));
 		for (Ref ref : e.chains) add(result, e, resolve(ref, e.owner, e));
 		for (Ref ref : e.redefines) add(result, e, resolveRedefinition(ref, e));
-		if (e.redefines.isEmpty()) add(result, e, implicitRedefinition(e));
+		if (e.redefines.isEmpty()) implicitRedefinitions(e).forEach(implied -> add(result, e, implied));
 		// A variant is implicitly one of its variation and so has its features.
 		if ("variant".equals(e.role) && e.owner != null && e.owner.isVariation) add(result, e, e.owner);
 		add(result, e, implicitBase(e));
@@ -340,11 +340,11 @@ public final class Resolver {
 	}
 
 	/** Subjects, objectives, connector ends and parameters redefine their counterparts without saying so. */
-	private Element implicitRedefinition(Element e) {
-		if (e.owner == null) return null;
+	private List<Element> implicitRedefinitions(Element e) {
+		if (e.owner == null) return List.of();
 		boolean byRole = "subject".equals(e.role) || "objective".equals(e.role) || "return".equals(e.role);
 		boolean parameter = !byRole && isParameter(e) && !e.owner.isNamespaceOnly();
-		if (!byRole && !e.isEnd && !parameter) return null;
+		if (!byRole && !e.isEnd && !parameter) return List.of();
 		int position = 0;
 		for (Element sibling : e.owner.children) {
 			if (sibling == e) break;
@@ -354,13 +354,13 @@ public final class Resolver {
 		for (Element general : generals(e.owner)) {
 			Element found = byRole ? roleMember(general, e.role, 0)
 					: parameter ? parameterMember(general, position, 0) : endMember(general, position, 0);
-			if (found != null && found != e) counterparts.add(found);
+			if (found != null && found != e && !counterparts.contains(found)) counterparts.add(found);
 		}
-		if (counterparts.size() < 2) return counterparts.isEmpty() ? null : counterparts.get(0);
+		if (counterparts.size() < 2) return counterparts;
 		// Counterparts are compared by their owners only: asking what they redefine would recurse.
 		return counterparts.stream()
 				.filter(c -> counterparts.stream().noneMatch(o -> o != c && o.owner != c.owner && conforms(o.owner, c.owner)))
-				.findFirst().orElse(counterparts.get(0));
+				.toList();
 	}
 
 	private static boolean isParameter(Element e) {
@@ -390,8 +390,7 @@ public final class Resolver {
 			if (target != null) result.add(target);
 		}
 		if (e.redefines.isEmpty()) {
-			Element implied = implicitRedefinition(e);
-			if (implied != null) result.add(implied);
+			result.addAll(implicitRedefinitions(e));
 		}
 		return result;
 	}

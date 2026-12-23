@@ -24,11 +24,13 @@ final class Reach {
 	}
 
 	private final Resolver resolver;
+	private final SameFeatures same;
 	private final Collection<Element> elements;
 	private Map<Element, List<Element>> redefinitions;
 
 	Reach(Resolver resolver, Collection<Element> elements) {
 		this.resolver = resolver;
+		this.same = new SameFeatures(resolver);
 		this.elements = elements;
 	}
 
@@ -95,7 +97,7 @@ final class Reach {
 		/** A named part is not entered: only what is computed from its features is read. */
 		private void follow(Element target, boolean call) {
 			if (target.isLibrary) return;
-			if (target.isFeature()) features.add(Bindings.canonical(resolver, target));
+			if (target.isFeature()) features.addAll(same.originals(target));
 			if (Occurrences.isOccurrence(target) && !call) return;
 			List<Element> all = new ArrayList<>(List.of(target));
 			for (int i = 0; i < all.size() && all.size() < 1000; i++) all.addAll(redefinitionsOf(all.get(i)));

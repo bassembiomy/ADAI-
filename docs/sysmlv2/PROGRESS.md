@@ -64,4 +64,6 @@
 - Check of 20a66cf by comparing up to 31 equivalent questions per value: an older false TRUE, `Evaluator.effective` stops its search before other
   inheritance branches. K15 also made family limits beside a chosen part undetermined. Package K16 (`kernelInheritedOverride.acceptance.test.ts`,
   fails until it lands) with a route-comparison test over random models.
-- Open: K16, check, final run (`release3.sh` steps: browser v2, build, provision, vitest) in the real checkout, Windows build by the user.
+- K16 (one effective-value lookup over all inheritance branches) and K17 (`eval/SameFeatures.java`, a feature that redefines several) done.
+  `kernelRoutes.test.ts` asks each value of random models in 13 equivalent forms; four generators at 3,000 models each: 0 wrong, 0 needless.
+- Open: check of this version, final run in the real checkout (browser v2, build, provision, vitest), Windows build by the user.

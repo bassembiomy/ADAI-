@@ -228,3 +228,96 @@ it(`gives one answer by every route on ${MODELS} random models, and the oracle's
   expect(needless.slice(0, 2)).toEqual([]);
   for (const v of ['true', 'false', 'undetermined']) expect(seen[v] ?? 0, v).toBeGreaterThan(MODELS / 12);
 }, 1_800_000);
+
+// One feature that redefines two: whichever of the three names is asked, bound, written or asserted, it is one feature.
+// A sibling part that does not have the redefining feature keeps the two apart.
+type Multi = { head: string; expected: V; doubt: boolean; cautious: boolean; sibling: { a: Value; b: Value } | null };
+
+const generateMulti = (seed: number): Multi => {
+  const r = rng(seed);
+  const pick = <T,>(x: readonly T[]) => x[Math.floor(r() * x.length)];
+  const chance = (p: number) => r() < p;
+  const value = (p: number): Value => (chance(p) ? { fixed: chance(0.3), n: pick([20, 90, 150] as const) } : null);
+  const stated = (v: Value) => (v ? `${v.fixed ? '=' : 'default'} ${v.n}.0` : '');
+  const name = () => pick(['a', 'b', 'c'] as const);
+
+  const a = value(0.7);
+  const b = chance(0.4) ? a : value(0.7);
+  // Overriding a fixed value is invalid, so none is generated.
+  const c = a?.fixed || b?.fixed ? null : value(0.4);
+  const where = pick(['usage', 'type', 'family'] as const);
+  const both = `attribute c : Real :>> a, b ${stated(c)};`;
+
+  const inherited = [a, b].filter((v): v is NonNullable<Value> => v !== null);
+  const said = c ? [c] : inherited;
+  let actual: number | null = said.length && said.every((v) => v.n === said[0].n) ? said[0].n : null;
+  let doubt = said.some((v) => v.n !== said[0].n);
+  let cautious = false;
+  const extras: string[] = [];
+  if (chance(0.3)) {
+    const n = pick([20, 90, 150] as const);
+    extras.push(`attribute h : Real = ${n}.0; bind engine.${name()} = h;`);
+    if (said.every((v) => !v.fixed && (actual !== null || v.n === said[0].n))) {
+      if (!doubt) actual = n;
+    } else doubt ||= actual !== n;
+    cautious = inherited.some((v) => v.n !== inherited[0].n);
+  }
+  if (chance(0.15)) { extras.push(`attribute shown : Real; bind engine.${name()} = shown;`); }
+  const written = chance(0.1);
+  if (written) extras.push(`action act { assign v.engine.${name()} := 5.0; }`);
+  if (chance(0.15)) {
+    const bound = pick([10, 100, 200]);
+    const op = pick(['<=', '>='] as const);
+    extras.push(`assert constraint { engine.${name()} ${op} ${bound}.0 }`);
+    doubt ||= actual === null || !(op === '<=' ? actual <= bound : actual >= bound);
+  }
+  doubt ||= written || actual === null;
+
+  const head = `part def Engine { attribute a : Real ${stated(a)}; attribute b : Real ${stated(b)}; }
+ ${where === 'type' ? `part def Both :> Engine { ${both} }` : ''}
+ part def Vehicle { part engine : Engine ${where === 'family' ? `{ ${both} }` : ';'} }
+ part v : Vehicle { ${{ usage: `part :>> engine { ${both} }`, type: 'part :>> engine : Both;', family: '' }[where]} ${extras.join(' ')} }
+ part w : Vehicle;`;
+  const expected: V = actual === null || doubt ? 'undetermined' : actual > 100 ? 'false' : 'true';
+  return { head, expected, doubt, cautious, sibling: where === 'family' || written ? null : { a, b } };
+};
+
+it(`treats the names of a feature that redefines two as one on ${MODELS} random models`, async () => {
+  const wrong: string[] = [];
+  const needless: string[] = [];
+  const seen: Record<string, number> = {};
+  const judge = async (head: string, question: string) => {
+    const text = `package M { private import ScalarValues::*;\n ${head}\n ${question}\n}`;
+    const reply = (await k.call('POST', '/adia/v1/matrix', { files: [{ path: 'm.sysml', text }] })).body;
+    const row = reply.rows.find((x: { name: string }) => x.name === 'r');
+    if (!row) throw new Error(`${JSON.stringify(reply).slice(0, 1500)}\n${text}`);
+    return { text, verdict: row.verdict as V };
+  };
+  for (let seed = 1; seed <= MODELS; seed++) {
+    const model = generateMulti(seed);
+    const asked = await Promise.all(['a', 'b', 'c'].flatMap((name) => Object.entries(ROUTES)
+      // Engine itself has no `c`, so a subject typed by it cannot name one.
+      .filter(([, question]) => name !== 'c' || !/subject s\b/.test(question))
+      .map(async ([route, question]) => ({ route: `${name} by ${route}`, ...await judge(model.head, question.replaceAll('temp', name)) }))));
+    seen[model.expected] = (seen[model.expected] ?? 0) + 1;
+    const other = asked.find((x) => x.verdict !== 'true');
+    for (const x of asked) {
+      const report = (why: string) => `seed ${seed} (${x.route}): kernel ${x.verdict}, ${why}\n${x.text}`;
+      if (x.verdict === 'true' && other) wrong.push(report(`but ${other.route} gives ${other.verdict}`));
+      else if (x.verdict === model.expected || model.doubt && x.verdict !== 'true') continue;
+      else if (model.cautious && x.verdict === 'undetermined') continue;
+      else (x.verdict === 'undetermined' ? needless : wrong).push(report(`oracle ${model.expected}`));
+    }
+    for (const name of ['a', 'b'] as const) {
+      if (!model.sibling) break;
+      const own = model.sibling[name];
+      const apart: V = !own ? 'undetermined' : own.n > 100 ? 'false' : 'true';
+      const got = await judge(model.head, ROUTES.path.replace('v.engine.temp', `w.engine.${name}`));
+      if (got.verdict !== apart) (got.verdict === 'undetermined' ? needless : wrong).push(`seed ${seed} (sibling ${name}): kernel ${got.verdict}, oracle ${apart}\n${got.text}`);
+    }
+  }
+  console.log(`${MODELS} multiple redefinition models: ${wrong.length} wrong, ${needless.length} needlessly undetermined`, JSON.stringify(seen));
+  expect(wrong.slice(0, 2)).toEqual([]);
+  expect(needless.slice(0, 2)).toEqual([]);
+  for (const v of ['true', 'false', 'undetermined']) expect(seen[v] ?? 0, v).toBeGreaterThan(MODELS / 12);
+}, 1_800_000);

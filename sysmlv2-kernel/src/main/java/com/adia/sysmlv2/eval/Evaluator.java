@@ -34,6 +34,7 @@ public final class Evaluator {
 	final Resolver resolver;
 	final Units units;
 	private final Temperatures temperatures;
+	private final SameFeatures same;
 	private final WholePart wholeParts = new WholePart(this);
 	/** The features read since the last reset. */
 	final Set<Element> touched = new HashSet<>();
@@ -68,6 +69,7 @@ public final class Evaluator {
 
 	public Evaluator(Resolver resolver, Map<String, Object> overrides) {
 		this.resolver = resolver;
+		this.same = new SameFeatures(resolver);
 		this.units = new Units(resolver, this);
 		this.temperatures = new Temperatures(resolver);
 		this.overrides = overrides == null ? Map.of() : overrides;
@@ -359,9 +361,12 @@ public final class Evaluator {
 		Element known = applying.get(key);
 		if (known != null) return known;
 		List<Element> found = new ArrayList<>();
+		Set<Element> originals = same.of(Set.of(within), feature);
+		boolean several = originals.size() > 1;
 		for (Element type : resolver.closure(within)) {
 			for (Element child : type.children) {
-				if (child.isFeature() && resolver.redefinesOrIs(child, feature)) found.add(child);
+				if (child.isFeature() && (several ? originals.stream().anyMatch(o -> resolver.redefinesOrIs(child, o))
+						: resolver.redefinesOrIs(child, feature))) found.add(child);
 			}
 		}
 		List<Element> best = resolver.mostSpecific(found);
@@ -394,11 +399,14 @@ public final class Evaluator {
 	 * none of them overrides the others, and then all of them hold.
 	 */
 	private List<Element> valueSources(Element feature, Element within) {
-		Element root = Bindings.canonical(resolver, feature);
-		List<Element> found = competing.computeIfAbsent(List.of(within, root), k -> competing(within, root));
-		if (!found.isEmpty()) return found;
-		Element valued = valued(feature);
-		return valued == null ? List.of() : List.of(valued);
+		Set<Element> originals = same.of(Set.of(within), feature);
+		List<Element> found = new ArrayList<>();
+		for (Element original : originals) {
+			found.addAll(competing.computeIfAbsent(List.of(within, original), k -> competing(within, original)));
+		}
+		// Where several features are one, what any of them held before still holds unless overridden.
+		if (found.isEmpty() || originals.size() > 1) found.addAll(nearestValued(feature));
+		return resolver.mostSpecific(found);
 	}
 
 	private List<Element> competing(Element within, Element root) {
@@ -674,7 +682,7 @@ public final class Evaluator {
 		}
 		Collections.reverse(path);
 		path.add(Bindings.canonical(resolver, feature));
-		return path;
+		return same.path(path);
 	}
 
 	/**
@@ -815,16 +823,39 @@ public final class Evaluator {
 		return new Member(last, current);
 	}
 
-	/** The feature, or the nearest redefined one, that states a value. */
+	List<Element> originals(Element feature) {
+		return same.originals(feature);
+	}
+
+	/** The value of a feature that may take it from several declarations, which then have to agree. */
+	Object statedValues(Element feature, Instance owner, String path) {
+		List<Object> values = new ArrayList<>(1);
+		for (Element source : nearestValued(feature)) values.add(statedValue(feature, source, owner, path));
+		return values.size() == 1 ? values.get(0) : agreed(feature, values);
+	}
+
+	/** One of the declarations that state a feature's value, or null if none does. */
 	Element valued(Element feature) {
-		List<Element> level = List.of(feature);
-		for (int i = 0; i < 1000; i++) {
-			List<Element> valued = level.stream().filter(e -> e.value != null).toList();
-			if (!valued.isEmpty()) return resolver.mostSpecific(valued).get(0);
-			level = level.stream().flatMap(e -> resolver.redefinedFeatures(e).stream()).distinct().toList();
-			if (level.isEmpty()) return null;
+		List<Element> found = nearestValued(feature);
+		return found.isEmpty() ? null : found.get(0);
+	}
+
+	/** The feature, or along each line of redefinition the nearest one that states a value. */
+	private List<Element> nearestValued(Element feature) {
+		if (feature.value != null) return List.of(feature);
+		List<Element> found = new ArrayList<>();
+		List<Element> pending = new ArrayList<>(List.of(feature));
+		Set<Element> seen = new HashSet<>();
+		for (int i = 0; i < pending.size(); i++) {
+			Element next = pending.get(i);
+			if (!seen.add(next)) continue;
+			if (next.value != null) found.add(next);
+			else pending.addAll(resolver.redefinedFeatures(next));
+			if (pending.size() > 1000) {
+				throw new Undetermined("the redefinitions of '" + feature.name + "' are too many to follow");
+			}
 		}
-		throw new Undetermined("the redefinitions of '" + feature.name + "' are too many to follow");
+		return resolver.mostSpecific(found);
 	}
 
 	private Object checked(Element feature, Object value) {

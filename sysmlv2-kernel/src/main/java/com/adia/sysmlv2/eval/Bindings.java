@@ -56,6 +56,7 @@ final class Bindings {
 	private static final int MAX_PATH = 30;
 
 	private final Resolver resolver;
+	private final SameFeatures same;
 	private final Map<List<Element>, List<List<Element>>> equal = new HashMap<>();
 	private final Map<List<Element>, List<Required>> required = new HashMap<>();
 	/** Paths something is stated about that cannot be followed, with the reason. */
@@ -72,6 +73,7 @@ final class Bindings {
 
 	private Bindings(Workspace workspace) {
 		this.resolver = workspace.resolver;
+		this.same = new SameFeatures(resolver);
 		this.reach = new Reach(resolver, workspace.elements);
 		if (workspace.elements.stream().noneMatch(this::states)) return;
 		for (Element root : workspace.roots) namespace(root);
@@ -224,7 +226,7 @@ final class Bindings {
 		for (Element member : members) {
 			stated(member, path, actual);
 			if (!member.isFeature() || member.isDefinition() || member.metaclass.startsWith("Metadata")) continue;
-			List<Element> next = plus(path, canonical(resolver, member));
+			List<Element> next = same.path(plus(path, canonical(resolver, member)));
 			// A portion of an occurrence restates features for part of its life only.
 			if (member.portionKind != null) portion(path, actual, member);
 			if (!actual.contains(member)) walk(next, plus(actual, member), member);
@@ -237,7 +239,7 @@ final class Bindings {
 	private void portion(List<Element> occurrence, List<Element> actual, Element portion) {
 		for (Element child : portion.children) {
 			if (child.isFeature() && child.value != null && !resolver.redefinedFeatures(child).isEmpty()) {
-				require(plus(occurrence, canonical(resolver, child)),
+				require(same.path(plus(occurrence, canonical(resolver, child))),
 						new Required(child.value.expr, plus(actual, portion), true));
 			}
 		}
@@ -351,7 +353,7 @@ final class Bindings {
 						|| target.isAbstract || target.isVariation
 						|| member.isEnd && refs != member.references) continue;
 				List<Element> other = end(ref, path, actual);
-				if (other != null) equate(plus(path, canonical(resolver, member)), other);
+				if (other != null) equate(same.path(plus(path, canonical(resolver, member))), other);
 			}
 		}
 	}
@@ -398,7 +400,7 @@ final class Bindings {
 			else result.add(canonical(resolver, owner));
 		}
 		steps.forEach(step -> result.add(canonical(resolver, step)));
-		return List.copyOf(result);
+		return same.path(result);
 	}
 
 	private void equate(List<Element> a, List<Element> b) {

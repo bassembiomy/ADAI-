@@ -83,3 +83,10 @@ describe('one feature that redefines two makes them the same feature', () => {
     }
   });
 });
+it('a subject that redefines two subjects with different values proves nothing, in either order', async () => {
+  const text = (first: string, second: string, own: string) => `part def E { attribute t : Real default 20.0; } part good : E; part bad : E { attribute :>> t = 150.0; }
+    requirement def D1 { subject m : E default good; require constraint { m.t <= 100.0 } } requirement def D2 { subject n : E default bad; require constraint { n.t <= 100.0 } }
+    requirement r : ${first}, ${second} { ${doc} ${own} }`;
+  for (const own of ['subject z :>> D1::m, D2::n;', 'subject z;', ''])
+    for (const [first, second] of [['D1', 'D2'], ['D2', 'D1']]) expect(await judge(text(first, second, own)), `${first} ${second} ${own}`).not.toBe('true');
+});

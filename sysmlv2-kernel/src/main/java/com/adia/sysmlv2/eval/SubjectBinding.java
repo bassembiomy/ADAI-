@@ -137,7 +137,7 @@ final class SubjectBinding {
 		List<Element> types = List.of();
 		if (caseSubject != null) {
 			if (stated != null && !(isDefault(stated) && replaceable)) {
-				return Candidates.of(attempt(() -> evaluator.statedValue(caseSubject, stated,
+				return Candidates.of(attempt(() -> evaluator.statedValues(caseSubject,
 						evaluator.instance(stated.owner), String.valueOf(caseSubject.name))));
 			}
 			Ref several = stated == null ? Occurrences.memberOfMany(caseSubject) : null;

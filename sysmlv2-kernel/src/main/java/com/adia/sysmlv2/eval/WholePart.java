@@ -5,7 +5,6 @@ import java.util.List;
 import java.util.Set;
 
 import com.adia.sysmlv2.model.Element;
-import com.adia.sysmlv2.resolve.Resolver;
 
 /**
  * A feature given a whole occurrence as its value is that occurrence, so everything the model states
@@ -78,8 +77,11 @@ final class WholePart {
 			}
 		}
 		if (member.role != null) return;
-		Resolver resolver = evaluator.resolver;
-		Element root = Bindings.canonical(resolver, member);
+		// A member that redefines several features has to agree with the value under each of them.
+		for (Element original : evaluator.originals(member)) compare(feature, member, original, declared, actual, depth);
+	}
+
+	private void compare(Element feature, Element member, Element root, Instance declared, Instance actual, int depth) {
 		try {
 			if (member.value != null) {
 				Object expected = evaluator.statedValue(member, member, declared, declared.path + "." + member.name);
