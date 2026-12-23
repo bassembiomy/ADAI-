@@ -5,17 +5,20 @@ import type { KernelElement, KindInfo } from '../client/types';
 import type { SysmlV2HostProps } from '../project/host';
 import { useSysmlV2Model, type ModelStore } from './store';
 import { AREAS, ancestors, areaOf, childrenOf, displayName, isPackage, typingSuffix } from './model';
-import { notationFor } from './notation/notation';
+import { elementKeyword } from './notation/notation';
 import { MetaclassIcon } from './icons';
 import { KernelNotice } from './KernelNotice';
 import { CreateDialog } from './CreateDialog';
-import { ElementPicker, Popup } from './ElementPicker';
+import { ElementMenu, useRemoval } from './ElementMenu';
+import { RelateDialog } from './RelateDialog';
+import { exposeOnView, showCreated } from './diagrams/onView';
+import { relatedTo } from './diagrams/projection';
 import { kermlFile, offeredKinds, sectionsFor } from './offers';
 import { useChartTextSync } from './chartText';
 import { DesignDialog } from '../design/DesignDialog';
 import { canLink } from '../design/model';
 import { marksOf } from './problemList';
-import { Advice, ProblemMark, Refusal } from './Problems';
+import { ProblemMark, Refusal } from './Problems';
 import { openNativeStateMachine, stateDefinitionOf } from './stateMachine';
 import './sysmlv2.css';
 
@@ -41,7 +44,7 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
     const [menu, setMenu] = useState<Menu | null>(null);
     const [renaming, setRenaming] = useState<{ key: string; id: string; name: string } | null>(null);
     const [creating, setCreating] = useState<{ kind: KindInfo; ownerId: string | null } | null>(null);
-    const [refused, setRefused] = useState<{ element: KernelElement; message: string; reason?: string; fix?: string; references: string[] } | null>(null);
+    const [relating, setRelating] = useState<string | null>(null);
     const [linking, setLinking] = useState<string | null>(null);
     const [library, setLibrary] = useState<Map<string, KernelElement[]>>(new Map());
     const [cursor, setCursor] = useState(0);
@@ -126,18 +129,7 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
         store.setTab('diagram');
     };
 
-    const remove = async (element: KernelElement, force: boolean) => {
-        setRefused(null);
-        const result = await edit({ type: 'delete', id: element.id, ...(force ? { force: true } : {}) });
-        const failed = !result && store.getState().notice;
-        if (failed && !force && failed.code === 'HAS_REFERENCES') {
-            const listed = (failed.references ?? []).map(item => {
-                const entry = item as { id?: string; qualifiedName?: string; name?: string };
-                return typeof item === 'string' ? byId.get(item)?.qualifiedName ?? item : entry.qualifiedName ?? entry.name ?? byId.get(entry.id ?? '')?.qualifiedName ?? JSON.stringify(item);
-            });
-            setRefused({ element, message: failed.text, reason: failed.reason, fix: failed.fix, references: [...listed, ...failed.diagnostics.map(d => `${d.file}:${d.line} ${d.message}`)] });
-        }
-    };
+    const { remove, dialog: removalDialog } = useRemoval(store);
 
     const commitRename = async () => {
         const current = renaming;
@@ -172,7 +164,7 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
         }
         else if (event.key === 'Enter') { handled(); activate(row); }
         else if (event.key === 'F2' && row.element && !row.library) { handled(); setRenaming({ key: row.key, id: row.element.id, name: row.element.name ?? '' }); }
-        else if (event.key === 'Delete' && row.element && !row.library) { handled(); void remove(row.element, false); }
+        else if (event.key === 'Delete' && row.element && !row.library) { handled(); void remove(row.element); }
     };
 
     const marks = marksOf(diagnostics, byId);
@@ -187,7 +179,11 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
         return sectionsFor(menu.element, offeredKinds(menu.element, kinds, path));
     }, [menu, kinds, files]);
 
-    const act = (action: () => void) => () => { setMenu(null); action(); };
+    const showRelated = async (element: KernelElement) => {
+        store.showInDiagram(element.id);
+        await exposeOnView(store, relatedTo(element, byId).map(item => item.id));
+        store.showInDiagram(element.id);
+    };
 
     return (
         <div className="v2-explorer ui-surface" data-testid="v2-explorer" onClick={() => setMenu(null)}>
@@ -216,7 +212,7 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
                                 aria-selected={element ? element.id === selectionId : undefined}
                                 className={`v2-row${element && element.id === selectionId ? ' v2-row-selected' : ''}${index === cursor ? ' v2-row-cursor' : ''}${element ? '' : ' v2-row-area'}`}
                                 style={{ paddingLeft: 4 + row.depth * 12 }}
-                                title={element ? `${element.qualifiedName ?? row.label} «${notationFor(element['@type']).keyword}»` : row.label}
+                                title={element ? `${element.qualifiedName ?? row.label} «${elementKeyword(element)}»` : row.label}
                                 draggable={editable}
                                 onDragStart={event => { if (element) event.dataTransfer.setData('application/x-adia-sysmlv2', element.id); }}
                                 onDragOver={event => { if (editable) event.preventDefault(); }}
@@ -253,7 +249,7 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
                                 {element?.shortName && <span className="v2-badge">{element.shortName}</span>}
                                 {element && typingSuffix(element) && <span className="v2-muted">{typingSuffix(element)}</span>}
                                 <ProblemMark mark={element && (row.expanded ? marks.own : marks.inside).get(element.id)} />
-                                {element && <span className="v2-keyword">«{notationFor(element['@type']).keyword}»</span>}
+                                {element && <span className="v2-keyword">«{elementKeyword(element)}»</span>}
                             </div>
                         );
                     })}
@@ -261,56 +257,34 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
             </div>
 
             {menu && (
-                <Popup key={`${menu.x}:${menu.y}`} x={menu.x} y={menu.y} onClose={() => setMenu(null)}
-                    className="v2-popup ui-card" role="menu" aria-label="Model element menu" data-testid="v2-tree-menu">
-                    <div className="v2-popup-head">
-                        <strong>{menu.element ? displayName(menu.element, byId) : 'Model'}</strong>
-                        <span className="v2-keyword">{menu.element ? `«${notationFor(menu.element['@type']).keyword}»` : 'top level'}</span>
-                    </div>
-                    <ElementPicker sections={menuSections} itemRole="menuitem" itemTestId="v2-menu-create-" searchTestId="v2-menu-search"
-                        onPick={kind => act(() => setCreating({ kind, ownerId: menu.element?.id ?? null }))()} />
-                    {menu.element && (
-                        <div className="v2-popup-actions">
-                            <button role="menuitem" type="button" data-help-topic="sysml-v2" onClick={act(() => {
-                                const row = rows.find(item => item.element?.id === menu.element!.id);
-                                if (row) setRenaming({ key: row.key, id: menu.element!.id, name: menu.element!.name ?? '' });
-                            })}>Rename</button>
-                            <button role="menuitem" type="button" data-help-topic="sysml-v2" onClick={act(() => { void remove(menu.element!, false); })}>Delete</button>
-                            <button role="menuitem" type="button" data-help-topic="sysml-v2" onClick={act(() => {
-                                if (stateDefinitionOf(menu.element!, byId)) void openNativeStateMachine(menu.element!, store, host);
-                                else if (menu.element!['@type'] === 'ViewUsage') store.openView(menu.element!.id);
-                                else store.setTab('diagram');
-                            })}>Open in diagram</button>
-                            <button role="menuitem" type="button" data-help-topic="sysml-v2" onClick={act(() => store.goToText(menu.element!))}>Go to text</button>
-                            {canLink(menu.element) && (
-                                <button role="menuitem" type="button" data-help-topic="sysml-v2" data-testid="v2-menu-design" onClick={act(() => setLinking(menu.element!.id))}>Link to a design…</button>
-                            )}
-                            <button role="menuitem" type="button" data-help-topic="sysml-v2" onClick={act(() => store.showImpact(menu.element!.id))}>Impact</button>
-                        </div>
-                    )}
-                </Popup>
+                <ElementMenu key={`${menu.x}:${menu.y}`} x={menu.x} y={menu.y} element={menu.element} byId={byId} sections={menuSections} testId="v2-tree-menu"
+                    onClose={() => setMenu(null)} onPick={kind => setCreating({ kind, ownerId: menu.element?.id ?? null })}
+                    actions={menu.element ? [
+                        { label: 'New relationship…', testId: 'v2-menu-relate', run: () => setRelating(menu.element!.id) },
+                        { label: 'Show with related elements', testId: 'v2-menu-related', run: () => { void showRelated(menu.element!); } },
+                        { label: 'Rename', run: () => {
+                            const row = rows.find(item => item.element?.id === menu.element!.id);
+                            if (row) setRenaming({ key: row.key, id: menu.element!.id, name: menu.element!.name ?? '' });
+                        } },
+                        { label: 'Delete', run: () => { void remove(menu.element!); } },
+                        { label: 'Open in diagram', run: () => {
+                            if (stateDefinitionOf(menu.element!, byId)) void openNativeStateMachine(menu.element!, store, host);
+                            else if (menu.element!['@type'] === 'ViewUsage') store.openView(menu.element!.id);
+                            else store.setTab('diagram');
+                        } },
+                        { label: 'Go to text', run: () => store.goToText(menu.element!) },
+                        ...(canLink(menu.element) ? [{ label: 'Link to a design…', testId: 'v2-menu-design', run: () => setLinking(menu.element!.id) }] : []),
+                        { label: 'Impact', run: () => store.showImpact(menu.element!.id) },
+                    ] : []} />
             )}
 
-            {refused && (
-                <div className="v2-modal" role="alertdialog" aria-label="Element is referenced">
-                    <div className="v2-modal-card ui-card">
-                        <strong>“{displayName(refused.element, byId)}” is still referenced</strong>
-                        <p>{refused.message}</p>
-                        <Advice reason={refused.reason} fix={refused.fix} />
-                        <ul>{refused.references.map((line, index) => <li key={index}>{line}</li>)}</ul>
-                        <p>Deleting anyway leaves unresolved names in the model.</p>
-                        <div className="v2-actions">
-                            <button type="button" className="ui-control v2-button" onClick={() => { setRefused(null); store.dismissNotice(); }}>Cancel</button>
-                            <button type="button" className="ui-control v2-button v2-danger" data-testid="v2-delete-force"
-                                onClick={() => { void remove(refused.element, true); }}>Delete anyway</button>
-                        </div>
-                    </div>
-                </div>
-            )}
+            {removalDialog}
+            {relating && <RelateDialog store={store} sourceId={relating} onClose={() => setRelating(null)} />}
 
             {linking && <DesignDialog store={store} elementId={linking} onClose={() => setLinking(null)} />}
 
-            {creating && <CreateDialog kind={creating.kind} ownerId={creating.ownerId} store={store} onClose={() => setCreating(null)} />}
+            {creating && <CreateDialog kind={creating.kind} ownerId={creating.ownerId} store={store} onClose={() => setCreating(null)}
+                onCreated={id => { void showCreated(store, id); }} />}
         </div>
     );
 }

@@ -3,8 +3,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import type { EvaluateResult, ExpressionResult, KernelElement, SetField } from '../client/types';
 import type { SysmlV2HostProps } from '../project/host';
 import { useSysmlV2Model, type ModelStore } from './store';
-import { appendedBody, childrenOf, displayName, isDefinition, isPackage } from './model';
-import { keywordLabel, notationFor } from './notation/notation';
+import { appendedBody, childrenOf, displayName, isDefinition, isPackage, nameList } from './model';
+import { COMPOSABLE, elementKeyword, notationFor } from './notation/notation';
 import { TypePicker } from './TypePicker';
 import { DesignSection } from '../design/DesignViews';
 import { canLink } from '../design/model';
@@ -81,7 +81,7 @@ export function Inspector({ store: injected, ...host }: SysmlV2HostProps & { sto
 
     const entry = notationFor(element['@type']);
     const set = (field: SetField, value: unknown) => { void edit({ type: 'set', id: element.id, field, value }); };
-    const list = (field: SetField) => (text: string) => set(field, text);
+    const list = (field: SetField) => (text: string) => set(field, nameList(text));
     const note = entry.shape === 'note';
     const definition = isDefinition(element);
     const requirement = /^(Requirement|Concern)(Definition|Usage)$/.test(element['@type']);
@@ -97,7 +97,7 @@ export function Inspector({ store: injected, ...host }: SysmlV2HostProps & { sto
     return (
         <aside className="v2-inspector ui-card" data-testid="v2-inspector">
             <header>
-                <span className="v2-keyword">{keywordLabel(element['@type'])}</span>
+                <span className="v2-keyword">«{elementKeyword(element)}»</span>
                 <strong>{displayName(element, byId)}</strong>
                 <small className="v2-muted">{element.qualifiedName}</small>
             </header>
@@ -123,6 +123,11 @@ export function Inspector({ store: injected, ...host }: SysmlV2HostProps & { sto
                         </label>
                     )}
                     <label className="v2-check"><input type="checkbox" checked={element.isAbstract} onChange={event => set('abstract', event.target.checked)} /> Abstract</label>
+                    {COMPOSABLE.test(element['@type']) && !element.role && (
+                        <label className="v2-check" title="A ref usage refers to something that is not part of its owner (hollow diamond). Without it the owner is composed of the usage (filled diamond).">
+                            <input type="checkbox" data-testid="v2-field-ref" checked={element.isReference} onChange={event => set('reference', event.target.checked)} /> Reference (ref)
+                        </label>
+                    )}
                 </>
             )}
             {!note && (

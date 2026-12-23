@@ -70,7 +70,8 @@ public final class KindCatalogue {
 	/** "PartDefinition" becomes "Part Definition"; role kinds are named after their keyword. */
 	private static String label(String metaclass, String kind) {
 		if (ROLE_KINDS.contains(kind)) return Character.toUpperCase(kind.charAt(0)) + kind.substring(1);
-		return metaclass.replaceAll("(?<=[a-z])(?=[A-Z])", " ");
+		String words = metaclass.replaceAll("(?<=[a-z])(?=[A-Z])", " ");
+		return kind.startsWith("ref-") ? "Ref " + words : words;
 	}
 
 	/** 'keyword def' and 'keyword' usage of one kind. */
@@ -109,6 +110,8 @@ public final class KindCatalogue {
 		pair("item", "Item", "structure");
 		pair("part", "Part", "structure");
 		pair("port", "Port", "structure");
+		add("ref-part", "ref part", "PartUsage", "structure", "rounded", ANY, "ref part {name};");
+		add("ref-item", "ref item", "ItemUsage", "structure", "rounded", ANY, "ref item {name};");
 		add("reference", "ref", "ReferenceUsage", "structure", "rounded", ANY, "ref {name};");
 		add("connection-def", "connection def", "ConnectionDefinition", "connection", "rect", ANY,
 				"connection def {name};");

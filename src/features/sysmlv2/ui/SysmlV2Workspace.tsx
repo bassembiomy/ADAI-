@@ -10,6 +10,7 @@ import { ProblemAlert, Refusal } from './Problems';
 import { KernelNotice } from './KernelNotice';
 import { CreateDialog } from './CreateDialog';
 import { DiagramView } from './diagrams/DiagramView';
+import { showCreated } from './diagrams/onView';
 import { viewKindOf, type ViewKind } from './diagrams/projection';
 import { Inspector } from './Inspector';
 import { TextEditor } from './TextEditor';
@@ -110,7 +111,8 @@ export function SysmlV2Workspace({ store: injected, externalInspector, ...host }
                 </div>
             )}
             {alert && <ProblemAlert keys={alert} diagnostics={diagnostics} store={store} />}
-            {creating && <CreateDialog kind={creating} store={store} onClose={() => setCreating(null)} />}
+            {creating && <CreateDialog kind={creating} store={store} onClose={() => setCreating(null)}
+                onCreated={id => { void showCreated(store, id); }} />}
         </div>
     );
 }

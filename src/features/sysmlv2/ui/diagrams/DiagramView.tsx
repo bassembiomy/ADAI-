@@ -7,26 +7,38 @@ import type { SysmlV2HostProps } from '../../project/host';
 import { useSysmlV2Model, type ModelStore } from '../store';
 import { ancestors, appendedBody, childrenOf, defaultOwner, displayName, isDefinition, isPackage, quoteName, referenceName } from '../model';
 import { openNativeStateMachine, stateDefinitionOf } from '../stateMachine';
-import { notationFor } from '../notation/notation';
+import { COMPOSABLE, notationFor } from '../notation/notation';
 import { CreateDialog } from '../CreateDialog';
 import { ElementPicker, Popup } from '../ElementPicker';
+import { Actions, ElementMenu, useRemoval, type MenuAction } from '../ElementMenu';
+import { AskUsage, RelateDialog, relate } from '../RelateDialog';
 import { marksOf } from '../problemList';
 import { creatableKinds, offeredKinds, sectionsFor } from '../offers';
 import { Canvas } from './Canvas';
 import { BrowserView, GeometryView, GridView, SequenceView } from './TextualViews';
-import { relationOptions, type RelationOption } from './relations';
+import { relationOptions, removalOf, type RelationOption } from './relations';
+import { exposeOnView, showCreated } from './onView';
 import {
     VIEW_KINDS, actionFlowProjection, contextFor, exposedElements, generalProjection, interconnectionProjection,
-    stateProjection, viewKindOf, type Projection, type ViewKind,
+    relatedTo, stateProjection, viewKindOf, withOwnedUsages, type DiagramEdge, type Projection, type ViewKind,
 } from './projection';
 
 const OVERVIEW = '__overview__';
+const PARTS_KEY = 'adia.sysmlv2.overview.parts';
+const partsAsSymbols = () => { try { return localStorage.getItem(PARTS_KEY) !== 'off'; } catch { return true; } };
+const DRAGGED = 'application/x-adia-sysmlv2';
 /** A double-click on any of these is about that thing, not about empty space. */
 const NOT_EMPTY = '.react-flow__node, .react-flow__edge, .react-flow__controls, .react-flow__attribution, button, input, select, textarea, label, a, table, li, .v2-lifeline, .v2-message-line';
 
 export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps; store?: ModelStore }) {
     const { elements, byId, files, kinds, diagnostics, show: asked, viewId, selectionId, store, edit } = useSysmlV2Model(host, injected);
-    const [options, setOptions] = useState<RelationOption[] | null>(null);
+    const [options, setOptions] = useState<{ list: RelationOption[]; joined: KernelElement[] } | null>(null);
+    const [asking, setAsking] = useState<RelationOption | null>(null);
+    const [relating, setRelating] = useState<string | null>(null);
+    const [menu, setMenu] = useState<{ x: number; y: number; elementId?: string; edge?: DiagramEdge } | null>(null);
+    /** The overview draws parts and items as symbols joined to their owner, or lists them inside it. */
+    const [parts, setParts] = useState(partsAsSymbols);
+    const { remove, dialog: removalDialog } = useRemoval(store);
     /** Double-click on empty space: where the search opened, and the element being created from it. `at` is in diagram coordinates. */
     const [quick, setQuick] = useState<{ x: number; y: number; at: Layout | null } | null>(null);
     const [creating, setCreating] = useState<{ kind: KindInfo; ownerId: string | null; at: Layout | null } | null>(null);
@@ -55,8 +67,8 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
             const owner = byId.get(element.ownerId ?? '');
             return !isPackage(element) && (!owner || isPackage(owner));
         });
-        return generalProjection(listed, elements, byId);
-    }, [kind, context, byId, view, shown, elements, files]);
+        return generalProjection(!view && parts ? withOwnedUsages(listed, byId) : listed, elements, byId);
+    }, [kind, context, byId, view, shown, elements, files, parts]);
 
     // A large overview shows names only; the selected element keeps its compartments.
     const drawn: Projection = useMemo(() => view || projection.nodes.length <= 12 ? projection : {
@@ -83,7 +95,7 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
         const from = resolve(source, sourceHandle);
         const to = resolve(target, targetHandle);
         if (!from || !to) return;
-        let list = relationOptions(from, to, kinds, byId, kind === 'InterconnectionView' ? context : null);
+        let list = relationOptions(from, to, kinds, byId, kind === 'InterconnectionView' ? context : null, files);
         if (kind === 'InterconnectionView' && context) {
             // A port belongs to its part's definition, so the end is written as part.port.
             const end = (node: string, handle: string | null) => {
@@ -100,7 +112,7 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
             }));
         }
         if (!list.length) return store.notify(`No relationship is allowed from ${displayName(from, byId)} to ${displayName(to, byId)}.`);
-        setOptions(list);
+        setOptions({ list, joined: [from, to] });
     };
 
     const open = (id: string) => {
@@ -110,14 +122,15 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
         else store.select(id);
     };
 
-    /** Reads the store: it is also called right after a creation, before this component has seen the new model. */
-    const expose = async (id: string) => {
-        const now = store.getState();
-        const element = now.byId.get(id);
-        const current = now.viewId ? now.byId.get(now.viewId) : undefined;
-        if (!current || !element) return;
-        const statement = `expose ${referenceName(element, now.byId)}${isPackage(element) ? '::**' : ''};`;
-        await edit({ type: 'replaceBody', id: current.id, text: appendedBody(current, now.files, statement) });
+    /** An element dropped on a symbol is joined to it; one dropped beside the symbols is shown. */
+    const drop = (id: string, on: Element | null) => {
+        const element = byId.get(id);
+        const node = on && projection.nodes.find(item => item.id === on.getAttribute('data-id'));
+        if (!element) return;
+        if (!node?.element || node.element.id === id) return view ? void exposeOnView(store, [id]) : store.showInDiagram(id);
+        const list = relationOptions(node.element, element, kinds, byId, null, files);
+        if (!list.length) return store.notify(`No relationship is allowed from ${displayName(node.element, byId)} to ${displayName(element, byId)}.`);
+        setOptions({ list, joined: [node.element, element] });
     };
 
     const askCreate = (event: React.MouseEvent) => {
@@ -148,12 +161,32 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
             return { ...project, layouts: { ...project.layouts, [key]: { ...project.layouts[key], [id]: at } } };
         });
         if (!current) return;
+        if (general) return showCreated(store, id);
         const exposed = new Set(exposedElements(current, now.byId).map(item => item.id));
         const inContext = !!context && ancestors(element, now.byId).some(item => item.id === context.id);
-        // A feature of an exposed element already shows in its compartments.
-        const owner = now.byId.get(element.ownerId ?? '');
-        const listed = general && !!owner && !isPackage(owner) && !isDefinition(element) && exposed.has(owner.id);
-        if (!exposed.has(id) && !inContext && !listed) await expose(id);
+        if (!exposed.has(id) && !inContext) await exposeOnView(store, [id]);
+    };
+
+    const elementActions = (element: KernelElement): MenuAction[] => [
+        { label: 'New relationship…', testId: 'v2-menu-relate', run: () => setRelating(element.id) },
+        ...(view && kind === 'GeneralView' ? [{ label: 'Show related elements', testId: 'v2-menu-related', run: () => { void exposeOnView(store, relatedTo(element, byId).map(item => item.id)); } }] : []),
+        { label: 'Delete', run: () => { void remove(element); } },
+        { label: 'Go to text', run: () => store.goToText(element) },
+        { label: 'Impact', run: () => store.showImpact(element.id) },
+    ];
+    const edgeActions = (edge: DiagramEdge): MenuAction[] => {
+        const element = byId.get(edge.elementId ?? '');
+        const removal = removalOf(edge, byId);
+        if (!element) return [];
+        const owned = edge.kind === 'composite' || edge.kind === 'noncomposite';
+        return [
+            ...(owned && COMPOSABLE.test(element['@type']) ? [{
+                label: element.isReference ? 'Make it composite (part of its owner)' : 'Make it a reference (ref)', testId: 'v2-edge-ref',
+                run: () => { void edit({ type: 'set', id: element.id, field: 'reference', value: !element.isReference }); },
+            }] : []),
+            { label: 'Go to text', run: () => store.goToText(element) },
+            ...(removal ? [{ label: removal.label, testId: 'v2-edge-delete', run: () => { void (removal.op.type === 'delete' ? remove(element) : edit(removal.op)); } }] : []),
+        ];
     };
 
     const createView = async (newViewKind: ViewKind) => {
@@ -180,6 +213,8 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
     const quickSections = quick ? sectionsFor(context, creatableKinds(kinds, elements, files)) : [];
     const selected = selectionId ? byId.get(selectionId) : undefined;
 
+    const menuElement = menu?.elementId ? byId.get(menu.elementId) : undefined;
+
     let body: React.ReactNode;
     if (needsContext && !context) body = <p className="v2-empty">Nothing on this view can be shown as a {VIEW_KINDS.find(item => item.id === kind)!.label}. Expose a suitable element.</p>;
     else if (kind === 'SequenceView') body = <SequenceView {...textual} context={context!} />;
@@ -188,16 +223,21 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
     else if (kind === 'BrowserView') body = <BrowserView {...textual} />;
     else if (!projection.nodes.length) body = <p className="v2-empty">{view ? 'This view exposes nothing yet. Drag an element here from the model tree.' : 'The model has no elements to draw yet. Double-click here or use the palette to create one.'}</p>;
     else {
-        body = <Canvas key={layoutKey} projection={drawn} layout={layout} selectionId={selectionId} onSelect={select} onOpen={open} onMove={move} onConnect={connect} readOnly={kind === 'StateTransitionView'} onFlow={instance => { flow.current = instance; }}
+        body = <Canvas key={layoutKey} projection={drawn} layout={layout} selectionId={selectionId} onSelect={select} onOpen={open} onMove={move} onConnect={connect}
+            onNodeMenu={stateContext ? undefined : (id, at) => { store.select(id); setMenu({ ...at, elementId: id }); }}
+            onEdgeMenu={stateContext ? undefined : (edge, at) => { if (edge.elementId) store.select(edge.elementId); setMenu({ ...at, edge }); }}
+            readOnly={kind === 'StateTransitionView'} onFlow={instance => { flow.current = instance; }}
             marks={marksOf(diagnostics, byId).inside} show={reveal} onShown={store.shown} />;
     }
 
     return (
         <div className="v2-diagram" data-testid="v2-diagram"
-            onDragOver={event => { if (view) event.preventDefault(); }}
+            onDragOver={event => { if (event.dataTransfer.types.includes(DRAGGED)) event.preventDefault(); }}
             onDrop={event => {
-                const id = event.dataTransfer.getData('application/x-adia-sysmlv2');
-                if (id) { event.preventDefault(); void expose(id); }
+                const id = event.dataTransfer.getData(DRAGGED);
+                if (!id) return;
+                event.preventDefault();
+                drop(id, kind === 'GeneralView' ? (event.target as Element).closest('.react-flow__node') : null);
             }}>
             <div className="v2-toolbar">
                 <select aria-label="View" data-testid="v2-view-select" value={view?.id ?? ''} onChange={event => store.openView(event.target.value || null)}>
@@ -210,7 +250,16 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
                     {VIEW_KINDS.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
                 </select>
                 <button type="button" className="ui-control v2-button" data-testid="v2-expose" disabled={!view || !selected || selected.id === view.id}
-                    onClick={() => { void expose(selected!.id); }}>Show selection on view</button>
+                    onClick={() => { void exposeOnView(store, [selected!.id]); }}>Show selection on view</button>
+                <button type="button" className="ui-control v2-button" data-help-topic="sysml-v2" data-testid="v2-relate" disabled={!selected || selected.isLibrary}
+                    title="Join the selected element to another one: own it as a part, ref part or item, define, specialize, connect, allocate, satisfy…"
+                    onClick={() => setRelating(selected!.id)}>New relationship…</button>
+                <button type="button" className="ui-control v2-button" data-help-topic="sysml-v2" data-testid="v2-overview-parts" aria-pressed={parts} disabled={!!view}
+                    title="In the model overview, draw parts, references and items as symbols joined to their owner and definition. Off: list them inside their owner."
+                    onClick={() => {
+                        setParts(!parts);
+                        try { localStorage.setItem(PARTS_KEY, parts ? 'off' : 'on'); } catch { /* not remembered */ }
+                    }}>Parts as symbols</button>
                 {stateContext && (
                     <button type="button" className="ui-control v2-button v2-primary" data-testid="v2-open-statemachine"
                         onClick={() => { void openNativeStateMachine(stateContext, store, host); }}>Open in state machine</button>
@@ -235,12 +284,25 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
             )}
             {creating && <CreateDialog kind={creating.kind} ownerId={creating.ownerId} store={store} onClose={() => setCreating(null)}
                 onCreated={id => { void show(id, creating.at); }} />}
+            {asking && <AskUsage option={asking} store={store} onClose={() => setAsking(null)} />}
+            {relating && <RelateDialog store={store} sourceId={relating} onClose={() => setRelating(null)} />}
+            {menuElement && (
+                <ElementMenu key={`${menu!.x}:${menu!.y}`} x={menu!.x} y={menu!.y} element={menuElement} byId={byId} testId="v2-node-menu"
+                    sections={sectionsFor(menuElement, offeredKinds(menuElement, kinds, menuElement.file))} actions={elementActions(menuElement)}
+                    onPick={chosen => setCreating({ kind: chosen, ownerId: menuElement.id, at: null })} onClose={() => setMenu(null)} />
+            )}
+            {menu?.edge && (
+                <Popup key={`${menu.x}:${menu.y}`} x={menu.x} y={menu.y} onClose={() => setMenu(null)} className="v2-popup ui-card" role="menu" aria-label="Relationship menu" data-testid="v2-edge-menu">
+                    <Actions actions={edgeActions(menu.edge)} onClose={() => setMenu(null)} />
+                </Popup>
+            )}
+            {removalDialog}
             {options && (
                 <div className="v2-modal" role="dialog" aria-label="Choose relationship" onClick={() => setOptions(null)}>
                     <div className="v2-modal-card ui-card" onClick={event => event.stopPropagation()}>
                         <strong>Create relationship</strong>
-                        {options.map(option => (
-                            <button type="button" key={option.id} className="ui-control v2-button" onClick={() => { setOptions(null); void edit(option.op); }}>{option.label}</button>
+                        {options.list.map(option => (
+                            <button type="button" key={option.id} className="ui-control v2-button" onClick={() => { setOptions(null); void relate(store, option, options.joined, setAsking); }}>{option.label}</button>
                         ))}
                         <button type="button" className="ui-control v2-button" onClick={() => setOptions(null)}>Cancel</button>
                     </div>

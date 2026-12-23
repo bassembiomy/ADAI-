@@ -43,6 +43,7 @@ final class SetOp {
 			case "visibility" -> commit(keyword(string(raw), List.of("public", "private", "protected"),
 					writtenVisibility()));
 			case "abstract" -> commit(abstractness(raw));
+			case "reference" -> commit(referential(raw));
 			case "expression" -> commit(expression(string(raw)));
 			default -> throw Edits.invalid("unknown field '" + field + "'");
 		};
@@ -165,6 +166,24 @@ final class SetOp {
 		boolean wanted = Boolean.TRUE.equals(raw) || "true".equals(raw);
 		if (wanted == element.isAbstract) return List.of();
 		return keyword(wanted ? "abstract" : "", List.of("abstract"), element.isAbstract ? "abstract" : null);
+	}
+
+	/** Prefix words the grammar wants before {@code ref}. */
+	private static final Pattern BEFORE_REF = Pattern.compile(
+			"(?:(?:public|private|protected|variant|in|out|inout|derived|abstract|variation|constant)\\s+)*");
+
+	/** Writes or removes the word {@code ref}, which makes a usage referential instead of composite. */
+	private List<Splice> referential(Object raw) {
+		boolean wanted = Boolean.TRUE.equals(raw) || "true".equals(raw);
+		if (!element.metaclass.endsWith("Usage") || element.metaclass.equals("ReferenceUsage") || element.role != null) {
+			throw Edits.invalid("only a usage such as a part or an item can be changed between composite and ref");
+		}
+		Matcher before = BEFORE_REF.matcher(text).region(element.start, element.end);
+		int at = before.lookingAt() ? before.end() : element.start;
+		Matcher word = Pattern.compile("ref\\s+").matcher(text).region(at, element.end);
+		boolean written = word.lookingAt();
+		if (wanted == written) return List.of();
+		return wanted ? one(at, at, "ref ") : one(at, word.end(), "");
 	}
 
 	private List<Splice> expression(String value) {

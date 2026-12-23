@@ -45,9 +45,9 @@ export function rankKinds(kinds: KindInfo[], query: string): KindInfo[] {
         .sort((a, b) => closeness(a) - closeness(b) || Number(b.isDefinition) - Number(a.isDefinition));
 }
 
-const TOP = ['package', 'part-def', 'part', 'requirement-def', 'requirement', 'attribute-def', 'port-def', 'item-def', 'interface-def',
+const TOP = ['package', 'part-def', 'part', 'requirement-def', 'requirement', 'attribute-def', 'port-def', 'item-def', 'item', 'interface-def',
     'connection-def', 'action-def', 'state-def', 'constraint-def', 'use-case-def', 'verification-def', 'import'];
-const STRUCTURE = ['attribute', 'part', 'port', 'item', 'reference', 'action', 'state', 'constraint', 'connection', 'interface', 'binding'];
+const STRUCTURE = ['attribute', 'part', 'ref-part', 'port', 'item', 'ref-item', 'reference', 'action', 'state', 'constraint', 'connection', 'interface', 'binding'];
 const ACTION = ['action', 'fork', 'join', 'decide', 'merge', 'accept', 'send', 'succession', 'flow', 'item'];
 const STATE = ['state', 'transition', 'entry-action', 'do-action', 'exit-action'];
 const REQUIREMENT = ['doc', 'subject', 'attribute', 'assume-constraint', 'require-constraint', 'requirement', 'actor', 'stakeholder', 'frame'];
@@ -66,7 +66,7 @@ export function commonFor(owner: KernelElement | null): string[] {
     if (base === 'View') return ['expose', 'render'];
     if (base === 'Port') return ['attribute', 'item', 'port', 'reference'];
     if (base === 'Enumeration') return ['enum'];
-    if (/^(Connection|Interface|Allocation|Flow)$/.test(base)) return ['attribute', 'port', 'part', 'reference'];
+    if (/^(Connection|Interface|Allocation|Flow)$/.test(base)) return ['attribute', 'port', 'part', 'ref-part', 'reference'];
     if (/^(Attribute|Constraint|Calculation)$/.test(base)) return ['attribute'];
     return [];
 }

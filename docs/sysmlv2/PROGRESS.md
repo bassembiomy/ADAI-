@@ -118,3 +118,14 @@
   pauses, 30 times; results are written later too. Tested with the mock, not yet with the real program.
   Still to be tried with SOLIDWORKS: assemblies, configurations, writing into the design, the desktop version.
 - Open: Windows installer built and tried by the user.
+- 2026-12-23, user request (with the drone drawing of a SysML v2 studio as reference): parts, ref parts and items with their lines are made from the
+  tree or a selected symbol. General view and overview draw owned usages as symbols: filled or hollow diamond to the owner, "defined by" to the
+  definition; also perform, exhibit and include. New kinds `ref-part` and `ref-item`, edit field `reference`; the creation dialog asks the multiplicity
+  and makes a missing definition along. "New relationship…" (toolbar, tree menu, symbol menu), drag between symbols and drop from the tree offer only what
+  the language allows (`diagrams/relations.ts`); the menu of a line deletes it or changes composite/ref. "Parts as symbols" is a setting of the user,
+  not of the project. Acceptance: usages.acceptance.test.ts, usages.acceptance.spec.ts.
+  Found on the way: after two quick changes React Flow could leave out every line of a symbol (`LineEnds` in Canvas.tsx), and several names in
+  "Defined by" or "Specializes" were refused. Both fixed. Subsetting is drawn with the hollow triangle.
+  Limits: a usage and its new definition are two undo steps, as are a usage and its appearance on a saved view.
+  Checks: v2 and kernel host code tests 608 passed, 18 skipped (tool host tests that need a tool not installed here), v2 browser tests 44/44 (Chromium), tsc and theme pass; help tests: the same 5
+  failures as before. Windows not tried.
