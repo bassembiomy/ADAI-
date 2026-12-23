@@ -683,7 +683,7 @@ public final class ModelEvaluator {
 	private Element applying(Element element, Predicate<Element> wanted) {
 		List<Element> found = resolver.mostSpecific(closure(element).stream()
 				.flatMap(type -> type.children.stream()).filter(wanted).toList());
-		return found.isEmpty() ? null : found.get(0);
+		return found.size() < 2 ? found.isEmpty() ? null : found.get(0) : resolver.compose(element, found);
 	}
 
 	/** The state of collecting the constraints of one requirement. */
@@ -857,10 +857,19 @@ public final class ModelEvaluator {
 		for (Element member : members(types)) {
 			if (member.metaclass.equals("AssertConstraintUsage")) {
 				results.add(constraint(member, new Instance(member, instance, instance.path), "assert"));
-			} else if (isPart(member) && path.add(member)) {
-				String step = instance.path.isEmpty() ? member.name : instance.path + "." + member.name;
-				assertions(member, new Instance(member, instance, step), results, path, level + 1);
-				path.remove(member);
+			} else if (isPart(member)) {
+				Element part;
+				try {
+					part = evaluator.effective(element, member);
+				} catch (Undetermined e) {
+					results.add(undecided(member, "assert", e.getMessage()));
+					continue;
+				}
+				// Several declarations of one part are judged once, as the member they amount to.
+				if (!path.add(part)) continue;
+				String step = instance.path.isEmpty() ? part.name : instance.path + "." + part.name;
+				assertions(part, new Instance(part, instance, step), results, path, level + 1);
+				path.remove(part);
 			}
 		}
 	}

@@ -1,6 +1,7 @@
 package com.adia.sysmlv2.eval;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
@@ -54,12 +55,21 @@ final class SameFeatures {
 
 	private Map<Element, Set<Element>> join(Set<Element> declarations) {
 		Map<Element, Set<Element>> result = new IdentityHashMap<>();
+		Map<String, Set<Element>> named = new java.util.HashMap<>();
 		for (Element declaration : declarations) {
 			for (Element type : resolver.closure(declaration)) {
 				for (Element child : type.children) {
-					if (!child.isFeature() || originals(child).size() < 2) continue;
+					if (!child.isFeature()) continue;
+					Set<Element> roots = new LinkedHashSet<>(originals(child));
+					// Members of one name that share an original are one, with all the originals of each.
+					if (child.name != null) {
+						Set<Element> before = named.get(child.name);
+						if (before != null && !Collections.disjoint(before, roots)) roots.addAll(before);
+						named.put(child.name, roots);
+					}
+					if (roots.size() < 2) continue;
 					Set<Element> one = new LinkedHashSet<>();
-					for (Element original : originals(child)) {
+					for (Element original : roots) {
 						one.add(original);
 						one.addAll(result.getOrDefault(original, Set.of()));
 					}

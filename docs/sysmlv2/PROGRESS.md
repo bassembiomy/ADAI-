@@ -69,4 +69,6 @@
 - Check of e9ccab3: 1,600 fresh models without a disagreement, 38 customer models and the GUI pass are clean; one blocker: when two parents each redefine
   the same part, only the first parent's statements count (false TRUE). Package K18 (`kernelTwoParents.acceptance.test.ts`, fails until it lands).
   Final run on e9ccab3: browser v2 17/17, build, provision, theme, security, project-files, npm audit pass; vitest stopped for K18.
-- Open: K18, short re-check (two-parent forms, one route-comparison seed), final run incl. vitest, Windows build by the user.
+- K18 done: one definition of a usage's members in its context; warning INHERITED_TWICE. Limit: a new member declared in only one of two such parents
+  resolves only if that parent is listed first (otherwise an UNRESOLVED error, never a true verdict).
+- Open: short re-check, final run incl. vitest, Windows build by the user.

@@ -361,32 +361,44 @@ public final class Evaluator {
 		Element known = applying.get(key);
 		if (known != null) return known;
 		List<Element> found = new ArrayList<>();
+		List<Element> named = new ArrayList<>(2);
 		Set<Element> originals = same.of(Set.of(within), feature);
 		boolean several = originals.size() > 1;
 		for (Element type : resolver.closure(within)) {
 			for (Element child : type.children) {
-				if (child.isFeature() && (several ? originals.stream().anyMatch(o -> resolver.redefinesOrIs(child, o))
-						: resolver.redefinesOrIs(child, feature))) found.add(child);
+				if (!child.isFeature()) continue;
+				boolean namesake = feature.name != null && feature.name.equals(child.name) && !"variant".equals(child.role);
+				if (namesake && type != within) named.add(child);
+				if (several ? originals.stream().anyMatch(o -> resolver.redefinesOrIs(child, o))
+						: resolver.redefinesOrIs(child, feature)
+								|| namesake && !Collections.disjoint(resolver.origins(child), originals)) found.add(child);
 			}
 		}
+		if (!found.isEmpty()) requireOneMeaning(within, named);
 		List<Element> best = resolver.mostSpecific(found);
-		List<Element> stating = best.stream().filter(Evaluator::saysSomething).toList();
-		// Values that compete are compared where they are read; bodies and types cannot be combined.
-		if (stating.size() > 1 && stating.stream().anyMatch(Evaluator::hasStructure)) {
-			throw new Undetermined("'" + feature.name + "' is redefined independently by " + names(stating));
+		Element result = best.isEmpty() ? feature : best.get(0);
+		// Declarations none of which takes the place of another all hold, so they are one member.
+		if (best.size() > 1) {
+			result = resolver.compose(within, best);
+			if (result == null) {
+				throw new Undetermined("'" + feature.name + "' is inherited with different multiplicities");
+			}
 		}
-		Element result = !stating.isEmpty() ? stating.get(0) : !best.isEmpty() ? best.get(0) : feature;
 		applying.put(key, result);
 		return result;
 	}
 
-	private static boolean hasStructure(Element feature) {
-		return !feature.types.isEmpty() || feature.multiplicity != null
-				|| feature.children.stream().anyMatch(Element::isFeature);
-	}
-
-	private static boolean saysSomething(Element feature) {
-		return feature.value != null || hasStructure(feature);
+	/** A name inherited for two features that have nothing in common does not say which is meant. */
+	private void requireOneMeaning(Element within, List<Element> named) {
+		if (named.size() < 2 || within.index != null && within.index.containsKey(named.get(0).name)) return;
+		List<Element> meant = resolver.unredefined(named);
+		Set<Element> first = resolver.origins(meant.get(0));
+		for (Element other : meant) {
+			if (Collections.disjoint(first, resolver.origins(other))) {
+				throw new Undetermined("'" + other.name + "' is ambiguous: " + names(meant)
+						+ " declare unrelated features of that name");
+			}
+		}
 	}
 
 	private static String names(List<Element> declarations) {
@@ -431,13 +443,26 @@ public final class Evaluator {
 	}
 
 	/**
-	 * The occurrence a bare alias such as {@code part q :> v.engine} is another name for, when that
-	 * one is given its value; the alias states nothing, so reading it is reading that one.
+	 * The occurrence a bare alias such as {@code part q :> v.engine} is another name for. The alias
+	 * states nothing, so reading it is reading that one.
 	 */
 	private Instance standsFor(Instance owner) {
+		// What is within an alias is within what it is another name for.
+		if (owner.parent != null) {
+			Instance outer = standsFor(owner.parent);
+			if (outer != owner.parent && !owner.identity.isNamespaceOnly()) {
+				Instance within = step(outer, effective(outer.element, owner.identity));
+				return within == owner ? owner : within;
+			}
+		}
+		return aliased(owner);
+	}
+
+	private Instance aliased(Instance owner) {
 		Element alias = owner.identity;
 		if (bindings == null || bindings.isEmpty() || owner.parent == null || alias.isNamespaceOnly()
 				|| !alias.isFeature() || !alias.types.isEmpty() || !alias.children.stream().noneMatch(Element::isFeature)
+				|| !alias.redefines.isEmpty() || alias.specializes.isEmpty() && alias.references.isEmpty()
 				|| valued(alias) != null) return owner;
 		List<Element> path = path(alias, owner.parent);
 		Bindings.Group group = bindings.group(path);
@@ -445,7 +470,8 @@ public final class Evaluator {
 		for (List<Element> other : group.paths()) {
 			if (other.equals(path)) continue;
 			Member named = member(other);
-			if (valued(named.feature()) != null && feature(named.feature(), named.owner()) instanceof Instance value) return value;
+			if (Occurrences.isOccurrence(named.feature())
+					&& feature(named.feature(), named.owner()) instanceof Instance value) return value;
 		}
 		return owner;
 	}
@@ -461,7 +487,8 @@ public final class Evaluator {
 		if (override != null) return override;
 		noteTested(owner);
 		for (Map.Entry<Element, Object> bound : owner.bound.entrySet()) {
-			if (bound.getKey() == feature || resolver.redefinesOrIs(feature, bound.getKey())) {
+			if (bound.getKey() == feature || resolver.redefinesOrIs(feature, bound.getKey())
+					|| resolver.redefinesOrIs(bound.getKey(), feature)) {
 				if (bound.getValue() instanceof Undetermined unknown) throw unknown;
 				return bound.getValue();
 			}

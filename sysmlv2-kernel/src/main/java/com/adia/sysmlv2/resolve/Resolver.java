@@ -2,6 +2,7 @@ package com.adia.sysmlv2.resolve;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -36,6 +37,10 @@ public final class Resolver {
 	private final Map<String, List<Element>> global = new HashMap<>();
 	private final Map<Element, Map<Access, Map<String, Element>>> memo = new IdentityHashMap<>();
 	private final Map<Element, List<Element>> generals = new IdentityHashMap<>();
+	private final Map<Element, List<Element>> composed = new HashMap<>(0);
+	private final Map<List<Object>, Element> compositions = new HashMap<>(0);
+	/** Redefinitions whose namesakes are being looked for, which looking must not start again. */
+	private final Set<Element> finding = new HashSet<>();
 	private final Map<String, Element> implicit = new HashMap<>();
 	private final Set<Ref> resolving = new HashSet<>();
 	private final Map<Element, Set<String>> visiting = new IdentityHashMap<>();
@@ -314,7 +319,11 @@ public final class Resolver {
 		for (Ref ref : e.specializes) add(result, e, resolve(ref, e.owner, e.isDefinition() ? null : e));
 		for (Ref ref : e.references) add(result, e, resolve(ref, referenceScope(e), e));
 		for (Ref ref : e.chains) add(result, e, resolve(ref, e.owner, e));
-		for (Ref ref : e.redefines) add(result, e, resolveRedefinition(ref, e));
+		for (Ref ref : e.redefines) {
+			Element target = resolveRedefinition(ref, e);
+			add(result, e, target);
+			if (target != null) namesakes(ref, target, e).forEach(other -> add(result, e, other));
+		}
 		if (e.redefines.isEmpty()) implicitRedefinitions(e).forEach(implied -> add(result, e, implied));
 		// A variant is implicitly one of its variation and so has its features.
 		if ("variant".equals(e.role) && e.owner != null && e.owner.isVariation) add(result, e, e.owner);
@@ -387,11 +396,99 @@ public final class Resolver {
 		List<Element> result = new ArrayList<>(1);
 		for (Ref ref : e.redefines) {
 			Element target = resolveRedefinition(ref, e);
-			if (target != null) result.add(target);
+			if (target == null) continue;
+			if (!result.contains(target)) result.add(target);
+			for (Element other : namesakes(ref, target, e)) {
+				if (!result.contains(other)) result.add(other);
+			}
 		}
 		if (e.redefines.isEmpty()) {
-			result.addAll(implicitRedefinitions(e));
+			result.addAll(composed.containsKey(e) ? composed.get(e) : implicitRedefinitions(e));
 		}
+		return result;
+	}
+
+	/* ---- members inherited more than once under one name ---- */
+
+	/**
+	 * The other members of the name that the owner of a redefinition inherits and that go back to a
+	 * feature the named one goes back to. Written by its plain name, a member stands for all of them.
+	 */
+	private List<Element> namesakes(Ref ref, Element target, Element redefining) {
+		Element owner = redefining.owner;
+		if (ref.segments.size() != 1 || owner == null || owner.isNamespaceOnly() || target.isLibrary
+				|| !target.isFeature() || !finding.add(redefining)) return List.of();
+		List<Element> found = new ArrayList<>(0);
+		Set<Element> origins = origins(target);
+		for (Element candidate : inheritedNamed(owner, ref.simpleName())) {
+			if (candidate != target && candidate != redefining && !Collections.disjoint(origins(candidate), origins)) {
+				found.add(candidate);
+			}
+		}
+		finding.remove(redefining);
+		return found;
+	}
+
+	/** The features of a name that an element inherits and none of the others redefines. */
+	public List<Element> inheritedNamed(Element element, String name) {
+		List<Element> found = new ArrayList<>(2);
+		for (Element type : closure(element)) {
+			if (type == element) continue;
+			for (Element child : type.children) {
+				if (name.equals(child.name) && child.isFeature() && !"variant".equals(child.role)) found.add(child);
+			}
+		}
+		return found.size() < 2 ? found : unredefined(found);
+	}
+
+	/** The features that a feature goes back to and that redefine nothing themselves. */
+	public Set<Element> origins(Element feature) {
+		Set<Element> result = new LinkedHashSet<>();
+		List<Element> pending = new ArrayList<>(List.of(feature));
+		Set<Element> seen = new HashSet<>();
+		for (int i = 0; i < pending.size() && i < 1000; i++) {
+			Element next = pending.get(i);
+			if (!seen.add(next)) continue;
+			List<Element> redefined = redefinedFeatures(next).stream().filter(e -> !e.isLibrary).toList();
+			if (redefined.isEmpty()) result.add(next);
+			else pending.addAll(redefined);
+		}
+		if (result.isEmpty()) result.add(feature);
+		return result;
+	}
+
+	/**
+	 * The one member that several declarations of a name amount to in a context: it redefines all of
+	 * them and so has everything each states. Null if they cannot be one, their multiplicities differing.
+	 */
+	public Element compose(Element context, List<Element> parts) {
+		List<Object> key = new ArrayList<>(parts);
+		key.add(context);
+		Element known = compositions.get(key);
+		if (known != null) return known;
+		if (parts.stream().filter(p -> p.multiplicity != null).map(p -> p.multiplicity.text).distinct().count() > 1) {
+			return null;
+		}
+		Element first = parts.get(0);
+		Element result = new Element(first.metaclass);
+		result.name = first.name;
+		result.owner = context;
+		result.file = first.file;
+		result.start = first.start;
+		result.end = first.end;
+		result.id = first.id;
+		result.qualifiedName = first.qualifiedName;
+		result.role = first.role;
+		result.direction = first.direction;
+		result.isReference = first.isReference;
+		result.isVariation = parts.stream().anyMatch(p -> p.isVariation);
+		result.multiplicity = parts.stream().map(p -> p.multiplicity).filter(m -> m != null).findFirst().orElse(null);
+		parts.forEach(p -> result.types.addAll(p.types));
+		result.index = new HashMap<>(0);
+		result.imports = List.of();
+		composed.put(result, List.copyOf(parts));
+		generals.put(result, List.copyOf(parts));
+		compositions.put(key, result);
 		return result;
 	}
 

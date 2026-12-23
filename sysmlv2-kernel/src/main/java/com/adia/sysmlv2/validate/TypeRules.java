@@ -3,10 +3,14 @@ package com.adia.sysmlv2.validate;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.stream.Collectors;
 import java.util.Set;
 
 import com.adia.sysmlv2.model.Element;
 import com.adia.sysmlv2.model.Ref;
+import com.adia.sysmlv2.resolve.Resolver;
 import com.adia.sysmlv2.resolve.Workspace;
 
 /** Kinds of types, conjugation, specialization cycles and redefinition of inherited features. */
@@ -21,6 +25,36 @@ final class TypeRules extends Rules {
 			cycle(e);
 			relationships(e);
 			redefinitions(e);
+			inheritedTwice(e);
+		}
+	}
+
+	/**
+	 * Warns where an element first inherits two different members of one name and declares none of
+	 * that name itself; further specializations of it have the same two and are not warned again.
+	 */
+	private void inheritedTwice(Element e) {
+		Resolver resolver = workspace.resolver;
+		List<Element> generals = resolver.generals(e).stream().filter(g -> !g.isLibrary).toList();
+		if (generals.size() < 2 || e.isNamespaceOnly()) return;
+		Set<String> own = new HashSet<>();
+		e.children.forEach(child -> own.add(child.name));
+		Set<String> names = new LinkedHashSet<>();
+		for (Element type : resolver.closure(e)) {
+			for (Element child : type.children) {
+				if (type != e && child.name != null && child.isFeature() && !own.contains(child.name)) names.add(child.name);
+			}
+		}
+		for (String name : names) {
+			// One the element redefines, under this name or another, is settled.
+			List<Element> members = resolver.inheritedNamed(e, name).stream()
+					.filter(m -> e.children.stream().noneMatch(c -> c.isFeature() && resolver.redefinesOrIs(c, m))).toList();
+			if (members.size() < 2 || generals.stream().anyMatch(g -> resolver.closure(g).containsAll(
+					members.stream().map(m -> m.owner).toList()))) continue;
+			String parents = members.stream().map(m -> "'" + (m.owner.name != null ? m.owner.name : m.owner.metaclass)
+					+ "'").distinct().collect(Collectors.joining(" and "));
+			warning("INHERITED_TWICE", "'" + name + "' is inherited from " + parents + "; redefine them in "
+					+ label(e) + " to settle which applies", e);
 		}
 	}
 

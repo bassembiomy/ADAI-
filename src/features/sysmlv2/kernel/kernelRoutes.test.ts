@@ -321,3 +321,109 @@ it(`treats the names of a feature that redefines two as one on ${MODELS} random 
   expect(needless.slice(0, 2)).toEqual([]);
   for (const v of ['true', 'false', 'undetermined']) expect(seen[v] ?? 0, v).toBeGreaterThan(MODELS / 12);
 }, 1_800_000);
+
+// Diamonds: several parents that each redefine the same part (or a part within it) or retype it, combined in any order by a
+// definition or by a usage with several types. What every parent states counts.
+type Diamond = { head: string; expected: V; doubt: boolean; nested: boolean };
+
+const generateDiamond = (seed: number): Diamond => {
+  const r = rng(seed);
+  const pick = <T,>(x: readonly T[]) => x[Math.floor(r() * x.length)];
+  const chance = (p: number) => r() < p;
+  const value = (p: number): Value => (chance(p) ? { fixed: chance(0.2), n: pick([20, 20, 90, 150] as const) } : null);
+  const temp = (v: Value) => (v ? `attribute :>> temp ${v.fixed ? '=' : 'default'} ${v.n}.0;` : '');
+  const nested = chance(0.3);
+  const inBody = (v: Value) => (nested ? `part :>> core { ${temp(v)} }` : temp(v));
+
+  const declared = value(0.7);
+  const open = !declared?.fixed;
+  const base = open ? value(0.3) : null;
+  const root = base ?? declared;
+  const types: string[] = [];
+  const parts: string[] = [];
+  const bodies: NonNullable<Value>[] = [];
+  const retyped: NonNullable<Value>[] = [];
+  const asserted: { op: '<=' | '>='; bound: number }[] = [];
+  const count = 2 + Math.floor(r() * 2);
+  for (let i = 1; i <= count; i++) {
+    const form = pick(['body', 'body', 'body', 'restates', 'inherits', ...(nested || !open ? [] : ['retypes'])] as const);
+    let member = '';
+    if (form === 'body') {
+      const own = root?.fixed ? null : value(0.8);
+      if (own) bodies.push(own);
+      member = `part :>> engine { ${inBody(own)} }`;
+    } else if (form === 'restates') {
+      member = chance(0.5) ? 'part :>> engine;' : 'part :>> engine { doc /* It shall. */ }';
+    } else if (form === 'retypes') {
+      const own = value(0.8);
+      if (own) retyped.push(own);
+      types.push(`part def Hot${i} :> Engine { ${temp(own)} }`);
+      member = `part :>> engine : Hot${i};`;
+    }
+    let extra = '';
+    if (chance(0.08)) {
+      const check = { op: pick(['<=', '>='] as const), bound: pick([10, 100, 200]) };
+      asserted.push(check);
+      extra = `assert constraint { engine.${nested ? 'core.' : ''}temp ${check.op} ${check.bound}.0 }`;
+    }
+    const deeper = chance(0.3);
+    parts.push(`part def P${i} :> Vehicle { ${member} ${deeper ? '' : extra} }${deeper ? ` part def Q${i} :> P${i} { ${chance(0.5) ? 'part :>> engine;' : ''} ${extra} }` : ''}`);
+    parts.push(deeper ? `Q${i}` : `P${i}`);
+  }
+  const names = parts.filter((_, i) => i % 2 === 1);
+  const definitions = parts.filter((_, i) => i % 2 === 0);
+  // The order of the parents is shuffled.
+  for (let i = names.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [names[i], names[j]] = [names[j], names[i]]; }
+
+  // What is visible below the diamond: the bodies override the base, a retyped branch brings its own.
+  let visible: NonNullable<Value>[] = [...bodies, ...retyped];
+  if (!bodies.length && root && (base || !retyped.length)) visible.push(root);
+  const last = visible.every((v) => !v.fixed) ? value(0.2) : null;
+  if (last) visible = [last];
+  const actual = visible.length && visible.every((v) => v.n === visible[0].n) ? visible[0].n : null;
+  const written = chance(0.06);
+  const doubt = written || actual === null
+    || asserted.some(({ op, bound }) => !(op === '<=' ? actual <= bound : actual >= bound));
+  const own = last ? `part :>> engine { ${inBody(last)} }` : chance(0.3) ? 'part :>> engine;' : '';
+  const write = written ? `action act { assign v.engine.${nested ? 'core.' : ''}temp := 5.0; }` : '';
+  const usage = chance(0.4) ? `part v : ${names.join(', ')}${own ? ` { ${own} }` : ';'}`
+    : `part def Both :> ${names.join(', ')} { ${own} } part v : Both;`;
+  const head = `${nested ? `part def Core { attribute temp : Real ${declared ? `${declared.fixed ? '=' : 'default'} ${declared.n}.0` : ''}; } part def Engine { part core : Core; }`
+    : `part def Engine { attribute temp : Real ${declared ? `${declared.fixed ? '=' : 'default'} ${declared.n}.0` : ''}; }`}
+ ${types.join(' ')}
+ part def Vehicle { part engine : Engine ${base ? `{ ${inBody(base)} }` : ';'} }
+ ${definitions.join('\n ')}
+ ${usage}
+ ${write}`;
+  const expected: V = actual === null || doubt ? 'undetermined' : actual > 100 ? 'false' : 'true';
+  return { head, expected, doubt, nested };
+};
+
+it(`keeps what every parent states, in any order, on ${MODELS} random diamonds`, async () => {
+  const wrong: string[] = [];
+  const needless: string[] = [];
+  const seen: Record<string, number> = {};
+  for (let seed = 1; seed <= MODELS; seed++) {
+    const model = generateDiamond(seed);
+    const asked = await Promise.all(Object.entries(ROUTES).map(async ([route, question]) => {
+      const through = model.nested ? question.replaceAll('engine.temp', 'engine.core.temp').replaceAll('s.temp', 's.core.temp') : question;
+      const text = `package M { private import ScalarValues::*;\n ${model.head}\n ${through}\n}`;
+      const reply = (await k.call('POST', '/adia/v1/matrix', { files: [{ path: 'm.sysml', text }] })).body;
+      const row = reply.rows.find((x: { name: string }) => x.name === 'r');
+      if (!row) throw new Error(`${route}: ${JSON.stringify(reply).slice(0, 1500)}\n${text}`);
+      return { route, text, verdict: row.verdict as V, message: row.cells[0]?.constraints[0]?.message as string };
+    }));
+    seen[model.expected] = (seen[model.expected] ?? 0) + 1;
+    const other = asked.find((x) => x.verdict !== 'true');
+    for (const x of asked) {
+      const report = (why: string) => `seed ${seed} (${x.route}): kernel ${x.verdict} [${x.message}], ${why}\n${x.text}`;
+      if (x.verdict === 'true' && other) wrong.push(report(`but ${other.route} gives ${other.verdict}`));
+      else if (x.verdict === model.expected || model.doubt && x.verdict !== 'true') continue;
+      else (x.verdict === 'undetermined' ? needless : wrong).push(report(`oracle ${model.expected}`));
+    }
+  }
+  console.log(`${MODELS} diamond models: ${wrong.length} wrong, ${needless.length} needlessly undetermined`, JSON.stringify(seen));
+  expect(wrong.slice(0, 2)).toEqual([]);
+  expect(needless.slice(0, 2)).toEqual([]);
+  for (const v of ['true', 'false', 'undetermined']) expect(seen[v] ?? 0, v).toBeGreaterThan(MODELS / 12);
+}, 1_800_000);

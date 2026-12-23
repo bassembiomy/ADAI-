@@ -120,10 +120,19 @@ final class Functions {
 		}
 		if (result.isEmpty() && level < 10) {
 			for (Element general : evaluator.resolver.generals(function)) {
-				if (!general.isLibrary) return parameters(general, level + 1);
+				if (general.isLibrary) continue;
+				List<Element> inherited = parameters(general, level + 1);
+				if (result.isEmpty()) result = inherited;
+				else if (!inherited.isEmpty() && !names(inherited).equals(names(result))) {
+					throw new Undetermined("'" + function.name + "' inherits different parameters");
+				}
 			}
 		}
 		return result;
+	}
+
+	private static List<String> names(List<Element> parameters) {
+		return parameters.stream().map(p -> p.name).toList();
 	}
 
 	private Element withResult(Element function) {
