@@ -52,7 +52,7 @@
     "test:sysml:architecture": "tsx scripts/verify_sysml_architecture.ts",
     "test:sysml": "vitest run src/engine/sysml src/components/sysml src/services/sysmlCommandGateway.test.ts src/services/sysmlTransactionAdapter.test.ts src/services/sysmlCreationRules.test.ts src/services/sysmlIntegrityService.test.ts src/services/reportModelConsistency.test.ts --no-file-parallelism",
     "test:sysml:release": "npm run test:sysml && vitest run src/features/reporting --reporter=verbose && tsc --noEmit",
-    "test:e2e:sysml": "playwright test tests/e2e",
+    "test:e2e:sysml": "playwright test tests/e2e --project=chromium",
     "test:sysml:full-release": "tsx scripts/verify_sysml_release.ts",
     "test:sysml:release-gate": "vitest run src/engine/sysml/largeModelBenchmarkGate.test.ts src/engine/sysml/conformanceManifest.test.ts src/engine/sysml/semanticIdentityReleaseGate.test.ts src/engine/sysml/repositoryFirstTreeReleaseGate.test.ts src/engine/sysml/repositoryPresentationReleaseGate.test.ts --reporter=verbose",
     "test:sm:verification": "vitest run src/utils/stateMachine/smTestManifest.test.ts src/utils/stateMachine/smTestPlanBuilder.test.ts src/utils/stateMachine/smCTestRuntimeRenderer.test.ts src/utils/stateMachine/smCTestSuiteRenderer.test.ts src/utils/stateMachine/smCHarness.test.ts src/utils/stateMachine/smCoverageRunner.test.ts src/utils/stateMachine/smDifferential.test.ts src/utils/stateMachine/smAnalysisRunner.test.ts src/utils/stateMachine/smTargetCompileRunner.test.ts src/utils/stateMachine/smPipelineOrchestrator.test.ts src/utils/stateMachine/smReports.test.ts",

@@ -1,6 +1,6 @@
 // Planner-owned acceptance: the user's case. The design is linked once; "the mass shall not exceed 200 kg" is then decided by the
 // design itself, without a verification case, a typed value or a button, after each change of the design or of the model.
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -30,7 +30,8 @@ let dir: string; let design: string;
 const change = (values: object) => writeFileSync(design, JSON.stringify({ ...JSON.parse(readFileSync(design, 'utf8')), ...values }));
 
 test.beforeEach(() => {
-  dir = mkdtempSync(path.join(tmpdir(), 'adia-e2e-')); design = path.join(dir, 'car.json');
+  // The long path: on Windows the temp folder can be an 8.3 name (RUNNER~1), whose ~ Node and the app escape differently.
+  dir = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'adia-e2e-'))); design = path.join(dir, 'car.json');
   writeFileSync(path.join(dir, 'cad.cjs'), TOOL); writeFileSync(design, '{"density":90,"length":2}');
 });
 test.afterEach(() => rmSync(dir, { recursive: true, force: true }));
