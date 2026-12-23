@@ -363,7 +363,8 @@ public final class Evaluator {
 		List<Element> found = new ArrayList<>();
 		List<Element> named = new ArrayList<>(2);
 		Set<Element> originals = same.of(Set.of(within), feature);
-		boolean several = originals.size() > 1;
+		// Whatever redefines a single-valued feature is that feature, under whatever name.
+		boolean several = originals.size() > 1 || Resolver.single(originals);
 		for (Element type : resolver.closure(within)) {
 			for (Element child : type.children) {
 				if (!child.isFeature()) continue;
@@ -462,7 +463,7 @@ public final class Evaluator {
 		Element alias = owner.identity;
 		if (bindings == null || bindings.isEmpty() || owner.parent == null || alias.isNamespaceOnly()
 				|| !alias.isFeature() || !alias.types.isEmpty() || !alias.children.stream().noneMatch(Element::isFeature)
-				|| !alias.redefines.isEmpty() || alias.specializes.isEmpty() && alias.references.isEmpty()
+				|| !alias.redefines.isEmpty() || alias.specializes.size() + alias.references.size() != 1
 				|| valued(alias) != null) return owner;
 		List<Element> path = path(alias, owner.parent);
 		Bindings.Group group = bindings.group(path);

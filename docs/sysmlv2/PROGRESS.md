@@ -76,4 +76,5 @@
 - Re-check of 8bbc8b4: **ship** for the browser build; about 13,000 new models without a route disagreement, 38 customer models unchanged. Limits named:
   (a) a part renamed while redefined (`part motor :>> eng`) and its old name redefined again can give a silent false TRUE; (b) a usage that subsets two
   contradictory parts. Package K19 (`kernelRenamed.acceptance.test.ts`, fails until it lands) fixes (a).
-- Open: K19 with kernel suites, generators and v2 browser tests; Windows build by the user.
+- K19 done: (a) and (b) fixed, warning RENAMED.
+- Open: short check of K19 and v2 browser tests; Windows build by the user.

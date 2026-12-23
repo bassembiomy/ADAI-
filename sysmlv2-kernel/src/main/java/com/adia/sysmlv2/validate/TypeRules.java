@@ -26,6 +26,7 @@ final class TypeRules extends Rules {
 			relationships(e);
 			redefinitions(e);
 			inheritedTwice(e);
+			oldName(e);
 		}
 	}
 
@@ -39,6 +40,7 @@ final class TypeRules extends Rules {
 		if (generals.size() < 2 || e.isNamespaceOnly()) return;
 		Set<String> own = new HashSet<>();
 		e.children.forEach(child -> own.add(child.name));
+		renamedBeside(e, generals);
 		Set<String> names = new LinkedHashSet<>();
 		for (Element type : resolver.closure(e)) {
 			for (Element child : type.children) {
@@ -56,6 +58,48 @@ final class TypeRules extends Rules {
 			warning("INHERITED_TWICE", "'" + name + "' is inherited from " + parents + "; redefine them in "
 					+ label(e) + " to settle which applies", e);
 		}
+	}
+
+	/** Warns where an element inherits a feature both under its old name and under the one that renamed it. */
+	private void renamedBeside(Element e, List<Element> generals) {
+		Resolver resolver = workspace.resolver;
+		List<Element> inherited = resolver.unredefined(resolver.closure(e).stream().filter(type -> type != e)
+				.flatMap(type -> type.children.stream()).filter(c -> c.isFeature() && c.name != null).toList());
+		for (Element older : inherited) {
+			for (Element origin : resolver.origins(older)) {
+				if (origin == older || !older.name.equals(origin.name) || !Resolver.single(List.of(origin))) continue;
+				for (Element newer : inherited) {
+					List<Element> owners = List.of(older.owner, newer.owner);
+					if (renames(newer, origin)
+							&& e.children.stream().noneMatch(c -> c.isFeature() && resolver.redefinesOrIs(c, newer))
+							&& generals.stream().noneMatch(g -> resolver.closure(g).containsAll(owners))) {
+						warning("RENAMED", renamed(older, newer), e);
+					}
+				}
+			}
+		}
+	}
+
+	/** Warns where a feature is redefined by a name that an inherited redefinition has replaced. */
+	private void oldName(Element e) {
+		if (!e.isFeature() || e.redefines.isEmpty()) return;
+		for (Ref ref : e.redefines) {
+			for (Element other : workspace.resolver.redefinedFeatures(e)) {
+				if (ref.target != null && renames(other, ref.target) && !other.name.equals(e.name)) {
+					warning("RENAMED", renamed(ref.target, other), e, ref);
+				}
+			}
+		}
+	}
+
+	private boolean renames(Element newer, Element older) {
+		return newer != older && newer.name != null && older.name != null && !newer.name.equals(older.name)
+				&& workspace.resolver.redefinesOrIs(newer, older);
+	}
+
+	private static String renamed(Element older, Element newer) {
+		return "'" + older.name + "' was renamed to '" + newer.name + "' in '" + newer.owner.name
+				+ "'; both names are one feature";
 	}
 
 	private void types(Element e) {

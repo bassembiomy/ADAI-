@@ -324,7 +324,7 @@ it(`treats the names of a feature that redefines two as one on ${MODELS} random 
 
 // Diamonds: several parents that each redefine the same part (or a part within it) or retype it, combined in any order by a
 // definition or by a usage with several types. What every parent states counts.
-type Diamond = { head: string; expected: V; doubt: boolean; nested: boolean };
+type Diamond = { head: string; expected: V; doubt: boolean; nested: boolean; renamed: string | null };
 
 const generateDiamond = (seed: number): Diamond => {
   const r = rng(seed);
@@ -343,6 +343,13 @@ const generateDiamond = (seed: number): Diamond => {
   const parts: string[] = [];
   const bodies: NonNullable<Value>[] = [];
   const retyped: NonNullable<Value>[] = [];
+  // A parent may rename the part while redefining it; it stays the same part under both names.
+  const renames: string[] = [];
+  const redefines = (i: number) => {
+    if (!chance(0.2)) return 'part :>> engine';
+    renames.push(`motor${i}`);
+    return `part motor${i} :>> engine`;
+  };
   const asserted: { op: '<=' | '>='; bound: number }[] = [];
   const count = 2 + Math.floor(r() * 2);
   for (let i = 1; i <= count; i++) {
@@ -351,14 +358,14 @@ const generateDiamond = (seed: number): Diamond => {
     if (form === 'body') {
       const own = root?.fixed ? null : value(0.8);
       if (own) bodies.push(own);
-      member = `part :>> engine { ${inBody(own)} }`;
+      member = `${redefines(i)} { ${inBody(own)} }`;
     } else if (form === 'restates') {
-      member = chance(0.5) ? 'part :>> engine;' : 'part :>> engine { doc /* It shall. */ }';
+      member = `${redefines(i)}${chance(0.5) ? ';' : ' { doc /* It shall. */ }'}`;
     } else if (form === 'retypes') {
       const own = value(0.8);
       if (own) retyped.push(own);
       types.push(`part def Hot${i} :> Engine { ${temp(own)} }`);
-      member = `part :>> engine : Hot${i};`;
+      member = `${redefines(i)} : Hot${i};`;
     }
     let extra = '';
     if (chance(0.08)) {
@@ -396,7 +403,7 @@ const generateDiamond = (seed: number): Diamond => {
  ${usage}
  ${write}`;
   const expected: V = actual === null || doubt ? 'undetermined' : actual > 100 ? 'false' : 'true';
-  return { head, expected, doubt, nested };
+  return { head, expected, doubt, nested, renamed: renames.length ? pick(renames) : null };
 };
 
 it(`keeps what every parent states, in any order, on ${MODELS} random diamonds`, async () => {
@@ -405,8 +412,12 @@ it(`keeps what every parent states, in any order, on ${MODELS} random diamonds`,
   const seen: Record<string, number> = {};
   for (let seed = 1; seed <= MODELS; seed++) {
     const model = generateDiamond(seed);
-    const asked = await Promise.all(Object.entries(ROUTES).map(async ([route, question]) => {
-      const through = model.nested ? question.replaceAll('engine.temp', 'engine.core.temp').replaceAll('s.temp', 's.core.temp') : question;
+    // Both names of a renamed part; a subject typed by Vehicle has only the old one.
+    const questions = Object.entries(ROUTES).concat(model.renamed ? Object.entries(ROUTES)
+      .filter(([, question]) => !question.includes('subject s : Vehicle'))
+      .map(([route, question]) => [`${route} as ${model.renamed}`, question.replaceAll('v.engine', `v.${model.renamed}`)]) : []);
+    const asked = await Promise.all(questions.map(async ([route, question]) => {
+      const through = model.nested ? question.replace(/(v\.\w+)\.temp/g, '$1.core.temp').replaceAll('s.engine.temp', 's.engine.core.temp').replaceAll('s.temp', 's.core.temp') : question;
       const text = `package M { private import ScalarValues::*;\n ${model.head}\n ${through}\n}`;
       const reply = (await k.call('POST', '/adia/v1/matrix', { files: [{ path: 'm.sysml', text }] })).body;
       const row = reply.rows.find((x: { name: string }) => x.name === 'r');
@@ -414,6 +425,7 @@ it(`keeps what every parent states, in any order, on ${MODELS} random diamonds`,
       return { route, text, verdict: row.verdict as V, message: row.cells[0]?.constraints[0]?.message as string };
     }));
     seen[model.expected] = (seen[model.expected] ?? 0) + 1;
+    if (model.renamed) seen.renamed = (seen.renamed ?? 0) + 1;
     const other = asked.find((x) => x.verdict !== 'true');
     for (const x of asked) {
       const report = (why: string) => `seed ${seed} (${x.route}): kernel ${x.verdict} [${x.message}], ${why}\n${x.text}`;

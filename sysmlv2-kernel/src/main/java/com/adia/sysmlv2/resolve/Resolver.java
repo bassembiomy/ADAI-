@@ -411,22 +411,37 @@ public final class Resolver {
 	/* ---- members inherited more than once under one name ---- */
 
 	/**
-	 * The other members of the name that the owner of a redefinition inherits and that go back to a
-	 * feature the named one goes back to. Written by its plain name, a member stands for all of them.
+	 * The other members that the owner of a redefinition inherits and that are the same feature as the
+	 * one written: those of its name that share an origin and, a single value having no room for two,
+	 * those of any name that redefine it. Redefining one of them redefines them all.
 	 */
 	private List<Element> namesakes(Ref ref, Element target, Element redefining) {
 		Element owner = redefining.owner;
-		if (ref.segments.size() != 1 || owner == null || owner.isNamespaceOnly() || target.isLibrary
-				|| !target.isFeature() || !finding.add(redefining)) return List.of();
+		if (owner == null || owner.isNamespaceOnly() || target.isLibrary || !target.isFeature()
+				|| !finding.add(redefining)) return List.of();
 		List<Element> found = new ArrayList<>(0);
 		Set<Element> origins = origins(target);
-		for (Element candidate : inheritedNamed(owner, ref.simpleName())) {
-			if (candidate != target && candidate != redefining && !Collections.disjoint(origins(candidate), origins)) {
-				found.add(candidate);
+		boolean single = single(origins);
+		List<Element> inherited = new ArrayList<>(2);
+		for (Element type : closure(owner)) {
+			if (type == owner) continue;
+			for (Element child : type.children) {
+				if (child != redefining && child.isFeature() && !"variant".equals(child.role)
+						&& (single || ref.segments.size() == 1 && ref.simpleName().equals(child.name))
+						&& !Collections.disjoint(origins(child), origins)) inherited.add(child);
 			}
+		}
+		for (Element candidate : unredefined(inherited)) {
+			if (candidate != target) found.add(candidate);
 		}
 		finding.remove(redefining);
 		return found;
+	}
+
+	/** True if each of these features has at most one value, as far as declared. */
+	public static boolean single(Collection<Element> features) {
+		return features.stream().allMatch(f -> f.multiplicity == null || f.multiplicity.text.equals("1")
+				|| f.multiplicity.text.equals("1..1") || f.multiplicity.text.equals("0..1"));
 	}
 
 	/** The features of a name that an element inherits and none of the others redefines. */

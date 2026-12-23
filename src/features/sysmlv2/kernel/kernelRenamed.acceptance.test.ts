@@ -43,3 +43,12 @@ it('the model is told that the old name was renamed', async () => {
   const diagnostics = (await k.call('POST', '/adia/v1/analyze', { files: file(`${renamed('300.0')} part v : A { part :>> eng { attribute :>> n = 2.0; } }`) })).body.diagnostics;
   expect(diagnostics.some((item: any) => /^(warning|error)$/.test(item.severity) && /eng/.test(item.message) && /motor/.test(item.message))).toBe(true);
 });
+it('a usage of two parts that contradict each other proves nothing, in either order', async () => {
+  const text = `${base} part mild : Eng { attribute :>> t = 50.0; } part pA : Car { part :>> eng { attribute :>> t = 300.0; } } part pB : Car { part :>> eng = mild; }`;
+  for (const order of ['pA, pB', 'pB, pA']) expect(await all(`${text} part v :> ${order};`, ['eng'])).not.toContain('true');
+});
+it('two wheels that redefine one many-valued part stay two', async () => {
+  const text = 'part def W { attribute t : Real default 20.0; } part def Car { part wheels : W [2]; } part v : Car { part w1 :> wheels { attribute :>> t = 50.0; } part w2 :> wheels { attribute :>> t = 300.0; } }';
+  expect(await judge(`${text} requirement r { ${doc} require constraint { v.w1.t <= 100.0 } }`)).toBe('true');
+  expect(await judge(`${text} requirement r { ${doc} require constraint { v.w2.t <= 100.0 } }`)).toBe('false');
+});
