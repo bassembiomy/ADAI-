@@ -73,4 +73,7 @@
   resolves only if that parent is listed first (otherwise an UNRESOLVED error, never a true verdict).
 - Final run on 8bbc8b4 in the real checkout: browser v2 17/17, build, provision, theme, security, project-files, npm audit (high) pass;
   vitest 18,536 passed, the same 7 failures as f5aa47d.
-- Open: short re-check of K18, Windows build by the user.
+- Re-check of 8bbc8b4: **ship** for the browser build; about 13,000 new models without a route disagreement, 38 customer models unchanged. Limits named:
+  (a) a part renamed while redefined (`part motor :>> eng`) and its old name redefined again can give a silent false TRUE; (b) a usage that subsets two
+  contradictory parts. Package K19 (`kernelRenamed.acceptance.test.ts`, fails until it lands) fixes (a).
+- Open: K19 with kernel suites, generators and v2 browser tests; Windows build by the user.
