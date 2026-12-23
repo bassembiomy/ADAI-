@@ -15,7 +15,7 @@ export function statusText(status: DesignStatus | undefined, tool: string): stri
     const words: Record<DesignState, string> = {
         checking: `${tool} is reading…`, current: `up to date since ${time(status?.at)}`, stale: `stale, read ${time(status?.at)}`,
         'not-allowed': 'not allowed here', 'unknown-tool': 'tool not known here', 'tool-missing': 'tool not found here',
-        'file-missing': 'file missing', unsaved: `unsaved in ${tool}`, error: 'error',
+        'file-missing': 'file missing', unsaved: `unsaved in ${tool}`, waiting: `waiting for ${tool}`, error: 'error',
     };
     return words[state];
 }

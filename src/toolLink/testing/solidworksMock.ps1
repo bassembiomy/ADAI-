@@ -103,7 +103,7 @@ function global:New-MockDocument {
         Save3 = { MockNote 'save'; return $true }
     }
 }
-$app = MockObj @{ Started = [bool]$global:spec.started; document = $null } @{
+$app = MockObj @{ Started = [bool]$global:spec.started; Process = $global:spec.process; document = $null } @{
     GetDocumentDependencies2 = { return , @($global:spec.dependencies) }
     GetOpenDocumentByName = {
         $name = Split-Path -Leaf $args[0]
@@ -112,7 +112,7 @@ $app = MockObj @{ Started = [bool]$global:spec.started; document = $null } @{
         }
         return $null
     }
-    OpenDoc6 = { MockNote "open options=$($args[2])"; return (New-MockDocument) }
+    OpenDoc6 = { if ($global:spec.comError) { throw (New-Object System.Runtime.InteropServices.COMException('COM error', [int]$global:spec.comError)) }; MockNote "open options=$($args[2])"; return (New-MockDocument) }
     CloseDoc = { MockNote 'close' }
     ExitApp = { MockNote 'exit' }
     GetMaterialDatabases = { return , @($global:spec.database) }

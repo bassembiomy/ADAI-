@@ -92,18 +92,35 @@ function Parse-Number([string]$text) {
     return @{ value = [double]::Parse($m.Groups[1].Value, $inv); unit = $m.Groups[5].Value }
 }
 
+# ---- SOLIDWORKS opening or closing --------------------------------------------------------------------
+# COM errors that say "not now": call rejected, server busy, disconnected, RPC server gone or failed, server start failed,
+# object not connected, class not running. The host may simply ask again later.
+$script:notNow = @(0x80010001, 0x8001010A, 0x80010108, 0x80010007, 0x800706BA, 0x800706BE, 0x800706BF, 0x80080005, 0x800401FD, 0x800401E3)
+$script:attached = @()
+function Is-Closing($exception) {
+    for ($e = $exception; $null -ne $e; $e = $e.InnerException) {
+        $code = [BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$e.HResult), 0)
+        foreach ($known in $script:notNow) { if ($code -eq [uint32]('0x{0:X8}' -f $known)) { return $true } }
+    }
+    # The SOLIDWORKS that was asked has ended meanwhile: whatever it answered last means nothing.
+    foreach ($id in $script:attached) { if (-not (Get-Process -Id $id -ErrorAction SilentlyContinue)) { return $true } }
+    return $false
+}
+
 # ---- connection -------------------------------------------------------------------------------------
 function Connect-Application {
     if ($MockApplication) {
         $app = & $MockApplication
+        if ($app.Process) { $script:attached = @([int]$app.Process) }
         return @{ app = $app; started = [bool]$app.Started }
     }
     $before = @(Get-Process -Name 'SLDWORKS' -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
+    $script:attached = $before
     try {
         return @{ app = [System.Runtime.InteropServices.Marshal]::GetActiveObject('SldWorks.Application'); started = $false }
     } catch { }
     if ($before.Count) {
-        Fail 'TOOL_ERROR' 'SOLIDWORKS is running but cannot be reached. It may run as administrator while ADIA does not, or still be starting. Close it or try again.'
+        Fail 'TOOL_BUSY' 'SOLIDWORKS is running but cannot be reached: it is opening or closing, or it runs as administrator while ADIA does not.'
     }
     $app = New-Object -ComObject 'SldWorks.Application'
     $id = [int](Call $app 'GetProcessID')
@@ -611,6 +628,9 @@ try {
     $code = $_.Exception.Data['adiaCode']
     $text = $_.Exception.Message
     if ($_.Exception.InnerException) { $text = $_.Exception.InnerException.Message }
+    if ((-not $code -or $code -eq 'TOOL_ERROR' -or $code -eq 'NO_VALUE') -and (Is-Closing $_.Exception)) {
+        $code = 'TOOL_BUSY'; $text = 'SOLIDWORKS is opening, closing or busy with a dialog.'
+    }
     if (-not $code) { $code = 'TOOL_ERROR'; $text = "SOLIDWORKS: $text (line $($_.InvocationInfo.ScriptLineNumber))" }
     $response = @{ ok = $false; code = $code; message = $text }
 } finally {

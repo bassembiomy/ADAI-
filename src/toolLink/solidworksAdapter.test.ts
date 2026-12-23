@@ -109,6 +109,17 @@ describe.skipIf(!available)('SolidWorks adapter against a stand-in (not SOLIDWOR
     expect(run(design, { inputs: [{ name: 'area', value: 5, unit: '' }], change: true }).message).toMatch(/computed/);
   });
 
+  it('says "busy", not "error", while SOLIDWORKS opens or closes, so that it is asked again', () => {
+    for (const code of [0x800706ba, 0x80010108, 0x8001010a, 0x80080005]) {
+      expect(run(plate, {}, { comError: code | 0 }), code.toString(16)).toMatchObject({ ok: false, code: 'TOOL_BUSY' });
+    }
+    expect(run(plate, {}, { comError: 0x80004005 | 0 })).toMatchObject({ code: 'TOOL_ERROR' }); // an unspecified failure stays an error
+    // It ended while it was asked: its last answer (here: rebuild errors) says nothing about the design.
+    const broken = { ...plate, errors: ['Fillet1'] };
+    expect(run(broken, {}, { process: 2 ** 30 })).toMatchObject({ code: 'TOOL_BUSY' });
+    expect(run(broken, {}, { process: process.pid })).toMatchObject({ code: 'TOOL_ERROR' });
+  });
+
   it('does not save over a design that someone else saved meanwhile', () => {
     const inputs = [{ name: 'wheel', value: 0.35, unit: 'm' }];
     const reply = run({ ...plate, globals: ['"wheel"= 300mm'] }, { inputs, change: true }, { savedMeanwhile: part });

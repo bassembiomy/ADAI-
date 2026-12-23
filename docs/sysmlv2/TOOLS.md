@@ -62,10 +62,14 @@ can be named; the one you had active is restored.
   variable must have its unit in the equation (`"wheel"= 300mm`) to take a value with a unit.
 - A document you have open with unsaved changes gives no value. One that needs a rebuild gives no value: press Ctrl+Q and save.
 - Results are written as custom properties `ADIA <requirement>`.
+- While SolidWorks is opening or closing, the design shows "waiting for SolidWorks" and the requirement stays undetermined. ADIA
+  asks again by itself for about a quarter of an hour; after that choose "Check again".
 - If a run is stopped by the time limit while SolidWorks was already open, a document ADIA opened may stay open.
 
-**Tested only against a stand-in object model, never against SOLIDWORKS.** Check the first values against SolidWorks' own
-Mass Properties window before you rely on them, including after writing a value.
+**What was tried with real SOLIDWORKS** (reported by the user, 2026-12-23, not the desktop version of ADIA): one aluminium part, linked in the dialog; mass read
+(0.15552 kg), a thickness changed and saved in SolidWorks was noticed in about two seconds and the requirement changed by itself, both
+ways; the link was still there after reopening the project. **Not tried with it:** assemblies, configurations, writing into the design. Those parts were only tested against a stand-in object model: check the first values against SolidWorks'
+own Mass Properties window.
 
 ## MATLAB (R2019a or newer) and Simulink
 

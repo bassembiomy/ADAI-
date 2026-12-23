@@ -13,7 +13,7 @@ const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
 const READ_ATTEMPTS = 3;
 const MAX_ITEMS = 1000;
 const MAX_FILES = 20000;
-const ADAPTER_CODES = new Set(['UNSAVED', 'NO_VALUE', 'CHANGE_NOT_APPROVED', 'FILE_MISSING', 'BAD_REQUEST', 'TOOL_MISSING', 'TOOL_ERROR', 'DESIGN_CHANGED']);
+const ADAPTER_CODES = new Set(['UNSAVED', 'NO_VALUE', 'CHANGE_NOT_APPROVED', 'FILE_MISSING', 'BAD_REQUEST', 'TOOL_MISSING', 'TOOL_ERROR', 'DESIGN_CHANGED', 'TOOL_BUSY']);
 /** Control and direction characters could rewrite the text of a question to the user. */
 const UNPRINTABLE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/;
 
