@@ -38,11 +38,22 @@ jobs:
           New-Item -ItemType Directory -Path $dest -Force | Out-Null
           Expand-Archive -LiteralPath $zip -DestinationPath $dest -Force
           & (Join-Path $dest 'w64devkit/bin/gcc.exe') --version
+      # The SysML v2 browser specs start the Java kernel; its jar is not in the repository.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build the SysML v2 kernel
+        run: npm run kernel:build
       - name: Install Playwright chromium
         run: npx playwright install chromium
       - name: Workspace hygiene
         run: git diff --check
       - name: SysML full release qualification
+        # This runner has no sanitizers, cppcheck MISRA add-on, clang-tidy or arm-none-eabi-gcc;
+        # mass-production-gate-linux runs those gates, fail-closed.
+        env:
+          ADIA_TOOL_GATES_IN_LINUX_JOB: '1'
         run: npm run test:sysml:full-release
       - name: SysML real-browser end-to-end
         run: npm run test:e2e:sysml
