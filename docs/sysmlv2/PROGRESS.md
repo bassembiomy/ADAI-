@@ -145,3 +145,9 @@
   holds both ends), so versions and renames carry it. Forming a line fixes the place of its two symbols. Moving a symbol no longer reroutes the lines
   of the others. Limits: a port cannot be moved along its symbol, an end cannot be dragged to another element, and (as with moved symbols) Undo does
   not take a formed line back. Acceptance: lineShape.test.ts, sysmlv2-ui/lines.spec.ts.
+- 2026-12-24, user request: BasicCAD (https://basiccad.xyz) as a design tool. Adapter `src/toolLink/adapters/basiccad.cjs`, run by ADIA itself as Node.js:
+  variables from the `.cadjson` file, geometry from the Mass Properties panel of the page in a hidden Chrome or Edge (DevTools over a pipe, no port).
+  Found on the way: the offline switch of the page does not reach its service worker, so both are cut off and that is checked before the part is
+  given; cut off too early BasicCAD lacks a part of itself (1 run in 10 with a new profile), so it waits longer and tries once more. New code NO_RESULTS.
+  Tests: adapters.test.ts (file and panel always; the real page with ADIA_BASICCAD_BROWSER), sysmlv2-ui/basicCad.spec.ts (same variable).
+  Limits: Windows and the desktop version not tried; depends on the look of the page; no assemblies, no results in the file. See TOOLS.md.

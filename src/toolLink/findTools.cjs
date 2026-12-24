@@ -8,6 +8,8 @@ const BUILT_IN = {
   MATLAB: { key: 'matlab', fileTypes: ['.m', '.slx', '.mdl'], canChange: false },
   'GNU Octave': { key: 'octave', fileTypes: ['.m'], canChange: false },
   FreeCAD: { key: 'freecad', fileTypes: ['.fcstd'], canChange: true },
+  // A web page: `path` is the browser that opens it. Its files have no place for requirement results.
+  BasicCAD: { key: 'basiccad', fileTypes: ['.cadjson'], canChange: true, keepsResults: false },
 };
 
 const paths = platform => (platform === 'win32' ? path.win32 : path.posix);
@@ -81,6 +83,16 @@ function findTool(name, { env = process.env, platform = process.platform, userPa
     candidates.push(onPath(['freecadcmd', 'FreeCADCmd'], { env, platform }));
     if (platform === 'win32') candidates.push(...versions(programFiles, /^FreeCAD/).map(d => path.join(d, 'bin', 'freecadcmd.exe')));
     else if (platform === 'darwin') candidates.push('/Applications/FreeCAD.app/Contents/Resources/bin/freecadcmd');
+  } else if (name === 'BasicCAD') {
+    if (platform === 'win32') {
+      for (const root of [programFiles, env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', env.LOCALAPPDATA]) {
+        if (root) candidates.push(path.join(root, 'Google', 'Chrome', 'Application', 'chrome.exe'), path.join(root, 'Microsoft', 'Edge', 'Application', 'msedge.exe'));
+      }
+    } else if (platform === 'darwin') {
+      candidates.push(...['Google Chrome', 'Microsoft Edge', 'Chromium'].map(app => `/Applications/${app}.app/Contents/MacOS/${app}`));
+    } else candidates.push(onPath(['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser', 'microsoft-edge'], { env, platform }));
+    const browser = candidates.find(candidate => candidate && isFile(candidate));
+    return browser ? found(browser) : missing('BasicCAD runs in a browser, and neither Chrome nor Edge was found. Install one, or set the path of its program.');
   } else return missing(`Unknown tool ${name}`);
   const file = candidates.find(candidate => candidate && isFile(candidate));
   return file ? found(file) : missing(`${name} was not found. Install it, or set the path of its program.`);

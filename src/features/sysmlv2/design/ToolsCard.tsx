@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import type { ToolInfo } from '../client/toolClient';
 import type { ModelStore } from '../ui/store';
 
-const BUILT_IN = ['SolidWorks', 'MATLAB', 'GNU Octave', 'FreeCAD'];
+const BUILT_IN = ['SolidWorks', 'MATLAB', 'GNU Octave', 'FreeCAD', 'BasicCAD'];
 
 export function ToolsCard({ store }: { store: ModelStore }) {
     const [tools, setTools] = useState<ToolInfo[] | null>(null);

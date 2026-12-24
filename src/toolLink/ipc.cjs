@@ -6,7 +6,7 @@ const path = require('path');
 const { createToolLink } = require('./toolLink.cjs');
 const { isTrustedPage } = require('../sysmlv2Kernel/ipc.cjs');
 
-const FILE_TYPE_NAMES = { '.sldprt': 'SolidWorks', '.sldasm': 'SolidWorks', '.m': 'MATLAB', '.slx': 'MATLAB', '.mdl': 'MATLAB', '.fcstd': 'FreeCAD' };
+const FILE_TYPE_NAMES = { '.sldprt': 'SolidWorks', '.sldasm': 'SolidWorks', '.m': 'MATLAB', '.slx': 'MATLAB', '.mdl': 'MATLAB', '.fcstd': 'FreeCAD', '.cadjson': 'BasicCAD' };
 
 /** `appDir` is the folder of the main process (`src` or `dist-electron`). */
 function registerToolLinkIpc({ ipcMain, app, appDir, dialog, BrowserWindow, env = process.env, createLink = createToolLink }) {

@@ -13,7 +13,7 @@ const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
 const READ_ATTEMPTS = 3;
 const MAX_ITEMS = 1000;
 const MAX_FILES = 20000;
-const ADAPTER_CODES = new Set(['UNSAVED', 'NO_VALUE', 'CHANGE_NOT_APPROVED', 'FILE_MISSING', 'BAD_REQUEST', 'TOOL_MISSING', 'TOOL_ERROR', 'DESIGN_CHANGED', 'TOOL_BUSY']);
+const ADAPTER_CODES = new Set(['UNSAVED', 'NO_VALUE', 'CHANGE_NOT_APPROVED', 'FILE_MISSING', 'BAD_REQUEST', 'TOOL_MISSING', 'TOOL_ERROR', 'DESIGN_CHANGED', 'TOOL_BUSY', 'NO_RESULTS']);
 /** Control and direction characters could rewrite the text of a question to the user. */
 const UNPRINTABLE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/;
 
@@ -100,6 +100,11 @@ function createToolLink({ dataDir, scriptsDir, env = process.env, platform = pro
           return [copy];
         };
         extraEnv = { QT_QPA_PLATFORM: env.QT_QPA_PLATFORM || 'offscreen', PYTHONIOENCODING: 'utf-8' };
+      } else if (builtIn.key === 'basiccad') {
+        // The adapter is run by this program itself (as Node.js) and starts the browser.
+        program = process.execPath;
+        args = (q, r) => [script('basiccad.cjs'), q, r];
+        extraEnv = { ELECTRON_RUN_AS_NODE: '1', ADIA_BROWSER: where.path, ADIA_BROWSER_DATA: path.join(dataDir, 'basiccad-browser') };
       } else {
         // The command is a fixed text: the folder and the files are handed over in environment variables.
         const code = 'addpath(getenv(\'ADIA_ADAPTERS\')); adia_run();';
@@ -108,12 +113,12 @@ function createToolLink({ dataDir, scriptsDir, env = process.env, platform = pro
           : () => ['--norc', '--no-gui', '--no-history', '--quiet', '--eval', code];
         extraEnv = { ADIA_ADAPTERS: scriptsDir };
       }
-      return { name, builtIn, program, args, extraEnv, identity: [name, where.path, []] };
+      return { name, builtIn, program, shown: builtIn.key === 'basiccad' ? where.path : program, args, extraEnv, identity: [name, where.path, []] };
     }
     if (!own(settings.tools, name)) fail('UNKNOWN_TOOL', `No tool "${name.slice(0, 100)}" is set up on this computer`);
     const tool = settings.tools[name];
     if (!fs.existsSync(tool.path)) fail('TOOL_MISSING', `The program of "${name}" does not exist: ${tool.path}`);
-    return { name, builtIn: null, program: tool.path, args: (q, r) => [...tool.args, q, r], extraEnv: {}, identity: [name, tool.path, tool.args] };
+    return { name, builtIn: null, program: tool.path, shown: tool.path, args: (q, r) => [...tool.args, q, r], extraEnv: {}, identity: [name, tool.path, tool.args] };
   }
 
   function listTools() {
@@ -220,12 +225,16 @@ function createToolLink({ dataDir, scriptsDir, env = process.env, platform = pro
     const runs = /\.(m|slx|mdl)$/i.test(file)
       ? 'This file is a program: running it can do anything your user account can do. Allow it only if you trust whoever can change it.\n'
       : '';
+    const online = spec.builtIn?.key === 'basiccad'
+      ? 'BasicCAD is a web page: for mass, volume and size a hidden browser loads the program from basiccad.xyz and opens the design in it on this computer.\n'
+      : '';
+    const results = spec.builtIn?.keepsResults === false ? '' : ', write results into it,';
     const allowed = await confirm({
       title: wants ? 'Allow reading and changing a design' : 'Allow reading a design',
       message: wants ? `Let ADIA open AND CHANGE this file with ${spec.name}?\n${file}` : `Let ADIA open this file with ${spec.name}?\n${file}`,
-      detail: `${isShare(file) ? `This file is on a network share: ${file}\n` : ''}${runs}${wants
-        ? 'ADIA may change values in the design to those of the model, write results into it, and save it.'
-        : 'ADIA reads values from the design and does not change it.'}\nProgram: ${spec.program}\nThis is remembered on this computer.`,
+      detail: `${isShare(file) ? `This file is on a network share: ${file}\n` : ''}${runs}${online}${wants
+        ? 'ADIA may change values in the design to those of the model' + results + ' and save it.'
+        : 'ADIA reads values from the design and does not change it.'}\nProgram: ${spec.shown}\nThis is remembered on this computer.`,
     });
     if (!allowed) fail('NOT_APPROVED', 'The file was not allowed');
     settings.approvals = settings.approvals.filter(a => !(a.tool === spec.name && fold(a.file) === fold(file)));
@@ -442,6 +451,7 @@ function createToolLink({ dataDir, scriptsDir, env = process.env, platform = pro
     });
     const { spec, file } = target(payload);
     if (spec.builtIn && !spec.builtIn.canChange) bad(`Results cannot be written into files of ${spec.name}`);
+    if (spec.builtIn?.keepsResults === false) fail('NO_RESULTS', `A ${spec.name} file has no place for requirement results`);
     return queued(spec, file, async signal => {
       const approval = approved(spec, file);
       mustExist(file);
