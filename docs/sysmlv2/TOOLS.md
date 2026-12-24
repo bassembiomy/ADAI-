@@ -135,6 +135,37 @@ Tested with FreeCAD 26.3 (a development version) on Linux: single and several bo
 container, a link, spreadsheet and property writes, feedback. Not tested: the Assembly workbench, links to other files,
 Windows and macOS.
 
+## BasicCAD (https://basiccad.xyz)
+
+BasicCAD is a web page without a command line. ADIA needs **Chrome or Edge**; it is looked for in the usual places, or set the path of its
+program in Configuration under "Design tools on this machine".
+
+Link the part file (`.cadjson`): in BasicCAD choose File > Download and save it to a folder. BasicCAD downloads a **new** file each time and
+does not save over the linked one, so after a change put the new file in the place of the old one (same name). ADIA then notices it.
+
+Names: `Mass`, `Volume`, `SurfaceArea`, `Density`, `CenterOfMassX/Y/Z`, `SizeX/Y/Z` (the bounding box), and every variable of the part
+(`variable:Mass` for a variable that has one of these names). A preset can be named as configuration.
+
+- Variables are read from the file by ADIA itself. The others are computed by BasicCAD: ADIA loads the page in a hidden browser, **cuts it off
+  from the network, checks that, and only then gives it the part**. This needs the internet and takes about 10 to 20 seconds; the
+  requirement is undetermined without it. The hidden browser has a folder of its own, not your profile.
+- **Mass needs a material chosen in BasicCAD** (File > Mass Props, choose it even if it is shown already, then download). BasicCAD shows PLA when
+  none was chosen; ADIA does not take that for an answer.
+- The values are those of the Mass Properties panel, which are rounded: mostly to 4 to 6 digits, less for very small parts (a message says so,
+  or there is no value). Leave that much distance to a limit.
+- A feature that BasicCAD cannot build gives no value; a warning of BasicCAD is passed on.
+- A published length has the unit of the part and a published angle degrees. Any other variable is a number: **state its unit in the model**
+  (for example mm), see Units above.
+- Writing changes the number of a variable (not a formula, not a preset, and within its published range), after BasicCAD could
+  build the part with it. Open the file again in BasicCAD to see it: an open part does not notice.
+- Requirement results are not written: the file has no place for them.
+- Not possible: assemblies (`.assemjson`), for which BasicCAD shows no mass; drawings.
+- ADIA operates the page like a person. If BasicCAD changes its page, reading can stop working; ADIA then says so.
+- Extra arguments for the browser, if a machine needs them, go in the environment variable `ADIA_BROWSER_ARGS`.
+
+Tested with the real page on 2026-12-24, Chromium on Linux: plates in mm and inches of known volume, aluminium and a custom density, variables,
+formulas, a preset, writing a variable, a broken feature. Not tested: Windows and macOS, Chrome and Edge themselves, large parts.
+
 ## Your own program
 
 Add it as a tool with its program path and, if wanted, arguments. ADIA starts it without a shell (so no `.bat` or `.cmd`;

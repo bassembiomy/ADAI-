@@ -139,6 +139,21 @@
   Limits: a usage and its new definition are two undo steps, as are a usage and its appearance on a saved view.
   Checks: v2 and kernel host code tests 608 passed, 18 skipped (tool host tests that need a tool not installed here), v2 browser tests 44/44 (Chromium), tsc and theme pass; help tests: the same 5
   failures as before. Windows not tried.
+- 2026-12-24, user request: lines of a diagram formed by hand, as in Cameo. Drag a segment (Shift: half of it), a bend, an end along the border of its
+  symbol, or the label; menu of a line: rectilinear, oblique, curved, remove bends, reset label, reset to the automatic route. Pure geometry in
+  `diagrams/lineShape.ts`, gestures in `LineEdge.tsx`. Stored per view in `layouts` under `line:<edge id>` (bends relative to the innermost symbol that
+  holds both ends), so versions and renames carry it. Forming a line fixes the place of its two symbols. Moving a symbol no longer reroutes the lines
+  of the others. Limits: a port cannot be moved along its symbol, an end cannot be dragged to another element, and (as with moved symbols) Undo did
+  not take a formed line back (it does since the last entry below). Acceptance: lineShape.test.ts, sysmlv2-ui/lines.spec.ts.
+- 2026-12-24, user request: BasicCAD (https://basiccad.xyz) as a design tool. Adapter `src/toolLink/adapters/basiccad.cjs`, run by ADIA itself as Node.js:
+  variables from the `.cadjson` file, geometry from the Mass Properties panel of the page in a hidden Chrome or Edge (DevTools over a pipe, no port).
+  Found on the way: the offline switch of the page does not reach its service worker, so both are cut off and that is checked before the part is
+  given; cut off too early BasicCAD lacks a part of itself (1 run in 10 with a new profile), so it waits longer and tries once more. New code NO_RESULTS.
+  Tests: adapters.test.ts (file and panel always; the real page with ADIA_BASICCAD_BROWSER), sysmlv2-ui/basicCad.spec.ts (same variable).
+  Limits: Windows and the desktop version not tried; depends on the look of the page; no assemblies, no results in the file. See TOOLS.md.
+- 2026-12-24, user request: Undo and Redo also cover moved symbols and formed lines, in one history with the text edits (`arrange` in ui/store.ts: a step
+  keeps the arrangement of its view, the text is not touched or analyzed). They open the view they change. Every drag counts among the 100 steps kept.
+  Acceptance: layoutUndo.test.ts, sysmlv2-ui/lines.spec.ts.
 - 2026-12-24, user request: use case, sequence, activity and state machine diagrams on the elements that own them, as in v1 and Cameo (contract
   BEHAVIOR-DIAGRAMS.md). "New diagram" in the tree menu, symbol menu and toolbar; double-click opens; State Transition and Sequence views are editable.
   Two kinds of state machine on any part: SysML states (systems engineer) and a chart of the state machine module (simulation, code).

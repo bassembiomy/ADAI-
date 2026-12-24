@@ -144,7 +144,11 @@ test('Part port layout and connector survive save/reopen without changing the si
   await page.waitForFunction(() => typeof (window as any).__sysmlExecuteCommand === 'function');
   const intro = page.locator('[data-testid="welcome-overlay"]');
   if (await intro.count()) { await intro.click({ position: { x: 10, y: 10 }, force: true }); await expect(intro).toHaveCount(0); }
+  const hydration = () => page.evaluate(() => (window as any).__adiaTestHooks.getRenderedHydrationSequence());
+  const hydrationBefore = await hydration();
   await page.locator('input[type="file"][accept=".adia,.json"]').setInputFiles(path);
+  // The repository is replaced before the reopened project is rendered; a diagram opened in between belongs to the old one.
+  await expect.poll(hydration, { timeout: 30000 }).toBeGreaterThan(hydrationBefore);
   await expect.poll(() => page.evaluate(() => Boolean((window as any).__sysmlRepository.diagrams['ports-ibd']))).toBe(true);
   await page.evaluate(() => (window as any).__setActiveSysmlDiagramId('ports-ibd'));
   await expect(endpoint).toHaveCount(1);

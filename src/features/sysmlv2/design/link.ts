@@ -231,7 +231,8 @@ export function createDesignLink({ kernel, tools, publish, persist, probe, repor
                 // A busy tool is told with a later poll.
                 if (reply.code === 'TOOL_BUSY') untold = Date.now() + retryMs[Math.min(1, retryMs.length - 1)];
                 else told.set(uri, text);
-                feedbackError = reply.ok || reply.code === 'TOOL_BUSY' ? '' : `The results could not be written into ${filePath(uri)}: ${reply.message ?? 'no reason given'}`;
+                // NO_RESULTS: files of this tool have no place for them, which is no fault.
+                feedbackError = reply.ok || reply.code === 'TOOL_BUSY' || reply.code === 'NO_RESULTS' ? '' : `The results could not be written into ${filePath(uri)}: ${reply.message ?? 'no reason given'}`;
                 if (reply.ok) {
                     for (const { elementId } of sharing) {
                         evidence = { ...evidence, [elementId]: { ...evidence[elementId], hash: reply.hash ?? evidence[elementId].hash, told: items } };

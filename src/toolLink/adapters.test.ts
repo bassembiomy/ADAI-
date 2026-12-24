@@ -1,4 +1,4 @@
-// Further tests of the tool host with the real programs where they exist (ADIA_FREECAD, octave-cli).
+// Further tests of the tool host with the real programs where they exist (ADIA_FREECAD, octave-cli, ADIA_BASICCAD_BROWSER).
 import { createRequire } from 'node:module';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -177,4 +177,128 @@ require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(c.pid)); setInter
     const alive = (() => { try { return !/^State:\s+Z/m.test(readFileSync(`/proc/${pid}/status`, 'utf8')); } catch { return false; } })();
     expect(alive).toBe(false);
   }, 20_000);
+});
+
+/** A plate of `width` x `height`, as high as the variable `thickness`: volume and mass are known without BasicCAD. */
+const plate = ({ units = 'mm', width = 100, height = 50, variables = [{ name: 'thickness', expression: '20' }] as any[], material = 'al' as string | null, density = 1, features = [] as any[], presets = [] as any[] } = {}) => {
+  const zero = { x: 0, y: 0, z: 0 }; const x = { x: 1, y: 0, z: 0 }; const y = { x: 0, y: 1, z: 0 }; const z = { x: 0, y: 0, z: 1 };
+  const map = (e: any[]) => ({ __t: 'Map', e });
+  const corners = [[0, 0], [width, 0], [width, height], [0, height]];
+  const entities = [
+    ...corners.map(([px, py], i) => [`p${i}`, { id: `p${i}`, type: 'point', x: px, y: py, isConstruction: false, fixed: false }]),
+    ...corners.map((_, i) => [`l${i}`, { id: `l${i}`, type: 'line', startPointId: `p${i}`, endPointId: `p${(i + 1) % 4}`, isConstruction: false }]),
+  ];
+  return {
+    magic: 'BROWSER-CAD', version: '1.0.0', formatVersion: 1,
+    document: {
+      id: 'adia-plate', type: 'part', name: 'Plate', units, formatVersion: 1, variables, configurations: presets,
+      originPlanes: { xy: { origin: zero, normal: z, xDir: x }, xz: { origin: zero, normal: y, xDir: x }, yz: { origin: zero, normal: x, xDir: y } },
+      sketches: map([['s1', { id: 's1', name: 'Sketch1', plane: { origin: zero, normal: z, xDir: x }, entities: map(entities), constraints: map([]), dimensions: map([]), closed: true }]]),
+      featureTree: [{ id: 'f1', type: 'extrudeBoss', name: 'Plate', params: { sketchId: 's1', depth: 20, endCondition: 'blind', selectedRegions: [0] }, paramExprs: { depth: 'thickness' }, suppressed: false }, ...features],
+      ...(material ? { massProps: { materialKey: material, customDensity: density } } : {}),
+    },
+  };
+};
+
+const useBasicCad = (browser: string) => {
+  let file: string; let uri: string;
+  const allow = async (design: object, change = false) => {
+    file = path.join(dir, 'plate 1.cadjson'); uri = pathToFileURL(file).href;
+    writeFileSync(file, JSON.stringify(design));
+    expect((await link.request({ action: 'setTool', name: 'BasicCAD', path: browser })).ok).toBe(true);
+    expect((await link.request({ action: 'approve', tool: 'BasicCAD', uri, change })).ok).toBe(true);
+  };
+  const run = (outputs: string[], extra: object = {}) => link.request({ action: 'run', tool: 'BasicCAD', uri, inputs: [], outputs: outputs.map(name => ({ name })), ...extra });
+  const values = async (outputs: string[], extra: object = {}) => {
+    const reply = await run(outputs, extra);
+    expect(reply.ok, JSON.stringify(reply)).toBe(true);
+    return Object.fromEntries(reply.values.map((v: any) => [v.name, v.value]));
+  };
+  return { allow, run, values, uri: () => uri, saved: () => JSON.parse(readFileSync(file, 'utf8')).document };
+};
+
+describe('BasicCAD, what stands in the file', () => {
+  // Any program: these need no browser, and starting this one as a browser would fail.
+  const cad = useBasicCad(process.execPath);
+  it('reads variables, formulas and presets, and guesses nothing', async () => {
+    await cad.allow(plate({
+      variables: [
+        { name: 'thickness', expression: '20' }, { name: 'wall', expression: '2.5', pub: { type: 'length', label: 'Wall' } }, { name: 'half', expression: '-(thickness + 2*wall)/2' },
+        { name: 'slope', expression: 'thickness*sin(30)' }, { name: 'Mass', expression: '7' }, { name: 'loop', expression: 'loop + 1' }, { name: 'odd', expression: 'thickness ^ 2' },
+      ], presets: [{ id: 'c1', name: 'Thick', values: { thickness: '40' } }],
+    }));
+    const read = await cad.run(['thickness', 'wall', 'half', 'slope', 'variable:Mass']);
+    expect(read.values).toEqual([
+      { name: 'thickness', value: 20, unit: '' }, { name: 'wall', value: 2.5, unit: 'mm' }, { name: 'half', value: -12.5, unit: '' },
+      { name: 'slope', value: expect.closeTo(10, 9), unit: '' }, { name: 'variable:Mass', value: 7, unit: '' },
+    ]);
+    expect(await cad.values(['half'], { configuration: 'Thick' })).toEqual({ half: -22.5 });
+    for (const [name, why] of [['loop', /itself/], ['odd', /cannot compute/], ['nothing', /no variable/]] as const) {
+      expect(await cad.run([name])).toMatchObject({ ok: false, code: 'NO_VALUE', message: expect.stringMatching(why) });
+    }
+    expect((await cad.run(['half'], { configuration: 'None' })).message).toMatch(/no preset/);
+    const { names } = await link.request({ action: 'names', tool: 'BasicCAD', uri: cad.uri() });
+    expect(names).toEqual(expect.arrayContaining([
+      { name: 'Mass', label: 'Mass', value: null, unit: 'kg', canSet: false }, { name: 'variable:Mass', label: 'Mass', value: 7, unit: '', canSet: true },
+      { name: 'wall', label: 'Wall', value: 2.5, unit: 'mm', canSet: true }, expect.objectContaining({ name: 'half', canSet: false }), expect.objectContaining({ name: 'odd', value: null }),
+    ]));
+  });
+  it('gives no mass without a chosen material, and none of an assembly', async () => {
+    await cad.allow(plate({ material: null }));
+    expect(await cad.run(['Mass'])).toMatchObject({ ok: false, code: 'NO_VALUE', message: expect.stringMatching(/no material/) });
+    expect((await link.request({ action: 'names', tool: 'BasicCAD', uri: cad.uri() })).names.map((n: any) => n.name)).not.toContain('Mass');
+    await cad.allow({ magic: 'BROWSER-CAD-ASSEMBLY', assembly: {} });
+    expect(await cad.run(['Volume'])).toMatchObject({ ok: false, code: 'NO_VALUE', message: expect.stringMatching(/assembl/) });
+  });
+  it('changes nothing without permission, and refuses what the design does not allow', async () => {
+    const design = plate({ variables: [{ name: 'thickness', expression: '20', pub: { type: 'length', min: 5, max: 50 } }, { name: 'twice', expression: 'thickness*2' }, { name: 'count', expression: '3', pub: { type: 'count' } }] });
+    const set = (name: string, value: number, unit: string) => cad.run([], { inputs: [{ name, value, unit }] });
+    await cad.allow(design);
+    expect((await set('thickness', 0.02, 'm')).ok).toBe(true);
+    expect(await set('thickness', 0.03, 'm')).toMatchObject({ code: 'CHANGE_NOT_APPROVED', message: expect.stringMatching(/20 in the design and 30 in the model/) });
+    await cad.allow(design, true);
+    expect((await set('thickness', 0.06, 'm')).message).toMatch(/range/);
+    expect((await set('thickness', 30, '')).message).toMatch(/no unit/);
+    expect((await set('thickness', 1, 'kg')).message).toMatch(/does not fit/);
+    expect((await set('twice', 50, 'mm')).message).toMatch(/formula/);
+    expect((await set('count', 4, 'mm')).message).toMatch(/plain number/);
+    expect(await link.request({ action: 'feedback', tool: 'BasicCAD', uri: cad.uri(), items: [{ name: 'R-1', text: 'TRUE' }] })).toMatchObject({ ok: false, code: 'NO_RESULTS' });
+    expect(cad.saved()).toEqual(design.document);
+  });
+  it('reads the panel as exactly as it is shown, and doubts a mass that does not fit', () => {
+    const { readPanel } = load('./adapters/basiccad.cjs');
+    const panel = (mass: string, volume = '8 in³', small = '131.1 cm³') => `Material\tAluminum 6061\nDensity\t2.7 g/cm³\nMass\t${mass}\nMass\t12.486 oz\nVolume\t${volume}\nVolume\t${small}\nSurface area\t28 in²\nCenter of mass\t(2, -1, 0.5) in\nBounding box\t4 × 2 × 1 in\nCopy`;
+    const { values, messages } = readPanel(panel('353.96 g'), { density: 2700 });
+    expect(values).toMatchObject({ Volume: expect.closeTo(8 * 0.0254 ** 3, 12), Mass: expect.closeTo(0.35396, 6), SurfaceArea: expect.closeTo(28 * 0.0254 ** 2, 12), CenterOfMassY: -0.0254, SizeX: expect.closeTo(0.1016, 12) });
+    expect(messages).toEqual([]);
+    expect(() => readPanel(panel('453.96 g').replace('12.486', '16.01'), { density: 2700 })).toThrow(/not its volume times/);
+    expect(() => readPanel(panel('353.96 stone'), { density: 2700 })).toThrow(/unknown unit/);
+    expect(() => readPanel(panel('0 g', '0 in³', '0.000001 cm³'), null)).toThrow(/so small/);
+  });
+});
+
+const basicCadBrowser = process.env.ADIA_BASICCAD_BROWSER;
+describe.skipIf(!basicCadBrowser)('BasicCAD, the real page', { timeout: 120_000 }, () => {
+  const cad = useBasicCad(basicCadBrowser!);
+  it('measures a plate, writes a variable once BasicCAD could build it, and measures again', async () => {
+    await cad.allow(plate(), true);
+    const outputs = ['Mass', 'Volume', 'SurfaceArea', 'Density', 'CenterOfMassX', 'CenterOfMassY', 'CenterOfMassZ', 'SizeX', 'SizeY', 'SizeZ'];
+    const close = (n: number) => expect.closeTo(n, 9);
+    expect(await cad.values(outputs)).toEqual({
+      Mass: close(0.27), Volume: close(1e-4), SurfaceArea: close(0.016), Density: 2700, CenterOfMassX: close(0.05), CenterOfMassY: close(0.025), CenterOfMassZ: close(0.01), SizeX: close(0.1), SizeY: close(0.05), SizeZ: close(0.02),
+    });
+    const reply = await cad.run(['Mass', 'SizeZ'], { inputs: [{ name: 'thickness', value: 0.03, unit: 'm' }] });
+    expect(reply, JSON.stringify(reply)).toMatchObject({ ok: true, changed: true, values: [{ value: close(0.405), unit: 'kg' }, { value: close(0.03), unit: 'm' }] });
+    expect(cad.saved().variables).toEqual([{ name: 'thickness', expression: '30' }]);
+  });
+  it('inches, a custom density and a preset', async () => {
+    await cad.allow(plate({ units: 'in', width: 4, height: 2, variables: [{ name: 'thickness', expression: '1' }], material: 'custom', density: 3.3, presets: [{ id: 'c1', name: 'Thick', values: { thickness: '2' } }] }));
+    const values = await cad.values(['Mass', 'Volume', 'SizeZ'], { configuration: 'Thick' });
+    expect(values).toEqual({ Volume: expect.closeTo(16 * 0.0254 ** 3, 9), Mass: expect.closeTo(16 * 0.0254 ** 3 * 3300, 4), SizeZ: expect.closeTo(0.0508, 9) });
+  });
+  it('gives no value of a part that cannot be built, and does not save the change that breaks it', async () => {
+    await cad.allow(plate({ features: [{ id: 'f2', type: 'fillet', name: 'Broken fillet', params: { radius: 500, edges: [] }, suppressed: false }] }), true);
+    expect(await cad.run(['Volume'], { inputs: [{ name: 'thickness', value: 0.03, unit: 'm' }] })).toMatchObject({ ok: false, code: 'NO_VALUE', message: expect.stringMatching(/Broken fillet/) });
+    expect(cad.saved().variables[0].expression).toBe('20');
+  });
 });

@@ -120,8 +120,9 @@ export function filePath(uri: string): string {
 
 export const fileName = (uri: string) => filePath(uri).split(/[\\/]/).pop() ?? uri;
 
-export const quantityText = (value: unknown, unit?: string | null) =>
-    `${typeof value === 'number' ? Number(value.toPrecision(10)) : String(value)}${unit ? ` ${unit}` : ''}`;
+/** A tool may list a value it computes only when it is asked for: null. */
+export const quantityText = (value: unknown, unit?: string | null) => value == null ? `computed when checked${unit ? `, in ${unit}` : ''}`
+    : `${typeof value === 'number' ? Number(value.toPrecision(10)) : String(value)}${unit ? ` ${unit}` : ''}`;
 
 export const inputsOf = (design: Design): DesignQuantity[] => design.values
     .filter(item => item.direction === 'toDesign' && typeof item.value === 'number')

@@ -272,7 +272,7 @@
 .v2-param-old { color: var(--text-muted); }
 .v2-param-new { margin-left: 6px; color: var(--status-success); }
 /* The relationship whose element is selected, and the elements a new relationship may reach. */
-.v2-edge-selected path.react-flow__edge-path { stroke: var(--diagram-node-selected); stroke-width: 2; }
+.react-flow__edge.v2-edge.v2-edge-selected path.react-flow__edge-path { stroke: var(--diagram-node-selected); stroke-width: 2; }
 .v2-relate-list { height: 200px; flex: none; border: 1px solid var(--border-default); border-radius: 4px; }
 .v2-check input { margin: 0; }
 /* Libraries tab. */
@@ -292,3 +292,8 @@
 .v2-lib-form select { min-width: 180px; }
 /* The fields of an element, switched off as one for a library element. */
 .v2-fieldset { display: contents; border: 0; margin: 0; padding: 0; min-width: 0; }
+/* Forming a line: the grips are invisible, the handles of the line clicked last are not. */
+.v2-line-grip { stroke: transparent; stroke-width: 14; pointer-events: stroke; }
+.v2-line-handle { fill: var(--surface-canvas); stroke: var(--diagram-node-selected); stroke-width: 1.5; pointer-events: all; cursor: move; }
+.v2-line-end { fill: var(--diagram-node-selected); }
+.v2-line-label { cursor: move; }

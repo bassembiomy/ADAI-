@@ -170,7 +170,7 @@ describe('tool host', () => {
   it('lists the built-in tools with a reason when one is missing, and SolidWorks only for Windows', async () => {
     const { tools } = await link.request({ action: 'tools' });
     const by = Object.fromEntries(tools.map((t: any) => [t.name, t]));
-    expect(Object.keys(by)).toEqual(expect.arrayContaining(['SolidWorks', 'MATLAB', 'GNU Octave', 'FreeCAD']));
+    expect(Object.keys(by)).toEqual(expect.arrayContaining(['SolidWorks', 'MATLAB', 'GNU Octave', 'FreeCAD', 'BasicCAD']));
     for (const t of tools) expect(t.available || !!t.reason, t.name).toBe(true);
     if (process.platform !== 'win32') expect(by.SolidWorks).toMatchObject({ available: false, reason: expect.stringMatching(/Windows/) });
   });

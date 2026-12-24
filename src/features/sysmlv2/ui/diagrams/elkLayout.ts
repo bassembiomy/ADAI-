@@ -47,7 +47,7 @@ const elk = () => (engine ??= typeof Worker === 'undefined' ? inPage() : inWorke
 const PORT_OUT = 6.5;
 const portMiddle = (index: number) => 38.5 + index * 24;
 const portSide = (port: PortData): 'left' | 'right' => (port.direction === 'out' ? 'right' : 'left');
-const hasSidePorts = (node: DiagramNode) => node.shape !== 'port' && node.ports.length > 0;
+export const hasSidePorts = (node: DiagramNode) => node.shape !== 'port' && node.ports.length > 0;
 /** The package symbol is drawn below its tab. */
 const tab = (node: DiagramNode) => (node.shape === 'package' ? 14 : 0);
 const UPWARD = ['subclassification', 'typing', 'subsetting', 'redefinition'];
@@ -101,7 +101,7 @@ export function obstaclesOf({ nodes }: Projection, placed: Pick<Routed, 'positio
     };
 }
 
-function anchor(node: DiagramNode, box: Rect, handle: string | undefined, other: Rect, ports: Routed['ports']): Anchor {
+export function anchor(node: DiagramNode, box: Rect, handle: string | undefined, other: Rect, ports: Routed['ports']): Anchor {
     const port = hasSidePorts(node) ? node.ports.find(item => item.id === handle) : undefined;
     if (port) {
         const side = portSide(port);
@@ -117,7 +117,7 @@ function anchor(node: DiagramNode, box: Rect, handle: string | undefined, other:
     return other.x + other.width / 2 >= middle.x ? { x: box.x + box.width, y: middle.y, side: 'right' } : { x: box.x, y: middle.y, side: 'left' };
 }
 
-const longestMiddle = (points: Point[]): Point => {
+export const longestMiddle = (points: Point[]): Point => {
     let best = 0;
     let at = points[0];
     for (let i = 1; i < points.length; i++) {
@@ -293,6 +293,7 @@ export async function layoutDiagram(projection: Projection, moved: Record<string
         placed.ports[node.id] = Object.fromEntries(node.ports.map((port, index) => [port.id, placed.ports[node.id]?.[port.id] ?? portMiddle(index)]));
     }
     const positions = { ...placed.positions };
+    const before = nodeBoxes(nodes, positions, new Map(sizes));
     const userMoved = nodes.filter(node => moved[node.id]);
     for (const node of userMoved) positions[node.id] = { x: moved[node.id].x, y: moved[node.id].y };
     if (userMoved.length) {
@@ -316,7 +317,12 @@ export async function layoutDiagram(projection: Projection, moved: Record<string
         const target = byId.get(edge.target);
         if (!source || !target) continue;
         const { others, ends, labels } = obstacles(edge);
-        const ready = userMoved.length ? undefined : placed.routes[edge.id];
+        // A line whose ends are where ELK put them stays as it is when another symbol was moved.
+        const still = [edge.source, edge.target].every(id => {
+            const [was, is] = [before.get(id)!, boxes.get(id)!];
+            return (['x', 'y', 'width', 'height'] as const).every(key => Math.abs(was[key] - is[key]) < 0.5);
+        });
+        const ready = still ? placed.routes[edge.id] : undefined;
         // ELK's route is kept unless it runs through a symbol or a port name.
         const clean = ready && !ready.some((point, i) => i > 0 && [...others, ...labels].some(box => crosses(ready[i - 1], point, box)));
         const points = clean ? ready : route(
