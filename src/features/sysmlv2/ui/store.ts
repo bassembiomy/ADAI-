@@ -202,8 +202,8 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
     /** Stores new files in the project and in the cache; layouts and selection follow renamed ids. */
     function commit(files: KernelFile[], idMap?: Record<string, string>, extras?: ModelExtras, rebase?: (project: SysmlV2Project) => SysmlV2Project) {
         revision++;
-        // Nested diagram symbols are keyed `owner/child`.
-        const moved = (id: string) => idMap ? id.split('/').map(part => idMap[part] ?? part).join('/') : id;
+        // Nested diagram symbols are keyed `owner/child`, lines `line:<element>:<end>`.
+        const moved = (id: string) => idMap ? id.split(/([/:])/).map(part => idMap[part] ?? part).join('') : id;
         set({
             files, canUndo: past.length > 0, canRedo: future.length > 0,
             selectionId: state.selectionId && moved(state.selectionId), viewId: state.viewId && moved(state.viewId),

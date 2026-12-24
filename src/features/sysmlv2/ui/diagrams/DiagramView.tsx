@@ -14,7 +14,8 @@ import { Actions, ElementMenu, useRemoval, type MenuAction } from '../ElementMen
 import { AskUsage, RelateDialog, relate } from '../RelateDialog';
 import { marksOf } from '../problemList';
 import { creatableKinds, offeredKinds, sectionsFor } from '../offers';
-import { Canvas } from './Canvas';
+import { Canvas, type DrawnLine } from './Canvas';
+import { restyle } from './lineShape';
 import { BrowserView, GeometryView, GridView, SequenceView } from './TextualViews';
 import { relationOptions, removalOf, type RelationOption } from './relations';
 import { exposeOnView, showCreated } from './onView';
@@ -26,6 +27,7 @@ import {
 const OVERVIEW = '__overview__';
 const PARTS_KEY = 'adia.sysmlv2.overview.parts';
 const partsAsSymbols = () => { try { return localStorage.getItem(PARTS_KEY) !== 'off'; } catch { return true; } };
+const LINE_STYLES = [{ style: 'rectilinear', text: 'rectilinear' }, { style: 'oblique', text: 'oblique (straight)' }, { style: 'curved', text: 'curved' }] as const;
 const DRAGGED = 'application/x-adia-sysmlv2';
 /** A double-click on any of these is about that thing, not about empty space. */
 const NOT_EMPTY = '.react-flow__node, .react-flow__edge, .react-flow__controls, .react-flow__attribution, button, input, select, textarea, label, a, table, li, .v2-lifeline, .v2-message-line';
@@ -35,7 +37,7 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
     const [options, setOptions] = useState<{ list: RelationOption[]; joined: KernelElement[] } | null>(null);
     const [asking, setAsking] = useState<RelationOption | null>(null);
     const [relating, setRelating] = useState<string | null>(null);
-    const [menu, setMenu] = useState<{ x: number; y: number; elementId?: string; edge?: DiagramEdge } | null>(null);
+    const [menu, setMenu] = useState<{ x: number; y: number; elementId?: string; edge?: DiagramEdge; line?: DrawnLine | null } | null>(null);
     /** The overview draws parts and items as symbols joined to their owner, or lists them inside it. */
     const [partSymbols, setPartSymbols] = useState(partsAsSymbols);
     const { remove, dialog: removalDialog } = useRemoval(store);
@@ -84,6 +86,11 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
     const move = (id: string, position: Layout) => host.onProjectChange(project => ({
         ...project,
         layouts: { ...project.layouts, [layoutKey]: { ...project.layouts[layoutKey], [id]: position } },
+    }));
+
+    const relayout = (change: (now: Record<string, Layout>) => Record<string, Layout>) => host.onProjectChange(project => ({
+        ...project,
+        layouts: { ...project.layouts, [layoutKey]: change(project.layouts[layoutKey] ?? {}) },
     }));
 
     const connect = (source: string, target: string, sourceHandle: string | null, targetHandle: string | null) => {
@@ -193,6 +200,22 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
         ];
     };
 
+    /** How the line is drawn: not part of the model, so also for what is read only. */
+    const lineActions = (line: DrawnLine | null): MenuAction[] => {
+        if (!line) return [];
+        const { ends, points, entry, save } = line;
+        const now = entry?.line?.style ?? 'rectilinear';
+        const label = { x: entry?.x ?? 0, y: entry?.y ?? 0 };
+        return [
+            ...LINE_STYLES.filter(item => item.style !== now).map(({ style, text }) => ({
+                label: `Line style: ${text}`, testId: `v2-line-${style}`, run: () => save({ ...label, line: restyle(ends, points, entry?.line, style) }),
+            })),
+            ...(entry?.line?.points.length && now !== 'rectilinear' ? [{ label: 'Remove all bends', testId: 'v2-line-straighten', run: () => save({ ...label, line: { ...entry.line!, points: [] } }) }] : []),
+            ...(label.x || label.y ? [{ label: 'Reset label position', testId: 'v2-line-label-reset', run: () => save({ ...entry, x: 0, y: 0 }) }] : []),
+            ...(entry?.line ? [{ label: 'Reset line to automatic route', testId: 'v2-line-reset', run: () => save(null) }] : []),
+        ];
+    };
+
     const createView = async (newViewKind: ViewKind) => {
         const viewKind = kinds.find(item => item.metaclass === 'ViewUsage');
         if (!viewKind) return store.notify('The kernel catalogue has no view usage.');
@@ -227,9 +250,9 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
     else if (kind === 'BrowserView') body = <BrowserView {...textual} />;
     else if (!projection.nodes.length) body = <p className="v2-empty">{view ? 'This view exposes nothing yet. Drag an element here from the model tree.' : 'The model has no elements to draw yet. Double-click here or use the palette to create one.'}</p>;
     else {
-        body = <Canvas key={layoutKey} projection={drawn} layout={layout} selectionId={selectionId} onSelect={select} onOpen={open} onMove={move} onConnect={connect}
+        body = <Canvas key={layoutKey} projection={drawn} layout={layout} selectionId={selectionId} onSelect={select} onOpen={open} onMove={move} onLayout={relayout} onConnect={connect}
             onNodeMenu={stateContext ? undefined : (id, at) => { store.select(id); setMenu({ ...at, elementId: id }); }}
-            onEdgeMenu={stateContext ? undefined : (edge, at) => { if (edge.elementId) store.select(edge.elementId); setMenu({ ...at, edge }); }}
+            onEdgeMenu={(edge, at, line) => { if (edge.elementId) store.select(edge.elementId); setMenu({ ...at, edge, line }); }}
             readOnly={kind === 'StateTransitionView'} onFlow={instance => { flow.current = instance; }}
             marks={marksOf(diagnostics, byId).inside} show={reveal} onShown={store.shown} />;
     }
@@ -303,7 +326,7 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
             )}
             {menu?.edge && (
                 <Popup key={`${menu.x}:${menu.y}`} x={menu.x} y={menu.y} onClose={() => setMenu(null)} className="v2-popup ui-card" role="menu" aria-label="Relationship menu" data-testid="v2-edge-menu">
-                    <Actions actions={edgeActions(menu.edge)} onClose={() => setMenu(null)} />
+                    <Actions actions={[...(stateContext ? [] : edgeActions(menu.edge)), ...lineActions(menu.line ?? null)]} onClose={() => setMenu(null)} />
                 </Popup>
             )}
             {removalDialog}

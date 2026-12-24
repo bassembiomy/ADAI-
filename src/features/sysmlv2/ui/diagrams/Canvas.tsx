@@ -7,14 +7,16 @@ import { NotationMarkers, markerId } from '../notation/Markers';
 import { NotationNode } from '../notation/NotationNode';
 import { EDGE_STYLES } from '../notation/notation';
 import { autoLayout } from './layout';
-import { layoutDiagram, nodeBoxes, type Routed } from './elkLayout';
-import { RoutedEdge } from './RoutedEdge';
+import { ancestorsOf, layoutDiagram, longestMiddle, nodeBoxes, type Routed } from './elkLayout';
+import { LineEdge, type LineData } from './LineEdge';
+import { lineEnds, lineKey, linePoints, withLine, type LineEnds as Ends } from './lineShape';
+import type { Point } from './router';
 import { showReadably } from './readable';
 import type { Mark } from '../problemList';
 import type { DiagramEdge, DiagramNode, Projection } from './projection';
 
 const nodeTypes = { sysml: NotationNode };
-const edgeTypes = { routed: RoutedEdge };
+const edgeTypes = { line: LineEdge };
 const elementOf = (node: Node) => (node.data as unknown as DiagramNode).element?.id ?? null;
 
 /**
@@ -36,17 +38,22 @@ function LineEnds({ ids, computed, nodes }: { ids: string[]; computed: Node[]; n
     return null;
 }
 
-export function Canvas({ projection, layout, selectionId, onSelect, onOpen, onMove, onConnect, onNodeMenu, onEdgeMenu, readOnly, onFlow, marks, show, onShown }: {
+/** A line as it is drawn now, for commands of its menu. */
+export interface DrawnLine { ends: Ends; points: Point[]; entry?: Layout; save: (entry: Layout | null) => void }
+
+export function Canvas({ projection, layout, selectionId, onSelect, onOpen, onMove, onLayout, onConnect, onNodeMenu, onEdgeMenu, readOnly, onFlow, marks, show, onShown }: {
     projection: Projection;
     layout: Record<string, Layout>;
     selectionId: string | null;
     onSelect: (id: string | null) => void;
     onOpen: (id: string) => void;
     onMove: (id: string, position: Layout) => void;
+    /** Replaces the layout of the view, after a line was formed. */
+    onLayout: (change: (layout: Record<string, Layout>) => Record<string, Layout>) => void;
     onConnect: (source: string, target: string, sourceHandle: string | null, targetHandle: string | null) => void;
     /** Right-click on a symbol or a line; `at` is the pointer in the window. */
     onNodeMenu?: (elementId: string, at: { x: number; y: number }) => void;
-    onEdgeMenu?: (edge: DiagramEdge, at: { x: number; y: number }) => void;
+    onEdgeMenu?: (edge: DiagramEdge, at: { x: number; y: number }, line: DrawnLine | null) => void;
     readOnly?: boolean;
     /** The flow, for turning a screen position into a diagram position; null once it is gone. */
     onFlow?: (instance: ReactFlowInstance | null) => void;
@@ -66,7 +73,8 @@ export function Canvas({ projection, layout, selectionId, onSelect, onOpen, onMo
     }, [projection, layout]);
     const placed = routed?.result;
     const current = routed?.projection === projection && routed?.layout === layout;
-    const [dragging, setDragging] = useState(false);
+    const [dragged, setDragged] = useState<string | null>(null);
+    const [activeLine, setActiveLine] = useState<string | null>(null);
     const flow = useRef<ReactFlowInstance | null>(null);
     const [ready, setReady] = useState(false);
     useEffect(() => () => onFlow?.(null), []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -125,22 +133,59 @@ export function Canvas({ projection, layout, selectionId, onSelect, onOpen, onMo
         if (hidden) void showReadably(flow.current, '.v2-canvas', [...boxes.values()]);
     }, [current, projection, placed, layout]);
 
-    const edges: Edge[] = useMemo(() => projection.edges.map(edge => {
-        const style = EDGE_STYLES[edge.kind];
-        const points = current && !dragging ? placed!.routes[edge.id] : undefined;
-        return {
-            id: edge.id, source: edge.source, target: edge.target,
-            sourceHandle: edge.sourceHandle ?? undefined, targetHandle: edge.targetHandle ?? undefined,
-            ...(points ? { type: 'routed', data: { points, labelAt: placed!.labels[edge.id] } } : { type: 'smoothstep' }),
-            className: `v2-edge v2-edge-${edge.kind}${style.dashed ? ' v2-edge-dashed' : ''}${edge.elementId && edge.elementId === selectionId ? ' v2-edge-selected' : ''}`,
-            interactionWidth: 14,
-            label: [style.label, edge.label].filter(Boolean).join(' ') || undefined,
-            markerStart: style.markerStart ? markerId(style.markerStart) : undefined,
-            markerEnd: style.markerEnd ? markerId(style.markerEnd) : undefined,
-        };
-    }), [projection, placed, current, dragging, selectionId]);
-
     const edgeOf = (id: string) => projection.edges.find(edge => edge.id === id);
+    const byId = useMemo(() => new Map(projection.nodes.map(node => [node.id, node])), [projection]);
+    const above = useMemo(() => ancestorsOf(projection.nodes), [projection]);
+    const boxesOf = (positions: Record<string, Layout>) => nodeBoxes(projection.nodes, { ...placed!.positions, ...positions }, placed!.sizes);
+    const form = (id: string, entry: Layout | null) => {
+        const edge = edgeOf(id);
+        if (edge && placed) onLayout(now => withLine(now, edge, entry, projection.nodes, { ...placed.positions, ...now }));
+    };
+    /** A formed line where its symbols are now; null for an automatic one. */
+    const formed = (edge: DiagramEdge, boxes: ReturnType<typeof nodeBoxes>, active: boolean): LineData | null => {
+        const entry = layout[lineKey(edge.id)];
+        const ends = entry?.line && lineEnds(edge, byId, above, boxes, placed!.ports);
+        if (!ends) return null;
+        const { points } = linePoints(ends, entry.line!);
+        return { points, labelAt: longestMiddle(points), ends, entry, active, onForm: form, onActivate: setActiveLine };
+    };
+    const settled: Edge[] = useMemo(() => {
+        const known = routed?.projection === projection;
+        const boxes = known ? boxesOf(layout) : null;
+        // Until the new routes are there, the lines of symbols that did not move stay as they are.
+        const moving = new Set(projection.nodes.filter(node => node.id === dragged || known && (layout[node.id]?.x !== routed!.layout[node.id]?.x || layout[node.id]?.y !== routed!.layout[node.id]?.y)).map(node => node.id));
+        const moves = (id: string) => moving.has(id) || [...above(id)].some(item => moving.has(item));
+        return projection.edges.map(edge => {
+            const style = EDGE_STYLES[edge.kind];
+            const active = edge.id === activeLine;
+            let line = boxes && formed(edge, boxes, active);
+            const points = boxes && !line && !(moving.size && (moves(edge.source) || moves(edge.target))) ? placed!.routes[edge.id] : undefined;
+            const ends = points && lineEnds(edge, byId, above, boxes!, placed!.ports);
+            if (ends) line = { points, labelAt: placed!.labels[edge.id], ends, entry: layout[lineKey(edge.id)], active, onForm: form, onActivate: setActiveLine };
+            return {
+                id: edge.id, source: edge.source, target: edge.target,
+                sourceHandle: edge.sourceHandle ?? undefined, targetHandle: edge.targetHandle ?? undefined,
+                ...(line ? { type: 'line', data: line as unknown as Record<string, unknown> } : { type: 'smoothstep' }),
+                className: `v2-edge v2-edge-${edge.kind}${style.dashed ? ' v2-edge-dashed' : ''}${edge.elementId && edge.elementId === selectionId ? ' v2-edge-selected' : ''}`,
+                interactionWidth: 14,
+                // The handles at its ends lie on the symbols, above the places where new lines start.
+                ...(active ? { zIndex: 2000 } : {}),
+                label: [style.label, edge.label].filter(Boolean).join(' ') || undefined,
+                markerStart: style.markerStart ? markerId(style.markerStart) : undefined,
+                markerEnd: style.markerEnd ? markerId(style.markerEnd) : undefined,
+            };
+        });
+    }, [projection, routed, layout, dragged, selectionId, activeLine]); // eslint-disable-line react-hooks/exhaustive-deps
+    // While a symbol is dragged the formed lines follow it.
+    const edges = useMemo(() => {
+        if (!dragged || !placed || !settled.some(edge => edge.type === 'line' && (edge.data as unknown as LineData).entry?.line)) return settled;
+        const boxes = boxesOf(Object.fromEntries(nodes.map(node => [node.id, node.position])));
+        return settled.map(edge => {
+            const drawn = edgeOf(edge.id);
+            const line = drawn && edge.type === 'line' && formed(drawn, boxes, edge.id === activeLine);
+            return line ? { ...edge, data: line as unknown as Record<string, unknown> } : edge;
+        });
+    }, [settled, dragged, nodes]); // eslint-disable-line react-hooks/exhaustive-deps
     return (
         <ReactFlowProvider>
             <NotationMarkers />
@@ -148,9 +193,9 @@ export function Canvas({ projection, layout, selectionId, onSelect, onOpen, onMo
                 nodesConnectable={!readOnly} nodesDraggable deleteKeyCode={null} zoomOnDoubleClick={false}
                 onNodesChange={(changes: NodeChange[]) => setNodes(current => applyNodeChanges(changes, current))}
                 onInit={instance => { flow.current = instance as unknown as ReactFlowInstance; onFlow?.(flow.current); setReady(true); }}
-                onNodeDragStart={() => setDragging(true)}
-                onNodeClick={(_, node) => onSelect(elementOf(node))}
-                onEdgeClick={(_, edge) => { const id = edgeOf(edge.id)?.elementId; if (id) onSelect(id); }}
+                onNodeDragStart={(_, node) => setDragged(node.id)}
+                onNodeClick={(_, node) => { setActiveLine(null); onSelect(elementOf(node)); }}
+                onEdgeClick={(_, edge) => { setActiveLine(edge.id); const id = edgeOf(edge.id)?.elementId; if (id) onSelect(id); }}
                 onNodeContextMenu={(event, node) => {
                     const id = elementOf(node);
                     if (!id || !onNodeMenu) return;
@@ -161,11 +206,13 @@ export function Canvas({ projection, layout, selectionId, onSelect, onOpen, onMo
                     const drawn = edgeOf(edge.id);
                     if (!drawn || !onEdgeMenu) return;
                     event.preventDefault();
-                    onEdgeMenu(drawn, { x: event.clientX, y: event.clientY });
+                    setActiveLine(edge.id);
+                    const line = edge.type === 'line' ? edge.data as unknown as LineData : null;
+                    onEdgeMenu(drawn, { x: event.clientX, y: event.clientY }, line && { ends: line.ends, points: line.points, entry: line.entry, save: entry => form(edge.id, entry) });
                 }}
-                onPaneClick={() => onSelect(null)}
+                onPaneClick={() => { setActiveLine(null); onSelect(null); }}
                 onNodeDoubleClick={(_, node) => { const id = elementOf(node); if (id) onOpen(id); }}
-                onNodeDragStop={(_, node) => { setDragging(false); onMove(node.id, { x: Math.round(node.position.x), y: Math.round(node.position.y) }); }}
+                onNodeDragStop={(_, node) => { setDragged(null); onMove(node.id, { x: Math.round(node.position.x), y: Math.round(node.position.y) }); }}
                 onConnect={(connection: Connection) => onConnect(connection.source, connection.target, connection.sourceHandle, connection.targetHandle)}>
                 <LineEnds ids={withPorts} computed={computed} nodes={nodes} />
                 <Background />

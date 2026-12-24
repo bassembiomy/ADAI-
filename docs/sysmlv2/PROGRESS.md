@@ -139,3 +139,9 @@
   Limits: a usage and its new definition are two undo steps, as are a usage and its appearance on a saved view.
   Checks: v2 and kernel host code tests 608 passed, 18 skipped (tool host tests that need a tool not installed here), v2 browser tests 44/44 (Chromium), tsc and theme pass; help tests: the same 5
   failures as before. Windows not tried.
+- 2026-12-24, user request: lines of a diagram formed by hand, as in Cameo. Drag a segment (Shift: half of it), a bend, an end along the border of its
+  symbol, or the label; menu of a line: rectilinear, oblique, curved, remove bends, reset label, reset to the automatic route. Pure geometry in
+  `diagrams/lineShape.ts`, gestures in `LineEdge.tsx`. Stored per view in `layouts` under `line:<edge id>` (bends relative to the innermost symbol that
+  holds both ends), so versions and renames carry it. Forming a line fixes the place of its two symbols. Moving a symbol no longer reroutes the lines
+  of the others. Limits: a port cannot be moved along its symbol, an end cannot be dragged to another element, and (as with moved symbols) Undo does
+  not take a formed line back. Acceptance: lineShape.test.ts, sysmlv2-ui/lines.spec.ts.

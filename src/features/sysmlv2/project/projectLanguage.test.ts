@@ -9,7 +9,7 @@ const save = (language: 'sysml-v1' | 'sysml-v2', sysmlV2 = createDefaultSysmlV2P
 
 describe('modeling language in a project file', () => {
   it('round-trips a v2 project', () => {
-    const project = { ...createDefaultSysmlV2Project(), layouts: { view: { e: { x: 1, y: 2 } } }, stateMachines: { c: { states: [] } } };
+    const project = { ...createDefaultSysmlV2Project(), layouts: { view: { e: { x: 1, y: 2 }, 'line:c': { x: 0, y: 0, line: { style: 'curved' as const, points: [{ x: 3, y: 4 }], from: { side: 'left' as const, at: 0.5 }, to: { side: 'top' as const, at: 0.2 } } } } }, stateMachines: { c: { states: [] } } };
     const file = save('sysml-v2', project);
     expect(validateImportedJson(file).isValid).toBe(true);
     expect(readProjectLanguage(file)).toEqual({ language: 'sysml-v2', sysmlV2: project });
@@ -27,6 +27,7 @@ describe('modeling language in a project file', () => {
     ['files of the wrong shape', { modelingLanguage: 'sysml-v2', sysmlV2: { files: [{ path: 'a' }], layouts: {}, stateMachines: {}, runs: [] } }],
     ['repeated path', { modelingLanguage: 'sysml-v2', sysmlV2: { files: [{ path: 'a', text: '' }, { path: 'a', text: '' }], layouts: {}, stateMachines: {}, runs: [] } }],
     ['bad layout', { modelingLanguage: 'sysml-v2', sysmlV2: { ...createDefaultSysmlV2Project(), layouts: { v: { e: { x: 'a' } } } } }],
+    ['bad line', { modelingLanguage: 'sysml-v2', sysmlV2: { ...createDefaultSysmlV2Project(), layouts: { v: { 'line:e': { x: 0, y: 0, line: { style: 'oblique', points: [{ x: 1 }] } } } } } }],
     ['v2 content in a v1 file', { sysmlV2: createDefaultSysmlV2Project() }],
   ])('rejects %s', (_label, fields) => {
     const file = { projectName: 'P', ...fields };

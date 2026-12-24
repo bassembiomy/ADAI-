@@ -3,7 +3,20 @@ import type { KernelFile } from '../client/types';
 
 export type ModelingLanguage = 'sysml-v1' | 'sysml-v2';
 
-export interface Layout { x: number; y: number; w?: number; h?: number }
+export interface Layout { x: number; y: number; w?: number; h?: number; line?: LineShape }
+
+/** Where a line leaves a symbol: the side and how far along it (0 to 1, from the top or the left). */
+export interface Attachment { side: 'left' | 'right' | 'top' | 'bottom'; at: number }
+/**
+ * A line the user formed. It is kept in the layout of its view under `line:<edge id>`; the x and y of that entry say how
+ * far its label was moved. The bends are relative to the innermost symbol that holds both ends, so they move along with it.
+ */
+export interface LineShape {
+  style: 'rectilinear' | 'oblique' | 'curved';
+  points: { x: number; y: number }[];
+  from: Attachment;
+  to: Attachment;
+}
 
 export interface SysmlV2Project {
   files: KernelFile[];
@@ -61,6 +74,11 @@ export function createDefaultSysmlV2Project(): SysmlV2Project {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
+const isPlace = (value: unknown) => isRecord(value) && Number.isFinite(value.x) && Number.isFinite(value.y);
+const isAttachment = (value: unknown) => isRecord(value) && ['left', 'right', 'top', 'bottom'].includes(value.side as string) && Number.isFinite(value.at);
+const isLine = (value: unknown) => value === undefined || isRecord(value) && ['rectilinear', 'oblique', 'curved'].includes(value.style as string)
+  && Array.isArray(value.points) && value.points.every(isPlace) && isAttachment(value.from) && isAttachment(value.to);
+
 /** Errors of the language fields of a project payload; empty when the payload is acceptable. */
 export function modelingLanguageErrors(payload: Record<string, unknown>): string[] {
   const language = payload.modelingLanguage;
@@ -89,8 +107,8 @@ export function modelingLanguageErrors(payload: Record<string, unknown>): string
     });
   }
   if (!isRecord(project.layouts) || !Object.values(project.layouts).every(view => isRecord(view)
-    && Object.values(view).every(box => isRecord(box) && Number.isFinite(box.x) && Number.isFinite(box.y)))) {
-    errors.push("Field 'sysmlV2.layouts' must map views to element positions with numeric x and y.");
+    && Object.values(view).every(box => isPlace(box) && isLine((box as Record<string, unknown>).line)))) {
+    errors.push("Field 'sysmlV2.layouts' must map views to element positions with numeric x and y, and lines to their bends.");
   }
   if (!isRecord(project.stateMachines) || !Object.values(project.stateMachines).every(isRecord)) {
     errors.push("Field 'sysmlV2.stateMachines' must be an object of state machine snapshots.");
