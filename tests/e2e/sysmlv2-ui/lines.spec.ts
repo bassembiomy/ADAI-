@@ -138,3 +138,41 @@ test('an end is led to another side of its symbol', async ({ page }) => {
   expect(Math.abs(end.x - symbol.x - symbol.width)).toBeLessThan(3);
   expect(Math.abs(end.y - symbol.y - symbol.height / 2)).toBeLessThan(8);
 });
+
+test('undo and redo take a moved symbol and a formed line back, and show their diagram', async ({ page }) => {
+  await openView(page, 'wiring : Interconnection View');
+  const edge = page.locator('.react-flow__edge.v2-edge-connection');
+  const automatic = await restingPath(edge);
+  const symbol = page.locator('.react-flow__node', { hasText: 'sink' }).last();
+  const place = () => symbol.evaluate(node => (node as HTMLElement).style.transform);
+  const from = await place();
+  const box = (await symbol.boundingBox())!;
+  await drag(page, { x: box.x + box.width / 2, y: box.y + 12 }, 0, 60);
+  await expect.poll(place).not.toBe(from);
+  const to = await place();
+  const followed = await restingPath(edge);
+  // Beside the label, which stands in the middle.
+  const line = await longest(edge);
+  await drag(page, { x: line.x - 90, y: line.y }, 0, 70);
+  await expect.poll(() => pathOf(edge)).not.toBe(followed);
+  const formed = await restingPath(edge);
+
+  await page.keyboard.press('Control+z');
+  await expect.poll(() => pathOf(edge)).toBe(followed);
+  expect(await place()).toBe(to);
+  await page.getByTestId('v2-undo').click();
+  await expect.poll(place).toBe(from);
+  await expect.poll(() => pathOf(edge)).toBe(automatic);
+  // From another view and another tab: the diagram that changes is opened.
+  await page.getByTestId('v2-view-select').selectOption({ label: 'defs : General View' });
+  await page.getByTestId('v2-tab-problems').click();
+  await page.getByTestId('v2-redo').click();
+  await expect.poll(place).toBe(to);
+  await page.keyboard.press('Control+y');
+  await expect.poll(() => pathOf(edge)).toBe(formed);
+  await expect(page.getByTestId('v2-redo')).toBeDisabled();
+  // The step before them is the text edit.
+  for (let i = 0; i < 3; i++) await page.getByTestId('v2-undo').click();
+  await page.getByTestId('v2-tab-text').click();
+  await expect(page.getByTestId('v2-text-editor')).not.toHaveValue(model);
+});

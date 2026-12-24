@@ -4,7 +4,7 @@ import type { ReactFlowInstance } from '@xyflow/react';
 import type { KernelElement, KindInfo } from '../../client/types';
 import type { Layout } from '../../project/types';
 import type { SysmlV2HostProps } from '../../project/host';
-import { useSysmlV2Model, type ModelStore } from '../store';
+import { OVERVIEW, useSysmlV2Model, type ModelStore } from '../store';
 import { ancestors, appendedBody, childrenOf, defaultOwner, displayName, isDefinition, isPackage, quoteName, referenceName, isReadOnly, userFiles } from '../model';
 import { openNativeStateMachine, stateDefinitionOf } from '../stateMachine';
 import { COMPOSABLE, notationFor } from '../notation/notation';
@@ -24,7 +24,6 @@ import {
     relatedTo, stateProjection, viewKindOf, withOwnedUsages, type DiagramEdge, type Projection, type ViewKind,
 } from './projection';
 
-const OVERVIEW = '__overview__';
 const PARTS_KEY = 'adia.sysmlv2.overview.parts';
 const partsAsSymbols = () => { try { return localStorage.getItem(PARTS_KEY) !== 'off'; } catch { return true; } };
 const LINE_STYLES = [{ style: 'rectilinear', text: 'rectilinear' }, { style: 'oblique', text: 'oblique (straight)' }, { style: 'curved', text: 'curved' }] as const;
@@ -83,15 +82,8 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
     const layoutKey = view?.id ?? OVERVIEW;
     const stored = host.project.layouts[layoutKey];
     const layout = useMemo(() => stored ?? {}, [stored]);
-    const move = (id: string, position: Layout) => host.onProjectChange(project => ({
-        ...project,
-        layouts: { ...project.layouts, [layoutKey]: { ...project.layouts[layoutKey], [id]: position } },
-    }));
-
-    const relayout = (change: (now: Record<string, Layout>) => Record<string, Layout>) => host.onProjectChange(project => ({
-        ...project,
-        layouts: { ...project.layouts, [layoutKey]: change(project.layouts[layoutKey] ?? {}) },
-    }));
+    const relayout = (change: (now: Record<string, Layout>) => Record<string, Layout>) => store.arrange(layoutKey, change);
+    const move = (id: string, position: Layout) => relayout(now => ({ ...now, [id]: position }));
 
     const connect = (source: string, target: string, sourceHandle: string | null, targetHandle: string | null) => {
         const resolve = (node: string, handle: string | null) => {

@@ -14,6 +14,9 @@ import { newErrors, problemKey } from './problemList';
 
 export type WorkspaceTab = 'diagram' | 'text' | 'problems' | 'parameters' | 'libraries' | 'matrix' | 'thread' | 'cm';
 
+/** The key of the diagram without a view in `project.layouts`. */
+export const OVERVIEW = '__overview__';
+
 export interface RunProgress { done: number; total: number; name: string }
 
 export interface Notice { text: string; diagnostics: Diagnostic[]; code?: string; references?: unknown[]; reason?: string; fix?: string }
@@ -106,7 +109,10 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
     /** Files handed to the host that it has not shown yet, oldest first. */
     let sent: KernelFile[][] = [];
     /** `idMap` (old id to new id) is what the edit did to element ids, so layouts can follow them back and forth. */
-    type Step = { files: KernelFile[]; idMap?: Record<string, string>; extras?: ModelExtras; base?: BaseChange };
+    type ViewLayout = SysmlV2Project['layouts'][string];
+    /** `layout`: only symbols or lines of one view were arranged; `other` is that view on the other side of the step. */
+    type LayoutChange = { view: string; other?: ViewLayout };
+    type Step = { files: KernelFile[]; idMap?: Record<string, string>; extras?: ModelExtras; base?: BaseChange; layout?: LayoutChange };
     let past: Step[] = [];
     let future: Step[] = [];
     /** Bumped whenever the files change; answers computed for older files are dropped. */
@@ -232,6 +238,22 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
     const extrasNow = (): ModelExtras | undefined => hostProject
         ? { stateMachines: hostProject.stateMachines, layouts: hostProject.layouts } : undefined;
 
+    /** Exchanges the arrangement of a view with the one of `from`; the step for the way back is returned. */
+    const swapLayout = (from: LayoutChange): Step => {
+        const back: LayoutChange = { view: from.view };
+        emit?.(project => {
+            const { [from.view]: now, ...others } = project.layouts;
+            back.other = now;
+            return { ...project, layouts: from.other ? { ...others, [from.view]: from.other } : others };
+        });
+        return { files: state.files, layout: back };
+    };
+    /** Undo and redo of an arrangement show the view they change. */
+    const showArranged = (view: string) => {
+        const viewId = view === OVERVIEW ? null : state.byId.has(view) ? view : state.viewId;
+        set({ canUndo: past.length > 0, canRedo: future.length > 0, viewId, tab: 'diagram' });
+    };
+
     const inverse = (idMap?: Record<string, string>) => idMap && Object.fromEntries(Object.entries(idMap).map(([from, to]) => [to, from]));
 
     const store = {
@@ -342,9 +364,26 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
                 state.files.find(file => file.path === path)!.text);
             return store.edit({ type: 'replaceText', file: path, text });
         },
+        /** Moves symbols or forms lines of a view, as one undoable step. The text stays as it is. */
+        arrange(view: string, change: (now: ViewLayout) => ViewLayout) {
+            const shown = hostProject?.layouts[view] ?? {};
+            if (!emit || JSON.stringify(change(shown)) === JSON.stringify(shown)) return;
+            const layout: LayoutChange = { view };
+            past = [...past.slice(-99), { files: state.files, layout }];
+            future = [];
+            set({ canUndo: true, canRedo: false });
+            emit(project => {
+                layout.other = project.layouts[view];
+                return { ...project, layouts: { ...project.layouts, [view]: change(project.layouts[view] ?? {}) } };
+            });
+        },
         undo() {
             const previous = past.pop();
             if (!previous) return;
+            if (previous.layout) {
+                future.push(swapLayout(previous.layout));
+                return showArranged(previous.layout.view);
+            }
             const base = previous.base && { ...previous.base };
             future.push({ files: state.files, idMap: previous.idMap, extras: previous.extras && extrasNow(), base });
             commit(previous.files, inverse(previous.idMap), previous.extras, rebase(base, 'from'));
@@ -353,6 +392,10 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
         redo() {
             const next = future.pop();
             if (!next) return;
+            if (next.layout) {
+                past.push(swapLayout(next.layout));
+                return showArranged(next.layout.view);
+            }
             const base = next.base && { ...next.base };
             past.push({ files: state.files, idMap: next.idMap, extras: next.extras && extrasNow(), base });
             commit(next.files, next.idMap, next.extras, rebase(base, 'to'));
