@@ -11,7 +11,7 @@ Status and next steps: `PROGRESS.md`. This file is the contract executors work a
 3. The kernel (`sysmlv2-kernel/`, Java 17 language level, JDK only, no third-party runtime dependency) is ADIA's own.
    The unmodified OMG standard libraries are vendored in `library/` (EPL-2.0) and are its conformance corpus.
    It is not the OMG Pilot Implementation and must never be described as OMG certified.
-4. `state def` content is owned by the native ADIA state machine (editor, simulation, C code generation). The text holds
+4. The content of a `state def` linked to a chart (only by the user's choice, see BEHAVIOR-DIAGRAMS.md) is owned by the native ADIA state machine (editor, simulation, C code generation). The text holds
    the state def with `metadata ADIA::NativeStateMachine { id = "..."; }`; its states/transitions text is written from
    the native chart.
 5. External analysis uses OMG's own `AnalysisTooling::ToolExecution {toolName; uri}` and `ToolVariable {name}`;

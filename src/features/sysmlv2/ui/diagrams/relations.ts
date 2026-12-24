@@ -120,6 +120,8 @@ export function relationOptions(
     };
     for (const kind of kinds) {
         const rule = RULES[kind.metaclass];
+        // A message joins lifelines: only the sequence diagram draws one.
+        if (kind.kind === 'message') continue;
         if (!rule || !(kind.needsEnds || kind.metaclass === 'Dependency' || kind.metaclass === 'SatisfyRequirementUsage')) continue;
         const holder = canOwn(kind, ownerOf, kinds) ? ownerOf : chain.slice(1).find(element => canOwn(kind, element, kinds)) ?? null;
         // A satisfaction may be drawn from either side; its source is always the requirement.

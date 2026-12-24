@@ -87,6 +87,8 @@ function compartmentsOf(element: KernelElement, byId: Index): Compartment[] {
     for (const child of childrenOf(element, byId)) {
         const meta = child['@type'];
         const entry = notationFor(meta);
+        // The diagrams of an element are not among its features.
+        if (meta === 'ViewUsage' && !isPackage(element)) continue;
         if (child.role === 'subject') add('subject', child.id, featureLine(child, byId));
         else if (child.role === 'actor') add('actors', child.id, featureLine(child, byId));
         else if (child.role === 'stakeholder') add('stakeholders', child.id, featureLine(child, byId));
@@ -437,7 +439,7 @@ function behaviourGraph(context: KernelElement, byId: Index, isStep: (child: Ker
             const guard = text(endOf(relation, 'guard')) || (endOf(relation, 'guard') ? relation.expression ?? '' : '');
             const effect = text(endOf(relation, 'effect'));
             const label = [trigger, guard && `[${guard}]`, effect && `/ ${effect}`].filter(Boolean).join(' ') || undefined;
-            edges.push({ id: relation.id, source, target, kind: notationFor(relation['@type']).edge ?? 'succession', label });
+            edges.push({ id: relation.id, source, target, kind: notationFor(relation['@type']).edge ?? 'succession', label, elementId: relation.id });
         }
     };
     fill(context, undefined, 0);
@@ -527,15 +529,27 @@ export function sequenceModel(context: KernelElement, byId: Index) {
     return { lifelines, messages };
 }
 
-/** First element a view of this kind can be drawn for. */
-export function contextFor(kind: ViewKind, candidates: KernelElement[], byId: Index): KernelElement | null {
+/** What a view of this kind can be drawn for, and what has something to draw. */
+const CONTEXTS: Partial<Record<ViewKind, { type: RegExp; content: (child: KernelElement) => boolean }>> = {
+    StateTransitionView: { type: /^(State(Definition|Usage)|ExhibitStateUsage)$/, content: child => /^(State|ExhibitState)Usage$/.test(child['@type']) },
+    ActionFlowView: { type: /^(Action(Definition|Usage)|PerformActionUsage)$/, content: child => /Action|Node$/.test(child['@type']) },
+    SequenceView: { type: /^(Occurrence|Part|Item)(Definition|Usage)$/, content: child => STRUCTURAL.test(child['@type']) && !child.role },
+    InterconnectionView: { type: /^(Occurrence|Part|Item)(Definition|Usage)$/, content: child => STRUCTURAL.test(child['@type']) && !child.role },
+};
+
+/**
+ * The element a view is drawn for: the first with content; else, though it is still empty, the one that owns the
+ * view, or the only suitable one that is exposed.
+ */
+export function contextFor(kind: ViewKind, candidates: KernelElement[], byId: Index, view?: KernelElement): KernelElement | null {
+    const rule = CONTEXTS[kind];
+    if (!rule) return null;
     const own = candidates.filter(element => !element.isLibrary);
-    const has = (element: KernelElement, test: (child: KernelElement) => boolean) => childrenOf(element, byId).some(test);
-    if (kind === 'StateTransitionView') {
-        return own.find(element => /^State(Definition|Usage)$/.test(element['@type']) && has(element, child => child['@type'] === 'StateUsage')) ?? null;
-    }
-    if (kind === 'ActionFlowView') {
-        return own.find(element => /^Action(Definition|Usage)$/.test(element['@type']) && has(element, child => /Action|Node$/.test(child['@type']))) ?? null;
-    }
-    return own.find(element => !isPackage(element) && has(element, child => STRUCTURAL.test(child['@type']) && !child.role)) ?? null;
+    const suited = own.filter(element => rule.type.test(element['@type']));
+    const owner = suited.find(element => element.id === view?.ownerId);
+    if (owner) return owner;
+    // Structure views also draw what is not a part: anything that has parts.
+    const structural = kind === 'SequenceView' || kind === 'InterconnectionView';
+    const filled = (structural ? own.filter(element => !isPackage(element)) : suited).find(element => childrenOf(element, byId).some(rule.content));
+    return filled ?? (suited.length === 1 ? suited[0] : null);
 }

@@ -82,10 +82,15 @@ describe('SysML v2 workspace', () => {
         expect(ops.at(-1)).toEqual({ type: 'replaceText', file: 'model.sysml', text: 'package Q {}' });
     });
 
-    it('opens the native state machine of a state def, linking it first', async () => {
+    it('links a state def to the state machine module only when that is chosen', async () => {
         const { ops } = await start();
         await create('stateDef', 'Controller');
+        const before = ops.length;
         fireEvent.doubleClick(tree().getByText('Controller'));
+        const choose = await screen.findByTestId('v2-choose-diagram');
+        expect(ops.length).toBe(before);
+        expect(opened).not.toHaveBeenCalled();
+        fireEvent.click(within(choose).getByRole('menuitem', { name: /simulation and code/i }));
         await waitFor(() => expect(opened).toHaveBeenCalled());
         expect(ops.at(-1)).toMatchObject({ type: 'setMetadata', metadataType: 'ADIA::NativeStateMachine' });
         expect(opened.mock.calls[0][1]).toBe('Controller');

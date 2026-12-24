@@ -9,7 +9,9 @@ import { TypePicker } from './TypePicker';
 import { DesignSection } from '../design/DesignViews';
 import { canLink } from '../design/model';
 import { Advice, Fixes } from './Problems';
-import { openNativeStateMachine, stateDefinitionOf } from './stateMachine';
+import { openNativeStateMachine } from './stateMachine';
+import { linkedChart } from './diagrams/ownedDiagrams';
+import { transitionClauses, transitionOp } from './diagrams/behaviourEdits';
 
 function Field({ label, value, onCommit, multiline, testId }: {
     label: string; value: string; onCommit: (value: string) => void; multiline?: boolean; testId?: string;
@@ -147,6 +149,16 @@ export function Inspector({ store: injected, ...host }: SysmlV2HostProps & { sto
 
             {canLink(element) && <DesignSection key={element.id} store={store} element={element} />}
 
+            {element['@type'] === 'TransitionUsage' && !linkedChart(element, byId) && (
+                <section aria-label="Transition">
+                    <h4>Transition</h4>
+                    {([['accept', 'Accept'], ['guard', 'Guard'], ['effect', 'Effect']] as const).map(([clause, label]) => (
+                        <Field key={clause} label={label} testId={`v2-field-${clause}`} value={transitionClauses(element, store.getState().files)[clause]}
+                            onCommit={value => { void edit(transitionOp(element, store.getState().files, clause, value)); }} />
+                    ))}
+                </section>
+            )}
+
             {requirement && (
                 <section aria-label="Requirement">
                     <h4>Requirement</h4>
@@ -212,8 +224,8 @@ export function Inspector({ store: injected, ...host }: SysmlV2HostProps & { sto
 
             </fieldset>
 
-            {stateDefinitionOf(element, byId) && (
-                <button type="button" className="ui-control v2-button v2-primary" onClick={() => { void openNativeStateMachine(element, store, host); }}>Open in state machine</button>
+            {linkedChart(element, byId) && (
+                <button type="button" className="ui-control v2-button v2-primary" onClick={() => openNativeStateMachine(linkedChart(element, byId)!, store, host)}>Open in state machine</button>
             )}
             <div className="v2-inline">
                 <button type="button" className="ui-control v2-button" onClick={() => store.goToText(element)}>Go to text</button>

@@ -139,3 +139,9 @@
   Limits: a usage and its new definition are two undo steps, as are a usage and its appearance on a saved view.
   Checks: v2 and kernel host code tests 608 passed, 18 skipped (tool host tests that need a tool not installed here), v2 browser tests 44/44 (Chromium), tsc and theme pass; help tests: the same 5
   failures as before. Windows not tried.
+- 2026-12-24, user request: use case, sequence, activity and state machine diagrams on the elements that own them, as in v1 and Cameo (contract
+  BEHAVIOR-DIAGRAMS.md). "New diagram" in the tree menu, symbol menu and toolbar; double-click opens; State Transition and Sequence views are editable.
+  Two kinds of state machine on any part: SysML states (systems engineer) and a chart of the state machine module (simulation, code).
+  Changed on purpose: opening a state def no longer links it to a chart; linked ones open as before. Two older tests follow this.
+  Acceptance: behaviourDiagrams.acceptance.test.ts, behaviourDiagrams.acceptance.spec.ts. Limits: messages to oneself are not drawn; a second "Start here"
+  adds a start instead of moving it. Windows not tried.

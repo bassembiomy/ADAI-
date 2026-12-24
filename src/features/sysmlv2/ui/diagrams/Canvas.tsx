@@ -41,7 +41,7 @@ export function Canvas({ projection, layout, selectionId, onSelect, onOpen, onMo
     layout: Record<string, Layout>;
     selectionId: string | null;
     onSelect: (id: string | null) => void;
-    onOpen: (id: string) => void;
+    onOpen: (id: string, at: { x: number; y: number }) => void;
     onMove: (id: string, position: Layout) => void;
     onConnect: (source: string, target: string, sourceHandle: string | null, targetHandle: string | null) => void;
     /** Right-click on a symbol or a line; `at` is the pointer in the window. */
@@ -164,7 +164,7 @@ export function Canvas({ projection, layout, selectionId, onSelect, onOpen, onMo
                     onEdgeMenu(drawn, { x: event.clientX, y: event.clientY });
                 }}
                 onPaneClick={() => onSelect(null)}
-                onNodeDoubleClick={(_, node) => { const id = elementOf(node); if (id) onOpen(id); }}
+                onNodeDoubleClick={(event, node) => { const id = elementOf(node); if (id) onOpen(id, { x: event.clientX, y: event.clientY }); }}
                 onNodeDragStop={(_, node) => { setDragging(false); onMove(node.id, { x: Math.round(node.position.x), y: Math.round(node.position.y) }); }}
                 onConnect={(connection: Connection) => onConnect(connection.source, connection.target, connection.sourceHandle, connection.targetHandle)}>
                 <LineEnds ids={withPorts} computed={computed} nodes={nodes} />

@@ -21,7 +21,9 @@ import { DesignDialog } from '../design/DesignDialog';
 import { canLink } from '../design/model';
 import { marksOf } from './problemList';
 import { ProblemMark, Refusal } from './Problems';
-import { openNativeStateMachine, stateDefinitionOf } from './stateMachine';
+import { openNativeStateMachine } from './stateMachine';
+import { useDiagrams } from './diagrams/useDiagrams';
+import { linkedChart } from './diagrams/ownedDiagrams';
 import './sysmlv2.css';
 
 const ROW = 24;
@@ -82,15 +84,25 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
             const key = `${scope}:${element.id}`;
             const children = childrenOf(element, byId);
             const expanded = open.has(key);
-            out.push({ key, depth, label: displayName(element, byId), element, expandable: children.length > 0, expanded });
+            // Away from its owner, a diagram of an element says whose it is.
+            const owner = scope !== 'containment' && depth === 1 && element['@type'] === 'ViewUsage' ? byId.get(element.ownerId ?? '') : undefined;
+            const whose = owner && !isPackage(owner) ? `${displayName(owner, byId)} › ` : '';
+            out.push({ key, depth, label: `${whose}${displayName(element, byId)}`, element, expandable: children.length > 0, expanded });
             if (expanded) children.forEach(child => push(child, depth + 1, scope));
         };
+        /** Something in it, at any depth, that an area lists. Its diagrams do not count. */
+        const hasContent = (owner: KernelElement): boolean => childrenOf(owner, byId)
+            .some(child => isPackage(child) ? hasContent(child) : child['@type'] !== 'ViewUsage' && !!areaOf(child));
         for (const area of AREAS) {
             const key = `area:${area}`;
             const expanded = open.has(key);
             out.push({ key, depth: 0, label: area, expandable: true, expanded });
             if (!expanded) continue;
             // Parameters, subjects and other role features belong to their owner, not to the area list.
+            // A package with nothing in any area yet would be reachable only through Containment. The empty packages
+            // of a new model are named like the areas, whose rows stand for them.
+            if (area === 'Structure') own.filter(element => isPackage(element) && element.ownerId && element.name && !hasContent(element)
+                && !/^(Structure|Behavior|Requirements|Analysis|Verification|Views)$/.test(element.name)).forEach(element => push(element, 1, key));
             own.filter(element => !isPackage(element) && areaOf(element) === area && !element.role && !element.direction
                 // The annotations of design links are the bookkeeping of a part, not threads of their own.
                 && !(element['@type'] === 'MetadataUsage' && element.types.some(ref => /(^|::)Design(Source|Value)$/.test(ref.name)))
@@ -128,10 +140,11 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
         if (row.library && row.element && !library.has(row.element.id)) void loadLibrary(row.element.id);
     };
 
-    const activate = (row: Row) => {
+    const diagrams = useDiagrams(store, host);
+    const activate = (row: Row, at: { x: number; y: number }) => {
         const element = row.element;
         if (!element) return toggle(row);
-        if (stateDefinitionOf(element, byId)) return void openNativeStateMachine(element, store, host);
+        if (!row.library && diagrams.open(element, at)) return;
         if (row.library || (isReadOnly(element) && element['@type'] !== 'ViewUsage')) return toggle(row);
         if (element['@type'] === 'ViewUsage') return store.openView(element.id);
         store.setTab('diagram');
@@ -170,7 +183,11 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
             if (row.expandable && row.expanded) toggle(row);
             else for (let i = cursor - 1; i >= 0; i--) if (rows[i].depth < row.depth) { moveCursor(i); break; }
         }
-        else if (event.key === 'Enter') { handled(); activate(row); }
+        else if (event.key === 'Enter') {
+            handled();
+            const box = listRef.current!.getBoundingClientRect();
+            activate(row, { x: box.left + 24, y: box.top + Math.max(0, cursor * ROW - listRef.current!.scrollTop) + ROW });
+        }
         else if (event.key === 'F2' && row.element && !row.library && !isReadOnly(row.element)) { handled(); setRenaming({ key: row.key, id: row.element.id, name: row.element.name ?? '' }); }
         else if (event.key === 'Delete' && row.element && !row.library && !isReadOnly(row.element)) { handled(); void remove(row.element); }
     };
@@ -196,7 +213,7 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
     const readOnlyMenu = !!menu?.element && isReadOnly(menu.element);
     const actionsFor = (element: KernelElement): MenuAction[] => {
         const open: MenuAction = { label: 'Open in diagram', run: () => {
-            if (stateDefinitionOf(element, byId)) void openNativeStateMachine(element, store, host);
+            if (linkedChart(element, byId)) openNativeStateMachine(element, store, host);
             else if (element['@type'] === 'ViewUsage') store.openView(element.id);
             else store.setTab('diagram');
         } };
@@ -267,7 +284,7 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
                                     void edit({ type: 'move', id, ownerId: element!.id });
                                 }}
                                 onClick={() => { setCursor(index); if (element) store.select(element.id); else toggle(row); }}
-                                onDoubleClick={() => { if (element) activate(row); }}
+                                onDoubleClick={event => { if (element) activate(row, { x: event.clientX, y: event.clientY }); }}
                                 onContextMenu={event => {
                                     event.preventDefault();
                                     event.stopPropagation();
@@ -292,7 +309,7 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
                                         }} />
                                 ) : <span className="v2-row-name">{row.label}</span>}
                                 {element?.shortName && <span className="v2-badge">{element.shortName}</span>}
-                                {element && typingSuffix(element) && <span className="v2-muted">{typingSuffix(element)}</span>}
+                                {element && typingSuffix(element) && <span className="v2-muted">{typingSuffix(element).replace('StandardViewDefinitions::', '')}</span>}
                                 <ProblemMark mark={element && (row.expanded ? marks.own : marks.inside).get(element.id)} />
                                 {element && <span className="v2-keyword">«{elementKeyword(element)}»</span>}
                             </div>
@@ -310,10 +327,11 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
             {menu && !readOnlyMenu && (
                 <ElementMenu key={`${menu.x}:${menu.y}`} x={menu.x} y={menu.y} element={menu.element} byId={byId} sections={menuSections} testId="v2-tree-menu"
                     onClose={() => setMenu(null)} onPick={kind => setCreating({ kind, ownerId: menu.element?.id ?? null })}
-                    actions={menu.element ? actionsFor(menu.element) : []} />
+                    actions={menu.element ? actionsFor(menu.element) : []} diagrams={diagrams.actions(menu.element, byId)} />
             )}
 
             {removalDialog}
+            {diagrams.chooser}
             {relating && <RelateDialog store={store} sourceId={relating} onClose={() => setRelating(null)} />}
 
             {linking && <DesignDialog store={store} elementId={linking} onClose={() => setLinking(null)} />}

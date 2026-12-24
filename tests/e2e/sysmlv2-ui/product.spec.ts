@@ -89,6 +89,7 @@ test('a chart drawn in the native editor becomes state def text, generates C/H a
   await page.getByTestId('v2-create-name').fill('Controller');
   await page.getByTestId('v2-create-confirm').click();
   await page.getByTestId('v2-explorer').getByText('Controller', { exact: true }).dblclick();
+  await page.getByTestId('v2-choose-diagram').getByRole('menuitem', { name: /simulation and code/i }).click();
   const canvas = page.getByTestId('statemachine-canvas');
   await expect(canvas).toBeVisible();
   const box = (await canvas.boundingBox())!;

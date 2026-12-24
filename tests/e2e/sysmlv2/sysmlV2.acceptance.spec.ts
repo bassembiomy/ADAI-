@@ -70,6 +70,8 @@ test('a state def opens the native ADIA state machine', async ({ page }) => {
   await page.getByTestId('v2-create-name').fill('Controller');
   await page.getByTestId('v2-create-confirm').click();
   await page.getByTestId('v2-explorer').getByText('Controller', { exact: true }).dblclick();
+  // Which state machine is the user's choice (BEHAVIOR-DIAGRAMS.md); this one is the module's.
+  await page.getByTestId('v2-choose-diagram').getByRole('menuitem', { name: /simulation and code/i }).click();
   await expect(page.getByTestId('statemachine-canvas')).toBeVisible();
   await expect(page.getByRole('button', { name: /generate c/i }).first()).toBeVisible();
 });

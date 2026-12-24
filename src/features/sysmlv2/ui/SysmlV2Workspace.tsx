@@ -10,7 +10,8 @@ import { ProblemAlert, Refusal } from './Problems';
 import { KernelNotice } from './KernelNotice';
 import { CreateDialog } from './CreateDialog';
 import { DiagramView } from './diagrams/DiagramView';
-import { showCreated } from './diagrams/onView';
+import { showCreated, viewHome } from './diagrams/onView';
+import { ancestors, canOwn } from './model';
 import { viewKindOf, type ViewKind } from './diagrams/projection';
 import { Inspector } from './Inspector';
 import { TextEditor } from './TextEditor';
@@ -22,7 +23,7 @@ const VIEW_GROUPS: Partial<Record<ViewKind, KindGroup[]>> = {
     InterconnectionView: ['structure', 'connection'],
     ActionFlowView: ['behavior', 'connection'],
     StateTransitionView: ['state'],
-    SequenceView: ['behavior', 'structure'],
+    SequenceView: ['behavior', 'structure', 'connection'],
     GeometryView: ['structure'],
 };
 
@@ -41,7 +42,7 @@ const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /** `externalInspector`: the app shows the inspector in its own Properties panel. */
 export function SysmlV2Workspace({ store: injected, externalInspector, ...host }: SysmlV2HostProps & { store?: ModelStore; externalInspector?: boolean }) {
-    const { byId, files, viewId, kinds, status, busy, analyzed, diagnostics, notice, tab, canUndo, canRedo, alert, store } = useSysmlV2Model(host, injected);
+    const { byId, files, viewId, selectionId, selectionAuto, kinds, status, busy, analyzed, diagnostics, notice, tab, canUndo, canRedo, alert, store } = useSysmlV2Model(host, injected);
     const [creating, setCreating] = useState<KindInfo | null>(null);
     /** The group chosen by hand, for the view it was chosen on. */
     const [chosen, setChosen] = useState<{ viewId: string | null; group: string } | null>(null);
@@ -49,6 +50,13 @@ export function SysmlV2Workspace({ store: injected, externalInspector, ...host }
     const suited = view ? VIEW_GROUPS[viewKindOf(view)] : undefined;
     const paletteGroup = chosen && chosen.viewId === viewId ? chosen.group : suited ? '' : 'all';
     const ready = status.state === 'ready';
+    /** From the palette, a new element goes into what the open diagram shows, unless something inside that is picked. */
+    const paletteOwner = (kind: KindInfo) => {
+        const home = tab === 'diagram' && view && kind.language !== 'kerml' ? viewHome(view, byId) : null;
+        const picked = selectionAuto ? undefined : byId.get(selectionId ?? '');
+        const inside = !!home && !!picked && [picked, ...ancestors(picked, byId)].some(item => item.id === home.id);
+        return home && !inside && canOwn(kind, home, kinds) ? home.id : undefined;
+    };
     const errors = diagnostics.filter(item => item.severity === 'error').length;
     const warnings = diagnostics.filter(item => item.severity === 'warning').length;
     const Panel = tab === 'problems' || tab === 'parameters' || tab === 'libraries' || tab === 'matrix' || tab === 'thread' || tab === 'cm' ? panels[tab] : null;
@@ -113,7 +121,7 @@ export function SysmlV2Workspace({ store: injected, externalInspector, ...host }
                 </div>
             )}
             {alert && <ProblemAlert keys={alert} diagnostics={diagnostics} store={store} />}
-            {creating && <CreateDialog kind={creating} store={store} onClose={() => setCreating(null)}
+            {creating && <CreateDialog kind={creating} ownerId={paletteOwner(creating)} store={store} onClose={() => setCreating(null)}
                 onCreated={id => { void showCreated(store, id); }} />}
         </div>
     );

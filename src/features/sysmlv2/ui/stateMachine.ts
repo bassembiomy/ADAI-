@@ -1,5 +1,4 @@
 /** A state def's content lives in the native ADIA state machine; the text keeps the link to it. */
-import { v4 as uuid } from 'uuid';
 import type { KernelElement } from '../client/types';
 import type { SysmlV2HostProps } from '../project/host';
 import type { ModelStore } from './store';
@@ -25,15 +24,9 @@ export const nativeId = (definition: KernelElement): string | null => {
     return typeof id === 'string' && id ? id : null;
 };
 
-/** Opens the native editor, first writing the link into the model when the state def has none. */
-export async function openNativeStateMachine(element: KernelElement, store: ModelStore, host: SysmlV2HostProps): Promise<void> {
+/** Opens the native editor of a linked state def. Linking is a choice of its own ("State machine for simulation and code"). */
+export function openNativeStateMachine(element: KernelElement, store: ModelStore, host: SysmlV2HostProps): void {
     const definition = stateDefinitionOf(element, store.getState().byId);
-    if (!definition) return;
-    let id = nativeId(definition);
-    if (!id) {
-        id = uuid();
-        const result = await store.edit({ type: 'setMetadata', id: definition.id, metadataType: NATIVE_METADATA, values: { id } });
-        if (!result) return;
-    }
-    host.openStateMachine(id, definition.name ?? 'State machine');
+    const id = definition && nativeId(definition);
+    if (id) host.openStateMachine(id, definition.name ?? 'State machine');
 }

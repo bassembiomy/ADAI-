@@ -7,29 +7,38 @@ import { elementKeyword } from './notation/notation';
 import { ElementPicker, Popup } from './ElementPicker';
 import type { KindSection } from './offers';
 import { Advice } from './Problems';
+import type { DiagramActions } from './diagrams/useDiagrams';
 
-export interface MenuAction { label: string; testId?: string; run: () => void }
+export interface MenuAction { label: string; testId?: string; run: () => void; id?: string }
 
-export function ElementMenu({ x, y, element, byId, sections, actions, testId, onPick, onClose }: {
+export function ElementMenu({ x, y, element, byId, sections, actions, diagrams, testId, onPick, onClose }: {
     x: number; y: number;
     /** null: the top level of the model. */
     element: KernelElement | null;
     byId: Map<string, KernelElement>;
     sections: KindSection[];
     actions: MenuAction[];
+    /** New diagrams of the element, and the ones it has. */
+    diagrams: DiagramActions;
     testId: string;
     onPick: (kind: KindInfo) => void;
     onClose: () => void;
 }) {
     return (
-        <Popup x={x} y={y} onClose={onClose} className="v2-popup ui-card" role="menu" aria-label="Model element menu" data-testid={testId}>
+        <Popup x={x} y={y} onClose={onClose} className="v2-popup v2-element-menu ui-card" role="menu" aria-label="Model element menu" data-testid={testId}>
             <div className="v2-popup-head">
                 <strong>{element ? displayName(element, byId) : 'Model'}</strong>
                 <span className="v2-keyword">{element ? `«${elementKeyword(element)}»` : 'top level'}</span>
             </div>
             <ElementPicker sections={sections} itemRole="menuitem" itemTestId="v2-menu-create-" searchTestId="v2-menu-search"
                 onPick={kind => { onClose(); onPick(kind); }} />
-            <Actions actions={actions} onClose={onClose} />
+            {diagrams.create.length > 0 && (
+                <>
+                    <div className="v2-picker-title">New diagram</div>
+                    <Actions actions={diagrams.create.map(item => ({ ...item, testId: `v2-menu-diagram-${item.id}` }))} onClose={onClose} />
+                </>
+            )}
+            <Actions actions={[...diagrams.open, ...actions]} onClose={onClose} />
         </Popup>
     );
 }

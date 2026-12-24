@@ -1,5 +1,5 @@
 /** Sequence, Geometry, Grid and Browser views. */
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import type { KernelElement } from '../../client/types';
 import { childrenOf, displayName, featureLine, typingSuffix } from '../model';
 import { EDGE_STYLES, keywordLabel } from '../notation/notation';
@@ -14,17 +14,30 @@ interface ViewProps {
     onSelect: (id: string) => void;
 }
 
-export function SequenceView({ context, byId, selectionId, onSelect }: ViewProps & { context: KernelElement }) {
+export function SequenceView({ context, byId, selectionId, onSelect, onMessage, onMenu }: ViewProps & {
+    context: KernelElement;
+    /** A drag from one lifeline to another. */
+    onMessage: (from: string, to: string) => void;
+    onMenu: (id: string, at: { x: number; y: number }) => void;
+}) {
     const { lifelines, messages } = sequenceModel(context, byId);
+    const dragged = useRef<string | null>(null);
+    const menu = (id: string) => (event: React.MouseEvent) => { event.preventDefault(); onSelect(id); onMenu(id, { x: event.clientX, y: event.clientY }); };
     const x = (id: string) => 100 + lifelines.findIndex(line => line.id === id) * 200;
-    const height = 90 + Math.max(messages.length, 1) * 48;
+    // Tall enough to draw the next message.
+    const height = Math.max(320, 90 + (messages.length + 1) * 48);
     if (!lifelines.length) return <p className="v2-empty">“{displayName(context, byId)}” has no parts or occurrences to show as lifelines.</p>;
     return (
         <div className="v2-scroll">
             <NotationMarkers />
-            <svg width={lifelines.length * 200 + 40} height={height} role="img" aria-label={`Sequence of ${displayName(context, byId)}`}>
+            <svg width={lifelines.length * 200 + 40} height={height} role="img" aria-label={`Sequence of ${displayName(context, byId)}`}
+                onMouseUp={() => { dragged.current = null; }} onMouseLeave={() => { dragged.current = null; }}>
                 {lifelines.map(line => (
-                    <g key={line.id} className={line.id === selectionId ? 'v2-lifeline v2-node-selected' : 'v2-lifeline'} onClick={() => onSelect(line.id)}>
+                    <g key={line.id} className={line.id === selectionId ? 'v2-lifeline v2-node-selected' : 'v2-lifeline'} onClick={() => onSelect(line.id)} onContextMenu={menu(line.id)}
+                        onMouseDown={event => { if (event.button === 0) { event.preventDefault(); dragged.current = line.id; } }}
+                        onMouseUp={() => { if (dragged.current && dragged.current !== line.id) onMessage(dragged.current, line.id); }}>
+                        {/* A wider place to press than the line itself. */}
+                        <rect className="v2-lifeline-hit" x={x(line.id) - 20} y={48} width={40} height={height - 56} />
                         <rect x={x(line.id) - 80} y={8} width={160} height={40} rx={8} />
                         <text x={x(line.id)} y={25} textAnchor="middle">{keywordLabel(line['@type'])}</text>
                         <text x={x(line.id)} y={41} textAnchor="middle">{displayName(line, byId)} {typingSuffix(line)}</text>
@@ -32,7 +45,7 @@ export function SequenceView({ context, byId, selectionId, onSelect }: ViewProps
                     </g>
                 ))}
                 {messages.map((message, index) => (
-                    <g key={message.id} className="v2-message-line" onClick={() => onSelect(message.id)}>
+                    <g key={message.id} className="v2-message-line" onClick={() => onSelect(message.id)} onContextMenu={menu(message.id)}>
                         <line x1={x(message.from)} y1={80 + index * 48} x2={x(message.to)} y2={80 + index * 48} markerEnd={`url(#${markerId('filled-arrow')})`} />
                         <text x={(x(message.from) + x(message.to)) / 2} y={74 + index * 48} textAnchor="middle">{message.label}</text>
                     </g>

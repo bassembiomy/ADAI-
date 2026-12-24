@@ -16,6 +16,9 @@
 .v2-badge { border: 1px solid var(--border-strong); border-radius: 3px; padding: 0 3px; font-size: 10px; }
 .v2-muted, .v2-keyword { color: var(--text-muted); font-size: 11px; }
 .v2-popup { position: fixed; z-index: 1000; display: flex; flex-direction: column; gap: 4px; width: 250px; max-height: min(520px, calc(100vh - 16px)); box-sizing: border-box; padding: 6px; border-radius: 6px; font-size: 12px; color: var(--text-primary); }
+/* Taller: below what can be added are the new diagrams and the actions. */
+.v2-element-menu { max-height: min(760px, calc(100vh - 16px)); overflow: auto; }
+.v2-element-menu .v2-picker-list { min-height: 110px; }
 .v2-popup-head { display: flex; gap: 6px; justify-content: space-between; align-items: baseline; }
 .v2-popup-head strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .v2-popup input { background: var(--surface-panel); color: var(--text-primary); border: 1px solid var(--border-default); border-radius: 4px; padding: 3px 6px; min-width: 0; }
@@ -121,6 +124,7 @@
 .v2-canvas .react-flow__edge-textbg { fill: var(--surface-canvas); }
 .v2-canvas .react-flow__edge-text { fill: var(--text-primary); font-size: 10px; }
 .v2-lifeline rect { fill: var(--diagram-node); stroke: var(--border-strong); }
+.v2-lifeline rect.v2-lifeline-hit { fill: transparent; stroke: none; }
 .v2-lifeline line { stroke: var(--border-strong); stroke-dasharray: 5 4; }
 .v2-lifeline text, .v2-message-line text { fill: var(--text-primary); font-size: 11px; }
 .v2-message-line line { stroke: var(--text-secondary); }

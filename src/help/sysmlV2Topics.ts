@@ -19,8 +19,13 @@ export const SYSML_V2_HELP_TOPICS: Record<string, HelpTopic> = {
       },
       {
         id: 'create', title: 'Adding elements',
-        body: 'Add elements in three ways. Right-click an element in the tree: the menu lists what it can contain, the usual ones first under "Common", with a search box above and Rename, Delete, Open in diagram, Go to text and Impact below. Double-click empty space on a diagram to search for an element by name; on the general view and the overview the new element is placed where you double-clicked, and a view that does not show it yet exposes it. In a state transition view, states are edited with "Open in state machine". Or use the palette, the column left of the diagram: choose a group, search, open or close categories, or fold the palette away. KerML elements can only be created in a .kerml file.',
+        body: 'Add elements in three ways. Right-click an element in the tree: the menu lists what it can contain, the usual ones first under "Common", with a search box above and Rename, Delete, Open in diagram, Go to text and Impact below. Double-click empty space on a diagram to search for an element by name; on the general view and the overview the new element is placed where you double-clicked, and a view that does not show it yet exposes it. On a diagram of an element, new elements go into that element. Or use the palette, the column left of the diagram: choose a group, search, open or close categories, or fold the palette away. KerML elements can only be created in a .kerml file.',
         sources: ['src/features/sysmlv2/ui/ElementPicker.tsx', 'src/features/sysmlv2/ui/Palette.tsx', 'src/features/sysmlv2/ui/diagrams/DiagramView.tsx'],
+      },
+      {
+        id: 'diagrams', title: 'Diagrams of an element',
+        body: 'Right-click an element in the tree or on a diagram and choose under "New diagram", or select it and use "New diagram…" above the diagram. A package or the model offers use case, activity, sequence and state machine diagrams and a state machine for simulation and code; a part or item offers these and the internal structure diagram. An occurrence offers a sequence diagram, an action an activity diagram, a state a state machine diagram, and a use case an activity, sequence or use case diagram. Double-click an element, or press Enter in the tree, to open its diagram; when it has several you choose one, and a behaviour without one lists what can be added. On a state machine diagram, drag from state to state for a transition, choose "Make initial state" in a state\'s menu and edit Accept, Guard and Effect in the properties. On an activity diagram use "Start here" and "End after this". On a sequence diagram drop parts and actors from the tree to make lifelines and drag between lifelines for a message. There are two kinds of state machine. A "State machine diagram" holds SysML states of the model, for systems engineering. A "State machine for simulation and code" is a chart of ADIA\'s state machine module, for simulation and C code; its text is written from the chart and its SysML view is read only. A part may own any number of both. Opening a state definition never links it to a chart.',
+        sources: ['src/features/sysmlv2/ui/diagrams/ownedDiagrams.ts', 'src/features/sysmlv2/ui/diagrams/useDiagrams.tsx', 'src/features/sysmlv2/ui/diagrams/DiagramView.tsx'],
       },
       {
         id: 'relationships', title: 'Parts, references and relationships',
@@ -72,7 +77,7 @@ export const SYSML_V2_HELP_TOPICS: Record<string, HelpTopic> = {
       },
       {
         id: 'state-def', title: 'State definitions',
-        body: 'Double-click a state definition to open it in the ADIA State Machine editor. Design, simulate and generate C code there as for any ADIA state machine. It is saved with the project.',
+        body: 'A state definition is linked to the ADIA State Machine editor when you choose "State machine for simulation and code" for it; from then on a double-click opens it there. Design, simulate and generate C code as for any ADIA state machine. It is saved with the project.',
         sources: ['src/features/sysmlv2/ui/stateMachine.ts'],
       },
       {

@@ -10,14 +10,17 @@ public final class KindCatalogue {
 	private static final List<Kind> KINDS = new ArrayList<>();
 
 	private static final List<String> ANY = List.of();
-	private static final List<String> ACTIONS = List.of("ActionDefinition", "ActionUsage");
-	private static final List<String> STATES = List.of("StateDefinition", "StateUsage");
+	private static final List<String> ACTIONS = List.of("ActionDefinition", "ActionUsage",
+			"PerformActionUsage");
+	private static final List<String> STATES = List.of("StateDefinition", "StateUsage", "ExhibitStateUsage");
 	private static final List<String> REQUIREMENTS = List.of("RequirementDefinition", "RequirementUsage");
 	private static final List<String> CASES = List.of("UseCaseDefinition", "CaseDefinition", "AnalysisCaseDefinition",
 			"VerificationCaseDefinition", "UseCaseUsage", "CaseUsage", "AnalysisCaseUsage", "VerificationCaseUsage");
 	private static final List<String> SUBJECT_OWNERS = join(REQUIREMENTS, CASES);
 	private static final List<String> ENUMERATIONS = List.of("EnumerationDefinition");
 	private static final List<String> VIEWS = List.of("ViewDefinition", "ViewUsage");
+	private static final List<String> OCCURRENCES = List.of("OccurrenceDefinition", "OccurrenceUsage",
+			"ItemDefinition", "ItemUsage", "PartDefinition", "PartUsage");
 
 	private static final List<String> ROLE_KINDS = List.of("subject", "actor", "stakeholder", "objective",
 			"assume-constraint", "require-constraint", "frame", "verify", "entry-action", "do-action", "exit-action",
@@ -69,7 +72,7 @@ public final class KindCatalogue {
 
 	/** "PartDefinition" becomes "Part Definition"; role kinds are named after their keyword. */
 	private static String label(String metaclass, String kind) {
-		if (ROLE_KINDS.contains(kind)) return Character.toUpperCase(kind.charAt(0)) + kind.substring(1);
+		if (ROLE_KINDS.contains(kind) || kind.equals("message")) return Character.toUpperCase(kind.charAt(0)) + kind.substring(1);
 		String words = metaclass.replaceAll("(?<=[a-z])(?=[A-Z])", " ");
 		return kind.startsWith("ref-") ? "Ref " + words : words;
 	}
@@ -127,6 +130,8 @@ public final class KindCatalogue {
 				"allocation {name} allocate {source} to {target};");
 		add("flow-def", "flow def", "FlowDefinition", "connection", "rect", ANY, "flow def {name};");
 		relation("flow", "flow", "FlowUsage", "connection", "flow {name} from {source} to {target};");
+		add("message", "message", "FlowUsage", "connection", "edge", OCCURRENCES,
+				"message {name} from {source} to {target};");
 		relation("succession-flow", "succession flow", "SuccessionFlowUsage", "connection",
 				"succession flow {name} from {source} to {target};");
 		relation("binding", "bind", "BindingConnectorAsUsage", "connection",

@@ -2,7 +2,16 @@
 import type { KernelElement } from '../../client/types';
 import type { ModelStore } from '../store';
 import { appendedBody, childrenOf, isDefinition, isPackage, referenceName } from '../model';
-import { exposedElements, isStructural, viewKindOf } from './projection';
+import { contextFor, exposedElements, isStructural, viewKindOf } from './projection';
+
+/** Where new elements go on an open view: the behaviour it shows, or the owner of a general view. */
+export function viewHome(view: KernelElement, byId: Map<string, KernelElement>): KernelElement | null {
+    const kind = viewKindOf(view);
+    if (kind !== 'GeneralView') return contextFor(kind, exposedElements(view, byId), byId, view);
+    const owner = byId.get(view.ownerId ?? '');
+    // `Views` is where diagrams of the whole model are kept, not what they are of.
+    return owner && !(isPackage(owner) && owner.name === 'Views') ? owner : null;
+}
 
 /** Exposes what the open view does not show yet, in one step. */
 export async function exposeOnView(store: ModelStore, ids: string[]): Promise<void> {
