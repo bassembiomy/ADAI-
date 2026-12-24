@@ -92,7 +92,7 @@ import { LanguageDialog } from './features/sysmlv2/LanguageDialog';
 import { createDefaultSysmlV2Project, languagePayloadFields, readProjectLanguage, type ModelingLanguage, type SysmlV2Project } from './features/sysmlv2/project/types';
 import { forgetLanguage, rememberedLanguage, rememberLanguage, startupLanguage } from './features/sysmlv2/project/languagePreference';
 import type { SysmlV2HostProps } from './features/sysmlv2/project/host';
-import { canvasFileId, canvasModels } from './features/sysmlv2/project/canvasModels';
+import { canvasFileId, canvasModels, stateMachineModels } from './features/sysmlv2/project/canvasModels';
 import { unappliedPaths } from './features/sysmlv2/project/drafts';
 import {
   createUnifiedProjectPayload,
@@ -15811,6 +15811,7 @@ const ADIA = () => {
       // Each file keeps its own id; only the file on screen is taken from the live canvas.
       xbridgesModels: () => canvasModels('xbridges', workspaceFiles, activeFileId, { globalXBridgesNodes, globalXBridgesEdges, globalXBridgesSimulation }),
       vlabModels: () => canvasModels('vlab', workspaceFiles, activeFileId, { vlabNodes, vlabEdges }),
+      stateMachineModels: () => stateMachineModels(workspaceFiles, activeFileId, getActiveStateData('statemachine')),
       openWorkspace: (kind, id) => {
         const fileId = id && canvasFileId(kind, id);
         if (fileId && workspaceFiles.some(file => file.id === fileId)) openFileInTab(fileId);

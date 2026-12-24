@@ -2,6 +2,7 @@
 import { BLOCK_LIBRARY } from '../../../engine/xbridges/BlockDefinitions';
 import { extractVlabInterface } from '../../../engine/trmSim/vlabInterface';
 import type { ExternalSimulationModel, SysmlV2Runtime } from '../project/host';
+import { chartSignals } from './chartSignals';
 import { TOOLS, blockLabel } from './runVerification';
 
 export type ToolId = keyof typeof TOOLS;
@@ -9,13 +10,12 @@ export interface ModelChoice { id: string; name: string; signals: { name: string
 
 export function modelChoices(tool: ToolId, runtime: SysmlV2Runtime, stateMachines: Record<string, unknown>, chartNames: Map<string, string>): ModelChoice[] {
     if (tool === 'sm') {
-        return Object.entries(stateMachines).map(([id, chart]: [string, any]) => ({
-            id, name: chartNames.get(id) ?? id,
-            signals: [
-                ...(chart.variables ?? []).map((v: any) => ({ name: v.name, label: `variable ${v.name}` })),
-                ...(chart.states ?? []).map((s: any) => ({ name: s.name, label: `state ${s.name} (1 when active)` })),
-            ],
-        }));
+        return [
+            ...Object.entries(stateMachines).map(([id, chart]: [string, any]) => ({ id, name: chartNames.get(id) ?? id, signals: chartSignals(chart) })),
+            // An empty chart has nothing to run; its variables alone do not change.
+            ...(runtime.stateMachineModels?.() ?? []).filter(item => item.chart.states?.length)
+                .map(item => ({ id: item.id, name: item.name, signals: chartSignals(item.chart) })),
+        ];
     }
     const models = tool === 'xb' ? runtime.xbridgesModels() : runtime.vlabModels();
     return models.filter(model => model.nodes.length).map(model => ({

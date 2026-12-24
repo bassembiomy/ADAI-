@@ -58,7 +58,7 @@ export function AttachWizard({ host, store, matrix, onClose }: PanelProps & { ma
     const [error, setError] = useState('');
     const [busy, setBusy] = useState(false);
 
-    const chartNames = useMemo(() => new Map(elements.filter(e => e['@type'] === 'StateDefinition' && nativeId(e)).map(e => [nativeId(e)!, e.name ?? ''])), [elements]);
+    const chartNames = useMemo(() => new Map(elements.filter(e => e['@type'] === 'StateDefinition' && nativeId(e)).map(e => [nativeId(e)!, e.qualifiedName ?? e.name ?? ''])), [elements]);
     const models = useMemo(() => modelChoices(tool, host.runtime, host.project.stateMachines, chartNames), [tool, host.runtime, host.project.stateMachines, chartNames]);
     const model = models.find(item => item.id === modelId) ?? models[0];
     const requirement = byId.get(requirementId);

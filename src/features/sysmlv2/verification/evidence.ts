@@ -41,10 +41,12 @@ const stable = (value: unknown) => JSON.stringify(value, (key, item) => (PRESENT
 export function verificationSignature(files: KernelFile[], runtime: SysmlV2Runtime, stateMachines: Record<string, unknown>, design: DesignValues = {}): string {
     const canvas = (models: ReturnType<SysmlV2Runtime['xbridgesModels']>) =>
         models.map(m => ({ id: m.id, nodes: m.nodes.map(drawnFree), edges: m.edges.map(drawnFree), simulation: m.simulation }));
-    // Cases read design values too. Without a linked design the signature is what it was before.
+    // Cases read design values too. Without a linked design, or a chart of the module, the signature is what it was before.
     const read = Object.entries(design).sort(([a], [b]) => a.localeCompare(b))
         .map(([id, item]) => ('value' in item ? [id, item.value, item.unit ?? null] : [id, null]));
-    return hash(JSON.stringify([files, runtime.tickMs, canvas(runtime.xbridgesModels()), canvas(runtime.vlabModels())]) + stable(stateMachines)
+    const charts = (runtime.stateMachineModels?.() ?? []).filter(item => item.chart.states?.length);
+    const modules = charts.length ? stable(charts) : '';
+    return hash(JSON.stringify([files, runtime.tickMs, canvas(runtime.xbridgesModels()), canvas(runtime.vlabModels())]) + stable(stateMachines) + modules
         + (read.length ? JSON.stringify(read) : ''));
 }
 

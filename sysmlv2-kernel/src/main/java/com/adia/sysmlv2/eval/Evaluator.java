@@ -1208,6 +1208,13 @@ public final class Evaluator {
 	private Object external(Object raw, Element feature) {
 		if (raw instanceof Boolean || raw instanceof String) return raw;
 		if (raw instanceof Number n) {
+			Element logical = resolver.find("ScalarValues::Boolean");
+			if (logical != null && resolver.conforms(feature, logical)) {
+				// Simulations report a flag as 1 or 0; anything between (a mean) is neither true nor false.
+				if (n.doubleValue() == 1) return true;
+				if (n.doubleValue() == 0) return false;
+				throw new Undetermined("the value " + n + " given for '" + feature.name + "' is neither true (1) nor false (0)");
+			}
 			Dimension declaredDimension = units.ofQuantityFeature(feature);
 			return Quantity.finite(n.doubleValue(), declaredDimension == null ? Dimension.ONE : declaredDimension);
 		}

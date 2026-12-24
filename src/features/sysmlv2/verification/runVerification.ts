@@ -13,6 +13,7 @@ import { validateSolverConfiguration } from '../../../engine/vlab/kernel/types';
 import type { KernelClient } from '../client/kernelClient';
 import type { CaseResults, DesignValues, KernelFile, MatrixCase, MatrixResult, MatrixVariable } from '../client/types';
 import type { ExternalSimulationModel, SysmlV2Runtime } from '../project/host';
+import { chartTarget } from './chartSignals';
 import { closestEvents, scheduledEvents, type ScheduledEvents } from './eventTimes';
 
 export const DEFAULT_STOP_TIME = 10;
@@ -163,14 +164,7 @@ function chartSource(chart: any): Source {
     return {
         engine: 'sm',
         source: chart,
-        toTarget(name) {
-            if (name.startsWith('sim:')) return name;
-            const variable = (chart.variables ?? []).find((item: any) => item.id === name || item.name === name);
-            if (variable) return formatSimTarget({ domain: 'sm', kind: 'variable', id: variable.id });
-            const state = (chart.states ?? []).find((item: any) => item.id === name || item.name === name);
-            if (state) return state.id;
-            throw new Error(`"${name}" is neither a variable nor a state of the state machine`);
-        },
+        toTarget: name => chartTarget(chart, name),
     };
 }
 
@@ -181,8 +175,8 @@ function sourceFor(testCase: MatrixCase, variables: MeasuredVariable[], options:
     const parsed = parseToolUri(uri);
     if (!parsed || parsed.kind !== kind) throw new Error(`"${uri}" is not a ${toolName} model (expected adia://${URI_HOST[kind]}/<id>)`);
     if (kind === 'sm') {
-        const chart = options.stateMachines?.[parsed.id] as any;
-        if (!chart || !chart.states?.length) throw new Error('The state machine of this state def has no states yet');
+        const chart = (options.stateMachines?.[parsed.id] ?? options.runtime.stateMachineModels?.().find(item => item.id === parsed.id)?.chart) as any;
+        if (!chart?.states?.length) throw new Error('This state machine does not exist or has no states yet');
         return chartSource(chart);
     }
     const models = kind === 'xb' ? options.runtime.xbridgesModels() : options.runtime.vlabModels();

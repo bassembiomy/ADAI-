@@ -160,3 +160,8 @@
   Changed on purpose: opening a state def no longer links it to a chart; linked ones open as before. Two older tests follow this.
   Acceptance: behaviourDiagrams.acceptance.test.ts, behaviourDiagrams.acceptance.spec.ts. Limits: messages to oneself are not drawn; a second "Start here"
   adds a start instead of moving it. Windows not tried.
+- 2026-12-24, user request: state machine variables in the verification matrix like X-Bridges and V-Lab signals. Numbers of state def charts worked; fixed:
+  a Boolean requirement was always undetermined (1/0 of a simulation is now true/false, in the kernel), charts drawn in the module itself were not
+  offered, and a name shared by several variables or states measured the first one (now refused, the wizard offers a path or id).
+  Acceptance: stateMachineSignals.acceptance.test.ts, stateMachineMatrix.acceptance.spec.ts. Limits: SysML states drawn in the v2 workspace are not
+  simulated, only charts are; a chart runs from its initial values, inputs cannot be stimulated from the matrix; a renamed variable must be attached again.

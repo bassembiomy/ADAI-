@@ -2,10 +2,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { v4 as uuid } from 'uuid';
 import type { KernelFile, MatrixCell, MatrixResult, MatrixRow, Verdict } from '../../client/types';
-import { runVerificationCases } from '../../verification/runVerification';
+import { parseToolUri, runVerificationCases } from '../../verification/runVerification';
 import { latestRecord, verificationSignature, withRecord } from '../../verification/evidence';
 import { appendedBody, childrenOf, displayName, isDefinition, isPackage, isReadOnly, referenceName, userFiles } from '../model';
 import { useSysmlV2Model } from '../store';
+import { nativeId } from '../stateMachine';
 import { AttachWizard } from './AttachWizard';
 import { DesignDialog } from '../../design/DesignDialog';
 import { DesignDetail, DesignStrip } from '../../design/DesignViews';
@@ -128,6 +129,11 @@ export function MatrixPanel({ host, store }: PanelProps) {
         `${row.reqId ?? ''} ${row.name ?? ''} ${row.statement ?? ''}`.toLowerCase().includes(filter.toLowerCase())
         && (only === 'all' || shown(row) === only)), [matrix, current, record, filter, only, pending, failed]); // eslint-disable-line react-hooks/exhaustive-deps
 
+    /** The id of a state def's chart says nothing to a reader; its name does. */
+    const chartName = (uri: string) => {
+        const parsed = parseToolUri(uri);
+        return parsed?.kind === 'sm' ? elements.find(item => item['@type'] === 'StateDefinition' && nativeId(item) === parsed.id)?.qualifiedName : undefined;
+    };
     const exportCsv = () => {
         const url = URL.createObjectURL(new Blob([matrixCsv(matrix!, names, stale, shown)], { type: 'text/csv' }));
         const link = document.createElement('a');
@@ -210,7 +216,7 @@ export function MatrixPanel({ host, store }: PanelProps) {
                         ))}
                         {testCase?.tool && (evidence ? (
                             <div>
-                                <p>{evidence.tool} {evidence.uri}, stop {evidence.stopTime} s, step {evidence.step} s</p>
+                                <p>{evidence.tool} {chartName(evidence.uri) ?? evidence.uri}, stop {evidence.stopTime} s, step {evidence.step} s</p>
                                 {evidence.shortestEvent !== undefined && <p>Events shorter than {Number(evidence.shortestEvent.toPrecision(3))} s that the model does not schedule can be missed.</p>}
                                 {evidence.message && <p className="v2-warning">{evidence.message}</p>}
                                 <ul>{evidence.signals.map((item, line) => <li key={`${item.feature}:${line}`}>{item.measure}({item.signal}) → {item.feature} = {evidence.measured[item.feature] ?? 'no value'}</li>)}</ul>

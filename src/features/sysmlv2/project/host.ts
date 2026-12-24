@@ -10,10 +10,14 @@ export interface ExternalSimulationModel {
   simulation?: unknown;
 }
 
+/** A chart of the state machine module that is not a state def's (those are in `project.stateMachines`). */
+export interface ExternalStateMachine { id: string; name: string; chart: any }
+
 export interface SysmlV2Runtime {
   tickMs: number;
   xbridgesModels(): ExternalSimulationModel[];
   vlabModels(): ExternalSimulationModel[];
+  stateMachineModels?(): ExternalStateMachine[];
   openWorkspace(kind: 'xbridges' | 'vlab', id?: string): void;
 }
 
