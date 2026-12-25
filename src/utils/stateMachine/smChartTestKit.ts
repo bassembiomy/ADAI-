@@ -85,6 +85,10 @@ export const simulate = (model: unknown, ops: readonly Op[]): Frame[] => {
 
 const STRICT = '-pedantic-errors -Wall -Wextra -Werror -DSM_TRACE_ENABLED -fsanitize=undefined,float-cast-overflow -fno-sanitize-recover=all';
 
+/** Non-finite inputs (a broken sensor) as C90 constant expressions. */
+const cNumber = (value: number | boolean): string =>
+  (Number.isNaN(value) ? '(0.0 / 0.0)' : value === Infinity ? '(1.0 / 0.0)' : value === -Infinity ? '(-1.0 / 0.0)' : String(value));
+
 export const execute = (directory: string, model: unknown, ops: readonly Op[], standard = 'c11'): Frame[] => {
   const generated = generate(model, { includeVerificationPackage: false });
   if (generated.errors.length > 0) throw new Error(`refused: ${generated.errors.map((e) => e.message).join('; ')}`);
@@ -100,7 +104,7 @@ export const execute = (directory: string, model: unknown, ops: readonly Op[], s
     if (isEvent(op)) return [`  frame(SM_Dispatch(&i, SM_EVT_SIG_${op.event}));`];
     return [
       ...(op === 'tick' ? [] : Object.entries(op).map(([name, value]) =>
-        `  i.data.${variables.find((entry) => entry.name === name)!.cName} = ${value};`)),
+        `  i.data.${variables.find((entry) => entry.name === name)!.cName} = ${cNumber(value)};`)),
       '  frame(SM_Step(&i, 10U));',
     ];
   });

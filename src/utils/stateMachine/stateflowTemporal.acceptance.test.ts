@@ -237,3 +237,21 @@ describe('TP-9 the export of a chart with every new operator', () => {
     expect(misraFindings(directory)).toEqual([]);
   }, 120_000);
 });
+
+describe('TP-10 a non-finite input latches the arithmetic fault, in the simulation and in C', () => {
+  const chart = (type: string, value: string, extra = {}) => M([S('A', { autostart: true, during: `y = ${value};` }), S('B', { priority: 2 })],
+    [T('t', 'A', 'B', { condition: 'before(2, tick) && x < -5' })], [V('x', 'double'), V('y', type, '0', extra)],
+    [L('root', null, 'OR', ['A', 'B'])]);
+  const targets = ['int16', 'uint8', 'double', 'single'];
+  const stores = ['x + 1', 'min(x, 100)', 'max(x, 0)', 'round(x)', 'floor(x)', 'abs(x)', 'x * 2'];
+  it.each(targets.flatMap((type) => [NaN, Infinity, -Infinity].map((bad) => [type, bad] as const)))('%s target, input %s', (type, bad) => {
+    for (const value of stores) {
+      const model = chart(type, value);
+      const ops: Op[] = [{ x: 3 }, 'tick', { x: bad }];
+      const simulated = simulate(model, ops);
+      const latched = comparable(execute(join(workspace.directory, `nf-${type}-${String(bad)}-${stores.indexOf(value)}`), model, ops));
+      expect(latched.map((frame) => frame.fault), value).toEqual(simulated.map((frame) => frame.fault));
+      expect(latched.at(-1)!.values.y, value).toEqual(simulated.at(-1)!.values.y);
+    }
+  }, 120_000);
+});
