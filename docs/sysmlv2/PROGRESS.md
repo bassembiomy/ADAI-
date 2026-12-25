@@ -165,3 +165,7 @@
   offered, and a name shared by several variables or states measured the first one (now refused, the wizard offers a path or id).
   Acceptance: stateMachineSignals.acceptance.test.ts, stateMachineMatrix.acceptance.spec.ts. Limits: SysML states drawn in the v2 workspace are not
   simulated, only charts are; a chart runs from its initial values, inputs cannot be stimulated from the matrix; a renamed variable must be attached again.
+- 2026-12-25, user request: a report for SysML v2 projects (contract REPORT.md). The toolbar's Report button opens a dialog (full model, by viewpoint,
+  requirements); the report is HTML in the existing preview. Verdicts come from `verification/judgement.ts`, shared with the Verification Matrix, and
+  figures from `ui/diagrams/viewContent.ts`, shared with the diagrams. Code in `src/features/sysmlv2/report/`. Acceptance: report.acceptance.test.ts,
+  tests/e2e/sysmlv2/report.acceptance.spec.ts. Limits: view filters are not applied to figures; Geometry, Grid and Browser views are tables. Windows not tried.

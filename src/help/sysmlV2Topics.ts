@@ -81,6 +81,11 @@ export const SYSML_V2_HELP_TOPICS: Record<string, HelpTopic> = {
         sources: ['sysmlv2-kernel/src/main/java/com/adia/sysmlv2/eval/Operators.java'],
       },
       {
+        id: 'report', title: 'The report',
+        body: 'In a SysML v2 project the Report button of the toolbar makes a report from the model text, the views and the kernel\'s results. Choose the contents and "Generate". "Full model" starts with a summary of what needs attention, then views and viewpoints, a chapter for each viewpoint, the views without one, requirements, structure, behavior, analysis, verification, open points and an appendix. "By viewpoint" holds the chosen views and only what they expose. "Requirements" holds the requirements, their verification and open points. A view belongs to a viewpoint when the view, or a definition it is typed by or specializes, states "satisfy" of it, or the model states "satisfy <viewpoint> by <view>". Figures use the arrangement you saved on the diagram. The preview saves the report as HTML or Word. The verdicts are those of the Verification Matrix: PASS the checks hold, FAIL a check does not hold, UNDETERMINED it cannot be decided (the reason is given), STALE the result is older than the model, NOT VERIFIED no case verifies the requirement. Run the verification before you make the report. Text that is typed but not applied is not in the report. A filter of a view is printed but not applied to its figure, and Geometry, Grid and Browser views are tables. A text too long for its symbol is shortened in the figure and printed in full below it.',
+        sources: ['src/features/sysmlv2/report/SysmlV2ReportDialog.tsx', 'src/features/sysmlv2/report/buildReport.ts'],
+      },
+      {
         id: 'state-def', title: 'State definitions',
         body: 'A state definition is linked to the ADIA State Machine editor when you choose "State machine for simulation and code" for it; from then on a double-click opens it there. Design, simulate and generate C code as for any ADIA state machine. It is saved with the project.',
         sources: ['src/features/sysmlv2/ui/stateMachine.ts'],

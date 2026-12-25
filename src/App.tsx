@@ -171,6 +171,7 @@ if (typeof window !== 'undefined') window.addEventListener('keydown', noteEarlyK
 const SysmlV2Explorer = lazy(() => import('./features/sysmlv2/ui').then(m => ({ default: m.SysmlV2Explorer })));
 const SysmlV2Workspace = lazy(() => import('./features/sysmlv2/ui').then(m => ({ default: m.SysmlV2Workspace })));
 const SysmlV2Inspector = lazy(() => import('./features/sysmlv2/ui').then(m => ({ default: m.Inspector })));
+const SysmlV2ReportDialog = lazy(() => import('./features/sysmlv2/report/SysmlV2ReportDialog').then(m => ({ default: m.SysmlV2ReportDialog })));
 const HmiWorkspace = lazy(() => loadHmiWorkspace().then(m => ({ default: m.HmiWorkspace })));
 const WorkspaceLoading = () => (
   <div className="absolute inset-0 flex items-center justify-center text-sm text-gray-500">Loading workspace…</div>
@@ -4596,7 +4597,7 @@ const GlobalReportPreviewModal = ({
             <Button data-help-feature="app-report-word" data-help-source="src/App.tsx" size="sm" onClick={exportToWord} className="bg-orange-600 hover:bg-orange-700 text-white border-0">
               <Download size={14} className="mr-2" /> Word (.doc)
             </Button>
-            <button data-help-feature="app-dialog-close" data-help-source="src/App.tsx" onClick={onClose} className="p-2 text-gray-400 hover:text-white rounded-full hover:bg-white/10 transition-colors">
+            <button data-testid="report-preview-close" data-help-feature="app-dialog-close" data-help-source="src/App.tsx" onClick={onClose} className="p-2 text-gray-400 hover:text-white rounded-full hover:bg-white/10 transition-colors">
               <X size={20} />
             </button>
           </div>
@@ -19614,7 +19615,21 @@ const ADIA = () => {
         )}
 
         {/* Report Dialog */}
-        {showReportDialog && (
+        {showReportDialog && isSysmlV2 && (
+          <Suspense fallback={null}>
+            <SysmlV2ReportDialog
+              host={sysmlV2HostProps}
+              projectName={currentProjectName || 'SysML v2 model'}
+              onClose={() => setShowReportDialog(false)}
+              onReport={(html, projectName) => {
+                setGlobalReportData({ html, projectName, projectFilePath: activeProjectPath });
+                setShowGlobalReportPreview(true);
+                setShowReportDialog(false);
+              }}
+            />
+          </Suspense>
+        )}
+        {showReportDialog && !isSysmlV2 && (
           <ReportDialog
             onClose={() => setShowReportDialog(false)}
             onGenerate={handleGenerateReport}

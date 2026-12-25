@@ -1,22 +1,21 @@
 /** Requirements against verification cases. Verdicts come from the kernel only. */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { v4 as uuid } from 'uuid';
-import type { KernelFile, MatrixCell, MatrixResult, MatrixRow, Verdict } from '../../client/types';
+import type { MatrixCell, MatrixResult, MatrixRow, Verdict } from '../../client/types';
 import { parseToolUri, runVerificationCases } from '../../verification/runVerification';
-import { latestRecord, verificationSignature, withRecord } from '../../verification/evidence';
+import { withRecord } from '../../verification/evidence';
 import { appendedBody, childrenOf, displayName, isDefinition, isPackage, isReadOnly, referenceName, userFiles } from '../model';
 import { useSysmlV2Model } from '../store';
 import { nativeId } from '../stateMachine';
 import { AttachWizard } from './AttachWizard';
 import { DesignDialog } from '../../design/DesignDialog';
 import { DesignDetail, DesignStrip } from '../../design/DesignViews';
-import { useModelState } from '../../design/useModelState';
+import { useJudgement } from './useJudgement';
 import type { PanelProps } from './types';
 
 export const verdictText = (verdict: Verdict) => String(verdict).toUpperCase();
 const verdictClass = (verdict: Verdict) => `v2-verdict v2-verdict-${String(verdict)}`;
 
-const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const csvCell = (value: string) => `"${(/^[=+\-@]/.test(value) ? `'${value}` : value).replace(/"/g, '""')}"`;
 
 /** What the panel shows: a verdict of the kernel, or `stale` for one that no longer belongs to the model. */
@@ -40,75 +39,18 @@ type Picked = { row: MatrixRow; caseId?: string; satisfy?: boolean };
 
 export function MatrixPanel({ host, store }: PanelProps) {
     const { files, byId, elements, kinds, edit, run: running } = useSysmlV2Model(host, store);
-    /** The matrix without run results, and the files it answers. */
-    const [baseline, setBaseline] = useState<{ files: KernelFile[]; result: MatrixResult | null; failed: string } | null>(null);
     const [filter, setFilter] = useState('');
     const [only, setOnly] = useState('all');
     const [picked, setPicked] = useState<Picked | null>(null);
     const [wizard, setWizard] = useState(false);
     const [element, setElement] = useState('');
 
-    // With linked designs the store keeps the matrix: only it knows what was read of them.
-    const linked = files.some(file => file.text.includes('DesignSource'));
-    const { link } = useModelState(store);
-    const design = link.files === files ? link.values : undefined;
+    const judged = useJudgement(host, store);
+    const { matrix, record, stale, current, pending, failed, ranAt, shown, reason, previous, toolCases, signature, design, link } = judged;
     const [linking, setLinking] = useState(false);
 
-    useEffect(() => {
-        if (linked) return;
-        let stale = false;
-        store.client.matrix(files).then(result => { if (!stale) setBaseline({ files, result, failed: '' }); }).catch(error => {
-            if (stale) return;
-            setBaseline({ files, result: null, failed: `The kernel did not answer: ${(error as Error).message}` });
-            store.report(error);
-        });
-        return () => { stale = true; };
-    }, [files, linked, store]);
-
-    const record = latestRecord(host.project);
-    const signature = verificationSignature(files, host.runtime, host.project.stateMachines, design);
-    const stale = !!record && record.signature !== signature;
-    const current = record && !stale && record.matrix ? record.matrix : null;
-    const matrix = current ?? (linked ? link.matrix : baseline?.result ?? null);
-    // Verdicts of an older text or of older design values must not look current.
-    const pending = !current && (linked ? !link.fresh || link.files !== files : baseline?.files !== files);
-    const failed = current ? '' : linked ? link.failed : baseline?.files === files ? baseline.failed : '';
-
-    // A tool case has a verdict only from a current run. Without one, the kernel would be judging nominal values.
-    const toolCases = new Set((matrix?.cases ?? []).filter(item => item.tool).map(item => item.id));
-    const oldRow = (row: MatrixRow) => record?.matrix?.rows.find(item => item.reqId === row.reqId && item.name === row.name);
-    const previous = (row: MatrixRow, caseId: string): MatrixCell | undefined =>
-        current ? undefined : oldRow(row)?.cells.find(cell => cell.caseId === caseId);
-    const shown: Shown = (row, cell) => {
-        if (failed) return 'undetermined';
-        if (pending) return 'checking';
-        if (cell) return current || !toolCases.has(cell.caseId) ? String(cell.verdict) : previous(row, cell.caseId) ? 'stale' : 'undetermined';
-        // What a linked design decides is current by itself, run or no run.
-        if (row.design && String(row.design.verdict) === 'false') return 'false';
-        if (current || !row.cells.some(item => toolCases.has(item.caseId))) return String(row.verdict);
-        if (row.cells.some(item => !toolCases.has(item.caseId) && String(item.verdict) === 'false')) return 'false';
-        return row.cells.some(item => toolCases.has(item.caseId) && previous(row, item.caseId)) ? 'stale' : 'undetermined';
-    };
     const badge = (value: string, testId?: string, why?: string) => <span className={`v2-verdict v2-verdict-${value}`} data-testid={testId} title={why || undefined}>{value.toUpperCase()}</span>;
-    /** Why a row, or one cell of it, is undetermined: the kernel's words, or what is still missing. */
-    const reason = (row: MatrixRow, only?: MatrixCell): string => {
-        if (failed) return failed;
-        const cells = only ? [only] : row.cells;
-        const judged = !only && row.design && String(row.design.verdict) === 'undetermined' ? row.design : null;
-        if (!cells.length && !row.design) return 'No verification case verifies this requirement.';
-        const open = cells.filter(cell => shown(row, cell) === 'undetermined');
-        // The kernel's message of the judgement already carries why a value is missing; say it once.
-        const ofDesign = judged ? (judged.message ? [sentence(judged.message)] : [
-            ...judged.constraints.filter(item => String(item.result) === 'undetermined').map(item => item.message),
-            ...judged.elementIds.map(id => link.status[id]?.message),
-        ].filter(Boolean) as string[]) : [];
-        return [...new Set([...ofDesign, ...open.flatMap(cell => {
-            if (!current && toolCases.has(cell.caseId)) return ['The verification has not been run.'];
-            return [cell.message, ...cell.constraints.filter(item => String(item.result) === 'undetermined').map(item => item.message)].filter(Boolean) as string[];
-        })])].join(' ');
-    };
     const why = (row: MatrixRow, cell?: MatrixCell) => (shown(row, cell) === 'undetermined' ? reason(row, cell) : '');
-    const ranAt = record ? new Date(record.at).toLocaleString() : '';
 
     const run = () => {
         setPicked(null);

@@ -22,10 +22,8 @@ import { restyle } from './lineShape';
 import { BrowserView, GeometryView, GridView, SequenceView } from './TextualViews';
 import { relationOptions, removalOf, type RelationOption } from './relations';
 import { exposeOnView, showCreated, viewHome } from './onView';
-import {
-    VIEW_KINDS, actionFlowProjection, contextFor, exposedElements, generalProjection, interconnectionProjection,
-    relatedTo, stateProjection, viewKindOf, withOwnedUsages, type DiagramEdge, type Projection, type ViewKind,
-} from './projection';
+import { viewContent } from './viewContent';
+import { VIEW_KINDS, exposedElements, relatedTo, viewKindOf, type DiagramEdge, type Projection, type ViewKind } from './projection';
 
 const PARTS_KEY = 'adia.sysmlv2.overview.parts';
 const partsAsSymbols = () => { try { return localStorage.getItem(PARTS_KEY) !== 'off'; } catch { return true; } };
@@ -58,32 +56,11 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
         return `${owner && !isPackage(owner) ? `${displayName(owner, byId)} › ` : ''}${displayName(item, byId)}`;
     };
     const view = viewId ? byId.get(viewId) ?? null : null;
-    const kind = viewKindOf(view);
-    const own = useMemo(() => elements.filter(element => !isReadOnly(element)), [elements]);
-    const shown = useMemo(() => view ? exposedElements(view, byId) : own, [view, byId, own]);
-    const needsContext = kind === 'InterconnectionView' || kind === 'ActionFlowView' || kind === 'StateTransitionView' || kind === 'SequenceView';
-    const context = useMemo(() => needsContext ? contextFor(kind, shown, byId, view ?? undefined) : null, [needsContext, kind, shown, byId, view]);
+    const content = useMemo(() => viewContent(view, { elements, byId, files }, partSymbols), [view, elements, byId, files, partSymbols]);
+    const { kind, shown, needsContext, context, projection } = content;
     const home = view ? viewHome(view, byId) : null;
     /** The chart of the state machine module whose text this view shows; it is edited there. */
     const chart = kind === 'StateTransitionView' && context ? linkedChart(context, byId) : null;
-
-    const projection: Projection = useMemo(() => {
-        if (kind === 'InterconnectionView') return context ? interconnectionProjection(context, byId) : { nodes: [], edges: [] };
-        if (kind === 'ActionFlowView') return context ? actionFlowProjection(context, byId, elements) : { nodes: [], edges: [] };
-        // `parallel` is written between the name and the body.
-        const isParallel = (element: KernelElement) => !!element.bodyRange && /\bparallel\s*\{?\s*$/.test(
-            files.find(file => file.path === element.file)?.text.slice(element.range.start, element.bodyRange.start) ?? '');
-        if (kind === 'StateTransitionView') return context ? stateProjection(context, byId, isParallel) : { nodes: [], edges: [] };
-        if (kind !== 'GeneralView') return { nodes: [], edges: [] };
-        // The overview leaves features to their owners' compartments.
-        // Views are diagrams of their own (listed in the selector), so the overview leaves them out.
-        const listed = view ? shown : shown.filter(element => {
-            if (element['@type'] === 'ViewUsage') return false;
-            const owner = byId.get(element.ownerId ?? '');
-            return !isPackage(element) && (!owner || isPackage(owner));
-        });
-        return generalProjection(!view && partSymbols ? withOwnedUsages(listed, byId) : listed, elements, byId);
-    }, [kind, context, byId, view, shown, elements, files, partSymbols]);
 
     // A large overview shows names only; the selected element keeps its compartments.
     const drawn: Projection = useMemo(() => view || projection.nodes.length <= 12 ? projection : {
