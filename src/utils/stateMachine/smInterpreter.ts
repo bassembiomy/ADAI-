@@ -21,10 +21,12 @@ import {
   byFlowOrder, completesPath, flowLoops, segmentsOfJunction, SM_FLOW_LIMIT, usesFlowEvaluation,
 } from './smFlow';
 import { coerceTypedValue } from './smTypedValue';
+import { isCheckedInput, isRangeChecked, outOfRange } from './smData';
 
 export interface SemanticRuntimeError {
   code:
     | 'FLOW_LIMIT'
+    | 'RANGE'
     | 'INVALID_ELAPSED_MS'
     | 'RUNTIME_EVALUATION_ERROR'
     | 'SAFETY_VIOLATION'
@@ -59,6 +61,21 @@ interface StepContext {
   runtime: SemanticRuntime;
   actions: string[];
 }
+
+/** A value outside the range of its variable, or an input that holds no literal of its enumeration. */
+class RangeFaultError extends Error {}
+
+/** An input that must not be used: checked at the start of a wake-up, before anything runs. */
+const invalidInput = (runtime: SemanticRuntime): string | undefined =>
+  Object.values(runtime.ir.variables).find((variable) => {
+    if (!isCheckedInput(variable)) return false;
+    const held = Number(runtime.data[variable.id]);
+    // As C holds it: a float input is single precision.
+    const value = variable.type === 'float' || variable.type === 'single' ? Math.fround(held) : held;
+    if (outOfRange(value, variable)) return true;
+    return variable.enumType !== undefined && !(runtime.ir.enumTypes ?? [])
+      .find((type) => type.name === variable.enumType)!.literals.some((literal) => literal.value === value);
+  })?.name;
 
 /** A loop of a flow chart that did not end. */
 class FlowLimitError extends Error {}
@@ -233,11 +250,16 @@ const runActions = (
     if (target === undefined) {
       throw new Error(`action target '${action.target}' is absent from semantic IR`);
     }
-    context.runtime.data[action.target] = coerceSemanticValue(
+    const stored = coerceSemanticValue(
       value,
       target.type,
       target.overflowPolicy,
     );
+    // The target keeps its value and nothing later runs.
+    if (isRangeChecked(target) && outOfRange(Number(stored), target)) {
+      throw new RangeFaultError(`action '${action.target}' stores a value outside the range of '${target.name}'`);
+    }
+    context.runtime.data[action.target] = stored;
   }
   context.actions.push(traceLabel);
 };
@@ -1118,7 +1140,8 @@ const latchEvaluationError = (
   error: unknown,
 ): void => {
   runtime.error = {
-    code: error instanceof FlowLimitError ? 'FLOW_LIMIT' : 'RUNTIME_EVALUATION_ERROR',
+    code: error instanceof FlowLimitError ? 'FLOW_LIMIT'
+      : error instanceof RangeFaultError ? 'RANGE' : 'RUNTIME_EVALUATION_ERROR',
     message: error instanceof Error ? error.message : String(error),
   };
 };
@@ -1249,6 +1272,12 @@ export const stepRuntime = (
     return createTraceFrame(context, elapsedMs);
   }
 
+  const invalid = invalidInput(runtime);
+  if (invalid !== undefined) {
+    latchAndEnterFault(context, new RangeFaultError(`input '${invalid}' is outside its range`));
+    return createTraceFrame(context, elapsedMs);
+  }
+
   try {
     incrementActiveTimers(runtime, timing.logicalMs);
     sampleWatched(runtime);
@@ -1272,6 +1301,11 @@ export const dispatchRuntime = (
   }
   const context: StepContext = { runtime, actions: [] };
   if (runtime.error !== null) return createTraceFrame(context, 0);
+  const invalid = invalidInput(runtime);
+  if (invalid !== undefined) {
+    latchAndEnterFault(context, new RangeFaultError(`input '${invalid}' is outside its range`));
+    return createTraceFrame(context, 0);
+  }
   runtime.currentEvent = enumName;
   try {
     sampleWatched(runtime);

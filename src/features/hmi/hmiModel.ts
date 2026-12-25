@@ -23,6 +23,9 @@ export type HmiParsedValue = { accepted: true; value: number | boolean } | { acc
 export function parseHmiVariableValue(variable: VariableDef, value: number | boolean | string): HmiParsedValue {
   const text = typeof value === 'string' ? value.trim().toLowerCase() : value;
   let parsed: number | boolean;
+  if (variable.scope === 'constant' || variable.scope === 'parameter') {
+    return { accepted: false, error: `${variable.name} is a ${variable.scope}; it cannot be written.` };
+  }
   if (variable.type === 'bool') {
     if (text === true || text === 1 || text === 'true' || text === '1') parsed = true;
     else if (text === false || text === 0 || text === 'false' || text === '0') parsed = false;

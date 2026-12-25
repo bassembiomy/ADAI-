@@ -1,4 +1,5 @@
 import * as fs from 'node:fs';
+import { isCalibration } from './smData';
 import * as path from 'node:path';
 import type { SemanticModel } from './smSemanticModel';
 import type { SMVerificationVector } from './smReferenceInterpreter';
@@ -298,7 +299,7 @@ export async function runVerificationPipeline(
         { deltaMs: ir.tickMs, inputs: {}, events: [] },
         // Default stimulus: pulse every boolean variable (guards are driven by them) so transitions are exercised.
         ...Object.values(ir.variables)
-          .filter((variable) => typeof variable.initialValue === 'boolean')
+          .filter((variable) => typeof variable.initialValue === 'boolean' && !isCalibration(variable))
           .flatMap((variable) => [
             { deltaMs: ir.tickMs, inputs: { [variable.id]: true }, events: [] as string[] },
             { deltaMs: ir.tickMs, inputs: { [variable.id]: false }, events: [] as string[] },

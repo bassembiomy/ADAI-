@@ -7,6 +7,7 @@ import type {
   TransitionData,
   VariableDef,
   StateMachineDiagramData,
+  EnumTypeDef,
 } from '../../types/sm_types';
 
 export const CURRENT_SM_SCHEMA_VERSION = 5 as const;
@@ -62,6 +63,8 @@ export interface StateMachineModelV4 {
   layers: StateMachineLayerV4[];
   safetyMode: boolean;
   hilConfig?: HILConfig;
+  /** Enumeration types of the chart; absent when there are none. */
+  enumTypes?: EnumTypeDef[];
 }
 
 export interface StateMachineModelV5 {
@@ -78,6 +81,7 @@ export interface StateMachineModelV5 {
   /** Newer features the chart uses (smFeatures); absent for charts without any. */
   requiredFeatures?: string[];
   diagrams?: StateMachineDiagramData[];
+  enumTypes?: EnumTypeDef[];
 }
 
 export type StateMachineModel = StateMachineModelV5;
@@ -96,6 +100,7 @@ export interface LegacyStateMachineModel {
   verification?: Partial<SMVerificationConfig>;
   diagrams?: StateMachineDiagramData[];
   requiredFeatures?: string[];
+  enumTypes?: EnumTypeDef[];
 }
 
 export interface ModelDiagnostic {

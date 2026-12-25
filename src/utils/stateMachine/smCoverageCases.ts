@@ -534,6 +534,23 @@ export const arithmeticContract = (helpers: readonly string[], newOperators = fa
   division('SM_Div', '3.5');
   division('SM_IDiv', '3.0');
   division('SM_Rem', '1.0');
+  if (helpers.includes('SM_Range')) {
+    const ranged = (value: string, call: string, fault: boolean): void => {
+      rows.push(
+        'instance.error_status = SM_ERR_NONE;',
+        `ADIA_AssertDouble(${value}, ${call}, 0.0, "range result", __FILE__, (unsigned long)__LINE__);`,
+        `ADIA_AssertU32((uint32_t)${fault ? 'SM_ERR_RANGE' : 'SM_ERR_NONE'}, (uint32_t)instance.error_status, "range error", __FILE__, (unsigned long)__LINE__);`,
+      );
+    };
+    for (const [value, fault] of [['2.0', false], ['-1.0', false], ['4.0', false], ['-2.0', true], ['5.0', true]] as const) {
+      ranged(fault ? '7.0' : value, `SM_Range(&instance, ${value}, -1.0, 4.0, 7.0)`, fault);
+    }
+    rows.push(
+      'instance.error_status = SM_ERR_TIMING;',
+      'ADIA_AssertDouble(7.0, SM_Range(&instance, 2.0, -1.0, 4.0, 7.0), 0.0, "kept value", __FILE__, (unsigned long)__LINE__);',
+      'ADIA_AssertU32((uint32_t)SM_ERR_TIMING, (uint32_t)instance.error_status, "first fault kept", __FILE__, (unsigned long)__LINE__);',
+    );
+  }
   if (helpers.includes('SM_Coerce_Integer')) {
     for (const fault of [false, true]) {
       const flag = fault ? 'true' : 'false';

@@ -14,6 +14,7 @@ import {
   type ExpressionNode,
 } from './smExpressions';
 import { unknownFeaturesOf, unsupportedFeatureMessage } from './smFeatures';
+import { createLiteralResolver, enumLiteralValue, isCalibration, isReadOnlyData } from './smData';
 import { panelTimerMs } from './smTiming';
 import {
   defaultSMVerificationConfig,
@@ -242,8 +243,9 @@ const conditionActionsOf = (
   source: string,
   symbols: Parameters<typeof parseActions>[1],
   resolveState: Parameters<typeof parseActions>[2],
+  resolveLiteral: Parameters<typeof parseActions>[3],
 ): Pick<SemanticTransition, 'conditionActions' | 'conditionActionSource'> => {
-  const conditionActions = parseActions(source, symbols, resolveState);
+  const conditionActions = parseActions(source, symbols, resolveState, resolveLiteral);
   return conditionActions.length === 0 ? {} : { conditionActions, conditionActionSource: source };
 };
 
@@ -450,6 +452,7 @@ export const buildSemanticModel = (
   }
 
   const resolveState = createStateResolver(codegenModel);
+  const resolveLiteral = createLiteralResolver(model.enumTypes);
   const states: Record<string, SemanticState> = {};
   for (const stateId of hierarchy.orderedStateIds) {
     const state = hierarchy.stateById.get(stateId)!;
@@ -475,9 +478,9 @@ export const buildSemanticModel = (
       ).slice(1),
       childLayerIds: [...(hierarchy.childLayerIdsByStateId.get(state.id) ?? [])],
       internalTransitionIds: [],
-      entryActions: parseActions(state.entry, symbols, resolveState),
-      duringActions: parseActions(state.during, symbols, resolveState),
-      exitActions: parseActions(state.exit, symbols, resolveState),
+      entryActions: parseActions(state.entry, symbols, resolveState, resolveLiteral),
+      duringActions: parseActions(state.during, symbols, resolveState, resolveLiteral),
+      exitActions: parseActions(state.exit, symbols, resolveState, resolveLiteral),
       xBridges: null,
     };
   }
@@ -598,7 +601,7 @@ export const buildSemanticModel = (
         const inner = unwrapChangeExpression(trigger.expression ?? '');
         if (inner !== null) {
           try {
-            changeTriggers.push({ transitionId: transition.id, expression: parseCondition(inner, symbols, resolveState) });
+            changeTriggers.push({ transitionId: transition.id, expression: parseCondition(inner, symbols, resolveState, resolveLiteral) });
             changeIndex = changeTriggers.length - 1;
           } catch {
             // reported as TRIGGER_CHANGE_MALFORMED by the validator
@@ -636,9 +639,9 @@ export const buildSemanticModel = (
       temporalThresholdMs: temporal !== undefined ? temporal.thresholdMs : panelMs,
       sourceKind: sourceIsState ? 'state' : 'junction',
       destinationKind: destinationIsState ? 'state' : 'junction',
-      guard: parseCondition(transition.condition, symbols, resolveState),
-      actions: parseActions(transition.action, symbols, resolveState),
-      ...conditionActionsOf(transition.conditionAction ?? '', symbols, resolveState),
+      guard: parseCondition(transition.condition, symbols, resolveState, resolveLiteral),
+      actions: parseActions(transition.action, symbols, resolveState, resolveLiteral),
+      ...conditionActionsOf(transition.conditionAction ?? '', symbols, resolveState, resolveLiteral),
       ...paths,
       routes: [],
       ...(transition.trigger !== undefined ? { trigger: { ...transition.trigger } } : {}),
@@ -657,6 +660,7 @@ export const buildSemanticModel = (
       state.internalTransitions ?? '',
       symbols,
       resolveState,
+      resolveLiteral,
     );
     internalTransitions.forEach((internal, index) => {
       const id = `$internal_${state.id}_${index}`;
@@ -817,11 +821,17 @@ export const buildSemanticModel = (
       cName: cIdentifier,
       type: variable.type,
       overflowPolicy: variable.overflowPolicy ?? 'saturate',
-      initialValue: parseInitialValue(
+      initialValue: enumLiteralValue(variable.initialValue, model.enumTypes) ?? parseInitialValue(
         variable.type,
         variable.initialValue,
         variable.currentValue,
       ),
+      ...(variable.scope === undefined ? {} : { scope: variable.scope }),
+      ...(variable.minimum === undefined ? {} : { minimum: variable.minimum }),
+      ...(variable.maximum === undefined ? {} : { maximum: variable.maximum }),
+      ...(variable.unit ? { unit: variable.unit } : {}),
+      ...(variable.description ? { description: variable.description } : {}),
+      ...(variable.enumType === undefined ? {} : { enumType: variable.enumType }),
     };
   }
 
@@ -870,6 +880,28 @@ export const buildSemanticModel = (
     return { diagnostics, variableSymbols, stateSymbols };
   }
 
+  // An X-Bridges block writes its mapped variables and reads them from the instance data.
+  for (const state of Object.values(states)) {
+    for (const mapping of state.xBridges?.mappings ?? []) {
+      const variable = variables[mapping.variableId];
+      if (variable === undefined) continue;
+      const refusal = variable.enumType !== undefined ? 'is an enumeration'
+        : isCalibration(variable) ? `is a ${variable.scope}`
+          : mapping.direction === 'out' && isReadOnlyData(variable) ? `is an ${variable.scope}, which a chart never writes`
+            : mapping.direction === 'out' && (variable.minimum !== undefined || variable.maximum !== undefined)
+              ? 'has a range, which a block output does not check' : null;
+      if (refusal !== null) {
+        diagnostics.push({
+          code: 'XB_MAPPING_DATA_SCOPE', elementId: state.id, severity: 'error',
+          message: `State '${state.id}': the X-Bridges mapping of '${variable.name}' is not supported: it ${refusal}.`,
+        });
+      }
+    }
+  }
+  if (diagnostics.some((item) => item.severity === 'error')) {
+    return { diagnostics, variableSymbols, stateSymbols };
+  }
+
   const variableIdByReference = new Map<string, string>();
   for (const variable of model.variables) {
     variableIdByReference.set(variable.id, variable.id);
@@ -895,6 +927,8 @@ export const buildSemanticModel = (
         ? { channelRangeMax: channelById.get(mapping.channelId)!.rangeMax } : {}),
     }))
     .sort((left, right) => left.id.localeCompare(right.id));
+
+  const enumTypes = (model.enumTypes?.length ?? 0) > 0 ? model.enumTypes : undefined;
 
   const isInteger = (name: string): boolean => variables[name] !== undefined && getTypeBounds(variables[name].type) !== null;
   const actionLists = [
@@ -994,6 +1028,9 @@ export const buildSemanticModel = (
     transitions,
     transitionsBySource,
     variables,
+    ...(enumTypes === undefined ? {} : { enumTypes: enumTypes.map((type) => ({
+      name: type.name, literals: type.literals.map((literal) => ({ name: literal.name, value: literal.value })),
+    })) }),
     ioMappings,
     activeSlotCount: [...slots.values()].filter(
       (slot): slot is number => slot !== null,

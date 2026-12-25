@@ -1,4 +1,5 @@
 import type { VariableType } from '../../../types/sm_types';
+import { isCalibration } from '../smData';
 import { expressionChildren, type ExpressionNode } from '../smExpressions';
 import type { SemanticModel } from '../smSemanticModel';
 
@@ -224,6 +225,11 @@ export const deriveAutosarPorts = (ir: SemanticModel): AutosarPortModel => {
   for (const variable of Object.values(ir.variables)) {
     const isAssigned = assigned.has(variable.id);
     const isRead = isReadByModel(variable);
+    // Constants and parameters are calibration data of the core: never a port.
+    if (isCalibration(variable)) {
+      calibration.push(variable.name);
+      continue;
+    }
     if (mapped) {
       const readMapping = readMappings.get(variable.id);
       const writeMapping = writeMappings.get(variable.id);
@@ -249,6 +255,11 @@ export const deriveAutosarPorts = (ir: SemanticModel): AutosarPortModel => {
       } else {
         internal.push(variable.name);
       }
+      continue;
+    }
+    // A declared direction wins over what the usage suggests.
+    if (variable.scope === 'input' || variable.scope === 'output') {
+      (variable.scope === 'input' ? required : provided).push(makePort(variable, variable.scope === 'input' ? 'RP' : 'PP'));
       continue;
     }
     if (!isAssigned && !isRead) {

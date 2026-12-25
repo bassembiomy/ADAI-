@@ -3,6 +3,7 @@ import { expressionChildren, type ActionNode, type ExpressionNode, type Temporal
 import { cStateEnumName, cStateIndexSymbol } from './smCIdentifierPolicy';
 import type { SemanticVariable } from './smSemanticModel';
 import { getTypeBounds } from './smTypedValue';
+import { cEnumLiteralName, cVariableRef, isRangeChecked, outOfRange } from './smData';
 
 const UNSIGNED_TYPES = new Set<VariableType>([
   'uint',
@@ -200,6 +201,8 @@ export const actionStoreIsTrivial = (
   if (target === undefined) return false;
   if (target.type === 'bool') return !expressionNeedsModelArithmetic(value, variables);
   const literal = signedLiteral(value);
+  // A range is checked unless the stored value is a constant inside it.
+  if (isRangeChecked(target) && (literal === null || outOfRange(literal, target))) return false;
   if (literal !== null) {
     if (target.type === 'float' || target.type === 'single') return false;
     return target.type === 'double' ? Number.isFinite(literal) : literalFits(literal, target.type);
@@ -232,7 +235,11 @@ const renderLiteral = (
 const C_FUNCTION_NAMES: Readonly<Record<string, string>> = { min: 'SM_Min', max: 'SM_Max', round: 'SM_Round' };
 
 const doubleOperand = (node: ExpressionNode, rendered: string): string =>
-  (node.kind === 'literal' && typeof node.value === 'number' ? doubleLiteralText(node.value) : rendered);
+  (node.kind === 'literal' && node.enumType === undefined && typeof node.value === 'number'
+    ? doubleLiteralText(node.value) : rendered);
+
+const enumLiteralText = (node: ExpressionNode): string | null => (node.kind === 'literal' && node.enumType !== undefined
+  ? `(int32_t)${cEnumLiteralName(node.enumType, node.enumLiteral!)}` : null);
 
 const renderNode = (
   node: ExpressionNode,
@@ -244,9 +251,9 @@ const renderNode = (
 ): string => {
   switch (node.kind) {
     case 'variable':
-      return resolveVariable?.(node) ?? `instance->data.${node.cName}`;
+      return resolveVariable?.(node) ?? cVariableRef(variables[node.name] ?? node);
     case 'literal':
-      return renderLiteral(node.value, expectedType);
+      return enumLiteralText(node) ?? renderLiteral(node.value, expectedType);
     case 'binary': {
       const operandType = variableType(node.left, variables)
         ?? variableType(node.right, variables)
@@ -259,7 +266,7 @@ const renderNode = (
       }
       if (guardedDivision && COMPARISONS.has(node.operator) && comparesNatively(node.left, node.right, variables)) {
         const native = (side: ExpressionNode, rendered: string): string => {
-          const value = signedLiteral(side);
+          const value = enumLiteralText(side) === null ? signedLiteral(side) : null;
           return value !== null && value < 0 ? `(${renderLiteral(value, operandType)})` : rendered;
         };
         return `(${native(node.left, left)} ${node.operator} ${native(node.right, right)})`;
@@ -345,12 +352,20 @@ export const renderCoercedStore = (
   type: VariableType,
   overflowPolicy: SemanticVariable['overflowPolicy'],
   value: string,
+  range?: Pick<SemanticVariable, 'minimum' | 'maximum'>,
 ): string => {
   const faultOnOverflow = overflowPolicy === 'error' ? 'true' : 'false';
   const bounds = getTypeBounds(type);
   const coerced = bounds !== null
     ? `SM_Coerce_Integer(instance, (double)(${value}), ${realText(bounds.min)}, ${realText(bounds.max)}, ${faultOnOverflow})`
     : `SM_Coerce_Real(instance, (double)(${value}), ${type === 'float' || type === 'single' ? 'true' : 'false'}, ${faultOnOverflow})`;
+  // The value the target would hold is checked (an integer truncates, a float rounds). A bound that is not given is the
+  // widest double: the coerced value is finite.
+  const converted = type === 'double' ? coerced : `(double)(${cType(type)})(${coerced})`;
+  // A ranged store needs no test of its own: the helper hands back what the target holds when nothing may be stored.
+  if (range !== undefined) {
+    return `${store} = (${cType(type)})(SM_Range(instance, ${converted}, ${realText(range.minimum ?? -Number.MAX_VALUE)}, ${realText(range.maximum ?? Number.MAX_VALUE)}, (double)(${store})));`;
+  }
   return [
     '{',
     `    double sm_value = ${coerced};`,
@@ -441,7 +456,7 @@ export const storeCannotLatch = (
   tickMs: number,
 ): boolean => {
   const target = variables[action.target];
-  if (target === undefined || expressionHasDivision(action.value)) return false;
+  if (target === undefined || expressionHasDivision(action.value) || isRangeChecked(target)) return false;
   if (target.type === 'bool') return Number.isFinite(magnitudeBound(action.value, variables, tickMs));
   const bound = magnitudeBound(action.value, variables, tickMs);
   if (!Number.isFinite(bound)) return false;
@@ -477,7 +492,7 @@ export const renderCAction = (
     && (!storeProof || storeIsPlain(action, variables, scope?.tickMs ?? 1));
   const literal = trivial ? signedLiteral(action.value) : null;
   const value = literal !== null
-    ? renderLiteral(literal, target.type)
+    ? enumLiteralText(action.value) ?? renderLiteral(literal, target.type)
     : renderCExpression(action.value, variables, target.type, undefined, scope);
   const store = `instance->data.${target.cName}`;
   if (!guardedDivision) {
@@ -504,7 +519,8 @@ export const renderCAction = (
       '}',
     ].join('\n');
   }
-  return renderCoercedStore(store, target.type, target.overflowPolicy, value);
+  return renderCoercedStore(store, target.type, target.overflowPolicy, value,
+    isRangeChecked(target) ? target : undefined);
 };
 
 export const renderCType = cType;

@@ -1,3 +1,4 @@
+import { cVariableRef, isCalibration } from './smData';
 import { cStateIndexSymbol, limitCIdentifierLength } from './smCIdentifierPolicy';
 import { execFileSync } from 'child_process';
 import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'fs';
@@ -555,6 +556,9 @@ const renderInputAssignments = (
   if (!variable) {
     throw new Error(`scenario input '${reference}' is not a semantic variable`);
   }
+  if (isCalibration(variable)) {
+    throw new Error(`scenario input '${reference}' is a ${variable.scope}; a scenario cannot write it`);
+  }
   const coerced = coerceSemanticValue(value, variable.type);
   const literal = typeof coerced === 'boolean'
     ? coerced ? 'true' : 'false'
@@ -733,12 +737,12 @@ const renderFramePrinter = (ir: SemanticModel): string => {
       ? [
           ...(prefix === '' ? [] : [`    printf(${cString(prefix)});`]),
           `    print_token(${cString(variable.id)});`,
-          `    printf(":b:%d", instance->data.${variable.cName} ? 1 : 0);`,
+          `    printf(":b:%d", ${cVariableRef(variable)} ? 1 : 0);`,
         ]
       : [
           ...(prefix === '' ? [] : [`    printf(${cString(prefix)});`]),
           `    print_token(${cString(variable.id)});`,
-          `    printf(":n:%.17g", (double)instance->data.${variable.cName});`,
+          `    printf(":n:%.17g", (double)${cVariableRef(variable)});`,
         ];
   });
   const timerPrints = states.flatMap((state, index) => [

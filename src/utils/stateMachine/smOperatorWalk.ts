@@ -1,3 +1,4 @@
+import { usesDataFeatures, isCalibration, isCheckedInput, isRangeChecked, outOfRange } from './smData';
 import { expressionNodes, type ExpressionNode } from './smExpressions';
 import {
   coerceSemanticValue,
@@ -60,13 +61,19 @@ const inputMoves = (ir: SemanticModel): Array<[string, Value | string]> => {
   expressions.forEach((e) => variablesOf(e, read));
   const literals = [...new Set(expressions.flatMap((e) => expressionNodes(e))
     .flatMap((n) => (n.kind === 'literal' && typeof n.value === 'number' ? [n.value] : [])))].sort((a, b) => a - b);
-  return [...read].filter((id) => ir.variables[id] !== undefined
+  return [...read].filter((id) => ir.variables[id] !== undefined && !isCalibration(ir.variables[id])
     && (decides.has(id) || !written.has(id) || ir.variables[id].type === 'float' || ir.variables[id].type === 'double'))
     .sort()
     .slice(0, MAX_INPUTS)
     .flatMap((id): Array<[string, Value | string]> => {
       const variable = ir.variables[id];
       if (variable.type === 'bool') return [[id, true], [id, false]];
+      if (variable.enumType !== undefined) {
+        const literals = (ir.enumTypes?.find((type) => type.name === variable.enumType)?.literals ?? []).map((item) => item.value);
+        // An input can also hold a number that is no literal of its type.
+        const foreign = isCheckedInput(variable) ? [Math.max(...literals) + 1] : [];
+        return [...literals, ...foreign].map((value): [string, Value] => [id, value]);
+      }
       // What a broken sensor writes: spelled as text so that the manifest keeps it.
       const nonFinite: Array<[string, Value | string]> = variable.type === 'float' || variable.type === 'double'
         ? [[id, 'NaN'], [id, 'Infinity'], [id, '-Infinity']] : [];
@@ -79,9 +86,23 @@ const inputMoves = (ir: SemanticModel): Array<[string, Value | string]> => {
       const beyondLimit = 2 * SM_FLOW_LIMIT;
       const long: Array<[string, Value]> = usesFlowEvaluation(ir) && decides.has(id)
         && (real || coerceSemanticValue(beyondLimit, variable.type, 'saturate') === beyondLimit) ? [[id, beyondLimit]] : [];
-      return [...values.slice(0, MAX_VALUES).map((v): [string, Value] => [id, v]), ...long, ...nonFinite];
+      // A range: its ends, and for a checked input the values just outside it.
+      const bounds = [variable.minimum, variable.maximum].filter((v): v is number => v !== undefined);
+      const outside = isCheckedInput(variable)
+        ? [variable.minimum === undefined ? undefined : variable.minimum - 1, variable.maximum === undefined ? undefined : variable.maximum + 1]
+          .filter((v): v is number => v !== undefined && (real || coerceSemanticValue(v, variable.type, 'saturate') === v))
+        : [];
+      const held = [...new Set([...bounds, ...values.filter((v) => !outOfRange(v, variable))])].slice(0, MAX_VALUES + bounds.length);
+      return [...[...held, ...outside].map((v): [string, Value] => [id, v]), ...long, ...nonFinite];
     });
 };
+
+const boundMoves = (ir: SemanticModel): Array<[string, number]> => Object.values(ir.variables)
+  .filter((variable) => isRangeChecked(variable) && variable.scope !== 'input')
+  .sort((a, b) => a.id.localeCompare(b.id))
+  .flatMap((variable) => [variable.minimum, variable.maximum]
+    .filter((value): value is number => value !== undefined)
+    .map((value): [string, number] => [variable.id, value]));
 
 /** What a configuration shows: active states, counter phases, what changed, the actions of the wake-up, value signs. */
 const itemsOf = (ir: SemanticModel, rt: SemanticRuntime, actions: readonly string[]): string[] => {
@@ -114,12 +135,20 @@ const checksOf = (ir: SemanticModel, rt: SemanticRuntime): SMTestOperation[] => 
   return expectations.map((expectation) => ({ kind: 'expect', expectation }));
 };
 
+/** The SM_Error_t enumerator of a fault a chart's own values can latch. */
+export const errorEnumOf = (code: string): string =>
+  (code === 'FLOW_LIMIT' ? 'SM_ERR_FLOW_LIMIT' : code === 'RANGE' ? 'SM_ERR_RANGE' : 'SM_ERR_ARITHMETIC');
+
 export const walkOperators = (ir: SemanticModel): OperatorWalk => {
   const step: SMTestOperation = { kind: 'step', deltaMs: ir.tickMs };
   const moves: SMTestOperation[][] = [
     [step],
     ...inputMoves(ir).map(([variableId, value]): SMTestOperation[] => [{ kind: 'set-variable', variableId, value }, step]),
     ...(ir.events ?? []).map((e): SMTestOperation[] => [{ kind: 'dispatch-event', eventEnum: e.enumName }]),
+    // A written variable with a range starts from its ends: the next store beyond one latches.
+    ...boundMoves(ir).map(([variableId, value]): SMTestOperation[] => [{ kind: 'set-variable', variableId, value }, step]),
+    // Data can lead into a state nothing leaves (a supervision that trips): a restart reaches the rest of the chart.
+    ...(usesDataFeatures(ir) ? [[{ kind: 'reset' }] satisfies SMTestOperation[]] : []),
   ];
   const apply = (rt: SemanticRuntime, move: readonly SMTestOperation[]): string[] => {
     let actions: string[] = [];
@@ -127,6 +156,10 @@ export const walkOperators = (ir: SemanticModel): OperatorWalk => {
       if (op.kind === 'set-variable') rt.data[op.variableId] = variableValue(op.value);
       else if (op.kind === 'step') actions = stepRuntime(rt, ir.tickMs).actions;
       else if (op.kind === 'dispatch-event') actions = dispatchRuntime(rt, op.eventEnum).actions;
+      else if (op.kind === 'reset') {
+        Object.assign(rt, createRuntime(ir));
+        actions = initializeRuntime(rt).actions;
+      }
     }
     return actions;
   };
@@ -160,7 +193,7 @@ export const walkOperators = (ir: SemanticModel): OperatorWalk => {
         if (faults.length < MAX_FAULT_CASES && !faultKeys.has(key)) {
           faultKeys.add(key);
           faults.push([...path, ...move]);
-          faultCodes.push(rt.error.code === 'FLOW_LIMIT' ? 'SM_ERR_FLOW_LIMIT' : 'SM_ERR_ARITHMETIC');
+          faultCodes.push(errorEnumOf(rt.error.code));
         }
         return [];
       }

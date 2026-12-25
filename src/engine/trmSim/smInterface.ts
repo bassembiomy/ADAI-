@@ -6,7 +6,7 @@ import type { VariableType } from '../../types/sm_types';
 import { formatSimTarget } from './simTarget';
 import { withoutNewExpressionWords } from '../../utils/stateMachine/smFeatures';
 
-export interface SmInterfaceSignal { target: string; variableId: string; name: string; dataType: VariableType; direction: 'input' | 'output' | 'internal'; directionSource: 'hil' | 'scan' }
+export interface SmInterfaceSignal { target: string; variableId: string; name: string; dataType: VariableType; direction: 'input' | 'output' | 'internal'; directionSource: 'hil' | 'scan' | 'scope' }
 export interface SmInterfaceDiagnostic { code: 'UNDECLARED_IDENTIFIER'; name: string; elementIds: string[]; message: string }
 export interface SmInterface {
   signals: SmInterfaceSignal[];
@@ -109,6 +109,11 @@ export function extractSmInterface(model: { states?: any[]; transitions?: any[];
     const r = total.reads.has(v.name);
     const w = total.writes.has(v.name);
     direction = r && !w ? 'input' : w && !r ? 'output' : 'internal';
+    // A declared scope wins over the scan; constants and parameters are never signals the plant drives.
+    if (v.scope !== undefined) {
+      direction = v.scope === 'input' || v.scope === 'output' ? v.scope : 'internal';
+      directionSource = 'scope';
+    }
     const m = mappings.find(x => x?.adiaVarId === v.id || x?.adiaVarId === v.name);
     if (m && (m.direction === 'read' || m.direction === 'write')) {
       direction = m.direction === 'read' ? 'input' : 'output';

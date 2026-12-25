@@ -14,6 +14,28 @@ export interface VariableDef {
   initialValue: string;
   currentValue: number | boolean;
   visibleInScope: boolean;
+  /** Absent: local data. A chart never writes an input, a constant or a parameter. */
+  scope?: VariableScope;
+  /** A value outside minimum..maximum latches SM_ERR_RANGE. */
+  minimum?: number;
+  maximum?: number;
+  /** Documentation only. */
+  unit?: string;
+  description?: string;
+  /** Name of an enumeration type of the model; `type` is then 'int32'. */
+  enumType?: string;
+}
+
+export type VariableScope = 'input' | 'output' | 'constant' | 'parameter';
+
+export interface EnumLiteral {
+  name: string;
+  value: number;
+}
+
+export interface EnumTypeDef {
+  name: string;
+  literals: EnumLiteral[];
 }
 
 export interface ErrorItem {

@@ -1,3 +1,4 @@
+import type { LiteralResolver } from './smData';
 export type BinaryOperator =
   | '||'
   | '&&'
@@ -16,8 +17,11 @@ export type BinaryOperator =
 export type UnaryOperator = '!' | '+' | '-';
 
 export type ExpressionNode =
-  /** `real`: an integral value written with '.' or an exponent (2.0, 1e3); a real, not an integer. */
-  | { kind: 'literal'; value: number | boolean; real?: boolean }
+  /**
+   * `real`: an integral value written with '.' or an exponent (2.0, 1e3); a real, not an integer.
+   * `enumType` / `enumLiteral`: the value was written Type.Literal.
+   */
+  | { kind: 'literal'; value: number | boolean; real?: boolean; enumType?: string; enumLiteral?: string }
   | { kind: 'variable'; name: string; cName: string }
   | {
     kind: 'binary';
@@ -327,6 +331,7 @@ class Parser {
     source: string,
     private readonly declaredSymbols?: SymbolDeclarations,
     private readonly resolveState?: StateResolver,
+    private readonly resolveLiteral?: LiteralResolver,
   ) {
     this.tokens = tokenize(source);
   }
@@ -463,6 +468,7 @@ class Parser {
         if (token.value === 'in') return this.parseStateActive();
         if (['hasChanged', 'hasChangedFrom', 'hasChangedTo'].includes(token.value)) return this.parseChanged(token.value);
       }
+      if (this.peek()?.value === '.') return this.parseEnumLiteral(token.value);
       this.assertDeclared(token.value);
       return this.variable(token.value);
     }
@@ -477,6 +483,18 @@ class Parser {
     throw new SyntaxError(
       `expected expression at offset ${token.offset}`,
     );
+  }
+
+  private parseEnumLiteral(typeName: string): ExpressionNode {
+    this.consumeValue('.');
+    const literal = this.consume('identifier').value;
+    // Without declarations only the syntax is checked.
+    if (this.resolveLiteral === undefined && this.declaredSymbols !== undefined) {
+      throw new ReferenceError(`unknown enumeration type '${typeName}' in ${typeName}.${literal}`);
+    }
+    return {
+      kind: 'literal', value: this.resolveLiteral?.(typeName, literal) ?? 0, enumType: typeName, enumLiteral: literal,
+    };
   }
 
   private parseCall(functionName: string): ExpressionNode {
@@ -625,11 +643,12 @@ export const parseCondition = (
   source: string,
   declaredSymbols?: SymbolDeclarations,
   resolveState?: StateResolver,
+  resolveLiteral?: LiteralResolver,
 ): ExpressionNode => {
   if (source.trim() === '') {
     return { kind: 'literal', value: true };
   }
-  const parser = new Parser(source, declaredSymbols, resolveState);
+  const parser = new Parser(source, declaredSymbols, resolveState, resolveLiteral);
   const expression = parser.parseExpression();
   parser.consumeTerminator();
   parser.consumeEnd();
@@ -640,8 +659,9 @@ export const parseActions = (
   source: string,
   declaredSymbols?: SymbolDeclarations,
   resolveState?: StateResolver,
+  resolveLiteral?: LiteralResolver,
 ): ActionNode[] => {
-  const parser = new Parser(source, declaredSymbols, resolveState);
+  const parser = new Parser(source, declaredSymbols, resolveState, resolveLiteral);
   const actions: ActionNode[] = [];
   while (!parser.isAtEnd()) {
     actions.push(parser.parseStatement());
@@ -702,6 +722,7 @@ export const parseInternalTransition = (
   source: string,
   declaredSymbols?: SymbolDeclarations,
   resolveState?: StateResolver,
+  resolveLiteral?: LiteralResolver,
 ): ParsedInternalTransition => {
   const actionSlash = findInternalActionSlash(source);
   const trigger = (
@@ -749,8 +770,8 @@ export const parseInternalTransition = (
     ? connector === '||' ? 'or' : 'and'
     : hasTemporal ? 'after' : 'condition';
   return {
-    guard: parseCondition(condition, declaredSymbols, resolveState),
-    actions: parseActions(actionSource, declaredSymbols, resolveState),
+    guard: parseCondition(condition, declaredSymbols, resolveState, resolveLiteral),
+    actions: parseActions(actionSource, declaredSymbols, resolveState, resolveLiteral),
     afterTicks,
     triggerMode,
   };
@@ -760,12 +781,13 @@ export const parseInternalTransitions = (
   source: string,
   declaredSymbols?: SymbolDeclarations,
   resolveState?: StateResolver,
+  resolveLiteral?: LiteralResolver,
 ): ParsedInternalTransition[] =>
   source
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean)
-    .map((line) => parseInternalTransition(line, declaredSymbols, resolveState));
+    .map((line) => parseInternalTransition(line, declaredSymbols, resolveState, resolveLiteral));
 
 /** Syntax errors of the internal-transition text, checked line by line with the parser the simulator and the C generator use. */
 export const findInternalTransitionSyntaxErrors = (

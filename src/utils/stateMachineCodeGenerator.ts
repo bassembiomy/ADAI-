@@ -1,4 +1,5 @@
 import { portFilesToC90 } from './stateMachine/smC90Portability';
+import { withoutEnumLiterals } from './stateMachine/smData';
 import { v4 as uuidv4 } from 'uuid';
 import { 
   VariableType, VariableDef, StateData, JunctionData, TransitionData, Layer, ErrorItem 
@@ -709,9 +710,9 @@ const generateLegacyMISRACCode = (
     if (!code) return;
     
     // Remove comments
-    const cleanCode = code
+    const cleanCode = withoutEnumLiterals(code
       .replace(/\/\*[\s\S]*?\*\//g, ' ')
-      .replace(/\/\/.*/g, ' ');
+      .replace(/\/\/.*/g, ' '));
 
     // Remove function calls (e.g. funcName(...) -> replaces function name and opening bracket)
     const withoutFunctions = cleanCode.replace(/\b[A-Za-z_][A-Za-z0-9_]*\s*\(/g, ' ');

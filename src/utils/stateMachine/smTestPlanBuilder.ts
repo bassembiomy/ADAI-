@@ -1,4 +1,5 @@
-import { walkOperators } from './smOperatorWalk';
+import { isCalibration, isCheckedInput } from './smData';
+import { errorEnumOf, walkOperators } from './smOperatorWalk';
 import { usesNewOperators } from './smNewOperators';
 import { expressionChildren, toCIdentifier } from './smExpressions';
 import { coerceTypedValue } from './smTypedValue';
@@ -15,7 +16,7 @@ import {
   resetRecoverySweep,
   timerSaturationSweep,
 } from './smCoverageCases';
-import { createRuntime, dispatchRuntime, initializeRuntime, stepRuntime } from './smInterpreter';
+import { coerceSemanticValue, createRuntime, dispatchRuntime, initializeRuntime, stepRuntime } from './smInterpreter';
 import type {
   ActionNode,
   ExpressionNode,
@@ -111,6 +112,21 @@ export interface SMTestPlanOptions {
 const collectActionVariables = (node: ExpressionNode, out: Set<string>): void => {
   if (node.kind === 'variable' || node.kind === 'changed') out.add(node.name);
   expressionChildren(node).forEach((child) => collectActionVariables(child, out));
+};
+
+/** What a test writes to a checked input: inside the range, just outside it, and what a broken sensor reads. */
+const inputValues = (ir: SemanticModel, input: SemanticModel['variables'][string]): Array<number | string> => {
+  if (input.enumType !== undefined) {
+    const literals = (ir.enumTypes?.find((type) => type.name === input.enumType)?.literals ?? []).map((item) => item.value);
+    return [...literals, Math.max(...literals) + 1, Math.min(...literals) - 1];
+  }
+  const real = input.type === 'float' || input.type === 'double';
+  const step = (value: number): number => (real ? Math.max(1, Math.abs(value)) * 2 ** -20 : 1);
+  const values = [
+    ...(input.minimum === undefined ? [] : [input.minimum, input.minimum - step(input.minimum)]),
+    ...(input.maximum === undefined ? [] : [input.maximum, input.maximum + step(input.maximum)]),
+  ].filter((value) => real || coerceSemanticValue(value, input.type, 'saturate') === value);
+  return real ? [...values, 'NaN'] : values;
 };
 
 export const buildSMTestManifest = (ir: SemanticModel, options: SMTestPlanOptions = {}): SMTestManifest => {
@@ -490,7 +506,7 @@ export const buildSMTestManifest = (ir: SemanticModel, options: SMTestPlanOption
     if (driven.trueOps === null) continue;
     // Arithmetic faults: the variables the actions read are zero when the trigger arrives.
     if (helpers.length > 0 && actionVariables.size > 0) {
-      const zeroes = [...actionVariables].sort().filter((v) => ir.variables[v]?.type !== 'bool')
+      const zeroes = [...actionVariables].sort().filter((v) => ir.variables[v]?.type !== 'bool' && !isCalibration(ir.variables[v]))
         .map((variableId): SMTestOperation => ({ kind: 'set-variable', variableId, value: 0 }));
       const operations = [...driven.trueOps.slice(0, -driven.trueTriggerLength), ...zeroes,
         ...driven.trueOps.slice(-driven.trueTriggerLength)];
@@ -539,6 +555,32 @@ export const buildSMTestManifest = (ir: SemanticModel, options: SMTestPlanOption
     contractCase('SM-TC-ROB-ARITHMETIC', 'robustness', 'Guarded arithmetic at both bounds, non-finite values and zero divisors',
       arithmeticContract(helpers, usesNewOperators(ir)), 'TEST-ROB-004', helpers);
   }
+  // Checked inputs: both ends of the range or every literal pass; anything else latches before the chart runs.
+  for (const input of Object.values(ir.variables).filter(isCheckedInput).sort((a, b) => a.id.localeCompare(b.id))) {
+    inputValues(ir, input).forEach((value, index) => {
+      const triggers: SMTestOperation[] = [
+        { kind: 'step', deltaMs: ir.tickMs },
+        ...(ir.events ?? []).slice(0, 1).map((e): SMTestOperation => ({ kind: 'dispatch-event', eventEnum: e.enumName })),
+      ];
+      triggers.forEach((trigger, at) => {
+        const operations: SMTestOperation[] = [{ kind: 'init' }, { kind: 'set-variable', variableId: input.id, value }, trigger];
+        const replayed = replayOperations(ir, operations);
+        const expectations = observed(operations, []);
+        if (replayed === null || expectations === null) return;
+        const id = `SM-TC-ROB-INPUT-${toCIdentifier(input.id).toUpperCase()}-${index + 1}${at === 0 ? '' : '-EVENT'}`;
+        const code = replayed.runtime.error === null ? null : errorEnumOf(replayed.runtime.error.code);
+        cases.push({
+          id,
+          suite: 'robustness',
+          name: `Value ${index + 1} of the checked input ${input.name}`,
+          applicability: { status: 'applicable' },
+          operations,
+          expectations: [...expectations, { kind: 'error', code }],
+          traceability: makeTraceability(id, [], [], ['TEST-ROB-003'], [trigger.kind === 'step' ? 'SM_Step' : 'SM_Dispatch']),
+        });
+      });
+    });
+  }
   if (usesNewOperators(ir)) {
     const walk = walkOperators(ir);
     const walkCase = (id: string, name: string, operations: SMTestOperation[], expectations: SMTestExpectation[]): void => {
@@ -555,6 +597,7 @@ export const buildSMTestManifest = (ir: SemanticModel, options: SMTestPlanOption
     walkCase('SM-TC-ACT-OPERATOR-SEQUENCE', 'Temporal, state and change operators over a sequence of wake-ups', walk.operations, []);
     walk.faults.forEach((operations, index) => walkCase(`SM-TC-ACT-OPERATOR-FAULT-${index + 1}`,
       walk.faultCodes[index] === 'SM_ERR_FLOW_LIMIT' ? 'A loop that does not end latches in the wake-up that runs it'
+        : walk.faultCodes[index] === 'SM_ERR_RANGE' ? 'A value outside its range latches in the wake-up that causes it'
         : 'An arithmetic fault latches in the wake-up that causes it', operations,
       [{ kind: 'error', code: walk.faultCodes[index] }, { kind: 'fault-latched', latched: true }]));
     // Initial entry actions may write the value a variable already has: only the trace shows them.

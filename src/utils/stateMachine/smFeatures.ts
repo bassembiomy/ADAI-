@@ -4,6 +4,7 @@
  */
 import type { TransitionData } from '../../types/sm_types';
 import { EXPRESSION_FUNCTIONS } from './smExpressions';
+import { withoutEnumLiterals } from './smData';
 
 export type SMConsumer =
   | 'simulation' | 'c' | 'autosar' | 'hil' | 'hmiRuntime' | 'vlab' | 'trmSim' | 'sysmlv2Text' | 'report' | 'scope';
@@ -27,6 +28,15 @@ const WRITTEN_AS_DOCUMENTATION = 'written as SysML documentation text unless the
 export const SM_FEATURES: Readonly<Record<string, SMFeature>> = {
   'condition-actions': supportedEverywhere('Condition actions and flow charts', {
     sysmlv2Text: 'written as SysML documentation text: SysML v2 has no condition action',
+  }),
+  'data-scope': supportedEverywhere('Data scope and ranges', {
+    hil: 'supported; a mapping that writes a constant, parameter or output, or that uses an input as output, is refused',
+    sysmlv2Text: 'the text does not declare variables: scope, range and unit are not written',
+  }),
+  enumerations: supportedEverywhere('Enumeration types', {
+    hil: 'a mapping of an enumeration variable is refused',
+    sysmlv2Text: WRITTEN_AS_DOCUMENTATION,
+    scope: 'literal values are recorded and plotted as numbers',
   }),
   'temporal-operators': supportedEverywhere('Temporal operators and time units', {
     sysmlv2Text: 'after is written as accept after in seconds; before, every and counts are documentation text',
@@ -53,6 +63,8 @@ interface FeatureChart {
   states?: ReadonlyArray<{ entry?: string; during?: string; exit?: string; internalTransitions?: string }>;
   transitions?: ReadonlyArray<Partial<TransitionData>>;
   hilConfig?: { mappings?: ReadonlyArray<{ conversionExpr?: string }> };
+  variables?: ReadonlyArray<{ scope?: string; minimum?: number; maximum?: number; enumType?: string }>;
+  enumTypes?: readonly unknown[];
 }
 
 const withoutComments = (text: string): string => text.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\/\/[^\n]*/g, ' ');
@@ -63,6 +75,7 @@ const withoutComments = (text: string): string => text.replace(/\/\*[\s\S]*?\*\/
  */
 export const withoutNewExpressionWords = (text: string): string => text
   .replace(/\bin\s*\([^()]*\)/g, ' true ')
+  .replace(/[^]+/, withoutEnumLiterals)
   .replace(/\b(?:before|after|every|temporalCount|elapsed)\s*\(([^()]*)\)/g,
     (_match, args: string) => `(${args.replace(/\b(?:tick|msec|sec)\b/g, ' ')})`)
   .replace(new RegExp(`\\b(?:hasChanged(?:From|To)?|${NEW_FUNCTIONS.join('|')})\\s*\\(`, 'g'), '(');
@@ -90,6 +103,11 @@ export const requiredFeaturesOf = (chart: FeatureChart): string[] => {
     }
   }
   for (const mapping of chart.hilConfig?.mappings ?? []) texts.push(mapping.conversionExpr ?? '');
+  for (const variable of chart.variables ?? []) {
+    if (variable.scope !== undefined || variable.minimum !== undefined || variable.maximum !== undefined) found.add('data-scope');
+    if (variable.enumType !== undefined) found.add('enumerations');
+  }
+  if ((chart.enumTypes?.length ?? 0) > 0) found.add('enumerations');
   const text = texts.map(withoutComments).join('\n;\n');
   for (const [feature, pattern] of TEXT_PATTERNS) {
     if (pattern.test(text)) found.add(feature);

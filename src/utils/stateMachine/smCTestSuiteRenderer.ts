@@ -1,3 +1,4 @@
+import { cVariableRef } from './smData';
 import { toCIdentifier } from './smExpressions';
 import { cDataMemberName, cMcalChannelMacro, limitCIdentifierLength } from './smCIdentifierPolicy';
 import type { SMCStandard } from './smModel';
@@ -39,6 +40,12 @@ const resolveStateEnum = (ir: SemanticModel, stateId: string): string => {
   return `SM_ST_${toCIdentifier(stateId).toUpperCase()}`;
 };
 
+/** The C lvalue of a variable in a test: constants and parameters stand outside the instance. */
+const memberOf = (ir: SemanticModel, variableId: string): string => {
+  const variable = ir.variables[variableId];
+  return variable === undefined ? `instance.data.${cDataMemberName(variableId)}` : cVariableRef(variable, 'instance.');
+};
+
 /** Failure messages name states and variables the way the model does, never by repository id. */
 const messageText = (text: string): string => text.replace(/[\\"]/g, '_').replace(/[\r\n]+/g, ' ');
 const stateLabel = (ir: SemanticModel, stateId: string): string =>
@@ -66,7 +73,7 @@ const renderOperation = (
       return `    (void)SM_Step(&instance, ${delta});\n    (void)SM_Sync_IO(&instance);`;
     }
     case 'set-variable': {
-      const varId = ir.variables[op.variableId]?.cName ?? cDataMemberName(op.variableId);
+      const member = memberOf(ir, op.variableId);
       const nonFinite: Readonly<Record<string, string>> = {
         NaN: '(HUGE_VAL - HUGE_VAL)', Infinity: 'HUGE_VAL', '-Infinity': '(-HUGE_VAL)',
       };
@@ -83,11 +90,11 @@ const renderOperation = (
       if (mapping) {
         const ch = cMcalChannelMacro(mapping.channelId);
         if (typeof op.value === 'boolean') {
-          return `    instance.data.${varId} = ${valStr};\n    MCAL_SetChannelInputBool(${ch}, ${valStr});`;
+          return `    ${member} = ${valStr};\n    MCAL_SetChannelInputBool(${ch}, ${valStr});`;
         }
-        return `    instance.data.${varId} = ${valStr};\n    MCAL_SetChannelInputDouble(${ch}, (double)(${valStr}));`;
+        return `    ${member} = ${valStr};\n    MCAL_SetChannelInputDouble(${ch}, (double)(${valStr}));`;
       }
-      return `    instance.data.${varId} = ${valStr};`;
+      return `    ${member} = ${valStr};`;
     }
     case 'set-input': {
       const mapping = ir.ioMappings.find((m) => m.id === op.mappingId || m.variableId === op.mappingId || m.channelId === op.mappingId);
@@ -191,15 +198,15 @@ const renderExpectation = (
       return `    ADIA_AssertU32((uint32_t)${enumVal}, (uint32_t)instance.active_states[${exp.slot}], "slot ${exp.slot} active state", __FILE__, (unsigned long)__LINE__);`;
     }
     case 'variable': {
-      const varId = ir.variables[exp.variableId]?.cName ?? cDataMemberName(exp.variableId);
+      const member = memberOf(ir, exp.variableId);
       if (typeof exp.value === 'boolean') {
-        return `    ADIA_AssertBool(${exp.value ? 'true' : 'false'}, instance.data.${varId}, "${variableLabel(ir, exp.variableId)} value", __FILE__, (unsigned long)__LINE__);`;
+        return `    ADIA_AssertBool(${exp.value ? 'true' : 'false'}, ${member}, "${variableLabel(ir, exp.variableId)} value", __FILE__, (unsigned long)__LINE__);`;
       }
       if (typeof exp.value === 'number') {
         if (Number.isInteger(exp.value)) {
-          return `    ADIA_AssertU32((uint32_t)${exp.value}, (uint32_t)instance.data.${varId}, "${variableLabel(ir, exp.variableId)} value", __FILE__, (unsigned long)__LINE__);`;
+          return `    ADIA_AssertU32((uint32_t)${exp.value}, (uint32_t)${member}, "${variableLabel(ir, exp.variableId)} value", __FILE__, (unsigned long)__LINE__);`;
         }
-        return `    ADIA_AssertDouble(${exp.value}, (double)instance.data.${varId}, 0.001, "${variableLabel(ir, exp.variableId)} value", __FILE__, (unsigned long)__LINE__);`;
+        return `    ADIA_AssertDouble(${exp.value}, (double)${member}, 0.001, "${variableLabel(ir, exp.variableId)} value", __FILE__, (unsigned long)__LINE__);`;
       }
       return `    /* variable expectation ${exp.variableId} */`;
     }
@@ -219,9 +226,9 @@ const renderExpectation = (
       return `    ADIA_AssertBool(${exp.latched ? 'true' : 'false'}, instance.fault_latched, "fault latched flag", __FILE__, (unsigned long)__LINE__);`;
     }
     case 'number': {
-      const varId = ir.variables[exp.variableId]?.cName ?? cDataMemberName(exp.variableId);
+      const member = memberOf(ir, exp.variableId);
       const literal = Number.isInteger(exp.value) && Math.abs(exp.value) < 1e15 ? `${exp.value}.0` : String(exp.value);
-      return `    ADIA_AssertDouble(${literal}, (double)instance.data.${varId}, ${Math.max(1e-9, Math.abs(exp.value) * 1e-6)}, "${variableLabel(ir, exp.variableId)} value", __FILE__, (unsigned long)__LINE__);`;
+      return `    ADIA_AssertDouble(${literal}, (double)${member}, ${Math.max(1e-9, Math.abs(exp.value) * 1e-6)}, "${variableLabel(ir, exp.variableId)} value", __FILE__, (unsigned long)__LINE__);`;
     }
     case 'trace':
       return [

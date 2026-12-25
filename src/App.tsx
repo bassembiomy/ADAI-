@@ -52,7 +52,7 @@ import { executeAiActions } from './utils/aiActionProcessor';
 import { IntroStandbyOverlay } from './components/IntroStandbyOverlay';
 import { LiveFpsMonitor } from './components/LiveFpsMonitor';
 import {
-  VariableType, VariableDef, VariableOverflowPolicy, StateData, JunctionData, TransitionData, TransitionTrigger, Layer, ErrorItem
+  VariableType, VariableDef, VariableOverflowPolicy, EnumTypeDef, StateData, JunctionData, TransitionData, TransitionTrigger, Layer, ErrorItem
 } from './types/sm_types';
 import { emptyHistory, pushSnapshot, undoSnapshot, redoSnapshot, type SnapshotHistory } from './utils/stateMachine/undoHistory';
 import {
@@ -77,6 +77,10 @@ import { dragCopyStates } from './utils/stateMachineDragCopy';
 import { createStateMachineClipboard, pasteStateMachineClipboard, StateMachineClipboardData } from './utils/stateMachineClipboard';
 import { pruneStateHierarchy, pruneMultipleStatesHierarchy, countDescendants } from './utils/stateMachine/smStatePruner';
 import { generateMISRACCode, getCTimeType, validateInitialValue } from './utils/stateMachineCodeGenerator';
+import { initialNumber, withSetting, withType } from './utils/stateMachine/smDataEdits';
+import { enumLiteralName, isCalibration } from './utils/stateMachine/smData';
+import { LiteralSelect, VariableSettings } from './components/statemachine/VariableSettings';
+import { EnumTypesPanel } from './components/statemachine/EnumTypesPanel';
 import { generateMISRACCodeOffThread } from './services/smCodegenWorkerClient';
 import { generateAutosarSwc, toAutosarSwcName } from './utils/stateMachine/autosar/autosarSwcGenerator';
 import { buildAutosarReportSection } from './utils/stateMachine/autosar/autosarReport';
@@ -4742,6 +4746,10 @@ const ADIA = () => {
   }, [showWelcome, showStandby]);
   // STATE HOOKS
   const [variables, setVariables] = useState<VariableDef[]>([]);
+  const [enumTypes, setEnumTypes] = useState<EnumTypeDef[]>([]);
+  // Absent from a chart without enumerations, so that such a file saves as before.
+  const enumPart = useMemo(() => (enumTypes.length > 0 ? { enumTypes } : {}), [enumTypes]);
+  const [variablesTab, setVariablesTab] = useState<'data' | 'types'>('data');
 
   // DOE STATE (Lifted)
   const [activeModel, setActiveModel] = useState<'RSM' | 'GMDH' | 'Taguchi'>('RSM');
@@ -5799,7 +5807,7 @@ const ADIA = () => {
       case 'statemachine':
         return {
           ...withRequiredFeatures(createPersistedAppSimulationModel({
-            tickMs, states, junctions, transitions, variables, layers,
+            tickMs, states, junctions, transitions, variables, ...enumPart, layers,
             safetyMode, hilConfig,
           })),
           view,
@@ -5829,7 +5837,7 @@ const ADIA = () => {
         return null;
     }
   }, [
-    states, junctions, transitions, layers, variables, view, tickMs, safetyMode,
+    states, junctions, transitions, layers, variables, enumPart, view, tickMs, safetyMode,
     blocks, relationships, customStereotypes, parts, connectors, interfaceRealizations,
     globalXBridgesNodes, globalXBridgesEdges, globalXBridgesSimulation, vlabNodes, vlabEdges, hilConfig,
     entropyNodes, entropyEdges, opmSimulationConfig, hmiComponents, headers, data, activeModel, taguchiConfig, results,
@@ -5854,6 +5862,7 @@ const ADIA = () => {
       setTransitions(restored.transitions);
       setLayers(ensureRootRegion(restored));
       setVariables(restored.variables);
+      setEnumTypes(restored.enumTypes ?? []);
       setTickMs(restored.tickMs);
       setSafetyMode(restored.safetyMode);
       setHilConfig(restored.hilConfig ?? {
@@ -5873,7 +5882,7 @@ const ADIA = () => {
     if (!file.data) {
       switch (file.type) {
         case 'statemachine':
-          setStates([]); setJunctions([]); setTransitions([]); setLayers([createRootRegion()]); setVariables([]);
+          setStates([]); setJunctions([]); setTransitions([]); setLayers([createRootRegion()]); setVariables([]); setEnumTypes([]);
           break;
         case 'bdd':
         case 'requirements':
@@ -6318,7 +6327,7 @@ const ADIA = () => {
   const adiaExportItems: AdiaExportItem[] = useMemo(() => {
     const projectPayload = withRequiredFeatures({
       ...createPersistedAppSimulationModel({
-        tickMs, states, junctions, transitions, layers, variables,
+        tickMs, states, junctions, transitions, layers, variables, ...enumPart,
         safetyMode, hilConfig,
       }),
       blocks, relationships, parts, connectors, interfaceRealizations,
@@ -6355,7 +6364,7 @@ const ADIA = () => {
         available: vlabNodes && vlabNodes.length > 0,
       },
     ] as AdiaExportItem[];
-  }, [states, junctions, transitions, layers, variables, tickMs, safetyMode, hilConfig, blocks, relationships, parts, connectors, interfaceRealizations, globalXBridgesNodes, globalXBridgesEdges, vlabNodes, vlabEdges]);
+  }, [states, junctions, transitions, layers, variables, enumPart, tickMs, safetyMode, hilConfig, blocks, relationships, parts, connectors, interfaceRealizations, globalXBridgesNodes, globalXBridgesEdges, vlabNodes, vlabEdges]);
 
 
 
@@ -6430,9 +6439,9 @@ const ADIA = () => {
   // TRM simulation verification: the panel edits a repository copy; changes reach the model only as gateway commands.
   const [simVerificationRequirementId, setSimVerificationRequirementId] = useState<string | null>(null);
   const simVerificationProject = useMemo(() => ({
-    states, junctions, transitions, variables, layers, tickMs, hilConfig, safetyMode,
+    states, junctions, transitions, variables, ...enumPart, layers, tickMs, hilConfig, safetyMode,
     globalXBridgesNodes, globalXBridgesEdges, vlabNodes, vlabEdges,
-  }), [states, junctions, transitions, variables, layers, tickMs, hilConfig, safetyMode, globalXBridgesNodes, globalXBridgesEdges, vlabNodes, vlabEdges]);
+  }), [states, junctions, transitions, variables, enumPart, layers, tickMs, hilConfig, safetyMode, globalXBridgesNodes, globalXBridgesEdges, vlabNodes, vlabEdges]);
   // Stable XbridgesWorkspace inputs: a fresh array per render re-imports the stored model over unsaved edits.
   const xBridgesWorkspaceInputs = useXBridgesWorkspaceInputs(states, xBridgesStateId, globalXBridgesNodes, globalXBridgesEdges);
   // Saved Solver settings for the workspace. A state-embedded model saved before `simulation` existed opens with the
@@ -6849,7 +6858,7 @@ const ADIA = () => {
     }
     const projectFiles: Record<string, any> = {};
     const persistedStateMachine = withRequiredFeatures(createPersistedAppSimulationModel({
-      tickMs, states, junctions, transitions, layers, variables,
+      tickMs, states, junctions, transitions, layers, variables, ...enumPart,
       safetyMode, hilConfig,
     }));
 
@@ -6947,7 +6956,7 @@ const ADIA = () => {
     }
     addError('info', 'Selected project modules exported as files.');
   }, [
-    states, junctions, transitions, layers, variables, view, tickMs, safetyMode,
+    states, junctions, transitions, layers, variables, enumPart, view, tickMs, safetyMode,
     blocks, relationships, parts, connectors, interfaceRealizations, customStereotypes,
     hmiComponents, vlabNodes, vlabEdges, globalXBridgesNodes, globalXBridgesEdges,
     hilConfig,
@@ -7057,6 +7066,7 @@ const ADIA = () => {
       if (importedData.layers) setLayers(ensureRootRegion(importedData));
       setSessionStateMachineDiagrams(projectStateMachineDiagrams(importedData.stateMachineDiagrams, importedData.layers ?? []));
       if (importedData.variables) setVariables(importedData.variables);
+      setEnumTypes(importedData.enumTypes ?? []);
       if (importedData.view) {
         const v = importedData.view;
         const scale = typeof v.scale === 'number' && Number.isFinite(v.scale) && v.scale > 0 ? v.scale : (typeof v.zoom === 'number' && Number.isFinite(v.zoom) && v.zoom > 0 ? v.zoom : 1);
@@ -7130,6 +7140,7 @@ const ADIA = () => {
               transitions: importedData.transitions || [],
               layers: importedData.layers || [],
               variables: importedData.variables || [],
+              ...(importedData.enumTypes?.length ? { enumTypes: importedData.enumTypes } : {}),
               view: importedData.view || { x: 0, y: 0, zoom: 1 },
               tickMs: importedData.tickMs || 100
             }
@@ -7361,6 +7372,7 @@ const ADIA = () => {
       transitions,
       layers,
       variables,
+      ...enumPart,
       safetyMode,
       hilConfig,
       blocks,
@@ -7412,6 +7424,7 @@ const ADIA = () => {
     transitions,
     layers,
     variables,
+    enumPart,
     safetyMode,
     hilConfig,
     blocks,
@@ -7901,11 +7914,27 @@ const ADIA = () => {
   const resetVariables = useCallback(() => {
     setVariables(prev => prev.map(v => ({
       ...v,
-      currentValue: parseValue(v.type, v.initialValue)
+      currentValue: initialNumber(v, enumTypes) ?? parseValue(v.type, v.initialValue)
     })));
     setStateTimers({});
     setSimulationTime(0);
     setScopeData([]);
+  }, [enumTypes]);
+
+  const changeVariableType = useCallback((id: string, choice: string) => {
+    const target = variables.find(v => v.id === id);
+    if (!target) return;
+    if (target.enumType === undefined && !enumTypes.some(type => type.name === choice)) {
+      updateVariableType(id, choice as VariableType);
+      return;
+    }
+    setVariables(prev => prev.map(v => v.id === id ? withType(v, choice, enumTypes, (plain, type) => ({
+      ...plain, type, initialValue: validateInitialValue({ type, initialValue: plain.initialValue }) ?? getDefaultValue(type),
+    })) : v));
+  }, [variables, enumTypes, updateVariableType]);
+
+  const updateVariableSetting = useCallback((id: string, key: 'scope' | 'minimum' | 'maximum' | 'unit' | 'description', value: string | number | undefined) => {
+    setVariables(prev => prev.map(v => v.id === id ? withSetting(v, key, value as never) : v));
   }, []);
 
   // SCOPE
@@ -7939,14 +7968,14 @@ const ADIA = () => {
   const addToHistory = useCallback(() => {
     const snapshot = JSON.stringify({
       ...createPersistedAppSimulationModel({
-        tickMs, states, junctions, transitions, layers, variables,
+        tickMs, states, junctions, transitions, layers, variables, ...enumPart,
         safetyMode, hilConfig,
       }),
       // SysML history is owned by the canonical gateway patch history.
     });
     // Must be called BEFORE the change it records: the snapshot is the state undo returns to.
     setSmHistory(prev => pushSnapshot(prev, snapshot));
-  }, [states, junctions, transitions, layers, variables, tickMs, safetyMode, hilConfig]);
+  }, [states, junctions, transitions, layers, variables, enumPart, tickMs, safetyMode, hilConfig]);
 
   const undo = useCallback(() => {
     if ((sysmlGatewayStateRef.current.patchHistory?.past.length ?? 0) > 0) {
@@ -7958,7 +7987,7 @@ const ADIA = () => {
     }
     if (diagramMode === 'statemachine') {
       const current = JSON.stringify(createPersistedAppSimulationModel({
-        tickMs, states, junctions, transitions, layers, variables, safetyMode, hilConfig,
+        tickMs, states, junctions, transitions, layers, variables, ...enumPart, safetyMode, hilConfig,
       }));
       const step = undoSnapshot(smHistory, current);
       if (!step) return;
@@ -7968,7 +7997,7 @@ const ADIA = () => {
       addError('info', 'Undo');
     }
   }, [diagramMode, handleExecuteSysmlCommand, smHistory, addError, applyStateMachineSnapshot,
-    tickMs, states, junctions, transitions, layers, variables, safetyMode, hilConfig]);
+    tickMs, states, junctions, transitions, layers, variables, enumPart, safetyMode, hilConfig]);
 
   const redo = useCallback(() => {
     if ((sysmlGatewayStateRef.current.patchHistory?.future.length ?? 0) > 0) {
@@ -8450,6 +8479,7 @@ const ADIA = () => {
       junctions,
       transitions,
       variables,
+      ...enumPart,
       layers,
       safetyMode,
       hilConfig: { ...hilConfig, enabled: false }
@@ -8470,7 +8500,7 @@ const ADIA = () => {
     });
 
     return newErrors;
-  }, [states, transitions, junctions, variables, layers, hilConfig, tickMs, safetyMode, signalNames, operationSignatures]);
+  }, [states, transitions, junctions, variables, enumPart, layers, hilConfig, tickMs, safetyMode, signalNames, operationSignatures]);
 
   const validateModel = useCallback(() => {
     const newErrors = performValidation();
@@ -8493,8 +8523,9 @@ const ADIA = () => {
       transitions,
       junctions,
       variables.map(({ currentValue: _currentValue, ...rest }) => rest),
+      enumPart,
     ]),
-    [states, transitions, junctions, variables]
+    [states, transitions, junctions, variables, enumPart]
   );
   const performValidationRef = useRef(performValidation);
   performValidationRef.current = performValidation;
@@ -8541,16 +8572,17 @@ const ADIA = () => {
     junctions,
     transitions,
     variables,
+    ...enumPart,
     layers,
     safetyMode,
     hilConfig
   }, simulationIOMappings) + JSON.stringify([...signalNames.entries()]), [
-    tickMs, states, junctions, transitions, variables, layers,
+    tickMs, states, junctions, transitions, variables, enumPart, layers,
     safetyMode, hilConfig, simulationIOMappings, signalNames
   ]);
   // Derived from the model only (the key ignores runtime readouts), so it is not rebuilt on every simulation frame.
   const simulationEvents = useMemo(
-    () => listChartSimulationEvents({ tickMs, states, junctions, transitions, variables, layers, safetyMode, hilConfig }, { signalNames }),
+    () => listChartSimulationEvents({ tickMs, states, junctions, transitions, variables, ...enumPart, layers, safetyMode, hilConfig }, { signalNames }),
     // Model only: simulationModelKey ignores runtime readouts, so this is not rebuilt on every simulation frame.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [simulationModelKey]
@@ -8583,14 +8615,14 @@ const ADIA = () => {
       states,
       junctions,
       transitions,
-      variables,
+      variables, ...enumPart,
       layers,
       safetyMode,
       hilConfig
     }, simulationIOMappings, { signalNames });
     return session;
   }, [
-    tickMs, states, junctions, transitions, variables, layers,
+    tickMs, states, junctions, transitions, variables, enumPart, layers,
     safetyMode, hilConfig, simulationIOMappings, signalNames
   ]);
 
@@ -12477,7 +12509,7 @@ const ADIA = () => {
       try {
         const projectFile = activeProjectPath ? (activeProjectPath.split(/[/\\]/).pop() ?? '') : '';
         const swcName = toAutosarSwcName(projectFile || currentProjectName);
-        const autosarChart = { tickMs, states, junctions, transitions, variables, layers, safetyMode };
+        const autosarChart = { tickMs, states, junctions, transitions, variables, ...enumPart, layers, safetyMode };
         extraSections.push(buildAutosarReportSection(autosarChart, swcName));
       } catch (error) {
         extraSections.push({
@@ -12539,6 +12571,7 @@ const ADIA = () => {
         junctions,
         transitions,
         variables,
+        ...enumPart,
         layers,
         safetyMode,
       });
@@ -13628,7 +13661,7 @@ const ADIA = () => {
     await validateWithAI();
 
     try {
-      const chart = { tickMs, states, junctions, transitions, variables, layers, safetyMode, hilConfig };
+      const chart = { tickMs, states, junctions, transitions, variables, ...enumPart, layers, safetyMode, hilConfig };
       // REQ-ENGINE-003: TS template literals ensure safe string concatenation
       // In a web worker: planning the generated unit tests takes minutes on large charts.
       const requirementLinks = smRequirementLinks(canonicalSysmlRepository, { states, transitions });
@@ -13706,7 +13739,7 @@ const ADIA = () => {
     } finally {
       setIsGenerating(false);
     }
-  }, [tickMs, states, junctions, transitions, variables, layers, safetyMode, hilConfig, signalNames, operationSignatures, canonicalSysmlRepository, addError, validateModel, calculateChecksum, validateWithAI]);
+  }, [tickMs, states, junctions, transitions, variables, enumPart, layers, safetyMode, hilConfig, signalNames, operationSignatures, canonicalSysmlRepository, addError, validateModel, calculateChecksum, validateWithAI]);
 
   // AUTOSAR CLASSIC SWC GENERATION (MISRA C, ARXML, RTE stubs, host test)
   const generateAutosarCode = useCallback(async () => {
@@ -13718,7 +13751,7 @@ const ADIA = () => {
     try {
       const projectFile = activeProjectPath ? (activeProjectPath.split(/[/\\]/).pop() ?? '') : '';
       const swcName = toAutosarSwcName(projectFile || currentProjectName);
-      const chart = { tickMs, states, junctions, transitions, variables, layers, safetyMode };
+      const chart = { tickMs, states, junctions, transitions, variables, ...enumPart, layers, safetyMode };
       const { files, errors: validationErrors, warnings } = generateAutosarSwc(chart, { swcName });
 
       if (validationErrors.length > 0) {
@@ -13745,7 +13778,7 @@ const ADIA = () => {
     } finally {
       setIsGenerating(false);
     }
-  }, [tickMs, states, junctions, transitions, variables, layers, safetyMode, activeProjectPath, currentProjectName, addError, validateModel, calculateChecksum]);
+  }, [tickMs, states, junctions, transitions, variables, enumPart, layers, safetyMode, activeProjectPath, currentProjectName, addError, validateModel, calculateChecksum]);
 
   const renderStates = useCallback((): React.ReactNode => {
     return currentStates.map(state => {
@@ -15842,7 +15875,7 @@ const ADIA = () => {
   /** Nothing opened, saved or modelled yet, so another language loses nothing. */
   const isProjectEmptyAndUnsaved = (): boolean => !activeProjectPath
     && lastSavedSnapshotRef.current === null
-    && [states, transitions, variables, blocks, relationships, parts, connectors, vlabNodes, globalXBridgesNodes,
+    && [states, transitions, variables, enumTypes, blocks, relationships, parts, connectors, vlabNodes, globalXBridgesNodes,
       entropyNodes, hmiComponents, data].every(list => list.length === 0)
     && [canonicalSysmlRepository.definitions, canonicalSysmlRepository.usages, canonicalSysmlRepository.relationships,
       canonicalSysmlRepository.requirements].every(record => Object.keys(record).length === 0)
@@ -16603,19 +16636,43 @@ const ADIA = () => {
               </div>
 
               {!isVariablesCollapsed && (
-                <div className="flex-1 flex flex-col overflow-hidden">
-                  <div className="flex-1 overflow-y-auto no-scrollbar">
+                <div data-testid="statemachine-variables" className="flex-1 min-w-0 flex flex-col overflow-hidden">
+                  <div role="tablist" aria-label="Variables" className="flex border-b border-[#222] shrink-0">
+                    {(['data', 'types'] as const).map(tab => (
+                      <button key={tab} type="button" role="tab" aria-selected={variablesTab === tab}
+                        onClick={() => setVariablesTab(tab)}
+                        className={`flex-1 min-w-0 h-7 text-[10px] font-bold uppercase tracking-wider border-b-2 ${variablesTab === tab ? 'border-[#f97316] text-[#f97316]' : 'border-transparent text-[#666] hover:text-[#e0e0e0]'}`}
+                      >
+                        {tab === 'data' ? 'Data' : 'Types'}
+                      </button>
+                    ))}
+                  </div>
+                  <div role="tabpanel" className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden no-scrollbar">
+                    {variablesTab === 'types' ? (
+                      <EnumTypesPanel
+                        chart={{ enumTypes, variables, states, transitions }}
+                        onBeforeChange={addToHistory}
+                        onRefuse={(message) => addError('error', message, 'Workspace')}
+                        onChange={(chart) => {
+                          setEnumTypes(chart.enumTypes);
+                          setVariables(chart.variables);
+                          setStates(chart.states);
+                          setTransitions(chart.transitions);
+                        }}
+                      />
+                    ) : (
+                    <>
                     {/* Compact Create Section */}
-                    <div className="p-3 border-b border-[#222] bg-[#1a1a1a]/50">
+                    <div className="p-3 border-b border-[#222] bg-[#1a1a1a]/50 min-w-0">
                       <div className="flex items-center justify-between mb-2">
                         <span className="text-[10px] font-bold text-[#f97316] uppercase tracking-wider">New Variable</span>
                       </div>
-                      <div className="flex gap-1.5 mb-1.5">
+                      <div className="flex flex-wrap gap-1.5 mb-1.5">
                         <Input data-help-feature="app-variable-name" data-help-source="src/App.tsx"
                           placeholder="Name"
                           value={newVarName}
                           onChange={(e) => setNewVarName(e.target.value)}
-                          className="h-7 text-[11px] bg-[#0d0d0d] border-[#333] focus:border-[#f97316]/50"
+                          className="h-7 flex-[1_1_6rem] w-auto min-w-0 text-[11px] bg-[#0d0d0d] border-[#333] focus:border-[#f97316]/50"
                         />
                         <select data-help-feature="app-variable-new-type" data-help-source="src/App.tsx"
                           value={newVarType}
@@ -16624,17 +16681,17 @@ const ADIA = () => {
                             setNewVarType(t);
                             setNewVarValue(getDefaultValue(t));
                           }}
-                          className="h-7 w-24 bg-[#0d0d0d] border border-[#333] rounded text-[10px] px-1 text-[#e0e0e0] outline-none"
+                          className="h-7 flex-[1_1_5rem] min-w-0 bg-[#0d0d0d] border border-[#333] rounded text-[10px] px-1 text-[#e0e0e0] outline-none"
                         >
                           {ALLOWED_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
                         </select>
                       </div>
-                      <div className="flex gap-1.5">
+                      <div className="flex flex-wrap gap-1.5">
                         <Input data-help-feature="app-variable-new-initial" data-help-source="src/App.tsx"
                           placeholder="Init Value"
                           value={newVarValue}
                           onChange={(e) => setNewVarValue(e.target.value)}
-                          className="h-7 text-[11px] bg-[#0d0d0d] border-[#333] focus:border-[#f97316]/50"
+                          className="h-7 flex-[1_1_5rem] w-auto min-w-0 text-[11px] bg-[#0d0d0d] border-[#333] focus:border-[#f97316]/50"
                         />
                         <Button data-help-feature="app-variable-add" data-help-source="src/App.tsx" size="sm" onClick={addVariable} className="h-7 px-3 bg-[#f97316] text-[#0a0a0a] text-[10px] font-bold hover:bg-[#ea580c]">ADD</Button>
                       </div>
@@ -16662,7 +16719,7 @@ const ADIA = () => {
                                 <div className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: color }} />
                                 <span className="text-xs font-mono text-[#e0e0e0] truncate flex-1" title={variable.name}>{variable.name}</span>
                                 <span className={`text-[9px] font-bold uppercase shrink-0 w-8 text-center ${typeColors[variable.type.toLowerCase()] || 'text-gray-500'}`}>
-                                  {variable.type.substring(0, 3)}
+                                  {(variable.enumType === undefined ? variable.type : 'enum').substring(0, 3)}
                                 </span>
                               </div>
                               <button data-help-feature="app-variable-delete" data-help-source="src/App.tsx"
@@ -16675,38 +16732,54 @@ const ADIA = () => {
                               </button>
                             </div>
 
-                            <div className="px-4 pb-2 pt-0.5 grid grid-cols-2 gap-3 group-hover:bg-[#1a1a1a]/30 transition-colors">
-                              <select data-help-feature="app-variable-type" data-help-source="src/App.tsx"
-                                value={variable.type}
-                                onChange={(e) => updateVariableType(variable.id, e.target.value as VariableType)}
-                                className="h-6 text-[10px] font-mono bg-[#0d0d0d] border border-[#222] rounded px-1"
-                              >
-                                {ALLOWED_TYPES.map(type => <option key={type} value={type}>{type}</option>)}
-                              </select>
-                              <select data-help-feature="app-variable-overflow" data-help-source="src/App.tsx"
-                                value={variable.overflowPolicy ?? 'saturate'}
-                                onChange={(e) => updateVariableOverflowPolicy(variable.id, e.target.value as VariableOverflowPolicy)}
-                                className="h-6 text-[10px] font-mono bg-[#0d0d0d] border border-[#222] rounded px-1"
-                              >
-                                <option value="saturate">saturate</option>
-                                <option value="error">error</option>
-                              </select>
-                              <div className="space-y-0.5">
-                                <span className="text-[8px] font-bold text-[#444] uppercase tracking-tighter">Initial</span>
-                                <Input data-help-feature="app-variable-initial" data-help-source="src/App.tsx"
-                                  value={variable.initialValue}
-                                  onChange={(e) => updateVariableInitValue(variable.id, e.target.value)}
-                                  disabled={isRunning}
-                                  className="h-6 text-[10px] font-mono bg-[#0d0d0d] border-[#222] focus:border-[#f97316]/30 px-1.5"
-                                />
-                              </div>
-                              <div className="space-y-0.5">
-                                <span className="text-[8px] font-bold text-[#444] uppercase tracking-tighter">Current</span>
-                                <Input data-help-feature="app-variable-live" data-help-source="src/App.tsx"
-                                  value={String(variable.currentValue)}
-                                  onChange={(e) => updateVariableValue(variable.id, e.target.value)}
-                                  className="h-6 text-[10px] font-mono bg-[#0d0d0d] border-[#222] text-emerald-400 focus:border-[#f97316]/30 px-1.5"
-                                />
+                            <div className="px-4 pb-2 pt-0.5 space-y-1.5 min-w-0 group-hover:bg-[#1a1a1a]/30 transition-colors">
+                              <VariableSettings
+                                variable={variable}
+                                enumTypes={enumTypes}
+                                builtInTypes={ALLOWED_TYPES}
+                                onTypeChange={(choice) => changeVariableType(variable.id, choice)}
+                                onSetting={(key, value) => updateVariableSetting(variable.id, key, value)}
+                                onOverflowChange={(policy) => updateVariableOverflowPolicy(variable.id, policy)}
+                              />
+                              <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,6.5rem),1fr))] gap-1.5">
+                                {(() => {
+                                  const enumType = enumTypes.find(type => type.name === variable.enumType);
+                                  const current = enumType?.literals.find(literal => literal.value === Number(variable.currentValue));
+                                  return (
+                                    <>
+                                      <div className="space-y-0.5 min-w-0">
+                                        <span className="text-[8px] font-bold text-[#444] uppercase tracking-tighter">Initial</span>
+                                        {enumType ? (
+                                          <LiteralSelect type={enumType} helpFeature="app-variable-initial" value={variable.initialValue}
+                                            disabled={isRunning} onChange={(value) => updateVariableInitValue(variable.id, value)} />
+                                        ) : (
+                                          <Input data-help-feature="app-variable-initial" data-help-source="src/App.tsx"
+                                            value={variable.initialValue}
+                                            onChange={(e) => updateVariableInitValue(variable.id, e.target.value)}
+                                            disabled={isRunning}
+                                            className="h-6 w-full min-w-0 text-[10px] font-mono bg-[#0d0d0d] border-[#222] focus:border-[#f97316]/30 px-1.5"
+                                          />
+                                        )}
+                                      </div>
+                                      <div className="space-y-0.5 min-w-0">
+                                        <span className="text-[8px] font-bold text-[#444] uppercase tracking-tighter">Current</span>
+                                        {enumType ? (
+                                          <LiteralSelect type={enumType} helpFeature="app-variable-live" className="text-emerald-400"
+                                            disabled={isCalibration(variable)}
+                                            value={current ? `${enumType.name}.${current.name}` : String(variable.currentValue)}
+                                            onChange={(value) => updateVariableValue(variable.id, String(enumType.literals.find(literal => `${enumType.name}.${literal.name}` === value)?.value ?? value))} />
+                                        ) : (
+                                          <Input data-help-feature="app-variable-live" data-help-source="src/App.tsx"
+                                            value={isCalibration(variable) ? variable.initialValue : String(variable.currentValue)}
+                                            onChange={(e) => updateVariableValue(variable.id, e.target.value)}
+                                            disabled={isCalibration(variable)}
+                                            className="h-6 w-full min-w-0 text-[10px] font-mono bg-[#0d0d0d] border-[#222] text-emerald-400 focus:border-[#f97316]/30 px-1.5"
+                                          />
+                                        )}
+                                      </div>
+                                    </>
+                                  );
+                                })()}
                               </div>
                             </div>
                           </div>
@@ -16719,6 +16792,8 @@ const ADIA = () => {
                         </div>
                       )}
                     </div>
+                    </>
+                    )}
                   </div>
                 </div>
               )}
@@ -19567,17 +19642,26 @@ const ADIA = () => {
                           />
                           <span className="font-mono text-sm text-[#f97316]">{variable.name}</span>
                         </div>
-                        <Badge>{variable.type}</Badge>
+                        <div className="flex gap-1.5">
+                          {variable.scope && <Badge>{variable.scope}</Badge>}
+                          <Badge>{variable.enumType ?? variable.type}</Badge>
+                        </div>
                       </div>
                       <div className="grid grid-cols-2 gap-3">
                         <div>
                           <Label className="text-[11px]">Initial Value</Label>
+                          {enumTypes.some(type => type.name === variable.enumType) ? (
+                            <LiteralSelect type={enumTypes.find(type => type.name === variable.enumType)!} helpFeature="app-variable-initial"
+                              className="mt-1" value={variable.initialValue} disabled={isRunning}
+                              onChange={(value) => updateVariableInitValue(variable.id, value)} />
+                          ) : (
                           <Input data-help-feature="app-variable-initial" data-help-source="src/App.tsx"
                             value={variable.initialValue}
                             onChange={(e) => updateVariableInitValue(variable.id, e.target.value)}
                             disabled={isRunning}
                             className="mt-1 text-xs font-mono"
                           />
+                          )}
                         </div>
                         <div>
                           <Label className="text-[11px] flex items-center gap-1">
@@ -19589,9 +19673,9 @@ const ADIA = () => {
                             )}
                           </Label>
                           <Input data-help-feature="app-variable-live" data-help-source="src/App.tsx"
-                            value={String(variable.currentValue)}
+                            value={enumLiteralName(variable.currentValue, variable.enumType ?? '', enumTypes) ?? String(variable.currentValue)}
                             onChange={(e) => updateVariableValue(variable.id, e.target.value)}
-                            disabled={!isRunning}
+                            disabled={!isRunning || isCalibration(variable) || variable.enumType !== undefined}
                             className="mt-1 text-xs font-mono"
                           />
                         </div>

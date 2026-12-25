@@ -1,3 +1,4 @@
+import { isCalibration, outOfRange } from './smData';
 import { expressionChildren, expressionNodes, type ExpressionNode } from './smExpressions';
 import {
   coerceSemanticValue,
@@ -91,7 +92,8 @@ export const variablesOf = (node: ExpressionNode | undefined, out = new Set<stri
   return out;
 };
 
-const literalOf = (node: ExpressionNode): number | null => {
+const literalOf = (node: ExpressionNode, calibrated?: ReadonlyMap<string, number>): number | null => {
+  if (node.kind === 'variable' && calibrated?.has(node.name)) return calibrated.get(node.name)!;
   if (node.kind === 'literal' && typeof node.value === 'number') return node.value;
   if (node.kind === 'unary' && node.operator === '-' && node.operand.kind === 'literal' && typeof node.operand.value === 'number') {
     return -node.operand.value;
@@ -102,12 +104,12 @@ const literalOf = (node: ExpressionNode): number | null => {
 const COMPARISONS = new Set(['==', '!=', '<', '<=', '>', '>=']);
 
 /** Constants each variable is compared with, anywhere in the given expression. */
-const collectConstants = (node: ExpressionNode, out: Map<string, number[]>): void => {
+const collectConstants = (node: ExpressionNode, out: Map<string, number[]>, calibrated: ReadonlyMap<string, number>): void => {
   switch (node.kind) {
     case 'binary': {
       if (COMPARISONS.has(node.operator)) {
-        const rightLiteral = literalOf(node.right);
-        const leftLiteral = literalOf(node.left);
+        const rightLiteral = literalOf(node.right, calibrated);
+        const leftLiteral = literalOf(node.left, calibrated);
         if (node.left.kind === 'variable' && rightLiteral !== null) {
           out.set(node.left.name, [...(out.get(node.left.name) ?? []), rightLiteral]);
         }
@@ -115,14 +117,14 @@ const collectConstants = (node: ExpressionNode, out: Map<string, number[]>): voi
           out.set(node.right.name, [...(out.get(node.right.name) ?? []), leftLiteral]);
         }
       }
-      collectConstants(node.left, out);
-      collectConstants(node.right, out);
+      collectConstants(node.left, out, calibrated);
+      collectConstants(node.right, out, calibrated);
       break;
     }
-    case 'unary': collectConstants(node.operand, out); break;
-    case 'call': expressionChildren(node).forEach((child) => collectConstants(child, out)); break;
+    case 'unary': collectConstants(node.operand, out, calibrated); break;
+    case 'call': expressionChildren(node).forEach((child) => collectConstants(child, out, calibrated)); break;
     case 'changed': {
-      const values = expressionChildren(node).map(literalOf).filter((value): value is number => value !== null);
+      const values = expressionChildren(node).map((child) => literalOf(child)).filter((value): value is number => value !== null);
       if (values.length > 0) out.set(node.name, [...(out.get(node.name) ?? []), ...values]);
       break;
     }
@@ -141,14 +143,17 @@ export const createDrivePlanner = (ir: SemanticModel) => {
   let evaluations = 0;
 
   // ---- candidate values -----------------------------------------------------------------------------------------
+  // Constants and parameters are thresholds with a known value: no test writes them.
+  const calibrated = new Map(Object.values(ir.variables).filter(isCalibration).map((v) => [v.id, Number(v.initialValue)]));
+  const writable = (id: string): boolean => ir.variables[id] !== undefined && !calibrated.has(id);
   const constants = new Map<string, number[]>();
   const driveVariables = new Set<string>();
   for (const t of Object.values(ir.transitions)) {
-    collectConstants(t.guard, constants);
+    collectConstants(t.guard, constants, calibrated);
     variablesOf(t.guard).forEach((v) => driveVariables.add(v));
   }
   for (const c of changeTriggers) {
-    collectConstants(c.expression, constants);
+    collectConstants(c.expression, constants, calibrated);
     variablesOf(c.expression).forEach((v) => driveVariables.add(v));
   }
   const candidateCache = new Map<string, Value[]>();
@@ -158,18 +163,23 @@ export const createDrivePlanner = (ir: SemanticModel) => {
     const variable = ir.variables[variableId];
     let list: Value[];
     if (variable === undefined) list = [];
+    else if (variable.enumType !== undefined) {
+      list = (ir.enumTypes?.find((type) => type.name === variable.enumType)?.literals ?? []).map((literal) => literal.value);
+    }
     else if (variable.type === 'bool') list = [true, false];
     else {
       const integer = variable.type !== 'float' && variable.type !== 'double';
       const raw: number[] = [];
       for (const c of constants.get(variableId) ?? []) raw.push(c, c + 1, c - 1);
+      if (variable.minimum !== undefined) raw.push(variable.minimum);
+      if (variable.maximum !== undefined) raw.push(variable.maximum);
       raw.push(1, 0, -1, typeof variable.initialValue === 'number' ? variable.initialValue : 0);
       const seen = new Set<number>();
       list = [];
       for (const r of raw) {
         const v = integer ? Math.round(r) : r;
         // Only values the variable can hold (C would convert any other one).
-        if (!seen.has(v) && (!integer || coerceSemanticValue(v, variable.type, 'saturate') === v)) {
+        if (!seen.has(v) && !outOfRange(v, variable) && (!integer || coerceSemanticValue(v, variable.type, 'saturate') === v)) {
           seen.add(v);
           list.push(v);
         }
@@ -245,7 +255,7 @@ export const createDrivePlanner = (ir: SemanticModel) => {
       .map((ms) => Math.ceil(ms / tick)),
   )].sort((a, b) => a - b);
   const maxThresholdMs = Math.max(0, ...limitsMs);
-  const orderedVariables = [...driveVariables].filter((v) => ir.variables[v] !== undefined).sort();
+  const orderedVariables = [...driveVariables].filter(writable).sort();
 
   const nodes: DriveNode[] = [];
   const labelEdges = new Map<string, SMTestOperation[][]>();
@@ -420,7 +430,7 @@ export const createDrivePlanner = (ir: SemanticModel) => {
     if (t.changeIndex !== undefined && changeTriggers[t.changeIndex] !== undefined) {
       variablesOf(changeTriggers[t.changeIndex].expression, vars);
     }
-    return [...vars].filter((v) => ir.variables[v] !== undefined).sort();
+    return [...vars].filter(writable).sort();
   };
 
   /** Assignments (over the guard and change variables) after which the change condition reads false. */
@@ -602,13 +612,13 @@ export const createDrivePlanner = (ir: SemanticModel) => {
     boundedTransitions += 1;
     for (const comparison of comparisonsOf(t.guard).slice(0, BOUNDARY_LIMIT)) {
       const { left, right } = comparison;
-      const variable = left.kind === 'variable' ? left : right.kind === 'variable' ? right : null;
+      const variable = left.kind === 'variable' && writable(left.name) ? left : right.kind === 'variable' && writable(right.name) ? right : null;
       if (variable === null || ir.variables[variable.name] === undefined || ir.variables[variable.name].type === 'bool') continue;
       const other = variable === left ? right : left;
       for (const base of bases) {
         const head = base.slice(0, base.length - triggerLength);
         const tail = base.slice(base.length - triggerLength);
-        let threshold = literalOf(other);
+        let threshold = literalOf(other, calibrated);
         let held: SMTestOperation[] = [];
         if (threshold === null && other.kind === 'variable' && ir.variables[other.name]?.type !== 'bool') {
           threshold = 1;

@@ -8,6 +8,8 @@ import {
   unwrapChangeExpression,
 } from './smEventTriggers';
 import { panelTimerMs } from './smTiming';
+import { createLiteralResolver, isReadOnlyData } from './smData';
+import { validateDataScope } from './smDataValidator';
 import { resolveCallTriggerOperation } from './smCallTriggerOperations';
 import type {
   JunctionData,
@@ -110,13 +112,29 @@ const validateXBridges = (
   return diagnostics;
 };
 
-type SemanticValueType = 'boolean' | 'number';
+type SemanticValueType = 'boolean' | 'number' | `enum:${string}`;
+
+const valueTypeOf = (variable: { type: string; enumType?: string }): SemanticValueType =>
+  (variable.enumType !== undefined ? `enum:${variable.enumType}` : variable.type === 'bool' ? 'boolean' : 'number');
+
+/** What a type refusal adds when an enumeration is involved. */
+const enumHint = (expressions: readonly ExpressionNode[], symbolTypes: ReadonlyMap<string, SemanticValueType>): string => {
+  const names = new Set(expressions.flatMap((expression) => expressionNodes(expression)).flatMap((node) => {
+    if (node.kind === 'literal') return node.enumType === undefined ? [] : [node.enumType];
+    if (node.kind !== 'variable' && node.kind !== 'changed') return [];
+    const type = symbolTypes.get(node.name);
+    return type?.startsWith('enum:') === true ? [type.slice(5)] : [];
+  }));
+  return names.size === 0 ? ''
+    : ` An enumeration (${[...names].join(', ')}) is only assigned, and compared with == or != to a value of the same type.`;
+};
 
 const inferExpressionType = (
   expression: ExpressionNode,
   symbolTypes: ReadonlyMap<string, SemanticValueType>,
 ): SemanticValueType | null => {
   if (expression.kind === 'literal') {
+    if (expression.enumType !== undefined) return `enum:${expression.enumType}`;
     return typeof expression.value === 'boolean' ? 'boolean' : 'number';
   }
   if (expression.kind === 'variable') {
@@ -982,6 +1000,21 @@ const validateMappings = (
       ));
     }
 
+    const data = model.variables.find((item) => item.id === variableId)!;
+    const refusal = data.enumType !== undefined ? 'an enumeration cannot be mapped to a hardware channel'
+      : data.scope === 'constant' || data.scope === 'parameter' ? `a ${data.scope} is calibration data and is not mapped to a channel`
+        : mapping.direction === 'read' && data.scope === 'output' ? 'an output cannot be written by an input channel'
+          : mapping.direction === 'write' && data.scope === 'input' ? 'an input cannot drive an output channel'
+            : mapping.direction === 'read' && data.scope !== 'input' && (data.minimum !== undefined || data.maximum !== undefined)
+              ? 'a channel that writes ranged data needs the scope Input, so that the range is checked' : null;
+    if (refusal !== null) {
+      diagnostics.push(diagnostic(
+        'IO_MAPPING_SCOPE_INVALID',
+        `Mapping '${mapping.id}' of variable '${data.name}': ${refusal}.`,
+        mapping.id,
+      ));
+    }
+
     if (mapping.conversionExpr?.trim()) {
       try {
         const conversion = parseCondition(
@@ -1063,12 +1096,26 @@ const validateExpressions = (
   for (const variable of model.variables) {
     symbols.add(variable.id);
     symbols.add(variable.name);
-    const type = variable.type === 'bool' ? 'boolean' : 'number';
+    const type = valueTypeOf(variable);
     symbolTypes.set(variable.id, type);
     symbolTypes.set(variable.name, type);
   }
 
   const resolveState: StateResolver = createStateResolver(model);
+  const resolveLiteral = createLiteralResolver(model.enumTypes);
+  const variableByReference = new Map(model.variables.flatMap((variable) => [[variable.name, variable], [variable.id, variable]]));
+  /** A chart reads inputs, constants and parameters; it never writes them. */
+  const checkWrites = (actions: readonly ActionNode[], place: string, elementId: string): void => {
+    for (const action of actions) {
+      const variable = variableByReference.get(action.target);
+      if (!isReadOnlyData(variable)) continue;
+      diagnostics.push(diagnostic(
+        'DATA_SCOPE_WRITE',
+        `${place} '${elementId}' writes the ${variable!.scope} '${variable!.name}': a chart never writes an input, a constant or a parameter.`,
+        elementId,
+      ));
+    }
+  };
 
   /** Time limits must be executable; `forbidden` names a place where no state timer runs. */
   const checkTemporal = (expression: ExpressionNode, elementId: string, forbidden: string | null): void => {
@@ -1124,12 +1171,15 @@ const validateExpressions = (
 
   const validateAction = (source: string, elementId: string, forbidden: string | null = null): void => {
     try {
-      const actions = parseActions(source, symbols, resolveState);
+      const actions = parseActions(source, symbols, resolveState, resolveLiteral);
       for (const action of actions) checkTemporal(action.value, elementId, forbidden);
+      checkWrites(actions, 'An action on', elementId);
       if (!actionsHaveValidTypes(actions)) {
+        const hint = enumHint(actions.flatMap((action): ExpressionNode[] =>
+          [{ kind: 'variable', name: variableByReference.get(action.target)?.name ?? '', cName: '' }, action.value]), symbolTypes);
         diagnostics.push(diagnostic(
           'ACTION_TYPE_INVALID',
-          `Action on '${elementId}' assigns an incompatible expression type.`,
+          `Action on '${elementId}' assigns an incompatible expression type.${hint}`,
           elementId,
         ));
       }
@@ -1147,8 +1197,9 @@ const validateExpressions = (
     validateAction(state.during, state.id);
     validateAction(state.exit, state.id);
     try {
-      const parsed = parseInternalTransitions(state.internalTransitions ?? '', symbols, resolveState);
+      const parsed = parseInternalTransitions(state.internalTransitions ?? '', symbols, resolveState, resolveLiteral);
       for (const transition of parsed) {
+        checkWrites(transition.actions, 'An internal transition on', state.id);
         checkTemporal(transition.guard, state.id, null);
         for (const action of transition.actions) checkTemporal(action.value, state.id, null);
       }
@@ -1159,7 +1210,8 @@ const validateExpressions = (
       ) {
         diagnostics.push(diagnostic(
           'INTERNAL_TRANSITION_TYPE_INVALID',
-          `Internal transition on '${state.id}' has incompatible expression types.`,
+          `Internal transition on '${state.id}' has incompatible expression types.${enumHint(parsed.flatMap((transition) =>
+            [transition.guard, ...transition.actions.map((action) => action.value)]), symbolTypes)}`,
           state.id,
         ));
       }
@@ -1205,13 +1257,13 @@ const validateExpressions = (
       ));
     }
     try {
-      const guard = parseCondition(transition.condition, symbols, resolveState);
+      const guard = parseCondition(transition.condition, symbols, resolveState, resolveLiteral);
       checkTemporal(guard, transition.id, defaultPath.has(transition.id) ? 'a default path' : null);
       if (transition.trigger?.kind === 'change') {
         const inner = unwrapChangeExpression(transition.trigger.expression ?? '');
         if (inner !== null) {
           try {
-            checkTemporal(parseCondition(inner, symbols, resolveState), transition.id, 'a change trigger');
+            checkTemporal(parseCondition(inner, symbols, resolveState, resolveLiteral), transition.id, 'a change trigger');
           } catch {
             // reported as TRIGGER_CHANGE_MALFORMED
           }
@@ -1220,7 +1272,7 @@ const validateExpressions = (
       if (inferExpressionType(guard, symbolTypes) !== 'boolean') {
         diagnostics.push(diagnostic(
           'GUARD_TYPE_INVALID',
-          `Guard on '${transition.id}' must be boolean.`,
+          `Guard on '${transition.id}' must be boolean.${enumHint([guard], symbolTypes)}`,
           transition.id,
         ));
       }
@@ -1245,6 +1297,8 @@ const validateInitialValues = (
   };
   const diagnostics: ModelDiagnostic[] = [];
   for (const variable of model.variables) {
+    // An enumeration's initial value is a literal (validateDataScope).
+    if (variable.enumType !== undefined) continue;
     const source = variable.initialValue.trim();
     const valid = source.length > 0 && (variable.type === 'bool'
       ? ['true', 'false', '0', '1'].includes(source.toLowerCase())
@@ -1352,7 +1406,7 @@ export const validatePseudostates = (
   for (const variable of model.variables) {
     triggerSymbols.add(variable.id);
     triggerSymbols.add(variable.name);
-    const type = variable.type === 'bool' ? 'boolean' : 'number';
+    const type = valueTypeOf(variable);
     triggerSymbolTypes.set(variable.id, type);
     triggerSymbolTypes.set(variable.name, type);
   }
@@ -1416,7 +1470,7 @@ export const validatePseudostates = (
         failure = `'${(trigger.expression ?? '').trim()}' is not a when(<Boolean expression>) trigger.`;
       } else {
         try {
-          const parsed = parseCondition(inner, triggerSymbols, createStateResolver(model));
+          const parsed = parseCondition(inner, triggerSymbols, createStateResolver(model), createLiteralResolver(model.enumTypes));
           if (inferExpressionType(parsed, triggerSymbolTypes) !== 'boolean') {
             failure = `'${inner}' is not a Boolean expression.`;
           }
@@ -1484,6 +1538,7 @@ export const validateModelStructure = (
     ...validateMappings(model),
     ...validateExpressions(model),
     ...validateInitialValues(model),
+    ...validateDataScope(model),
     ...validateXBridges(model),
   );
   return diagnostics;

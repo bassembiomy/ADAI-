@@ -1,4 +1,6 @@
-import type { TransitionTrigger, VariableOverflowPolicy, VariableType } from '../../types/sm_types';
+import type {
+  EnumTypeDef, TransitionTrigger, VariableOverflowPolicy, VariableScope, VariableType,
+} from '../../types/sm_types';
 import type { ActionNode, ExpressionNode } from './smExpressions';
 import type {
   ModelDiagnostic,
@@ -139,6 +141,13 @@ export interface SemanticVariable {
   type: VariableType;
   overflowPolicy?: VariableOverflowPolicy;
   initialValue: number | boolean;
+  /** The data settings are absent when the variable has none, so older charts keep their model hash. */
+  scope?: VariableScope;
+  minimum?: number;
+  maximum?: number;
+  unit?: string;
+  description?: string;
+  enumType?: string;
 }
 
 export interface SemanticIOMapping {
@@ -206,6 +215,8 @@ export interface SemanticModel {
   changeTriggers?: SemanticChangeTrigger[];
   /** `every` counters by state and period (absent when the chart has none). */
   everyCounters?: SemanticEveryCounter[];
+  /** Enumeration types of the chart (absent when it has none). */
+  enumTypes?: EnumTypeDef[];
   /** Ids of the variables hasChanged... watches (absent when the chart has none). */
   watchedVariables?: string[];
   verification: ResolvedSMVerificationConfig;

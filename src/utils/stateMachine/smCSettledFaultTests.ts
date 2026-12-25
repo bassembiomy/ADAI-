@@ -6,7 +6,7 @@
 
 const NO_FAULT = 'instance->error_status == SM_ERR_NONE';
 const FAULT = 'instance->error_status != SM_ERR_NONE';
-const LATCHES = /\bSM_(?:Div|IDiv|Rem|Coerce_Integer|Coerce_Real)\(/;
+const LATCHES = /\bSM_(?:Div|IDiv|Rem|Coerce_Integer|Coerce_Real|Range)\(/;
 /**
  * The path evaluation of a flow chart (sm_search loop): every latch ends the search, so what one segment latches is
  * not present in the others; and a path that completed latched nothing.
@@ -72,7 +72,8 @@ const definitionsOf = (rows: readonly string[]): Definition[] => {
   return found;
 };
 
-export const dropSettledFaultTests = (sources: readonly string[]): string[] => {
+/** `casesBreak`: a fault of one `switch` case ending in `break` does not reach the next case. */
+export const dropSettledFaultTests = (sources: readonly string[], casesBreak = false): string[] => {
   const files = sources.map((source) => source.split('\n'));
   const definitions = files.map(definitionsOf);
   const all = definitions.flat();
@@ -112,15 +113,20 @@ export const dropSettledFaultTests = (sources: readonly string[]): string[] => {
   };
 
   const walk = (
-    nodes: readonly Node[], start: boolean, rewrite: boolean, segmentSwitch = false,
+    nodes: readonly Node[], start: boolean, rewrite: boolean, segmentSwitch = false, casesOfSwitch = false,
   ): { dirty: boolean; rows: string[] } => {
     let dirty = start;
+    // What the cases that broke out of the switch have latched, and whether the previous statement was such a break.
+    let left = false;
+    let broke = false;
     let cleanFlow = false;
     const rows: string[] = [];
     for (const node of nodes) {
       if ('line' in node) {
         const label = /^\s*(case\b.*|default):/.test(node.line);
-        if (label) dirty = segmentSwitch ? start : dirty || start;
+        if (label) dirty = segmentSwitch || broke ? start : dirty || start;
+        broke = casesOfSwitch && node.line.trim() === 'break;';
+        if (broke) left = left || dirty;
         if (FLOW_CALL.test(node.line)) cleanFlow = !dirty;
         dirty = through(node.line, dirty);
         rows.push(node.line);
@@ -141,7 +147,8 @@ export const dropSettledFaultTests = (sources: readonly string[]): string[] => {
         let inside = testsClean || (cleanFlow && FLOW_PATH.test(condition)) ? false : pending;
         const flowLoop = condition.trim() === FLOW_LOOP;
         if (loop && !flowLoop) inside = inside || walk(branch.body, inside, false).dirty;
-        const result = walk(branch.body, inside, rewrite, condition.includes('switch (sm_segment)'));
+        const result = walk(branch.body, inside, rewrite, condition.includes('switch (sm_segment)'),
+          casesBreak && /^\s*switch\s*\(/.test(condition));
         after = after || result.dirty;
         let header = condition;
         if (rewrite && !pending) {
@@ -160,7 +167,7 @@ export const dropSettledFaultTests = (sources: readonly string[]): string[] => {
       dirty = exhaustive ? after : after || pending || (loop && dirty);
       rows.push(...(unwrapped ?? [...out, node.close]));
     }
-    return { dirty, rows };
+    return { dirty: dirty || left, rows };
   };
 
   while (changed) {

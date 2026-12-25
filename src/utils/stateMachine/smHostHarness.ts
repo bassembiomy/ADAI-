@@ -1,4 +1,5 @@
 import type { SemanticModel } from './smSemanticModel';
+import { cVariableRef } from './smData';
 
 export const renderHostSmokeHarness = (ir: SemanticModel, vectorCount = 1): string => {
   const c90 = ir.verification.cStandard === 'c90';
@@ -10,7 +11,7 @@ export const renderHostSmokeHarness = (ir: SemanticModel, vectorCount = 1): stri
     .map((v) => `"${v.name}":${v.type === 'bool' ? '%s' : '%.6g'}`)
     .join(',');
   const varArgsStr = vars.length > 0
-    ? ', ' + vars.map((v) => v.type === 'bool' ? `(instance.data.${v.cName} ? "true" : "false")` : `(double)(instance.data.${v.cName})`).join(', ')
+    ? ', ' + vars.map((v) => v.type === 'bool' ? `(${cVariableRef(v, 'instance.')} ? "true" : "false")` : `(double)(${cVariableRef(v, 'instance.')})`).join(', ')
     : '';
 
   const escapedVarFormat = varFormatStr.replace(/"/g, '\\"');

@@ -47,7 +47,7 @@ describe('DS-1 scope', () => {
   }, 60_000);
   it('constants and parameters are const data outside the instance', () => {
     const headers = file(chart(), /^production\/.*\.h$/);
-    const data = /typedef struct[^}]*}\s*ADIA_Data_t;/.exec(headers)?.[0] ?? '';
+    const data = /typedef struct[^}]*}\s*SM_Data_t;/.exec(headers)?.[0] ?? '';
     expect(data).toMatch(/\bu;/);
     expect(data).not.toMatch(/\bK;|\bgain;/);
     expect(headers).toMatch(/extern const SM_Constants_t SM_Constants;/);
@@ -131,7 +131,7 @@ describe('DS-3 enumerations', () => {
 
 describe('DS-4 file', () => {
   it('needs the features it uses', () => {
-    expect(requiredFeaturesOf(dataChart() as never)).toEqual(['data-scope', 'enumerations']);
+    expect(requiredFeaturesOf(dataChart() as never)).toEqual(['data-scope', 'enumerations', 'math-functions']);
     expect(requiredFeaturesOf(pair([V('n', 'int32', '0', { maximum: 3 })], '') as never)).toEqual(['data-scope']);
     expect(requiredFeaturesOf(pair([V('n')], '', 'false', { enumTypes: [] }) as never)).toEqual([]);
   });
