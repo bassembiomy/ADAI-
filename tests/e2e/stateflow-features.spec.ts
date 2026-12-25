@@ -236,3 +236,18 @@ test('WP-4 a graphical function and a truth table: create, edit, call, generate,
   await project.getByRole('button', { name: 'Open pick' }).click();
   await expect(page.getByTestId('truth-table-editor').getByLabel('Action of decision 2')).toHaveValue('r = 2;');
 });
+
+test('WP-5 an array: size, initial value grid, generated declaration', async ({ page }, info) => {
+  await openChart(page);
+  await addVariable(page, 'table');
+  const variables = page.getByTestId('statemachine-variables');
+  await variables.getByRole('button', { name: 'Details of table' }).click();
+  await variables.getByLabel('Size').fill('2, 3');
+  await expect(variables.getByLabel(/^Initial value of table\[/)).toHaveCount(6);
+  await variables.getByLabel('Initial value of table[1][2]').fill('7');
+  await page.screenshot({ path: info.outputPath('array.png') });
+  const saved = await saveAndReopen(page, info.outputPath('array.adia'));
+  expect(saved).toMatch(/requiredFeatures[^\]]*arrays/);
+  await generated(page, 'production/sm_core.h');
+  await expect(page.getByText(/int32_t table\[2U?\]\[3U?\];/).first()).toBeVisible();
+});

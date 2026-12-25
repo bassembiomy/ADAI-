@@ -94,6 +94,15 @@ export const functionChart = () => M(
     TT('choose', [['now', 'int32'], ['u', 'int32']], ['r', 'int32'], ['now >= 10', 'u > 30'], [['TF', 'r = 2;'], ['TT', 'r = 3;'], ['F-', 'r = 1;']]),
   ] });
 
+/** A ring buffer, a sum over it, a table and a matrix; a negative input faults the index. */
+export const arrayChart = () => M(
+  [S('Fill', { autostart: true, during: 'buffer[at] = x; at = at + 1;' }),
+    S('Run', { priority: 2, entry: 'copy = buffer; at = 0;', during: 'total = total - buffer[at] + x; buffer[at] = x; at = (at + 1) % 4; m[at % 2][1] = total; y = curve[total / 10];' })],
+  [T('full', 'Fill', 'Run', { condition: 'at == 4' }), T('again', 'Run', 'Fill', { condition: 'm[1][1] > 20 && buffer[0] != 0', action: 'buffer = 0; at = 0; total = 0;' })],
+  [V('x'), V('y', 'double'), V('at'), V('total'), V('buffer', 'int16', '0', { size: [4] }), V('copy', 'uint8', '1', { size: [4] }),
+    V('m', 'int32', '[1 2; 3 4]', { size: [2, 2] }), V('curve', 'double', '[0.5 1.5 2.5 3.5 4.5]', { size: [5], scope: 'constant' })],
+  [L('root', null, 'OR', ['Fill', 'Run'])]);
+
 const copy = <V0>(value: V0): V0 => JSON.parse(JSON.stringify(value)) as V0;
 export const generate = (model: unknown, options: Extra = {}) => generateMISRACCode(copy(model) as never, options as never);
 export const front = (model: unknown) => runSmFrontEnd(copy(model) as never);
@@ -102,6 +111,14 @@ const isEvent = (op: Op): op is { event: string } => typeof op === 'object' && t
 const isSaturate = (op: Op): op is { saturate: string } => typeof op === 'object' && typeof (op as { saturate?: unknown }).saturate === 'string';
 const UINT32_MAX = 4294967295;
 
+/** Element names (flat, as in frames), their C text and their position; one entry for a scalar. */
+const elementsOf = (name: string, entry: object): Array<[string, string, number]> => {
+  const size = (entry as { dimensions?: readonly number[] }).dimensions;
+  if (size === undefined) return [[name, '', -1]];
+  return Array.from({ length: size.reduce((a, b) => a * b, 1) }, (_, i) =>
+    [`${name}[${i}]`, size.length === 1 ? `[${i}]` : `[${Math.floor(i / size[1])}][${i % size[1]}]`, i]);
+};
+
 export const simulate = (model: unknown, ops: readonly Op[]): Frame[] => {
   const { ir, errors } = front(model);
   if (ir === undefined) throw new Error(`refused: ${errors.map((e) => e.message).join('; ')}`);
@@ -109,7 +126,8 @@ export const simulate = (model: unknown, ops: readonly Op[]): Frame[] => {
   const variables = Object.values(ir.variables);
   const frame = (trace: ReturnType<typeof stepRuntime>): Frame => ({
     active: [...trace.activeStateIds].sort().join(','),
-    values: Object.fromEntries(variables.map(({ id, name }) => [name, Number(trace.data[id])])),
+    values: Object.fromEntries(variables.flatMap(({ id, name, ...rest }) => elementsOf(name, rest).map(([text, , at]) =>
+      [text, Number(at < 0 ? trace.data[id] : (trace.data[id] as unknown as number[])[at])]))),
     actions: [...trace.actions],
     fault: runtime.error !== null,
   });
@@ -164,7 +182,7 @@ export const execute = (directory: string, model: unknown, ops: readonly Op[], s
     'static void frame(SM_Error_t error)', '{',
     '  printf("\\t%d\\t", ((error != SM_ERR_NONE) || i.fault_latched || (i.error_status != SM_ERR_NONE)) ? 1 : 0);',
     ...states.map(({ id, enumName }) => `  if (SM_IsStateActive(&i, ${enumName})) { printf("${id},"); }`),
-    ...variables.map((entry) => `  printf("\\t${entry.name}=%.17g", (double)${memory(entry)});`),
+    ...variables.flatMap((entry) => elementsOf(entry.name, entry).map(([text, at]) => `  printf("\\t${text}=%.17g", (double)${memory(entry)}${at});`)),
     '  printf("\\n");', '}',
     'int main(void)', '{', '  frame(SM_Init(&i));', '  SM_SetTraceSink(&i, sink);', ...steps, '  return 0;', '}', '',
   ].join('\n'));
