@@ -16748,7 +16748,7 @@ const ADIA = () => {
                                   return (
                                     <>
                                       <div className="space-y-0.5 min-w-0">
-                                        <span className="text-[8px] font-bold text-[#444] uppercase tracking-tighter">Initial</span>
+                                        <span className="text-[9px] font-bold text-[#888] uppercase tracking-tighter">Initial</span>
                                         {enumType ? (
                                           <LiteralSelect type={enumType} helpFeature="app-variable-initial" value={variable.initialValue}
                                             disabled={isRunning} onChange={(value) => updateVariableInitValue(variable.id, value)} />
@@ -16762,7 +16762,7 @@ const ADIA = () => {
                                         )}
                                       </div>
                                       <div className="space-y-0.5 min-w-0">
-                                        <span className="text-[8px] font-bold text-[#444] uppercase tracking-tighter">Current</span>
+                                        <span className="text-[9px] font-bold text-[#888] uppercase tracking-tighter">Current</span>
                                         {enumType ? (
                                           <LiteralSelect type={enumType} helpFeature="app-variable-live" className="text-emerald-400"
                                             disabled={isCalibration(variable)}

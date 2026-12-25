@@ -8,7 +8,7 @@ import { isCalibration } from '../../utils/stateMachine/smData';
 import { scopeOptions } from '../../utils/stateMachine/smDataEdits';
 
 export const FIELD = 'h-6 w-full min-w-0 text-[10px] font-mono bg-[#0d0d0d] border border-[#222] rounded px-1 text-[#e0e0e0] outline-none';
-export const CAPTION = 'block text-[8px] font-bold text-[#444] uppercase tracking-tighter';
+export const CAPTION = 'block text-[9px] font-bold text-[#888] uppercase tracking-tighter';
 
 /** A number field that keeps what is typed until it reads as a number (or is emptied). */
 export const NumberField = ({ label, value, onCommit, integer = false, placeholder }: {
@@ -72,7 +72,7 @@ export const VariableSettings = ({ variable, enumTypes, builtInTypes, onTypeChan
         aria-label={`Details of ${variable.name}`}
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
-        className="text-[9px] font-bold uppercase text-[#666] hover:text-[#f97316]"
+        className="text-[9px] font-bold uppercase text-[#888] hover:text-[#f97316]"
       >
         {open ? 'Hide details' : 'Details'}
       </button>
@@ -89,7 +89,7 @@ export const VariableSettings = ({ variable, enumTypes, builtInTypes, onTypeChan
               <option value="error">error</option>
             </select>
           </label>
-          {numeric && !isCalibration(variable) && <p className="text-[8px] text-[#555] self-end">A value outside the range latches a fault.</p>}
+          {numeric && !isCalibration(variable) && <p className="text-[9px] text-[#888] self-end">A value outside the range latches a fault.</p>}
           {numeric && (['minimum', 'maximum'] as const).map((key) => (
             <div key={key} className="min-w-0">
               <span className={CAPTION} aria-hidden="true">{key === 'minimum' ? 'Minimum' : 'Maximum'}</span>

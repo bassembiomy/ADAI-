@@ -140,7 +140,10 @@ atomic subcharts, variable-size data, undirected or recursive broadcasts, Moore 
 - 2026-12-25 **WP-2 done.** Condition actions, true path evaluation, counted loops. `SM_FLOW_LIMIT` is 1000 segments on a loop; a
   chart that must remember its path over a loop uses about 1 KB of C stack for it (noted for small ECUs).
 - Acceptance tests of WP-3 to WP-7 are written; each is added to the repository when its package starts.
-- Next: WP-3.
+- 2026-12-26 **WP-3 done.** Scope, unit, description, range, enumerations; Variables panel with the tabs Data | Types and no
+  horizontal overflow. The range check runs in simulation and C (Stateflow checks only in simulation). HIL, X-Bridges and AUTOSAR
+  mappings of enumerations and calibration data are refused with a message. Open: the scope shows an enumeration as its number.
+- Next: WP-4.
 
 ### Design decisions of WP-0 / WP-1
 - Expression nodes keep their shape: `call.argument` stays and further arguments go to an optional `extraArguments`; the
