@@ -15,7 +15,11 @@ const diagnostics = (result: ReturnType<typeof generateMISRACCode>) => ({
   errors: result.errors.map(({ type, message, source, elementId }) => ({ type, message, source, elementId })),
   warnings: result.warnings,
 });
-const isTestPackageFile = (name: string) => name.startsWith('tests/') || name === 'verification/test_manifest.json';
+/** The unit-test package and the work products that are derived from its manifest. */
+const isTestPackageFile = (name: string) => name.startsWith('tests/') || [
+  'verification/test_manifest.json', 'verification/misra_compliance_report.md', 'verification/traceability_matrix.csv',
+  'verification/traceability_report.md', 'verification/certification_workproducts.md',
+].includes(name);
 
 const charts: Array<[string, Chart]> = [
   ['flatOr', flatOrFixture() as never],
@@ -35,7 +39,7 @@ describe('generateMISRACCode diagnosticsOnly (live validation)', () => {
   });
 
   for (const [name, chart] of charts) {
-    it(`${name}: same errors and warnings as Generate C/H, every file but the unit-test package unchanged`, () => {
+    it(`${name}: same errors and warnings as Generate C/H, every file but the unit-test package and its work products unchanged`, () => {
       const full = generateMISRACCode(chart);
       const quick = generateMISRACCode(chart, { diagnosticsOnly: true });
       expect(diagnostics(quick)).toEqual(diagnostics(full));

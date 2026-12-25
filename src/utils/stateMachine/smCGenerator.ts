@@ -49,6 +49,7 @@ import {
 import { renderHostSmokeHarness } from './smHostHarness';
 import { buildSMTestManifest } from './smTestPlanBuilder';
 import { renderSMCTestPackage } from './smCTestSuiteRenderer';
+import { renderWorkProducts } from './smWorkProducts';
 
 /** Version of this code generator, named in the banner of every generated production file. */
 export const SM_CODER_VERSION = '2.0';
@@ -228,15 +229,132 @@ const chartCanFault = (ir: SemanticModel): boolean => isDivisionGuarded()
 /** Of the guard helpers only a division can latch a fault. */
 const conditionCanFault = (condition: string): boolean => /\bSM_(?:Div|IDiv|Rem)\(/.test(condition);
 
+/** Code that calls a guarded helper can latch SM_ERR_ARITHMETIC. */
+const LATCHING_CALL = /\bSM_(?:Div|IDiv|Rem|Coerce_Integer|Coerce_Real)\(/;
+
+/**
+ * Where a latched fault can be present, so that the generated code tests for one only there: a test that can never fail
+ * is unreachable code.
+ */
+interface FaultSites {
+  /** Something in a wake-up can latch a fault. */
+  readonly any: boolean;
+  /** An exit action can latch, so a later exit of the same commit can see the fault. */
+  readonly exits: boolean;
+  /** The default entry of the chart can latch. */
+  readonly init: boolean;
+  /** The state can be entered while a fault is latched. */
+  entered(stateId: string): boolean;
+  /** The state can be executed in a wake-up in which a fault is already latched. */
+  executed(stateId: string): boolean;
+}
+
+const analyzeFaultSites = (ir: SemanticModel): FaultSites => {
+  const latching = (actions: SemanticState['entryActions']): boolean =>
+    actions.some((action) => LATCHING_CALL.test(renderCAction(action, ir.variables)));
+  const divides = (guard: ExpressionNode): boolean => conditionCanFault(renderCExpression(guard, ir.variables));
+  const defaultLatches = (layer: SemanticLayer): boolean => layer.defaultEntryKind === 'junction'
+    && layer.defaultEntryId !== null
+    && (!hasUnconditionalDefaultPath(ir, layer.defaultEntryId)
+      || collectDefaultJunctionPaths(ir, layer.defaultEntryId).some((ids) => ids.some((id) =>
+        latching(ir.transitions[id].actions) || divides(ir.transitions[id].guard))));
+  const states = orderedStates(ir);
+  const layers = orderedLayers(ir);
+  const transitions = Object.values(ir.transitions);
+  const exits = states.some((state) => latching(state.exitActions));
+  const changes = (ir.changeTriggers ?? []).some((change) => divides(change.expression));
+  const stepLatches = (state: SemanticState): boolean => state.xBridges !== null || latching(state.duringActions);
+  const ownLatches = (state: SemanticState): boolean => stepLatches(state)
+    || latching(state.entryActions) || latching(state.exitActions)
+    || state.childLayerIds.some((layerId) => defaultLatches(ir.layers[layerId]))
+    || (ir.transitionsBySource[state.id] ?? []).some((id) => divides(ir.transitions[id].guard)
+      || ir.transitions[id].routes.some((route) => route.transitionIds.some((routeId) =>
+        latching(ir.transitions[routeId].actions) || divides(ir.transitions[routeId].guard))));
+  const subtreeLatches = (stateId: string): boolean => descendantsOfState(ir, stateId).some(ownLatches);
+  const any = changes || layers.some(defaultLatches) || states.some(ownLatches)
+    || transitions.some((transition) => latching(transition.actions));
+
+  const dirty = new Set<string>();
+  const addSubtree = (stateId: string): void => {
+    descendantsOfState(ir, stateId).forEach((state) => dirty.add(state.id));
+  };
+  /** Parallel regions entered after `stateId`, at any level. */
+  const addLaterRegions = (stateId: string): void => {
+    for (const id of [stateId, ...ir.states[stateId].ancestorStateIds]) {
+      const layer = ir.layers[ir.states[id].layerId];
+      if (layer.decomposition === 'AND') layer.children.slice(layer.children.indexOf(id) + 1).forEach(addSubtree);
+    }
+  };
+  if (exits) states.forEach((state) => dirty.add(state.id));
+  for (const transition of transitions) {
+    for (const route of transition.routes) {
+      const latches = route.transitionIds.some((id) => latching(ir.transitions[id].actions));
+      if (!latches) continue;
+      route.entryStateIds.forEach(addSubtree);
+      if (route.destinationStateId !== null && ir.states[route.destinationStateId] !== undefined) {
+        addSubtree(route.destinationStateId);
+      } else if (route.destinationJunctionId) {
+        const layer = ir.layers[ir.junctions[route.destinationJunctionId].layerId];
+        descendantsOfLayer(ir, layer.id).forEach((state) => dirty.add(state.id));
+      }
+    }
+  }
+  for (const state of states) {
+    if (latching(state.entryActions)) {
+      descendantsOfState(ir, state.id).filter((child) => child.id !== state.id).forEach((child) => dirty.add(child.id));
+      addLaterRegions(state.id);
+    }
+  }
+  for (const layer of layers) {
+    if (!defaultLatches(layer)) continue;
+    descendantsOfLayer(ir, layer.id).forEach((state) => dirty.add(state.id));
+    if (layer.parentStateId !== null) addLaterRegions(layer.parentStateId);
+  }
+
+  const executed = (stateId: string): boolean => {
+    if (changes) return true;
+    return [stateId, ...ir.states[stateId].ancestorStateIds].some((id) => {
+      const state = ir.states[id];
+      const layer = ir.layers[state.layerId];
+      if (layer.decomposition === 'AND'
+        && layer.children.slice(0, layer.children.indexOf(id)).some(subtreeLatches)) return true;
+      return id !== stateId && (stepLatches(state) || (ir.transitionsBySource[id] ?? []).some((transitionId) =>
+        latching(ir.transitions[transitionId].actions)));
+    });
+  };
+
+  const fromDefault = new Set<string>();
+  let initLatches = false;
+  const visitLayer = (layer: SemanticLayer): void => {
+    if (defaultLatches(layer)) initLatches = true;
+    const targets = layer.decomposition === 'AND' ? layer.children
+      : layer.defaultEntryId === null ? []
+        : layer.defaultEntryKind === 'state' ? [layer.defaultEntryId]
+          : collectDefaultJunctionPaths(ir, layer.defaultEntryId)
+            .map((ids) => ir.transitions[ids[ids.length - 1]].destinationStateId);
+    for (const id of targets) {
+      if (fromDefault.has(id)) continue;
+      fromDefault.add(id);
+      if (latching(ir.states[id].entryActions)) initLatches = true;
+      ir.states[id].childLayerIds.forEach((layerId) => visitLayer(ir.layers[layerId]));
+    }
+  };
+  visitLayer(ir.layers[ir.rootLayerId]);
+
+  return {
+    any,
+    exits,
+    init: initLatches || changes,
+    entered: (stateId) => dirty.has(stateId),
+    executed,
+  };
+};
+
 /** `afterFault`: this condition, or one tried before it, can have latched a fault; nothing may fire then. */
 const andNoFault = (condition: string, afterFault: boolean): string => {
   if (!afterFault) return condition;
   return isAlways(condition) ? NO_FAULT : `(${unwrapTopLevelCondition(condition)}) && (${NO_FAULT})`;
 };
-
-const returnOnFault = (ir: SemanticModel): string | null => (chartCanFault(ir)
-  ? lines('    if (instance->error_status != SM_ERR_NONE) {', '        return false;', '    }').trimEnd()
-  : null);
 
 /** `a && b` without constant operands; an operand that can fault is never dropped. */
 const andCondition = (left: string, right: string): string => {
@@ -357,12 +475,13 @@ const unlessFaulted = (guard: boolean, code: string): string => (guard && code !
   : code);
 
 const renderMarkEntered = (
-  ir: SemanticModel,
+  core: CoreFunctions,
   stateId: string,
   indent: string,
 ): string => {
+  const { ir } = core;
   const state = ir.states[stateId];
-  if (chartCanFault(ir)) {
+  if (core.faults.entered(stateId)) {
     return lines(
       `${indent}if (${NO_FAULT}) {`,
       renderEnteredStatements(ir, state, `${indent}    `),
@@ -393,6 +512,22 @@ const renderEnteredStatements = (
   ).trimEnd();
 };
 
+/** True when a state is certainly inactive at the point of a commit where it is about to be entered. */
+type KnownInactive = (stateId: string) => boolean;
+
+/** `stateId` cannot be active together with `sourceId`: they sit in different substates of an exclusive layer. */
+const exclusiveStates = (ir: SemanticModel, stateId: string, sourceId: string): boolean => {
+  const chain = (id: string): string[] => [...[...ir.states[id].ancestorStateIds].reverse(), id];
+  const left = chain(stateId);
+  const right = chain(sourceId);
+  for (let depth = 0; depth < Math.min(left.length, right.length); depth += 1) {
+    if (left[depth] === right[depth]) continue;
+    const layer = ir.layers[ir.states[left[depth]].layerId];
+    return layer.id === ir.states[right[depth]].layerId && layer.decomposition === 'OR';
+  }
+  return false;
+};
+
 const renderEnterLayerAlongPath = (
   core: CoreFunctions,
   layerId: string,
@@ -400,17 +535,23 @@ const renderEnterLayerAlongPath = (
   pathIndex: number,
   excludedLayerId: string | null,
   indent: string,
+  knownInactive: KnownInactive,
 ): string => {
   const { ir } = core;
   const layer = ir.layers[layerId];
   const selectedStateId = path[pathIndex];
   if (layer.decomposition === 'OR' || layer.children.length === 1) {
-    return renderEnterStateAlongPath(core, path, pathIndex, excludedLayerId, indent);
+    return renderEnterStateAlongPath(core, path, pathIndex, excludedLayerId, indent, knownInactive);
+  }
+  if (layer.parentStateId !== null && knownInactive(layer.parentStateId)) {
+    return layer.children.map((childId) => (childId === selectedStateId
+      ? renderEnterStateAlongPath(core, path, pathIndex, excludedLayerId, indent, knownInactive)
+      : `${indent}${core.enterState(childId)}(instance);`)).join('\n');
   }
   const activeSibling = layer.children
     .map((childId) => `instance->state_active[${stateIndex(ir, childId)}]`)
     .join(' || ');
-  const along = renderEnterStateAlongPath(core, path, pathIndex, excludedLayerId, `${indent}    `);
+  const along = renderEnterStateAlongPath(core, path, pathIndex, excludedLayerId, `${indent}    `, knownInactive);
   const fresh = layer.children.map((childId) =>
     childId === selectedStateId
       ? along
@@ -431,6 +572,7 @@ function renderEnterStateAlongPath(
   pathIndex: number,
   excludedLayerId: string | null,
   indent: string,
+  knownInactive: KnownInactive = () => false,
 ): string {
   const { ir } = core;
   const stateId = path[pathIndex];
@@ -443,7 +585,7 @@ function renderEnterStateAlongPath(
     .filter((layerId) => layerId !== excludedLayerId)
     .map((layerId) => {
       if (layerId === selectedLayerId) {
-        return renderEnterLayerAlongPath(core, layerId, path, pathIndex + 1, excludedLayerId, indent);
+        return renderEnterLayerAlongPath(core, layerId, path, pathIndex + 1, excludedLayerId, indent, knownInactive);
       }
       const enter = core.enterLayer(layerId);
       return enter === null ? '' : `${indent}${enter}(instance);`;
@@ -451,7 +593,7 @@ function renderEnterStateAlongPath(
     .filter((entry) => entry !== '')
     .join('\n');
   return lines(
-    renderMarkEntered(ir, stateId, indent),
+    renderMarkEntered(core, stateId, indent),
     childEntries || null,
   ).trimEnd();
 }
@@ -558,6 +700,9 @@ const renderCommitRoute = (
 ): string => {
   const { ir } = core;
   const statements: string[] = [];
+  // Inactive before the transition: the chart's invariant keeps it so until the route enters it.
+  const knownInactive: KnownInactive = (stateId) => ir.states[transition.sourceStateId] !== undefined
+    && exclusiveStates(ir, stateId, transition.sourceStateId);
   const exitState = (stateId: string): void => {
     const record = core.recordHistory(ir.states[stateId].layerId);
     if (record !== null) statements.push(`${indent}${record}(instance);`);
@@ -565,7 +710,9 @@ const renderCommitRoute = (
   };
   if (transition.kind !== 'internal-action') {
     const exitedActiveSlots = new Set<number>();
+    const exited = new Set<string>();
     for (const stateId of topmostExitStateIds(ir, route.exitStateIds)) {
+      descendantsOfState(ir, stateId).forEach((state) => exited.add(state.id));
       exitState(stateId);
       const exitedState = ir.states[stateId];
       if (exitedState.activeSlot >= 0) {
@@ -584,11 +731,14 @@ const renderCommitRoute = (
       if (first.activeSlot < 0) {
         exitState(first.id);
       } else {
-        statements.push(lines(
-          `${indent}if (instance->active_states[${first.activeSlot}U] != SM_NODE_INVALID) {`,
-          `${indent}    ${core.exitLayer(first.layerId)}(instance);`,
-          `${indent}}`,
-        ).trimEnd());
+        // A layer of the source itself always has an active state while the source runs.
+        statements.push(ir.states[transition.sourceStateId]?.childLayerIds.includes(first.layerId)
+          ? `${indent}${core.exitLayer(first.layerId)}(instance);`
+          : lines(
+            `${indent}if (instance->active_states[${first.activeSlot}U] != SM_NODE_INVALID) {`,
+            `${indent}    ${core.exitLayer(first.layerId)}(instance);`,
+            `${indent}}`,
+          ).trimEnd());
         exitedActiveSlots.add(first.activeSlot);
       }
     }
@@ -596,6 +746,12 @@ const renderCommitRoute = (
       const state = ir.states[stateId];
       if (state.activeSlot < 0) continue;
       if (exitedActiveSlots.has(state.activeSlot)) continue;
+      // Nothing to leave below a state that was not active, nor in the slot of an active state on the source path.
+      const parent = ir.layers[state.layerId].parentStateId;
+      if (parent !== null && knownInactive(parent)) continue;
+      if (!exited.has(stateId) && ir.states[transition.sourceStateId] !== undefined
+        && (stateId === transition.sourceStateId
+          || ir.states[transition.sourceStateId].ancestorStateIds.includes(stateId))) continue;
       statements.push(lines(
         `${indent}if ((instance->active_states[${state.activeSlot}U] != SM_NODE_INVALID) &&`,
         `${indent}    (instance->active_states[${state.activeSlot}U] != ${stateNode(ir, stateId)})) {`,
@@ -646,6 +802,7 @@ const renderCommitRoute = (
           0,
           historyLayer.id,
           indent,
+          knownInactive,
         ));
       }
       statements.push(renderRestoreLayer(
@@ -661,17 +818,21 @@ const renderCommitRoute = (
         0,
         null,
         indent,
+        knownInactive,
       ));
     } else if (route.destinationStateId !== null) {
       const destination = ir.states[route.destinationStateId];
       for (const layerId of destination.childLayerIds) {
         const enter = core.enterLayer(layerId);
         if (enter === null) continue;
-        statements.push(lines(
-          `${indent}if (instance->state_active[${stateIndex(ir, destination.id)}]) {`,
-          `${indent}    ${enter}(instance);`,
-          `${indent}}`,
-        ).trimEnd());
+        // A containing state that the route does not leave stays active.
+        statements.push(!route.exitStateIds.includes(destination.id)
+          ? `${indent}${enter}(instance);`
+          : lines(
+            `${indent}if (instance->state_active[${stateIndex(ir, destination.id)}]) {`,
+            `${indent}    ${enter}(instance);`,
+            `${indent}}`,
+          ).trimEnd());
       }
     }
   }
@@ -685,6 +846,7 @@ const renderCommitRoute = (
  */
 interface CoreFunctions {
   readonly ir: SemanticModel;
+  readonly faults: FaultSites;
   readonly definitions: string[];
   enterState(stateId: string): string;
   enterLayer(layerId: string): string | null;
@@ -702,7 +864,8 @@ const createCoreFunctions = (ir: SemanticModel, index: RenderIndex): CoreFunctio
   const names = new Map<string, string | null>();
   const building = new Set<string>();
   const history = hasHistoryJunction(ir);
-  const fault = chartCanFault(ir);
+  const faults = analyzeFaultSites(ir);
+  const fault = faults.exits;
   const define = (name: string, build: () => string | null): string | null => {
     const known = names.get(name);
     if (known !== undefined) return known;
@@ -721,12 +884,13 @@ const createCoreFunctions = (ir: SemanticModel, index: RenderIndex): CoreFunctio
 
   const core: CoreFunctions = {
     ir,
+    faults,
     definitions,
 
     enterState: (stateId) => {
       const name = stateFunction(index, 'SM_Enter_Deep', stateId);
       define(name, () => procedure(instanceOnly(name), joinCode(
-        renderMarkEntered(ir, stateId, '    '),
+        renderMarkEntered(core, stateId, '    '),
         ...ir.states[stateId].childLayerIds.map((layerId) => {
           const enter = core.enterLayer(layerId);
           return enter === null ? null : `    ${enter}(instance);`;
@@ -782,13 +946,8 @@ const createCoreFunctions = (ir: SemanticModel, index: RenderIndex): CoreFunctio
         const clear = joinCode(
           `instance->state_active[${stateIndex(ir, stateId)}] = false;`,
           `instance->state_timers[${stateIndex(ir, stateId)}] = 0U;`,
-          state.activeSlot >= 0
-            ? joinCode(
-              `if (instance->active_states[${state.activeSlot}U] == ${stateNode(ir, stateId)}) {`,
-              `    instance->active_states[${state.activeSlot}U] = SM_NODE_INVALID;`,
-              '}',
-            )
-            : null,
+          // While a state is active, the slot of its layer names it.
+          state.activeSlot >= 0 ? `instance->active_states[${state.activeSlot}U] = SM_NODE_INVALID;` : null,
         );
         const active = `instance->state_active[${stateIndex(ir, stateId)}]`;
         return procedure(instanceOnly(name), joinCode(
@@ -841,7 +1000,7 @@ const createCoreFunctions = (ir: SemanticModel, index: RenderIndex): CoreFunctio
         // Nothing to take from the snapshot: the state is simply entered.
         return children.includes('snapshot_layer')
           ? procedure(`${name}(ADIA_Instance_t *instance, uint32_t snapshot_layer)`,
-            joinCode(renderMarkEntered(ir, stateId, '    '), children))
+            joinCode(renderMarkEntered(core, stateId, '    '), children))
           : null;
       });
       return restore === null ? enter() : `${restore}(instance, ${snapshot});`;
@@ -856,6 +1015,23 @@ const createCoreFunctions = (ir: SemanticModel, index: RenderIndex): CoreFunctio
           .filter((child): child is { childId: string; execute: string } => child.execute !== null);
         if (children.length === 0) return null;
         if (layer.decomposition === 'OR' && layer.activeSlot !== null) {
+          // With behaviour in every substate and a default entry that always succeeds there is no other case: an
+          // if-chain over one read of the slot has no branch that can never be taken.
+          const complete = children.length === layer.children.length && layer.defaultEntryId !== null
+            && (layer.defaultEntryKind !== 'junction' || hasUnconditionalDefaultPath(ir, layer.defaultEntryId));
+          if (complete && children.length === 1) {
+            return procedure(instanceOnly(name), `    ${children[0].execute}(instance);`);
+          }
+          if (complete) {
+            return procedure(instanceOnly(name), joinCode(
+              `    const SM_Node_t active_state = instance->active_states[${layer.activeSlot}U];`,
+              ...children.map(({ childId, execute }) => joinCode(
+                `    if (active_state == ${stateNode(ir, childId)}) {`,
+                `        ${execute}(instance);`,
+                '    }',
+              )),
+            ));
+          }
           return procedure(instanceOnly(name), joinCode(
             `    switch (instance->active_states[${layer.activeSlot}U]) {`,
             ...children.map(({ childId, execute }) => joinCode(
@@ -869,11 +1045,18 @@ const createCoreFunctions = (ir: SemanticModel, index: RenderIndex): CoreFunctio
             '    }',
           ));
         }
-        return procedure(instanceOnly(name), joinCode(...children.map(({ childId, execute }) => joinCode(
-          `    if (instance->state_active[${stateIndex(ir, childId)}]) {`,
-          `        ${execute}(instance);`,
-          '    }',
-        ))));
+        // A region only needs the test when an earlier region can leave the parallel state within the same wake-up.
+        const leftBySibling = (childId: string): boolean => layer.parentStateId !== null
+          && layer.children.slice(0, layer.children.indexOf(childId)).some((earlier) =>
+            descendantsOfState(ir, earlier).some((state) => (ir.transitionsBySource[state.id] ?? []).some((id) =>
+              ir.transitions[id].routes.some((route) => route.exitStateIds.includes(layer.parentStateId!)))));
+        return procedure(instanceOnly(name), joinCode(...children.map(({ childId, execute }) => (leftBySibling(childId)
+          ? joinCode(
+            `    if (instance->state_active[${stateIndex(ir, childId)}]) {`,
+            `        ${execute}(instance);`,
+            '    }',
+          )
+          : `    ${execute}(instance);`))));
       });
     },
 
@@ -897,6 +1080,48 @@ const createCoreFunctions = (ir: SemanticModel, index: RenderIndex): CoreFunctio
   return core;
 };
 
+/** A term of a condition: `[C expression or Boolean variable id, value it must have, is a variable]`. */
+type Literal = [string, boolean, boolean];
+type Conjunction = Literal[];
+
+/** The route's condition as a conjunction of terms without side effects; null when it has another shape. */
+const booleanConjunction = (ir: SemanticModel, route: SemanticTransitionRoute): Conjunction | null => {
+  const literals: Conjunction = [];
+  const isBool = (name: string): boolean => ir.variables[name]?.type === 'bool';
+  const variable = (name: string, value: boolean): boolean => literals.push([name, value, true]) > 0;
+  const visit = (node: ExpressionNode): boolean => {
+    if (node.kind === 'literal') return node.value === true;
+    if (node.kind === 'variable') return isBool(node.name) && variable(node.name, true);
+    if (node.kind === 'unary') {
+      return node.operator === '!' && node.operand.kind === 'variable' && isBool(node.operand.name)
+        && variable(node.operand.name, false);
+    }
+    if (node.kind !== 'binary') return false;
+    if (node.operator === '&&') return visit(node.left) && visit(node.right);
+    if ((node.operator === '==' || node.operator === '!=') && node.left.kind === 'variable' && isBool(node.left.name)
+      && node.right.kind === 'literal' && typeof node.right.value === 'boolean') {
+      return variable(node.left.name, node.operator === '==' ? node.right.value : !node.right.value);
+    }
+    // Any other comparison is one opaque term.
+    if (node.operator === '||') return false;
+    const text = unwrapTopLevelCondition(renderCExpression(node, ir.variables));
+    return !conditionCanFault(text) && literals.push([text, true, false]) > 0;
+  };
+  const plain = route.transitionIds.every((id) => {
+    const transition = ir.transitions[id];
+    return transition.triggerMode === 'condition' && transition.eventEnum === undefined
+      && transition.changeIndex === undefined && visit(transition.guard);
+  });
+  return plain ? literals : null;
+};
+
+/** The terms of `current` that are not already known to hold because the `earlier` branches were not taken. */
+const undecidedTerms = (current: Conjunction, earlier: readonly Conjunction[]): Conjunction =>
+  current.filter(([term, value]) => !earlier.some((previous) =>
+    previous.some(([other, wanted]) => other === term && wanted !== value)
+    && previous.every(([other, wanted]) => other === term
+      || current.some(([name, held]) => name === other && held === wanted))));
+
 /** The enabled transitions of one phase of a state, in priority order; literally disabled routes are left out. */
 const transitionBranches = (
   core: CoreFunctions,
@@ -915,8 +1140,22 @@ const transitionBranches = (
     .flatMap((transition) => transition.routes.map((route) => ({ transition, route })));
   const out: ReturnType<typeof transitionBranches> = [];
   let afterFault = false;
+  const earlier: Conjunction[] = [];
   for (const { transition, route } of candidates) {
-    const enabled = renderRouteEnabled(ir, route, stateId);
+    let enabled = renderRouteEnabled(ir, route, stateId);
+    const conjunction = booleanConjunction(ir, route);
+    if (conjunction !== null) {
+      // A term whose negation completes an earlier condition that was not taken is true here.
+      const needed = undecidedTerms(conjunction, earlier);
+      if (needed.length < conjunction.length) {
+        enabled = unwrapTopLevelCondition(needed
+          .map(([term, value, isVariable]) => (isVariable
+            ? `(instance->data.${ir.variables[term].cName} == ${value ? 'true' : 'false'})`
+            : `(${term})`))
+          .reduce(andCondition, 'true'));
+      }
+      earlier.push(conjunction);
+    }
     afterFault = afterFault || conditionCanFault(enabled);
     const condition = enabled === 'false' ? enabled : andNoFault(enabled, afterFault);
     out.push({ transition, route, condition, canFault: afterFault });
@@ -939,7 +1178,10 @@ const transitionTrace = (ir: SemanticModel, transition: SemanticTransition): { b
  */
 const renderStateStep = (core: CoreFunctions, state: SemanticState): string => {
   const { ir } = core;
-  const fault = chartCanFault(ir);
+  const fault = core.faults.any;
+  const latches = (actions: SemanticState['entryActions']): boolean =>
+    actions.some((action) => LATCHING_CALL.test(renderCAction(action, ir.variables)));
+  const duringCanFault = latches(state.duringActions);
 
   const children = joinCode(...state.childLayerIds.map((layerId) => {
     const execute = core.executeLayer(layerId);
@@ -959,16 +1201,18 @@ const renderStateStep = (core: CoreFunctions, state: SemanticState): string => {
     ),
     ...transitionTrace(ir, branch.transition),
   })), onlyLeaving ? children : '', '');
+  // A transition whose guard is always false has no code, so nothing ends the step.
+  const canLeave = needsStay && innerChain.includes('sm_stay = false;');
   const afterDuring = onlyLeaving
     ? (inner.length === 0 ? children : innerChain)
-    : joinCode(innerChain, needsStay ? joinCode('if (sm_stay) {', indentBlock(children, '    '), '}') : children);
+    : joinCode(innerChain, canLeave ? joinCode('if (sm_stay) {', indentBlock(children, '    '), '}') : children);
 
   const during = state.duringActions.length > 0
     ? `${cStateActionSymbol(stateNode(ir, state.id), 'During')}(instance);`
     : '';
   let rest: string;
   if (state.xBridges === null) {
-    rest = joinCode(during, unlessFaulted(fault && during !== '' && inner.length > 0, afterDuring));
+    rest = joinCode(during, unlessFaulted(duringCanFault && inner.length > 0, afterDuring));
   } else {
     const step = `${xbStateFunction(state, 'Step')}(instance);`;
     const trace = `SM_TraceAction(instance, ${renderCStringLiteral(`xbridges:${stateActionLabel(state)}`)});`;
@@ -991,8 +1235,8 @@ const renderStateStep = (core: CoreFunctions, state: SemanticState): string => {
     body: renderCommitRoute(core, branch.transition, branch.route, ''),
     ...transitionTrace(ir, branch.transition),
   })), unlessFaulted(fault && outer.some((branch) => branch.canFault), rest), '');
-  const body = unlessFaulted(fault, outerChain);
-  return needsStay && body.includes('sm_stay = false;') ? joinCode('bool sm_stay = true;', body) : body;
+  const body = unlessFaulted(fault && core.faults.executed(state.id), outerChain);
+  return body.includes('if (sm_stay) {') ? joinCode('bool sm_stay = true;', body) : body;
 };
 
 const traceRequirementsSuffix = (ir: SemanticModel, id: string): string => {
@@ -1255,18 +1499,28 @@ const renderUserLogicBody = (ir: SemanticModel): string => lines(
   ])),
 );
 
-export const renderMappingHeader = (): string => lines(
+/** Which hierarchy tables another file reads; a table only sm_mapping.c reads has internal linkage (Rule 8.7). */
+const sharedMappingTables = (ir: SemanticModel): { parentLayer: boolean; layerParent: boolean } => ({
+  parentLayer: Object.keys(ir.layers).length > 1 || hasHistoryJunction(ir)
+    || Object.values(ir.layers).some((layer) => layer.activeSlot === null),
+  layerParent: Object.values(ir.states).some((state) => state.parentStateId !== null),
+});
+
+export const renderMappingHeader = (ir: SemanticModel): string => lines(
   '#ifndef SM_MAPPING_H',
   '#define SM_MAPPING_H',
   '',
   '#include "sm_config.h"',
   '',
-  'extern const uint32_t SM_State_Parent_Layer_Map[SM_NUM_STATES + 1U];',
+  sharedMappingTables(ir).parentLayer ? 'extern const uint32_t SM_State_Parent_Layer_Map[SM_NUM_STATES + 1U];' : null,
   'extern const int32_t SM_State_Active_Slot_Map[SM_NUM_STATES + 1U];',
-  'extern const SM_Node_t SM_Layer_Parent_State_Map[SM_NUM_LAYERS];',
+  sharedMappingTables(ir).layerParent ? 'extern const SM_Node_t SM_Layer_Parent_State_Map[SM_NUM_LAYERS];' : null,
   'extern const int32_t SM_Layer_Active_Slot_Map[SM_NUM_LAYERS];',
   '',
   'SM_Error_t SM_Validate_Mapping_Configuration(void);',
+  '#ifdef ADIA_TESTING',
+  'void SM_Test_SetMappingStatus(SM_Error_t status);',
+  '#endif',
   '',
   '#endif /* SM_MAPPING_H */',
 );
@@ -1278,6 +1532,26 @@ export const renderMappingSource = (ir: SemanticModel): string => {
     const slot = layer.activeSlot === null ? 'NONE' : layer.activeSlot.toString();
     return ` * ${cCommentText(layer.name || layer.id)} | ${slot}`;
   });
+  const shared = sharedMappingTables(ir);
+  const c90 = ir.verification.cStandard === 'c90';
+  const parentLayerTable = (indent: string): string[] => [
+    `${indent}${indent === '' ? '' : 'static '}const uint32_t SM_State_Parent_Layer_Map[SM_NUM_STATES + 1U] = {`,
+    ...(c90
+      ? [`${indent}    0U,`, ...states.map((state) => `${indent}    ${layerMacro(ir.layers[state.layerId])},`)]
+      : [`${indent}    [0] = 0U,`, ...states.map((state) => `${indent}    [${stateIndex(ir, state.id)}] = ${layerMacro(ir.layers[state.layerId])},`)]),
+    `${indent}};`,
+    ...(indent === '' ? [''] : []),
+  ];
+  const layerParentTable = (indent: string): string[] => {
+    const parentOf = (layer: SemanticLayer): string =>
+      (layer.parentStateId === null ? 'SM_NODE_INVALID' : stateNode(ir, layer.parentStateId));
+    return [
+      `${indent}${indent === '' ? '' : 'static '}const SM_Node_t SM_Layer_Parent_State_Map[SM_NUM_LAYERS] = {`,
+      ...layers.map((layer) => `${indent}    ${c90 ? '' : `[${layerMacro(layer)}] = `}${parentOf(layer)},`),
+      `${indent}};`,
+      ...(indent === '' ? [''] : []),
+    ];
+  };
   return lines(
     '#include "sm_mapping.h"',
     '',
@@ -1291,38 +1565,44 @@ export const renderMappingSource = (ir: SemanticModel): string => {
     ' * Parallel child states are tracked using state_active[].',
     ' * Layer IDs, active-slot IDs, and state IDs are distinct.',
     ' */',
-    'const uint32_t SM_State_Parent_Layer_Map[SM_NUM_STATES + 1U] = {',
-    ...(ir.verification.cStandard === 'c90'
-      ? ['    0U,', ...states.map((state) => `    ${layerMacro(ir.layers[state.layerId])},`)]
-      : ['    [0] = 0U,', ...states.map((state) => `    [${stateIndex(ir, state.id)}] = ${layerMacro(ir.layers[state.layerId])},`)]),
-    '};',
-    '',
+    ...(shared.parentLayer ? parentLayerTable('') : []),
     'const int32_t SM_State_Active_Slot_Map[SM_NUM_STATES + 1U] = {',
     ...(ir.verification.cStandard === 'c90'
       ? ['    -1,', ...states.map((state) => `    ${state.activeSlot},`)]
       : ['    [0] = -1,', ...states.map((state) => `    [${stateIndex(ir, state.id)}] = ${state.activeSlot},`)]),
     '};',
     '',
-    'const SM_Node_t SM_Layer_Parent_State_Map[SM_NUM_LAYERS] = {',
-    ...(ir.verification.cStandard === 'c90'
-      ? layers.map((layer) => `    ${layer.parentStateId === null ? 'SM_NODE_INVALID' : stateNode(ir, layer.parentStateId)},`)
-      : layers.map((layer) => `    [${layerMacro(layer)}] = ${layer.parentStateId === null ? 'SM_NODE_INVALID' : stateNode(ir, layer.parentStateId)},`)),
-    '};',
-    '',
+    ...(shared.layerParent ? layerParentTable('') : []),
     'const int32_t SM_Layer_Active_Slot_Map[SM_NUM_LAYERS] = {',
     ...(ir.verification.cStandard === 'c90'
       ? layers.map((layer) => `    ${layer.activeSlot ?? -1},`)
       : layers.map((layer) => `    [${layerMacro(layer)}] = ${layer.activeSlot ?? -1},`)),
     '};',
     '',
+    '#ifdef ADIA_TESTING',
+    '/* Fault injection: the tables are constants, so a test cannot damage them. */',
+    'static SM_Error_t sm_test_mapping_status = SM_ERR_NONE;',
+    '',
+    'void SM_Test_SetMappingStatus(SM_Error_t status)',
+    '{',
+    '    sm_test_mapping_status = status;',
+    '}',
+    '#endif',
+    '',
     'SM_Error_t SM_Validate_Mapping_Configuration(void)',
     '{',
+    '#ifdef ADIA_TESTING',
+    '    SM_Error_t result = sm_test_mapping_status;',
+    '#else',
     '    SM_Error_t result = SM_ERR_NONE;',
+    '#endif',
     '    uint32_t layer_index;',
     '    uint32_t state_index;',
     '    uint32_t parent_layer;',
     '    int32_t slot;',
     '    SM_Node_t parent_state;',
+    ...(shared.parentLayer ? [] : parentLayerTable('    ')),
+    ...(shared.layerParent ? [] : layerParentTable('    ')),
     '    for (layer_index = 0U; layer_index < SM_NUM_LAYERS; ++layer_index) {',
     '        slot = SM_Layer_Active_Slot_Map[layer_index];',
     '        if ((slot < -1) || (slot >= (int32_t)SM_NUM_ACTIVE_SLOTS)) {',
@@ -1385,14 +1665,14 @@ export const renderSafetySource = (
   const mappedOutputs = ir.ioMappings.filter(
     (mapping) => mapping.direction === 'write',
   );
-  const descendantCases = layers.flatMap((layer) => {
-    const descendants = descendantsOfLayer(ir, layer.id);
-    return descendants.length === 0 ? [] : [lines(
-      `        case ${layerMacro(layer)}:`,
-      `            result = ${descendants.map((state) => `(state == ${stateNode(ir, state.id)})`).join('\n                || ')};`,
-      '            break;',
-    ).trimEnd()];
-  });
+  // A check that no instance of this chart can fail is not generated: it would be unreachable code.
+  const nested = states.some((state) => state.parentStateId !== null);
+  const slotless = layers.filter((layer) => layer.activeSlot === null);
+  const slotlessStates = states.some((state) => state.activeSlot < 0);
+  const slotted = layers.length > slotless.length;
+  const emptySlotless = slotless.some((layer) => layer.children.length === 0);
+  const manyLayers = layers.length > 1;
+  const slotOwnership = ir.activeSlotCount > 1 || slotlessStates;
   const fail = 'result = SM_ERR_CONFIGURATION;';
   return lines(
     '#include <stddef.h>',
@@ -1403,97 +1683,141 @@ export const renderSafetySource = (
       : null,
     '',
     history ? joinCode(
+      '/* True when `state` lies in the layer or below it; the walk ends at the root of the hierarchy. */',
       'static bool SM_Is_Layer_Descendant(uint32_t layer_index, SM_Node_t state)',
       '{',
-      '    bool result = false;',
-      '    switch (layer_index) {',
-      ...descendantCases,
-      '        default:',
-      '            /* The layer has no states. */',
-      '            break;',
-      '    }',
-      '    return result;',
+      '    uint32_t layer = SM_State_Parent_Layer_Map[(uint32_t)state];',
+      nested ? joinCode(
+        '    SM_Node_t parent = SM_Layer_Parent_State_Map[layer];',
+        '    while ((layer != layer_index) && (parent != SM_NODE_INVALID)) {',
+        '        layer = SM_State_Parent_Layer_Map[(uint32_t)parent];',
+        '        parent = SM_Layer_Parent_State_Map[layer];',
+        '    }',
+      ) : null,
+      '    return layer == layer_index;',
       '}',
       '',
     ) + '\n' : null,
     'SM_Error_t SM_Validate_State_Consistency(const ADIA_Instance_t *instance)',
     '{',
-    '    static const SM_Node_t SM_State_Parent_Map[SM_NUM_STATES + 1U] = {',
-    ...(c90
-      ? ['        SM_NODE_INVALID,', ...states.map((state) => `        ${state.parentStateId === null ? 'SM_NODE_INVALID' : stateNode(ir, state.parentStateId)},`)]
-      : ['        [0] = SM_NODE_INVALID,', ...states.map((state) => `        [${stateIndex(ir, state.id)}] = ${state.parentStateId === null ? 'SM_NODE_INVALID' : stateNode(ir, state.parentStateId)},`)]),
-    '    };',
-    '    static const bool SM_Layer_Has_Children_Map[SM_NUM_LAYERS] = {',
-    ...(c90
-      ? layers.map((layer) => `        ${layer.children.length > 0 ? 'true' : 'false'},`)
-      : layers.map((layer) => `        [${layerMacro(layer)}] = ${layer.children.length > 0 ? 'true' : 'false'},`)),
-    '    };',
+    nested ? joinCode(
+      '    static const SM_Node_t SM_State_Parent_Map[SM_NUM_STATES + 1U] = {',
+      ...(c90
+        ? ['        SM_NODE_INVALID,', ...states.map((state) => `        ${state.parentStateId === null ? 'SM_NODE_INVALID' : stateNode(ir, state.parentStateId)},`)]
+        : ['        [0] = SM_NODE_INVALID,', ...states.map((state) => `        [${stateIndex(ir, state.id)}] = ${state.parentStateId === null ? 'SM_NODE_INVALID' : stateNode(ir, state.parentStateId)},`)]),
+      '    };',
+    ) : null,
+    emptySlotless ? joinCode(
+      '    static const bool SM_Layer_Has_Children_Map[SM_NUM_LAYERS] = {',
+      ...(c90
+        ? layers.map((layer) => `        ${layer.children.length > 0 ? 'true' : 'false'},`)
+        : layers.map((layer) => `        [${layerMacro(layer)}] = ${layer.children.length > 0 ? 'true' : 'false'},`)),
+      '    };',
+    ) : null,
     '    SM_Error_t result = SM_ERR_NONE;',
     '    uint32_t layer_index;',
     '    uint32_t state_index;',
     ir.activeSlotCount > 0 ? '    uint32_t slot_index;' : null,
-    '    SM_Node_t active_node;',
-    history ? '    SM_Node_t history_node;' : null,
-    '    int32_t active_slot;',
-    '    SM_Node_t parent;',
-    '    bool container_active;',
+    ir.activeSlotCount > 0 ? '    SM_Node_t active_node;' : null,
+    history && slotted ? '    SM_Node_t history_node;' : null,
+    ir.activeSlotCount > 0 ? '    int32_t active_slot;' : null,
+    nested ? '    SM_Node_t parent;' : null,
+    nested ? '    bool container_active;' : null,
     '    if (instance == NULL) {',
     '        result = SM_ERR_NULL_INSTANCE;',
     '    } else {',
     '        for (state_index = 1U; state_index <= SM_NUM_STATES; ++state_index) {',
     '            if (instance->state_active[state_index]) {',
-    '                parent = SM_State_Parent_Map[state_index];',
-    '                if ((parent != SM_NODE_INVALID)',
-    '                    && (!instance->state_active[(uint32_t)parent])) {',
-    `                    ${fail}`,
-    '                }',
-    '                active_slot = SM_State_Active_Slot_Map[state_index];',
-    '                if ((active_slot >= 0)',
-    '                    && (instance->active_states[(uint32_t)active_slot]',
-    '                        != (SM_Node_t)state_index)) {',
-    `                    ${fail}`,
-    '                }',
+    nested ? joinCode(
+      '                parent = SM_State_Parent_Map[state_index];',
+      '                if ((parent != SM_NODE_INVALID)',
+      '                    && (!instance->state_active[(uint32_t)parent])) {',
+      `                    ${fail}`,
+      '                }',
+    ) : null,
+    ir.activeSlotCount === 0 ? null : '                active_slot = SM_State_Active_Slot_Map[state_index];',
+    ir.activeSlotCount === 0 ? null : slotlessStates
+      ? joinCode(
+        '                if ((active_slot >= 0)',
+        '                    && (instance->active_states[(uint32_t)active_slot]',
+        '                        != (SM_Node_t)state_index)) {',
+      )
+      : '                if (instance->active_states[(uint32_t)active_slot] != (SM_Node_t)state_index) {',
+    ir.activeSlotCount === 0 ? null : `                    ${fail}`,
+    ir.activeSlotCount === 0 ? null : '                }',
     '            }',
     '        }',
     '        for (layer_index = 0U; layer_index < SM_NUM_LAYERS; ++layer_index) {',
-    '            parent = SM_Layer_Parent_State_Map[layer_index];',
-    '            container_active = (parent == SM_NODE_INVALID)',
-    '                || instance->state_active[(uint32_t)parent];',
-    '            active_slot = SM_Layer_Active_Slot_Map[layer_index];',
-    '            if (container_active) {',
-    '                if (active_slot >= 0) {',
-    '                    active_node = instance->active_states[(uint32_t)active_slot];',
-    '                    if ((active_node == SM_NODE_INVALID)',
-    '                        || ((uint32_t)active_node > SM_NUM_STATES)',
-    '                        || (SM_State_Parent_Layer_Map[(uint32_t)active_node] != layer_index)',
-    '                        || (!instance->state_active[(uint32_t)active_node])) {',
-    `                        ${fail}`,
-    '                    }',
-    '                } else if (SM_Layer_Has_Children_Map[layer_index]) {',
-    '                    for (state_index = 1U; state_index <= SM_NUM_STATES; ++state_index) {',
-    '                        if ((SM_State_Parent_Layer_Map[state_index] == layer_index)',
-    '                            && (!instance->state_active[state_index])) {',
-    `                            ${fail}`,
-    '                        }',
-    '                    }',
-    '                } else {',
-    '                    /* A layer without states has nothing to check. */',
-    '                }',
-    '            } else if ((active_slot >= 0)',
-    '                && (instance->active_states[(uint32_t)active_slot] != SM_NODE_INVALID)) {',
-    `                ${fail}`,
-    '            } else {',
-    '                /* An inactive layer has no active state. */',
-    '            }',
+    ir.activeSlotCount === 0 ? null : '            active_slot = SM_Layer_Active_Slot_Map[layer_index];',
+    ...(() => {
+      const checkSlot = joinCode(
+        'active_node = instance->active_states[(uint32_t)active_slot];',
+        'if ((active_node == SM_NODE_INVALID)',
+        '    || ((uint32_t)active_node > SM_NUM_STATES)',
+        manyLayers ? '    || (SM_State_Parent_Layer_Map[(uint32_t)active_node] != layer_index)' : null,
+        '    || (!instance->state_active[(uint32_t)active_node])) {',
+        `    ${fail}`,
+        '}',
+      );
+      const allChildrenActive = joinCode(
+        'for (state_index = 1U; state_index <= SM_NUM_STATES; ++state_index) {',
+        '    if ((SM_State_Parent_Layer_Map[state_index] == layer_index)',
+        '        && (!instance->state_active[state_index])) {',
+        `        ${fail}`,
+        '    }',
+        '}',
+      );
+      const parallel = !emptySlotless ? allChildrenActive : joinCode(
+        'if (SM_Layer_Has_Children_Map[layer_index]) {',
+        indentBlock(allChildrenActive, '    '),
+        '} else {',
+        '    /* A layer without states has nothing to check. */',
+        '}',
+      );
+      const active = slotless.length === 0 ? checkSlot
+        : !slotted ? parallel
+          : joinCode(
+            'if (active_slot >= 0) {',
+            indentBlock(checkSlot, '    '),
+            '} else {',
+            indentBlock(parallel, '    '),
+            '}',
+          );
+      if (!nested) return [indentBlock(active, '            ')];
+      return [
+        '            parent = SM_Layer_Parent_State_Map[layer_index];',
+        '            container_active = (parent == SM_NODE_INVALID)',
+        '                || instance->state_active[(uint32_t)parent];',
+        '            if (container_active) {',
+        indentBlock(active, '                '),
+        // Only a nested exclusive layer has a slot that must be empty while its state is inactive.
+        ...(layers.some((layer) => layer.parentStateId !== null && layer.activeSlot !== null)
+          ? [
+            slotless.length === 0
+              ? '            } else if (instance->active_states[(uint32_t)active_slot] != SM_NODE_INVALID) {'
+              : joinCode(
+                '            } else if ((active_slot >= 0)',
+                '                && (instance->active_states[(uint32_t)active_slot] != SM_NODE_INVALID)) {',
+              ),
+            `                ${fail}`,
+            '            } else {',
+            '                /* An inactive layer has no active state. */',
+            '            }',
+          ]
+          : ['            }']),
+      ];
+    })(),
     history ? joinCode(
-      '            if (active_slot >= 0) {',
-      '                history_node = instance->history_states[(uint32_t)active_slot];',
-      '                if ((history_node != SM_NODE_INVALID)',
-      '                    && (((uint32_t)history_node > SM_NUM_STATES)',
-      '                        || (SM_State_Parent_Layer_Map[(uint32_t)history_node] != layer_index))) {',
-      `                    ${fail}`,
-      '                }',
-      '            }',
+      !slotted ? null : joinCode(slotless.length === 0 ? null : '            if (active_slot >= 0) {',
+      indentBlock(joinCode(
+        'history_node = instance->history_states[(uint32_t)active_slot];',
+        'if ((history_node != SM_NODE_INVALID)',
+        '    && (((uint32_t)history_node > SM_NUM_STATES)',
+        '        || (SM_State_Parent_Layer_Map[(uint32_t)history_node] != layer_index))) {',
+        `    ${fail}`,
+        '}',
+      ), slotless.length === 0 ? '            ' : '                '),
+      slotless.length === 0 ? null : '            }'),
       '            for (state_index = 1U; state_index <= SM_NUM_STATES; ++state_index) {',
       '                if (instance->deep_history[layer_index][state_index]',
       '                    && (!SM_Is_Layer_Descendant(layer_index, (SM_Node_t)state_index))) {',
@@ -1508,9 +1832,13 @@ export const renderSafetySource = (
         '            active_node = instance->active_states[slot_index];',
         '            if (active_node != SM_NODE_INVALID) {',
         '                if (((uint32_t)active_node > SM_NUM_STATES)',
-        '                    || (!instance->state_active[(uint32_t)active_node])',
-        '                    || (SM_State_Active_Slot_Map[(uint32_t)active_node]',
-        '                        != (int32_t)slot_index)) {',
+        slotOwnership
+          ? joinCode(
+            '                    || (!instance->state_active[(uint32_t)active_node])',
+            '                    || (SM_State_Active_Slot_Map[(uint32_t)active_node]',
+            '                        != (int32_t)slot_index)) {',
+          )
+          : '                    || (!instance->state_active[(uint32_t)active_node])) {',
         `                    ${fail}`,
         '                }',
         '            }',
@@ -1949,16 +2277,33 @@ export const renderCoreSource = (
     code,
     '            }',
   );
+  // Without a choice between states every state is always active.
+  const allAlwaysActive = Object.values(ir.layers).every((layer) => layer.decomposition === 'AND'
+    || (layer.children.length === 1 && layer.defaultEntryKind === 'state' && layer.defaultEntryId !== null));
+  const incrementTimer = lines(
+    'if (SM_TICK_MS > (UINT32_MAX - instance->state_timers[state_index])) {',
+    '    instance->state_timers[state_index] = UINT32_MAX;',
+    '} else {',
+    '    instance->state_timers[state_index] += SM_TICK_MS;',
+    '}',
+  ).trimEnd();
   const execute = joinCode(
     changeTriggers.length > 0 ? '                SM_Sample_Change_Triggers(instance);' : null,
     rootExecute === null ? null : `                ${rootExecute}(instance);`,
   );
-  const afterExecute = joinCode(
-    '                if (instance->error_status != SM_ERR_NONE) {',
-    '                    SM_Enter_Fault(instance);',
-    '                }',
-    '                result = instance->error_status;',
-  );
+  const canLatchInStep = core.faults.any && (renderUserLogicSource(ir).match(LATCHING_CALL) !== null
+    || core.definitions.some((definition) => LATCHING_CALL.test(definition)
+      || definition.includes('instance->error_status = SM_ERR_CONFIGURATION;'))
+    || changeTriggers.some((change) => LATCHING_CALL.test(renderCExpression(change.expression, ir.variables)))
+    || orderedStates(ir).some((state) => state.xBridges !== null));
+  const afterExecute = canLatchInStep
+    ? joinCode(
+      '                if (instance->error_status != SM_ERR_NONE) {',
+      '                    SM_Enter_Fault(instance);',
+      '                }',
+      '                result = instance->error_status;',
+    )
+    : '                result = instance->error_status;';
   const writes = joinCode(
     writeMappings.length === 0 ? null : writeMappings.map((code) => indentBlock(code, '            ')).join('\n'),
     ir.ioMappings.length > 0 ? '                MCAL_Watchdog_Kick();' : null,
@@ -2006,7 +2351,8 @@ export const renderCoreSource = (
         chartCanFault(ir)
           ? `    if ((instance != NULL) && (instance->trace_sink != NULL) && (${NO_FAULT})) {`
           : '    if ((instance != NULL) && (instance->trace_sink != NULL)) {',
-        '        const SM_TraceEvent_t event = { action };',
+        '        SM_TraceEvent_t event;',
+        '        event.action = action;',
         '        instance->trace_sink(&event);',
         '    }',
         '}',
@@ -2033,7 +2379,7 @@ export const renderCoreSource = (
       '            result = SM_ERR_CONFIGURATION;',
       '        } else {',
       enterRoot === null ? null : `            ${enterRoot}`,
-      chartCanFault(ir)
+      core.faults.init
         ? joinCode(
           '            if (instance->error_status != SM_ERR_NONE) {',
           '                SM_Enter_Fault(instance);',
@@ -2076,13 +2422,13 @@ export const renderCoreSource = (
       whenConsistent(joinCode(
         '                /* delta_ms is observed physical jitter; SM_TICK_MS is behavioral logical time. */',
         '                for (state_index = 1U; state_index <= SM_NUM_STATES; ++state_index) {',
-        '                    if (instance->state_active[state_index]) {',
-        '                        if (SM_TICK_MS > (UINT32_MAX - instance->state_timers[state_index])) {',
-        '                            instance->state_timers[state_index] = UINT32_MAX;',
-        '                        } else {',
-        '                            instance->state_timers[state_index] += SM_TICK_MS;',
-        '                        }',
-        '                    }',
+        allAlwaysActive
+          ? indentBlock(incrementTimer, '                    ')
+          : joinCode(
+            '                    if (instance->state_active[state_index]) {',
+            indentBlock(incrementTimer, '                        '),
+            '                    }',
+          ),
         '                }',
         execute,
         afterExecute,
@@ -2145,10 +2491,14 @@ export const renderCoreSource = (
     '{',
     '    SM_Node_t result = SM_NODE_INVALID;',
     '    if ((instance != NULL) && (layer < SM_NUM_LAYERS)) {',
-    '        const int32_t slot = SM_Layer_Active_Slot_Map[layer];',
-    '        if (slot >= 0) {',
-    '            result = SM_GetActiveSlot(instance, (uint32_t)slot);',
-    '        }',
+    ...(orderedLayers(ir).every((layer) => layer.activeSlot !== null)
+      ? ['        result = SM_GetActiveSlot(instance, (uint32_t)SM_Layer_Active_Slot_Map[layer]);']
+      : [
+        '        const int32_t slot = SM_Layer_Active_Slot_Map[layer];',
+        '        if (slot >= 0) {',
+        '            result = SM_GetActiveSlot(instance, (uint32_t)slot);',
+        '        }',
+      ]),
     '    }',
     '    return result;',
     '}',
@@ -2216,7 +2566,12 @@ export const generateCArtifacts = (
     generateCArtifactsUnguarded(ir, options));
   // ISO C90 only: no <stdint.h>/<stdbool.h>, one width-correct type header, C90 math replacements.
   const files = ir.verification.cStandard === 'c90' ? portFilesToC90(result.files) : result.files;
-  return { ...result, files: withBanners(ir, files) };
+  const banneredFiles = withBanners(ir, files);
+  // Assessment work products of the verification package: rendered last, so their line numbers are those exported.
+  const workProducts = options.includeVerificationPackage && !options.diagnosticsOnly && options.platform !== 'autosar'
+    ? renderWorkProducts(ir, banneredFiles, { generatorVersion: SM_CODER_VERSION, evidence: options.verificationEvidence })
+    : [];
+  return { ...result, files: [...banneredFiles, ...workProducts] };
 };
 
 /** Identification of every production C file: deterministic, no time stamp and no claim about a standard. */
@@ -2245,7 +2600,7 @@ const generateCArtifactsUnguarded = (
   const helpers = usedArithmeticHelpers(ir, options);
   const renderedFiles: GeneratedCFile[] = [
     { name: 'sm_config.h', content: renderConfigHeader(ir) },
-    { name: 'sm_mapping.h', content: renderMappingHeader() },
+    { name: 'sm_mapping.h', content: renderMappingHeader(ir) },
     { name: 'sm_mapping.c', content: renderMappingSource(ir) },
     { name: 'sm_core.h', content: renderCoreHeader(options, ir, helpers) },
     { name: 'sm_core.c', content: renderCoreSource(ir, options, helpers) },
@@ -2280,7 +2635,7 @@ const generateCArtifactsUnguarded = (
   if (options.includeVerificationPackage) {
     const testPackage = options.diagnosticsOnly === true
       ? []
-      : renderSMCTestPackage(ir, buildSMTestManifest(ir), {
+      : renderSMCTestPackage(ir, buildSMTestManifest(ir, { arithmeticHelpers: helpers }), {
         standard: ir.verification.cStandard,
       });
 

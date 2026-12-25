@@ -23,7 +23,8 @@ interface Block {
   sawStatement: boolean;
 }
 
-const hoistDeclarations = (source: string): string => {
+/** Late declarations move to the start of their block; an initializer becomes an assignment at the original place. */
+export const hoistDeclarations = (source: string): string => {
   const out: string[] = [];
   const stack: Block[] = [];
   let braceDepth = 0;

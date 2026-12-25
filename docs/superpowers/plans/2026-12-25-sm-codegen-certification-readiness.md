@@ -47,3 +47,15 @@ Numeric rule: see the header of `stateflowConformance.acceptance.test.ts`.
   three projects and SM250; no deviation needed. Evidence of a non-qualified checker: an assessor will ask for a qualified one.
 - Real coverage of the release fixture (before WP-B): statement 64.7 %, branch 47.4 %, MC/DC 11.3 %. Open: WP-D, WP-E,
   re-baseline of the C goldens after them.
+- 2026-12-25 WP-D and WP-E done and verified by Opus. Raw coverage by the generated unit tests (statement / branch / MC/DC):
+  release fixture 98.1 / 95.5 / 86.7 %, MR_PLD_ECU 99.2 / 97.4 / 90.5 %. The statement and branch gaps are all in
+  `SM_Validate_Mapping_Configuration` (one written justification); the open MC/DC conditions are not justified one by one.
+- Mutation check (CV-4). Independent sample on MR_PLD_ECU: before, 122 of 160 injected defects detected; now 153 of 160.
+  Of the 7 left, 3 are in ADIA_TESTING helpers and 4 have no effect on the behaviour of this chart.
+- Found by a new random run and fixed: an inner transition whose guard is always false left an undeclared
+  `sm_stay` (SF-7). After the fix 206 accepted charts run identically in simulation and C.
+- C90 with X-Bridges did not compile (declarations after statements). The HIL hoisting pass is now used for the state
+  machine sources too; SM250_Scenario compiles as strict C90 and its unit tests pass.
+- C goldens re-baselined after review. avr-gcc tests pass. The release gate pins arm-none-eabi-gcc 10.3.1: only CI has it.
+- Known limits, not implemented: condition actions, before / every / temporalCount, send, in(), arrays, enumerations, fixed
+  point, graphical functions, truth tables. ADIA is not a qualified tool (ISO 26262-8, DO-330); an assessor decides.

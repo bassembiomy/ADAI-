@@ -1,6 +1,18 @@
 import { toCIdentifier } from './smExpressions';
 import { coerceTypedValue } from './smTypedValue';
 import { createDrivePlanner } from './smTestDrivePlanner';
+import {
+  apiContract,
+  arithmeticContract,
+  configurationSweep,
+  faultReactionSweep,
+  hasHistory as chartHasHistory,
+  historyMemorySweep,
+  historyPatterns,
+  ioContract,
+  resetRecoverySweep,
+  timerSaturationSweep,
+} from './smCoverageCases';
 import { createRuntime, dispatchRuntime, initializeRuntime, stepRuntime } from './smInterpreter';
 import type {
   ActionNode,
@@ -23,6 +35,7 @@ import {
   type SMTestSuite,
   type SMTestTraceability,
 } from './smTestManifest';
+import { ALL_STATES_LIMIT, createCaseStrengthener, createValuePresetter, replayOperations } from './smTestObservation';
 
 const evaluateLiteralExpression = (expr: ExpressionNode): number | boolean | null => {
   if (expr.kind === 'literal') {
@@ -58,36 +71,14 @@ const extractVariableExpectationsFromActions = (
 interface OracleResult {
   readonly active: ReadonlySet<string>;
   readonly data: Readonly<Record<string, number | boolean>>;
+  readonly faulted: boolean;
 }
 
-/**
- * Runs the operations of a test case on the simulator interpreter (smInterpreter), the oracle the generated C is
- * differentially verified against. Returns null when an operation is not one the interpreter models (corrupting
- * RAM, reset, I/O).
- */
 const runOracle = (ir: SemanticModel, operations: readonly SMTestOperation[]): OracleResult | null => {
-  const runtime = createRuntime(ir);
-  try {
-    for (const op of operations) {
-      if (op.kind === 'init') initializeRuntime(runtime);
-      else if (op.kind === 'step') stepRuntime(runtime, op.deltaMs ?? ir.tickMs);
-      else if (op.kind === 'repeat-step') {
-        for (let cycle = 0; cycle < op.cycles; cycle += 1) stepRuntime(runtime, op.deltaMs ?? ir.tickMs);
-      } else if (op.kind === 'set-variable') runtime.data[op.variableId] = op.value as number | boolean;
-      else if (op.kind === 'set-timer') {
-        const state = ir.states[op.stateId];
-        if (state === undefined) return null;
-        runtime.stateTimersMs[state.activityIndex] = op.valueMs;
-      } else if (op.kind === 'dispatch-event') dispatchRuntime(runtime, op.eventEnum);
-      else return null;
-    }
-  } catch {
-    return null;
-  }
-  const active = new Set(
-    Object.values(ir.states).filter((state) => runtime.stateActive[state.activityIndex]).map((state) => state.id),
-  );
-  return { active, data: { ...runtime.data } };
+  const observed = replayOperations(ir, operations);
+  return observed === null
+    ? null
+    : { active: observed.active, data: { ...observed.runtime.data }, faulted: observed.runtime.error !== null };
 };
 
 const sameValue = (expected: unknown, actual: unknown): boolean =>
@@ -110,7 +101,22 @@ const firstContradiction = (
   return null;
 };
 
-export const buildSMTestManifest = (ir: SemanticModel): SMTestManifest => {
+export interface SMTestPlanOptions {
+  /** Guarded arithmetic helpers the generated core defines. */
+  readonly arithmeticHelpers?: readonly string[];
+}
+
+const collectActionVariables = (node: ExpressionNode, out: Set<string>): void => {
+  if (node.kind === 'variable') out.add(node.name);
+  else if (node.kind === 'binary') {
+    collectActionVariables(node.left, out);
+    collectActionVariables(node.right, out);
+  } else if (node.kind === 'unary') collectActionVariables(node.operand, out);
+  else if (node.kind === 'call') collectActionVariables(node.argument, out);
+};
+
+export const buildSMTestManifest = (ir: SemanticModel, options: SMTestPlanOptions = {}): SMTestManifest => {
+  const helpers = options.arithmeticHelpers ?? [];
   const modelId = (ir as any).id ?? (ir as any).modelId ?? 'state_machine';
   const modelHash = ir.modelHash ?? '0000000000000000';
 
@@ -258,14 +264,24 @@ export const buildSMTestManifest = (ir: SemanticModel): SMTestManifest => {
 
   /** Driving sequences (reach the source, satisfy the guard, deliver the trigger) found with the interpreter. */
   const planner = createDrivePlanner(ir);
+  const drives = new Map<string, ReturnType<typeof planner.driveTransition>>();
+
+  // Parallel transitions between the same two states need their own case ids (they become C function names).
+  const pairCount = new Map<string, number>();
+  const pairOf = (t: SemanticTransition): string => `${t.sourceStateId}\u0000${t.destinationStateId}`;
+  for (const t of sortedTransitions) pairCount.set(pairOf(t), (pairCount.get(pairOf(t)) ?? 0) + 1);
 
   for (const t of sortedTransitions) {
     const src = ir.states[t.sourceStateId];
     const dst = ir.states[t.destinationStateId];
     const srcName = toCIdentifier(src ? src.id : t.sourceStateId).toUpperCase();
     const dstName = toCIdentifier(dst ? dst.id : t.destinationStateId).toUpperCase();
+    const caseBase = pairCount.get(pairOf(t))! > 1
+      ? `SM-TC-TRANS-${srcName}-${dstName}-${toCIdentifier(t.id).toUpperCase()}`
+      : `SM-TC-TRANS-${srcName}-${dstName}`;
     const label = `Transition from ${src ? src.name : srcName} to ${dst ? dst.name : dstName}`;
     const driven = planner.driveTransition(t);
+    drives.set(t.id, driven);
     const trigger = t.eventEnum !== undefined
       ? 'event'
       : t.changeIndex !== undefined ? 'change' : (t.temporalThresholdMs ?? 0) > 0 ? 'time' : 'plain';
@@ -335,14 +351,14 @@ export const buildSMTestManifest = (ir: SemanticModel): SMTestManifest => {
     const trueApplicable = trueApplicability.status === 'applicable';
 
     cases.push({
-      id: `SM-TC-TRANS-${srcName}-${dstName}-TRUE`,
+      id: `${caseBase}-TRUE`,
       suite: 'transitions',
       name: trueName,
       applicability: trueApplicability,
       operations: trueApplicable ? trueOps : [],
       expectations: trueApplicable ? trueExpectations : [],
       traceability: makeTraceability(
-        `SM-TC-TRANS-${srcName}-${dstName}-TRUE`,
+        `${caseBase}-TRUE`,
         [t.sourceStateId, t.destinationStateId],
         [t.id],
         ['TEST-TRANS-001', 'TEST-TRANS-002'],
@@ -379,14 +395,14 @@ export const buildSMTestManifest = (ir: SemanticModel): SMTestManifest => {
     const falseApplicable = falseApplicability.status === 'applicable';
 
     cases.push({
-      id: `SM-TC-TRANS-${srcName}-${dstName}-FALSE`,
+      id: `${caseBase}-FALSE`,
       suite: 'transitions',
       name: falseName,
       applicability: falseApplicability,
       operations: falseApplicable ? falseOps : [],
       expectations: falseApplicable ? falseExpectations : [],
       traceability: makeTraceability(
-        `SM-TC-TRANS-${srcName}-${dstName}-FALSE`,
+        `${caseBase}-FALSE`,
         [t.sourceStateId, t.destinationStateId],
         [t.id],
         ['TEST-TRANS-003'],
@@ -394,6 +410,151 @@ export const buildSMTestManifest = (ir: SemanticModel): SMTestManifest => {
       ),
     });
   }
+
+  // Conditions of guards, faults of actions and history memory.
+  /** What the interpreter says after `operations`, compared with the configuration before the last one. */
+  const observed = (operations: readonly SMTestOperation[], watched: readonly string[]): SMTestExpectation[] | null => {
+    const replayed = replayOperations(ir, operations);
+    if (replayed === null) return null;
+    const before = { active: replayed.previous, data: replayed.previousData };
+    const after = { active: replayed.active, data: replayed.runtime.data, faulted: replayed.runtime.error !== null };
+    const expectations: SMTestExpectation[] = [];
+    for (const s of states) {
+      if (states.length > ALL_STATES_LIMIT && !watched.includes(s.id) && before.active.has(s.id) === after.active.has(s.id)) continue;
+      expectations.push(after.active.has(s.id)
+        ? { kind: 'active-state', layerId: s.layerId, stateId: s.id }
+        : { kind: 'inactive-state', stateId: s.id });
+    }
+    expectations.push({ kind: 'fault-latched', latched: after.faulted });
+    if (after.faulted) return expectations;
+    for (const id of Object.keys(ir.variables).sort()) {
+      if (sameValue(before.data[id], after.data[id])) continue;
+      const value = after.data[id];
+      if (typeof value === 'boolean') expectations.push({ kind: 'variable', variableId: id, value });
+      else if (Number.isFinite(value)) expectations.push({ kind: 'number', variableId: id, value });
+    }
+    return expectations;
+  };
+  const drivenCase = (
+    id: string,
+    suite: SMTestSuite,
+    name: string,
+    t: SemanticTransition,
+    operations: readonly SMTestOperation[],
+    requirement: string,
+    expectations: readonly SMTestExpectation[],
+  ): void => {
+    cases.push({
+      id,
+      suite,
+      name,
+      applicability: { status: 'applicable' },
+      operations,
+      expectations,
+      traceability: makeTraceability(id, [t.sourceStateId, t.destinationStateId], [t.id], [requirement],
+        [t.eventEnum !== undefined ? 'SM_Dispatch' : 'SM_Step']),
+    });
+  };
+  const actionVariables = new Set<string>();
+  for (const actions of [
+    ...states.flatMap((s) => [s.entryActions, s.duringActions, s.exitActions]),
+    ...sortedTransitions.map((t) => t.actions),
+  ]) {
+    for (const action of actions) collectActionVariables(action.value, actionVariables);
+  }
+  const presetValues = createValuePresetter(ir);
+  const stateName = (stateId: string): string =>
+    toCIdentifier(ir.states[stateId]?.id ?? stateId).toUpperCase();
+  for (const t of sortedTransitions) {
+    const driven = drives.get(t.id)!;
+    const base = `${stateName(t.sourceStateId)}-${stateName(t.destinationStateId)}-${toCIdentifier(t.id).toUpperCase()}`;
+    const watched = [t.sourceStateId, t.destinationStateId];
+    driven.conditionDrives.forEach((operations, index) => {
+      const expectations = observed(operations, watched);
+      if (expectations !== null) {
+        drivenCase(`SM-TC-COND-${base}-${index + 1}`, 'robustness', `Guard condition vector ${index + 1} of the transition`,
+          t, operations, 'TEST-TRANS-004', expectations);
+      }
+    });
+    const prepared = driven.trueOps !== null && states.length <= ALL_STATES_LIMIT ? presetValues(driven.trueOps) : null;
+    const preparedExpectations = prepared === null ? null : observed(prepared, watched);
+    if (prepared !== null && preparedExpectations !== null) {
+      drivenCase(`SM-TC-VALUE-${base}`, 'robustness', 'Actions of the transition overwrite every variable they write',
+        t, prepared, 'TEST-TRANS-006', preparedExpectations);
+    }
+    driven.boundaryDrives.forEach((operations, index) => {
+      const expectations = observed(operations, watched);
+      if (expectations !== null) {
+        drivenCase(`SM-TC-BOUND-${base}-${index + 1}`, 'robustness', `Boundary value ${index + 1} of the transition`,
+          t, operations, 'TEST-TRANS-005', expectations);
+      }
+    });
+    if (driven.trueOps === null) continue;
+    // Arithmetic faults: the variables the actions read are zero when the trigger arrives.
+    if (helpers.length > 0 && actionVariables.size > 0) {
+      const zeroes = [...actionVariables].sort().filter((v) => ir.variables[v]?.type !== 'bool')
+        .map((variableId): SMTestOperation => ({ kind: 'set-variable', variableId, value: 0 }));
+      const operations = [...driven.trueOps.slice(0, -driven.trueTriggerLength), ...zeroes,
+        ...driven.trueOps.slice(-driven.trueTriggerLength)];
+      if (runOracle(ir, operations)?.faulted === true) {
+        drivenCase(`SM-TC-FAULT-${base}`, 'safety', 'Arithmetic fault in the step of the transition latches the fault reaction',
+          t, operations, 'TEST-SAFE-006', observed(operations, watched) ?? []);
+      }
+    }
+    for (const route of t.routes) {
+      if (route.destinationKind !== 'history' || !route.destinationJunctionId) continue;
+      historyPatterns(ir, route.destinationJunctionId).forEach((pattern, index) => {
+        const operations = [...driven.trueOps!.slice(0, -driven.trueTriggerLength), ...pattern,
+          ...driven.trueOps!.slice(-driven.trueTriggerLength)];
+        const expectations = observed(operations, watched);
+        if (expectations !== null) {
+          drivenCase(`SM-TC-HIST-${base}-${index + 1}`, 'hierarchy', `History restoration from memory content ${index + 1}`,
+            t, operations, 'TEST-HIER-004', expectations);
+        }
+      });
+      break;
+    }
+  }
+
+  // Contract of the infrastructure.
+  const contractCase = (
+    id: string,
+    suite: SMTestSuite,
+    name: string,
+    operation: SMTestOperation,
+    requirement: string,
+    generatedFunctions: readonly string[],
+  ): void => {
+    cases.push({
+      id,
+      suite,
+      name,
+      applicability: { status: 'applicable' },
+      operations: [operation],
+      expectations: [],
+      traceability: makeTraceability(id, [], [], [requirement], generatedFunctions),
+    });
+  };
+  contractCase('SM-TC-ROB-API-CONTRACT', 'robustness', 'Public functions refuse bad arguments and latched or corrupted instances',
+    apiContract(ir), 'TEST-ROB-003', ['SM_Step', 'SM_WriteOutputs', 'SM_GetActiveSlot', 'SM_Validate_Mapping_Configuration']);
+  if (helpers.length > 0) {
+    contractCase('SM-TC-ROB-ARITHMETIC', 'robustness', 'Guarded arithmetic at both bounds, non-finite values and zero divisors',
+      arithmeticContract(helpers), 'TEST-ROB-004', helpers);
+  }
+  contractCase('SM-TC-SAFE-CONFIGURATION-CHECK', 'safety', 'Every corrupted configuration is rejected by the consistency check',
+    configurationSweep(ir), 'TEST-SAFE-007', ['SM_Validate_State_Consistency']);
+  if (chartHasHistory(ir)) {
+    contractCase('SM-TC-SAFE-HISTORY-MEMORY', 'safety', 'Corrupted history memory is rejected by the consistency check',
+      historyMemorySweep(), 'TEST-SAFE-008', ['SM_Validate_State_Consistency']);
+  }
+  contractCase('SM-TC-SAFE-FAULT-REACTION', 'safety', 'The fault reaction from every configuration, and the latch that follows',
+    faultReactionSweep(ir, helpers.length === 0), 'TEST-SAFE-009', ['SM_Step']);
+  contractCase('SM-TC-TIME-SATURATION-SWEEP', 'timing', 'State timers of every configuration saturate',
+    timerSaturationSweep(), 'TEST-TIME-007', ['SM_Step']);
+  contractCase('SM-TC-RESET-RECOVERY', 'reset', 'Reset restores the initial configuration from any configuration',
+    resetRecoverySweep(), 'TEST-RESET-004', ['SM_Reset']);
+  contractCase('SM-TC-IO-CONTRACT', 'io', 'Input, output and safe output mapping', ioContract(ir), 'TEST-IO-004',
+    ['SM_ReadInputs', 'SM_WriteOutputs', 'SM_ApplySafeOutputs']);
 
   // 3. Actions Suite
   // An entry / exit / during case drives the model so that the LAST operation runs the action (the interpreter reports
@@ -994,6 +1155,6 @@ export const buildSMTestManifest = (ir: SemanticModel): SMTestManifest => {
     modelId,
     modelHash,
     verification: ir.verification,
-    cases: sortSMTestCases(cases),
+    cases: sortSMTestCases(cases.map(createCaseStrengthener(ir))),
   };
 };

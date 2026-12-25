@@ -1,5 +1,6 @@
 import type { ExpressionNode } from './smExpressions';
 import {
+  coerceSemanticValue,
   createRuntime,
   dispatchRuntime,
   initializeRuntime,
@@ -8,6 +9,7 @@ import {
 } from './smInterpreter';
 import type { SemanticModel, SemanticTransition } from './smSemanticModel';
 import type { SMTestOperation } from './smTestManifest';
+import { independencePairs } from './smCoverageCases';
 
 /**
  * Finds, with the reference interpreter (smInterpreter), the operation sequences a generated unit test performs to
@@ -38,6 +40,10 @@ export interface TransitionDrive {
   readonly trueTriggerLength: number;
   /** Candidate FALSE sequences in order of preference; the caller keeps the first the interpreter accepts. */
   readonly falseCandidates: SMTestOperation[][];
+  /** Sequences giving each condition of a compound guard its independence pair; the trigger is the last operation. */
+  readonly conditionDrives: SMTestOperation[][];
+  /** Sequences at, just below and just above each threshold the guard (or `after`) decides on. */
+  readonly boundaryDrives: SMTestOperation[][];
 }
 
 const MAX_DEPTH = 14;
@@ -46,6 +52,11 @@ const MAX_MOVE_EVALUATIONS = 30000;
 const NODES_PER_CONFIGURATION = 3;
 const PREFIXES_TRIED = 14;
 const MAX_ASSIGNMENTS = 96;
+/** Comparisons of one guard that get boundary vectors. */
+const BOUNDARY_LIMIT = 8;
+/** Transitions of one chart that get boundary vectors, so that the package of a big chart stays bounded. */
+const BOUNDARY_TRANSITION_LIMIT = 96;
+const BIG_CHART_BOUNDARY_LIMIT = 24;
 const EXPLORE_ASSIGNMENTS = 32;
 const PLAIN_TICKS = 3;
 const BLOCK_TICKS = 2500;
@@ -65,7 +76,7 @@ const cloneRuntime = (rt: SemanticRuntime): SemanticRuntime => ({
   changeEdge: [...rt.changeEdge],
 });
 
-const variablesOf = (node: ExpressionNode | undefined, out = new Set<string>()): Set<string> => {
+export const variablesOf = (node: ExpressionNode | undefined, out = new Set<string>()): Set<string> => {
   if (node === undefined) return out;
   switch (node.kind) {
     case 'variable': out.add(node.name); break;
@@ -145,7 +156,8 @@ export const createDrivePlanner = (ir: SemanticModel) => {
       list = [];
       for (const r of raw) {
         const v = integer ? Math.round(r) : r;
-        if (!seen.has(v)) {
+        // Only values the variable can hold (C would convert any other one).
+        if (!seen.has(v) && (!integer || coerceSemanticValue(v, variable.type, 'saturate') === v)) {
           seen.add(v);
           list.push(v);
         }
@@ -533,6 +545,71 @@ export const createDrivePlanner = (ir: SemanticModel) => {
   };
 
   /** Operations that fire `t` (its own guard, its own trigger) and candidate operations that must not. */
+  const ORDERINGS = new Set(['<', '<=', '>', '>=', '==', '!=']);
+  const comparisonsOf = (node: ExpressionNode): Array<Extract<ExpressionNode, { kind: 'binary' }>> => {
+    if (node.kind === 'binary') {
+      return ORDERINGS.has(node.operator) ? [node] : [...comparisonsOf(node.left), ...comparisonsOf(node.right)];
+    }
+    return node.kind === 'unary' ? comparisonsOf(node.operand) : [];
+  };
+
+  /** The values at a threshold: the neighbours the variable's type can tell apart from it, and itself. */
+  let boundedTransitions = 0;
+  const around = (variableId: string, value: number): number[] => {
+    const type = ir.variables[variableId].type;
+    if (type !== 'float' && type !== 'double') {
+      // Only values the type holds: there is nothing below zero of an unsigned variable.
+      return [value - 1, value, value + 1].filter((v) => coerceSemanticValue(v, type, 'saturate') === v);
+    }
+    const distance = Math.max(1, Math.abs(value)) * 2 ** (type === 'float' ? -20 : -40);
+    return [value - distance, value, value + distance].map((v) => (type === 'float' ? Math.fround(v) : v));
+  };
+
+  /** Active configuration after `ops` from a fresh instance; null when the sequence faults. */
+  const outcome = (ops: readonly SMTestOperation[]): string | null => {
+    const rt = createRuntime(ir);
+    try {
+      for (const op of ops) apply(rt, op);
+    } catch {
+      return null;
+    }
+    return rt.error === null ? [...activeIds(rt)].join('|') : null;
+  };
+
+  /**
+   * For each comparison of the guard, the first driven sequence in which it decides the result, repeated with the
+   * compared variable below, at and above the threshold.
+   */
+  const boundariesOf = (t: SemanticTransition, bases: readonly SMTestOperation[][], triggerLength: number): SMTestOperation[][] => {
+    const out: SMTestOperation[][] = [];
+    if (boundedTransitions >= (Object.keys(ir.states).length > 64 ? BIG_CHART_BOUNDARY_LIMIT : BOUNDARY_TRANSITION_LIMIT) || comparisonsOf(t.guard).length === 0) return out;
+    boundedTransitions += 1;
+    for (const comparison of comparisonsOf(t.guard).slice(0, BOUNDARY_LIMIT)) {
+      const { left, right } = comparison;
+      const variable = left.kind === 'variable' ? left : right.kind === 'variable' ? right : null;
+      if (variable === null || ir.variables[variable.name] === undefined || ir.variables[variable.name].type === 'bool') continue;
+      const other = variable === left ? right : left;
+      for (const base of bases) {
+        const head = base.slice(0, base.length - triggerLength);
+        const tail = base.slice(base.length - triggerLength);
+        let threshold = literalOf(other);
+        let held: SMTestOperation[] = [];
+        if (threshold === null && other.kind === 'variable' && ir.variables[other.name]?.type !== 'bool') {
+          threshold = 1;
+          held = [{ kind: 'set-variable', variableId: other.name, value: threshold }];
+        }
+        if (threshold === null) break;
+        const vectors = around(variable.name, threshold).map((value): SMTestOperation[] =>
+          [...head, ...held, { kind: 'set-variable', variableId: variable.name, value }, ...tail]);
+        if (new Set(vectors.map(outcome)).size > 1) {
+          out.push(...vectors);
+          break;
+        }
+      }
+    }
+    return out;
+  };
+
   const driveTransition =(t: SemanticTransition): TransitionDrive => {
     const root = rootOf(t);
     const variableIds = chainVariables(t);
@@ -607,7 +684,32 @@ export const createDrivePlanner = (ir: SemanticModel) => {
         for (const assignment of all.slice(0, 4)) consider(node, setOps(assignment), 'late');
       }
     }
+    const conditionDrives: SMTestOperation[][] = [];
+    if (chosen !== null) {
+      const last = chosen.attempt.ops[chosen.attempt.ops.length - 1];
+      for (const assignment of independencePairs(ir, t, all)) {
+        const sets = setOps(assignment);
+        if (shape === 'change') {
+          if (chosen.off === null) break;
+          conditionDrives.push([...chosen.node.ops, ...setOps(chosen.off), step, ...sets, step]);
+        } else {
+          conditionDrives.push([...chosen.node.ops, ...sets, last]);
+        }
+      }
+    }
+    const boundaryDrives: SMTestOperation[][] = [];
+    if (chosen !== null) {
+      const { ops, triggerLength } = chosen.attempt;
+      boundaryDrives.push(...boundariesOf(t, [ops, ...conditionDrives], triggerLength));
+      const last = ops[ops.length - 1];
+      // One tick short of `after`: the threshold must not be reached early.
+      if (shape === 'time' && last.kind === 'repeat-step') {
+        boundaryDrives.push([...ops.slice(0, -1), { ...last, cycles: last.cycles - 1 }]);
+      }
+    }
     return {
+      boundaryDrives,
+      conditionDrives,
       trueOps: chosen === null ? null : chosen.attempt.ops,
       trueTriggerLength: chosen === null ? 0 : chosen.attempt.triggerLength,
       // A guarded time / change trigger is blocked by the missing trigger with the guard held; the others by the guard.

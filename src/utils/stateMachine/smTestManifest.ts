@@ -51,7 +51,14 @@ export type SMTestOperation =
   | { kind: 'set-timer'; stateId: string; valueMs: number }
   | { kind: 'repeat-step'; cycles: number; deltaMs?: number }
   /** Stateflow input event wake-up (no time passes): `SM_Dispatch(&instance, eventEnum)`. */
-  | { kind: 'dispatch-event'; eventEnum: string };
+  | { kind: 'dispatch-event'; eventEnum: string }
+  /** A check in the middle of a sequence. */
+  | { kind: 'expect'; expectation: SMTestExpectation }
+  /** Test harness code (sweeps of the infrastructure contract); `helpers` names the file-scope functions it calls. */
+  | { kind: 'c-code'; lines: readonly string[]; helpers?: readonly string[] }
+  /** History memory set through the SM_Test_* setters. */
+  | { kind: 'set-history'; slot: number; stateId: string | null }
+  | { kind: 'set-deep-history'; layerId: string; stateId: string; active: boolean };
 
 export type SMTestExpectation =
   | { kind: 'active-state'; layerId: string; stateId: string }
@@ -65,7 +72,11 @@ export type SMTestExpectation =
   | { kind: 'action-executed'; action: string; order?: number }
   | { kind: 'mcal-call'; functionName: string; channel?: number; value?: unknown; order?: number }
   | { kind: 'mcal-call-count'; functionName: string; count: number }
-  | { kind: 'watchdog-kicks'; count: number };
+  | { kind: 'watchdog-kicks'; count: number }
+  /** Exact value of a numeric variable (the interpreter's), within a relative tolerance for real types. */
+  | { kind: 'number'; variableId: string; value: number }
+  /** Actions of the last wake-up, in order (checked in SM_TRACE_ENABLED builds). */
+  | { kind: 'trace'; labels: readonly string[] };
 
 export interface SMTestCase {
   id: string;

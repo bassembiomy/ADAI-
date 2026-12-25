@@ -91,7 +91,8 @@ const variableIdsInOrder = memoByRecord((variables: SemanticModel['variables']):
 const stateActionLabel = (state: SemanticState): string =>
   state.enumName.replace(/^SM_ST_/, '');
 
-const evaluateExpression = (
+/** Also used by the unit-test planner to evaluate the conditions of a guard. */
+export const evaluateExpression = (
   runtime: SemanticRuntime,
   expression: ExpressionNode,
 ): number | boolean => {

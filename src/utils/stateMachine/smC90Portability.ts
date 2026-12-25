@@ -5,6 +5,7 @@
  * `sm_c90_types.h`, provides width-correct fixed-width typedefs chosen with <limits.h> (uint32_t must be 32 bits on
  * LP64 hosts, where `unsigned long` is 64 bits) and C90 replacements for the C99 math classification macros.
  */
+import { hoistDeclarations } from '../../engine/hil/hilC90';
 import { floatTestsToC90 } from './smFloatTests';
 
 export interface C90File {
@@ -126,7 +127,9 @@ export const portFilesToC90 = (files: readonly C90File[]): C90File[] => {
   const present = new Set(files.map((file) => file.name));
   const ported = files.map((file) => {
     if (!isTranslationFile(file.name) || file.name.endsWith(C90_TYPES_HEADER_NAME)) return file;
-    const content = portFileToC90(file.content);
+    // The X-Bridges numerics declare their constants next to the use, which C90 does not allow.
+    const portable = portFileToC90(file.content);
+    const content = file.name.endsWith('.c') ? hoistDeclarations(portable) : portable;
     return content === file.content ? file : { ...file, content };
   });
   const added: C90File[] = [];

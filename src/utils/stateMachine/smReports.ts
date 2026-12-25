@@ -284,6 +284,17 @@ export const renderTestingReport = (
       uncoveredSection = `\n### Uncovered code locations:\n${list}\n`;
     }
 
+    // Justified gaps are listed apart from open ones; the percentages above stay raw.
+    const justified = [stmtDetails, branchDetails].flatMap((details) => details?.justified ?? []);
+    if (justified.length > 0) {
+      const names = [...new Set(justified.map((u: any) => u.functionName as string))];
+      const list = names.map((name) => {
+        const gaps = justified.filter((u: any) => u.functionName === name);
+        return `- ${name} (${gaps.length} uncovered items): ${gaps[0].justification}`;
+      }).join('\n');
+      uncoveredSection += `\n### Justified uncovered defensive code (not counted as covered):\n${list}\n`;
+    }
+
     let divergenceSection = '';
     if (divergence) {
       divergenceSection = `\n### Differential trace divergence:\n- Divergence at cycle ${divergence.cycle}: ${divergence.field} (expected ${JSON.stringify(divergence.expected)}, got ${JSON.stringify(divergence.actual)})\n` +
@@ -315,8 +326,8 @@ export const renderTestingReport = (
 - Host compilation: ${fmtStatus(acts['host-compilation']?.status)} (${compileTool} ${compileFlags})
 - Host runtime: ${fmtStatus(acts['host-runtime']?.status)}
 - Sanitizers: ${fmtStatus(acts['sanitizers']?.status)}
-- Statement coverage: ${stmtPct} (${fmtStatus(stmtAct?.status)})
-- Branch coverage: ${branchPct} (${fmtStatus(branchAct?.status)})
+- Statement coverage: ${stmtPct} (${fmtStatus(stmtAct?.status)}${(stmtDetails?.justified?.length ?? 0) > 0 ? `, raw; ${stmtDetails.justified.length} uncovered lines justified` : ''})
+- Branch coverage: ${branchPct} (${fmtStatus(branchAct?.status)}${(branchDetails?.justified?.length ?? 0) > 0 ? `, raw; ${branchDetails.justified.length} uncovered branches justified` : ''})
 - MC/DC coverage: ${fmtStatus(mcdcAct?.status)}
 ${uncoveredSection}
 - Differential trace: ${fmtStatus(diffAct?.status)} (${diffDetails?.totalCycles ?? 0} cycles)

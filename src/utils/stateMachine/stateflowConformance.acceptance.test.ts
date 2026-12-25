@@ -257,6 +257,19 @@ describe('SF-6 from a parallel substate to its containing state', () => {
   }, 30_000);
 });
 
+describe('SF-7 an inner transition that can never fire', () => {
+  it('leaves no code behind: the other inner action and the substates still run', () => {
+    const model = M(
+      [S('P', { autostart: true }), S('A', { parentId: 'P', autostart: true, during: 'n = n + 1;' }), S('B', { parentId: 'P', priority: 2 })],
+      [T('act', 'P', 'P', { isInternal: true, condition: 'x == 1', action: 'm = m + 1;' }),
+        T('never', 'P', 'B', { isInternal: true, condition: 'false', order: 2 })],
+      [V('n', 'int32'), V('m', 'int32'), V('x', 'int32')],
+      [L('root', null, 'OR', ['P']), L('lp', 'P', 'OR', ['A', 'B'])]);
+    const frames = runBoth(model, [{ x: 0 }, { x: 1 }]);
+    expect(frames[2]).toMatchObject({ active: 'A,P', values: { n: 2, m: 1 }, fault: false });
+  }, 30_000);
+});
+
 describe('SF-5 default path', () => {
   it('no enabled default path is an error at initialisation, in the simulator and in C', () => {
     const model = M([S('A'), S('B', { priority: 2 })],

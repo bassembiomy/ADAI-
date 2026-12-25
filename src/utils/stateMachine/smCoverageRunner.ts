@@ -4,6 +4,7 @@ import type { ResolvedSMVerificationConfig } from './smSemanticModel';
 import type { ActivityEvidence, CommandEvidence } from './smVerificationEvidence';
 import { runTool } from './smToolRunner';
 import { compileHostPackage } from './smCHarness';
+import { COVERAGE_JUSTIFICATIONS, isJustifiedGap } from './smCoverageJustifications';
 
 export interface UncoveredCode {
   file: string;
@@ -14,12 +15,20 @@ export interface UncoveredCode {
   requiredAction: string;
 }
 
+/** A gap in defensive code, with the reason it cannot be executed. It never counts as covered. */
+export interface JustifiedCode extends UncoveredCode {
+  justification: string;
+}
+
 export interface CoverageDetails {
+  /** Raw measurement: justifications never raise it. */
   measuredPercent: number;
   covered: number;
   total: number;
   threshold: number;
+  /** Gaps without a justification. */
   uncovered: readonly UncoveredCode[];
+  justified?: readonly JustifiedCode[];
 }
 
 export interface CoverageParseOptions {
@@ -74,15 +83,28 @@ const metricEvidence = (
     };
   }
   const percent = (covered / total) * 100;
-  const pass = percent >= threshold;
+  const open = uncovered.filter((gap) => !isJustifiedGap(gap));
+  const justified: JustifiedCode[] = uncovered.filter(isJustifiedGap).map((gap) => ({
+    ...gap,
+    justification: COVERAGE_JUSTIFICATIONS.find((entry) => entry.functionName === gap.functionName)!.reason,
+  }));
+  const meetsRaw = percent >= threshold;
+  // Every item that was not covered must be one of the justified ones; a report without the list proves nothing.
+  const allJustified = !meetsRaw && open.length === 0 && justified.length === total - covered;
+  const measured = `${label} coverage ${percent.toFixed(1)}% (${covered}/${total}, raw)`;
+  const functions = [...new Set(justified.map((gap) => gap.functionName))].join(', ');
   return {
     activity,
-    status: pass ? 'PASS' : 'FAIL',
-    summary: pass
-      ? `${label} coverage ${percent.toFixed(1)}% (${covered}/${total}) meets target threshold ${threshold}%`
-      : `${label} coverage ${percent.toFixed(1)}% (${covered}/${total}) is below threshold ${threshold}%`,
+    status: meetsRaw || allJustified ? 'PASS' : 'FAIL',
+    summary: meetsRaw
+      ? `${measured} meets target threshold ${threshold}%`
+      : allJustified
+        ? `${measured} is below threshold ${threshold}%; passed with justification: all ${justified.length} uncovered `
+          + `items are justified defensive code (${functions}) and are not counted as covered`
+        : `${measured} is below threshold ${threshold}%`
+          + (justified.length > 0 ? `; ${justified.length} justified and ${open.length} unjustified uncovered items` : ''),
     command: null,
-    details: { measuredPercent: percent, covered, total, threshold, uncovered },
+    details: { measuredPercent: percent, covered, total, threshold, uncovered: open, justified },
   };
 };
 
@@ -167,6 +189,28 @@ export const parseGcovJson = (
   };
 };
 
+const MCDC_ACTION = 'Add test vectors showing each condition changes the decision outcome on its own';
+
+/**
+ * One gap per condition without an independence pair, from the per-function MC/DC records of llvm-cov: a record
+ * starts with the decision's line and ends with one covered flag per condition; `filenames[0]` is the function's file.
+ */
+const uncoveredConditions = (functions: any[], file: string): UncoveredCode[] =>
+  functions.flatMap((fn) => {
+    const own = String(fn.filenames?.[0] ?? '').replace(/\\/g, '/');
+    if (own !== file && !own.endsWith(`/${file}`)) return [];
+    const functionName = String(fn.name ?? 'unknown').replace(/^.*:/, '');
+    return ((fn.mcdc_records ?? []) as any[]).flatMap((record) =>
+      ((record.at(-1) ?? []) as boolean[]).filter((covered) => !covered).map(() => ({
+        file,
+        functionName,
+        line: Number(record[0]),
+        kind: 'condition' as const,
+        reason: 'Condition without an independence pair',
+        requiredAction: MCDC_ACTION,
+      })));
+  });
+
 export const parseLlvmCovJson = (
   llvmData: any,
   options: CoverageParseOptions,
@@ -184,14 +228,21 @@ export const parseLlvmCovJson = (
       }
       const summary = fileObj.summary?.mcdc;
       if (summary && Number(summary.covered) < Number(summary.count)) {
-        uncovered.push({
-          file: fileName,
-          functionName: 'unknown',
-          line: 0,
-          kind: 'condition',
-          reason: `${Number(summary.count) - Number(summary.covered)} condition(s) without an independence pair`,
-          requiredAction: 'Add test vectors showing each condition changes the decision outcome on its own',
-        });
+        const missing = Number(summary.count) - Number(summary.covered);
+        const located = uncoveredConditions(item.functions ?? [], fileName);
+        // Name the function of each condition only when the records account for every one of them.
+        if (located.length === missing) {
+          uncovered.push(...located);
+        } else {
+          uncovered.push({
+            file: fileName,
+            functionName: 'unknown',
+            line: 0,
+            kind: 'condition',
+            reason: `${missing} condition(s) without an independence pair`,
+            requiredAction: MCDC_ACTION,
+          });
+        }
       }
     }
   }
@@ -281,7 +332,7 @@ const measureClangMcdc = async (request: CoverageRunRequest): Promise<ActivityEv
   }
   const exported = await runTool({
     executable: cov.name,
-    args: ['export', exe, `-instr-profile=${merged}`, '-skip-functions'],
+    args: ['export', exe, `-instr-profile=${merged}`],
     cwd,
     maxBufferBytes: 64 * 1024 * 1024,
     timeoutMs: 120_000,
@@ -292,7 +343,12 @@ const measureClangMcdc = async (request: CoverageRunRequest): Promise<ActivityEv
   } catch {
     return mcdcWithout(true, `MC/DC report could not be read: ${exported.command.stderr.slice(0, 500)}`, compile.command);
   }
-  const report = { data: (json.data ?? []).map((item: any) => ({ files: productionOnly(cwd, item.files ?? []) })) };
+  const report = {
+    data: (json.data ?? []).map((item: any) => ({
+      files: productionOnly(cwd, item.files ?? []),
+      functions: item.functions ?? [],
+    })),
+  };
   const evidence = { ...parseLlvmCovJson(report, request).mcdc, command: compile.command };
 
   // Decisions clang did not instrument (too many conditions, nesting) are not measured, so no PASS.

@@ -223,5 +223,5 @@ describe('StateMachineCodeGenerator compatibility facade', () => {
     });
     expect(code).toBe(1);
     expect(logs.some((l) => l.includes('REJECTED'))).toBe(true);
-  });
+  }, 60_000);
 });

@@ -1,5 +1,5 @@
 import { toCIdentifier } from './smExpressions';
-import { cDataMemberName, cMcalChannelMacro } from './smCIdentifierPolicy';
+import { cDataMemberName, cMcalChannelMacro, limitCIdentifierLength } from './smCIdentifierPolicy';
 import type { SMCStandard } from './smModel';
 import type {
   SemanticIOMapping,
@@ -16,6 +16,7 @@ import {
 } from './smTestManifest';
 import { renderCTestRuntimeFiles } from './smCTestRuntimeRenderer';
 import type { GeneratedCFile } from './smCGenerator';
+import { C_HELPERS, hierarchyHelper } from './smCoverageCases';
 
 /** Decimal milliseconds; `U` above INT32_MAX, where C90 warns about an unsuffixed decimal if `long` has 32 bits. */
 const u32Literal = (value: number): string => (value > 0x7fffffff ? `${value}U` : `${value}`);
@@ -23,6 +24,10 @@ const u32Literal = (value: number): string => (value > 0x7fffffff ? `${value}U` 
 export interface CTestSuiteRenderOptions {
   standard?: SMCStandard;
 }
+
+/** Layer index macro of sm_config.h. */
+const layerMacroName = (layerId: string): string =>
+  limitCIdentifierLength(`SM_LYR_${toCIdentifier(layerId).toUpperCase()}_IDX`);
 
 const assertNever = (value: never): never => {
   throw new Error(`Unhandled discriminated union case: ${JSON.stringify(value)}`);
@@ -108,10 +113,53 @@ const renderOperation = (
     }
     case 'dispatch-event':
       return `    (void)SM_Dispatch(&instance, ${op.eventEnum});\n    (void)SM_Sync_IO(&instance);`;
+    case 'expect':
+      return renderExpectation(ir, op.expectation);
+    case 'c-code':
+      return op.lines.map((line) => `    ${line}`).join('\n');
+    case 'set-history':
+      return `    instance.history_states[${op.slot}U] = ${op.stateId === null ? 'SM_NODE_INVALID' : resolveStateEnum(ir, op.stateId)};`;
+    case 'set-deep-history':
+      return `    instance.deep_history[${layerMacroName(op.layerId)}][(uint32_t)${resolveStateEnum(ir, op.stateId)}] = ${op.active ? 'true' : 'false'};`;
     default:
       return assertNever(op);
   }
 };
+
+/** FNV-1a over the labels, each with its terminator, as the sink of the generated tests computes it. */
+const traceHash = (labels: readonly string[]): number => {
+  let hash = 0x811c9dc5;
+  const bytes = new TextEncoder();
+  for (const label of labels) {
+    for (const byte of [...bytes.encode(label), 0]) hash = Math.imul(hash ^ byte, 0x01000193) >>> 0;
+  }
+  return hash;
+};
+
+const TRACE_HELPERS = `#ifdef SM_TRACE_ENABLED
+static uint32_t adia_trace_count;
+static uint32_t adia_trace_hash;
+
+static void adia_trace_record(const SM_TraceEvent_t *event)
+{
+    const char *next = event->action;
+    bool done = false;
+    while (!done) {
+        adia_trace_hash = (uint32_t)((adia_trace_hash ^ (uint32_t)(unsigned char)*next) * (uint32_t)0x01000193U);
+        done = *next == '\\0';
+        next++;
+    }
+    adia_trace_count++;
+}
+
+static void adia_trace_start(ADIA_Instance_t *instance)
+{
+    adia_trace_count = 0U;
+    adia_trace_hash = (uint32_t)0x811c9dc5U;
+    SM_SetTraceSink(instance, adia_trace_record);
+}
+#endif
+`;
 
 const renderExpectation = (
   ir: SemanticModel,
@@ -158,6 +206,18 @@ const renderExpectation = (
     case 'fault-latched': {
       return `    ADIA_AssertBool(${exp.latched ? 'true' : 'false'}, instance.fault_latched, "fault latched flag", __FILE__, (unsigned long)__LINE__);`;
     }
+    case 'number': {
+      const varId = ir.variables[exp.variableId]?.cName ?? cDataMemberName(exp.variableId);
+      const literal = Number.isInteger(exp.value) && Math.abs(exp.value) < 1e15 ? `${exp.value}.0` : String(exp.value);
+      return `    ADIA_AssertDouble(${literal}, (double)instance.data.${varId}, ${Math.max(1e-9, Math.abs(exp.value) * 1e-6)}, "${variableLabel(ir, exp.variableId)} value", __FILE__, (unsigned long)__LINE__);`;
+    }
+    case 'trace':
+      return [
+        '#ifdef SM_TRACE_ENABLED',
+        `    ADIA_AssertU32(${exp.labels.length}U, adia_trace_count, "number of actions of the last wake-up", __FILE__, (unsigned long)__LINE__);`,
+        `    ADIA_AssertU32(${traceHash(exp.labels)}U, adia_trace_hash, "actions of the last wake-up and their order", __FILE__, (unsigned long)__LINE__);`,
+        '#endif',
+      ].join('\n');
     case 'transition-fired':
       return `    /* Expect transition ${exp.transitionId} fired */`;
     case 'action-executed':
@@ -233,8 +293,35 @@ static void ${fnName}(void)
 `;
   }
 
+  // A sweep declares its own variables: it is its own block.
+  if (testCase.operations.some((op) => op.kind === 'c-code')) {
+    return `/*
+ * Case ID: ${testCase.id}
+ * Name: ${testCase.name}
+ * Requirements: ${trace.requirementIds.join(', ')}
+ * Generated Functions: ${trace.generatedFunctions.join(', ')}
+ */
+static void ${fnName}(void)
+{
+    MCAL_TestReset();
+    {
+${testCase.operations.map((op) => renderOperation(ir, op).replace(/^/gm, '    ')).join('\n')}
+    }
+}
+`;
+  }
+
+  const traced = testCase.expectations.some((exp) => exp.kind === 'trace');
+  const faults = testCase.expectations.some((exp) => exp.kind === 'fault-latched' && exp.latched);
   const opsCode = testCase.operations
-    .map((op) => renderOperation(ir, op))
+    .map((op, index) => {
+      const last = index === testCase.operations.length - 1;
+      // The reaction to a fault belongs to the wake-up itself: a following I/O cycle would run it too and hide its loss.
+      const rendered = last && faults ? renderOperation(ir, op).replace(/\n\s*\(void\)SM_Sync_IO\(&instance\);/, '') : renderOperation(ir, op);
+      return traced && last
+        ? `#ifdef SM_TRACE_ENABLED\n    adia_trace_start(&instance);\n#endif\n${rendered}`
+        : rendered;
+    })
     .join('\n');
 
   const expCode = testCase.expectations
@@ -279,11 +366,29 @@ export const renderCTestSuite = (
     })
     .join('\n');
 
+  // File scope helpers the cases call, each once and after what it needs.
+  const helperNames: string[] = [];
+  const helper = (name: string) => (name === 'hierarchy' ? hierarchyHelper(ir) : C_HELPERS[name]);
+  const requireHelper = (name: string): void => {
+    if (helperNames.includes(name)) return;
+    helper(name).requires.forEach(requireHelper);
+    helperNames.push(name);
+  };
+  for (const testCase of applicableCases) {
+    for (const op of testCase.operations) {
+      if (op.kind === 'c-code') (op.helpers ?? []).forEach(requireHelper);
+    }
+  }
+  const usesCode = applicableCases.some((testCase) => testCase.operations.some((op) => op.kind === 'c-code'));
+  const systemIncludes = testFunctions.includes('HUGE_VAL') || testFunctions.includes('memset(')
+    ? '#include <float.h>\n#include <math.h>\n#include <string.h>\n'
+    : '';
+
   return `/*
  * ADIA Generated Test Suite: ${suite}
  * Automatically derived from state machine semantic model.
  */
-#include "test_support.h"
+${usesCode ? systemIncludes : ''}#include "test_support.h"
 #include "mcal_test_stub.h"
 #include "sm_core.h"
 #include "sm_config.h"
@@ -291,7 +396,7 @@ export const renderCTestSuite = (
 #include "sm_safety.h"
 #include "mcal_dio.h"
 
-${testFunctions}
+${testFunctions.includes('adia_trace_start(') ? `${TRACE_HELPERS}\n` : ''}${helperNames.map((name) => helper(name).code).join('\n')}${testFunctions}
 ${applicableCases.length > 0 ? `static const ADIA_TestCase s_${suite}_cases[] = {
 ${caseEntries}
 };
