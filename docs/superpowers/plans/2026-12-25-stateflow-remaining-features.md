@@ -135,9 +135,12 @@ atomic subcharts, variable-size data, undirected or recursive broadcasts, Moore 
 - 2026-12-25 **WP-0 and WP-1 done.** Generated unit tests reach the coverage gate and detect every injected defect on the chart
   with all new operators. 300 random charts with faulting arithmetic and NaN / infinite inputs agree in simulation and C.
 - Found in review and corrected before the push: a non-finite input must latch the arithmetic fault (TP-10).
-- Open, older charts: `y = x` with both `double` and `x` = NaN faults in simulation but is copied in C. The C of existing
-  charts was kept byte-identical; to be decided by the user.
-- Next: WP-2.
+- Older charts copied NaN in C with `y = x` (double/single) while the simulation faulted. The user approved the correction for
+  every chart (2026-12-25): `stateflowNonFinite`. No golden or snapshot changed.
+- 2026-12-25 **WP-2 done.** Condition actions, true path evaluation, counted loops. `SM_FLOW_LIMIT` is 1000 segments on a loop; a
+  chart that must remember its path over a loop uses about 1 KB of C stack for it (noted for small ECUs).
+- Acceptance tests of WP-3 to WP-7 are written; each is added to the repository when its package starts.
+- Next: WP-3.
 
 ### Design decisions of WP-0 / WP-1
 - Expression nodes keep their shape: `call.argument` stays and further arguments go to an optional `extraArguments`; the
