@@ -1,0 +1,140 @@
+/**
+ * Planner-owned test kit - executors must not edit.
+ * Builds small charts and runs each one in the reference interpreter and as compiled C (gcc, UBSan), tick by tick.
+ */
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { generateMISRACCode } from '../stateMachineCodeGenerator';
+import { runSmFrontEnd } from './smFrontEnd';
+import { createRuntime, dispatchRuntime, initializeRuntime, stepRuntime } from './smInterpreter';
+
+type Extra = Record<string, unknown>;
+export interface Frame { active: string; values: Record<string, number>; actions: string[]; fault: boolean }
+/** 'tick' | variables to set before a tick | an event wake-up | a state timer forced to its C maximum (no wake-up). */
+export type Op = 'tick' | Record<string, number | boolean> | { event: string } | { saturate: string };
+
+export const S = (id: string, extra: Extra = {}) => ({
+  id, name: id, x: 0, y: 0, width: 1, height: 1, entry: '', during: '', exit: '', isActive: false, color: '#000',
+  parentId: null, children: [], priority: 1, isParallel: false, regionId: null, autostart: false, ...extra,
+});
+export const T = (id: string, sourceId: string, targetId: string, extra: Extra = {}) => ({
+  id, sourceId, targetId, condition: '', action: '', afterTicks: null, type: 'condition', hasControlPoint: false, order: 1, ...extra,
+});
+export const V = (name: string, type = 'int32', initialValue = '0', extra: Extra = {}) => ({
+  id: name, name, type, initialValue, currentValue: type === 'bool' ? initialValue === 'true' : Number(initialValue),
+  visibleInScope: true, ...extra,
+});
+export const L = (id: string, parentStateId: string | null, decomposition: string, stateIds: string[], junctionIds: string[] = []) => ({
+  id, name: id, parentStateId, decomposition, stateIds, transitionIds: [], junctionIds,
+});
+export const J = (id: string, type = 'junction', extra: Extra = {}) => ({ id, x: 0, y: 0, name: id, color: '', parentId: null, type, ...extra });
+export const M = (states: unknown[], transitions: unknown[], variables: unknown[], layers: unknown[], junctions: unknown[] = [], extra: Extra = {}) => ({
+  schemaVersion: 5, tickMs: 10, states, junctions, transitions, variables, layers, safetyMode: false, ...extra,
+});
+
+const copy = <V0>(value: V0): V0 => JSON.parse(JSON.stringify(value)) as V0;
+export const generate = (model: unknown, options: Extra = {}) => generateMISRACCode(copy(model) as never, options as never);
+export const front = (model: unknown) => runSmFrontEnd(copy(model) as never);
+
+const isEvent = (op: Op): op is { event: string } => typeof op === 'object' && typeof (op as { event?: unknown }).event === 'string';
+const isSaturate = (op: Op): op is { saturate: string } => typeof op === 'object' && typeof (op as { saturate?: unknown }).saturate === 'string';
+const UINT32_MAX = 4294967295;
+
+export const simulate = (model: unknown, ops: readonly Op[]): Frame[] => {
+  const { ir, errors } = front(model);
+  if (ir === undefined) throw new Error(`refused: ${errors.map((e) => e.message).join('; ')}`);
+  const runtime = createRuntime(ir);
+  const variables = Object.values(ir.variables);
+  const frame = (trace: ReturnType<typeof stepRuntime>): Frame => ({
+    active: [...trace.activeStateIds].sort().join(','),
+    values: Object.fromEntries(variables.map(({ id, name }) => [name, Number(trace.data[id])])),
+    actions: [...trace.actions],
+    fault: runtime.error !== null,
+  });
+  const frames = [frame(initializeRuntime(runtime))];
+  for (const op of ops) {
+    if (isSaturate(op)) {
+      runtime.stateTimersMs[ir.states[op.saturate].activityIndex] = UINT32_MAX;
+    } else if (isEvent(op)) {
+      frames.push(frame(dispatchRuntime(runtime, `SM_EVT_SIG_${op.event}`)));
+    } else {
+      if (op !== 'tick') {
+        for (const [name, value] of Object.entries(op)) runtime.data[variables.find((entry) => entry.name === name)!.id] = value;
+      }
+      frames.push(frame(stepRuntime(runtime, 10)));
+    }
+  }
+  return frames;
+};
+
+const STRICT = '-pedantic-errors -Wall -Wextra -Werror -DSM_TRACE_ENABLED -fsanitize=undefined,float-cast-overflow -fno-sanitize-recover=all';
+
+export const execute = (directory: string, model: unknown, ops: readonly Op[], standard = 'c11'): Frame[] => {
+  const generated = generate(model, { includeVerificationPackage: false });
+  if (generated.errors.length > 0) throw new Error(`refused: ${generated.errors.map((e) => e.message).join('; ')}`);
+  const { ir } = front(model);
+  const variables = Object.values(ir!.variables);
+  const states = Object.values(ir!.states).sort((left, right) => (left.id < right.id ? -1 : 1));
+  mkdirSync(directory, { recursive: true });
+  for (const file of generated.files.filter(({ name }) => /^(production\/)?[^/]+\.[ch]$/.test(name))) {
+    writeFileSync(join(directory, file.name.replace(/^production\//, '')), file.content);
+  }
+  const steps = ops.flatMap((op) => {
+    if (isSaturate(op)) return [`  i.state_timers[${ir!.states[op.saturate].enumName}_IDX] = 4294967295U;`];
+    if (isEvent(op)) return [`  frame(SM_Dispatch(&i, SM_EVT_SIG_${op.event}));`];
+    return [
+      ...(op === 'tick' ? [] : Object.entries(op).map(([name, value]) =>
+        `  i.data.${variables.find((entry) => entry.name === name)!.cName} = ${value};`)),
+      '  frame(SM_Step(&i, 10U));',
+    ];
+  });
+  writeFileSync(join(directory, 'main.c'), [
+    '#include <stdio.h>', '#include "sm_core.h"', 'static ADIA_Instance_t i;',
+    'static void sink(const SM_TraceEvent_t *event) { printf("%s;", event->action); }',
+    'static void frame(SM_Error_t error)', '{',
+    '  printf("\\t%d\\t", ((error != SM_ERR_NONE) || i.fault_latched || (i.error_status != SM_ERR_NONE)) ? 1 : 0);',
+    ...states.map(({ id, enumName }) => `  if (SM_IsStateActive(&i, ${enumName})) { printf("${id},"); }`),
+    ...variables.map(({ name, cName }) => `  printf("\\t${name}=%.17g", (double)i.data.${cName});`),
+    '  printf("\\n");', '}',
+    'int main(void)', '{', '  frame(SM_Init(&i));', '  SM_SetTraceSink(&i, sink);', ...steps, '  return 0;', '}', '',
+  ].join('\n'));
+  const build = spawnSync('sh', ['-c', `gcc -std=${standard} ${STRICT} *.c -lm -o app && ./app`], { cwd: directory, encoding: 'utf8' });
+  if (build.status !== 0 || build.stderr !== '') throw new Error(`C build or run failed:\n${build.stderr.slice(0, 2000)}`);
+  return build.stdout.trimEnd().split('\n').map((line) => {
+    const [actions, fault, active, ...values] = line.split('\t');
+    return {
+      active: active.split(',').filter(Boolean).join(','),
+      values: Object.fromEntries(values.map((entry) => [entry.split('=')[0], Number(entry.split('=')[1])])),
+      actions: actions.split(';').filter(Boolean),
+      fault: fault === '1',
+    };
+  });
+};
+
+/** The init frame's actions are not observable in C (no sink before init). */
+export const comparable = (frames: readonly Frame[]): Frame[] =>
+  frames.map((frame, index) => (index === 0 ? { ...frame, actions: [] } : frame));
+
+/** The whole export with its generated unit tests, compiled strictly and run; returns the console output. */
+export const runGeneratedTests = (directory: string, model: unknown): string => {
+  const generated = generate(model);
+  if (generated.errors.length > 0) throw new Error(`refused: ${generated.errors.map((e) => e.message).join('; ')}`);
+  for (const file of generated.files) {
+    mkdirSync(dirname(join(directory, file.name)), { recursive: true });
+    writeFileSync(join(directory, file.name), file.content);
+  }
+  const sources = generated.files.map((file) => file.name).filter((name) => /^(production|tests)\/.*\.c$/.test(name));
+  const build = spawnSync('gcc', ['-std=c99', '-pedantic-errors', '-Wall', '-Wextra', '-Werror', '-DADIA_TESTING', '-DSM_TRACE_ENABLED',
+    '-Iproduction', '-Itests', ...sources, '-o', 'unit', '-lm'], { cwd: directory, encoding: 'utf8' });
+  if (build.status !== 0) throw new Error(build.stderr.slice(0, 2000));
+  return spawnSync('./unit', { cwd: directory, encoding: 'utf8' }).stdout;
+};
+
+/** Mandatory and required MISRA findings of the production sources. */
+export const misraFindings = (directory: string): string[] => {
+  const run = spawnSync('sh', ['-c', 'cppcheck --addon=misra --enable=style --std=c99 --template="{severity} {id} {file}:{line}" -I. *.c'],
+    { cwd: join(directory, 'production'), encoding: 'utf8' });
+  if (run.error || run.status !== 0) throw new Error(`cppcheck failed: ${run.stderr}`);
+  return run.stderr.split('\n').filter((line) => /misra-c2012-/.test(line));
+};

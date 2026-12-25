@@ -1,0 +1,83 @@
+/**
+ * Planner-owned acceptance test - executors must not edit.
+ * Plan: docs/superpowers/plans/2026-12-25-stateflow-remaining-features.md. Each new Stateflow feature in the real app:
+ * edit in the panel, simulate, Generate C/H, save, reopen.
+ */
+import { readFileSync } from 'node:fs';
+import { expect, test, type Page } from '@playwright/test';
+import { closeWelcome } from './welcome';
+
+test.use({ storageState: { cookies: [], origins: [] }, viewport: { width: 1440, height: 900 } });
+test.setTimeout(150_000);
+
+/** A project whose chart has two states and one transition; the transition is selected. */
+async function openChart(page: Page) {
+  await page.goto('/');
+  await closeWelcome(page);
+  await page.getByTestId('choose-sysml-v2').click();
+  await expect(page.getByTestId('v2-kernel-status')).toHaveText(/ready/i, { timeout: 60_000 });
+  await page.getByTestId('v2-create-stateDef').click();
+  await page.getByTestId('v2-create-name').fill('Controller');
+  await page.getByTestId('v2-create-confirm').click();
+  await page.getByTestId('v2-explorer').getByText('Controller', { exact: true }).dblclick();
+  await page.getByTestId('v2-choose-diagram').getByRole('menuitem', { name: /simulation and code/i }).click();
+  const canvas = page.getByTestId('statemachine-canvas');
+  await expect(canvas).toBeVisible();
+  const box = (await canvas.boundingBox())!;
+  const [left, right, y] = [box.x + box.width * 0.25, box.x + box.width * 0.65, box.y + box.height * 0.45];
+  await page.mouse.dblclick(left, y);
+  await page.mouse.dblclick(right, y);
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  await page.mouse.click(left + 30, y + 20);
+  await page.mouse.click(right + 30, y + 20);
+  await expect(page.getByText('Trigger Logic')).toBeVisible();
+}
+
+test('WP-1 timer operator and unit: panel, label, C code, saved and reopened', async ({ page }, info) => {
+  await openChart(page);
+  const logic = page.locator('[data-help-feature="app-transition-type"] >> css=select').or(page.locator('select[data-help-feature="app-transition-type"]')).first();
+  await expect(page.getByLabel('Timer operator')).toHaveCount(0);
+  await logic.selectOption('after');
+
+  const operator = page.getByLabel('Timer operator');
+  const unit = page.getByLabel('Timer unit');
+  await expect(operator).toHaveValue('after');
+  await expect(unit).toHaveValue('tick');
+  await expect(operator.locator('option')).toHaveText(['After', 'Before', 'Every']);
+  await expect(unit.locator('option')).toHaveText(['ticks', 'msec', 'sec']);
+  const amount = page.locator('input[data-help-feature="app-transition-afterTicks"]');
+  await amount.fill('1000');
+  await unit.selectOption('msec');
+  await operator.selectOption('every');
+  await expect(page.getByTestId('statemachine-canvas').getByText('every(1000, msec)')).toBeVisible();
+
+  await page.getByRole('button', { name: /generate c/i }).first().click();
+  await expect(page.getByRole('button', { name: 'production/sm_core.c' })).toBeVisible({ timeout: 30_000 });
+  await page.screenshot({ path: info.outputPath('generated.png') });
+  await page.keyboard.press('Escape');
+  const close = page.getByRole('button', { name: /^(close|✕)$/i }).last();
+  if (await close.isVisible().catch(() => false)) await close.click();
+
+  const path = info.outputPath('chart.adia');
+  const download = page.waitForEvent('download');
+  await page.getByTitle(/^Save/).first().click();
+  await (await download).saveAs(path);
+  const saved = readFileSync(path, 'utf8');
+  expect(saved).toContain('temporalOperator');
+  expect(saved).toMatch(/requiredFeatures[^\]]*temporal-operators/);
+
+  await page.reload();
+  await closeWelcome(page);
+  await page.locator('input[type="file"][accept=".adia,.json"]').setInputFiles(path);
+  await page.getByText('Controller', { exact: true }).last().click();
+  await expect(page.getByTestId('statemachine-canvas').getByText('every(1000, msec)')).toBeVisible({ timeout: 30_000 });
+});
+
+test('WP-1 a chart that does not use the feature is saved without any trace of it', async ({ page }, info) => {
+  await openChart(page);
+  const path = info.outputPath('plain.adia');
+  const download = page.waitForEvent('download');
+  await page.getByTitle(/^Save/).first().click();
+  await (await download).saveAs(path);
+  expect(readFileSync(path, 'utf8')).not.toMatch(/temporalOperator|temporalUnit|requiredFeatures/);
+});

@@ -2,7 +2,8 @@
 
 Branch `automative`. Asked by the user on 2026-12-25: a plan for the Stateflow features ADIA does not have, with code
 generation for each, as safe and effective as MATLAB, with no effect on the rest of the program and a professional UI.
-**Status: proposed. No feature is implemented before the user approves the plan.**
+**Status: approved by the user on 2026-12-25 ("start"); order as in section 3.** MATLAB on the user's machine and the need
+for fixed point (WP-7) are still open questions.
 Opus plans, writes the acceptance tests and verifies; Sonnet and Haiku execute and may not edit the acceptance tests.
 
 ## 1. Rules for every work package
@@ -40,8 +41,8 @@ Opus plans, writes the acceptance tests and verifies; Sonnet and Haiku execute a
 - Done when: goldens byte-identical, all suites green, random comparison of 300 accepted charts without a difference.
 
 ### WP-1 Temporal operators and queries
-`before(n,U)`, `every(n,U)`, `temporalCount(U)`, `elapsed(U)`, `after(n,U)` inside expressions and in state actions
-(`on after(..):`, `on every(..):`); U = `tick`, `msec`, `sec`. `in(State)`, `hasChanged(x)`, `hasChangedFrom`,
+`before(n,U)`, `every(n,U)`, `temporalCount(U)`, `elapsed(sec)`, `after(n,U)` inside expressions (the state forms
+`on after(..):` / `on every(..):` come with the "On event" list of WP-6); U = `tick`, `msec`, `sec`. `in(State)`, `hasChanged(x)`, `hasChangedFrom`,
 `hasChangedTo`. Functions `min max floor ceil round pow atan2 tan log`.
 - C: the existing state timer; a saturating tick counter only for a state that needs one. `every` never divides by zero.
 - Refused: a time that is not a whole number of ticks, a time above the counter range, a temporal operator without a state.
@@ -125,3 +126,17 @@ atomic subcharts, variable-size data, undirected or recursive broadcasts, Moore 
 
 ## Log
 - 2026-12-25 plan written.
+- 2026-12-25 approved. Acceptance tests of WP-0 and WP-1 written: `smFeatures`, `smRandomCharts`, `stateflowTemporal`
+  (`src/utils/stateMachine/*.acceptance.test.ts`), `tests/e2e/stateflow-features.spec.ts`, kit `smChartTestKit.ts`.
+- Finding (WP-0): for some hierarchies `sm_core.c` keeps static functions nothing calls; `-Werror` builds fail.
+
+### Design decisions of WP-0 / WP-1
+- Expression nodes keep their shape: `call.argument` stays and further arguments go to an optional `extraArguments`; the
+  model hash covers the tree, so a new shape would change the C of every existing chart.
+- New nodes: `temporal` (operator, whole ticks or ms), `stateActive` (state id), `changed` (variable, from, to).
+  A word is an operator only when `(` follows; as a variable name it keeps its meaning.
+- `every` has its own phase counter per state and period (0 on entry, wraps at n). The state timer saturates after 49 days, so
+  a remainder of it would stop or repeat. It is true only in a tick wake-up.
+- Change detection keeps two samples per watched variable: start of the previous and of the current wake-up; equal after init.
+- `round` rounds halves away from zero (C99 `round`), not like JavaScript. C90 has no `round`: own helper.
+- `requiredFeatures` is computed when the project is saved, absent for charts without new features.
