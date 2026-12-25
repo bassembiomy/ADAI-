@@ -8,6 +8,7 @@ import type {
   VariableDef,
   StateMachineDiagramData,
   EnumTypeDef,
+  SMFunctionDef,
 } from '../../types/sm_types';
 
 export const CURRENT_SM_SCHEMA_VERSION = 5 as const;
@@ -65,6 +66,8 @@ export interface StateMachineModelV4 {
   hilConfig?: HILConfig;
   /** Enumeration types of the chart; absent when there are none. */
   enumTypes?: EnumTypeDef[];
+  /** Graphical functions and truth tables; absent when there are none. */
+  functions?: SMFunctionDef[];
 }
 
 export interface StateMachineModelV5 {
@@ -82,6 +85,8 @@ export interface StateMachineModelV5 {
   requiredFeatures?: string[];
   diagrams?: StateMachineDiagramData[];
   enumTypes?: EnumTypeDef[];
+  /** Graphical functions and truth tables; absent when there are none. */
+  functions?: SMFunctionDef[];
 }
 
 export type StateMachineModel = StateMachineModelV5;
@@ -101,6 +106,8 @@ export interface LegacyStateMachineModel {
   diagrams?: StateMachineDiagramData[];
   requiredFeatures?: string[];
   enumTypes?: EnumTypeDef[];
+  /** Graphical functions and truth tables; absent when there are none. */
+  functions?: SMFunctionDef[];
 }
 
 export interface ModelDiagnostic {

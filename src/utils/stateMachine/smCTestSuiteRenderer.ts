@@ -1,4 +1,6 @@
 import { cVariableRef } from './smData';
+import { SM_FLOW_LIMIT } from './smFlow';
+import { functionsCanLoop } from './smFunctions';
 import { toCIdentifier } from './smExpressions';
 import { cDataMemberName, cMcalChannelMacro, limitCIdentifierLength } from './smCIdentifierPolicy';
 import type { SMCStandard } from './smModel';
@@ -65,7 +67,9 @@ const renderOperation = (
 ): string => {
   switch (op.kind) {
     case 'init':
-      return '    (void)SM_Init(&instance);';
+      return `${functionsCanLoop(ir) ? `    SM_Test_FlowLimit = ${SM_FLOW_LIMIT}U;\n` : ''}    (void)SM_Init(&instance);`;
+    case 'set-flow-limit':
+      return `    SM_Test_FlowLimit = ${op.limit}U;`;
     case 'reset':
       return '    (void)SM_Reset(&instance);';
     case 'step': {

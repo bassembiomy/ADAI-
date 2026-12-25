@@ -1,4 +1,8 @@
 import type { LiteralResolver } from './smData';
+import type { VariableType } from '../../types/sm_types';
+
+/** The functions of a chart by name. A call is only read where these are given. */
+export type FunctionSignatures = ReadonlyMap<string, { readonly inputs: readonly VariableType[]; readonly output: VariableType }>;
 export type BinaryOperator =
   | '||'
   | '&&'
@@ -35,6 +39,8 @@ export type ExpressionNode =
   /** `extraArguments`: the second argument of min, max, pow and atan2 (absent for one-argument functions). */
   | { kind: 'call'; functionName: string; argument: ExpressionNode; extraArguments?: ExpressionNode[] }
   | TemporalNode
+  /** A call of a chart function; the types are those of its signature. */
+  | { kind: 'userCall'; name: string; args: ExpressionNode[]; type: VariableType; inputTypes: VariableType[] }
   /** in(State): `stateId` is the written path until a state resolver replaces it by the id. */
   | { kind: 'stateActive'; path: string; stateId: string }
   /** hasChanged / hasChangedFrom / hasChangedTo between the starts of the previous and of this wake-up. */
@@ -96,6 +102,7 @@ export const expressionChildren = (node: ExpressionNode): ExpressionNode[] => {
     case 'binary': return [node.left, node.right];
     case 'unary': return [node.operand];
     case 'call': return [node.argument, ...(node.extraArguments ?? [])];
+    case 'userCall': return node.args;
     case 'changed': return [node.from, node.to].filter((item): item is ExpressionNode => item !== undefined);
     default: return [];
   }
@@ -212,6 +219,10 @@ export const markIntegerDivision = (
       return ['abs', 'min', 'max', 'floor', 'ceil', 'round'].includes(node.functionName) && integers.every(Boolean);
     }
     case 'temporal': return node.operator === 'count';
+    case 'userCall': {
+      for (const child of node.args) markIntegerDivision(child, isIntegerVariable);
+      return node.type.startsWith('int') || node.type.startsWith('uint');
+    }
     case 'stateActive': return false;
     case 'changed': {
       for (const child of expressionChildren(node)) markIntegerDivision(child, isIntegerVariable);
@@ -332,6 +343,7 @@ class Parser {
     private readonly declaredSymbols?: SymbolDeclarations,
     private readonly resolveState?: StateResolver,
     private readonly resolveLiteral?: LiteralResolver,
+    private readonly functions?: FunctionSignatures,
   ) {
     this.tokens = tokenize(source);
   }
@@ -460,6 +472,7 @@ class Parser {
       }
       // A word is a function or operator only when '(' follows; otherwise it is a variable name.
       if (this.peek()?.value === '(') {
+        if (this.functions?.has(token.value) === true) return this.parseUserCall(token.value);
         if (Object.prototype.hasOwnProperty.call(EXPRESSION_FUNCTIONS, token.value)) return this.parseCall(token.value);
         if (['before', 'after', 'every'].includes(token.value)) {
           return this.parseThreshold(token.value as 'before' | 'after' | 'every');
@@ -512,6 +525,22 @@ class Parser {
     return expected === 1
       ? { kind: 'call', functionName, argument: args[0] }
       : { kind: 'call', functionName, argument: args[0], extraArguments: args.slice(1) };
+  }
+
+  private parseUserCall(name: string): ExpressionNode {
+    const signature = this.functions!.get(name)!;
+    this.consumeValue('(');
+    const args: ExpressionNode[] = [];
+    while (this.peek().value !== ')') {
+      if (args.length > 0) this.consumeValue(',');
+      args.push(this.parseExpression());
+    }
+    this.consumeValue(')');
+    const expected = signature.inputs.length;
+    if (args.length !== expected) {
+      throw new SyntaxError(`function ${name}(...) takes ${expected} argument${expected === 1 ? '' : 's'}, received ${args.length}`);
+    }
+    return { kind: 'userCall', name, args, type: signature.output, inputTypes: [...signature.inputs] };
   }
 
   private parseUnit(operator: string): TemporalUnit {
@@ -644,11 +673,12 @@ export const parseCondition = (
   declaredSymbols?: SymbolDeclarations,
   resolveState?: StateResolver,
   resolveLiteral?: LiteralResolver,
+  functions?: FunctionSignatures,
 ): ExpressionNode => {
   if (source.trim() === '') {
     return { kind: 'literal', value: true };
   }
-  const parser = new Parser(source, declaredSymbols, resolveState, resolveLiteral);
+  const parser = new Parser(source, declaredSymbols, resolveState, resolveLiteral, functions);
   const expression = parser.parseExpression();
   parser.consumeTerminator();
   parser.consumeEnd();
@@ -660,8 +690,9 @@ export const parseActions = (
   declaredSymbols?: SymbolDeclarations,
   resolveState?: StateResolver,
   resolveLiteral?: LiteralResolver,
+  functions?: FunctionSignatures,
 ): ActionNode[] => {
-  const parser = new Parser(source, declaredSymbols, resolveState, resolveLiteral);
+  const parser = new Parser(source, declaredSymbols, resolveState, resolveLiteral, functions);
   const actions: ActionNode[] = [];
   while (!parser.isAtEnd()) {
     actions.push(parser.parseStatement());
@@ -723,6 +754,7 @@ export const parseInternalTransition = (
   declaredSymbols?: SymbolDeclarations,
   resolveState?: StateResolver,
   resolveLiteral?: LiteralResolver,
+  functions?: FunctionSignatures,
 ): ParsedInternalTransition => {
   const actionSlash = findInternalActionSlash(source);
   const trigger = (
@@ -770,8 +802,8 @@ export const parseInternalTransition = (
     ? connector === '||' ? 'or' : 'and'
     : hasTemporal ? 'after' : 'condition';
   return {
-    guard: parseCondition(condition, declaredSymbols, resolveState, resolveLiteral),
-    actions: parseActions(actionSource, declaredSymbols, resolveState, resolveLiteral),
+    guard: parseCondition(condition, declaredSymbols, resolveState, resolveLiteral, functions),
+    actions: parseActions(actionSource, declaredSymbols, resolveState, resolveLiteral, functions),
     afterTicks,
     triggerMode,
   };
@@ -782,12 +814,13 @@ export const parseInternalTransitions = (
   declaredSymbols?: SymbolDeclarations,
   resolveState?: StateResolver,
   resolveLiteral?: LiteralResolver,
+  functions?: FunctionSignatures,
 ): ParsedInternalTransition[] =>
   source
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean)
-    .map((line) => parseInternalTransition(line, declaredSymbols, resolveState, resolveLiteral));
+    .map((line) => parseInternalTransition(line, declaredSymbols, resolveState, resolveLiteral, functions));
 
 /** Syntax errors of the internal-transition text, checked line by line with the parser the simulator and the C generator use. */
 export const findInternalTransitionSyntaxErrors = (

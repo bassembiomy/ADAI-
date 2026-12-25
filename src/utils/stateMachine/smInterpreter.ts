@@ -21,6 +21,7 @@ import {
   byFlowOrder, completesPath, flowLoops, segmentsOfJunction, SM_FLOW_LIMIT, usesFlowEvaluation,
 } from './smFlow';
 import { coerceTypedValue } from './smTypedValue';
+import { functionModel } from './smFunctions';
 import { isCheckedInput, isRangeChecked, outOfRange } from './smData';
 
 export interface SemanticRuntimeError {
@@ -55,6 +56,8 @@ export interface SemanticRuntime {
   /** Watched variables (ir.watchedVariables) at the start of the previous and of the current wake-up. */
   watchedPrevious: Record<string, number | boolean>;
   watchedCurrent: Record<string, number | boolean>;
+  /** Lowered by the unit-test planner to reach the limit of a loop no input makes endless; absent: SM_FLOW_LIMIT. */
+  flowLimit?: number;
 }
 
 interface StepContext {
@@ -180,6 +183,11 @@ export const evaluateExpression = (
 
   if (expression.kind === 'temporal') return evaluateTemporal(runtime, expression, stateId);
 
+  if (expression.kind === 'userCall') {
+    return callFunction(runtime, expression.name,
+      expression.args.map((argument) => evaluateExpression(runtime, argument, stateId)));
+  }
+
   if (expression.kind === 'stateActive') {
     return runtime.stateActive[runtime.ir.states[expression.stateId].activityIndex];
   }
@@ -222,6 +230,37 @@ export const evaluateExpression = (
   }
 
   throw new Error(`unhandled expression kind '${(expression as ExpressionNode).kind}'`);
+};
+
+/**
+ * A function call: inputs by value, coerced like a store; output and locals start again. The body runs on a copy of the
+ * data, so a call has no side effect. A fault throws: the caller stores nothing.
+ */
+const callFunction = (
+  runtime: SemanticRuntime,
+  name: string,
+  values: ReadonlyArray<number | boolean>,
+): number | boolean => {
+  const item = runtime.ir.functions![name];
+  const ir = functionModel(runtime.ir, name);
+  const data = { ...runtime.data };
+  item.inputs.forEach((id, index) => {
+    const value = values[index];
+    if (typeof value === 'number' && !Number.isFinite(value)) {
+      throw new Error(`function '${name}' was called with a non-finite value`);
+    }
+    data[id] = coerceSemanticValue(value, item.variables[id].type);
+  });
+  for (const id of [item.output, ...item.locals]) data[id] = item.variables[id].initialValue;
+  const context: StepContext = { runtime: { ...runtime, ir, data }, actions: [] };
+  if (item.kind === 'graphical') {
+    walkFlow(context, segmentsOfJunction(ir, item.start!, true), undefined);
+  } else {
+    runActions(context, item.conditions, name);
+    const decision = item.decisions.find((entry) => entry.terms.every((term) => Boolean(data[term.variable]) === term.value));
+    runActions(context, decision?.actions ?? [], name);
+  }
+  return data[item.output];
 };
 
 export const coerceSemanticValue = (
@@ -505,7 +544,7 @@ const walkFlow = (
     frame.next += 1;
     const timer = timerStateId ?? segment.sourceStateId;
     if (!transitionIsEnabled(context, segment, timer)) continue;
-    if (loops.checked.has(segment.id) && taken >= SM_FLOW_LIMIT) {
+    if (loops.checked.has(segment.id) && taken >= (context.runtime.flowLimit ?? SM_FLOW_LIMIT)) {
       throw new FlowLimitError(`a junction loop ran more than ${SM_FLOW_LIMIT} segments in one evaluation`);
     }
     if (loops.counted.has(segment.id)) taken += 1;

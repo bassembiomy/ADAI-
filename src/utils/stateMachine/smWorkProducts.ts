@@ -351,7 +351,7 @@ const certificationWorkProducts = (
   '## 5. Known limitations',
   '',
   `- Stateflow features that are not supported: ${usesFlowEvaluation(ir) ? '' : 'condition actions, '}\`before\` / \`every\` / \`temporalCount\`,`,
-  '  `send` / broadcast, `in()`, arrays, enumerations, fixed point in chart data, graphical functions, truth tables.',
+  `  \`send\` / broadcast, \`in()\`, arrays, enumerations, fixed point in chart data${ir.functions ? '' : ', graphical functions, truth tables'}.`,
   '- `int64` / `uint64` chart data is evaluated in `double`: exact only up to 2^53.',
   '- cppcheck is not a qualified tool and its MISRA addon does not implement every guideline (see',
   '  `misra_compliance_report.md`); an assessor may ask for a qualified checker.',

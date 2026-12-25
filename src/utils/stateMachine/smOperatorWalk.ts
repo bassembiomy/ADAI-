@@ -11,6 +11,7 @@ import {
 } from './smInterpreter';
 import { SM_FLOW_LIMIT, usesFlowEvaluation } from './smFlow';
 import type { SemanticModel } from './smSemanticModel';
+import { calledFunctions, functionExpressions, functionsCanLoop } from './smFunctions';
 import type { SMTestExpectation, SMTestOperation } from './smTestManifest';
 import { cloneRuntime, variablesOf } from './smTestDrivePlanner';
 
@@ -45,7 +46,11 @@ const chartExpressions = (ir: SemanticModel): ExpressionNode[] => [
   ...Object.values(ir.states).flatMap((s) => [...s.entryActions, ...s.duringActions, ...s.exitActions]).map((a) => a.value),
   ...Object.values(ir.transitions).flatMap((t) => [t.guard, ...[...t.actions, ...(t.conditionActions ?? [])].map((a) => a.value)]),
   ...(ir.changeTriggers ?? []).map((c) => c.expression),
+  ...calledFunctions(ir).flatMap(functionExpressions),
 ];
+
+/** A function hides its thresholds behind a call: more of them are tried, the largest among them. */
+const MAX_FUNCTION_VALUES = 40;
 
 /** Variables the chart reads and never writes, or decides on, with the values worth holding on each. */
 const inputMoves = (ir: SemanticModel): Array<[string, Value | string]> => {
@@ -84,7 +89,7 @@ const inputMoves = (ir: SemanticModel): Array<[string, Value | string]> => {
         .filter((v) => real || coerceSemanticValue(v, variable.type, 'saturate') === v);
       // Only a value beyond the segment limit makes a counted loop of a flow chart run into it.
       const beyondLimit = 2 * SM_FLOW_LIMIT;
-      const long: Array<[string, Value]> = usesFlowEvaluation(ir) && decides.has(id)
+      const long: Array<[string, Value]> = (usesFlowEvaluation(ir) || functionsCanLoop(ir)) && decides.has(id)
         && (real || coerceSemanticValue(beyondLimit, variable.type, 'saturate') === beyondLimit) ? [[id, beyondLimit]] : [];
       // A range: its ends, and for a checked input the values just outside it.
       const bounds = [variable.minimum, variable.maximum].filter((v): v is number => v !== undefined);
@@ -92,7 +97,8 @@ const inputMoves = (ir: SemanticModel): Array<[string, Value | string]> => {
         ? [variable.minimum === undefined ? undefined : variable.minimum - 1, variable.maximum === undefined ? undefined : variable.maximum + 1]
           .filter((v): v is number => v !== undefined && (real || coerceSemanticValue(v, variable.type, 'saturate') === v))
         : [];
-      const held = [...new Set([...bounds, ...values.filter((v) => !outOfRange(v, variable))])].slice(0, MAX_VALUES + bounds.length);
+      const most = calledFunctions(ir).length > 0 ? MAX_FUNCTION_VALUES : MAX_VALUES;
+      const held = [...new Set([...bounds, ...values.filter((v) => !outOfRange(v, variable))])].slice(0, most + bounds.length);
       return [...[...held, ...outside].map((v): [string, Value] => [id, v]), ...long, ...nonFinite];
     });
 };
@@ -177,6 +183,27 @@ export const walkOperators = (ir: SemanticModel): OperatorWalk => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     return (seed >>> 8) % bound;
   };
+  // A loop in a function can be bounded by what the function computes, so that no input makes it endless: the limit
+  // is then lowered (test hook) to run its reaction. One case for each limit that reaches it.
+  const limits = functionsCanLoop(ir) ? [0, 1] : [];
+  const injectLimit = (): void => {
+    for (const limit of [...limits]) {
+      for (const move of moves) {
+        const rt = cloneRuntime(runtime);
+        rt.flowLimit = limit;
+        try {
+          apply(rt, move);
+        } catch {
+          continue;
+        }
+        if (rt.error?.code !== 'FLOW_LIMIT') continue;
+        faults.push([...path, { kind: 'set-flow-limit', limit }, ...move]);
+        faultCodes.push(errorEnumOf(rt.error.code));
+        limits.splice(limits.indexOf(limit), 1);
+        break;
+      }
+    }
+  };
   let kept = operations.length;
   let idle = 0;
   for (let count = 0; count < MAX_STEPS && idle < MAX_IDLE_STEPS; count += 1) {
@@ -200,6 +227,7 @@ export const walkOperators = (ir: SemanticModel): OperatorWalk => {
       const items = itemsOf(ir, rt, actions);
       return [{ move, rt, items, gain: items.filter((item) => !seen.has(item)).length }];
     });
+    injectLimit();
     if (trials.length === 0) break;
     const best = Math.max(...trials.map((trial) => trial.gain));
     // Without anything new in reach, mostly let time pass: counters and timers only move that way.

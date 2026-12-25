@@ -74,7 +74,7 @@ function scan(source: string | undefined, usage: Usage): void {
 
 const nonEmpty = (v: unknown): string | null => (typeof v === 'string' && v.trim().length > 0 ? v : null);
 
-export function extractSmInterface(model: { states?: any[]; transitions?: any[]; variables?: any[]; junctions?: any[]; hilConfig?: any }): SmInterface {
+export function extractSmInterface(model: { states?: any[]; transitions?: any[]; variables?: any[]; junctions?: any[]; hilConfig?: any; functions?: any[] }): SmInterface {
   const states = model.states ?? [];
   const junctions = model.junctions ?? [];
   const transitions = model.transitions ?? [];
@@ -99,6 +99,20 @@ export function extractSmInterface(model: { states?: any[]; transitions?: any[];
   };
   for (const s of states) scanElement(s.id, [s.entry, s.during, s.exit, s.internalTransitions]);
   for (const t of transitions) scanElement(t.id, [t.condition, t.conditionAction ?? '', t.action]);
+
+  // A function reads chart data; its own inputs, output and locals are not chart signals.
+  const functionNames = new Set<string>();
+  for (const item of model.functions ?? []) {
+    functionNames.add(item.name);
+    const own = new Set<string>([...(item.inputs ?? []), item.output, ...(item.locals ?? [])].map((entry: any) => entry?.name));
+    const usage: Usage = { reads: new Set(), writes: new Set(), all: new Set() };
+    for (const script of [
+      ...(item.conditions ?? []).map((entry: any) => entry.expression),
+      ...(item.decisions ?? []).map((entry: any) => entry.action),
+      ...(item.transitions ?? []).flatMap((entry: any) => [entry.condition, entry.conditionAction]),
+    ]) scan(typeof script === 'string' ? script : undefined, usage);
+    usage.reads.forEach(name => { if (!own.has(name)) total.reads.add(name); });
+  }
 
   const hilOn = model.hilConfig?.enabled === true;
   const mappings: any[] = hilOn && Array.isArray(model.hilConfig?.mappings) ? model.hilConfig.mappings : [];
@@ -133,7 +147,7 @@ export function extractSmInterface(model: { states?: any[]; transitions?: any[];
   const stateNames = new Set<string>(states.map((s: any) => names.get(s.id) as string));
   const diagnostics: SmInterfaceDiagnostic[] = [];
   for (const [name, ids] of usedBy) {
-    if (declared.has(name) || stateNames.has(name) || KEYWORDS.has(name) || BUILTINS.has(name)) continue;
+    if (declared.has(name) || functionNames.has(name) || stateNames.has(name) || KEYWORDS.has(name) || BUILTINS.has(name)) continue;
     diagnostics.push({
       code: 'UNDECLARED_IDENTIFIER',
       name,

@@ -72,6 +72,7 @@ const replay = (ir: SemanticModel, operations: readonly SMTestOperation[]): SMOb
       else if (op.kind === 'repeat-step') {
         for (let cycle = 0; cycle < op.cycles; cycle += 1) actions = stepRuntime(runtime, op.deltaMs ?? ir.tickMs).actions;
       } else if (op.kind === 'set-variable') runtime.data[op.variableId] = variableValue(op.value);
+      else if (op.kind === 'set-flow-limit') runtime.flowLimit = op.limit;
       else if (op.kind === 'set-timer') {
         const state = ir.states[op.stateId];
         if (state === undefined) return null;

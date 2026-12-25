@@ -1,0 +1,96 @@
+/** The semantic form of the chart functions; the model is validated before (smFunctionValidator). */
+import type { SMFunctionData, SMFunctionDef } from '../../types/sm_types';
+import { cDataMemberName } from './smCIdentifierPolicy';
+import {
+  markIntegerDivision, parseActions, parseCondition, type ActionNode, type FunctionSignatures, type SymbolReference,
+} from './smExpressions';
+import type { LiteralResolver } from './smData';
+import { getTypeBounds } from './smTypedValue';
+import type { SemanticFunction, SemanticTransition, SemanticVariable } from './smSemanticModel';
+import { decisionTerms } from './smTruthTable';
+
+const initialValueOf = (type: SMFunctionData['type'], text: string): number | boolean => {
+  if (type === 'bool') return text.trim().toLowerCase() === 'true' || text.trim() === '1';
+  const parsed = Number(text.trim().replace(/[uUlLfF]+$/, ''));
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+
+export const buildFunction = (
+  definition: SMFunctionDef,
+  chartSymbols: ReadonlyMap<string, SymbolReference>,
+  chartVariables: Readonly<Record<string, SemanticVariable>>,
+  resolveLiteral: LiteralResolver,
+  signatures: FunctionSignatures,
+): SemanticFunction => {
+  const symbols = new Map<string, SymbolReference>(chartSymbols);
+  const variables: Record<string, SemanticVariable> = {};
+  const declare = (name: string, type: SMFunctionData['type'], initialValue: number | boolean): string => {
+    const id = `$${definition.name}.${name}`;
+    const cName = `sm_l_${cDataMemberName(name)}`;
+    variables[id] = { id, name, cName, type, overflowPolicy: 'saturate', initialValue, local: true };
+    symbols.set(name, { id, cName });
+    return id;
+  };
+  const zero = (type: SMFunctionData['type']): number | boolean => (type === 'bool' ? false : 0);
+  const inputs = definition.inputs.map((input) => declare(input.name, input.type, zero(input.type)));
+  const output = declare(definition.output.name, definition.output.type, zero(definition.output.type));
+  const locals = (definition.locals ?? []).map((local) =>
+    declare(local.name, local.type, initialValueOf(local.type, local.initialValue)));
+  const isInteger = (id: string): boolean => {
+    const variable = variables[id] ?? chartVariables[id];
+    return variable !== undefined && getTypeBounds(variable.type) !== null;
+  };
+  const condition = (source: string) => {
+    const node = parseCondition(source, symbols, undefined, resolveLiteral, signatures);
+    markIntegerDivision(node, isInteger);
+    return node;
+  };
+  const actions = (source: string): ActionNode[] => {
+    const list = parseActions(source, symbols, undefined, resolveLiteral, signatures);
+    list.forEach((action) => markIntegerDivision(action.value, isInteger));
+    return list;
+  };
+  const result: SemanticFunction = {
+    name: definition.name, kind: definition.kind, inputs, output, locals, variables,
+    start: null, junctions: {}, transitions: {}, transitionsBySource: {}, conditions: [], decisions: [],
+  };
+  if (definition.kind === 'truthTable') {
+    const tests = decisionTerms(definition);
+    const used = new Set(tests.flatMap((terms) => terms.map((term) => term.condition)));
+    const flags = new Map<number, string>();
+    definition.conditions.forEach((item, index) => {
+      if (!used.has(index)) return;
+      const id = `$${definition.name}.$c${index + 1}`;
+      variables[id] = { id, name: id, cName: `sm_c${index + 1}`, type: 'bool', initialValue: false, local: true };
+      flags.set(index, id);
+      result.conditions.push({ kind: 'assign', target: id, value: condition(item.expression) });
+    });
+    result.decisions = definition.decisions.map((decision, index) => ({
+      terms: tests[index].map((term) => ({ variable: flags.get(term.condition)!, value: term.value })),
+      actions: actions(decision.action),
+    }));
+    return result;
+  }
+  const junctionIds = definition.junctions.map((junction) => junction.id).sort();
+  junctionIds.forEach((id) => { result.transitionsBySource[id] = []; });
+  result.start = definition.junctions.find((junction) => junction.autostart === true)!.id;
+  for (const transition of [...definition.transitions].sort((a, b) => a.order - b.order || a.id.localeCompare(b.id))) {
+    const conditionActions = actions(transition.conditionAction ?? '');
+    const semantic: SemanticTransition = {
+      id: transition.id, guardSource: transition.condition, actionSource: '',
+      sourceStateId: transition.sourceId, destinationStateId: transition.targetId,
+      kind: 'outer', transitionKind: 'external', lcaStateId: null, priority: transition.order,
+      triggerMode: 'condition', afterTicks: null, temporalThresholdMs: null,
+      sourceKind: 'junction', destinationKind: 'junction',
+      guard: condition(transition.condition), actions: [],
+      ...(conditionActions.length === 0 ? {} : { conditionActions, conditionActionSource: transition.conditionAction }),
+      exitStateIds: [], entryStateIds: [], routes: [],
+    };
+    result.transitions[transition.id] = semantic;
+    result.transitionsBySource[transition.sourceId].push(transition.id);
+  }
+  for (const id of junctionIds) {
+    result.junctions[id] = { id, layerId: '', kind: 'junction', outgoingTransitionIds: [...result.transitionsBySource[id]] };
+  }
+  return result;
+};

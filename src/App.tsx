@@ -52,7 +52,7 @@ import { executeAiActions } from './utils/aiActionProcessor';
 import { IntroStandbyOverlay } from './components/IntroStandbyOverlay';
 import { LiveFpsMonitor } from './components/LiveFpsMonitor';
 import {
-  VariableType, VariableDef, VariableOverflowPolicy, EnumTypeDef, StateData, JunctionData, TransitionData, TransitionTrigger, Layer, ErrorItem
+  VariableType, VariableDef, VariableOverflowPolicy, EnumTypeDef, SMFunctionDef, StateData, JunctionData, TransitionData, TransitionTrigger, Layer, ErrorItem
 } from './types/sm_types';
 import { emptyHistory, pushSnapshot, undoSnapshot, redoSnapshot, type SnapshotHistory } from './utils/stateMachine/undoHistory';
 import {
@@ -81,6 +81,9 @@ import { initialNumber, withSetting, withType } from './utils/stateMachine/smDat
 import { enumLiteralName, isCalibration } from './utils/stateMachine/smData';
 import { LiteralSelect, VariableSettings } from './components/statemachine/VariableSettings';
 import { EnumTypesPanel } from './components/statemachine/EnumTypesPanel';
+import { FunctionsPanel } from './components/statemachine/FunctionsPanel';
+import { TruthTableEditor } from './components/statemachine/TruthTableEditor';
+import { FunctionCanvas } from './components/statemachine/FunctionCanvas';
 import { generateMISRACCodeOffThread } from './services/smCodegenWorkerClient';
 import { generateAutosarSwc, toAutosarSwcName } from './utils/stateMachine/autosar/autosarSwcGenerator';
 import { buildAutosarReportSection } from './utils/stateMachine/autosar/autosarReport';
@@ -4747,9 +4750,16 @@ const ADIA = () => {
   // STATE HOOKS
   const [variables, setVariables] = useState<VariableDef[]>([]);
   const [enumTypes, setEnumTypes] = useState<EnumTypeDef[]>([]);
-  // Absent from a chart without enumerations, so that such a file saves as before.
-  const enumPart = useMemo(() => (enumTypes.length > 0 ? { enumTypes } : {}), [enumTypes]);
-  const [variablesTab, setVariablesTab] = useState<'data' | 'types'>('data');
+  const [functions, setFunctions] = useState<SMFunctionDef[]>([]);
+  // Absent from a chart without enumerations or functions, so that such a file saves as before.
+  const chartDataPart = useMemo(() => ({
+    ...(enumTypes.length > 0 ? { enumTypes } : {}),
+    ...(functions.length > 0 ? { functions } : {}),
+  }), [enumTypes, functions]);
+  const [variablesTab, setVariablesTab] = useState<'data' | 'types' | 'functions'>('data');
+  // Function editors are workspace tabs of their own; they are views and are not saved.
+  const [functionTabs, setFunctionTabs] = useState<string[]>([]);
+  const [activeFunctionId, setActiveFunctionId] = useState<string | null>(null);
 
   // DOE STATE (Lifted)
   const [activeModel, setActiveModel] = useState<'RSM' | 'GMDH' | 'Taguchi'>('RSM');
@@ -5807,7 +5817,7 @@ const ADIA = () => {
       case 'statemachine':
         return {
           ...withRequiredFeatures(createPersistedAppSimulationModel({
-            tickMs, states, junctions, transitions, variables, ...enumPart, layers,
+            tickMs, states, junctions, transitions, variables, ...chartDataPart, layers,
             safetyMode, hilConfig,
           })),
           view,
@@ -5837,7 +5847,7 @@ const ADIA = () => {
         return null;
     }
   }, [
-    states, junctions, transitions, layers, variables, enumPart, view, tickMs, safetyMode,
+    states, junctions, transitions, layers, variables, chartDataPart, view, tickMs, safetyMode,
     blocks, relationships, customStereotypes, parts, connectors, interfaceRealizations,
     globalXBridgesNodes, globalXBridgesEdges, globalXBridgesSimulation, vlabNodes, vlabEdges, hilConfig,
     entropyNodes, entropyEdges, opmSimulationConfig, hmiComponents, headers, data, activeModel, taguchiConfig, results,
@@ -5863,6 +5873,7 @@ const ADIA = () => {
       setLayers(ensureRootRegion(restored));
       setVariables(restored.variables);
       setEnumTypes(restored.enumTypes ?? []);
+      setFunctions(restored.functions ?? []);
       setTickMs(restored.tickMs);
       setSafetyMode(restored.safetyMode);
       setHilConfig(restored.hilConfig ?? {
@@ -5882,7 +5893,7 @@ const ADIA = () => {
     if (!file.data) {
       switch (file.type) {
         case 'statemachine':
-          setStates([]); setJunctions([]); setTransitions([]); setLayers([createRootRegion()]); setVariables([]); setEnumTypes([]);
+          setStates([]); setJunctions([]); setTransitions([]); setLayers([createRootRegion()]); setVariables([]); setEnumTypes([]); setFunctions([]);
           break;
         case 'bdd':
         case 'requirements':
@@ -6056,7 +6067,23 @@ const ADIA = () => {
     workspaceFiles,
   ]);
 
+  const openFunction = useCallback((id: string) => {
+    setSelectedIds([]);
+    setFunctionTabs(previous => (previous.includes(id) ? previous : [...previous, id]));
+    setActiveFunctionId(id);
+  }, []);
+  const closeFunctionTab = useCallback((id: string) => {
+    setFunctionTabs(previous => previous.filter(item => item !== id));
+    setActiveFunctionId(previous => (previous === id ? null : previous));
+  }, []);
+  useEffect(() => { setActiveFunctionId(null); }, [activeWorkspaceTab.key, diagramMode, showV2Model]);
+  const openFunctionViews = functionTabs.flatMap(id => functions.filter(item => item.id === id));
+  const activeFunction = diagramMode === 'statemachine' && !showV2Model
+    ? openFunctionViews.find(item => item.id === activeFunctionId) : undefined;
+  const changeFunction = (next: SMFunctionDef) => setFunctions(previous => previous.map(item => (item.id === next.id ? next : item)));
+
   const activateWorkspaceTarget = useCallback((target: WorkspaceTarget, options?: { workspaceAlreadyUpdated?: boolean; fallbackFile?: WorkspaceFile }) => {
+    setActiveFunctionId(null);
     if (target.kind === 'file') {
       if (!workspaceFiles.some(file => file.id === target.fileId) && options?.fallbackFile?.id !== target.fileId) return;
       switchActiveFile(target.fileId, options?.fallbackFile);
@@ -6327,7 +6354,7 @@ const ADIA = () => {
   const adiaExportItems: AdiaExportItem[] = useMemo(() => {
     const projectPayload = withRequiredFeatures({
       ...createPersistedAppSimulationModel({
-        tickMs, states, junctions, transitions, layers, variables, ...enumPart,
+        tickMs, states, junctions, transitions, layers, variables, ...chartDataPart,
         safetyMode, hilConfig,
       }),
       blocks, relationships, parts, connectors, interfaceRealizations,
@@ -6364,7 +6391,7 @@ const ADIA = () => {
         available: vlabNodes && vlabNodes.length > 0,
       },
     ] as AdiaExportItem[];
-  }, [states, junctions, transitions, layers, variables, enumPart, tickMs, safetyMode, hilConfig, blocks, relationships, parts, connectors, interfaceRealizations, globalXBridgesNodes, globalXBridgesEdges, vlabNodes, vlabEdges]);
+  }, [states, junctions, transitions, layers, variables, chartDataPart, tickMs, safetyMode, hilConfig, blocks, relationships, parts, connectors, interfaceRealizations, globalXBridgesNodes, globalXBridgesEdges, vlabNodes, vlabEdges]);
 
 
 
@@ -6439,9 +6466,9 @@ const ADIA = () => {
   // TRM simulation verification: the panel edits a repository copy; changes reach the model only as gateway commands.
   const [simVerificationRequirementId, setSimVerificationRequirementId] = useState<string | null>(null);
   const simVerificationProject = useMemo(() => ({
-    states, junctions, transitions, variables, ...enumPart, layers, tickMs, hilConfig, safetyMode,
+    states, junctions, transitions, variables, ...chartDataPart, layers, tickMs, hilConfig, safetyMode,
     globalXBridgesNodes, globalXBridgesEdges, vlabNodes, vlabEdges,
-  }), [states, junctions, transitions, variables, enumPart, layers, tickMs, hilConfig, safetyMode, globalXBridgesNodes, globalXBridgesEdges, vlabNodes, vlabEdges]);
+  }), [states, junctions, transitions, variables, chartDataPart, layers, tickMs, hilConfig, safetyMode, globalXBridgesNodes, globalXBridgesEdges, vlabNodes, vlabEdges]);
   // Stable XbridgesWorkspace inputs: a fresh array per render re-imports the stored model over unsaved edits.
   const xBridgesWorkspaceInputs = useXBridgesWorkspaceInputs(states, xBridgesStateId, globalXBridgesNodes, globalXBridgesEdges);
   // Saved Solver settings for the workspace. A state-embedded model saved before `simulation` existed opens with the
@@ -6858,7 +6885,7 @@ const ADIA = () => {
     }
     const projectFiles: Record<string, any> = {};
     const persistedStateMachine = withRequiredFeatures(createPersistedAppSimulationModel({
-      tickMs, states, junctions, transitions, layers, variables, ...enumPart,
+      tickMs, states, junctions, transitions, layers, variables, ...chartDataPart,
       safetyMode, hilConfig,
     }));
 
@@ -6956,7 +6983,7 @@ const ADIA = () => {
     }
     addError('info', 'Selected project modules exported as files.');
   }, [
-    states, junctions, transitions, layers, variables, enumPart, view, tickMs, safetyMode,
+    states, junctions, transitions, layers, variables, chartDataPart, view, tickMs, safetyMode,
     blocks, relationships, parts, connectors, interfaceRealizations, customStereotypes,
     hmiComponents, vlabNodes, vlabEdges, globalXBridgesNodes, globalXBridgesEdges,
     hilConfig,
@@ -7067,6 +7094,7 @@ const ADIA = () => {
       setSessionStateMachineDiagrams(projectStateMachineDiagrams(importedData.stateMachineDiagrams, importedData.layers ?? []));
       if (importedData.variables) setVariables(importedData.variables);
       setEnumTypes(importedData.enumTypes ?? []);
+      setFunctions(importedData.functions ?? []);
       if (importedData.view) {
         const v = importedData.view;
         const scale = typeof v.scale === 'number' && Number.isFinite(v.scale) && v.scale > 0 ? v.scale : (typeof v.zoom === 'number' && Number.isFinite(v.zoom) && v.zoom > 0 ? v.zoom : 1);
@@ -7141,6 +7169,7 @@ const ADIA = () => {
               layers: importedData.layers || [],
               variables: importedData.variables || [],
               ...(importedData.enumTypes?.length ? { enumTypes: importedData.enumTypes } : {}),
+              ...(importedData.functions?.length ? { functions: importedData.functions } : {}),
               view: importedData.view || { x: 0, y: 0, zoom: 1 },
               tickMs: importedData.tickMs || 100
             }
@@ -7372,7 +7401,7 @@ const ADIA = () => {
       transitions,
       layers,
       variables,
-      ...enumPart,
+      ...chartDataPart,
       safetyMode,
       hilConfig,
       blocks,
@@ -7424,7 +7453,7 @@ const ADIA = () => {
     transitions,
     layers,
     variables,
-    enumPart,
+    chartDataPart,
     safetyMode,
     hilConfig,
     blocks,
@@ -7968,14 +7997,14 @@ const ADIA = () => {
   const addToHistory = useCallback(() => {
     const snapshot = JSON.stringify({
       ...createPersistedAppSimulationModel({
-        tickMs, states, junctions, transitions, layers, variables, ...enumPart,
+        tickMs, states, junctions, transitions, layers, variables, ...chartDataPart,
         safetyMode, hilConfig,
       }),
       // SysML history is owned by the canonical gateway patch history.
     });
     // Must be called BEFORE the change it records: the snapshot is the state undo returns to.
     setSmHistory(prev => pushSnapshot(prev, snapshot));
-  }, [states, junctions, transitions, layers, variables, enumPart, tickMs, safetyMode, hilConfig]);
+  }, [states, junctions, transitions, layers, variables, chartDataPart, tickMs, safetyMode, hilConfig]);
 
   const undo = useCallback(() => {
     if ((sysmlGatewayStateRef.current.patchHistory?.past.length ?? 0) > 0) {
@@ -7987,7 +8016,7 @@ const ADIA = () => {
     }
     if (diagramMode === 'statemachine') {
       const current = JSON.stringify(createPersistedAppSimulationModel({
-        tickMs, states, junctions, transitions, layers, variables, ...enumPart, safetyMode, hilConfig,
+        tickMs, states, junctions, transitions, layers, variables, ...chartDataPart, safetyMode, hilConfig,
       }));
       const step = undoSnapshot(smHistory, current);
       if (!step) return;
@@ -7997,7 +8026,7 @@ const ADIA = () => {
       addError('info', 'Undo');
     }
   }, [diagramMode, handleExecuteSysmlCommand, smHistory, addError, applyStateMachineSnapshot,
-    tickMs, states, junctions, transitions, layers, variables, enumPart, safetyMode, hilConfig]);
+    tickMs, states, junctions, transitions, layers, variables, chartDataPart, safetyMode, hilConfig]);
 
   const redo = useCallback(() => {
     if ((sysmlGatewayStateRef.current.patchHistory?.future.length ?? 0) > 0) {
@@ -8067,7 +8096,7 @@ const ADIA = () => {
 
   const performValidation = useCallback(() => {
     const newErrors: ErrorItem[] = [];
-    const declaredVarNames = new Set(variables.map(v => v.name));
+    const declaredVarNames = new Set([...variables.map(v => v.name), ...functions.map(f => f.name)]);
     const jsKeywords = new Set([
       'Math', 'console', 'true', 'false', 'null', 'undefined', 'NaN', 'Infinity',
       'if', 'else', 'for', 'while', 'do', 'switch', 'case', 'default', 'break', 'continue', 'return',
@@ -8479,7 +8508,7 @@ const ADIA = () => {
       junctions,
       transitions,
       variables,
-      ...enumPart,
+      ...chartDataPart,
       layers,
       safetyMode,
       hilConfig: { ...hilConfig, enabled: false }
@@ -8500,7 +8529,7 @@ const ADIA = () => {
     });
 
     return newErrors;
-  }, [states, transitions, junctions, variables, enumPart, layers, hilConfig, tickMs, safetyMode, signalNames, operationSignatures]);
+  }, [states, transitions, junctions, variables, chartDataPart, layers, hilConfig, tickMs, safetyMode, signalNames, operationSignatures]);
 
   const validateModel = useCallback(() => {
     const newErrors = performValidation();
@@ -8523,9 +8552,9 @@ const ADIA = () => {
       transitions,
       junctions,
       variables.map(({ currentValue: _currentValue, ...rest }) => rest),
-      enumPart,
+      chartDataPart,
     ]),
-    [states, transitions, junctions, variables, enumPart]
+    [states, transitions, junctions, variables, chartDataPart]
   );
   const performValidationRef = useRef(performValidation);
   performValidationRef.current = performValidation;
@@ -8572,17 +8601,17 @@ const ADIA = () => {
     junctions,
     transitions,
     variables,
-    ...enumPart,
+    ...chartDataPart,
     layers,
     safetyMode,
     hilConfig
   }, simulationIOMappings) + JSON.stringify([...signalNames.entries()]), [
-    tickMs, states, junctions, transitions, variables, enumPart, layers,
+    tickMs, states, junctions, transitions, variables, chartDataPart, layers,
     safetyMode, hilConfig, simulationIOMappings, signalNames
   ]);
   // Derived from the model only (the key ignores runtime readouts), so it is not rebuilt on every simulation frame.
   const simulationEvents = useMemo(
-    () => listChartSimulationEvents({ tickMs, states, junctions, transitions, variables, ...enumPart, layers, safetyMode, hilConfig }, { signalNames }),
+    () => listChartSimulationEvents({ tickMs, states, junctions, transitions, variables, ...chartDataPart, layers, safetyMode, hilConfig }, { signalNames }),
     // Model only: simulationModelKey ignores runtime readouts, so this is not rebuilt on every simulation frame.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [simulationModelKey]
@@ -8615,14 +8644,14 @@ const ADIA = () => {
       states,
       junctions,
       transitions,
-      variables, ...enumPart,
+      variables, ...chartDataPart,
       layers,
       safetyMode,
       hilConfig
     }, simulationIOMappings, { signalNames });
     return session;
   }, [
-    tickMs, states, junctions, transitions, variables, enumPart, layers,
+    tickMs, states, junctions, transitions, variables, chartDataPart, layers,
     safetyMode, hilConfig, simulationIOMappings, signalNames
   ]);
 
@@ -12509,7 +12538,7 @@ const ADIA = () => {
       try {
         const projectFile = activeProjectPath ? (activeProjectPath.split(/[/\\]/).pop() ?? '') : '';
         const swcName = toAutosarSwcName(projectFile || currentProjectName);
-        const autosarChart = { tickMs, states, junctions, transitions, variables, ...enumPart, layers, safetyMode };
+        const autosarChart = { tickMs, states, junctions, transitions, variables, ...chartDataPart, layers, safetyMode };
         extraSections.push(buildAutosarReportSection(autosarChart, swcName));
       } catch (error) {
         extraSections.push({
@@ -12571,7 +12600,7 @@ const ADIA = () => {
         junctions,
         transitions,
         variables,
-        ...enumPart,
+        ...chartDataPart,
         layers,
         safetyMode,
       });
@@ -13661,7 +13690,7 @@ const ADIA = () => {
     await validateWithAI();
 
     try {
-      const chart = { tickMs, states, junctions, transitions, variables, ...enumPart, layers, safetyMode, hilConfig };
+      const chart = { tickMs, states, junctions, transitions, variables, ...chartDataPart, layers, safetyMode, hilConfig };
       // REQ-ENGINE-003: TS template literals ensure safe string concatenation
       // In a web worker: planning the generated unit tests takes minutes on large charts.
       const requirementLinks = smRequirementLinks(canonicalSysmlRepository, { states, transitions });
@@ -13739,7 +13768,7 @@ const ADIA = () => {
     } finally {
       setIsGenerating(false);
     }
-  }, [tickMs, states, junctions, transitions, variables, enumPart, layers, safetyMode, hilConfig, signalNames, operationSignatures, canonicalSysmlRepository, addError, validateModel, calculateChecksum, validateWithAI]);
+  }, [tickMs, states, junctions, transitions, variables, chartDataPart, layers, safetyMode, hilConfig, signalNames, operationSignatures, canonicalSysmlRepository, addError, validateModel, calculateChecksum, validateWithAI]);
 
   // AUTOSAR CLASSIC SWC GENERATION (MISRA C, ARXML, RTE stubs, host test)
   const generateAutosarCode = useCallback(async () => {
@@ -13751,7 +13780,7 @@ const ADIA = () => {
     try {
       const projectFile = activeProjectPath ? (activeProjectPath.split(/[/\\]/).pop() ?? '') : '';
       const swcName = toAutosarSwcName(projectFile || currentProjectName);
-      const chart = { tickMs, states, junctions, transitions, variables, ...enumPart, layers, safetyMode };
+      const chart = { tickMs, states, junctions, transitions, variables, ...chartDataPart, layers, safetyMode };
       const { files, errors: validationErrors, warnings } = generateAutosarSwc(chart, { swcName });
 
       if (validationErrors.length > 0) {
@@ -13778,7 +13807,7 @@ const ADIA = () => {
     } finally {
       setIsGenerating(false);
     }
-  }, [tickMs, states, junctions, transitions, variables, enumPart, layers, safetyMode, activeProjectPath, currentProjectName, addError, validateModel, calculateChecksum]);
+  }, [tickMs, states, junctions, transitions, variables, chartDataPart, layers, safetyMode, activeProjectPath, currentProjectName, addError, validateModel, calculateChecksum]);
 
   const renderStates = useCallback((): React.ReactNode => {
     return currentStates.map(state => {
@@ -15484,6 +15513,12 @@ const ADIA = () => {
   const handleJumpToError = useCallback((error: ErrorItem) => {
     if (!error.elementId) return;
 
+    if (functions.some(item => item.id === error.elementId)) {
+      openFunction(error.elementId);
+      dismissErrorDialog();
+      return;
+    }
+
     const state = states.find(s => s.id === error.elementId);
     const junction = junctions.find(j => j.id === error.elementId);
     const transition = transitions.find(t => t.id === error.elementId);
@@ -15550,7 +15585,7 @@ const ADIA = () => {
       setView({ scale: 1, offsetX: rect.width / 2 - targetX, offsetY: rect.height / 2 - targetY });
     }
     dismissErrorDialog();
-  }, [states, junctions, transitions, layers, currentLayerId]);
+  }, [states, junctions, transitions, layers, currentLayerId, functions, openFunction]);
 
   const handleAutoFix = useCallback((error: ErrorItem) => {
     if (!error.elementId) return;
@@ -15875,7 +15910,7 @@ const ADIA = () => {
   /** Nothing opened, saved or modelled yet, so another language loses nothing. */
   const isProjectEmptyAndUnsaved = (): boolean => !activeProjectPath
     && lastSavedSnapshotRef.current === null
-    && [states, transitions, variables, enumTypes, blocks, relationships, parts, connectors, vlabNodes, globalXBridgesNodes,
+    && [states, transitions, variables, enumTypes, functions, blocks, relationships, parts, connectors, vlabNodes, globalXBridgesNodes,
       entropyNodes, hmiComponents, data].every(list => list.length === 0)
     && [canonicalSysmlRepository.definitions, canonicalSysmlRepository.usages, canonicalSysmlRepository.relationships,
       canonicalSysmlRepository.requirements].every(record => Object.keys(record).length === 0)
@@ -16419,7 +16454,7 @@ const ADIA = () => {
 
         {/* Unified workspace tabs: module files and exact-ID diagram views share
             one navigation strip. Closing a diagram removes only its view. */}
-        {(isSysmlV2 || moduleWorkspaceFiles.length > 0 || diagramWorkspace.tabs.length > 0) && (
+        {(isSysmlV2 || moduleWorkspaceFiles.length > 0 || diagramWorkspace.tabs.length > 0 || openFunctionViews.length > 0) && (
           <div
             data-testid="diagram-workspace-tabs"
             className="ui-surface bg-[var(--surface-canvas)] border-b border-[var(--border-default)] flex items-center px-4 shrink-0 select-none"
@@ -16441,7 +16476,7 @@ const ADIA = () => {
                 </div>
               )}
               {moduleWorkspaceFiles.map(file => {
-                const isActive = !showV2Model && activeWorkspaceTab.key === moduleWorkspaceTabKey(file.id);
+                const isActive = !showV2Model && !activeFunction && activeWorkspaceTab.key === moduleWorkspaceTabKey(file.id);
                 return (
                   <div data-help-feature="app-asset-open" data-help-source="src/App.tsx"
                     key={`module:${file.id}`}
@@ -16476,7 +16511,7 @@ const ADIA = () => {
                   : tab.kind === 'sysmlDiagram'
                   ? sysmlObjectLabel(canonicalSysmlRepository.diagrams[diagramId], 'Diagram')
                   : tab.mode;
-                const isActive = !showV2Model && activeWorkspaceTab.key === diagramWorkspaceTabKey(tab);
+                const isActive = !showV2Model && !activeFunction && activeWorkspaceTab.key === diagramWorkspaceTabKey(tab);
                 return (
                   <div data-help-feature="app-asset-open" data-help-source="src/App.tsx"
                     key={`${tab.kind}:${diagramId}`}
@@ -16495,6 +16530,34 @@ const ADIA = () => {
                       onClick={(e) => {
                         e.stopPropagation();
                         closeDiagramWorkspaceTab(diagramId);
+                      }}
+                      className="ml-1 w-4 h-4 rounded-full hover:bg-[var(--surface-raised)] hover:text-red-400 flex items-center justify-center text-[8px] text-[var(--text-muted)] font-normal transition-colors"
+                      title="Close Tab"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                );
+              })}
+              {openFunctionViews.map(item => {
+                const isActive = activeFunction?.id === item.id;
+                return (
+                  <div data-help-feature="app-asset-open" data-help-source="src/App.tsx"
+                    key={`function:${item.id}`}
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => { if (diagramMode !== 'statemachine') setDiagramMode('statemachine'); openFunction(item.id); }}
+                    className={`flex items-center gap-2 px-3 h-full rounded-t-lg text-xs font-bold transition-all duration-200 cursor-pointer border-t-2 shrink-0 ${
+                      isActive
+                        ? 'workspace-tab-active ui-card bg-[var(--surface-panel)] text-[var(--text-primary)] border-t-[#f97316]'
+                        : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-raised)] border-t-transparent'
+                    }`}
+                  >
+                    <span className="truncate max-w-[160px]">{item.name}</span>
+                    <button data-help-feature="app-asset-close" data-help-source="src/App.tsx"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        closeFunctionTab(item.id);
                       }}
                       className="ml-1 w-4 h-4 rounded-full hover:bg-[var(--surface-raised)] hover:text-red-400 flex items-center justify-center text-[8px] text-[var(--text-muted)] font-normal transition-colors"
                       title="Close Tab"
@@ -16638,17 +16701,29 @@ const ADIA = () => {
               {!isVariablesCollapsed && (
                 <div data-testid="statemachine-variables" className="flex-1 min-w-0 flex flex-col overflow-hidden">
                   <div role="tablist" aria-label="Variables" className="flex border-b border-[#222] shrink-0">
-                    {(['data', 'types'] as const).map(tab => (
+                    {(['data', 'types', 'functions'] as const).map(tab => (
                       <button key={tab} type="button" role="tab" aria-selected={variablesTab === tab}
                         onClick={() => setVariablesTab(tab)}
                         className={`flex-1 min-w-0 h-7 text-[10px] font-bold uppercase tracking-wider border-b-2 ${variablesTab === tab ? 'border-[#f97316] text-[#f97316]' : 'border-transparent text-[#666] hover:text-[#e0e0e0]'}`}
                       >
-                        {tab === 'data' ? 'Data' : 'Types'}
+                        {tab === 'data' ? 'Data' : tab === 'types' ? 'Types' : 'Functions'}
                       </button>
                     ))}
                   </div>
                   <div role="tabpanel" className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden no-scrollbar">
-                    {variablesTab === 'types' ? (
+                    {variablesTab === 'functions' ? (
+                      <FunctionsPanel
+                        chart={{ functions, variables, states, transitions }}
+                        onBeforeChange={addToHistory}
+                        onRefuse={(message) => addError('error', message, 'Workspace')}
+                        onOpen={openFunction}
+                        onChange={(chart) => {
+                          setFunctions(chart.functions);
+                          setStates(chart.states);
+                          setTransitions(chart.transitions);
+                        }}
+                      />
+                    ) : variablesTab === 'types' ? (
                       <EnumTypesPanel
                         chart={{ enumTypes, variables, states, transitions }}
                         onBeforeChange={addToHistory}
@@ -17522,6 +17597,17 @@ const ADIA = () => {
               )}
 
 
+              {activeFunction && (
+                <div className="absolute inset-0 z-[60]"
+                  onKeyDown={(event) => {
+                    // Chart shortcuts must not act on the chart behind the editor; undo, redo and save still work.
+                    if (!(event.ctrlKey || event.metaKey) || !['z', 'y', 's'].includes(event.key.toLowerCase())) event.stopPropagation();
+                  }}>
+                  {activeFunction.kind === 'truthTable'
+                    ? <TruthTableEditor key={activeFunction.id} table={activeFunction} onChange={changeFunction} onBeforeChange={addToHistory} />
+                    : <FunctionCanvas key={activeFunction.id} item={activeFunction} onChange={changeFunction} onBeforeChange={addToHistory} />}
+                </div>
+              )}
               <Profiler id="canvas" onRender={(_, phase, actualDuration) => recordRenderCommit('canvas', phase, actualDuration)}>
                 <div data-help-feature="live:App:2fb96905afb4"
                   ref={canvasRef}

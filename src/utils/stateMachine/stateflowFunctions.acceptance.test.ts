@@ -78,7 +78,7 @@ describe('GF-1 graphical functions', () => {
 });
 
 describe('GF-2 refused functions', () => {
-  const one = (transition: object, extra: Record<string, unknown> = {}) => using('y = f(x);', [{ ...F('f', [['u', 'int32']], ['r', 'int32'], [start, J('b')], [T('q', 'a', 'b', transition)]), ...extra }]);
+  const one = (transition: object, extra: Record<string, unknown> = {}) => using('y = f(x);', [{ ...F('f', [['u', 'int32']], ['r', 'int32'], [start, J('b')], [T('q', 'a', 'b', transition as never)]), ...extra }]);
   it('recursion, with the path', () => {
     const f = (name: string, calls: string) => F(name, [['u', 'int32']], ['r', 'int32'], [start, J('b')], [T('1', 'a', 'b', { conditionAction: `r = ${calls}(u);` })]);
     refused(using('y = f(x);', [f('f', 'g'), f('g', 'h'), f('h', 'f')]), /f\W+g\W+h\W+f/);
@@ -149,7 +149,7 @@ describe('FN-1 file and export', () => {
     expect(generate(using('y = x;', [twice()])).files.filter((f) => f.name.startsWith('production/')).map((f) => f.content).join('\n')).not.toMatch(/twice\s*\(/);
   });
   it('simulation and C agree, also as C90', () => {
-    const ops: Op[] = [{ x: 3 }, 'tick', { x: 14 }, 'tick', { x: 25 }, { x: 5 }, 'tick', 'tick', { x: 0 }, 'tick', { x: 40 }, 'tick'];
+    const ops: Op[] = [{ x: 3 }, 'tick', { x: 14 }, 'tick', { x: 25 }, 'tick', { x: 5 }, 'tick', { x: 28 }, 'tick', 'tick', 'tick', { x: 40 }, 'tick', { x: 0 }, 'tick', { x: 9 }];
     const frames = runBoth(functionChart(), ops);
     expect(new Set(frames.map((f) => f.active)).size).toBeGreaterThan(2);
     expect(comparable(execute(join(workspace.directory, 'c90'), { ...functionChart(), verification: { cStandard: 'c90' } }, ops, 'c90'))).toEqual(comparable(frames));

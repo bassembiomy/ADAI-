@@ -10,6 +10,8 @@ import {
 import { panelTimerMs } from './smTiming';
 import { createLiteralResolver, isReadOnlyData } from './smData';
 import { validateDataScope } from './smDataValidator';
+import { functionSignatures } from './smFunctions';
+import { validateFunctions } from './smFunctionValidator';
 import { resolveCallTriggerOperation } from './smCallTriggerOperations';
 import type {
   JunctionData,
@@ -150,6 +152,12 @@ const inferExpressionType = (
   if (expression.kind === 'call') {
     return expressionChildren(expression).every((argument) => inferExpressionType(argument, symbolTypes) === 'number')
       ? 'number'
+      : null;
+  }
+  if (expression.kind === 'userCall') {
+    return expression.args.every((argument, index) => inferExpressionType(argument, symbolTypes)
+      === (expression.inputTypes[index] === 'bool' ? 'boolean' : 'number'))
+      ? (expression.type === 'bool' ? 'boolean' : 'number')
       : null;
   }
   if (expression.kind === 'temporal') {
@@ -1103,6 +1111,7 @@ const validateExpressions = (
 
   const resolveState: StateResolver = createStateResolver(model);
   const resolveLiteral = createLiteralResolver(model.enumTypes);
+  const signatures = functionSignatures(model.functions);
   const variableByReference = new Map(model.variables.flatMap((variable) => [[variable.name, variable], [variable.id, variable]]));
   /** A chart reads inputs, constants and parameters; it never writes them. */
   const checkWrites = (actions: readonly ActionNode[], place: string, elementId: string): void => {
@@ -1171,7 +1180,7 @@ const validateExpressions = (
 
   const validateAction = (source: string, elementId: string, forbidden: string | null = null): void => {
     try {
-      const actions = parseActions(source, symbols, resolveState, resolveLiteral);
+      const actions = parseActions(source, symbols, resolveState, resolveLiteral, signatures);
       for (const action of actions) checkTemporal(action.value, elementId, forbidden);
       checkWrites(actions, 'An action on', elementId);
       if (!actionsHaveValidTypes(actions)) {
@@ -1197,7 +1206,7 @@ const validateExpressions = (
     validateAction(state.during, state.id);
     validateAction(state.exit, state.id);
     try {
-      const parsed = parseInternalTransitions(state.internalTransitions ?? '', symbols, resolveState, resolveLiteral);
+      const parsed = parseInternalTransitions(state.internalTransitions ?? '', symbols, resolveState, resolveLiteral, signatures);
       for (const transition of parsed) {
         checkWrites(transition.actions, 'An internal transition on', state.id);
         checkTemporal(transition.guard, state.id, null);
@@ -1257,13 +1266,13 @@ const validateExpressions = (
       ));
     }
     try {
-      const guard = parseCondition(transition.condition, symbols, resolveState, resolveLiteral);
+      const guard = parseCondition(transition.condition, symbols, resolveState, resolveLiteral, signatures);
       checkTemporal(guard, transition.id, defaultPath.has(transition.id) ? 'a default path' : null);
       if (transition.trigger?.kind === 'change') {
         const inner = unwrapChangeExpression(transition.trigger.expression ?? '');
         if (inner !== null) {
           try {
-            checkTemporal(parseCondition(inner, symbols, resolveState, resolveLiteral), transition.id, 'a change trigger');
+            checkTemporal(parseCondition(inner, symbols, resolveState, resolveLiteral, signatures), transition.id, 'a change trigger');
           } catch {
             // reported as TRIGGER_CHANGE_MALFORMED
           }
@@ -1470,7 +1479,8 @@ export const validatePseudostates = (
         failure = `'${(trigger.expression ?? '').trim()}' is not a when(<Boolean expression>) trigger.`;
       } else {
         try {
-          const parsed = parseCondition(inner, triggerSymbols, createStateResolver(model), createLiteralResolver(model.enumTypes));
+          const parsed = parseCondition(inner, triggerSymbols, createStateResolver(model), createLiteralResolver(model.enumTypes),
+            functionSignatures(model.functions));
           if (inferExpressionType(parsed, triggerSymbolTypes) !== 'boolean') {
             failure = `'${inner}' is not a Boolean expression.`;
           }
@@ -1539,6 +1549,7 @@ export const validateModelStructure = (
     ...validateExpressions(model),
     ...validateInitialValues(model),
     ...validateDataScope(model),
+    ...validateFunctions(model, inferExpressionType),
     ...validateXBridges(model),
   );
   return diagnostics;

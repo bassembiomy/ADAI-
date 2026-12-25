@@ -148,6 +148,8 @@ export interface SemanticVariable {
   unit?: string;
   description?: string;
   enumType?: string;
+  /** Data of a function: a parameter or local variable in C. */
+  local?: boolean;
 }
 
 export interface SemanticIOMapping {
@@ -219,7 +221,28 @@ export interface SemanticModel {
   enumTypes?: EnumTypeDef[];
   /** Ids of the variables hasChanged... watches (absent when the chart has none). */
   watchedVariables?: string[];
+  /** Graphical functions and truth tables by name (absent when the chart has none). */
+  functions?: Record<string, SemanticFunction>;
   verification: ResolvedSMVerificationConfig;
+}
+
+export interface SemanticFunction {
+  name: string;
+  kind: 'graphical' | 'truthTable';
+  /** Ids in `variables`. */
+  inputs: string[];
+  output: string;
+  locals: string[];
+  /** The inputs, output and locals; chart data is read from the chart's variables. */
+  variables: Record<string, SemanticVariable>;
+  /** Graphical function: the start junction, the junctions and their segments. */
+  start: string | null;
+  junctions: Record<string, SemanticJunction>;
+  transitions: Record<string, SemanticTransition>;
+  transitionsBySource: Record<string, string[]>;
+  /** Truth table: the conditions some decision tests, each stored in a boolean of `variables`. */
+  conditions: ActionNode[];
+  decisions: Array<{ terms: Array<{ variable: string; value: boolean }>; actions: ActionNode[] }>;
 }
 
 export interface SemanticBuildResult {

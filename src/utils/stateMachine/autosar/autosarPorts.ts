@@ -1,4 +1,5 @@
 import type { VariableType } from '../../../types/sm_types';
+import { calledFunctions, functionExpressions } from '../smFunctions';
 import { isCalibration } from '../smData';
 import { expressionChildren, type ExpressionNode } from '../smExpressions';
 import type { SemanticModel } from '../smSemanticModel';
@@ -122,6 +123,7 @@ const collectReads = (node: ExpressionNode, reads: Set<string>): void => {
       collectReads(node.operand, reads);
       break;
     case 'call':
+    case 'userCall':
     case 'changed':
       if (node.kind === 'changed') reads.add(node.name);
       expressionChildren(node).forEach((child) => collectReads(child, reads));
@@ -147,6 +149,8 @@ const readVariableNames = (ir: SemanticModel): { names: Set<string>; ids: Set<st
     collectReads(transition.guard, names);
     for (const action of [...transition.actions, ...(transition.conditionActions ?? [])]) collectReads(action.value, names);
   }
+  // A function reads chart data on behalf of its caller.
+  for (const item of calledFunctions(ir)) functionExpressions(item).forEach((expression) => collectReads(expression, names));
   return { names, ids };
 };
 

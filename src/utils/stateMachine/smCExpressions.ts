@@ -1,6 +1,6 @@
 import type { VariableType } from '../../types/sm_types';
-import { expressionChildren, type ActionNode, type ExpressionNode, type TemporalNode } from './smExpressions';
-import { cStateEnumName, cStateIndexSymbol } from './smCIdentifierPolicy';
+import { expressionChildren, expressionNodes, type ActionNode, type ExpressionNode, type TemporalNode } from './smExpressions';
+import { cStateEnumName, cStateIndexSymbol, limitCIdentifierLength } from './smCIdentifierPolicy';
 import type { SemanticVariable } from './smSemanticModel';
 import { getTypeBounds } from './smTypedValue';
 import { cEnumLiteralName, cVariableRef, isRangeChecked, outOfRange } from './smData';
@@ -77,6 +77,7 @@ const variableType = (
       ?? variableType(node.right, variables);
   }
   if (node.kind === 'call') return variableType(node.argument, variables);
+  if (node.kind === 'userCall') return node.type;
   return undefined;
 };
 
@@ -140,6 +141,7 @@ const literalFits = (value: number, type: VariableType): boolean => {
 const isBooleanOperand = (node: ExpressionNode, variables: Readonly<Record<string, SemanticVariable>>): boolean =>
   (node.kind === 'literal' && typeof node.value === 'boolean')
   || isBooleanNode(node)
+  || (node.kind === 'userCall' && node.type === 'bool')
   || (node.kind === 'variable' && variableType(node, variables) === 'bool')
   || (node.kind === 'binary' && (COMPARISONS.has(node.operator) || node.operator === '&&' || node.operator === '||'))
   || (node.kind === 'unary' && node.operator === '!');
@@ -181,6 +183,7 @@ export const expressionNeedsModelArithmetic = (
       ? signedLiteral(node) === null
       : expressionNeedsModelArithmetic(node.operand, variables);
     case 'call': return true;
+    case 'userCall': return true;
     case 'temporal': return node.operator === 'count' || node.operator === 'elapsed';
     case 'changed': {
       const watched: ExpressionNode = { kind: 'variable', name: node.name, cName: node.cName };
@@ -298,6 +301,11 @@ const renderNode = (
     }
     case 'temporal':
       return renderTemporal(node);
+    case 'userCall': {
+      const args = node.args.map((argument, index) => renderArgument(argument, node.inputTypes[index], variables,
+        resolveVariable));
+      return `${cFunctionName(node.name)}(${['instance', ...args].join(', ')})`;
+    }
     case 'stateActive':
       return `instance->state_active[${cStateIndexSymbol(cStateEnumName(node.stateId))}]`;
     case 'changed': {
@@ -312,6 +320,31 @@ const renderNode = (
       return `(${differs} && ${compare})`;
     }
   }
+};
+
+export const cFunctionName = (name: string): string => limitCIdentifierLength(`SM_Fn_${name}`);
+
+/** An argument is passed by value, coerced to the type of the input as a store coerces. */
+const renderArgument = (
+  node: ExpressionNode,
+  type: VariableType,
+  variables: Readonly<Record<string, SemanticVariable>>,
+  resolveVariable?: (node: Extract<ExpressionNode, { kind: 'variable' }>) => string | undefined,
+): string => {
+  const argument: SemanticVariable = { id: '$argument', name: '$argument', cName: '', type, initialValue: 0 };
+  const literal = signedLiteral(node);
+  if (!expressionHasDivision(node) && actionStoreIsTrivial({ kind: 'assign', target: argument.id, value: node },
+    { ...variables, [argument.id]: argument })) {
+    const value = literal !== null ? enumLiteralText(node) ?? renderLiteral(literal, type)
+      : renderNode(node, variables, type, resolveVariable);
+    return `(${cType(type)})(${value})`;
+  }
+  const value = renderNode(node, variables, type, resolveVariable);
+  if (type === 'bool') return value;
+  const bounds = getTypeBounds(type);
+  return bounds !== null
+    ? `(${cType(type)})(SM_Coerce_Integer(instance, (double)(${value}), ${realText(bounds.min)}, ${realText(bounds.max)}, false))`
+    : `(${cType(type)})(SM_Coerce_Real(instance, (double)(${value}), ${type === 'float' || type === 'single' ? 'true' : 'false'}, false))`;
 };
 
 export const renderCExpression = (
@@ -429,6 +462,10 @@ const magnitudeBound = (
       }
       return ['sin', 'cos', 'atan2'].includes(node.functionName) && Number.isFinite(largest) ? 4 : Infinity;
     }
+    case 'userCall': {
+      const bounds = node.type === 'bool' ? { min: 0, max: 1 } : getTypeBounds(node.type);
+      return bounds === null ? Infinity : Math.max(Math.abs(bounds.min), Math.abs(bounds.max));
+    }
     case 'temporal':
       if (node.operator === 'elapsed') return UINT32_LIMIT / 1000;
       if (node.operator !== 'count') return 1;
@@ -441,6 +478,7 @@ const isNonNegative = (node: ExpressionNode, variables: Readonly<Record<string, 
   const all = (): boolean => expressionChildren(node).every((child) => isNonNegative(child, variables));
   switch (node.kind) {
     case 'literal': return Number(node.value) >= 0;
+    case 'userCall': return node.type === 'bool' || UNSIGNED_TYPES.has(node.type);
     case 'variable': return variables[node.name]?.type === 'bool' || UNSIGNED_TYPES.has(variables[node.name]?.type as VariableType);
     case 'call': return node.functionName === 'abs' || (['min', 'max', 'floor', 'ceil', 'round'].includes(node.functionName) && all());
     case 'binary': return (node.operator !== '-' && node.operator !== '/' && node.operator !== '%') && all();
@@ -456,6 +494,8 @@ export const storeCannotLatch = (
   tickMs: number,
 ): boolean => {
   const target = variables[action.target];
+  // A function that returns a real number may return one that is not finite. What a call itself latches is followed by
+  // smCSettledFaultTests from the body of the function.
   if (target === undefined || expressionHasDivision(action.value) || isRangeChecked(target)) return false;
   if (target.type === 'bool') return Number.isFinite(magnitudeBound(action.value, variables, tickMs));
   const bound = magnitudeBound(action.value, variables, tickMs);
@@ -494,7 +534,7 @@ export const renderCAction = (
   const value = literal !== null
     ? enumLiteralText(action.value) ?? renderLiteral(literal, target.type)
     : renderCExpression(action.value, variables, target.type, undefined, scope);
-  const store = `instance->data.${target.cName}`;
+  const store = cVariableRef(target);
   if (!guardedDivision) {
     return `${store} = (${cType(target.type)})(${value});`;
   }

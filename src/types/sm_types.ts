@@ -176,3 +176,36 @@ export interface Layer {
   transitionIds: string[];
   junctionIds: string[];
 }
+
+/** A typed input or output of a chart function (WP-4). */
+export interface SMFunctionData {
+  name: string;
+  type: VariableType;
+}
+
+export interface SMFunctionLocal extends SMFunctionData {
+  initialValue: string;
+}
+
+interface SMFunctionBase {
+  id: string;
+  name: string;
+  inputs: SMFunctionData[];
+  output: SMFunctionData;
+  locals?: SMFunctionLocal[];
+}
+
+/** A flow chart of junctions; it starts at the `autostart` junction. */
+export interface GraphicalFunctionDef extends SMFunctionBase {
+  kind: 'graphical';
+  junctions: JunctionData[];
+  transitions: TransitionData[];
+}
+
+export interface TruthTableDef extends SMFunctionBase {
+  kind: 'truthTable';
+  conditions: Array<{ expression: string; description?: string }>;
+  decisions: Array<{ entries: Array<'T' | 'F' | '-'>; action: string; description?: string }>;
+}
+
+export type SMFunctionDef = GraphicalFunctionDef | TruthTableDef;

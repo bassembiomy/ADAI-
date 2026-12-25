@@ -41,6 +41,8 @@ export type SMTestOperation =
   | { kind: 'reset'; authorized?: boolean }
   | { kind: 'step'; deltaMs?: number }
   | { kind: 'set-variable'; variableId: string; value: unknown }
+  /** Fault injection: the segment limit of a loop in a function (`SM_Test_FlowLimit`, interpreter `flowLimit`). */
+  | { kind: 'set-flow-limit'; limit: number }
   | { kind: 'set-input'; mappingId: string; rawValue: unknown }
   | {
       kind: 'corrupt-field';

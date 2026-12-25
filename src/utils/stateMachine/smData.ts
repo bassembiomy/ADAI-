@@ -52,7 +52,8 @@ export const cEnumLiteralName = (typeName: string, literal: string): string =>
   limitCIdentifierLength(`SM_ENUM_${typeName}_${literal}`);
 
 /** The C lvalue of a variable. */
-export const cVariableRef = (variable: { cName: string; scope?: VariableScope }, instance = 'instance->'): string => {
+export const cVariableRef = (variable: { cName: string; scope?: VariableScope; local?: boolean }, instance = 'instance->'): string => {
+  if (variable.local === true) return variable.cName;
   if (variable.scope === 'constant') return `SM_Constants.${variable.cName}`;
   if (variable.scope === 'parameter') return `SM_Parameters.${variable.cName}`;
   return `${instance}data.${variable.cName}`;

@@ -14,6 +14,8 @@ import {
   byFlowOrder, completesPath, flowLoops, segmentsOfJunction, SM_FLOW_LIMIT, usesFlowEvaluation, type FlowLoops,
 } from './smFlow';
 import { dropSettledFaultTests } from './smCSettledFaultTests';
+import { calledFunctions, functionModel, functionsCanLoop } from './smFunctions';
+import type { SemanticFunction } from './smSemanticModel';
 import {
   expressionHasDivision,
   actionStoreIsTrivial,
@@ -26,6 +28,7 @@ import {
   renderCoercedStore,
   renderCType,
   renderEvery,
+  cFunctionName,
   type CStateScope,
   usesCMath,
   unwrapTopLevelCondition,
@@ -248,10 +251,18 @@ const chartCanFault = (ir: SemanticModel): boolean => isDivisionGuarded()
     && layer.defaultEntryId !== null && !hasUnconditionalDefaultPath(ir, layer.defaultEntryId));
 
 /** Of the guard helpers only a division can latch a fault. */
-const conditionCanFault = (condition: string): boolean => /\bSM_(?:Div|IDiv|Rem)\(/.test(condition);
+const conditionCanFault = (condition: string): boolean => /\bSM_(?:Div|IDiv|Rem)\(/.test(condition) || callsLatching(condition);
+
+/** The C names of the functions of the chart that can latch a fault. Set for one synchronous generation. */
+let latchingFunctions: readonly string[] = [];
+const callsLatching = (code: string): boolean => latchingFunctions.some((name) => code.includes(`${name}(`));
+
+/** The chart or one of its functions can run into the segment limit of a flow chart. */
+const hasFlowLimit = (ir: SemanticModel): boolean => usesFlowEvaluation(ir) || functionsCanLoop(ir);
 
 /** Code that calls a guarded helper can latch SM_ERR_ARITHMETIC. */
-const LATCHING_CALL = /\bSM_(?:Div|IDiv|Rem|Coerce_Integer|Coerce_Real|Range)\(/;
+const isLatchingCall = (code: string): boolean =>
+  /\bSM_(?:Div|IDiv|Rem|Coerce_Integer|Coerce_Real|Range)\(/.test(code) || callsLatching(code);
 
 /**
  * Where a latched fault can be present, so that the generated code tests for one only there: a test that can never fail
@@ -272,7 +283,7 @@ interface FaultSites {
 
 const analyzeFaultSites = (ir: SemanticModel): FaultSites => {
   const latching = (actions: SemanticState['entryActions']): boolean =>
-    actions.some((action) => LATCHING_CALL.test(renderCAction(action, ir.variables)));
+    actions.some((action) => isLatchingCall(renderCAction(action, ir.variables)));
   const divides = (guard: ExpressionNode): boolean => conditionCanFault(renderCExpression(guard, ir.variables));
   const flow = usesFlowEvaluation(ir);
   /** An evaluation that can run into the segment limit latches as an action does. */
@@ -1396,6 +1407,15 @@ const renderFlow = (
   graph: FlowGraph,
   timerStateId: string | undefined,
   stopValue: boolean,
+  /** A function body: the flow is the whole function, with its own signature, data and condition actions. */
+  body?: {
+    readonly signature: string;
+    readonly declarations: string;
+    readonly result: string;
+    /** `(void)` of what nothing reads: the first statements. */
+    readonly voids: readonly string[];
+    actions(transition: SemanticTransition): string;
+  },
 ): FlowCode => {
   const { ir } = core;
   const { segments } = graph;
@@ -1416,7 +1436,7 @@ const renderFlow = (
   const stack = replay || graph.backtracks;
   const pathType = segments.length < 256 ? 'uint8_t' : 'uint16_t';
   const latches = (actions: SemanticState['entryActions']): boolean =>
-    actions.some((action) => LATCHING_CALL.test(renderCAction(action, ir.variables)));
+    actions.some((action) => isLatchingCall(renderCAction(action, ir.variables)));
   let canFault = false;
   const to = (after: number): string => (after !== 0 ? `sm_segment = ${after}U;`
     : graph.backtracks ? 'sm_segment = 0U;' : 'sm_search = false;');
@@ -1440,7 +1460,8 @@ const renderFlow = (
       onward = to(segment.after);
     }
     let taken = joinCode(
-      conditionActions.length === 0 ? null : `${conditionFunction(ir, transition, timerStateId)}(instance);`,
+      conditionActions.length === 0 ? null
+        : body?.actions(transition) ?? `${conditionFunction(ir, transition, timerStateId)}(instance);`,
       stack ? 'sm_path[sm_depth] = ' + `${segment.number}U;` : null,
       stack ? '++sm_depth;' : null,
     );
@@ -1477,7 +1498,7 @@ const renderFlow = (
         `if (${segment.condition}) {`, indentBlock(taken, '    '), '}',
         'else {', `    ${to(segment.after)}`, '}');
     }
-    const trace = transitionTrace(ir, transition);
+    const trace = body === undefined ? transitionTrace(ir, transition) : { before: '', after: '' };
     // The last case is the default one: the segment number is always one of the cases.
     const label = segment.number === segments.length && !graph.backtracks ? 'default:' : `case ${segment.number}U:`;
     return joinCode(label, indentBlock(joinCode(trace.before, code, trace.after, 'break;'), '    '));
@@ -1497,22 +1518,25 @@ const renderFlow = (
     : joinCode('switch (sm_segment) {', indentBlock(cases.join('\n'), '    '), '}');
   const parameters = stack ? `ADIA_Instance_t *instance, ${pathType} *sm_path, uint32_t *sm_length` : 'ADIA_Instance_t *instance';
   core.definitions.push(lines(
-    `static uint32_t ${name}(${parameters})`,
+    body === undefined ? `static uint32_t ${name}(${parameters})` : body.signature,
     '{',
+    body === undefined ? null : body.declarations,
+    body !== undefined && stack ? `    ${pathType} sm_path[${graph.depth}U] = { 0 };` : null,
     single ? null : '    uint32_t sm_segment = 1U;',
-    '    uint32_t sm_result = 0U;',
+    body === undefined ? '    uint32_t sm_result = 0U;' : null,
     stack ? '    uint32_t sm_depth = 0U;' : null,
     graph.limited ? '    uint32_t sm_taken = 0U;' : null,
     graph.backtracks
       ? `    static const ${pathType} sm_after[${segments.length + 1}U] = { 0U, ${segments.map((s) => `${s.after}U`).join(', ')} };`
       : null,
     '    bool sm_search = true;',
-    /\binstance\b/.test(loopBody) ? null : '    (void)instance;',
+    body !== undefined || /\binstance\b/.test(loopBody) ? null : '    (void)instance;',
+    ...(body?.voids ?? []),
     '    while (sm_search) {',
     indentBlock(loopBody, '        '),
     '    }',
-    stack ? '    *sm_length = sm_depth;' : null,
-    '    return sm_result;',
+    stack && body === undefined ? '    *sm_length = sm_depth;' : null,
+    `    return ${body?.result ?? 'sm_result'};`,
     '}',
   ));
 
@@ -1564,6 +1588,133 @@ const renderFlow = (
         '}')
       : renderActions(ir, final.transition.actions, `transition:${final.transition.id}`, '', timerStateId)),
   };
+};
+
+/** The C function of a graphical function or truth table: inputs by value, output and locals new on every call. */
+const renderFunction = (chart: SemanticModel, item: SemanticFunction, isStatic: boolean): { signature: string; code: string } => {
+  const ir = functionModel(chart, item.name);
+  const data = (id: string): SemanticVariable => item.variables[id];
+  const output = data(item.output);
+  const parameters = ['ADIA_Instance_t *instance',
+    ...item.inputs.map((id) => `${renderCType(data(id).type)} ${data(id).cName}`)];
+  const signature = `${isStatic ? 'static ' : ''}${renderCType(output.type)} ${cFunctionName(item.name)}(${parameters.join(', ')})`;
+  const assign = (actions: SemanticState['entryActions']): string => actions
+    .map((action) => renderCAction(action, ir.variables)).join('\n');
+  const own = [item.output, ...item.locals].map(data);
+  const declarations = own.map((variable) =>
+    `    ${renderCType(variable.type)} ${variable.cName} = (${renderCType(variable.type)})(${renderCInitialValue(variable)});`);
+  const conditions = item.conditions.map((condition) => data(condition.target));
+  declarations.push(...conditions.map((variable) => `    bool ${variable.cName};`));
+  const comment = `/* ${item.kind === 'truthTable' ? 'Truth table' : 'Function'} ${cCommentText(item.name)}. */`;
+
+  /**
+   * A parameter or local nothing reads would not compile with -Werror. The instance is always named: the settled-fault
+   * pass can remove the only use of it.
+   */
+  const unread = (body: string): string[] => ['instance', ...item.inputs.map((id) => data(id).cName),
+    ...item.locals.map((id) => data(id).cName)].filter((name) => name === 'instance'
+    || !new RegExp(`\\b${name}\\b(?!\\s*=[^=])`).test(body)).map((name) => `    (void)${name};`);
+
+  if (item.kind === 'graphical') {
+    const roots = segmentsOfJunction(ir, item.start!, true);
+    const graph = flowGraph(ir, roots, undefined);
+    const core = { ir, definitions: [] as string[] } as unknown as CoreFunctions;
+    let text = '';
+    if (graph.segments.length > 0) {
+      const flow = (voids: readonly string[]): string => {
+        core.definitions.length = 0;
+        renderFlow(core, cFunctionName(item.name), 'sm_flow', graph, undefined, false, {
+          signature, declarations: declarations.join('\n'), result: output.cName, voids,
+          actions: (transition) => assign(transition.conditionActions!),
+        });
+        return core.definitions[0];
+      };
+      const first = flow([]);
+      text = flow(unread(first.slice(first.indexOf('{')).split('\n').filter((row) => !declarations.includes(row)).join('\n')));
+    } else {
+      text = lines(signature, '{', ...declarations, ...unread(''), `    return ${output.cName};`, '}');
+    }
+    return { signature, code: `${comment}\n${text}` };
+  }
+
+  const test = (terms: SemanticFunction['decisions'][number]['terms']): string => {
+    const parts = terms.map((term) => (term.value ? data(term.variable).cName : `!${data(term.variable).cName}`));
+    return parts.length === 1 ? parts[0] : parts.map((part) => `(${part})`).join(' && ');
+  };
+  const branch = (index: number): string => indentBlock(joinCode(
+    `/* ${cCommentText(item.name)} D${index + 1} */`, assign(item.decisions[index].actions)), '    ');
+  let chain = item.decisions.length === 1
+    ? joinCode(`/* ${cCommentText(item.name)} D1 */`, assign(item.decisions[0].actions))
+    : joinCode(...item.decisions.map((decision, index) => {
+      const head = index === 0 ? `if (${test(decision.terms)}) {`
+        : decision.terms.length === 0 ? '} else {' : `} else if (${test(decision.terms)}) {`;
+      return joinCode(head, branch(index));
+    }), '}');
+  const evaluated = item.conditions.map((condition) =>
+    `${data(condition.target).cName} = ${unwrapTopLevelCondition(renderCExpression(condition.value, ir.variables))};`);
+  if (evaluated.some(conditionCanFault)) {
+    chain = joinCode(`if (${NO_FAULT}) {`, indentBlock(chain, '    '), '}');
+  }
+  const statements = joinCode(...evaluated, chain);
+  return {
+    signature,
+    code: `${comment}\n${lines(signature, '{', ...declarations, ...unread(statements),
+      indentBlock(statements, '    '), `    return ${output.cName};`, '}')}`,
+  };
+};
+
+/**
+ * Puts each called function into the file that calls it: static there when only that file does, otherwise in the user
+ * logic with a prototype in its header. A function nothing calls gives no code.
+ */
+const withFunctions = (ir: SemanticModel, files: readonly GeneratedCFile[]): GeneratedCFile[] => {
+  const functions = calledFunctions(ir);
+  if (functions.length === 0) return [...files];
+  const textOf = (name: string): string => files.find((file) => file.name === name)!.content;
+  const calls = (text: string, name: string): boolean => text.includes(`${cFunctionName(name)}(`);
+  const inCore = new Set(functions.filter((item) => calls(textOf('sm_core.c'), item.name)).map((item) => item.name));
+  const inLogic = new Set(functions.filter((item) => calls(textOf('sm_user_logic.c'), item.name)).map((item) => item.name));
+  // Callers come after their callees: from the last one on, a callee follows its caller into its file.
+  const code = new Map<string, string>();
+  for (const item of [...functions].reverse()) {
+    if (!inCore.has(item.name) && !inLogic.has(item.name)) continue;
+    const body = renderFunction(ir, item, false).code;
+    for (const callee of functions) {
+      if (callee === item || !calls(body.slice(body.indexOf('{')), callee.name)) continue;
+      (inLogic.has(item.name) ? inLogic : inCore).add(callee.name);
+    }
+  }
+  const prototypes: string[] = [];
+  const core: string[] = [];
+  const logic: string[] = [];
+  for (const item of functions) {
+    const shared = inCore.has(item.name) && inLogic.has(item.name);
+    if (shared) prototypes.push(`${renderFunction(ir, item, false).signature};`);
+    if (inLogic.has(item.name)) logic.push(renderFunction(ir, item, !shared).code);
+    else if (inCore.has(item.name)) core.push(renderFunction(ir, item, true).code);
+    code.set(item.name, '');
+  }
+  if (functionsCanLoop(ir)) {
+    core.unshift(lines('#ifdef ADIA_TESTING', `uint32_t SM_Test_FlowLimit = ${SM_FLOW_LIMIT}U;`, '#endif'));
+  }
+  const insert = (content: string, blocks: readonly string[]): string => {
+    if (blocks.length === 0) return content;
+    const rows = content.split('\n');
+    let at = rows.findIndex((row, index) => rows[index + 1] === '{' && /^[A-Za-z_].*\(.*\)$/.test(row));
+    if (at < 0) at = rows.length - 1;
+    while (at > 0 && /^\s*(\/\*|\*)/.test(rows[at - 1])) at -= 1;
+    rows.splice(at, 0, ...blocks.join('\n').split('\n'));
+    const text = rows.join('\n');
+    return usesCMath(blocks.join('\n')) && !text.includes('#include <math.h>') ? `#include <math.h>\n${text}` : text;
+  };
+  return files.map((file) => {
+    if (file.name === 'sm_core.c') return { ...file, content: insert(file.content, core) };
+    if (file.name === 'sm_user_logic.c') return { ...file, content: insert(file.content, logic) };
+    if (file.name === 'sm_user_logic.h' && prototypes.length > 0) {
+      return { ...file, content: file.content.replace('#endif /* SM_USER_LOGIC_H */', `${prototypes.join('\n')}\n\n#endif /* SM_USER_LOGIC_H */`) };
+    }
+    return file;
+  });
 };
 
 /** The transitions of one phase of a state, in the order they are tried. */
@@ -1657,7 +1808,7 @@ const renderStateStep = (core: CoreFunctions, state: SemanticState): string => {
   const { ir } = core;
   const fault = core.faults.any;
   const latches = (actions: SemanticState['entryActions']): boolean =>
-    actions.some((action) => LATCHING_CALL.test(renderCAction(action, ir.variables)));
+    actions.some((action) => isLatchingCall(renderCAction(action, ir.variables)));
   const duringCanFault = latches(state.duringActions);
 
   const children = joinCode(...state.childLayerIds.map((layerId) => {
@@ -1769,7 +1920,7 @@ const renderErrorTail = (ir: SemanticModel): string[] => {
   const names = [
     'SM_ERR_INVALID_ARGUMENT',
     ...(isDivisionGuarded() ? ['SM_ERR_ARITHMETIC'] : []),
-    ...(usesFlowEvaluation(ir) ? ['SM_ERR_FLOW_LIMIT'] : []),
+    ...(hasFlowLimit(ir) ? ['SM_ERR_FLOW_LIMIT'] : []),
     ...(usesRangeErrors(ir) ? ['SM_ERR_RANGE'] : []),
   ];
   return names.map((name, at) => `    ${name}${at === names.length - 1 ? '' : ','}`);
@@ -1904,10 +2055,18 @@ export const renderConfigHeader = (ir: SemanticModel): string => {
     '    SM_ERR_XBRIDGES_NUMERIC,',
     ...renderErrorTail(ir),
     '} SM_Error_t;',
-    ...(usesFlowEvaluation(ir) ? [
+    ...(hasFlowLimit(ir) ? [
       '',
       '/* Segments one evaluation of a flow chart may take before SM_ERR_FLOW_LIMIT is latched. */',
-      `#define SM_FLOW_LIMIT ${SM_FLOW_LIMIT}U`,
+      ...(functionsCanLoop(ir) ? [
+        '#ifdef ADIA_TESTING',
+        '/* Fault injection: a unit test lowers the limit to run the reaction of a loop no input makes endless. */',
+        'extern uint32_t SM_Test_FlowLimit;',
+        '#define SM_FLOW_LIMIT SM_Test_FlowLimit',
+        '#else',
+        `#define SM_FLOW_LIMIT ${SM_FLOW_LIMIT}U`,
+        '#endif',
+      ] : [`#define SM_FLOW_LIMIT ${SM_FLOW_LIMIT}U`]),
     ] : []),
     '',
     ...renderEventEnum(ir),
@@ -2769,7 +2928,8 @@ const renderGuardedArithmetic = (used: readonly string[]): string[] => (used.len
 /** The guarded helpers the rendered code calls; only those are declared and defined. */
 const usedArithmeticHelpers = (ir: SemanticModel, options: CGeneratorOptions): string[] => {
   if (!isDivisionGuarded()) return [];
-  const code = renderUserLogicSource(ir) + renderCoreSource(ir, options, []);
+  const code = renderUserLogicSource(ir) + renderCoreSource(ir, options, [])
+    + calledFunctions(ir).map((item) => renderFunction(ir, item, true).code).join('');
   return Object.keys(ARITHMETIC_HELPERS).filter((name) => code.includes(`${name}(`));
 };
 
@@ -2797,6 +2957,7 @@ export const modelNeedsGuardedArithmetic = (ir: SemanticModel): boolean => {
     ...Object.values(ir.transitions).flatMap((transition) => [...transition.actions, ...(transition.conditionActions ?? [])]),
   ];
   return modelHasDivision(ir)
+    || calledFunctions(ir).length > 0
     || usesRangeErrors(ir)
     || actions.some((action) => !actionStoreIsTrivial(action, ir.variables)
       || expressionNeedsModelArithmetic(action.value, ir.variables))
@@ -3086,11 +3247,11 @@ export const renderCoreSource = (
     indentBlock(code, '    '),
     '                }',
   ));
-  const canLatchInStep = core.faults.any && (renderUserLogicSource(ir).match(LATCHING_CALL) !== null
-    || core.definitions.some((definition) => LATCHING_CALL.test(definition)
+  const canLatchInStep = core.faults.any && (isLatchingCall(renderUserLogicSource(ir))
+    || core.definitions.some((definition) => isLatchingCall(definition)
       || definition.includes('instance->error_status = SM_ERR_FLOW_LIMIT;')
       || definition.includes('instance->error_status = SM_ERR_CONFIGURATION;'))
-    || changeTriggers.some((change) => LATCHING_CALL.test(renderCExpression(change.expression, ir.variables)))
+    || changeTriggers.some((change) => isLatchingCall(renderCExpression(change.expression, ir.variables)))
     || orderedStates(ir).some((state) => state.xBridges !== null));
   const afterExecute = canLatchInStep
     ? joinCode(
@@ -3376,8 +3537,20 @@ export const generateCArtifacts = (
   options: CGeneratorOptions = {},
 ): CGeneratorResult => {
   const newOperators = usesNewOperators(ir);
-  const result = withStoreProof(newOperators, () => withGuardedDivision(modelNeedsGuardedArithmetic(ir), () =>
-    generateCArtifactsUnguarded(ir, options)));
+  const result = withStoreProof(newOperators, () => withGuardedDivision(modelNeedsGuardedArithmetic(ir), () => {
+    // Callees first: a function latches by what it does itself or through one it calls.
+    latchingFunctions = [];
+    for (const item of calledFunctions(ir)) {
+      const { code } = renderFunction(ir, item, true);
+      const body = code.slice(code.indexOf('{'));
+      if (isLatchingCall(body) || body.includes('SM_ERR_FLOW_LIMIT')) latchingFunctions = [...latchingFunctions, cFunctionName(item.name)];
+    }
+    try {
+      return generateCArtifactsUnguarded(ir, options);
+    } finally {
+      latchingFunctions = [];
+    }
+  }));
   // ISO C90 only: no <stdint.h>/<stdbool.h>, one width-correct type header, C90 math replacements.
   const settled = newOperators ? withoutSettledFaultTests(result.files, usesRangeErrors(ir)) : result.files;
   const files = ir.verification.cStandard === 'c90' ? portFilesToC90(settled) : settled;
@@ -3419,7 +3592,7 @@ const generateCArtifactsUnguarded = (
   options: CGeneratorOptions = {},
 ): CGeneratorResult => {
   const helpers = usedArithmeticHelpers(ir, options);
-  const renderedFiles: GeneratedCFile[] = [
+  const renderedFiles: GeneratedCFile[] = withFunctions(ir, [
     { name: 'sm_config.h', content: renderConfigHeader(ir) },
     { name: 'sm_mapping.h', content: renderMappingHeader(ir) },
     { name: 'sm_mapping.c', content: renderMappingSource(ir) },
@@ -3445,7 +3618,7 @@ const generateCArtifactsUnguarded = (
       ? [{ name: 'sm_host_test.c', content: renderHostSmokeHarness(ir, options.vectorCount) }]
       : []),
 
-  ];
+  ]);
   const implementationFiles = options.includeTestShims ? renderedFiles : pruneXBridgesC(renderedFiles);
   const analysis = analyzeSemanticModel(ir);
   const measuredSourceFiles = [

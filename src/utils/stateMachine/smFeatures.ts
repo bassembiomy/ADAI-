@@ -42,6 +42,12 @@ export const SM_FEATURES: Readonly<Record<string, SMFeature>> = {
     sysmlv2Text: 'after is written as accept after in seconds; before, every and counts are documentation text',
   }),
   'state-queries': supportedEverywhere('State activity query in()', { sysmlv2Text: WRITTEN_AS_DOCUMENTATION }),
+  'graphical-functions': supportedEverywhere('Graphical functions', {
+    sysmlv2Text: 'the functions are not written; a call is written as documentation text unless the kernel accepts it',
+  }),
+  'truth-tables': supportedEverywhere('Truth tables', {
+    sysmlv2Text: 'the tables are not written; a call is written as documentation text unless the kernel accepts it',
+  }),
   'change-detection': supportedEverywhere('Change detection hasChanged', { sysmlv2Text: WRITTEN_AS_DOCUMENTATION }),
   'math-functions': supportedEverywhere('Math functions min, max, floor, ceil, round, pow, atan2, tan, log', {
     sysmlv2Text: WRITTEN_AS_DOCUMENTATION,
@@ -65,6 +71,12 @@ interface FeatureChart {
   hilConfig?: { mappings?: ReadonlyArray<{ conversionExpr?: string }> };
   variables?: ReadonlyArray<{ scope?: string; minimum?: number; maximum?: number; enumType?: string }>;
   enumTypes?: readonly unknown[];
+  functions?: ReadonlyArray<{
+    kind?: string;
+    conditions?: ReadonlyArray<{ expression?: string }>;
+    decisions?: ReadonlyArray<{ action?: string }>;
+    transitions?: ReadonlyArray<{ condition?: string; conditionAction?: string }>;
+  }>;
 }
 
 const withoutComments = (text: string): string => text.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\/\/[^\n]*/g, ' ');
@@ -108,6 +120,12 @@ export const requiredFeaturesOf = (chart: FeatureChart): string[] => {
     if (variable.enumType !== undefined) found.add('enumerations');
   }
   if ((chart.enumTypes?.length ?? 0) > 0) found.add('enumerations');
+  for (const item of chart.functions ?? []) {
+    found.add(item.kind === 'truthTable' ? 'truth-tables' : 'graphical-functions');
+    for (const condition of item.conditions ?? []) texts.push(condition.expression ?? '');
+    for (const decision of item.decisions ?? []) texts.push(decision.action ?? '');
+    for (const transition of item.transitions ?? []) texts.push(transition.condition ?? '', transition.conditionAction ?? '');
+  }
   const text = texts.map(withoutComments).join('\n;\n');
   for (const [feature, pattern] of TEXT_PATTERNS) {
     if (pattern.test(text)) found.add(feature);
