@@ -1,4 +1,4 @@
-import { divideValues, type ActionNode, type ExpressionNode } from './smExpressions';
+import { applyFunction, divideValues, expressionChildren, type ActionNode, type ExpressionNode, type TemporalNode } from './smExpressions';
 import type { VariableType } from '../../types/sm_types';
 import type {
   SemanticLayer,
@@ -44,6 +44,11 @@ export interface SemanticRuntime {
   currentEvent: string | null;
   changePrev: boolean[];
   changeEdge: boolean[];
+  /** Phase of every `every` counter of the model (ir.everyCounters): 0 on entry, wraps at its period. */
+  everyPhases: number[];
+  /** Watched variables (ir.watchedVariables) at the start of the previous and of the current wake-up. */
+  watchedPrevious: Record<string, number | boolean>;
+  watchedCurrent: Record<string, number | boolean>;
 }
 
 interface StepContext {
@@ -91,10 +96,35 @@ const variableIdsInOrder = memoByRecord((variables: SemanticModel['variables']):
 const stateActionLabel = (state: SemanticState): string =>
   state.enumName.replace(/^SM_ST_/, '');
 
+const UINT32_MAX = 4294967295;
+
+/** `stateId` is the state whose timer a temporal operator reads. */
+const evaluateTemporal = (runtime: SemanticRuntime, node: TemporalNode, stateId: string | undefined): number | boolean => {
+  const state = stateId === undefined ? undefined : runtime.ir.states[stateId];
+  if (state === undefined) throw new Error('a temporal operator needs an active state');
+  // The C timer saturates at the 32-bit maximum.
+  const timerMs = Math.min(runtime.stateTimersMs[state.activityIndex], UINT32_MAX);
+  switch (node.operator) {
+    case 'before': return timerMs < node.limitMs!;
+    case 'after': return timerMs >= node.limitMs!;
+    case 'every': return everyElapsed(runtime, state.id, node.limitMs! / runtime.ir.tickMs);
+    case 'elapsed': return timerMs / 1000;
+    case 'count': return node.unit === 'msec' ? timerMs
+      : Math.floor(timerMs / (node.unit === 'sec' ? 1000 : runtime.ir.tickMs));
+  }
+};
+
+/** True only in the tick wake-up in which the counter reaches its period. */
+const everyElapsed = (runtime: SemanticRuntime, stateId: string, ticks: number): boolean => {
+  const index = (runtime.ir.everyCounters ?? []).findIndex((counter) => counter.stateId === stateId && counter.ticks === ticks);
+  return runtime.currentEvent === null && index >= 0 && runtime.everyPhases[index] === ticks;
+};
+
 /** Also used by the unit-test planner to evaluate the conditions of a guard. */
 export const evaluateExpression = (
   runtime: SemanticRuntime,
   expression: ExpressionNode,
+  stateId?: string,
 ): number | boolean => {
   if (expression.kind === 'literal') return expression.value;
   if (expression.kind === 'variable') {
@@ -104,36 +134,46 @@ export const evaluateExpression = (
     return runtime.data[expression.name];
   }
   if (expression.kind === 'unary') {
-    const operand = evaluateExpression(runtime, expression.operand);
+    const operand = evaluateExpression(runtime, expression.operand, stateId);
     if (expression.operator === '!') return !operand;
     if (expression.operator === '+') return +operand;
     return -Number(operand);
   }
 
   if (expression.kind === 'call') {
-    const arg = Number(evaluateExpression(runtime, expression.argument));
-    switch (expression.functionName) {
-      case 'sin': return Math.sin(arg);
-      case 'cos': return Math.cos(arg);
-      case 'exp': return Math.exp(arg);
-      case 'sqrt': return Math.sqrt(arg);
-      case 'abs': return Math.abs(arg);
-      default: throw new Error(`unsupported function '${expression.functionName}'`);
-    }
+    return applyFunction(
+      expression.functionName,
+      expressionChildren(expression).map((argument) => Number(evaluateExpression(runtime, argument, stateId))),
+    );
+  }
+
+  if (expression.kind === 'temporal') return evaluateTemporal(runtime, expression, stateId);
+
+  if (expression.kind === 'stateActive') {
+    return runtime.stateActive[runtime.ir.states[expression.stateId].activityIndex];
+  }
+
+  if (expression.kind === 'changed') {
+    const previous = runtime.watchedPrevious[expression.name];
+    const current = runtime.watchedCurrent[expression.name];
+    if (previous === current) return false;
+    if (expression.from !== undefined) return Number(previous) === Number(evaluateExpression(runtime, expression.from, stateId));
+    if (expression.to !== undefined) return Number(current) === Number(evaluateExpression(runtime, expression.to, stateId));
+    return true;
   }
 
   if (expression.kind === 'binary') {
     if (expression.operator === '&&') {
-      return Boolean(evaluateExpression(runtime, expression.left))
-        && Boolean(evaluateExpression(runtime, expression.right));
+      return Boolean(evaluateExpression(runtime, expression.left, stateId))
+        && Boolean(evaluateExpression(runtime, expression.right, stateId));
     }
     if (expression.operator === '||') {
-      return Boolean(evaluateExpression(runtime, expression.left))
-        || Boolean(evaluateExpression(runtime, expression.right));
+      return Boolean(evaluateExpression(runtime, expression.left, stateId))
+        || Boolean(evaluateExpression(runtime, expression.right, stateId));
     }
 
-    const left = evaluateExpression(runtime, expression.left);
-    const right = evaluateExpression(runtime, expression.right);
+    const left = evaluateExpression(runtime, expression.left, stateId);
+    const right = evaluateExpression(runtime, expression.right, stateId);
     switch (expression.operator) {
       case '==': return left === right;
       case '!=': return left !== right;
@@ -167,10 +207,11 @@ const runActions = (
   context: StepContext,
   actions: readonly ActionNode[],
   traceLabel: string,
+  stateId?: string,
 ): void => {
   if (actions.length === 0) return;
   for (const action of actions) {
-    const value = evaluateExpression(context.runtime, action.value);
+    const value = evaluateExpression(context.runtime, action.value, stateId);
     if (typeof value === 'number' && !Number.isFinite(value)) {
       throw new Error(`action '${action.target}' produced a non-finite value`);
     }
@@ -204,6 +245,19 @@ const clearConfiguration = (runtime: SemanticRuntime): void => {
 const saturatingAdd = (value: number, delta: number): number =>
   Math.min(Number.MAX_SAFE_INTEGER, value + delta);
 
+/** The phase of every counter of the state after `ticks` ticks in it: 0 on entry, then 1..period. */
+const setEveryPhases = (runtime: SemanticRuntime, stateId: string, ticks: number): void => {
+  (runtime.ir.everyCounters ?? []).forEach((counter, index) => {
+    if (counter.stateId === stateId) runtime.everyPhases[index] = ticks === 0 ? 0 : ((ticks - 1) % counter.ticks) + 1;
+  });
+};
+
+/** A forced state timer (unit tests): the `every` counters stand where that many ticks would have put them. */
+export const forceStateTimer = (runtime: SemanticRuntime, stateId: string, timerMs: number): void => {
+  runtime.stateTimersMs[runtime.ir.states[stateId].activityIndex] = timerMs;
+  setEveryPhases(runtime, stateId, Math.floor(timerMs / runtime.ir.tickMs));
+};
+
 const markStateEntered = (
   context: StepContext,
   stateId: string,
@@ -211,6 +265,7 @@ const markStateEntered = (
   const state = context.runtime.ir.states[stateId];
   context.runtime.stateActive[state.activityIndex] = true;
   context.runtime.stateTimersMs[state.activityIndex] = 0;
+  setEveryPhases(context.runtime, stateId, 0);
   if (state.activeSlot >= 0) {
     context.runtime.activeSlots[state.activeSlot] = state.id;
   }
@@ -220,6 +275,7 @@ const markStateEntered = (
     context,
     state.entryActions,
     `entry:${stateActionLabel(state)}`,
+    stateId,
   );
 };
 
@@ -299,6 +355,7 @@ const exitState = (
     context,
     state.exitActions,
     `exit:${stateActionLabel(state)}`,
+    stateId,
   );
   runtime.stateActive[state.activityIndex] = false;
   runtime.stateTimersMs[state.activityIndex] = 0;
@@ -315,7 +372,7 @@ const transitionIsEnabled = (
   transition: SemanticTransition,
   timerStateId: string,
 ): boolean => {
-  const guard = (): boolean => Boolean(evaluateExpression(context.runtime, transition.guard));
+  const guard = (): boolean => Boolean(evaluateExpression(context.runtime, transition.guard, timerStateId));
   const timerState = context.runtime.ir.states[timerStateId];
   const timerMs = timerState === undefined
     ? 0
@@ -328,10 +385,12 @@ const transitionIsEnabled = (
     transition.changeIndex !== undefined
     && context.runtime.changeEdge[transition.changeIndex] !== true
   ) return false;
-  const temporal = transition.temporalThresholdMs !== null
-    && (transition.temporalComparison === 'eq'
-      ? timerMs === transition.temporalThresholdMs
-      : timerMs >= transition.temporalThresholdMs);
+  const threshold = transition.temporalThresholdMs;
+  const temporal = threshold !== null
+    && (transition.temporalComparison === 'eq' ? timerMs === threshold
+      : transition.temporalComparison === 'lt' ? timerMs < threshold
+        : transition.temporalComparison === 'every' ? everyElapsed(context.runtime, timerStateId, threshold / context.runtime.ir.tickMs)
+          : timerMs >= threshold);
   switch (transition.triggerMode) {
     case 'condition': return guard();
     case 'after': return temporal;
@@ -719,6 +778,7 @@ const commitTransition = (
       context,
       pathTransition.actions,
       `transition:${pathTransition.id}`,
+      transition.sourceStateId,
     );
   }
   if (transition.kind !== 'internal-action') {
@@ -766,6 +826,7 @@ const executeState = (
     context,
     state.duringActions,
     `during:${stateActionLabel(state)}`,
+    stateId,
   );
 
   const xBridges = context.runtime.xBridgesByStateId[stateId];
@@ -848,6 +909,26 @@ const incrementActiveTimers = (
       elapsedMs,
     );
   }
+  (runtime.ir.everyCounters ?? []).forEach((counter, index) => {
+    if (!runtime.stateActive[runtime.ir.states[counter.stateId].activityIndex]) return;
+    runtime.everyPhases[index] = runtime.everyPhases[index] >= counter.ticks ? 1 : runtime.everyPhases[index] + 1;
+  });
+};
+
+const watchedData = (runtime: SemanticRuntime): Record<string, number | boolean> =>
+  Object.fromEntries((runtime.ir.watchedVariables ?? []).map((id) => [id, runtime.data[id]]));
+
+/** Start of a wake-up: the watched values of the previous one and the present ones. */
+const sampleWatched = (runtime: SemanticRuntime): void => {
+  if (runtime.ir.watchedVariables === undefined) return;
+  runtime.watchedPrevious = runtime.watchedCurrent;
+  runtime.watchedCurrent = watchedData(runtime);
+};
+
+/** Initialisation: nothing has changed yet. */
+const initializeWatched = (runtime: SemanticRuntime): void => {
+  runtime.watchedCurrent = watchedData(runtime);
+  runtime.watchedPrevious = runtime.watchedCurrent;
 };
 
 const errorText = (error: SemanticRuntimeError | null): string | null =>
@@ -1009,6 +1090,9 @@ export const createRuntime = (ir: SemanticModel): SemanticRuntime => {
     currentEvent: null,
     changePrev: (ir.changeTriggers ?? []).map(() => false),
     changeEdge: (ir.changeTriggers ?? []).map(() => false),
+    everyPhases: (ir.everyCounters ?? []).map(() => 0),
+    watchedPrevious: {},
+    watchedCurrent: {},
   };
   restoreDataDefaults(runtime);
   return runtime;
@@ -1049,12 +1133,15 @@ export const initializeRuntime = (
   }
   runtime.error = null;
   runtime.traceSequence = 0;
+  runtime.everyPhases.fill(0);
+  initializeWatched(runtime);
   const context: StepContext = { runtime, actions: [] };
   try {
     enterLayerDefault(context, runtime.ir.rootLayerId);
   } catch (error) {
     latchAndEnterFault(context, error);
   }
+  initializeWatched(runtime);
   initializeChangeTriggers(runtime);
   return createTraceFrame(context, 0);
 };
@@ -1084,6 +1171,7 @@ export const stepRuntime = (
 
   try {
     incrementActiveTimers(runtime, timing.logicalMs);
+    sampleWatched(runtime);
     sampleChangeTriggers(runtime);
     executeLayer(context, runtime.ir.rootLayerId);
     if ((runtime.error as SemanticRuntimeError | null)?.code === 'XBRIDGES_NUMERIC') {
@@ -1106,6 +1194,7 @@ export const dispatchRuntime = (
   if (runtime.error !== null) return createTraceFrame(context, 0);
   runtime.currentEvent = enumName;
   try {
+    sampleWatched(runtime);
     sampleChangeTriggers(runtime);
     executeLayer(context, runtime.ir.rootLayerId);
     if ((runtime.error as SemanticRuntimeError | null)?.code === 'XBRIDGES_NUMERIC') {
@@ -1146,11 +1235,13 @@ export const resetRuntime = (
     resetXBState(xBridges);
   }
   runtime.error = null;
+  initializeWatched(runtime);
   try {
     enterLayerDefault(context, runtime.ir.rootLayerId);
   } catch (error) {
     latchAndEnterFault(context, error);
   }
+  initializeWatched(runtime);
   initializeChangeTriggers(runtime);
   return createTraceFrame(context, 0);
 };

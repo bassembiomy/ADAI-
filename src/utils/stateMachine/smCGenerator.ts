@@ -16,6 +16,8 @@ import {
   renderCInitialValue,
   renderCoercedStore,
   renderCType,
+  renderEvery,
+  type CStateScope,
   usesCMath,
   unwrapTopLevelCondition,
   withGuardedDivision,
@@ -123,6 +125,15 @@ const stateNode = (ir: SemanticModel, stateId: string): string =>
 const stateIndex = (ir: SemanticModel, stateId: string): string =>
   cStateIndexSymbol(stateNode(ir, stateId));
 
+/** Undefined for a junction: no state timer runs there. */
+const scopeOf = (ir: SemanticModel, stateId: string | undefined): CStateScope | undefined =>
+  (stateId === undefined || ir.states[stateId] === undefined ? undefined : {
+    stateIndex: stateIndex(ir, stateId),
+    everySlot: (ticks) => ir.everyCounters!.findIndex((counter) => counter.stateId === stateId && counter.ticks === ticks),
+    tickMs: ir.tickMs,
+    hasEvents: (ir.events ?? []).length > 0,
+  });
+
 const xbStateFunction = (
   state: SemanticState,
   phase: 'Init' | 'Enter' | 'Step',
@@ -197,9 +208,10 @@ const renderActions = (
   actions: SemanticState['entryActions'],
   traceLabel: string,
   indent = '    ',
+  stateId?: string,
 ): string => lines(
   actions.map((action) =>
-    renderCAction(action, ir.variables).split('\n')
+    renderCAction(action, ir.variables, scopeOf(ir, stateId)).split('\n')
       .map((row) => `${indent}${row}`).join('\n')).join('\n'),
   actions.length === 0
     ? null
@@ -378,14 +390,18 @@ const renderTransitionEnabled = (
   transition: SemanticTransition,
   timerStateId: string,
 ): string => {
-  const guard = unwrapTopLevelCondition(renderCExpression(transition.guard, ir.variables));
+  const scope = scopeOf(ir, timerStateId);
+  const guard = unwrapTopLevelCondition(renderCExpression(transition.guard, ir.variables, undefined, undefined, scope));
   const threshold = transition.temporalThresholdMs;
   let temporal = 'false';
   if (threshold !== null) {
     // An unsigned timer is never below zero: `>= 0U` is constant.
     temporal = transition.temporalComparison !== 'eq' && threshold === 0
       ? 'true'
-      : `instance->state_timers[${stateIndex(ir, timerStateId)}] ${transition.temporalComparison === 'eq' ? '==' : '>='} ${threshold}U`;
+      : transition.temporalComparison === 'every'
+        ? unwrapTopLevelCondition(renderEvery(threshold / ir.tickMs, scope!))
+        : `instance->state_timers[${stateIndex(ir, timerStateId)}] ${
+          transition.temporalComparison === 'eq' ? '==' : transition.temporalComparison === 'lt' ? '<' : '>='} ${threshold}U`;
   }
   let base: string;
   switch (transition.triggerMode) {
@@ -500,6 +516,9 @@ const renderEnteredStatements = (
   return lines(
     `${indent}instance->state_active[${stateIndex(ir, stateId)}] = true;`,
     `${indent}instance->state_timers[${stateIndex(ir, stateId)}] = 0U;`,
+    ...(ir.everyCounters ?? []).map((counter, slot) => (counter.stateId === stateId
+      ? `${indent}instance->every_phase[${slot}U] = 0U;`
+      : null)),
     state.activeSlot >= 0
       ? `${indent}instance->active_states[${state.activeSlot}U] = ${stateNode(ir, stateId)};`
       : null,
@@ -788,6 +807,7 @@ const renderCommitRoute = (
       ir.transitions[transitionId].actions,
       `transition:${transitionId}`,
       indent,
+      transition.sourceStateId,
     );
     if (actionCode) statements.push(actionCode);
   }
@@ -1080,12 +1100,44 @@ const createCoreFunctions = (ir: SemanticModel, index: RenderIndex): CoreFunctio
   return core;
 };
 
+/**
+ * Removes the private functions no public function reaches: a function is requested while a caller is rendered, and the
+ * caller can then drop the call (a transition that is always taken). An unused static function fails a -Werror build.
+ * The trace comment of a state stays.
+ */
+const pruneUnreached = (definitions: string[], roots: readonly string[]): void => {
+  const nameOf = (code: string): string | undefined => /^static void (\w+)\(/m.exec(code)?.[1];
+  const byName = new Map(definitions.flatMap((code) => {
+    const name = nameOf(code);
+    return name === undefined ? [] : [[name, code] as const];
+  }));
+  const reached = new Set<string>();
+  const pending = [...roots];
+  while (pending.length > 0) {
+    for (const [, name] of pending.pop()!.matchAll(/\b(\w+)\(/g)) {
+      const code = byName.get(name);
+      if (code === undefined || reached.has(name)) continue;
+      reached.add(name);
+      pending.push(code);
+    }
+  }
+  const kept = definitions.flatMap((code) => {
+    const name = nameOf(code);
+    if (name === undefined || reached.has(name)) return [code];
+    const rows = code.trimEnd().split('\n');
+    return rows[0].startsWith('/* TRACE-BEGIN:')
+      ? [lines(rows[0], '/* Never reached in a wake-up: no function. */', rows[rows.length - 1])]
+      : [];
+  });
+  definitions.splice(0, definitions.length, ...kept);
+};
+
 /** A term of a condition: `[C expression or Boolean variable id, value it must have, is a variable]`. */
 type Literal = [string, boolean, boolean];
 type Conjunction = Literal[];
 
 /** The route's condition as a conjunction of terms without side effects; null when it has another shape. */
-const booleanConjunction = (ir: SemanticModel, route: SemanticTransitionRoute): Conjunction | null => {
+const booleanConjunction = (ir: SemanticModel, route: SemanticTransitionRoute, stateId: string): Conjunction | null => {
   const literals: Conjunction = [];
   const isBool = (name: string): boolean => ir.variables[name]?.type === 'bool';
   const variable = (name: string, value: boolean): boolean => literals.push([name, value, true]) > 0;
@@ -1104,7 +1156,7 @@ const booleanConjunction = (ir: SemanticModel, route: SemanticTransitionRoute): 
     }
     // Any other comparison is one opaque term.
     if (node.operator === '||') return false;
-    const text = unwrapTopLevelCondition(renderCExpression(node, ir.variables));
+    const text = unwrapTopLevelCondition(renderCExpression(node, ir.variables, undefined, undefined, scopeOf(ir, stateId)));
     return !conditionCanFault(text) && literals.push([text, true, false]) > 0;
   };
   const plain = route.transitionIds.every((id) => {
@@ -1143,7 +1195,7 @@ const transitionBranches = (
   const earlier: Conjunction[] = [];
   for (const { transition, route } of candidates) {
     let enabled = renderRouteEnabled(ir, route, stateId);
-    const conjunction = booleanConjunction(ir, route);
+    const conjunction = booleanConjunction(ir, route, stateId);
     if (conjunction !== null) {
       // A term whose negation completes an earlier condition that was not taken is true here.
       const needed = undecidedTerms(conjunction, earlier);
@@ -1346,6 +1398,13 @@ export const renderConfigHeader = (ir: SemanticModel): string => {
         `    ${renderCType(variable.type)} ${variable.cName};`).join('\n'),
     '} SM_Data_t;',
     '',
+    ...(ir.watchedVariables === undefined ? [] : [
+      '/* Variables hasChanged... watches, sampled at the start of each wake-up. */',
+      'typedef struct {',
+      ...ir.watchedVariables.map((id) => `    ${renderCType(ir.variables[id].type)} ${ir.variables[id].cName};`),
+      '} SM_Watched_t;',
+      '',
+    ]),
     'struct ADIA_Instance {',
     '    SM_Data_t data;',
     ...renderXBInstanceMembers(ir).map((member) => `    ${member}`),
@@ -1355,6 +1414,11 @@ export const renderConfigHeader = (ir: SemanticModel): string => {
       : []),
     '    bool state_active[SM_NUM_STATES + 1U];',
     '    uint32_t state_timers[SM_NUM_STATES + 1U];',
+    ...(ir.everyCounters === undefined ? [] : [`    uint32_t every_phase[${ir.everyCounters.length}U];`]),
+    ...(ir.watchedVariables === undefined ? [] : [
+      '    SM_Watched_t watched_previous;',
+      '    SM_Watched_t watched_current;',
+    ]),
     ...(hasHistoryJunction(ir) ? ['    bool deep_history[SM_NUM_LAYERS][SM_NUM_STATES + 1U];'] : []),
     '    SM_Error_t error_status;',
     '    bool fault_latched;',
@@ -1425,6 +1489,10 @@ export const renderCoreHeader = (
           ? 'double SM_Coerce_Integer(ADIA_Instance_t *instance, double value, double minimum, double maximum, bool fault_on_overflow);'
           : name === 'SM_Coerce_Real'
             ? 'double SM_Coerce_Real(ADIA_Instance_t *instance, double value, bool single_precision, bool fault_on_overflow);'
+          : name === 'SM_Min' || name === 'SM_Max'
+            ? `double ${name}(double left, double right);`
+          : name === 'SM_Round'
+            ? 'double SM_Round(double value);'
             : `double ${name}(ADIA_Instance_t *instance, double dividend, double divisor);`)),
       ]
       : []),
@@ -1493,7 +1561,7 @@ const renderUserLogicBody = (ir: SemanticModel): string => lines(
     ...userActions(state).map(({ suffix, label, actions }) => lines(
       `void ${cStateActionSymbol(stateNode(ir, state.id), suffix)}(ADIA_Instance_t *instance)`,
       '{',
-      renderActions(ir, actions, `${label}:${stateActionLabel(state)}`),
+      renderActions(ir, actions, `${label}:${stateActionLabel(state)}`, '    ', state.id),
       '}',
     )),
   ])),
@@ -1934,6 +2002,54 @@ export const renderMcalTestStubs = (): string => lines(
 );
 
 const ARITHMETIC_HELPERS: Readonly<Record<string, readonly string[]>> = {
+  SM_Min: [
+  '/* A NaN operand gives NaN. */',
+  'double SM_Min(double left, double right)',
+  '{',
+  '    double result;',
+  '    if (left < right) {',
+  '        result = left;',
+  '    } else if (right <= left) {',
+  '        result = right;',
+  '    } else {',
+  '        result = left + right;',
+  '    }',
+  '    return result;',
+  '}',
+  '',
+  ],
+  SM_Max: [
+  '/* A NaN operand gives NaN. */',
+  'double SM_Max(double left, double right)',
+  '{',
+  '    double result;',
+  '    if (left > right) {',
+  '        result = left;',
+  '    } else if (right >= left) {',
+  '        result = right;',
+  '    } else {',
+  '        result = left + right;',
+  '    }',
+  '    return result;',
+  '}',
+  '',
+  ],
+  SM_Round: [
+  '/* C99 round(): halves away from zero (C90 has no round). */',
+  'double SM_Round(double value)',
+  '{',
+  '    const double magnitude = fabs(value);',
+  '    double result = floor(magnitude);',
+  '    if ((magnitude - result) >= 0.5) {',
+  '        result += 1.0;',
+  '    }',
+  '    if (value < 0.0) {',
+  '        result = -result;',
+  '    }',
+  '    return result;',
+  '}',
+  '',
+  ],
   SM_Div: [
   'double SM_Div(ADIA_Instance_t *instance, double dividend, double divisor)',
   '{',
@@ -2020,13 +2136,16 @@ const ARITHMETIC_HELPERS: Readonly<Record<string, readonly string[]>> = {
 };
 
 const renderGuardedArithmetic = (used: readonly string[]): string[] => (used.length === 0 ? [] : [
-  'static void SM_Latch_Arithmetic(ADIA_Instance_t *instance)',
-  '{',
-  '    if (instance->error_status == SM_ERR_NONE) {',
-  '        instance->error_status = SM_ERR_ARITHMETIC;',
-  '    }',
-  '}',
-  '',
+  // Only the helpers that can fault latch: a chart with min / max alone would leave the function unused.
+  ...(used.some((name) => ARITHMETIC_HELPERS[name].some((row) => row.includes('SM_Latch_Arithmetic'))) ? [
+    'static void SM_Latch_Arithmetic(ADIA_Instance_t *instance)',
+    '{',
+    '    if (instance->error_status == SM_ERR_NONE) {',
+    '        instance->error_status = SM_ERR_ARITHMETIC;',
+    '    }',
+    '}',
+    '',
+  ] : []),
   ...used.flatMap((name) => ARITHMETIC_HELPERS[name]),
 ]);
 
@@ -2155,6 +2274,10 @@ export const renderCoreSource = (
     ).trimEnd();
   const rootEnter = core.enterLayer(rootLayer.id);
   const rootExecute = core.executeLayer(rootLayer.id);
+  pruneUnreached(core.definitions, [
+    ...[rootExit, rootEnter, rootExecute].map((name) => (name === null ? '' : `${name}(`)),
+    faultEntry,
+  ]);
   const changeTriggers = ir.changeTriggers ?? [];
   const changeHelpers = changeTriggers.length === 0
     ? []
@@ -2180,6 +2303,46 @@ export const renderCoreSource = (
       '}',
       '',
     ];
+  const everyCounters = ir.everyCounters ?? [];
+  const watched = (ir.watchedVariables ?? []).map((id) => ir.variables[id].cName);
+  const wakeUpHelpers = [
+    ...(everyCounters.length === 0 ? [] : [
+      '/* every(): the phase of each counter whose state is active advances by one tick, 1..period. */',
+      'static void SM_Advance_Every(ADIA_Instance_t *instance)',
+      '{',
+      ...everyCounters.flatMap((counter, slot) => [
+        `    if (instance->state_active[${stateIndex(ir, counter.stateId)}]) {`,
+        `        if (instance->every_phase[${slot}U] >= ${counter.ticks}U) {`,
+        `            instance->every_phase[${slot}U] = 1U;`,
+        '        } else {',
+        `            instance->every_phase[${slot}U] += 1U;`,
+        '        }',
+        '    }',
+      ]),
+      '}',
+      '',
+    ]),
+    ...(watched.length === 0 ? [] : [
+      '/* hasChanged(): the watched values at the start of the previous and of this wake-up. */',
+      'static void SM_Sample_Watched(ADIA_Instance_t *instance)',
+      '{',
+      ...watched.flatMap((member) => [
+        `    instance->watched_previous.${member} = instance->watched_current.${member};`,
+        `    instance->watched_current.${member} = instance->data.${member};`,
+      ]),
+      '}',
+      '',
+      '/* At initialisation nothing has changed. */',
+      'static void SM_Init_Watched(ADIA_Instance_t *instance)',
+      '{',
+      ...watched.flatMap((member) => [
+        `    instance->watched_current.${member} = instance->data.${member};`,
+        `    instance->watched_previous.${member} = instance->data.${member};`,
+      ]),
+      '}',
+      '',
+    ]),
+  ];
   const faultHelpers = lines(
     faultEntry === '' ? null : lines(
       'static void SM_Enter_Safe_State(ADIA_Instance_t *instance)',
@@ -2244,6 +2407,7 @@ export const renderCoreSource = (
     '        instance->fault_latched = false;',
   );
   const enterRoot = rootEnter === null ? null : `${rootEnter}(instance);`;
+  const initWatched = (indent: string): string | null => (watched.length === 0 ? null : `${indent}SM_Init_Watched(instance);`);
   /** The single exit of a public function: `result` starts as the null-instance answer. */
   const guardedFunction = (
     signature: string,
@@ -2288,6 +2452,7 @@ export const renderCoreSource = (
     '}',
   ).trimEnd();
   const execute = joinCode(
+    watched.length > 0 ? '                SM_Sample_Watched(instance);' : null,
     changeTriggers.length > 0 ? '                SM_Sample_Change_Triggers(instance);' : null,
     rootExecute === null ? null : `                ${rootExecute}(instance);`,
   );
@@ -2365,6 +2530,7 @@ export const renderCoreSource = (
     core.definitions.join('\n'),
     faultHelpers,
     '',
+    ...wakeUpHelpers,
     ...changeHelpers,
     ...guardedFunction('SM_Error_t SM_Init(ADIA_Instance_t *instance)', loopDeclarations, joinCode(
       '        (void)memset(instance, 0, sizeof(*instance));',
@@ -2378,7 +2544,9 @@ export const renderCoreSource = (
       '        if (instance->error_status != SM_ERR_NONE) {',
       '            result = SM_ERR_CONFIGURATION;',
       '        } else {',
+      initWatched('            '),
       enterRoot === null ? null : `            ${enterRoot}`,
+      initWatched('            '),
       core.faults.init
         ? joinCode(
           '            if (instance->error_status != SM_ERR_NONE) {',
@@ -2403,7 +2571,9 @@ export const renderCoreSource = (
       ...xbInits,
       ...initialData,
       clearState,
+      initWatched('        '),
       enterRoot === null ? null : `        ${enterRoot}`,
+      initWatched('        '),
       changeTriggers.length > 0 ? '        SM_Init_Change_Triggers(instance);' : null,
       '        result = SM_WriteOutputs(instance);',
     )),
@@ -2430,6 +2600,7 @@ export const renderCoreSource = (
             '                    }',
           ),
         '                }',
+        everyCounters.length > 0 ? '                SM_Advance_Every(instance);' : null,
         execute,
         afterExecute,
       )),
@@ -2539,7 +2710,16 @@ export const renderCoreSource = (
     ...testSetter('SM_Error_t SM_Test_SetStateActive(ADIA_Instance_t *instance, SM_Node_t state, bool active)',
       '(state <= SM_NODE_INVALID) || ((uint32_t)state > SM_NUM_STATES)', 'instance->state_active[(uint32_t)state] = active;'),
     ...testSetter('SM_Error_t SM_Test_SetStateTimer(ADIA_Instance_t *instance, SM_Node_t state, uint32_t timer_ms)',
-      '(state <= SM_NODE_INVALID) || ((uint32_t)state > SM_NUM_STATES)', 'instance->state_timers[(uint32_t)state] = timer_ms;'),
+      '(state <= SM_NODE_INVALID) || ((uint32_t)state > SM_NUM_STATES)', joinCode(
+        'instance->state_timers[(uint32_t)state] = timer_ms;',
+        // The every() counters stand where that many ticks in the state would have put them.
+        ...everyCounters.map((counter, slot) => joinCode(
+          `        if (state == ${stateNode(ir, counter.stateId)}) {`,
+          `            instance->every_phase[${slot}U] = ((timer_ms / SM_TICK_MS) == 0U) ? 0U`,
+          `                : ((((timer_ms / SM_TICK_MS) - 1U) % ${counter.ticks}U) + 1U);`,
+          '        }',
+        )),
+      )),
     ...(history
       ? [
         ...testSetter('SM_Error_t SM_Test_SetHistoryState(ADIA_Instance_t *instance, uint32_t slot, SM_Node_t state)',

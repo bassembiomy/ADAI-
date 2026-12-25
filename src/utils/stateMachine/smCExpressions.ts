@@ -1,5 +1,6 @@
 import type { VariableType } from '../../types/sm_types';
-import type { ActionNode, ExpressionNode } from './smExpressions';
+import { expressionChildren, type ActionNode, type ExpressionNode, type TemporalNode } from './smExpressions';
+import { cStateEnumName, cStateIndexSymbol } from './smCIdentifierPolicy';
 import type { SemanticVariable } from './smSemanticModel';
 import { getTypeBounds } from './smTypedValue';
 
@@ -12,6 +13,52 @@ const UNSIGNED_TYPES = new Set<VariableType>([
 ]);
 
 const FLOAT_TYPES = new Set<VariableType>(['float', 'single']);
+
+/** The state in whose wake-up an expression runs: its timer and `every` counters. */
+export interface CStateScope {
+  /** Index macro of the state. */
+  readonly stateIndex: string;
+  /** Slot in `every_phase` of the counter of this period. */
+  everySlot(ticks: number): number;
+  readonly tickMs: number;
+  readonly hasEvents: boolean;
+}
+
+let stateScope: CStateScope | undefined;
+
+const withScope = <T>(scope: CStateScope | undefined, body: () => T): T => {
+  const previous = stateScope;
+  stateScope = scope;
+  try {
+    return body();
+  } finally {
+    stateScope = previous;
+  }
+};
+
+/** A rising count of the `every` counter; false in an event wake-up, in which no time passes. */
+export const renderEvery = (ticks: number, scope: CStateScope): string => {
+  const phase = `(instance->every_phase[${scope.everySlot(ticks)}U] == ${ticks}U)`;
+  return scope.hasEvents ? `(${phase} && (instance->current_event == SM_EVT_NONE))` : phase;
+};
+
+const renderTemporal = (node: TemporalNode): string => {
+  // Without a state (only while scanning for divisions) the text must not compile.
+  if (stateScope === undefined) return 'SM_NO_STATE_TIMER';
+  const timer = `instance->state_timers[${stateScope.stateIndex}]`;
+  switch (node.operator) {
+    case 'before': return `(${timer} < ${node.limitMs}U)`;
+    case 'after': return `(${timer} >= ${node.limitMs}U)`;
+    case 'every': return renderEvery(node.limitMs! / stateScope.tickMs, stateScope);
+    case 'elapsed': return `((double)${timer} / 1000.0)`;
+    case 'count':
+      if (node.unit === 'msec') return `((double)${timer})`;
+      return `floor((double)${timer} / ${node.unit === 'sec' ? '1000.0' : '(double)SM_TICK_MS'})`;
+  }
+};
+
+const isBooleanNode = (node: ExpressionNode): boolean => node.kind === 'stateActive' || node.kind === 'changed'
+  || (node.kind === 'temporal' && node.operator !== 'count' && node.operator !== 'elapsed');
 
 const variableType = (
   node: ExpressionNode,
@@ -51,16 +98,9 @@ export const withGuardedDivision = <T>(enabled: boolean, body: () => T): T => {
   }
 };
 
-export const expressionHasDivision = (node: ExpressionNode): boolean => {
-  switch (node.kind) {
-    case 'binary':
-      return node.operator === '/' || node.operator === '%'
-        || expressionHasDivision(node.left) || expressionHasDivision(node.right);
-    case 'unary': return expressionHasDivision(node.operand);
-    case 'call': return expressionHasDivision(node.argument);
-    default: return false;
-  }
-};
+export const expressionHasDivision = (node: ExpressionNode): boolean =>
+  (node.kind === 'binary' && (node.operator === '/' || node.operator === '%'))
+  || expressionChildren(node).some(expressionHasDivision);
 
 /** A C floating constant: `1e+30` is one, `1e+30.0` is not. */
 const realText = (value: number): string => {
@@ -98,6 +138,7 @@ const literalFits = (value: number, type: VariableType): boolean => {
 
 const isBooleanOperand = (node: ExpressionNode, variables: Readonly<Record<string, SemanticVariable>>): boolean =>
   (node.kind === 'literal' && typeof node.value === 'boolean')
+  || isBooleanNode(node)
   || (node.kind === 'variable' && variableType(node, variables) === 'bool')
   || (node.kind === 'binary' && (COMPARISONS.has(node.operator) || node.operator === '&&' || node.operator === '||'))
   || (node.kind === 'unary' && node.operator === '!');
@@ -139,6 +180,12 @@ export const expressionNeedsModelArithmetic = (
       ? signedLiteral(node) === null
       : expressionNeedsModelArithmetic(node.operand, variables);
     case 'call': return true;
+    case 'temporal': return node.operator === 'count' || node.operator === 'elapsed';
+    case 'changed': {
+      const watched: ExpressionNode = { kind: 'variable', name: node.name, cName: node.cName };
+      return expressionChildren(node).some((value) => expressionNeedsModelArithmetic(value, variables)
+        || !comparesNatively(watched, value, variables));
+    }
     default: return false;
   }
 };
@@ -179,6 +226,8 @@ const renderLiteral = (
   }
   return String(value);
 };
+
+const C_FUNCTION_NAMES: Readonly<Record<string, string>> = { min: 'SM_Min', max: 'SM_Max', round: 'SM_Round' };
 
 const doubleOperand = (node: ExpressionNode, rendered: string): string =>
   (node.kind === 'literal' && typeof node.value === 'number' ? doubleLiteralText(node.value) : rendered);
@@ -229,17 +278,30 @@ const renderNode = (
         variableType(node.operand, variables) ?? expectedType,
         resolveVariable,
       )})`;
-    case 'call':
-      if (guardedDivision) {
-        const argument = renderNode(node.argument, variables, variableType(node.argument, variables) ?? expectedType, resolveVariable);
-        return `${node.functionName === 'abs' ? 'fabs' : node.functionName}((double)(${doubleOperand(node.argument, argument)}))`;
-      }
-      return `${node.functionName}(${renderNode(
-        node.argument,
-        variables,
-        variableType(node.argument, variables) ?? expectedType,
-        resolveVariable,
-      )})`;
+    case 'call': {
+      const args = expressionChildren(node).map((argument) => {
+        const rendered = renderNode(argument, variables, variableType(argument, variables) ?? expectedType, resolveVariable);
+        return guardedDivision ? `(double)(${doubleOperand(argument, rendered)})` : rendered;
+      });
+      const name = node.functionName === 'abs' && guardedDivision ? 'fabs'
+        : C_FUNCTION_NAMES[node.functionName] ?? node.functionName;
+      return `${name}(${args.join(', ')})`;
+    }
+    case 'temporal':
+      return renderTemporal(node);
+    case 'stateActive':
+      return `instance->state_active[${cStateIndexSymbol(cStateEnumName(node.stateId))}]`;
+    case 'changed': {
+      const member = variables[node.name]?.cName ?? node.cName;
+      const differs = `(instance->watched_previous.${member} != instance->watched_current.${member})`;
+      const value = node.from ?? node.to;
+      if (value === undefined) return differs;
+      const watched: ExpressionNode = { kind: 'variable', name: node.name, cName: node.cName };
+      const sample = `instance->watched_${node.from !== undefined ? 'previous' : 'current'}.${member}`;
+      const compare = renderNode({ kind: 'binary', operator: '==', left: watched, right: value }, variables, expectedType,
+        (item) => (item === watched ? sample : resolveVariable?.(item)));
+      return `(${differs} && ${compare})`;
+    }
   }
 };
 
@@ -250,7 +312,8 @@ export const renderCExpression = (
   resolveVariable?: (
     node: Extract<ExpressionNode, { kind: 'variable' }>,
   ) => string | undefined,
-): string => renderNode(node, variables, expectedType, resolveVariable);
+  scope?: CStateScope,
+): string => withScope(scope, () => renderNode(node, variables, expectedType, resolveVariable));
 
 const cType = (type: VariableType): string => {
   switch (type) {
@@ -272,7 +335,7 @@ const cType = (type: VariableType): string => {
 };
 
 /** The C math functions of an expression or a helper; a file that calls one includes <math.h>. */
-export const usesCMath = (source: string): boolean => /\b(?:sin|cos|exp|sqrt|fabs|fmod|trunc)\(/.test(source);
+export const usesCMath = (source: string): boolean => /\b(?:sin|cos|exp|sqrt|fabs|fmod|trunc|tan|log|pow|atan2|floor|ceil)\(/.test(source);
 
 /** Store of a model value into `store`: saturates or faults by the policy, and nothing is stored after a fault. */
 export const renderCoercedStore = (
@@ -301,6 +364,7 @@ export const renderCoercedStore = (
 export const renderCAction = (
   action: ActionNode,
   variables: Readonly<Record<string, SemanticVariable>>,
+  scope?: CStateScope,
 ): string => {
   const target = variables[action.target];
   if (target === undefined) {
@@ -310,7 +374,7 @@ export const renderCAction = (
   const literal = trivial ? signedLiteral(action.value) : null;
   const value = literal !== null
     ? renderLiteral(literal, target.type)
-    : renderCExpression(action.value, variables, target.type);
+    : renderCExpression(action.value, variables, target.type, undefined, scope);
   const store = `instance->data.${target.cName}`;
   if (!guardedDivision) {
     return `${store} = (${cType(target.type)})(${value});`;

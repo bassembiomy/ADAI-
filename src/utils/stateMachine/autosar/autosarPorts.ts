@@ -1,5 +1,5 @@
 import type { VariableType } from '../../../types/sm_types';
-import type { ExpressionNode } from '../smExpressions';
+import { expressionChildren, type ExpressionNode } from '../smExpressions';
 import type { SemanticModel } from '../smSemanticModel';
 
 /** Invalid-input policy of a required port (`SMInvalidInputPolicy` of the model's verification configuration). */
@@ -121,7 +121,9 @@ const collectReads = (node: ExpressionNode, reads: Set<string>): void => {
       collectReads(node.operand, reads);
       break;
     case 'call':
-      collectReads(node.argument, reads);
+    case 'changed':
+      if (node.kind === 'changed') reads.add(node.name);
+      expressionChildren(node).forEach((child) => collectReads(child, reads));
       break;
     default:
       break;

@@ -542,6 +542,20 @@ export const arithmeticContract = (helpers: readonly string[]): SMTestOperation 
     expect('0.0', 'SM_Coerce_Real(&instance, huge_value, false, false)', true);
     expect('0.0', 'SM_Coerce_Real(&instance, not_a_number, true, false)', true);
   }
+  // min, max and round cannot fault: each side of their decisions.
+  if (helpers.includes('SM_Min')) {
+    expect('1.0', 'SM_Min(1.0, 2.0)', false);
+    expect('1.0', 'SM_Min(2.0, 1.0)', false);
+  }
+  if (helpers.includes('SM_Max')) {
+    expect('2.0', 'SM_Max(2.0, 1.0)', false);
+    expect('2.0', 'SM_Max(1.0, 2.0)', false);
+  }
+  if (helpers.includes('SM_Round')) {
+    expect('3.0', 'SM_Round(2.5)', false);
+    expect('-3.0', 'SM_Round(-2.5)', false);
+    expect('2.0', 'SM_Round(2.25)', false);
+  }
   return code([], ...rows);
 };
 
@@ -652,13 +666,15 @@ export const independencePairs = (
   if (atoms.length < 2) return [];
   const runtime = createRuntime(ir);
   const initial = Object.fromEntries(Object.values(ir.variables).map((v) => [v.id, v.initialValue]));
+  // Temporal operators read the timer of the source state.
+  const stateId = ir.states[transition.sourceStateId] === undefined ? undefined : transition.sourceStateId;
   const rows = assignments.flatMap((assignment) => {
     runtime.data = { ...initial, ...Object.fromEntries(assignment) };
     try {
       return [{
         assignment,
-        values: atoms.map((atom) => Boolean(evaluateExpression(runtime, atom))),
-        decision: Boolean(evaluateExpression(runtime, transition.guard)),
+        values: atoms.map((atom) => Boolean(evaluateExpression(runtime, atom, stateId))),
+        decision: Boolean(evaluateExpression(runtime, transition.guard, stateId)),
       }];
     } catch {
       return [];

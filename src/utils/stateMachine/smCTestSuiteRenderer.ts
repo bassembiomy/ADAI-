@@ -105,7 +105,13 @@ const renderOperation = (
     }
     case 'set-timer': {
       const idx = resolveStateIndex(ir, op.stateId);
-      return `    instance.state_timers[${idx}] = (uint32_t)${u32Literal(op.valueMs)};`;
+      // The every() counters stand where that many ticks in the state would have put them.
+      const counters = (ir.everyCounters ?? []).flatMap((counter, slot) => {
+        if (counter.stateId !== op.stateId) return [];
+        const ticks = Math.floor(op.valueMs / ir.tickMs);
+        return [`\n    instance.every_phase[${slot}U] = ${ticks === 0 ? 0 : ((ticks - 1) % counter.ticks) + 1}U;`];
+      });
+      return `    instance.state_timers[${idx}] = (uint32_t)${u32Literal(op.valueMs)};${counters.join('')}`;
     }
     case 'repeat-step': {
       const delta = op.deltaMs !== undefined ? String(op.deltaMs) : 'SM_TICK_MS';

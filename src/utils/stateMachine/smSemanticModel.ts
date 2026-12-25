@@ -99,7 +99,14 @@ export interface SemanticTransition {
   /** Index into `SemanticModel.changeTriggers` of the change trigger of this transition. */
   changeIndex?: number;
   /** `ge` (default): state time >= threshold (`after`); `eq`: state time == threshold (`at`). */
-  temporalComparison?: 'ge' | 'eq';
+  /** `lt`: state time < threshold (`before`); `every`: the period counter of the source state has wrapped. */
+  temporalComparison?: 'ge' | 'eq' | 'lt' | 'every';
+}
+
+/** Phase counter of one `every` period of one state. */
+export interface SemanticEveryCounter {
+  stateId: string;
+  ticks: number;
 }
 
 export interface SemanticEvent {
@@ -194,6 +201,10 @@ export interface SemanticModel {
   events?: SemanticEvent[];
   /** Change triggers `when(expr)` in transition order (absent when the chart has none). */
   changeTriggers?: SemanticChangeTrigger[];
+  /** `every` counters by state and period (absent when the chart has none). */
+  everyCounters?: SemanticEveryCounter[];
+  /** Ids of the variables hasChanged... watches (absent when the chart has none). */
+  watchedVariables?: string[];
   verification: ResolvedSMVerificationConfig;
 }
 

@@ -1,3 +1,4 @@
+import { timerLabelText } from '../../../utils/stateMachine/transitionView';
 import type { SysmlRepository } from '../../../engine/sysml/model';
 import { diagramFrameLabel } from '../../sysml/diagramFrame';
 import { actorGeneralizationIds } from '../../../engine/sysml/useCases';
@@ -1137,7 +1138,7 @@ ${groupTable('Requirements not assigned to a block', unassigned)}
         head: ['Source &#8594; target', 'Guard', 'Action'],
         rows: layerTransitions.map(t => [
           `${esc(nameOf(t.sourceId))} &#8594; ${esc(nameOf(t.targetId))}`,
-          t.condition ? `<code>[${esc(t.condition)}]</code>` : t.afterTicks != null ? `<code>after(${esc(String(t.afterTicks))})</code>` : dash,
+          t.condition ? `<code>[${esc(t.condition)}]</code>` : t.afterTicks != null ? `<code>${esc(timerLabelText(t))}</code>` : dash,
           t.action ? `<code>${esc(t.action)}</code>` : dash,
         ]),
       });

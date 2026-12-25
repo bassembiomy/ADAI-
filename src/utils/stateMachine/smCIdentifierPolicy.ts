@@ -151,3 +151,7 @@ export function cStateActionSymbol(enumName: string, phase: 'Entry' | 'Exit' | '
 export function cMcalChannelMacro(channelId: string): string {
   return limitCIdentifierLength(`MCAL_CH_${toCIdentifier(channelId).toUpperCase()}`);
 }
+
+/** The C enumerator of a state (the semantic builder and the in() operator of expressions name it the same way). */
+export const cStateEnumName = (stateId: string): string =>
+  limitCIdentifierLength(`SM_ST_${toCIdentifier(stateId).toUpperCase()}`);

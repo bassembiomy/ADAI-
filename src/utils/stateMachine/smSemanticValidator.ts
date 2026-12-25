@@ -7,6 +7,7 @@ import {
   resolveEventName,
   unwrapChangeExpression,
 } from './smEventTriggers';
+import { panelTimerMs } from './smTiming';
 import { resolveCallTriggerOperation } from './smCallTriggerOperations';
 import type {
   JunctionData,
@@ -19,6 +20,12 @@ import {
   parseActions,
   parseCondition,
   parseInternalTransitions,
+  createStateResolver,
+  expressionChildren,
+  expressionNodes,
+  temporalLimitMs,
+  temporalOperatorName,
+  type StateResolver,
   toCIdentifier,
 } from './smExpressions';
 import type {
@@ -122,8 +129,19 @@ const inferExpressionType = (
     return operand === 'number' ? 'number' : null;
   }
   if (expression.kind === 'call') {
-    const arg = inferExpressionType(expression.argument, symbolTypes);
-    return arg === 'number' ? 'number' : null;
+    return expressionChildren(expression).every((argument) => inferExpressionType(argument, symbolTypes) === 'number')
+      ? 'number'
+      : null;
+  }
+  if (expression.kind === 'temporal') {
+    return expression.operator === 'count' || expression.operator === 'elapsed' ? 'number' : 'boolean';
+  }
+  if (expression.kind === 'stateActive') return 'boolean';
+  if (expression.kind === 'changed') {
+    const watched = symbolTypes.get(expression.name) ?? null;
+    return expressionChildren(expression).every((value) => inferExpressionType(value, symbolTypes) === watched)
+      ? 'boolean'
+      : null;
   }
   if (expression.kind === 'binary') {
     const left = inferExpressionType(expression.left, symbolTypes);
@@ -505,7 +523,10 @@ const validateUnsupported = (model: StateMachineModelV4): ModelDiagnostic[] => {
     const time = transition.trigger?.kind === 'time'
       ? parseTimeTrigger(transition.trigger.expression ?? '', model.tickMs)
       : null;
-    if (timerTooLong(transition.afterTicks, model.tickMs) || (time?.ok === true && time.thresholdMs > MAX_TIMER_MS)) {
+    const panelMs = typeof transition.afterTicks === 'number'
+      ? panelTimerMs(transition.afterTicks, transition.temporalUnit ?? 'tick', model.tickMs)
+      : 0;
+    if (panelMs > MAX_TIMER_MS || (time?.ok === true && time.thresholdMs > MAX_TIMER_MS)) {
       diagnostics.push(tooLong(transition.id));
     }
   }
@@ -662,18 +683,32 @@ const validateTransitionPaths = (
         transition.id,
       ));
     }
-    if (
-      transition.afterTicks !== null
-      && (
-        !Number.isInteger(transition.afterTicks)
-        || transition.afterTicks <= 0
-      )
-    ) {
+    const operator = transition.temporalOperator ?? 'after';
+    const unit = transition.temporalUnit ?? 'tick';
+    if (!['after', 'before', 'every'].includes(operator) || !['tick', 'msec', 'sec'].includes(unit)) {
       diagnostics.push(diagnostic(
-        'TEMPORAL_THRESHOLD_INVALID',
-        `Transition '${transition.id}' has invalid afterTicks '${transition.afterTicks}'.`,
+        'TEMPORAL_OPERATOR_INVALID',
+        `Transition '${transition.id}' has an unknown timer operator or unit ('${operator}', '${unit}').`,
         transition.id,
       ));
+    } else if (transition.afterTicks !== null) {
+      const ms = panelTimerMs(transition.afterTicks, unit, model.tickMs);
+      // Seconds may be written with decimals; ticks and milliseconds are whole numbers.
+      if (!(transition.afterTicks > 0) || (unit !== 'sec' && !Number.isInteger(transition.afterTicks)) || !Number.isInteger(ms)) {
+        diagnostics.push(diagnostic(
+          'TEMPORAL_THRESHOLD_INVALID',
+          unit === 'tick' && operator === 'after'
+            ? `Transition '${transition.id}' has invalid afterTicks '${transition.afterTicks}'.`
+            : `Transition '${transition.id}' has an invalid time '${transition.afterTicks}' for ${operator} in ${unit}.`,
+          transition.id,
+        ));
+      } else if (unit !== 'tick' && model.tickMs > 0 && ms % model.tickMs !== 0) {
+        diagnostics.push(diagnostic(
+          'TEMPORAL_THRESHOLD_INVALID',
+          `Transition '${transition.id}': ${operator}(${transition.afterTicks}, ${unit}) is not a whole number of ticks (tick = ${model.tickMs} ms).`,
+          transition.id,
+        ));
+      }
     }
     if (
       !knownIds.has(transition.sourceId)
@@ -948,6 +983,9 @@ const validateMappings = (
           mapping.conversionExpr,
           new Set(['x']),
         );
+        if (expressionNodes(conversion).some((node) => node.kind === 'temporal' || node.kind === 'stateActive' || node.kind === 'changed')) {
+          throw new SyntaxError('a conversion may use x, constants and functions only');
+        }
         const variable = variablesById.get(variableId);
         const variableType: SemanticValueType =
           variable?.type === 'bool' ? 'boolean' : 'number';
@@ -1025,6 +1063,53 @@ const validateExpressions = (
     symbolTypes.set(variable.name, type);
   }
 
+  const resolveState: StateResolver = createStateResolver(model);
+
+  /** Time limits must be executable; `forbidden` names a place where no state timer runs. */
+  const checkTemporal = (expression: ExpressionNode, elementId: string, forbidden: string | null): void => {
+    for (const node of expressionNodes(expression)) {
+      if (node.kind !== 'temporal') continue;
+      const name = temporalOperatorName(node);
+      if (forbidden !== null) {
+        diagnostics.push(diagnostic(
+          'TEMPORAL_OPERATOR_CONTEXT',
+          `${name}(...) on '${elementId}' cannot be used in ${forbidden}: no state is active there.`,
+          elementId,
+        ));
+        continue;
+      }
+      if (node.amount === undefined || !(model.tickMs > 0)) continue;
+      const ms = temporalLimitMs(node, model.tickMs);
+      if (ms > MAX_TIMER_MS) {
+        diagnostics.push(diagnostic(
+          'TEMPORAL_THRESHOLD_TOO_LARGE',
+          `The time of ${name}(...) on '${elementId}' exceeds the 32-bit millisecond timer (${MAX_TIMER_MS} ms).`,
+          elementId,
+        ));
+      } else if (ms % model.tickMs !== 0) {
+        diagnostics.push(diagnostic(
+          'TEMPORAL_THRESHOLD_INVALID',
+          `The time of ${name}(...) on '${elementId}' is not a whole number of ticks (tick = ${model.tickMs} ms).`,
+          elementId,
+        ));
+      }
+    }
+  };
+
+  // Segments of default paths: taken while the parent is entered.
+  const defaultPath = new Set<string>();
+  const pending = model.junctions.filter((junction) => junction.autostart === true).map((junction) => junction.id);
+  const visitedJunctions = new Set<string>();
+  while (pending.length > 0) {
+    const junctionId = pending.pop()!;
+    if (visitedJunctions.has(junctionId)) continue;
+    visitedJunctions.add(junctionId);
+    for (const transition of model.transitions.filter((item) => item.sourceId === junctionId)) {
+      defaultPath.add(transition.id);
+      pending.push(transition.targetId);
+    }
+  }
+
   const actionsHaveValidTypes = (actions: readonly ActionNode[]): boolean =>
     actions.every((action) => {
       const targetType = symbolTypes.get(action.target);
@@ -1032,9 +1117,10 @@ const validateExpressions = (
         && inferExpressionType(action.value, symbolTypes) === targetType;
     });
 
-  const validateAction = (source: string, elementId: string): void => {
+  const validateAction = (source: string, elementId: string, forbidden: string | null = null): void => {
     try {
-      const actions = parseActions(source, symbols);
+      const actions = parseActions(source, symbols, resolveState);
+      for (const action of actions) checkTemporal(action.value, elementId, forbidden);
       if (!actionsHaveValidTypes(actions)) {
         diagnostics.push(diagnostic(
           'ACTION_TYPE_INVALID',
@@ -1056,7 +1142,11 @@ const validateExpressions = (
     validateAction(state.during, state.id);
     validateAction(state.exit, state.id);
     try {
-      const parsed = parseInternalTransitions(state.internalTransitions ?? '', symbols);
+      const parsed = parseInternalTransitions(state.internalTransitions ?? '', symbols, resolveState);
+      for (const transition of parsed) {
+        checkTemporal(transition.guard, state.id, null);
+        for (const action of transition.actions) checkTemporal(action.value, state.id, null);
+      }
       if (
         parsed.some((transition) =>
           inferExpressionType(transition.guard, symbolTypes) !== 'boolean'
@@ -1098,7 +1188,7 @@ const validateExpressions = (
   }
 
   for (const transition of model.transitions) {
-    validateAction(transition.action, transition.id);
+    validateAction(transition.action, transition.id, 'a transition action');
     if (transition.condition.trim() !== '' && /(?:^|[^=!<>])=(?![=])/.test(transition.condition)) {
       diagnostics.push(diagnostic(
         'GUARD_ASSIGNMENT_DISALLOWED',
@@ -1107,7 +1197,18 @@ const validateExpressions = (
       ));
     }
     try {
-      const guard = parseCondition(transition.condition, symbols);
+      const guard = parseCondition(transition.condition, symbols, resolveState);
+      checkTemporal(guard, transition.id, defaultPath.has(transition.id) ? 'a default path' : null);
+      if (transition.trigger?.kind === 'change') {
+        const inner = unwrapChangeExpression(transition.trigger.expression ?? '');
+        if (inner !== null) {
+          try {
+            checkTemporal(parseCondition(inner, symbols, resolveState), transition.id, 'a change trigger');
+          } catch {
+            // reported as TRIGGER_CHANGE_MALFORMED
+          }
+        }
+      }
       if (inferExpressionType(guard, symbolTypes) !== 'boolean') {
         diagnostics.push(diagnostic(
           'GUARD_TYPE_INVALID',
@@ -1307,7 +1408,7 @@ export const validatePseudostates = (
         failure = `'${(trigger.expression ?? '').trim()}' is not a when(<Boolean expression>) trigger.`;
       } else {
         try {
-          const parsed = parseCondition(inner, triggerSymbols);
+          const parsed = parseCondition(inner, triggerSymbols, createStateResolver(model));
           if (inferExpressionType(parsed, triggerSymbolTypes) !== 'boolean') {
             failure = `'${inner}' is not a Boolean expression.`;
           }

@@ -217,6 +217,8 @@ import { elementSimTargets } from './engine/trmSim/elementSimTargets';
 import { smRequirementLinks } from './engine/trmSim/smRequirementLinks';
 import { createSimulationEventQueue, listChartSimulationEvents } from './components/statemachine/simulationEventQueue';
 import { CallTriggerOperationSelect } from './components/statemachine/CallTriggerOperationSelect';
+import { TransitionTimerFields } from './components/statemachine/TransitionTimerFields';
+import { unknownFeaturesOf, unsupportedFeatureMessage, withoutNewExpressionWords, withRequiredFeatures } from './utils/stateMachine/smFeatures';
 import { resolveCallTriggerContext } from './utils/stateMachine/smCallTriggerOperations';
 import { SimulationEventControls, SimulationEventControlsPlaceholder } from './components/statemachine/SimulationEventControls';
 import { StateMachineCanvasContextMenu } from './components/statemachine/StateMachineCanvasContextMenu';
@@ -5796,10 +5798,10 @@ const ADIA = () => {
     switch (type) {
       case 'statemachine':
         return {
-          ...createPersistedAppSimulationModel({
+          ...withRequiredFeatures(createPersistedAppSimulationModel({
             tickMs, states, junctions, transitions, variables, layers,
             safetyMode, hilConfig,
-          }),
+          })),
           view,
         };
       case 'bdd':
@@ -6314,13 +6316,13 @@ const ADIA = () => {
    * Computed lazily so the upload panel always reflects the current workspace state.
    */
   const adiaExportItems: AdiaExportItem[] = useMemo(() => {
-    const projectPayload = {
+    const projectPayload = withRequiredFeatures({
       ...createPersistedAppSimulationModel({
         tickMs, states, junctions, transitions, layers, variables,
         safetyMode, hilConfig,
       }),
       blocks, relationships, parts, connectors, interfaceRealizations,
-    };
+    });
     const projectJson = JSON.stringify(projectPayload, null, 2);
     const hasProject = states.length > 0 || blocks.length > 0;
 
@@ -6846,10 +6848,10 @@ const ADIA = () => {
       if (!ok) return;
     }
     const projectFiles: Record<string, any> = {};
-    const persistedStateMachine = createPersistedAppSimulationModel({
+    const persistedStateMachine = withRequiredFeatures(createPersistedAppSimulationModel({
       tickMs, states, junctions, transitions, layers, variables,
       safetyMode, hilConfig,
-    });
+    }));
 
     if (selectedKeys.includes('statemachine')) {
       projectFiles['statemachine.adia'] = { ...persistedStateMachine, view };
@@ -6997,6 +6999,18 @@ const ADIA = () => {
       // endpoint identities from the incoming model are supplied.
       // Checked before anything changes: an unknown language or damaged v2 content must not open half-way.
       const openedLanguage = readProjectLanguage(importedData);
+      // A chart that needs a feature this version does not know must not run without it.
+      const unknownFeatures = [
+        importedData,
+        ...(Array.isArray(importedData.workspaceFiles) ? importedData.workspaceFiles : [])
+          .filter((file: any) => file?.type === 'statemachine').map((file: any) => file.data),
+        ...Object.values(openedLanguage.sysmlV2?.stateMachines ?? {}),
+      ].flatMap(unknownFeaturesOf);
+      if (unknownFeatures.length > 0) {
+        setHydrationCommitSequence(hydrationSequence);
+        addError('error', unsupportedFeatureMessage([...new Set(unknownFeatures)]));
+        return;
+      }
       const hydrationEndpoints = projectExternalEndpoints(importedData);
       const hydratedRepository = applyCanonicalProjectLoad(
         preloadedResult && preloadedResult.valid && preloadedResult.stateEndpointSignature === projectExternalEndpointSignature(importedData)
@@ -7331,7 +7345,7 @@ const ADIA = () => {
     const savedSysml = options?.deferSysmlPreparation
       ? { sysmlRepository: committedState.repository, diagramPresentations: committedState.diagramPresentations, sysmlCoordinates: committedState.coordinates }
       : serializeSysmlProjectState(committedState.repository, committedState.diagramPresentations, committedState.coordinates);
-    return createUnifiedProjectPayload({
+    return withRequiredFeatures(createUnifiedProjectPayload({
       version: VERSION,
       projectName: currentProjectName,
       ...languagePayloadFields(modelingLanguage, sysmlV2),
@@ -7375,11 +7389,14 @@ const ADIA = () => {
         results,
       },
       managedWindows,
-      workspaceFiles,
+      // A chart kept in a tab names the features it uses, like the one on screen.
+      workspaceFiles: workspaceFiles.map((file) => (file.type === 'statemachine' && file.data
+        ? { ...file, data: withRequiredFeatures(file.data) }
+        : file)),
       openTabIds,
       activeFileId,
       plantUml: { version: 1, diagrams: [plantUmlDiagram] },
-    });
+    }));
   }, [
     currentProjectName,
     modelingLanguage,
@@ -8043,8 +8060,9 @@ const ADIA = () => {
       });
     };
 
-    const checkSyntax = (code: string, context: string, id?: string) => {
-      if (!code || !code.trim()) return;
+    const checkSyntax = (source: string, context: string, id?: string) => {
+      if (!source || !source.trim()) return;
+      const code = withoutNewExpressionWords(source);
 
       const statements = code.split(';').map(s => s.trim()).filter(s => s);
       for (const stmt of statements) {
@@ -8106,8 +8124,9 @@ const ADIA = () => {
       }
     };
 
-    const checkConditionSyntax = (code: string, context: string, id?: string) => {
-      if (!code || !code.trim() || code === 'true') return;
+    const checkConditionSyntax = (source: string, context: string, id?: string) => {
+      if (!source || !source.trim() || source === 'true') return;
+      const code = withoutNewExpressionWords(source);
 
       const propertyWords = new Set(Array.from(code.matchAll(/\.\s*([a-zA-Z_]\w*)\b/g)).map(m => m[1]));
       const words = code.match(/\b[a-zA-Z_]\w*\b/g) || [];
@@ -14010,6 +14029,8 @@ const ADIA = () => {
         condition: transition.condition,
         type: transition.type,
         afterTicks: transition.afterTicks,
+        temporalOperator: transition.temporalOperator,
+        temporalUnit: transition.temporalUnit,
         action: transition.action,
         isInternal: transition.isInternal,
       });
@@ -14173,6 +14194,8 @@ const ADIA = () => {
       condition: transition.condition,
       type: transition.type,
       afterTicks: transition.afterTicks,
+      temporalOperator: transition.temporalOperator,
+      temporalUnit: transition.temporalUnit,
       action: transition.action,
       isInternal: transition.isInternal,
     });
@@ -18173,10 +18196,12 @@ const ADIA = () => {
                         const action = parts.length > 1 ? parts.slice(1).join('/') : '';
                         const triggerPart = parts[0].trim();
 
+                        // A temporal operator of the expression language is part of the condition, not the timer of this editor.
+                        const timerText = triggerPart.replace(/\b(?:after\s*\([^()]*,|(?:before|every|temporalCount|elapsed)\s*\()[^()]*\)/g, 'x');
                         let type = 'condition';
-                        if (triggerPart.includes('&&')) type = 'and';
-                        else if (triggerPart.includes('||')) type = 'or';
-                        else if (triggerPart.includes('after')) type = 'after';
+                        if (timerText.includes('&&')) type = 'and';
+                        else if (timerText.includes('||')) type = 'or';
+                        else if (timerText.includes('after')) type = 'after';
 
                         const afterMatch = triggerPart.match(/after\((\d+)\)/);
                         const condMatch = triggerPart.match(/\[(.*?)\]/);
@@ -19313,18 +19338,10 @@ const ADIA = () => {
                     )}
 
                     {(selectedTransition.type === 'after' || selectedTransition.type === 'and' || selectedTransition.type === 'or') && (
-                      <div>
-                        <Label>After (ticks)</Label>
-                        <Input data-help-feature="app-transition-afterTicks" data-help-source="src/App.tsx"
-                          type="number"
-                          value={selectedTransition.afterTicks ?? ''}
-                          onChange={(e) => updateTransition(selectedTransition.id, {
-                            afterTicks: e.target.value ? parseInt(e.target.value) : null
-                          })}
-                          placeholder="Ticks"
-                          className="mt-1 font-mono"
-                        />
-                      </div>
+                      <TransitionTimerFields data-help-feature="app-transition-afterTicks" data-help-source="src/App.tsx"
+                        transition={selectedTransition}
+                        onChange={(patch) => updateTransition(selectedTransition.id, patch)}
+                      />
                     )}
                   </div>
 

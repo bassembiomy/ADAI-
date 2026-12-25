@@ -1,6 +1,6 @@
 import { sha256Hex } from '../../engine/opm/canonicalHash';
 import { getTypeBounds } from './smTypedValue';
-import { cDataMemberName, cStateIndexSymbol, limitCIdentifierLength } from './smCIdentifierPolicy';
+import { cDataMemberName, cStateEnumName, cStateIndexSymbol } from './smCIdentifierPolicy';
 import type { StateData } from '../../types/sm_types';
 import {
   parseActions,
@@ -8,7 +8,13 @@ import {
   parseInternalTransitions,
   markIntegerDivision,
   toCIdentifier,
+  createStateResolver,
+  expressionNodes,
+  temporalLimitMs,
+  type ExpressionNode,
 } from './smExpressions';
+import { unknownFeaturesOf, unsupportedFeatureMessage } from './smFeatures';
+import { panelTimerMs } from './smTiming';
 import {
   defaultSMVerificationConfig,
   type ModelDiagnostic,
@@ -403,6 +409,10 @@ export const buildSemanticModel = (
     signalNames?: ReadonlyMap<string, string>;
   },
 ): SemanticBuildResult => {
+  const unknown = unknownFeaturesOf(model);
+  if (unknown.length > 0) {
+    return { diagnostics: [{ code: 'FEATURE_NOT_SUPPORTED', message: unsupportedFeatureMessage(unknown), severity: 'error' }] };
+  }
   const diagnostics = validateModelStructure(model as StateMachineModelV4);
   diagnostics.push(...validateVerificationConfig(model));
   if (diagnostics.some((item) => item.severity === 'error')) {
@@ -430,6 +440,7 @@ export const buildSemanticModel = (
     symbols.set(variable.name, symbol);
   }
 
+  const resolveState = createStateResolver(codegenModel);
   const states: Record<string, SemanticState> = {};
   for (const stateId of hierarchy.orderedStateIds) {
     const state = hierarchy.stateById.get(stateId)!;
@@ -441,7 +452,7 @@ export const buildSemanticModel = (
       entrySource: state.entry,
       duringSource: state.during,
       exitSource: state.exit,
-      enumName: limitCIdentifierLength(`SM_ST_${toCIdentifier(state.id).toUpperCase()}`),
+      enumName: cStateEnumName(state.id),
       parentStateId,
       layerId: containingLayer.id,
       depth: ancestorsFromSelf(state.id, hierarchy.parentByStateId).length - 1,
@@ -455,9 +466,9 @@ export const buildSemanticModel = (
       ).slice(1),
       childLayerIds: [...(hierarchy.childLayerIdsByStateId.get(state.id) ?? [])],
       internalTransitionIds: [],
-      entryActions: parseActions(state.entry, symbols),
-      duringActions: parseActions(state.during, symbols),
-      exitActions: parseActions(state.exit, symbols),
+      entryActions: parseActions(state.entry, symbols, resolveState),
+      duringActions: parseActions(state.during, symbols, resolveState),
+      exitActions: parseActions(state.exit, symbols, resolveState),
       xBridges: null,
     };
   }
@@ -578,7 +589,7 @@ export const buildSemanticModel = (
         const inner = unwrapChangeExpression(trigger.expression ?? '');
         if (inner !== null) {
           try {
-            changeTriggers.push({ transitionId: transition.id, expression: parseCondition(inner, symbols) });
+            changeTriggers.push({ transitionId: transition.id, expression: parseCondition(inner, symbols, resolveState) });
             changeIndex = changeTriggers.length - 1;
           } catch {
             // reported as TRIGGER_CHANGE_MALFORMED by the validator
@@ -594,6 +605,11 @@ export const buildSemanticModel = (
       }
     }
 
+    // The panel's timer operator and unit; a number in ticks keeps its old meaning.
+    const unit = transition.temporalUnit ?? 'tick';
+    const panelMs = transition.afterTicks === null ? null : panelTimerMs(transition.afterTicks, unit, model.tickMs);
+    const operator = transition.temporalOperator ?? 'after';
+
     transitions[transition.id] = {
       id: transition.id,
       guardSource: transition.condition,
@@ -605,22 +621,23 @@ export const buildSemanticModel = (
       triggerMode: temporal !== undefined
         ? (isTrivialGuard(transition.condition) ? 'after' : 'and')
         : normalizeTriggerMode(transition.type),
-      afterTicks: temporal !== undefined ? temporal.thresholdMs / model.tickMs : transition.afterTicks,
-      temporalThresholdMs: temporal !== undefined
-        ? temporal.thresholdMs
-        : transition.afterTicks === null
-          ? null
-          : transition.afterTicks * model.tickMs,
+      afterTicks: temporal !== undefined
+        ? temporal.thresholdMs / model.tickMs
+        : panelMs === null || unit === 'tick' ? transition.afterTicks : panelMs / model.tickMs,
+      temporalThresholdMs: temporal !== undefined ? temporal.thresholdMs : panelMs,
       sourceKind: sourceIsState ? 'state' : 'junction',
       destinationKind: destinationIsState ? 'state' : 'junction',
-      guard: parseCondition(transition.condition, symbols),
-      actions: parseActions(transition.action, symbols),
+      guard: parseCondition(transition.condition, symbols, resolveState),
+      actions: parseActions(transition.action, symbols, resolveState),
       ...paths,
       routes: [],
       ...(transition.trigger !== undefined ? { trigger: { ...transition.trigger } } : {}),
       ...(eventEnum !== undefined ? { eventEnum } : {}),
       ...(changeIndex !== undefined ? { changeIndex } : {}),
       ...(temporal?.kind === 'at' ? { temporalComparison: 'eq' as const } : {}),
+      ...(temporal === undefined && panelMs !== null && operator !== 'after' && normalizeTriggerMode(transition.type) !== 'condition'
+        ? { temporalComparison: operator === 'before' ? 'lt' as const : 'every' as const }
+        : {}),
     };
     transitionsBySource[transition.sourceId].push(transition.id);
   }
@@ -629,6 +646,7 @@ export const buildSemanticModel = (
     const internalTransitions = parseInternalTransitions(
       state.internalTransitions ?? '',
       symbols,
+      resolveState,
     );
     internalTransitions.forEach((internal, index) => {
       const id = `$internal_${state.id}_${index}`;
@@ -882,6 +900,45 @@ export const buildSemanticModel = (
     markIntegerDivision(mapping.conversionExpression, () => mapping.direction === 'write' && isInteger(mapping.variableId));
   }
 
+  // Time limits of the temporal operators in milliseconds, then the counters and samples they need.
+  const nodesOf = (actions: SemanticState['entryActions'], guard?: ExpressionNode): ExpressionNode[] => [
+    ...(guard === undefined ? [] : expressionNodes(guard)),
+    ...actions.flatMap((action) => expressionNodes(action.value)),
+  ];
+  const allNodes = [
+    ...Object.values(states).flatMap((state) => nodesOf([...state.entryActions, ...state.duringActions, ...state.exitActions])),
+    ...Object.values(transitions).flatMap((transition) => nodesOf(transition.actions, transition.guard)),
+    ...changeTriggers.flatMap((change) => expressionNodes(change.expression)),
+  ];
+  for (const node of allNodes) {
+    if (node.kind === 'temporal' && node.amount !== undefined) node.limitMs = temporalLimitMs(node, model.tickMs);
+  }
+  const watchedVariables = [...new Set(allNodes.flatMap((node) => (node.kind === 'changed' ? [node.name] : [])))].sort();
+
+  const everyCounters = hierarchy.orderedStateIds.flatMap((stateId) => {
+    const state = states[stateId];
+    const periods = new Set<number>();
+    const collect = (nodes: ExpressionNode[]): void => {
+      for (const node of nodes) {
+        if (node.kind === 'temporal' && node.operator === 'every') periods.add(node.limitMs! / model.tickMs);
+      }
+    };
+    collect(nodesOf([...state.entryActions, ...state.duringActions, ...state.exitActions]));
+    for (const id of transitionsBySource[stateId]) {
+      collect(nodesOf(transitions[id].actions));
+      for (const route of transitions[id].routes) {
+        for (const segmentId of route.transitionIds) {
+          const segment = transitions[segmentId];
+          collect(expressionNodes(segment.guard));
+          if (segment.temporalComparison === 'every' && segment.triggerMode !== 'condition') {
+            periods.add(segment.temporalThresholdMs! / model.tickMs);
+          }
+        }
+      }
+    }
+    return [...periods].sort((left, right) => left - right).map((ticks) => ({ stateId, ticks }));
+  });
+
   const traceableElements: TraceableElement[] = [];
   for (const state of Object.values(states)) {
     traceableElements.push({
@@ -925,6 +982,8 @@ export const buildSemanticModel = (
         || left.enumName.localeCompare(right.enumName)) }
       : {}),
     ...(changeTriggers.length > 0 ? { changeTriggers } : {}),
+    ...(everyCounters.length > 0 ? { everyCounters } : {}),
+    ...(watchedVariables.length > 0 ? { watchedVariables } : {}),
     verification: resolveVerificationConfig((model as Partial<StateMachineModelV5>).verification),
   };
   return {

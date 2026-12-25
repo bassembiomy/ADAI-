@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createGeneratedCodeTestWorkspace, type GeneratedCodeTestWorkspace } from '../generatedCodeTestWorkspace';
 import {
-  J, L, M, S, T, V, comparable, execute, front, generate, misraFindings, runGeneratedTests, simulate, type Frame, type Op,
+  J, L, M, S, T, V, comparable, execute, front, generate, misraFindings, runGeneratedTests, simulate, temporalChart, type Frame, type Op,
 } from './smChartTestKit';
 import { formatTransitionLabel } from './transitionView';
 
@@ -221,21 +221,10 @@ describe('TP-8 what cannot be executed is refused, with the text in the message'
 });
 
 describe('TP-9 the export of a chart with every new operator', () => {
-  const chart = () => M(
-    [S('P', { autostart: true }), S('A', { parentId: 'P' }), S('B', { parentId: 'P', priority: 2 }),
-      S('Idle', { parentId: 'A', autostart: true, entry: 'k = temporalCount(tick);', during: 'n = temporalCount(tick);' }),
-      S('Run', { parentId: 'A', priority: 2, during: 'r = min(max(r, floor(s)), 50.0); t = elapsed(sec);',
-        internalTransitions: '[every(4, tick)] / m = m + 1' }),
-      S('Wait', { parentId: 'B', autostart: true }), S('Seen', { parentId: 'B', priority: 2, exit: 'm = 0;' })],
-    [T('start', 'Idle', 'Run', { condition: 'before(5, tick) && hasChangedTo(x, 1)' }),
-      T('late', 'Idle', 'Run', { type: 'after', afterTicks: 80, temporalUnit: 'msec', order: 2 }),
-      T('stop', 'Run', 'Idle', { type: 'and', afterTicks: 3, temporalOperator: 'every', condition: 'x == 0' }),
-      T('see', 'Wait', 'Seen', { condition: 'in(A.Run)' }), T('forget', 'Seen', 'Wait', { condition: '!in(Run) && !hasChanged(x)' })],
-    [V('x'), V('n'), V('m'), V('k'), V('r', 'double'), V('s', 'double', '3.7'), V('t', 'double')],
-    [L('root', null, 'OR', ['P']), L('lp', 'P', 'AND', ['A', 'B']), L('la', 'A', 'OR', ['Idle', 'Run']), L('lb', 'B', 'OR', ['Wait', 'Seen'])]);
+  const chart = temporalChart;
 
   it('simulation and C agree over 40 ticks, also as C90', () => {
-    const ops: Op[] = Array.from({ length: 40 }, (_, k) => (k % 9 === 2 ? { x: 1 } : k % 9 === 6 ? { x: 0 } : 'tick'));
+    const ops: Op[] = Array.from({ length: 40 }, (_, k) => (k % 9 === 2 ? { x: 1 } : k % 9 === 5 ? { x: 0 } : 'tick'));
     const frames = runBoth(chart(), ops);
     expect(new Set(frames.map((frame) => frame.active)).size).toBeGreaterThan(2);
     const c90 = { ...chart(), verification: { cStandard: 'c90' } };

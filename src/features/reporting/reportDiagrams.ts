@@ -1,3 +1,4 @@
+import { timerLabelText } from '../../utils/stateMachine/transitionView';
 import { renderHmiWidgetSvg, resolveHmiReportComponents } from '../hmi/hmiReport';
 import type { BlockData, ConnectorData, HmiComponent, PartData, RelationshipData } from '../../types/sysml_types';
 import type { JunctionData, Layer, StateData, TransitionData } from '../../types/sm_types';
@@ -640,7 +641,7 @@ function stateLines(state: StateData): string[] {
 }
 
 function transitionLabel(t: TransitionData): string {
-  const guard = t.condition ? `[${t.condition}]` : t.afterTicks != null ? `after(${t.afterTicks})` : '';
+  const guard = t.condition ? `[${t.condition}]` : t.afterTicks != null ? timerLabelText(t) : '';
   return [guard, t.action ? `/ ${t.action}` : ''].filter(Boolean).join(' ');
 }
 

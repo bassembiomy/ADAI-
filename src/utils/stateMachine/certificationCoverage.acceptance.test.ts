@@ -14,6 +14,7 @@ import { generateMISRACCode } from '../stateMachineCodeGenerator';
 import { COVERAGE_JUSTIFICATIONS, unjustifiedCoverageGaps } from './smCoverageJustifications';
 import { measureCoverage } from './smCoverageRunner';
 import { triggerlessCorpus } from './smEventTriggersAcceptanceCorpus';
+import { temporalChart } from './smChartTestKit';
 import { releaseGateFixture } from './smFixtures';
 import { migrateStateMachineModel } from './smModelMigration';
 import { buildSemanticModel } from './smSemanticBuilder';
@@ -32,6 +33,7 @@ const charts: Array<[string, unknown, number, number]> = [
   ['semantic-temporal-exact-boundary', corpus.get('semantic-temporal-exact-boundary'), 95, 88],
   ['interpreter-transition-priority', corpus.get('interpreter-transition-priority'), 95, 88],
   ['project-MR_PLD_ECU', { ...project, hilConfig: undefined }, 95, 88],
+  ['temporal-operators', temporalChart(), 95, 88],
 ];
 
 const measure = async (name: string, source: unknown, requireMcdc: boolean) => {
@@ -103,7 +105,7 @@ describe('CV-4 the generated tests detect defects (mutation)', () => {
       if (/^\s+SM_ST_\w+_(Entry|During|Exit)\(instance\);$/.test(text)) add('');
       if (fn === 'SM_Step' && /^\s+SM_Enter_Fault\(instance\);$/.test(text)) add('');
       // A guard of the chart that is wrong at its boundary, negated, or with and / or exchanged.
-      if (fn.startsWith('SM_Execute_State') && /^\s*(\} else )?if \(/.test(text) && text.includes('instance->data.')) {
+      if (fn.startsWith('SM_Execute_State') && /^\s*(\} else )?if \(/.test(text) && /instance->(data|every_phase|state_active|changed?)/.test(text)) {
         if (/ > /.test(text)) add(text.replace(' > ', ' >= '));
         if (/ < /.test(text)) add(text.replace(' < ', ' <= '));
         if (/ >= /.test(text)) add(text.replace(' >= ', ' > '));
@@ -119,6 +121,7 @@ describe('CV-4 the generated tests detect defects (mutation)', () => {
     ['release-fixture', releaseGateFixture() as unknown],
     ['history-deep', corpus.get('history-deep')],
     ['project-MR_PLD_ECU', { ...project, hilConfig: undefined }],
+    ['temporal-operators', temporalChart()],
   ])('%s: no defect in the core survives', async (name, source) => {
     const generated = generateMISRACCode(JSON.parse(JSON.stringify(source)) as never);
     const dir = join(workspace.directory, `${name}-mutation`);

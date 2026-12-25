@@ -128,6 +128,10 @@ export interface TransitionData {
   condition: string;
   action: string;
   afterTicks: number | null;
+  /** Operator of the timer; absent means `after`. */
+  temporalOperator?: 'after' | 'before' | 'every';
+  /** Unit of `afterTicks`; absent means ticks. */
+  temporalUnit?: 'tick' | 'msec' | 'sec';
   type: 'condition' | 'after' | 'and' | 'or' | 'internal';
   controlPoint?: Point;
   hasControlPoint: boolean;

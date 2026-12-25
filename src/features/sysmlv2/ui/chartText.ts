@@ -25,14 +25,28 @@ export const guardExpression = (text: string) => text.replace(/&&/g, ' and ').re
 
 export interface Clause { id: string; kind: 'accept' | 'if'; text: string }
 
+/** The timer of a transition that names an operator or a time unit; undefined for the plain `after` of ticks. */
+const namedTimer = (transition: TransitionData) => (
+    ['after', 'and', 'or'].includes(transition.type) && transition.afterTicks != null
+    && ((transition.temporalOperator ?? 'after') !== 'after' || (transition.temporalUnit ?? 'tick') !== 'tick')
+        ? { operator: transition.temporalOperator ?? 'after', unit: transition.temporalUnit ?? 'tick' }
+        : undefined
+);
+
+const seconds = (transition: TransitionData, tickMs: number) => {
+    const unitMs = { tick: tickMs, msec: 1, sec: 1000 }[transition.temporalUnit ?? 'tick'];
+    return Number((transition.afterTicks! * unitMs / 1000).toFixed(6));
+};
+
 /** The `accept` / `if` clauses a chart could be written with. */
 export function chartClauses(chart: Chart, tickMs = 10): Clause[] {
     return (chart.transitions ?? []).flatMap(transition => {
         const out: Clause[] = [];
         const trigger = transition.trigger;
         const expression = oneLine(trigger?.expression);
-        if (transition.type === 'after' && transition.afterTicks != null) {
-            out.push({ id: transition.id, kind: 'accept', text: `accept after ${Number((transition.afterTicks * tickMs / 1000).toFixed(6))} [SI::s]` });
+        // `before` and `every` have no SysML time trigger: they stay documentation text.
+        if (transition.type === 'after' && transition.afterTicks != null && (transition.temporalOperator ?? 'after') === 'after') {
+            out.push({ id: transition.id, kind: 'accept', text: `accept after ${seconds(transition, tickMs)} [SI::s]` });
         } else if (trigger?.kind === 'signal' && /^[A-Za-z_][\w:]*$/.test(expression)) {
             out.push({ id: transition.id, kind: 'accept', text: `accept ${expression}` });
         } else if (trigger?.kind === 'change' && expression) {
@@ -109,9 +123,11 @@ export function chartLines(input: Chart, clauses: Clause[] = []): string[] {
         const real = (kind: Clause['kind']) => clauses.find(clause => clause.id === transition.id && clause.kind === kind)?.text;
         const accept = real('accept');
         const guard = real('if');
+        const timer = namedTimer(transition);
         const label = [
             !accept && trigger && `on ${trigger.kind}${trigger.expression ? ` ${oneLine(trigger.expression)}` : ''}`,
-            !accept && transition.type === 'after' && transition.afterTicks != null ? `after ${transition.afterTicks} ticks` : '',
+            !accept && !timer && transition.type === 'after' && transition.afterTicks != null ? `after ${transition.afterTicks} ticks` : '',
+            !accept && timer && `${timer.operator} ${transition.afterTicks} ${timer.unit === 'tick' ? 'ticks' : timer.unit}`,
             !guard && oneLine(transition.condition) && oneLine(transition.condition) !== 'true' && `if ${oneLine(transition.condition)}`,
             oneLine(transition.action) && `do ${oneLine(transition.action)}`,
         ].filter(Boolean) as string[];

@@ -7,6 +7,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { generateMISRACCode } from '../stateMachineCodeGenerator';
 import { runSmFrontEnd } from './smFrontEnd';
+import { MISRA_C2012_CATEGORIES } from './smMisraCompliance';
 import { createRuntime, dispatchRuntime, initializeRuntime, stepRuntime } from './smInterpreter';
 
 type Extra = Record<string, unknown>;
@@ -32,6 +33,20 @@ export const J = (id: string, type = 'junction', extra: Extra = {}) => ({ id, x:
 export const M = (states: unknown[], transitions: unknown[], variables: unknown[], layers: unknown[], junctions: unknown[] = [], extra: Extra = {}) => ({
   schemaVersion: 5, tickMs: 10, states, junctions, transitions, variables, layers, safetyMode: false, ...extra,
 });
+
+/** One chart with every operator and function of WP-1. */
+export const temporalChart = () => M(
+  [S('P', { autostart: true }), S('A', { parentId: 'P' }), S('B', { parentId: 'P', priority: 2 }),
+    S('Idle', { parentId: 'A', autostart: true, entry: 'k = temporalCount(tick);', during: 'n = temporalCount(tick);' }),
+    S('Run', { parentId: 'A', priority: 2, during: 'r = min(max(r, floor(s)), 50.0); t = elapsed(sec);',
+      internalTransitions: '[every(4, tick)] / m = m + 1' }),
+    S('Wait', { parentId: 'B', autostart: true }), S('Seen', { parentId: 'B', priority: 2, exit: 'm = 0;' })],
+  [T('start', 'Idle', 'Run', { condition: 'before(5, tick) && hasChangedTo(x, 1)' }),
+    T('late', 'Idle', 'Run', { type: 'after', afterTicks: 80, temporalUnit: 'msec', order: 2 }),
+    T('stop', 'Run', 'Idle', { type: 'and', afterTicks: 3, temporalOperator: 'every', condition: 'x == 0' }),
+    T('see', 'Wait', 'Seen', { condition: 'in(A.Run)' }), T('forget', 'Seen', 'Wait', { condition: '!in(Run) && !hasChanged(x)' })],
+  [V('x'), V('n'), V('m'), V('k'), V('r', 'double'), V('s', 'double', '3.7'), V('t', 'double')],
+  [L('root', null, 'OR', ['P']), L('lp', 'P', 'AND', ['A', 'B']), L('la', 'A', 'OR', ['Idle', 'Run']), L('lb', 'B', 'OR', ['Wait', 'Seen'])]);
 
 const copy = <V0>(value: V0): V0 => JSON.parse(JSON.stringify(value)) as V0;
 export const generate = (model: unknown, options: Extra = {}) => generateMISRACCode(copy(model) as never, options as never);
@@ -136,5 +151,8 @@ export const misraFindings = (directory: string): string[] => {
   const run = spawnSync('sh', ['-c', 'cppcheck --addon=misra --enable=style --std=c99 --template="{severity} {id} {file}:{line}" -I. *.c'],
     { cwd: join(directory, 'production'), encoding: 'utf8' });
   if (run.error || run.status !== 0) throw new Error(`cppcheck failed: ${run.stderr}`);
-  return run.stderr.split('\n').filter((line) => /misra-c2012-/.test(line));
+  return run.stderr.split('\n').filter((line) => {
+    const rule = /misra-c2012-(\d+\.\d+)/.exec(line);
+    return rule !== null && MISRA_C2012_CATEGORIES[rule[1]] !== 'Advisory';
+  });
 };

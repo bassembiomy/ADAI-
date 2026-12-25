@@ -28,7 +28,111 @@ export type ExpressionNode =
     integerDivision?: boolean;
   }
   | { kind: 'unary'; operator: UnaryOperator; operand: ExpressionNode }
-  | { kind: 'call'; functionName: string; argument: ExpressionNode };
+  /** `extraArguments`: the second argument of min, max, pow and atan2 (absent for one-argument functions). */
+  | { kind: 'call'; functionName: string; argument: ExpressionNode; extraArguments?: ExpressionNode[] }
+  | TemporalNode
+  /** in(State): `stateId` is the written path until a state resolver replaces it by the id. */
+  | { kind: 'stateActive'; path: string; stateId: string }
+  /** hasChanged / hasChangedFrom / hasChangedTo between the starts of the previous and of this wake-up. */
+  | { kind: 'changed'; name: string; cName: string; from?: ExpressionNode; to?: ExpressionNode };
+
+export type TemporalOperator = 'before' | 'after' | 'every' | 'count' | 'elapsed';
+export type TemporalUnit = 'tick' | 'msec' | 'sec';
+
+export type TemporalNode = {
+  kind: 'temporal';
+  operator: TemporalOperator;
+  unit: TemporalUnit;
+  /** before / after / every: whole ticks (unit tick) or whole milliseconds (msec, sec). */
+  amount?: number;
+  /** The limit in milliseconds, set by the semantic builder from the tick period. */
+  limitMs?: number;
+};
+
+/** Name of the operator as the user writes it. */
+export const temporalOperatorName = (node: TemporalNode): string =>
+  (node.operator === 'count' ? 'temporalCount' : node.operator);
+
+export const temporalLimitMs = (node: TemporalNode, tickMs: number): number =>
+  (node.unit === 'tick' ? (node.amount ?? 0) * tickMs : node.amount ?? 0);
+
+/** Argument count of every function of the expression language. */
+export const EXPRESSION_FUNCTIONS: Readonly<Record<string, number>> = {
+  sin: 1, cos: 1, exp: 1, sqrt: 1, abs: 1, min: 2, max: 2, floor: 1, ceil: 1, round: 1, pow: 2, atan2: 2, tan: 1, log: 1,
+};
+
+/** The one definition of the functions for every evaluator in TypeScript; the C helpers do the same. */
+export const applyFunction = (name: string, args: readonly number[]): number => {
+  const [a, b] = args;
+  switch (name) {
+    case 'sin': return Math.sin(a);
+    case 'cos': return Math.cos(a);
+    case 'exp': return Math.exp(a);
+    case 'sqrt': return Math.sqrt(a);
+    case 'abs': return Math.abs(a);
+    case 'tan': return Math.tan(a);
+    case 'log': return Math.log(a);
+    case 'floor': return Math.floor(a);
+    case 'ceil': return Math.ceil(a);
+    // C99 round(): halves away from zero.
+    case 'round': return a < 0 ? -Math.round(-a) : Math.round(Math.abs(a));
+    // A NaN operand gives NaN, as SM_Min / SM_Max do.
+    case 'min': return a < b ? a : b <= a ? b : a + b;
+    case 'max': return a > b ? a : b >= a ? b : a + b;
+    // C pow() where it differs from Math.pow.
+    case 'pow': return a === 1 || (a === -1 && (b === Infinity || b === -Infinity)) ? 1 : Math.pow(a, b);
+    case 'atan2': return Math.atan2(a, b);
+    default: throw new Error(`unsupported function '${name}'`);
+  }
+};
+
+/** Child expressions of a node, for every walk over the tree. */
+export const expressionChildren = (node: ExpressionNode): ExpressionNode[] => {
+  switch (node.kind) {
+    case 'binary': return [node.left, node.right];
+    case 'unary': return [node.operand];
+    case 'call': return [node.argument, ...(node.extraArguments ?? [])];
+    case 'changed': return [node.from, node.to].filter((item): item is ExpressionNode => item !== undefined);
+    default: return [];
+  }
+};
+
+/** `node` and everything below it. */
+export const expressionNodes = (node: ExpressionNode, out: ExpressionNode[] = []): ExpressionNode[] => {
+  out.push(node);
+  for (const child of expressionChildren(node)) expressionNodes(child, out);
+  return out;
+};
+
+/** Resolves the dotted path of in(...) to a state id; throws when no or more than one state matches. */
+export type StateResolver = (path: string) => string;
+
+export const createStateResolver = (model: {
+  states: ReadonlyArray<{ id: string; name: string }>;
+  layers: ReadonlyArray<{ parentStateId: string | null; stateIds: readonly string[] }>;
+}): StateResolver => {
+  const byId = new Map(model.states.map((state) => [state.id, state]));
+  const parentOf = new Map<string, string | null>();
+  for (const layer of model.layers) {
+    for (const id of layer.stateIds) parentOf.set(id, layer.parentStateId);
+  }
+  return (path) => {
+    const names = path.split('.');
+    const matches = model.states.filter((state) => {
+      let current: string | null | undefined = state.id;
+      for (let index = names.length - 1; index >= 0; index -= 1) {
+        if (!current || byId.get(current)?.name !== names[index]) return false;
+        current = parentOf.get(current);
+      }
+      return true;
+    });
+    if (matches.length === 0) throw new ReferenceError(`unknown state '${path}' in in(${path})`);
+    if (matches.length > 1) {
+      throw new ReferenceError(`state name '${path}' is ambiguous (more than one state matches in(${path})); use a path such as Parent.${names[names.length - 1]}`);
+    }
+    return matches[0].id;
+  };
+};
 
 export type ActionNode = {
   kind: 'assign';
@@ -100,8 +204,14 @@ export const markIntegerDivision = (
       return node.operator !== '!' && operand;
     }
     case 'call': {
-      const argument = markIntegerDivision(node.argument, isIntegerVariable);
-      return node.functionName === 'abs' && argument;
+      const integers = expressionChildren(node).map((child) => markIntegerDivision(child, isIntegerVariable));
+      return ['abs', 'min', 'max', 'floor', 'ceil', 'round'].includes(node.functionName) && integers.every(Boolean);
+    }
+    case 'temporal': return node.operator === 'count';
+    case 'stateActive': return false;
+    case 'changed': {
+      for (const child of expressionChildren(node)) markIntegerDivision(child, isIntegerVariable);
+      return false;
     }
     case 'binary': {
       const left = markIntegerDivision(node.left, isIntegerVariable);
@@ -196,7 +306,7 @@ const tokenize = (source: string): Token[] => {
       continue;
     }
 
-    if (rest[0] === '(' || rest[0] === ')' || rest[0] === ';') {
+    if (rest[0] === '(' || rest[0] === ')' || rest[0] === ';' || rest[0] === ',' || rest[0] === '.') {
       tokens.push({ kind: 'punctuation', value: rest[0], offset });
       offset += 1;
       continue;
@@ -216,6 +326,7 @@ class Parser {
   constructor(
     source: string,
     private readonly declaredSymbols?: SymbolDeclarations,
+    private readonly resolveState?: StateResolver,
   ) {
     this.tokens = tokenize(source);
   }
@@ -342,14 +453,15 @@ class Parser {
       if (token.value === 'true' || token.value === 'false') {
         return { kind: 'literal', value: token.value === 'true' };
       }
-      if (
-        ['sin', 'cos', 'exp', 'sqrt', 'abs'].includes(token.value)
-        && this.peek()?.value === '('
-      ) {
-        this.index += 1;
-        const expression = this.parseExpression();
-        this.consumeValue(')');
-        return { kind: 'call', functionName: token.value, argument: expression };
+      // A word is a function or operator only when '(' follows; otherwise it is a variable name.
+      if (this.peek()?.value === '(') {
+        if (Object.prototype.hasOwnProperty.call(EXPRESSION_FUNCTIONS, token.value)) return this.parseCall(token.value);
+        if (['before', 'after', 'every'].includes(token.value)) {
+          return this.parseThreshold(token.value as 'before' | 'after' | 'every');
+        }
+        if (token.value === 'temporalCount' || token.value === 'elapsed') return this.parseElapsed(token.value);
+        if (token.value === 'in') return this.parseStateActive();
+        if (['hasChanged', 'hasChangedFrom', 'hasChangedTo'].includes(token.value)) return this.parseChanged(token.value);
       }
       this.assertDeclared(token.value);
       return this.variable(token.value);
@@ -365,6 +477,92 @@ class Parser {
     throw new SyntaxError(
       `expected expression at offset ${token.offset}`,
     );
+  }
+
+  private parseCall(functionName: string): ExpressionNode {
+    this.consumeValue('(');
+    const args = [this.parseExpression()];
+    while (this.peek().value === ',') {
+      this.index += 1;
+      args.push(this.parseExpression());
+    }
+    const expected = EXPRESSION_FUNCTIONS[functionName];
+    if (args.length !== expected) {
+      throw new SyntaxError(`${functionName}(...) takes ${expected} argument${expected === 1 ? '' : 's'}, received ${args.length}`);
+    }
+    this.consumeValue(')');
+    return expected === 1
+      ? { kind: 'call', functionName, argument: args[0] }
+      : { kind: 'call', functionName, argument: args[0], extraArguments: args.slice(1) };
+  }
+
+  private parseUnit(operator: string): TemporalUnit {
+    const token = this.peek();
+    if (token.value !== 'tick' && token.value !== 'msec' && token.value !== 'sec') {
+      throw new SyntaxError(`${operator}(...): '${token.value}' is not a time unit; use tick, msec or sec`);
+    }
+    this.index += 1;
+    return token.value;
+  }
+
+  private parseThreshold(operator: 'before' | 'after' | 'every'): ExpressionNode {
+    this.consumeValue('(');
+    const token = this.peek();
+    const value = token.kind === 'number' ? Number(token.value.replace(/[uUlLfF]+$/, '')) : Number.NaN;
+    if (!(value > 0) || !Number.isFinite(value)) {
+      throw new SyntaxError(`${operator}(n, unit): n must be a positive number`);
+    }
+    this.index += 1;
+    if (this.peek().value !== ',') {
+      throw new SyntaxError(`${operator}(n, unit) needs a time unit: tick, msec or sec`);
+    }
+    this.index += 1;
+    const unit = this.parseUnit(operator);
+    this.consumeValue(')');
+    const amount = unit === 'sec' ? Math.round(value * 1000) : value;
+    if (!Number.isInteger(amount) || (unit === 'sec' && Math.abs(value * 1000 - amount) > 1e-6)) {
+      throw new SyntaxError(`${operator}(${token.value}, ${unit}): the time must be a whole number of ${unit === 'tick' ? 'ticks' : 'milliseconds'}`);
+    }
+    return { kind: 'temporal', operator, unit, amount };
+  }
+
+  private parseElapsed(word: 'temporalCount' | 'elapsed'): ExpressionNode {
+    this.consumeValue('(');
+    const unit = this.parseUnit(word);
+    if (word === 'elapsed' && unit !== 'sec') throw new SyntaxError('elapsed(sec) is the only form of elapsed');
+    this.consumeValue(')');
+    return { kind: 'temporal', operator: word === 'elapsed' ? 'elapsed' : 'count', unit };
+  }
+
+  private parseStateActive(): ExpressionNode {
+    this.consumeValue('(');
+    const names = [this.consume('identifier').value];
+    while (this.peek().value === '.') {
+      this.index += 1;
+      names.push(this.consume('identifier').value);
+    }
+    this.consumeValue(')');
+    const path = names.join('.');
+    return { kind: 'stateActive', path, stateId: this.resolveState?.(path) ?? path };
+  }
+
+  private parseChanged(word: string): ExpressionNode {
+    this.consumeValue('(');
+    const token = this.peek();
+    const form = word === 'hasChanged' ? `${word}(variable)` : `${word}(variable, value)`;
+    if (token.kind !== 'identifier') throw new SyntaxError(`${form}: a variable name is expected`);
+    this.index += 1;
+    this.assertDeclared(token.value);
+    const variable = this.variable(token.value) as { name: string; cName: string };
+    const node: Extract<ExpressionNode, { kind: 'changed' }> = { kind: 'changed', name: variable.name, cName: variable.cName };
+    if (word !== 'hasChanged') {
+      if (this.peek().value !== ',') throw new SyntaxError(`${form} is expected`);
+      this.index += 1;
+      node[word === 'hasChangedFrom' ? 'from' : 'to'] = this.parseExpression();
+    }
+    if (this.peek().value !== ')') throw new SyntaxError(`${form} takes a variable, not an expression`);
+    this.index += 1;
+    return node;
   }
 
   private variable(name: string): ExpressionNode {
@@ -426,11 +624,12 @@ class Parser {
 export const parseCondition = (
   source: string,
   declaredSymbols?: SymbolDeclarations,
+  resolveState?: StateResolver,
 ): ExpressionNode => {
   if (source.trim() === '') {
     return { kind: 'literal', value: true };
   }
-  const parser = new Parser(source, declaredSymbols);
+  const parser = new Parser(source, declaredSymbols, resolveState);
   const expression = parser.parseExpression();
   parser.consumeTerminator();
   parser.consumeEnd();
@@ -440,8 +639,9 @@ export const parseCondition = (
 export const parseActions = (
   source: string,
   declaredSymbols?: SymbolDeclarations,
+  resolveState?: StateResolver,
 ): ActionNode[] => {
-  const parser = new Parser(source, declaredSymbols);
+  const parser = new Parser(source, declaredSymbols, resolveState);
   const actions: ActionNode[] = [];
   while (!parser.isAtEnd()) {
     actions.push(parser.parseStatement());
@@ -501,6 +701,7 @@ const findInternalActionSlash = (source: string): number => {
 export const parseInternalTransition = (
   source: string,
   declaredSymbols?: SymbolDeclarations,
+  resolveState?: StateResolver,
 ): ParsedInternalTransition => {
   const actionSlash = findInternalActionSlash(source);
   const trigger = (
@@ -548,8 +749,8 @@ export const parseInternalTransition = (
     ? connector === '||' ? 'or' : 'and'
     : hasTemporal ? 'after' : 'condition';
   return {
-    guard: parseCondition(condition, declaredSymbols),
-    actions: parseActions(actionSource, declaredSymbols),
+    guard: parseCondition(condition, declaredSymbols, resolveState),
+    actions: parseActions(actionSource, declaredSymbols, resolveState),
     afterTicks,
     triggerMode,
   };
@@ -558,12 +759,13 @@ export const parseInternalTransition = (
 export const parseInternalTransitions = (
   source: string,
   declaredSymbols?: SymbolDeclarations,
+  resolveState?: StateResolver,
 ): ParsedInternalTransition[] =>
   source
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean)
-    .map((line) => parseInternalTransition(line, declaredSymbols));
+    .map((line) => parseInternalTransition(line, declaredSymbols, resolveState));
 
 /** Syntax errors of the internal-transition text, checked line by line with the parser the simulator and the C generator use. */
 export const findInternalTransitionSyntaxErrors = (

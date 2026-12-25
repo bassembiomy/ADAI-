@@ -63,3 +63,11 @@ export function alignRuntimeThreshold(
   };
 }
 
+
+/** The number of a transition timer in milliseconds, in the unit chosen in the panel. */
+export const panelTimerMs = (amount: number, unit: 'tick' | 'msec' | 'sec', tickMs: number): number => {
+  if (unit === 'tick') return amount * tickMs;
+  if (unit === 'msec') return amount;
+  const ms = amount * 1000;
+  return Math.abs(ms - Math.round(ms)) < 1e-6 ? Math.round(ms) : ms;
+};

@@ -1,3 +1,4 @@
+import { timerLabelText } from '../../../utils/stateMachine/transitionView';
 import type { JunctionData, StateData, TransitionData } from '../../../types/sm_types';
 import type { ViewExternalElement } from './buildViewReport';
 
@@ -21,7 +22,9 @@ export function buildStateExternalElements(
     for (const transition of transitions.filter(t => t.sourceId === state.id)) {
       const trigger = transition.trigger
         ? (transition.trigger.expression?.trim() || transition.trigger.signalId || transition.trigger.operationId || transition.trigger.kind)
-        : (transition.type === 'after' && transition.afterTicks != null ? `after ${transition.afterTicks}` : '');
+        : (transition.type === 'after' && transition.afterTicks != null
+          ? (transition.temporalOperator || transition.temporalUnit ? timerLabelText(transition) : `after ${transition.afterTicks}`)
+          : '');
       const guard = transition.condition?.trim();
       const action = transition.action?.trim();
       details.push(`${names.get(state.id)} → ${names.get(transition.targetId) ?? transition.targetId}${trigger ? ` on ${trigger}` : ''}${guard ? ` [${guard}]` : ''}${action ? ` / ${action}` : ''}`);

@@ -23,7 +23,7 @@ import type {
   DifferentialScenarioStep,
 } from './smFixtures';
 import { buildSemanticModel } from './smSemanticBuilder';
-import { divideValues, toCIdentifier, type ExpressionNode } from './smExpressions';
+import { applyFunction, divideValues, expressionChildren, toCIdentifier, type ExpressionNode } from './smExpressions';
 import { hasHistoryJunction } from './smSemanticModel';
 import type {
   SemanticLayer,
@@ -309,15 +309,10 @@ const evaluateConversion = (
     return -Number(operand);
   }
   if (expression.kind === 'call') {
-    const arg = Number(evaluateConversion(expression.argument, input));
-    switch (expression.functionName) {
-      case 'sin': return Math.sin(arg);
-      case 'cos': return Math.cos(arg);
-      case 'exp': return Math.exp(arg);
-      case 'sqrt': return Math.sqrt(arg);
-      case 'abs': return Math.abs(arg);
-      default: throw new Error(`Unsupported function call '${expression.functionName}'`);
-    }
+    return applyFunction(
+      expression.functionName,
+      expressionChildren(expression).map((argument) => Number(evaluateConversion(argument, input))),
+    );
   }
   if (expression.kind === 'binary') {
     if (expression.operator === '&&') {

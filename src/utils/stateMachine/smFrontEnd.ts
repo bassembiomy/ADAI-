@@ -4,6 +4,7 @@ import { migrateStateMachineModel } from './smModelMigration';
 import { buildSemanticModel } from './smSemanticBuilder';
 import { validatePseudostates } from './smSemanticValidator';
 import type { SemanticModel } from './smSemanticModel';
+import { unknownFeaturesOf, unsupportedFeatureMessage } from './smFeatures';
 
 /**
  * Shared front end of every C code generator (Generate C/H and Generate AUTOSAR):
@@ -39,6 +40,14 @@ export const runSmFrontEnd = (
   chart: Omit<LegacyStateMachineModel, 'hilConfig'> & { hilConfig?: any },
   options: FrontEndOptions = {},
 ): FrontEndResult => {
+  // A chart of a newer ADIA: nothing else about it can be judged.
+  const unknown = unknownFeaturesOf(chart);
+  if (unknown.length > 0) {
+    return {
+      errors: [diagnosticToError({ code: 'FEATURE_NOT_SUPPORTED', message: unsupportedFeatureMessage(unknown), severity: 'error' })],
+      warnings: [],
+    };
+  }
   if (
     chart.safetyMode === true
     && !chart.states.some((state) => state.isSafeState === true)

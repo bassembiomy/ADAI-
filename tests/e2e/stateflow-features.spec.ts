@@ -3,7 +3,7 @@
  * Plan: docs/superpowers/plans/2026-12-25-stateflow-remaining-features.md. Each new Stateflow feature in the real app:
  * edit in the panel, simulate, Generate C/H, save, reopen.
  */
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { closeWelcome } from './welcome';
 
@@ -69,7 +69,7 @@ test('WP-1 timer operator and unit: panel, label, C code, saved and reopened', a
   await page.reload();
   await closeWelcome(page);
   await page.locator('input[type="file"][accept=".adia,.json"]').setInputFiles(path);
-  await page.getByText('Controller', { exact: true }).last().click();
+  await page.getByTestId('diagram-workspace-tabs').getByText('Controller', { exact: true }).click();
   await expect(page.getByTestId('statemachine-canvas').getByText('every(1000, msec)')).toBeVisible({ timeout: 30_000 });
 });
 
@@ -80,4 +80,17 @@ test('WP-1 a chart that does not use the feature is saved without any trace of i
   await page.getByTitle(/^Save/).first().click();
   await (await download).saveAs(path);
   expect(readFileSync(path, 'utf8')).not.toMatch(/temporalOperator|temporalUnit|requiredFeatures/);
+});
+
+test('WP-0 a project that needs a feature this version does not know is refused with its name', async ({ page }, info) => {
+  await openChart(page);
+  const path = info.outputPath('newer.adia');
+  const download = page.waitForEvent('download');
+  await page.getByTitle(/^Save/).first().click();
+  await (await download).saveAs(path);
+  const project = JSON.parse(readFileSync(path, 'utf8'));
+  writeFileSync(path, JSON.stringify({ ...project, requiredFeatures: ['quantum-states'] }));
+  await page.locator('input[type="file"][accept=".adia,.json"]').setInputFiles(path);
+  await expect(page.getByText(/quantum-states/).first()).toBeVisible();
+  await expect(page.getByTestId('statemachine-canvas')).toBeVisible();
 });

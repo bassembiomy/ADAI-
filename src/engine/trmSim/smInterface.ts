@@ -4,6 +4,7 @@
  */
 import type { VariableType } from '../../types/sm_types';
 import { formatSimTarget } from './simTarget';
+import { withoutNewExpressionWords } from '../../utils/stateMachine/smFeatures';
 
 export interface SmInterfaceSignal { target: string; variableId: string; name: string; dataType: VariableType; direction: 'input' | 'output' | 'internal'; directionSource: 'hil' | 'scan' }
 export interface SmInterfaceDiagnostic { code: 'UNDECLARED_IDENTIFIER'; name: string; elementIds: string[]; message: string }
@@ -24,7 +25,7 @@ const ASSIGN_OPS = new Set(['=', '+=', '-=', '*=', '/=']);
 interface Tok { kind: 'id' | 'op' | 'other'; value: string }
 
 function tokenize(source: string): Tok[] {
-  const clean = source
+  const clean = withoutNewExpressionWords(source)
     .replace(/\/\*[\s\S]*?\*\//g, ' ')
     .replace(/\/\/[^\n]*/g, ' ')
     .replace(/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/g, ' ');

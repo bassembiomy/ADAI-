@@ -298,7 +298,7 @@ const enumeratePaths = (
       if (transition.afterTicks !== null && transition.afterTicks !== undefined) {
         const msVal = transition.afterTicks * tickMs;
         const sVal = msVal / 1000;
-        const timerText = `after(${transition.afterTicks} ticks / ${sVal} s)`;
+        const timerText = `${transition.temporalOperator ?? 'after'}(${transition.afterTicks} ticks / ${sVal} s)`;
         if (transition.type === 'after') {
           condStr = timerText;
         } else if (transition.type === 'and') {
@@ -1016,6 +1016,9 @@ const projectSemanticModel = (ir: SemanticModel): {
       condition: transition.guardSource,
       action: transition.actionSource,
       afterTicks: transition.afterTicks,
+      // Ticks here; before and every keep their operator.
+      ...(transition.temporalComparison === 'lt' ? { temporalOperator: 'before' as const }
+        : transition.temporalComparison === 'every' ? { temporalOperator: 'every' as const } : {}),
       type: transition.triggerMode,
       hasControlPoint: false,
       order: transition.priority,

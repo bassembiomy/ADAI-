@@ -75,6 +75,8 @@ export interface StateMachineModelV5 {
   safetyMode: boolean;
   hilConfig?: HILConfig;
   verification: SMVerificationConfig;
+  /** Newer features the chart uses (smFeatures); absent for charts without any. */
+  requiredFeatures?: string[];
   diagrams?: StateMachineDiagramData[];
 }
 
@@ -93,6 +95,7 @@ export interface LegacyStateMachineModel {
   hilConfig?: HILConfig;
   verification?: Partial<SMVerificationConfig>;
   diagrams?: StateMachineDiagramData[];
+  requiredFeatures?: string[];
 }
 
 export interface ModelDiagnostic {

@@ -97,11 +97,22 @@ export function orderBadgePosition(sp: Point, cp: Point, tp: Point, gap = 8): Po
   return { x: p.x + n.x * gap, y: p.y + n.y * gap };
 }
 
+/** `after(5)`, or `every(5, tick)` / `after(20, msec)` when the operator or unit is not the default. */
+export const timerLabelText = (
+  input: Pick<TransitionData, 'temporalOperator' | 'temporalUnit'> & { afterTicks: number | string | null },
+): string => {
+  const operator = input.temporalOperator ?? 'after';
+  const unit = input.temporalUnit ?? 'tick';
+  return `${operator}(${input.afterTicks ?? '?'}${operator === 'after' && unit === 'tick' ? '' : `, ${unit}`})`;
+};
+
 export interface TransitionLabelInput {
   triggerText?: string;
   condition?: string;
   type: TransitionData['type'];
   afterTicks: number | null;
+  temporalOperator?: TransitionData['temporalOperator'];
+  temporalUnit?: TransitionData['temporalUnit'];
   action?: string;
   isInternal?: boolean;
 }
@@ -109,7 +120,7 @@ export interface TransitionLabelInput {
 export function formatTransitionLabel(input: TransitionLabelInput): string[] {
   const guardText = (input.condition ?? '').trim();
   const guard = guardText && guardText !== 'true' ? `[${guardText}]` : '';
-  const after = `after(${input.afterTicks ?? '?'})`;
+  const after = timerLabelText(input);
   let header: string;
   if (input.type === 'or') {
     header = [guard, after].filter(Boolean).join(' || ');
@@ -198,7 +209,23 @@ export interface ParsedLabelPatch {
   action: string;
   type: TransitionData['type'];
   afterTicks: number | null;
+  /** Undefined for the defaults (after, tick), which are not stored. */
+  temporalOperator: TransitionData['temporalOperator'];
+  temporalUnit: TransitionData['temporalUnit'];
 }
+
+/** `after(n)` or `operator(n, unit)` as the whole text; a decimal number is for seconds only. */
+const parseTimer = (text: string): Pick<ParsedLabelPatch, 'afterTicks' | 'temporalOperator' | 'temporalUnit'> | null => {
+  const match = /^(after|before|every)\(\s*(\d+(?:\.\d+)?)\s*(?:,\s*(tick|msec|sec)\s*)?\)$/.exec(text);
+  if (!match) return null;
+  const [, operator, amount, unit = 'tick'] = match;
+  if (unit !== 'sec' && amount.includes('.')) return null;
+  return {
+    afterTicks: Number(amount),
+    temporalOperator: operator === 'after' ? undefined : operator as 'before' | 'every',
+    temporalUnit: unit === 'tick' ? undefined : unit as 'msec' | 'sec',
+  };
+};
 
 export type ParseLabelResult = { ok: true; patch: ParsedLabelPatch } | { ok: false; error: string };
 
@@ -239,9 +266,10 @@ export function parseTransitionLabel(text: string, ctx: ParseLabelContext): Pars
     guard !== '' ? guard : (ctx.currentCondition.trim() === '' || ctx.currentCondition.trim() === 'true' ? ctx.currentCondition : 'true');
   const done = (patch: ParsedLabelPatch): ParseLabelResult => ({ ok: true, patch });
 
-  const orMatch = /^\[(.*)\]\s*\|\|\s*after\(\s*(\d+)\s*\)$/.exec(header);
-  if (orMatch) {
-    return done({ trigger: undefined, condition: keepCondition(orMatch[1].trim()), action, type: 'or', afterTicks: Number(orMatch[2]) });
+  const orMatch = /^\[(.*)\]\s*\|\|\s*((?:after|before|every)\([^()]*\))$/.exec(header);
+  const orTimer = orMatch ? parseTimer(orMatch[2]) : null;
+  if (orMatch && orTimer) {
+    return done({ trigger: undefined, condition: keepCondition(orMatch[1].trim()), action, type: 'or', ...orTimer });
   }
 
   // Trailing [guard]: find its matching '['.
@@ -261,13 +289,13 @@ export function parseTransitionLabel(text: string, ctx: ParseLabelContext): Pars
   }
   const condition = keepCondition(guard);
   const plain = (trigger: TransitionTrigger | undefined): ParseLabelResult =>
-    done({ trigger, condition, action, type: 'condition', afterTicks: null });
+    done({ trigger, condition, action, type: 'condition', afterTicks: null, temporalOperator: undefined, temporalUnit: undefined });
 
   if (event === '') return plain(undefined);
   if (ctx.currentTriggerText && event === ctx.currentTriggerText) return plain(ctx.currentTrigger);
-  const ticks = /^after\(\s*(\d+)\s*\)$/.exec(event);
-  if (ticks) {
-    return done({ trigger: undefined, condition, action, type: guard ? 'and' : 'after', afterTicks: Number(ticks[1]) });
+  const timer = parseTimer(event);
+  if (timer) {
+    return done({ trigger: undefined, condition, action, type: guard ? 'and' : 'after', ...timer });
   }
   if (event.startsWith('when(')) return plain({ kind: 'change', expression: event });
   if (/^(after|at)\(/.test(event)) return plain({ kind: 'time', expression: event });

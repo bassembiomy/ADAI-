@@ -2,7 +2,7 @@ import type { TransitionData } from '../../types/sm_types';
 
 /** Validate's conflict grouping key: type, guard, afterTicks and the trigger (kind + signal / operation / expression). */
 export const transitionConflictKey = (
-  t: Pick<TransitionData, 'type' | 'condition' | 'afterTicks' | 'trigger'>
+  t: Pick<TransitionData, 'type' | 'condition' | 'afterTicks' | 'trigger' | 'temporalOperator' | 'temporalUnit'>
 ): string => {
   const tr = t.trigger;
   let trig = 'none';
@@ -11,5 +11,6 @@ export const transitionConflictKey = (
     const x = tr as { signalId?: string; operationId?: string; expression?: string };
     trig = `${kind}:${x.signalId ?? ''}:${x.operationId ?? ''}:${(x.expression ?? '').trim()}`;
   }
-  return JSON.stringify([t.type, t.condition, t.afterTicks, trig]);
+  const timer = [t.temporalOperator, t.temporalUnit].filter((value) => value !== undefined);
+  return JSON.stringify([t.type, t.condition, t.afterTicks, trig, ...timer]);
 };

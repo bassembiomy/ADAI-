@@ -1,8 +1,9 @@
-import type { ExpressionNode } from './smExpressions';
+import { expressionChildren, expressionNodes, type ExpressionNode } from './smExpressions';
 import {
   coerceSemanticValue,
   createRuntime,
   dispatchRuntime,
+  forceStateTimer,
   initializeRuntime,
   stepRuntime,
   type SemanticRuntime,
@@ -74,17 +75,19 @@ const cloneRuntime = (rt: SemanticRuntime): SemanticRuntime => ({
   error: rt.error === null ? null : { ...rt.error },
   changePrev: [...rt.changePrev],
   changeEdge: [...rt.changeEdge],
+  everyPhases: [...rt.everyPhases],
+  watchedPrevious: { ...rt.watchedPrevious },
+  watchedCurrent: { ...rt.watchedCurrent },
 });
 
 export const variablesOf = (node: ExpressionNode | undefined, out = new Set<string>()): Set<string> => {
   if (node === undefined) return out;
   switch (node.kind) {
-    case 'variable': out.add(node.name); break;
-    case 'binary': variablesOf(node.left, out); variablesOf(node.right, out); break;
-    case 'unary': variablesOf(node.operand, out); break;
-    case 'call': variablesOf(node.argument, out); break;
+    case 'variable':
+    case 'changed': out.add(node.name); break;
     default: break;
   }
+  expressionChildren(node).forEach((child) => variablesOf(child, out));
   return out;
 };
 
@@ -117,10 +120,19 @@ const collectConstants = (node: ExpressionNode, out: Map<string, number[]>): voi
       break;
     }
     case 'unary': collectConstants(node.operand, out); break;
-    case 'call': collectConstants(node.argument, out); break;
+    case 'call': expressionChildren(node).forEach((child) => collectConstants(child, out)); break;
+    case 'changed': {
+      const values = expressionChildren(node).map(literalOf).filter((value): value is number => value !== null);
+      if (values.length > 0) out.set(node.name, [...(out.get(node.name) ?? []), ...values]);
+      break;
+    }
     default: break;
   }
 };
+
+/** The longest time limit a temporal operator of the expression waits for. */
+const temporalLimitOf = (node: ExpressionNode): number => Math.max(0, ...expressionNodes(node)
+  .map((item) => (item.kind === 'temporal' ? item.limitMs ?? 0 : 0)));
 
 export const createDrivePlanner = (ir: SemanticModel) => {
   const tick = ir.tickMs;
@@ -214,7 +226,7 @@ export const createDrivePlanner = (ir: SemanticModel) => {
     if (op.kind === 'dispatch-event') return dispatchRuntime(rt, op.eventEnum).actions;
     if (op.kind === 'set-timer') {
       const state = ir.states[op.stateId];
-      if (state !== undefined) rt.stateTimersMs[state.activityIndex] = op.valueMs;
+      if (state !== undefined) forceStateTimer(rt, state.id, op.valueMs);
       return null;
     }
     return null;
@@ -225,13 +237,14 @@ export const createDrivePlanner = (ir: SemanticModel) => {
   );
 
   // ---- reachability search (breadth first over interpreter configurations) --------------------------------------
+  const limitsMs = Object.values(ir.transitions)
+    .flatMap((t) => [t.temporalThresholdMs ?? 0, temporalLimitOf(t.guard)]);
   const thresholds = [...new Set(
-    Object.values(ir.transitions)
-      .map((t) => t.temporalThresholdMs ?? 0)
+    limitsMs
       .filter((ms) => ms > 0)
       .map((ms) => Math.ceil(ms / tick)),
   )].sort((a, b) => a - b);
-  const maxThresholdMs = Math.max(0, ...Object.values(ir.transitions).map((t) => t.temporalThresholdMs ?? 0));
+  const maxThresholdMs = Math.max(0, ...limitsMs);
   const orderedVariables = [...driveVariables].filter((v) => ir.variables[v] !== undefined).sort();
 
   const nodes: DriveNode[] = [];
@@ -242,7 +255,9 @@ export const createDrivePlanner = (ir: SemanticModel) => {
     const active = Object.values(ir.states).filter((s) => rt.stateActive[s.activityIndex]);
     const timers = active.map((s) => Math.min(rt.stateTimersMs[s.activityIndex], maxThresholdMs + tick));
     const data = orderedVariables.map((v) => String(rt.data[v])).join(',');
-    return `${active.map((s) => s.id).join('|')}#${timers.join(',')}#${data}#${rt.changePrev.map((b) => (b ? 1 : 0)).join('')}`;
+    const counters = [...rt.everyPhases, ...Object.values(rt.watchedCurrent)];
+    const extra = counters.length > 0 ? `#${counters.join(',')}` : '';
+    return `${active.map((s) => s.id).join('|')}#${timers.join(',')}#${data}#${rt.changePrev.map((b) => (b ? 1 : 0)).join('')}${extra}`;
   };
 
   const recordLabels = (ops: readonly SMTestOperation[], actions: readonly string[]): void => {
@@ -383,7 +398,8 @@ export const createDrivePlanner = (ir: SemanticModel) => {
       }
       for (const op of sets) apply(rt, op);
       // A guard on a block output only holds once the block has computed it: allow a few ticks.
-      const ticks = readsBlockOutput(t) ? BLOCK_TICKS : PLAIN_TICKS;
+      const limitMs = temporalLimitOf(t.guard);
+      const ticks = readsBlockOutput(t) ? BLOCK_TICKS : PLAIN_TICKS + Math.min(BLOCK_TICKS, Math.ceil(limitMs / tick));
       for (let k = 1; k <= ticks; k += 1) {
         const before = snapshot(rt);
         const actions = apply(rt, step) ?? [];

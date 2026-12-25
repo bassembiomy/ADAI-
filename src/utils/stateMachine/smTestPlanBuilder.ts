@@ -1,4 +1,4 @@
-import { toCIdentifier } from './smExpressions';
+import { expressionChildren, toCIdentifier } from './smExpressions';
 import { coerceTypedValue } from './smTypedValue';
 import { createDrivePlanner } from './smTestDrivePlanner';
 import {
@@ -107,12 +107,8 @@ export interface SMTestPlanOptions {
 }
 
 const collectActionVariables = (node: ExpressionNode, out: Set<string>): void => {
-  if (node.kind === 'variable') out.add(node.name);
-  else if (node.kind === 'binary') {
-    collectActionVariables(node.left, out);
-    collectActionVariables(node.right, out);
-  } else if (node.kind === 'unary') collectActionVariables(node.operand, out);
-  else if (node.kind === 'call') collectActionVariables(node.argument, out);
+  if (node.kind === 'variable' || node.kind === 'changed') out.add(node.name);
+  expressionChildren(node).forEach((child) => collectActionVariables(child, out));
 };
 
 export const buildSMTestManifest = (ir: SemanticModel, options: SMTestPlanOptions = {}): SMTestManifest => {

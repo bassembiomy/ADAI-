@@ -1,0 +1,115 @@
+/**
+ * Chart features newer than the first release (plan 2026-12-25, rule 4). A chart that uses one names it in
+ * `requiredFeatures`, and ADIA refuses a chart that needs a feature it does not know instead of running it without.
+ */
+import type { TransitionData } from '../../types/sm_types';
+import { EXPRESSION_FUNCTIONS } from './smExpressions';
+
+export type SMConsumer =
+  | 'simulation' | 'c' | 'autosar' | 'hil' | 'hmiRuntime' | 'vlab' | 'trmSim' | 'sysmlv2Text' | 'report' | 'scope';
+
+export interface SMFeature {
+  name: string;
+  /** 'supported', or what the consumer does instead. */
+  consumers: Readonly<Record<SMConsumer, string>>;
+}
+
+const supportedEverywhere = (name: string, overrides: Partial<Record<SMConsumer, string>> = {}): SMFeature => ({
+  name,
+  consumers: {
+    simulation: 'supported', c: 'supported', autosar: 'supported', hil: 'supported', hmiRuntime: 'supported',
+    vlab: 'supported', trmSim: 'supported', sysmlv2Text: 'supported', report: 'supported', scope: 'supported', ...overrides,
+  },
+});
+
+const WRITTEN_AS_DOCUMENTATION = 'written as SysML documentation text unless the kernel accepts it as an expression';
+
+export const SM_FEATURES: Readonly<Record<string, SMFeature>> = {
+  'temporal-operators': supportedEverywhere('Temporal operators and time units', {
+    sysmlv2Text: 'after is written as accept after in seconds; before, every and counts are documentation text',
+  }),
+  'state-queries': supportedEverywhere('State activity query in()', { sysmlv2Text: WRITTEN_AS_DOCUMENTATION }),
+  'change-detection': supportedEverywhere('Change detection hasChanged', { sysmlv2Text: WRITTEN_AS_DOCUMENTATION }),
+  'math-functions': supportedEverywhere('Math functions min, max, floor, ceil, round, pow, atan2, tan, log', {
+    sysmlv2Text: WRITTEN_AS_DOCUMENTATION,
+  }),
+};
+
+const NEW_FUNCTIONS = Object.keys(EXPRESSION_FUNCTIONS).filter((name) => !['sin', 'cos', 'exp', 'sqrt', 'abs'].includes(name));
+
+const TEXT_PATTERNS: ReadonlyArray<[string, RegExp]> = [
+  // after(n) without a unit is the old trigger of internal transitions and time events.
+  ['temporal-operators', /\b(?:before|every|temporalCount|elapsed)\s*\(|\bafter\s*\(\s*[^(),]*,/],
+  ['state-queries', /\bin\s*\(/],
+  ['change-detection', /\bhasChanged(?:From|To)?\s*\(/],
+  ['math-functions', new RegExp(`\\b(?:${NEW_FUNCTIONS.join('|')})\\s*\\(`)],
+];
+
+interface FeatureChart {
+  requiredFeatures?: readonly string[];
+  states?: ReadonlyArray<{ entry?: string; during?: string; exit?: string; internalTransitions?: string }>;
+  transitions?: ReadonlyArray<Partial<TransitionData>>;
+  hilConfig?: { mappings?: ReadonlyArray<{ conversionExpr?: string }> };
+}
+
+const withoutComments = (text: string): string => text.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\/\/[^\n]*/g, ' ');
+
+/**
+ * The text without the words the newer operators add (operator and function names, time units, in() paths), for scans
+ * that expect every other word to be a variable. A variable of the same name is kept: the words count only before '('.
+ */
+export const withoutNewExpressionWords = (text: string): string => text
+  .replace(/\bin\s*\([^()]*\)/g, ' true ')
+  .replace(/\b(?:before|after|every|temporalCount|elapsed)\s*\(([^()]*)\)/g,
+    (_match, args: string) => `(${args.replace(/\b(?:tick|msec|sec)\b/g, ' ')})`)
+  .replace(new RegExp(`\\b(?:hasChanged(?:From|To)?|${NEW_FUNCTIONS.join('|')})\\s*\\(`, 'g'), '(');
+
+const usesTimer = (type: unknown): boolean => type === 'after' || type === 'and' || type === 'or';
+
+/** The features the chart uses, sorted. */
+export const requiredFeaturesOf = (chart: FeatureChart): string[] => {
+  const texts: string[] = [];
+  const found = new Set<string>();
+  for (const state of chart.states ?? []) {
+    texts.push(state.entry ?? '', state.during ?? '', state.exit ?? '', state.internalTransitions ?? '');
+  }
+  for (const transition of chart.transitions ?? []) {
+    texts.push(transition.condition ?? '', transition.action ?? '');
+    if (transition.trigger?.kind === 'change') texts.push(transition.trigger.expression ?? '');
+    if (usesTimer(transition.type)
+      && ((transition.temporalOperator ?? 'after') !== 'after' || (transition.temporalUnit ?? 'tick') !== 'tick')) {
+      found.add('temporal-operators');
+    }
+  }
+  for (const mapping of chart.hilConfig?.mappings ?? []) texts.push(mapping.conversionExpr ?? '');
+  const text = texts.map(withoutComments).join('\n;\n');
+  for (const [feature, pattern] of TEXT_PATTERNS) {
+    if (pattern.test(text)) found.add(feature);
+  }
+  return [...found].sort();
+};
+
+/** Features a stored chart names that this ADIA does not know. */
+export const unknownFeaturesOf = (chart: unknown): string[] => {
+  const stored = (chart as { requiredFeatures?: unknown } | null | undefined)?.requiredFeatures;
+  if (stored === undefined || stored === null) return [];
+  const list = Array.isArray(stored) ? stored : [stored];
+  return list.map(String).filter((id) => !Object.prototype.hasOwnProperty.call(SM_FEATURES, id));
+};
+
+export const unsupportedFeatureMessage = (unknown: readonly string[]): string =>
+  `This chart needs a feature this version of ADIA does not know (${unknown.join(', ')}). Open it with a newer ADIA.`;
+
+/**
+ * The chart as it is saved: `requiredFeatures` names what it uses and is absent otherwise. The same object comes back
+ * when there is nothing to add or remove. Unknown entries are never dropped.
+ */
+export const withRequiredFeatures = <T extends object>(chart: T): T => {
+  const features = [...new Set([...requiredFeaturesOf(chart as FeatureChart), ...unknownFeaturesOf(chart)])].sort();
+  if (features.length === 0) {
+    if (!('requiredFeatures' in chart)) return chart;
+    const { requiredFeatures: _dropped, ...rest } = chart as T & { requiredFeatures?: unknown };
+    return rest as T;
+  }
+  return { ...chart, requiredFeatures: features };
+};
