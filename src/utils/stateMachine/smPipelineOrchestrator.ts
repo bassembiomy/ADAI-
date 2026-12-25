@@ -24,6 +24,7 @@ import type { SMTargetCompileAdapter, TargetCompileDetails } from './smTargetCom
 import { createTargetCompileAdapter } from './smTargetCompileRunner';
 import { compileAndRunPackageTrace, compileHostPackage, runHostTests, runInterpreterTraceForIr, runSanitizers } from './smCHarness';
 import type { DifferentialScenarioStep } from './smFixtures';
+import type { SemanticTraceFrame } from './smTrace';
 import {
   createDefaultCoverageAdapter,
   type CoverageDetails,
@@ -285,7 +286,7 @@ export async function runVerificationPipeline(
     } else {
       activities['mcdc-coverage'] = createNotApplicableActivity(
         'mcdc-coverage',
-        'MC/DC coverage not required for non-safety model',
+        'MC/DC coverage not required by the verification settings (requireMcdc is off)',
       );
     }
     writeBundle();
@@ -309,18 +310,27 @@ export async function runVerificationPipeline(
       elapsedMs: vec.deltaMs,
       inputs: (vec.inputs ?? {}) as Record<string, number | boolean>,
     }));
-    const toObservations = (frames: ReadonlyArray<{ activeStateIds: readonly string[]; data: Readonly<Record<string, unknown>>; error: unknown }>): SMCycleObservation[] =>
+    // Both sides report the same frame shape. Fault codes without a common name compare as OTHER_FAULT.
+    const faultCode = (error: unknown): string => {
+      if (error === null) return 'NONE';
+      const code = String(error).split(':')[0];
+      return ['TIMING', 'SAFETY_VIOLATION', 'XBRIDGES_NUMERIC'].includes(code) ? code : 'OTHER_FAULT';
+    };
+    const toObservations = (frames: readonly SemanticTraceFrame[]): SMCycleObservation[] =>
       frames.map((frame, idx) => ({
         cycle: idx,
         activeStates: [...frame.activeStateIds],
         variables: { ...frame.data },
-        outputs: {},
-        stateTimers: {},
-        firedTransitions: [],
-        executedActions: [],
-        errorStatus: 0,
-        faultLatched: false,
+        outputs: { ...frame.mappedOutputs },
+        stateTimers: { ...frame.stateTimersMs },
+        firedTransitions: [], // not delivered by the trace harness, hence not compared
+        executedActions: [...frame.actions],
+        errorStatus: faultCode(frame.error),
+        faultLatched: frame.error !== null,
       }));
+    const comparedNote = 'Compared per cycle: active states, variables, mapped outputs, state timers, fired actions, '
+      + 'fault latch and fault code. Not compared: fired transition ids (not reported by the trace harness), '
+      + 'history, X-Bridges signals and block state, I/O effect counters.';
     let diffEvidence: ActivityEvidence;
     try {
       const refObservations = toObservations(runInterpreterTraceForIr(ir, steps));
@@ -331,7 +341,7 @@ export async function runVerificationPipeline(
           toObservations(candidate.frames),
           { modelHash: ir.modelHash ?? 'unknown', inputVectors: testVectors.map((v) => v.inputs ?? {}), replayCommand: candidate.command ? `${candidate.command.executable} ${candidate.command.args.join(' ')}` : undefined },
         );
-        diffEvidence = { ...compared, command: candidate.command };
+        diffEvidence = { ...compared, summary: `${compared.summary}. ${comparedNote}`, command: candidate.command };
       } else {
         diffEvidence = {
           activity: 'differential',

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { hybridXBridgesFixture } from './smFixtures';
-import { compileAndRunCTrace } from './smCHarness';
+import { compileAndRunCTrace, toObservableTrace } from './smCHarness';
 import { compareSemanticTraces } from './smTrace';
 import {
   createAppSimulationSession,
@@ -215,7 +215,7 @@ describe('application X-Bridges simulation integration', () => {
       steps: [{ kind: 'step' }],
     });
     expect(compareSemanticTraces(
-      [session.initialFrame, frame],
+      toObservableTrace(session.ir, [session.initialFrame, frame]),
       cTrace,
     )).toBeNull();
   }, 60_000);
@@ -336,7 +336,7 @@ describe('application X-Bridges simulation integration', () => {
       ],
     });
     expect(compareSemanticTraces(
-      [session.initialFrame, f1, f2, f3, f4],
+      toObservableTrace(session.ir, [session.initialFrame, f1, f2, f3, f4]),
       cTrace,
     )).toBeNull();
   }, 60_000);

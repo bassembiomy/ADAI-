@@ -214,6 +214,7 @@ import { RequirementGovernancePanel } from './components/sysml/RequirementGovern
 import { resolveSysmlReferenceLabel, sysmlObjectLabel } from './features/sysml/sysmlDisplayLabel';
 import { RequirementAssignmentsPanel } from './components/trmSim/RequirementAssignmentsPanel';
 import { elementSimTargets } from './engine/trmSim/elementSimTargets';
+import { smRequirementLinks } from './engine/trmSim/smRequirementLinks';
 import { createSimulationEventQueue, listChartSimulationEvents } from './components/statemachine/simulationEventQueue';
 import { CallTriggerOperationSelect } from './components/statemachine/CallTriggerOperationSelect';
 import { resolveCallTriggerContext } from './utils/stateMachine/smCallTriggerOperations';
@@ -13610,7 +13611,8 @@ const ADIA = () => {
       const chart = { tickMs, states, junctions, transitions, variables, layers, safetyMode, hilConfig };
       // REQ-ENGINE-003: TS template literals ensure safe string concatenation
       // In a web worker: planning the generated unit tests takes minutes on large charts.
-      let { files, errors: validationErrors, warnings } = await generateMISRACCodeOffThread(chart, { signalNames, operationSignatures });
+      const requirementLinks = smRequirementLinks(canonicalSysmlRepository, { states, transitions });
+      const { files, errors: validationErrors, warnings } = await generateMISRACCodeOffThread(chart, { signalNames, operationSignatures, requirementLinks });
 
       if (validationErrors.length > 0) {
         setCodegenErrors(validationErrors);
@@ -13642,17 +13644,7 @@ const ADIA = () => {
         }
 
         if (validationPassed) {
-          files = files.map(f => {
-            const timestamp = new Date().toISOString();
-            const message = `[STRUCTURAL-CHECK] Passed generator structural validation (no dangling targets, model syntax OK) | ${timestamp}`;
-            const header = f.name.endsWith('.md')
-              ? `<!-- ${message} -->\n`
-              : `/* ${message} */\n`;
-            return {
-              ...f,
-              content: header + f.content + (f.content.endsWith('\n') ? '' : '\n')
-            };
-          });
+          // Log only: the files stay deterministic and start with their own banner.
           addError('info', 'Generated code passed structural validation checks.', 'Code Generator');
         } else {
           addError('error', `AI Validation failed: ${auditErrors.join('. ')}`, 'AI Assistant');
@@ -13697,7 +13689,7 @@ const ADIA = () => {
     } finally {
       setIsGenerating(false);
     }
-  }, [tickMs, states, junctions, transitions, variables, layers, safetyMode, hilConfig, signalNames, operationSignatures, addError, validateModel, calculateChecksum, validateWithAI]);
+  }, [tickMs, states, junctions, transitions, variables, layers, safetyMode, hilConfig, signalNames, operationSignatures, canonicalSysmlRepository, addError, validateModel, calculateChecksum, validateWithAI]);
 
   // AUTOSAR CLASSIC SWC GENERATION (MISRA C, ARXML, RTE stubs, host test)
   const generateAutosarCode = useCallback(async () => {

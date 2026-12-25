@@ -1,4 +1,4 @@
-import type { ActionNode, ExpressionNode } from './smExpressions';
+import { divideValues, type ActionNode, type ExpressionNode } from './smExpressions';
 import type { VariableType } from '../../types/sm_types';
 import type {
   SemanticLayer,
@@ -143,16 +143,9 @@ const evaluateExpression = (
       case '+': return Number(left) + Number(right);
       case '-': return Number(left) - Number(right);
       case '*': return Number(left) * Number(right);
-      case '/': {
-        const divisor = Number(right);
-        if (divisor === 0) throw new Error('division by zero');
-        return Number(left) / divisor;
-      }
-      case '%': {
-        const divisor = Number(right);
-        if (divisor === 0) throw new Error('remainder by zero');
-        return Number(left) % divisor;
-      }
+      case '/':
+      case '%':
+        return divideValues(expression.operator, Number(left), Number(right), expression.integerDivision);
     }
   }
 
@@ -271,11 +264,10 @@ const recordLayerHistory = (
 function exitLayerConfiguration(
   context: StepContext,
   layerId: string,
-  recordHistory = true,
 ): void {
   const { runtime } = context;
   const layer = runtime.ir.layers[layerId];
-  if (recordHistory) recordLayerHistory(runtime, layerId);
+  recordLayerHistory(runtime, layerId);
   if (layer.decomposition === 'OR') {
     const childId = layer.activeSlot === null
       ? null
@@ -322,7 +314,7 @@ const transitionIsEnabled = (
   transition: SemanticTransition,
   timerStateId: string,
 ): boolean => {
-  const guard = Boolean(evaluateExpression(context.runtime, transition.guard));
+  const guard = (): boolean => Boolean(evaluateExpression(context.runtime, transition.guard));
   const timerState = context.runtime.ir.states[timerStateId];
   const timerMs = timerState === undefined
     ? 0
@@ -340,10 +332,10 @@ const transitionIsEnabled = (
       ? timerMs === transition.temporalThresholdMs
       : timerMs >= transition.temporalThresholdMs);
   switch (transition.triggerMode) {
-    case 'condition': return guard;
+    case 'condition': return guard();
     case 'after': return temporal;
-    case 'and': return guard && temporal;
-    case 'or': return guard || temporal;
+    case 'and': return guard() && temporal;
+    case 'or': return guard() || temporal;
   }
 };
 
@@ -395,7 +387,14 @@ const selectTransitionPath = (
 const exitConflictingConfiguration = (
   context: StepContext,
   entryStateIds: readonly string[],
+  inner: boolean,
 ): void => {
+  // An inner transition exits the active substate of its source, also when it is the one entered again.
+  if (inner && entryStateIds.length > 0) {
+    const first = context.runtime.ir.states[entryStateIds[0]];
+    const activeStateId = first.activeSlot < 0 ? first.id : context.runtime.activeSlots[first.activeSlot];
+    if (activeStateId !== null) exitState(context, activeStateId);
+  }
   for (const stateId of entryStateIds) {
     const state = context.runtime.ir.states[stateId];
     if (state.activeSlot < 0) continue;
@@ -684,7 +683,27 @@ const commitTransition = (
     ) {
       exitState(context, stateId);
     }
-    exitConflictingConfiguration(context, route.entryStateIds);
+    exitConflictingConfiguration(context, route.entryStateIds, transition.kind === 'inner');
+    // A history route that stays inside the history owner leaves its active child first, which records it.
+    if (
+      route.destinationKind === 'history'
+      && historyLayer !== null
+      && route.entryStateIds.length === 0
+      && historyLayer.parentStateId !== null
+      && historyLayer.children.some((childId) =>
+        context.runtime.stateActive[context.runtime.ir.states[childId].activityIndex])
+    ) {
+      exitLayerConfiguration(context, historyLayer.id);
+    }
+    // To the containing state: its parallel substates that are still active leave before the default entry.
+    if (route.destinationKind === 'state' && route.entryStateIds.length === 0 && route.destinationStateId !== null) {
+      for (const layerId of [...context.runtime.ir.states[route.destinationStateId].childLayerIds].reverse()) {
+        if (context.runtime.ir.layers[layerId].children.some((childId) =>
+          context.runtime.stateActive[context.runtime.ir.states[childId].activityIndex])) {
+          exitLayerConfiguration(context, layerId);
+        }
+      }
+    }
   }
   const savedShallowStateId = historyLayer?.activeSlot === null
     || historyLayer?.activeSlot === undefined
@@ -708,12 +727,6 @@ const commitTransition = (
       && historyLayer !== null
     ) {
       enterStatePath(context, route.entryStateIds, historyLayer.id);
-      const ownerStateId = historyLayer.parentStateId;
-      if (ownerStateId !== null) {
-        if (route.entryStateIds.length === 0) {
-          exitLayerConfiguration(context, historyLayer.id, false);
-        }
-      }
       restoreLayerHistory(
         context,
         historyLayer.id,
@@ -774,12 +787,14 @@ const executeState = (
   }
 
   const inner = selectTransitionPath(context, stateId, 'inner');
+  let transitioned = false;
   if (inner !== null) {
     commitTransition(context, inner);
-    return true;
+    // An internal action does not leave the state, so its substates still execute.
+    if (inner.transition.kind !== 'internal-action') return true;
+    transitioned = true;
   }
 
-  let transitioned = false;
   for (const layerId of state.childLayerIds) {
     transitioned = executeLayer(context, layerId) || transitioned;
     if (!context.runtime.stateActive[state.activityIndex]) break;
@@ -946,6 +961,19 @@ const latchEvaluationError = (
   };
 };
 
+/** A latched evaluation error is a fault: every state is exited and, in safety mode, the safe state is entered. */
+const latchAndEnterFault = (context: StepContext, error: unknown): void => {
+  latchEvaluationError(context.runtime, error);
+  try {
+    enterFaultConfiguration(context);
+  } catch {
+    // a second error in an exit or safe-state action keeps the first
+  }
+};
+
+export const faultOnEvaluationError = (runtime: SemanticRuntime, error: unknown): void =>
+  latchAndEnterFault({ runtime, actions: [] }, error);
+
 const enterFaultConfiguration = (context: StepContext): void => {
   exitLayerConfiguration(context, context.runtime.ir.rootLayerId);
   const safeStateId = context.runtime.ir.safeStateId;
@@ -1024,7 +1052,7 @@ export const initializeRuntime = (
   try {
     enterLayerDefault(context, runtime.ir.rootLayerId);
   } catch (error) {
-    latchEvaluationError(runtime, error);
+    latchAndEnterFault(context, error);
   }
   initializeChangeTriggers(runtime);
   return createTraceFrame(context, 0);
@@ -1061,7 +1089,7 @@ export const stepRuntime = (
       enterFaultConfiguration(context);
     }
   } catch (error) {
-    latchEvaluationError(runtime, error);
+    latchAndEnterFault(context, error);
   }
   return createTraceFrame(context, elapsedMs);
 };
@@ -1083,7 +1111,7 @@ export const dispatchRuntime = (
       enterFaultConfiguration(context);
     }
   } catch (error) {
-    latchEvaluationError(runtime, error);
+    latchAndEnterFault(context, error);
   } finally {
     runtime.currentEvent = null;
   }
@@ -1120,7 +1148,7 @@ export const resetRuntime = (
   try {
     enterLayerDefault(context, runtime.ir.rootLayerId);
   } catch (error) {
-    latchEvaluationError(runtime, error);
+    latchAndEnterFault(context, error);
   }
   initializeChangeTriggers(runtime);
   return createTraceFrame(context, 0);

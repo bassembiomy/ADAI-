@@ -5,6 +5,7 @@ import {
   type CommandEvidence,
 } from './smVerificationEvidence';
 import { runTool } from './smToolRunner';
+import { MISRA_C2012_CATEGORIES, MISRA_DEVIATIONS } from './smMisraCompliance';
 
 export interface AnalysisToolConfig {
   toolId: string;
@@ -14,6 +15,8 @@ export interface AnalysisToolConfig {
   env?: Record<string, string>;
   /** Maps the model's C standard to the spelling the tool wants (cppcheck: c90 -> c89). */
   standardMap?: Readonly<Record<string, string>>;
+  /** MISRA checker: only misra-c2012 findings (and tool errors) belong to the gate. */
+  misraOnly?: boolean;
 }
 
 export interface AnalysisRunnerRequest {
@@ -185,6 +188,24 @@ export function parseToolFindings(output: string): AnalysisFinding[] {
   return findings;
 }
 
+const MISRA_RULE_ID = /^misra-c2012-(\d+\.\d+)$/;
+
+/** Gives a misra-c2012 finding its official category and the reviewed deviation, if one applies. */
+export function classifyMisraFinding(finding: AnalysisFinding): AnalysisFinding {
+  const rule = MISRA_RULE_ID.exec(finding.ruleId)?.[1];
+  if (rule === undefined) return finding;
+  // An unknown number counts as Required (fail closed).
+  const category = MISRA_C2012_CATEGORIES[rule] ?? 'Required';
+  const deviation = category === 'Mandatory'
+    ? undefined
+    : MISRA_DEVIATIONS.find((entry) => entry.guideline === `Rule ${rule}`);
+  return {
+    ...finding,
+    severity: category.toLowerCase() as AnalysisFinding['severity'],
+    ...(deviation ? { deviationJustification: `${deviation.id}: ${deviation.rationale}` } : {}),
+  };
+}
+
 export function normalizeAnalysisEvidence(params: {
   activity: 'static-analysis' | 'misra-analysis';
   tool: string;
@@ -204,7 +225,7 @@ export function normalizeAnalysisEvidence(params: {
   const suppressions: AnalysisSuppression[] = [];
   const locations: FindingLocation[] = [];
 
-  for (const finding of findings) {
+  for (const finding of findings.map(classifyMisraFinding)) {
     locations.push({
       file: finding.file,
       line: finding.line,
@@ -370,12 +391,15 @@ export function createGenericAnalysisAdapter(
         };
       }
 
+      const parsed = parseToolFindings(`${result.command.stdout}\n${result.command.stderr}`);
       const evidence = normalizeAnalysisEvidence({
         activity: request.activity,
         tool: config.toolId,
         version: result.command.toolVersion,
         rules: config.rules ?? [],
-        findings: parseToolFindings(`${result.command.stdout}\n${result.command.stderr}`),
+        findings: config.misraOnly
+          ? parsed.filter((finding) => MISRA_RULE_ID.test(finding.ruleId) || finding.severity === 'error')
+          : parsed,
         command: result.command,
       });
       if (evidence.status === 'PASS' && (result.timedOut || result.command.exitCode !== 0)) {
@@ -413,7 +437,9 @@ export const BUILTIN_ANALYSIS_TOOLS: Readonly<Record<string, AnalysisToolConfig>
   'cppcheck-misra': {
     toolId: 'cppcheck-misra',
     executable: 'cppcheck',
-    args: ['--xml', '--addon=misra', '--inline-suppr', '--error-exitcode=1', '--std={standard}', '-I{sourceDir}', '{sources}'],
+    // MISRA hits are 'style' messages. No --error-exitcode (advisory hits pass) and no inline suppressions.
+    args: ['--xml', '--addon=misra', '--enable=style', '--std={standard}', '-I{sourceDir}', '{sources}'],
+    misraOnly: true,
     standardMap: { c90: 'c89' },
     rules: ['MISRA C:2012 (cppcheck misra addon)'],
   },
@@ -452,7 +478,7 @@ export function createToolIdAnalysisAdapter(
           },
         };
       }
-      return createGenericAnalysisAdapter({ ...config, ...request.tool, args: config.args, executable: config.executable, standardMap: config.standardMap, rules: config.rules }).run(request);
+      return createGenericAnalysisAdapter({ ...config, ...request.tool, args: config.args, executable: config.executable, standardMap: config.standardMap, rules: config.rules, misraOnly: config.misraOnly }).run(request);
     },
   };
 }

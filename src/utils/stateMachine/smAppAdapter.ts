@@ -1,4 +1,4 @@
-import type { ExpressionNode } from './smExpressions';
+import { divideValues, type ExpressionNode } from './smExpressions';
 import {
   coerceSemanticValue,
   createRuntime,
@@ -6,6 +6,7 @@ import {
   resetRuntime,
   stepRuntime,
   dispatchRuntime,
+  faultOnEvaluationError,
   type SemanticRuntime,
 } from './smInterpreter';
 import type {
@@ -147,8 +148,8 @@ const evaluateConversion = (
       case '+': return Number(left) + Number(right);
       case '-': return Number(left) - Number(right);
       case '*': return Number(left) * Number(right);
-      case '/': return Number(left) / Number(right);
-      case '%': return Number(left) % Number(right);
+      case '/':
+      case '%': return divideValues(expression.operator, Number(left), Number(right), expression.integerDivision);
       case '<': return Number(left) < Number(right);
       case '<=': return Number(left) <= Number(right);
       case '>': return Number(left) > Number(right);
@@ -461,10 +462,16 @@ export const applyMappedInputs = (
       continue;
     }
     const variable = session.ir.variables[mapping.variableId];
-    const converted = evaluateConversion(
-      mapping.conversionExpression,
-      inputValues[mapping.channelId],
-    );
+    let converted: AppSimulationValue;
+    try {
+      converted = evaluateConversion(
+        mapping.conversionExpression,
+        inputValues[mapping.channelId],
+      );
+    } catch (error) {
+      faultOnEvaluationError(session.runtime, error);
+      return;
+    }
     session.runtime.data[mapping.variableId] = coerceVariableValue(
       variable,
       converted,
@@ -478,10 +485,14 @@ export const readMappedOutputs = (
   const outputs: Record<string, AppSimulationValue> = {};
   for (const mapping of session.ioMappings) {
     if (mapping.direction !== 'write') continue;
-    outputs[mapping.channelId] = evaluateConversion(
-      mapping.conversionExpression,
-      session.runtime.data[mapping.variableId],
-    );
+    try {
+      outputs[mapping.channelId] = evaluateConversion(
+        mapping.conversionExpression,
+        session.runtime.data[mapping.variableId],
+      );
+    } catch (error) {
+      faultOnEvaluationError(session.runtime, error);
+    }
   }
   return freezeRecord(outputs);
 };

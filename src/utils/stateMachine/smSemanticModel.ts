@@ -257,3 +257,7 @@ export function fromSysmlTransitionRelationship(
   };
 }
 
+
+/** History is stored, and observable, only in a chart that has a history junction. */
+export const hasHistoryJunction = (ir: SemanticModel): boolean => Object.values(ir.junctions)
+  .some((junction) => junction.kind === 'history' || junction.kind === 'deep-history');

@@ -2013,15 +2013,10 @@ describe('X-Bridges scalar combinational execution', { timeout: 60_000 }, () => 
     expect(core).toMatch(
       /SM_Error_t SM_Init[\s\S]*SM_XB_CONTROLLER_Init\(instance\);/,
     );
-    expect(core).toContain([
-      '    SM_XB_CONTROLLER_Enter(instance);',
-      '    SM_ST_CONTROLLER_Entry(instance);',
-    ].join('\n'));
-    expect(core).toContain([
-      '    SM_ST_CONTROLLER_During(instance);',
-      '    SM_XB_CONTROLLER_Step(instance);',
-      '    if (instance->error_status != SM_ERR_NONE) {',
-    ].join('\n'));
+    // The state has no actions, so there are no action calls: the reset is on entry, the step in the state's wake-up
+    // and the fault check right after it.
+    expect(core).toMatch(/instance->active_states\[0U\] = SM_ST_CONTROLLER;\n\s*SM_XB_CONTROLLER_Enter\(instance\);/);
+    expect(core).toMatch(/SM_XB_CONTROLLER_Step\(instance\);\n\s*if \(instance->error_status == SM_ERR_NONE\) \{/);
   });
 
   it('preserves non-finite float32 payloads before escalating numeric faults', () => {

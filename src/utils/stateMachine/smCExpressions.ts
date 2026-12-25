@@ -62,15 +62,67 @@ export const expressionHasDivision = (node: ExpressionNode): boolean => {
   }
 };
 
+/** A C floating constant: `1e+30` is one, `1e+30.0` is not. */
+const realText = (value: number): string => {
+  const text = String(value);
+  return /[.eE]/.test(text) ? text : `${text}.0`;
+};
+
 /** Operand of guarded arithmetic or comparison: a numeric literal is a plain double, exactly as the interpreter sees it. */
-const doubleLiteralText = (value: number): string => (Number.isInteger(value) ? `${value}.0` : String(value));
+const doubleLiteralText = realText;
 
 const COMPARISONS = new Set(['<', '<=', '>', '>=', '==', '!=']);
 
+/** A numeric literal, with its sign. */
+const signedLiteral = (node: ExpressionNode): number | null => {
+  if (node.kind === 'literal') return typeof node.value === 'number' ? node.value : null;
+  if (node.kind === 'unary' && node.operator === '-' && node.operand.kind === 'literal'
+    && typeof node.operand.value === 'number') return -node.operand.value;
+  return null;
+};
+
+const canonicalType = (type: VariableType): VariableType => {
+  if (type === 'int') return 'int32';
+  if (type === 'uint') return 'uint32';
+  return type === 'float' ? 'single' : type;
+};
+
+/** Is `value` a constant of `type`, with the value the model compares with? */
+const literalFits = (value: number, type: VariableType): boolean => {
+  if (type === 'float' || type === 'single') return Math.fround(value) === value;
+  if (type === 'double') return Number.isFinite(value);
+  const bounds = getTypeBounds(type);
+  // -2147483648 is not an int32 constant of C.
+  return bounds !== null && Number.isInteger(value) && value >= bounds.min && value <= bounds.max && value !== -2147483648;
+};
+
+const isBooleanOperand = (node: ExpressionNode, variables: Readonly<Record<string, SemanticVariable>>): boolean =>
+  (node.kind === 'literal' && typeof node.value === 'boolean')
+  || (node.kind === 'variable' && variableType(node, variables) === 'bool')
+  || (node.kind === 'binary' && (COMPARISONS.has(node.operator) || node.operator === '&&' || node.operator === '||'))
+  || (node.kind === 'unary' && node.operator === '!');
+
+/** A comparison C evaluates exactly like the model without converting an operand: no double cast is needed. */
+const comparesNatively = (
+  left: ExpressionNode,
+  right: ExpressionNode,
+  variables: Readonly<Record<string, SemanticVariable>>,
+): boolean => {
+  if (isBooleanOperand(left, variables) && isBooleanOperand(right, variables)) return true;
+  const leftType = left.kind === 'variable' ? variableType(left, variables) : undefined;
+  const rightType = right.kind === 'variable' ? variableType(right, variables) : undefined;
+  if (leftType !== undefined && rightType !== undefined) return canonicalType(leftType) === canonicalType(rightType);
+  const leftValue = signedLiteral(left);
+  const rightValue = signedLiteral(right);
+  if (leftType !== undefined && rightValue !== null) return literalFits(rightValue, leftType);
+  if (rightType !== undefined && leftValue !== null) return literalFits(leftValue, rightType);
+  return leftValue !== null && rightValue !== null && literalFits(leftValue, 'int32') && literalFits(rightValue, 'int32');
+};
+
 /**
- * AUTOSAR platform: does this expression need the model's arithmetic (double evaluation)? Arithmetic, function calls,
- * comparisons of operands of different type (C converts signed to unsigned) and negative literals in comparisons would
- * otherwise wrap, be undefined behaviour (signed overflow, abs(INT_MIN)) or compare differently from the interpreter.
+ * Does this expression need the model's arithmetic (double evaluation)? Arithmetic, function calls and comparisons of
+ * operands C would convert would otherwise wrap, be undefined behaviour (signed overflow, abs(INT_MIN)) or compare
+ * differently from the interpreter.
  */
 export const expressionNeedsModelArithmetic = (
   node: ExpressionNode,
@@ -80,18 +132,12 @@ export const expressionNeedsModelArithmetic = (
     case 'binary': {
       if (node.operator === '+' || node.operator === '-' || node.operator === '*'
         || node.operator === '/' || node.operator === '%') return true;
-      if (COMPARISONS.has(node.operator)) {
-        const left = variableType(node.left, variables);
-        const right = variableType(node.right, variables);
-        const negative = (side: ExpressionNode): boolean =>
-          side.kind === 'literal' && typeof side.value === 'number' && side.value < 0;
-        if ((left !== undefined && right !== undefined && left !== right) || negative(node.left) || negative(node.right)) {
-          return true;
-        }
-      }
+      if (COMPARISONS.has(node.operator) && !comparesNatively(node.left, node.right, variables)) return true;
       return expressionNeedsModelArithmetic(node.left, variables) || expressionNeedsModelArithmetic(node.right, variables);
     }
-    case 'unary': return node.operator === '-' || expressionNeedsModelArithmetic(node.operand, variables);
+    case 'unary': return node.operator === '-'
+      ? signedLiteral(node) === null
+      : expressionNeedsModelArithmetic(node.operand, variables);
     case 'call': return true;
     default: return false;
   }
@@ -106,11 +152,10 @@ export const actionStoreIsTrivial = (
   const value = action.value;
   if (target === undefined) return false;
   if (target.type === 'bool') return !expressionNeedsModelArithmetic(value, variables);
-  if (value.kind === 'literal' && typeof value.value === 'number') {
-    const bounds = getTypeBounds(target.type);
-    return bounds === null
-      ? Number.isFinite(value.value) && target.type !== 'float' && target.type !== 'single'
-      : Number.isInteger(value.value) && value.value >= bounds.min && value.value <= bounds.max;
+  const literal = signedLiteral(value);
+  if (literal !== null) {
+    if (target.type === 'float' || target.type === 'single') return false;
+    return target.type === 'double' ? Number.isFinite(literal) : literalFits(literal, target.type);
   }
   if (value.kind === 'variable') {
     const source = variableType(value, variables);
@@ -124,13 +169,11 @@ const renderLiteral = (
   expectedType?: VariableType,
 ): string => {
   if (typeof value === 'boolean') return value ? 'true' : 'false';
-  if (FLOAT_TYPES.has(expectedType as VariableType)) {
-    const text = Number.isInteger(value) ? `${value}.0` : String(value);
-    return `${text}f`;
+  if (FLOAT_TYPES.has(expectedType as VariableType)) return `${realText(value)}f`;
+  if (expectedType === 'double' || !Number.isInteger(value) || Math.abs(value) > Number.MAX_SAFE_INTEGER) {
+    return realText(value);
   }
-  if (expectedType === 'double') {
-    return Number.isInteger(value) ? `${value}.0` : String(value);
-  }
+  if (value === -2147483648) return '(-2147483647 - 1)';
   if (UNSIGNED_TYPES.has(expectedType as VariableType) && value >= 0) {
     return `${value}U`;
   }
@@ -160,7 +203,15 @@ const renderNode = (
       const left = renderNode(node.left, variables, operandType, resolveVariable);
       const right = renderNode(node.right, variables, operandType, resolveVariable);
       if (guardedDivision && (node.operator === '/' || node.operator === '%')) {
-        return `${node.operator === '/' ? 'SM_Div' : 'SM_Rem'}(instance, (double)(${doubleOperand(node.left, left)}), (double)(${doubleOperand(node.right, right)}))`;
+        const helper = node.operator === '%' ? 'SM_Rem' : node.integerDivision === true ? 'SM_IDiv' : 'SM_Div';
+        return `${helper}(instance, (double)(${doubleOperand(node.left, left)}), (double)(${doubleOperand(node.right, right)}))`;
+      }
+      if (guardedDivision && COMPARISONS.has(node.operator) && comparesNatively(node.left, node.right, variables)) {
+        const native = (side: ExpressionNode, rendered: string): string => {
+          const value = signedLiteral(side);
+          return value !== null && value < 0 ? `(${renderLiteral(value, operandType)})` : rendered;
+        };
+        return `(${native(node.left, left)} ${node.operator} ${native(node.right, right)})`;
       }
       if (guardedDivision && (COMPARISONS.has(node.operator) || node.operator === '+' || node.operator === '-' || node.operator === '*')) {
         // Model semantics: JavaScript numbers, i.e. doubles (exact for every integer type up to 2^53).
@@ -220,6 +271,33 @@ const cType = (type: VariableType): string => {
   }
 };
 
+/** The C math functions of an expression or a helper; a file that calls one includes <math.h>. */
+export const usesCMath = (source: string): boolean => /\b(?:sin|cos|exp|sqrt|fabs|fmod|trunc)\(/.test(source);
+
+/** Store of a model value into `store`: saturates or faults by the policy, and nothing is stored after a fault. */
+export const renderCoercedStore = (
+  store: string,
+  type: VariableType,
+  overflowPolicy: SemanticVariable['overflowPolicy'],
+  value: string,
+): string => {
+  const faultOnOverflow = overflowPolicy === 'error' ? 'true' : 'false';
+  const bounds = getTypeBounds(type);
+  const coerced = bounds !== null
+    ? `SM_Coerce_Integer(instance, (double)(${value}), ${realText(bounds.min)}, ${realText(bounds.max)}, ${faultOnOverflow})`
+    : `SM_Coerce_Real(instance, (double)(${value}), ${type === 'float' || type === 'single' ? 'true' : 'false'}, ${faultOnOverflow})`;
+  return [
+    '{',
+    `    double sm_value = ${coerced};`,
+    '    if (instance->error_status == SM_ERR_NONE) {',
+    type === 'bool'
+      ? `        ${store} = (sm_value != 0.0);`
+      : `        ${store} = (${cType(type)})(sm_value);`,
+    '    }',
+    '}',
+  ].join('\n');
+};
+
 export const renderCAction = (
   action: ActionNode,
   variables: Readonly<Record<string, SemanticVariable>>,
@@ -228,34 +306,24 @@ export const renderCAction = (
   if (target === undefined) {
     throw new Error(`action target '${action.target}' is absent from semantic IR`);
   }
-  const value = renderCExpression(action.value, variables, target.type);
+  const trivial = !expressionHasDivision(action.value) && actionStoreIsTrivial(action, variables);
+  const literal = trivial ? signedLiteral(action.value) : null;
+  const value = literal !== null
+    ? renderLiteral(literal, target.type)
+    : renderCExpression(action.value, variables, target.type);
+  const store = `instance->data.${target.cName}`;
   if (!guardedDivision) {
-    return `instance->data.${target.cName} = (${cType(target.type)})(${value});`;
+    return `${store} = (${cType(target.type)})(${value});`;
   }
   // Once an arithmetic fault is latched the step is aborted in the model: no further assignment happens.
-  const store = `instance->data.${target.cName}`;
-  if (!expressionHasDivision(action.value) && actionStoreIsTrivial(action, variables)) {
+  if (trivial) {
     return [
       'if (instance->error_status == SM_ERR_NONE) {',
       `    ${store} = (${cType(target.type)})(${value});`,
       '}',
     ].join('\n');
   }
-  const faultOnOverflow = target.overflowPolicy === 'error' ? 'true' : 'false';
-  const bounds = getTypeBounds(target.type);
-  const coerced = bounds !== null
-    ? `SM_Coerce_Integer(instance, (double)(${value}), ${bounds.min}.0, ${bounds.max}.0, ${faultOnOverflow})`
-    : `SM_Coerce_Real(instance, (double)(${value}), ${target.type === 'float' || target.type === 'single' ? 'true' : 'false'}, ${faultOnOverflow})`;
-  return [
-    '{',
-    `    double sm_value = ${coerced};`,
-    '    if (instance->error_status == SM_ERR_NONE) {',
-    target.type === 'bool'
-      ? `        ${store} = (sm_value != 0.0);`
-      : `        ${store} = (${cType(target.type)})(sm_value);`,
-    '    }',
-    '}',
-  ].join('\n');
+  return renderCoercedStore(store, target.type, target.overflowPolicy, value);
 };
 
 export const renderCType = cType;

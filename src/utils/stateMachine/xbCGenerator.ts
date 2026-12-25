@@ -237,7 +237,9 @@ const renderXBHeaderRaw = (ir: SemanticModel): string => {
       `SM_XB_NumericResult_t ${name}(double value);`));
   const lifecycle = states.flatMap((state) => [
     `void SM_XB_${stateSuffix(state)}_Init(ADIA_Instance_t *instance);`,
-    `void SM_XB_${stateSuffix(state)}_Enter(ADIA_Instance_t *instance);`,
+    ...(state.xBridges!.policy.memory === 'reset'
+      ? [`void SM_XB_${stateSuffix(state)}_Enter(ADIA_Instance_t *instance);`]
+      : []),
     `void SM_XB_${stateSuffix(state)}_Step(ADIA_Instance_t *instance);`,
   ]);
   return lines(
@@ -2430,56 +2432,53 @@ static uint32_t SM_XB_BitcastI32ToU32(int32_t value)
 
 static int32_t SM_XB_ToInt32(double value)
 {
-    double residue;
-    uint32_t bits;
-    if (!SM_isfinite(value) || (value == 0.0)) {
-        return INT32_C(0);
+    uint32_t bits = 0U;
+    if (SM_isfinite(value) && (value != 0.0)) {
+        double residue = fmod(trunc(value), 4294967296.0);
+        if (residue < 0.0) {
+            residue += 4294967296.0;
+        }
+        bits = (uint32_t)residue;
     }
-    residue = fmod(trunc(value), 4294967296.0);
-    if (residue < 0.0) {
-        residue += 4294967296.0;
-    }
-    bits = (uint32_t)residue;
     return SM_XB_BitcastU32ToI32(bits);
 }`;
 
 const shiftLeftStatements = (indent: string): string => [
-  'if (count >= 32.0) {',
-  '    return INT32_C(0);',
+  'if (count < 32.0) {',
+  '    pattern = bits << (uint32_t)count;',
   '}',
-  'return SM_XB_BitcastU32ToI32(bits << (uint32_t)count);',
 ].map((line) => `${indent}${line}`).join('\n');
 const shiftRightStatements = (indent: string): string => [
   'if (count >= 32.0) {',
-  '    return negative ? INT32_C(-1) : INT32_C(0);',
+  '    pattern = negative ? UINT32_MAX : 0U;',
+  '} else if (count < 1.0) {',
+  '    pattern = bits;',
+  '} else {',
+  '    pattern = bits >> (uint32_t)count;',
+  '    if (negative) {',
+  '        pattern |= UINT32_MAX << (32U - (uint32_t)count);',
+  '    }',
   '}',
-  'if (count < 1.0) {',
-  '    return SM_XB_BitcastU32ToI32(bits);',
-  '}',
-  'shifted = bits >> (uint32_t)count;',
-  'if (negative) {',
-  '    shifted |= UINT32_MAX << (UINT32_C(32) - (uint32_t)count);',
-  '}',
-  'return SM_XB_BitcastU32ToI32(shifted);',
 ].map((line) => `${indent}${line}`).join('\n');
 // XBV-172: a non-finite operand yields NaN (the numeric fault of D11 is raised when the non-finite result is published),
 // not ToInt32(Inf) = 0; the canvas raises a block error for it.
 const shiftHelper = (name: string, left: boolean): string => `static double ${name}(double value, double amount)
 {
-    const uint32_t bits = SM_XB_BitcastI32ToU32(SM_XB_ToInt32(value));
-    const int negative = ((bits & UINT32_C(0x80000000)) != UINT32_C(0));
-    double count;
-    uint32_t shifted = UINT32_C(0);
-    (void)shifted;
-    if (!SM_isfinite(value) || !SM_isfinite(amount)) {
-        return (double)NAN;
+    double result = (double)NAN;
+    if (SM_isfinite(value) && SM_isfinite(amount)) {
+        const uint32_t bits = SM_XB_BitcastI32ToU32(SM_XB_ToInt32(value));
+        const bool negative = ((bits & 0x80000000U) != 0U);
+        uint32_t pattern = 0U;
+        double count = trunc(amount);
+        if (count < 0.0) {
+            count = -count;
+${left ? shiftRightStatements('            ') : shiftLeftStatements('            ')}
+        } else {
+${left ? shiftLeftStatements('            ') : shiftRightStatements('            ')}
+        }
+        result = (double)SM_XB_BitcastU32ToI32(pattern);
     }
-    count = trunc(amount);
-    if (count < 0.0) {
-        count = -count;
-${left ? shiftRightStatements('        ') : shiftLeftStatements('        ')}
-    }
-${left ? shiftLeftStatements('    ') : shiftRightStatements('    ')}
+    return result;
 }`;
 const SHIFT_LEFT_HELPER = shiftHelper('SM_XB_ShiftLeft32', true);
 const SHIFT_RIGHT_HELPER = shiftHelper('SM_XB_ShiftRight32', false);
@@ -2779,7 +2778,7 @@ const renderPIDComputation = (
   const derivativeLines = mode === 'PI' || mode === 'P' ? [] : isController
     ? [
       // PID_CONTROLLER: the d state holds the filtered derivative of the error (as the interpreter).
-      `            const double ${d}_filtered = (${d} + (${n}) * (${e} - ${lastE})) / ${denPlus1};`,
+      `            const double ${d}_filtered = (${d} + ((${n}) * (${e} - ${lastE}))) / ${denPlus1};`,
       `            ${derivative} = (${kd}) * ${d}_filtered;`,
       `            ${d} = ${d}_filtered;`,
     ] : method === 'forward_euler'
@@ -3156,7 +3155,7 @@ const renderStateOutputsInner = (
         return [
           ...filterCoefficientLines(operation, prefix, 'lpf', fc, dt),
           `    for (uint32_t ${idx} = 0U; ${idx} < ${count}U; ++${idx}) {`,
-          `        const double ${prefix}_y = (1.0 - ${prefix}_alpha) * (${stateSlotElementRealExpression(prevYSlot, layout, member, idx)}) + ${prefix}_alpha * (${broadcastElementExpression(state, inputSignalId, count, layout, member, idx)});`,
+          `        const double ${prefix}_y = ((1.0 - ${prefix}_alpha) * (${stateSlotElementRealExpression(prevYSlot, layout, member, idx)})) + (${prefix}_alpha * (${broadcastElementExpression(state, inputSignalId, count, layout, member, idx)}));`,
           ...renderSignalElementWrite(state, operation, operationIndex, 0, outputSignalId, idx, `${prefix}_y`, layout, member),
           ...renderStateSlotElementAssignment(state, prevYSlot, idx, `${prefix}_y`, layout, member, `${operation.id}_prev_y_update`, layout.errorFields.get(operation.id), operation),
           '    }',
@@ -3164,7 +3163,7 @@ const renderStateOutputsInner = (
       }
       const lines: string[] = [
         ...filterCoefficientLines(operation, prefix, 'lpf', fc, dt),
-        `    const double ${prefix}_y = (1.0 - ${prefix}_alpha) * (${prev_y}) + ${prefix}_alpha * (${u});`,
+        `    const double ${prefix}_y = ((1.0 - ${prefix}_alpha) * (${prev_y})) + (${prefix}_alpha * (${u}));`,
         ...renderSignalWrite(state, operation, operationIndex, 0, outputSignalId, `${prefix}_y`, layout, member),
         ...renderStateSlotElementAssignment(state, prevYSlot, '0U', `${prefix}_y`, layout, member, `${operation.id}_prev_y_update`, layout.errorFields.get(operation.id), operation),
       ];
@@ -4792,7 +4791,7 @@ const renderContinuousStateUpdates = (
   ];
   if (xb.solver.kind === 'euler') {
     const nextLines = slots.map((entry) =>
-      `    const double ${rkName('xb_euler_next', entry)} = ${rkName('xb_rk_base', entry)} + ${step} * (${derivative(entry)});`);
+      `    const double ${rkName('xb_euler_next', entry)} = ${rkName('xb_rk_base', entry)} + (${step} * (${derivative(entry)}));`);
     const assignLines = transactionalAssignments(
       slots,
       (entry) => rkName('xb_euler_next', entry),
@@ -4819,7 +4818,7 @@ const renderContinuousStateUpdates = (
     '    {',
     ...setStageTime(stageTime),
     ...slots.filter((entry) => isDirectState(entry)).map((entry) =>
-      `    ${stateField(entry)} = (${numericCType(entry.slot.numericType)})(${rkName('xb_rk_base', entry)} + ${scale} * ${rkName(`xb_rk_${previous}`, entry)});`),
+      `    ${stateField(entry)} = (${numericCType(entry.slot.numericType)})(${rkName('xb_rk_base', entry)} + (${scale} * ${rkName(`xb_rk_${previous}`, entry)}));`),
     ...slots.filter((entry) => !isDirectState(entry)).flatMap((entry) => renderTransactionalStateOutputs(
       state,
       entry.operation,
@@ -4829,7 +4828,7 @@ const renderContinuousStateUpdates = (
         entry.operationIndex,
         layout,
         member,
-        [`${rkName('xb_rk_base', entry)} + ${scale} * ${rkName(`xb_rk_${previous}`, entry)}`],
+        [`${rkName('xb_rk_base', entry)} + (${scale} * ${rkName(`xb_rk_${previous}`, entry)})`],
       ),
       layout,
       member,
@@ -4862,7 +4861,7 @@ const renderContinuousStateUpdates = (
     `    double ${rkName('xb_rk_k4', entry)};`,
   ]);
   const finalExpression = (entry: ContinuousOperationSlot): string =>
-    `(${rkName('xb_rk_base', entry)} + ${step} * (${rkName('xb_rk_k1', entry)} + 2.0 * ${rkName('xb_rk_k2', entry)} + 2.0 * ${rkName('xb_rk_k3', entry)} + ${rkName('xb_rk_k4', entry)}) / 6.0)`;
+    `(${rkName('xb_rk_base', entry)} + ((${step} * (${rkName('xb_rk_k1', entry)} + (2.0 * ${rkName('xb_rk_k2', entry)}) + (2.0 * ${rkName('xb_rk_k3', entry)}) + ${rkName('xb_rk_k4', entry)})) / 6.0))`;
   const final = transactionalAssignments(slots, finalExpression, 'rk4');
   const refresh = [
     '    {',
@@ -5124,13 +5123,15 @@ const renderStateLifecycle = (
     ...initLines,
     '}',
     '',
-    `void SM_XB_${stateSuffix(state)}_Enter(ADIA_Instance_t *instance)`,
-    '{',
-    xb.policy.memory === 'reset'
-      ? `    SM_XB_${stateSuffix(state)}_Init(instance);`
-      : '    (void)instance;',
-    '}',
-    '',
+    ...(xb.policy.memory === 'reset'
+      ? [
+        `void SM_XB_${stateSuffix(state)}_Enter(ADIA_Instance_t *instance)`,
+        '{',
+        `    SM_XB_${stateSuffix(state)}_Init(instance);`,
+        '}',
+        '',
+      ]
+      : []),
     `void SM_XB_${stateSuffix(state)}_Step(ADIA_Instance_t *instance)`,
     '{',
     ...(stepLines.length === 0 ? ['    (void)instance;'] : stepLines),
@@ -5194,7 +5195,7 @@ static SM_XB_NumericResult_t SM_XB_DefaultResult(double value)
 {
     SM_XB_NumericResult_t result;
     result.real_value = value;
-    result.stored_integer = INT64_C(0);
+    result.stored_integer = (int64_t)0;
     result.quantization_error = 0.0;
     result.fault = SM_XB_FAULT_NONE;
     result.has_stored_integer = false;
@@ -5205,39 +5206,54 @@ static double SM_XB_RoundStored(double value, SM_XB_Rounding_t rounding)
 {
     const double lower = floor(value);
     const double fraction = value - lower;
+    double result = lower;
     switch (rounding) {
         case SM_XB_ROUND_FLOOR:
-            return lower;
+            result = lower;
+            break;
         case SM_XB_ROUND_CEILING:
-            return ceil(value);
+            result = ceil(value);
+            break;
         case SM_XB_ROUND_ZERO:
-            return trunc(value);
+            result = trunc(value);
+            break;
         case SM_XB_ROUND_NEAREST:
-            return fraction < 0.5 ? lower : lower + 1.0;
+            result = (fraction < 0.5) ? lower : (lower + 1.0);
+            break;
         case SM_XB_ROUND_AWAY:
-            return value < 0.0
+            result = (value < 0.0)
                 ? -floor(fabs(value) + 0.5)
                 : floor(value + 0.5);
+            break;
         case SM_XB_ROUND_CONVERGENT:
-            if (fraction < 0.5) return lower;
-            if (fraction > 0.5) return lower + 1.0;
-            return fmod(fabs(lower), 2.0) == 0.0 ? lower : lower + 1.0;
+            if (fraction < 0.5) {
+                result = lower;
+            } else if (fraction > 0.5) {
+                result = lower + 1.0;
+            } else {
+                result = (fmod(fabs(lower), 2.0) == 0.0) ? lower : (lower + 1.0);
+            }
+            break;
         default:
-            return lower;
+            /* Unknown rounding mode: floor. */
+            break;
     }
+    return result;
 }
 
 static uint64_t SM_XB_PositiveResidue(int64_t value, uint64_t modulus)
 {
-    uint64_t magnitude;
-    uint64_t remainder;
-    if (value >= INT64_C(0)) {
-        return ((uint64_t)value) % modulus;
+    uint64_t residue;
+    if (value >= (int64_t)0) {
+        residue = ((uint64_t)value) % modulus;
+    } else {
+        uint64_t magnitude = (uint64_t)(-(value + (int64_t)1));
+        uint64_t remainder;
+        magnitude += (uint64_t)1;
+        remainder = magnitude % modulus;
+        residue = (remainder == (uint64_t)0) ? (uint64_t)0 : (modulus - remainder);
     }
-    magnitude = (uint64_t)(-(value + INT64_C(1)));
-    magnitude += UINT64_C(1);
-    remainder = magnitude % modulus;
-    return remainder == UINT64_C(0) ? UINT64_C(0) : modulus - remainder;
+    return residue;
 }
 
 SM_XB_NumericResult_t SM_XB_ConvertFixed(
@@ -5249,7 +5265,7 @@ SM_XB_NumericResult_t SM_XB_ConvertFixed(
     SM_XB_Overflow_t overflow)
 {
     SM_XB_NumericResult_t result = SM_XB_DefaultResult(value);
-    double scale;
+    double scale = 0.0;
     double scaled;
     double rounded;
     double minimum;
@@ -5260,68 +5276,59 @@ SM_XB_NumericResult_t SM_XB_ConvertFixed(
     int64_t stored_integer;
     bool overflowed;
 
+    if ((word_length != 0U) && (word_length <= 32U)) {
+        scale = ldexp(1.0, (int)fraction_length);
+    }
     if (!SM_isfinite(value)) {
         result.fault = SM_XB_FAULT_NON_FINITE;
-        return result;
-    }
-    if ((word_length == 0U) || (word_length > 32U)) {
+    } else if ((!SM_isfinite(scale)) || (scale == 0.0)) {
+        /* Unsupported word length, or a scale outside the range of double. */
         result.fault = SM_XB_FAULT_OVERFLOW;
-        return result;
-    }
-    scale = ldexp(1.0, (int)fraction_length);
-    if (!SM_isfinite(scale) || (scale == 0.0)) {
-        result.fault = SM_XB_FAULT_OVERFLOW;
-        return result;
-    }
+    } else {
+        modulus = (uint64_t)1 << word_length;
+        half_modulus = modulus >> 1U;
+        minimum = is_signed ? -(double)half_modulus : 0.0;
+        maximum = is_signed
+            ? (double)(half_modulus - (uint64_t)1)
+            : (double)(modulus - (uint64_t)1);
+        scaled = value * scale;
 
-    modulus = UINT64_C(1) << word_length;
-    half_modulus = modulus >> 1U;
-    minimum = is_signed ? -(double)half_modulus : 0.0;
-    maximum = is_signed
-        ? (double)(half_modulus - UINT64_C(1))
-        : (double)(modulus - UINT64_C(1));
-    scaled = value * scale;
+        if ((!SM_isfinite(scaled)) || (fabs(scaled) > SM_XB_MAX_SAFE_INTEGER)) {
+            stored_integer = (scaled < 0.0)
+                ? (int64_t)minimum
+                : (int64_t)maximum;
+            result.fault = SM_XB_FAULT_OVERFLOW;
+        } else {
+            rounded = SM_XB_RoundStored(scaled, rounding);
+            overflowed = (rounded < minimum) || (rounded > maximum);
+            if (overflowed && (overflow != SM_XB_OVERFLOW_WRAP)) {
+                const double bounded = (rounded < minimum) ? minimum : maximum;
+                stored_integer = (int64_t)bounded;
+                if (overflow == SM_XB_OVERFLOW_ERROR) {
+                    result.fault = SM_XB_FAULT_OVERFLOW;
+                }
+            } else {
+                rounded_integer = (int64_t)rounded;
+                if (overflowed) {
+                    const uint64_t residue =
+                        SM_XB_PositiveResidue(rounded_integer, modulus);
+                    if (is_signed && (residue >= half_modulus)) {
+                        const uint64_t magnitude = modulus - residue;
+                        stored_integer = -(int64_t)magnitude;
+                    } else {
+                        stored_integer = (int64_t)residue;
+                    }
+                } else {
+                    stored_integer = rounded_integer;
+                }
+            }
+        }
 
-    if (!SM_isfinite(scaled) || (fabs(scaled) > SM_XB_MAX_SAFE_INTEGER)) {
-        stored_integer = scaled < 0.0
-            ? (int64_t)minimum
-            : (int64_t)maximum;
         result.stored_integer = stored_integer;
         result.real_value = (double)stored_integer / scale;
         result.quantization_error = fabs(value - result.real_value);
-        result.fault = SM_XB_FAULT_OVERFLOW;
         result.has_stored_integer = true;
-        return result;
     }
-
-    rounded = SM_XB_RoundStored(scaled, rounding);
-    overflowed = (rounded < minimum) || (rounded > maximum);
-    if (overflowed && (overflow != SM_XB_OVERFLOW_WRAP)) {
-        const double bounded = rounded < minimum ? minimum : maximum;
-        stored_integer = (int64_t)bounded;
-        if (overflow == SM_XB_OVERFLOW_ERROR) {
-            result.fault = SM_XB_FAULT_OVERFLOW;
-        }
-    } else {
-        rounded_integer = (int64_t)rounded;
-        if (overflowed) {
-            const uint64_t residue =
-                SM_XB_PositiveResidue(rounded_integer, modulus);
-            if (is_signed && (residue >= half_modulus)) {
-                const uint64_t magnitude = modulus - residue;
-                stored_integer = -(int64_t)magnitude;
-            } else {
-                stored_integer = (int64_t)residue;
-            }
-        } else {
-            stored_integer = rounded_integer;
-        }
-    }
-
-    result.stored_integer = stored_integer;
-    result.real_value = (double)stored_integer / scale;
-    result.quantization_error = fabs(value - result.real_value);
-    result.has_stored_integer = true;
     return result;
 }
 
@@ -5331,12 +5338,12 @@ SM_XB_NumericResult_t SM_XB_ConvertBoolean(double value)
     if (!SM_isfinite(value)) {
         result.real_value = 0.0;
         result.fault = SM_XB_FAULT_NON_FINITE;
-        return result;
+    } else {
+        result.stored_integer = SM_XB_Truth(value) ? (int64_t)1 : (int64_t)0;
+        result.real_value = (double)result.stored_integer;
+        result.quantization_error = fabs(value - result.real_value);
+        result.has_stored_integer = true;
     }
-    result.stored_integer = SM_XB_Truth(value) ? INT64_C(1) : INT64_C(0);
-    result.real_value = (double)result.stored_integer;
-    result.quantization_error = fabs(value - result.real_value);
-    result.has_stored_integer = true;
     return result;
 }
 
@@ -5349,7 +5356,6 @@ static SM_XB_NumericResult_t SM_XB_UnsupportedFloat(double value)
 
 SM_XB_NumericResult_t SM_XB_ConvertFloat16(double value)
 {
-    (void)value;
     return SM_XB_UnsupportedFloat(value);
 }
 
@@ -5357,22 +5363,19 @@ SM_XB_NumericResult_t SM_XB_ConvertFloat32(double value)
 {
 #if SM_XB_SUPPORTS_FLOAT32
     SM_XB_NumericResult_t result = SM_XB_DefaultResult(value);
-    float converted;
     if (!SM_isfinite(value)) {
         result.fault = SM_XB_FAULT_NON_FINITE;
-        return result;
-    }
-    if (fabs(value) > (double)FLT_MAX) {
-        result.real_value = value < 0.0 ? -HUGE_VAL : HUGE_VAL;
+    } else if (fabs(value) > (double)FLT_MAX) {
+        result.real_value = (value < 0.0) ? -HUGE_VAL : HUGE_VAL;
         result.quantization_error = HUGE_VAL;
         result.fault = SM_XB_FAULT_NON_FINITE;
-        return result;
-    }
-    converted = (float)value;
-    result.real_value = (double)converted;
-    result.quantization_error = fabs(value - result.real_value);
-    if (!SM_isfinite(result.real_value)) {
-        result.fault = SM_XB_FAULT_NON_FINITE;
+    } else {
+        const float converted = (float)value;
+        result.real_value = (double)converted;
+        result.quantization_error = fabs(value - result.real_value);
+        if (!SM_isfinite(result.real_value)) {
+            result.fault = SM_XB_FAULT_NON_FINITE;
+        }
     }
     return result;
 #else
@@ -5386,7 +5389,6 @@ SM_XB_NumericResult_t SM_XB_ConvertFloat64(double value)
     SM_XB_NumericResult_t result = SM_XB_DefaultResult(value);
     if (!SM_isfinite(value)) {
         result.fault = SM_XB_FAULT_NON_FINITE;
-        return result;
     }
     return result;
 #else

@@ -130,7 +130,7 @@ describe('StateMachineCodeGenerator compatibility facade', () => {
     expect(config).toContain('bool go;');
     expect(config).toContain('double total;');
     expect(core).toContain(
-      'instance->data.ratio = (double)((instance->data.total / instance->data.count));',
+      'double sm_value = SM_Coerce_Real(instance, (double)(SM_Div(instance, (double)(instance->data.total), (double)(instance->data.count))), false, false);',
     );
   });
 
@@ -141,7 +141,10 @@ describe('StateMachineCodeGenerator compatibility facade', () => {
     const core = result.files.find((file) => file.name.endsWith('sm_core.c'))!.content;
     expect(core).not.toContain('Terminal / End State: auto-reset');
     expect(core).not.toMatch(/SM_Is_Terminal_State[\s\S]*SM_Reset/);
-    expect(core).toContain('static bool SM_Execute_State_2');
+    // The terminal state has nothing to execute: it is located by its trace marker and has no execute function.
+    expect(core).toContain('TRACE-BEGIN: traceId=TRACE-STATE-');
+    expect(core).toContain(': nothing to execute in a wake-up. */');
+    expect(core).not.toMatch(/SM_Execute_State_2\(/);
   });
 
   it('labels report claims by evidence level without claiming certification', () => {

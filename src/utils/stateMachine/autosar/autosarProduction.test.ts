@@ -496,6 +496,8 @@ describe('W9 MISRA Rule 5.1 and additional rules', () => {
     const [idA, idB] = ['door_locking_sequence_waiting_a', 'door_locking_sequence_waiting_b'];
     model.states[0].id = idA;
     model.states[1].id = idB;
+    // Action functions exist only for states that have actions.
+    for (const state of model.states.slice(0, 2)) state.entry = state.entry || model.states.find((other) => other.entry)!.entry;
     model.transitions[0].sourceId = idA;
     model.transitions[0].targetId = idB;
     model.layers[0].stateIds = [idA, idB];

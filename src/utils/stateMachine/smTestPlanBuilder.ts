@@ -1,4 +1,5 @@
 import { toCIdentifier } from './smExpressions';
+import { coerceTypedValue } from './smTypedValue';
 import { createDrivePlanner } from './smTestDrivePlanner';
 import { createRuntime, dispatchRuntime, initializeRuntime, stepRuntime } from './smInterpreter';
 import type {
@@ -35,6 +36,7 @@ const evaluateLiteralExpression = (expr: ExpressionNode): number | boolean | nul
 
 const extractVariableExpectationsFromActions = (
   actions: readonly ActionNode[],
+  variables: SemanticModel['variables'],
 ): readonly SMTestExpectation[] => {
   const expectations: SMTestExpectation[] = [];
   for (const act of actions) {
@@ -44,7 +46,8 @@ const extractVariableExpectationsFromActions = (
         expectations.push({
           kind: 'variable',
           variableId: act.target,
-          value: lit,
+          // What the variable holds after the store (saturated, truncated).
+          value: coerceTypedValue(lit, variables[act.target].type).value,
         });
       }
     }
@@ -279,19 +282,20 @@ export const buildSMTestManifest = (ir: SemanticModel): SMTestManifest => {
 
     // TRUE case: Transition fires
     const trueExpectations: SMTestExpectation[] = [];
-    if (dst) {
+    // An internal transition enters nothing, and the substates still execute after it (they may leave the state): the
+    // source expectation below says what the interpreter does with it.
+    if (dst && t.kind !== 'internal-action') {
       trueExpectations.push({
         kind: 'active-state',
         layerId: dst.layerId,
         stateId: dst.id,
       });
       // Extract entry actions from target state
-      // An internal transition does not enter its state: no entry action runs.
-      if (t.kind !== 'internal-action') trueExpectations.push(...extractVariableExpectationsFromActions(dst.entryActions));
+      trueExpectations.push(...extractVariableExpectationsFromActions(dst.entryActions, ir.variables));
     }
     const sourceExpectationAt = trueExpectations.length;
     trueExpectations.push({ kind: 'transition-fired', transitionId: t.id });
-    trueExpectations.push(...extractVariableExpectationsFromActions(t.actions));
+    trueExpectations.push(...extractVariableExpectationsFromActions(t.actions, ir.variables));
 
     const trueOps: SMTestOperation[] = driven.trueOps ?? [];
     // What the source does is read from the interpreter's configuration after the firing step: a source the route
@@ -444,13 +448,13 @@ export const buildSMTestManifest = (ir: SemanticModel): SMTestManifest => {
       });
     };
     if (s.entryActions.length > 0) {
-      actionCase('entry', 'ENTRY', 'Entry action execution', extractVariableExpectationsFromActions(s.entryActions), 'TEST-ACT-001');
+      actionCase('entry', 'ENTRY', 'Entry action execution', extractVariableExpectationsFromActions(s.entryActions, ir.variables), 'TEST-ACT-001');
     }
     if (s.exitActions.length > 0) {
-      actionCase('exit', 'EXIT', 'Exit action execution', extractVariableExpectationsFromActions(s.exitActions), 'TEST-ACT-002');
+      actionCase('exit', 'EXIT', 'Exit action execution', extractVariableExpectationsFromActions(s.exitActions, ir.variables), 'TEST-ACT-002');
     }
     if (s.duringActions.length > 0) {
-      actionCase('during', 'DURING', 'During action execution', extractVariableExpectationsFromActions(s.duringActions), 'TEST-ACT-003');
+      actionCase('during', 'DURING', 'During action execution', extractVariableExpectationsFromActions(s.duringActions, ir.variables), 'TEST-ACT-003');
     }
   }
 

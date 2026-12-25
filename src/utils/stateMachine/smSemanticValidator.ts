@@ -1,3 +1,4 @@
+import { getTypeBounds } from './smTypedValue';
 import { cDataMemberName } from './smCIdentifierPolicy';
 import { isTrivialGuard } from './smPseudostateRules';
 import {
@@ -170,6 +171,25 @@ const C_KEYWORDS = new Set([
   '_Thread_local',
 ]);
 
+/** C++ keywords and the macros and functions of the C headers the generated code includes. */
+const C_HEADER_NAMES = new Set([
+  'alignas', 'alignof', 'and', 'and_eq', 'asm', 'bitand', 'bitor', 'bool', 'catch', 'char16_t', 'char32_t', 'class',
+  'compl', 'const_cast', 'constexpr', 'decltype', 'delete', 'dynamic_cast', 'explicit', 'export', 'false', 'friend',
+  'mutable', 'namespace', 'new', 'noexcept', 'not', 'not_eq', 'nullptr', 'operator', 'or', 'or_eq', 'private',
+  'protected', 'public', 'reinterpret_cast', 'static_assert', 'static_cast', 'template', 'this', 'thread_local',
+  'throw', 'true', 'try', 'typeid', 'typename', 'using', 'virtual', 'wchar_t', 'xor', 'xor_eq',
+  'NULL', 'offsetof', 'size_t', 'ptrdiff_t', 'memset', 'memcpy', 'float_t', 'double_t',
+  'CHAR_BIT', 'CHAR_MIN', 'CHAR_MAX', 'SCHAR_MIN', 'SCHAR_MAX', 'UCHAR_MAX', 'SHRT_MIN', 'SHRT_MAX', 'USHRT_MAX',
+  'INT_MIN', 'INT_MAX', 'UINT_MAX', 'LONG_MIN', 'LONG_MAX', 'ULONG_MAX', 'LLONG_MIN', 'LLONG_MAX', 'ULLONG_MAX',
+  'MB_LEN_MAX', 'SIZE_MAX', 'DECIMAL_DIG', 'HUGE_VAL', 'HUGE_VALF', 'HUGE_VALL', 'INFINITY', 'NAN',
+  'MATH_ERRNO', 'MATH_ERREXCEPT', 'math_errhandling',
+  'abs', 'fabs', 'fabsf', 'fmod', 'trunc', 'sin', 'cos', 'exp', 'sqrt', 'copysign', 'copysignf',
+  'isnan', 'isinf', 'isfinite', 'signbit',
+]);
+
+/** <float.h>, <math.h> and <stdint.h> macro and type families. */
+const C_HEADER_NAME_PATTERN = /^(?:(?:FLT|DBL|LDBL|FP)_[A-Z0-9_]+|U?INT(?:_LEAST|_FAST)?\d*_(?:MIN|MAX|C)|U?INT(?:MAX|PTR)_(?:MIN|MAX|C)|(?:PTRDIFF|SIG_ATOMIC|WCHAR|WINT)_(?:MIN|MAX)|u?int(?:_least|_fast)?\d+_t|u?int(?:ptr|max)_t)$/;
+
 const validateIdentifierNamespaces = (
   model: StateMachineModelV4,
 ): ModelDiagnostic[] => {
@@ -229,7 +249,10 @@ const validateIdentifierNamespaces = (
       'state_timer',
       'state_timers',
     ]);
-    if (C_KEYWORDS.has(cName) || runtimeReserved.has(cName)) {
+    if (
+      C_KEYWORDS.has(cName) || runtimeReserved.has(cName)
+      || [cName, variable.name].some((name) => C_HEADER_NAMES.has(name) || C_HEADER_NAME_PATTERN.test(name))
+    ) {
       diagnostics.push(diagnostic(
         'C_IDENTIFIER_RESERVED',
         `Variable '${variable.id}' normalizes to reserved C identifier '${cName}'.`,
@@ -459,6 +482,58 @@ const validateDecomposition = (
   return diagnostics;
 };
 
+const MAX_TIMER_MS = 0xFFFF_FFFF;
+
+const timerTooLong = (ticks: number | null | undefined, tickMs: number): boolean =>
+  typeof ticks === 'number' && ticks * tickMs > MAX_TIMER_MS;
+
+/** Constructs the engine has no semantics for. */
+const validateUnsupported = (model: StateMachineModelV4): ModelDiagnostic[] => {
+  const diagnostics: ModelDiagnostic[] = model.junctions
+    .filter((junction) => ['fork', 'join', 'terminate'].includes(junction.type as string))
+    .map((junction) => diagnostic(
+      'PSEUDOSTATE_UNSUPPORTED',
+      `Pseudostate '${junction.id}' of type '${junction.type}' is not supported.`,
+      junction.id,
+    ));
+  const tooLong = (elementId: string): ModelDiagnostic => diagnostic(
+    'TEMPORAL_THRESHOLD_TOO_LARGE',
+    `The time threshold on '${elementId}' exceeds the 32-bit millisecond timer (${MAX_TIMER_MS} ms).`,
+    elementId,
+  );
+  for (const transition of model.transitions) {
+    const time = transition.trigger?.kind === 'time'
+      ? parseTimeTrigger(transition.trigger.expression ?? '', model.tickMs)
+      : null;
+    if (timerTooLong(transition.afterTicks, model.tickMs) || (time?.ok === true && time.thresholdMs > MAX_TIMER_MS)) {
+      diagnostics.push(tooLong(transition.id));
+    }
+  }
+  for (const state of model.states) {
+    const lines = (state.internalTransitions ?? '').match(/after\s*\(\s*\d+\s*\)/g) ?? [];
+    if (lines.some((text) => timerTooLong(Number(text.replace(/\D/g, '')), model.tickMs))) diagnostics.push(tooLong(state.id));
+  }
+  // A default path is taken while its parent is entered: there is no source state whose timer it could read.
+  const visited = new Set<string>();
+  const pending = model.junctions.filter((junction) => junction.autostart === true).map((junction) => junction.id);
+  while (pending.length > 0) {
+    const junctionId = pending.pop()!;
+    if (visited.has(junctionId)) continue;
+    visited.add(junctionId);
+    for (const transition of model.transitions.filter((item) => item.sourceId === junctionId)) {
+      if (transition.type === 'after' || transition.type === 'and' || transition.type === 'or' || transition.afterTicks !== null) {
+        diagnostics.push(diagnostic(
+          'TEMPORAL_ON_DEFAULT_PATH',
+          `Transition '${transition.id}' is on a default path and cannot use after(): no state timer runs there.`,
+          transition.id,
+        ));
+      }
+      pending.push(transition.targetId);
+    }
+  }
+  return diagnostics;
+};
+
 const validateTransitionPaths = (
   model: StateMachineModelV4,
 ): ModelDiagnostic[] => {
@@ -676,6 +751,39 @@ const validateTransitionPaths = (
       diagnostics.push(diagnostic(
         'INNER_DESTINATION_INVALID',
         `Internal transition '${transition.id}' must target its source or a descendant.`,
+        transition.id,
+      ));
+    }
+  }
+  // A transition between two regions of a parallel decomposition would leave one of them without an active state.
+  const layerByStateId = new Map<string, StateMachineLayerV4>();
+  for (const layer of model.layers) {
+    for (const stateId of layer.stateIds) layerByStateId.set(stateId, layer);
+  }
+  const chain = (stateId: string): string[] => {
+    const ids: string[] = [];
+    for (let id: string | null = stateId; id !== null && !ids.includes(id); id = parentByStateId.get(id) ?? null) ids.push(id);
+    return ids;
+  };
+  const crossesParallel = (sourceId: string, targetId: string): boolean => {
+    const source = chain(sourceId).reverse();
+    const target = chain(targetId).reverse();
+    const fork = source.findIndex((id, index) => target[index] !== id);
+    if (fork < 0 || target[fork] === undefined) return false;
+    const left = layerByStateId.get(source[fork]);
+    const right = layerByStateId.get(target[fork]);
+    return left?.decomposition === 'AND' || right?.decomposition === 'AND' || left?.id !== right?.id;
+  };
+  for (const transition of model.transitions) {
+    if (!stateIds.has(transition.sourceId)) continue;
+    const historyOwners = [...reachableHistoryJunctionIds(transition.targetId, new Set())]
+      .map((id) => model.layers.find((layer) => layer.junctionIds.includes(id))?.parentStateId)
+      .filter((id): id is string => typeof id === 'string');
+    const targets = [...reachableStateIds(transition.targetId, new Set()), ...historyOwners];
+    if (targets.some((targetId) => crossesParallel(transition.sourceId, targetId))) {
+      diagnostics.push(diagnostic(
+        'TRANSITION_CROSSES_PARALLEL_STATES',
+        `Transition '${transition.id}' connects different parallel (AND) states; it must stay inside one of them.`,
         transition.id,
       ));
     }
@@ -1021,6 +1129,11 @@ const validateExpressions = (
 const validateInitialValues = (
   model: StateMachineModelV4,
 ): ModelDiagnostic[] => {
+  const outOfType = (type: StateMachineModelV4['variables'][number]['type'], value: number): boolean => {
+    const bounds = getTypeBounds(type);
+    if (bounds !== null) return !Number.isInteger(value) || value < bounds.min || value > bounds.max;
+    return (type === 'float' || type === 'single') && Math.abs(value) > 3.4028234663852886e38;
+  };
   const diagnostics: ModelDiagnostic[] = [];
   for (const variable of model.variables) {
     const source = variable.initialValue.trim();
@@ -1031,6 +1144,12 @@ const validateInitialValues = (
       diagnostics.push(diagnostic(
         'VARIABLE_INITIAL_VALUE_INVALID',
         `Invalid initial value '${variable.initialValue}' for variable '${variable.id}'.`,
+        variable.id,
+      ));
+    } else if (variable.type !== 'bool' && outOfType(variable.type, Number(source.replace(/[uUlLfF]+$/, '')))) {
+      diagnostics.push(diagnostic(
+        'VARIABLE_INITIAL_VALUE_OUT_OF_TYPE',
+        `Initial value '${variable.initialValue}' of variable '${variable.id}' is not a ${variable.type} value.`,
         variable.id,
       ));
     }
@@ -1251,6 +1370,7 @@ export const validateModelStructure = (
     ...validateHierarchy(model, stateLayers),
     ...validateDecomposition(model),
     ...validateTransitionPaths(model),
+    ...validateUnsupported(model),
     ...validateHistory(model, junctionLayers),
     ...validateMappings(model),
     ...validateExpressions(model),

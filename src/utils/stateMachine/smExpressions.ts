@@ -16,13 +16,16 @@ export type BinaryOperator =
 export type UnaryOperator = '!' | '+' | '-';
 
 export type ExpressionNode =
-  | { kind: 'literal'; value: number | boolean }
+  /** `real`: an integral value written with '.' or an exponent (2.0, 1e3); a real, not an integer. */
+  | { kind: 'literal'; value: number | boolean; real?: boolean }
   | { kind: 'variable'; name: string; cName: string }
   | {
     kind: 'binary';
     operator: BinaryOperator;
     left: ExpressionNode;
     right: ExpressionNode;
+    /** `/` of two integers: truncates toward zero (set by markIntegerDivision). */
+    integerDivision?: boolean;
   }
   | { kind: 'unary'; operator: UnaryOperator; operand: ExpressionNode }
   | { kind: 'call'; functionName: string; argument: ExpressionNode };
@@ -78,6 +81,48 @@ const normalizeIdentifierOperator = (value: string): string => {
   if (value === 'or') return '||';
   if (value === 'not') return '!';
   return value;
+};
+
+/**
+ * One numeric rule for simulation and C: an expression is an integer when it is an integer variable, a literal written
+ * without '.' or exponent, or `+ - * / %` / unary minus / abs of integers. Marks every `/` of two integers.
+ * Returns whether `node` itself is an integer.
+ */
+export const markIntegerDivision = (
+  node: ExpressionNode,
+  isIntegerVariable: (name: string) => boolean,
+): boolean => {
+  switch (node.kind) {
+    case 'literal': return typeof node.value === 'number' && node.real !== true && Number.isInteger(node.value);
+    case 'variable': return isIntegerVariable(node.name);
+    case 'unary': {
+      const operand = markIntegerDivision(node.operand, isIntegerVariable);
+      return node.operator !== '!' && operand;
+    }
+    case 'call': {
+      const argument = markIntegerDivision(node.argument, isIntegerVariable);
+      return node.functionName === 'abs' && argument;
+    }
+    case 'binary': {
+      const left = markIntegerDivision(node.left, isIntegerVariable);
+      const right = markIntegerDivision(node.right, isIntegerVariable);
+      const integer = left && right && ['+', '-', '*', '/', '%'].includes(node.operator);
+      if (integer && node.operator === '/') node.integerDivision = true;
+      return integer;
+    }
+  }
+};
+
+/** `/` and `%` of every evaluator of model expressions: a zero divisor faults, `%` is fmod. */
+export const divideValues = (
+  operator: '/' | '%',
+  left: number,
+  right: number,
+  integerDivision = false,
+): number => {
+  if (right === 0) throw new Error(operator === '/' ? 'division by zero' : 'remainder by zero');
+  if (operator === '%') return left % right;
+  return integerDivision ? Math.trunc(left / right) : left / right;
 };
 
 export const toCIdentifier = (value: string): string => {
@@ -287,7 +332,9 @@ class Parser {
       if (!Number.isFinite(value)) {
         throw new SyntaxError(`invalid numeric literal '${token.value}'`);
       }
-      return { kind: 'literal', value };
+      return /[.eE]/.test(token.value) && Number.isInteger(value)
+        ? { kind: 'literal', value, real: true }
+        : { kind: 'literal', value };
     }
 
     if (token.kind === 'identifier') {

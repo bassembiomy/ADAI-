@@ -1,9 +1,12 @@
+import { sha256Hex } from '../../engine/opm/canonicalHash';
+import { getTypeBounds } from './smTypedValue';
 import { cDataMemberName, cStateIndexSymbol, limitCIdentifierLength } from './smCIdentifierPolicy';
 import type { StateData } from '../../types/sm_types';
 import {
   parseActions,
   parseCondition,
   parseInternalTransitions,
+  markIntegerDivision,
   toCIdentifier,
 } from './smExpressions';
 import {
@@ -258,6 +261,34 @@ export const freezeSemanticModel = (
   model: SemanticModel,
 ): SemanticModel => deepFreeze(model);
 
+/** JSON with sorted object keys, so that the text does not depend on insertion order. */
+const canonicalJson = (value: unknown): string => {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (value instanceof Map) return canonicalJson(Object.fromEntries(value));
+  if (value instanceof Set) return canonicalJson([...value]);
+  if (value !== null && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    return `{${Object.keys(record).sort()
+      .filter((key) => record[key] !== undefined)
+      .map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+};
+
+/**
+ * SHA-256 of the behaviour of the model: the IR without trace links and without the settings that only steer
+ * verification tools. Layout never enters the IR.
+ */
+export const computeSemanticModelHash = (ir: SemanticModel): string => {
+  const { modelHash: _hash, traceableElements: _trace, verification, ...behaviour } = ir;
+  const { tickToleranceMs, timerPolicy, resetPolicy, watchdogAfterCriticalFault, invalidInputPolicies } = verification;
+  return sha256Hex(canonicalJson({
+    ...behaviour,
+    policies: { tickToleranceMs, timerPolicy, resetPolicy, watchdogAfterCriticalFault, invalidInputPolicies },
+  }));
+};
+
 export const resolveVerificationConfig = (
   config: Partial<SMVerificationConfig> = {},
 ): ResolvedSMVerificationConfig => {
@@ -348,14 +379,6 @@ export const validateVerificationConfig = (
         }
       }
     }
-  }
-
-  if (verification.requireMcdc && !model.safetyMode) {
-    diagnostics.push({
-      code: 'SM_VERIFY_MCDC_REQUIRES_SAFETY',
-      message: 'MC/DC coverage requirement is only valid when safety mode is enabled.',
-      severity: 'error',
-    });
   }
 
   if (verification.targetId !== null && model.hilConfig) {
@@ -845,6 +868,20 @@ export const buildSemanticModel = (
     }))
     .sort((left, right) => left.id.localeCompare(right.id));
 
+  const isInteger = (name: string): boolean => variables[name] !== undefined && getTypeBounds(variables[name].type) !== null;
+  const actionLists = [
+    ...Object.values(states).flatMap((state) => [state.entryActions, state.duringActions, state.exitActions]),
+    ...Object.values(transitions).map((transition) => transition.actions),
+  ];
+  for (const action of actionLists.flat()) markIntegerDivision(action.value, isInteger);
+  for (const transition of Object.values(transitions)) markIntegerDivision(transition.guard, isInteger);
+  for (const change of changeTriggers) markIntegerDivision(change.expression, isInteger);
+  // Conversions: `x` is the variable on an output; on an input it is the channel value, which the MCAL reads as real.
+  for (const mapping of ioMappings) {
+    if (mapping.conversionExpression === null) continue;
+    markIntegerDivision(mapping.conversionExpression, () => mapping.direction === 'write' && isInteger(mapping.variableId));
+  }
+
   const traceableElements: TraceableElement[] = [];
   for (const state of Object.values(states)) {
     traceableElements.push({
@@ -865,35 +902,35 @@ export const buildSemanticModel = (
     });
   }
 
+  const ir: SemanticModel = {
+    tickMs: model.tickMs,
+    safetyMode: model.safetyMode,
+    safeStateId: model.states.find((state) => state.isSafeState === true)?.id
+      ?? null,
+    rootLayerId: hierarchy.rootLayerId,
+    states,
+    layers,
+    junctions,
+    transitions,
+    transitionsBySource,
+    variables,
+    ioMappings,
+    activeSlotCount: [...slots.values()].filter(
+      (slot): slot is number => slot !== null,
+    ).length,
+    traceableElements,
+    ...(events.size > 0
+      ? { events: [...events.values()].sort((left, right) =>
+        (left.kind === right.kind ? 0 : left.kind === 'signal' ? -1 : 1)
+        || left.enumName.localeCompare(right.enumName)) }
+      : {}),
+    ...(changeTriggers.length > 0 ? { changeTriggers } : {}),
+    verification: resolveVerificationConfig((model as Partial<StateMachineModelV5>).verification),
+  };
   return {
     diagnostics,
     variableSymbols,
     stateSymbols,
-    ir: freezeSemanticModel({
-      tickMs: model.tickMs,
-      safetyMode: model.safetyMode,
-      safeStateId: model.states.find((state) => state.isSafeState === true)?.id
-        ?? null,
-      rootLayerId: hierarchy.rootLayerId,
-      states,
-      layers,
-      junctions,
-      transitions,
-      transitionsBySource,
-      variables,
-      ioMappings,
-      activeSlotCount: [...slots.values()].filter(
-        (slot): slot is number => slot !== null,
-      ).length,
-      traceableElements,
-      modelHash: "0000000000000000",
-      ...(events.size > 0
-        ? { events: [...events.values()].sort((left, right) =>
-          (left.kind === right.kind ? 0 : left.kind === 'signal' ? -1 : 1)
-          || left.enumName.localeCompare(right.enumName)) }
-        : {}),
-      ...(changeTriggers.length > 0 ? { changeTriggers } : {}),
-      verification: resolveVerificationConfig((model as Partial<StateMachineModelV5>).verification),
-    }),
+    ir: freezeSemanticModel({ ...ir, modelHash: computeSemanticModelHash(ir) }),
   };
 };

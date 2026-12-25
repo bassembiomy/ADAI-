@@ -902,8 +902,9 @@ describe('TypeScript-versus-generated-C differential gate', () => {
       ],
     });
     const frames = runInterpreterTrace(inner);
-    expect(frames.at(-1)?.activeStateIds).toContain('parent_b');
-    expect(frames.at(-1)?.activeStateIds).not.toContain('parent_a');
+    // The child active now (parent_a) is recorded first, so it is exited and entered again.
+    expect(frames.at(-1)?.activeStateIds).toContain('parent_a');
+    expect(frames.at(-1)?.activeStateIds).not.toContain('parent_b');
   });
 
   it('round-trips legal delimiter characters in trace-owned model ids', () => {

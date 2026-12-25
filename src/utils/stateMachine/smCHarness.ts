@@ -23,7 +23,8 @@ import type {
   DifferentialScenarioStep,
 } from './smFixtures';
 import { buildSemanticModel } from './smSemanticBuilder';
-import { toCIdentifier, type ExpressionNode } from './smExpressions';
+import { divideValues, toCIdentifier, type ExpressionNode } from './smExpressions';
+import { hasHistoryJunction } from './smSemanticModel';
 import type {
   SemanticLayer,
   SemanticModel,
@@ -333,8 +334,8 @@ const evaluateConversion = (
       case '+': return Number(left) + Number(right);
       case '-': return Number(left) - Number(right);
       case '*': return Number(left) * Number(right);
-      case '/': return Number(left) / Number(right);
-      case '%': return Number(left) % Number(right);
+      case '/':
+      case '%': return divideValues(expression.operator, Number(left), Number(right), expression.integerDivision);
       case '<': return Number(left) < Number(right);
       case '<=': return Number(left) <= Number(right);
       case '>': return Number(left) > Number(right);
@@ -400,6 +401,17 @@ export const runInterpreterTrace = (
 ): SemanticTraceFrame[] =>
   runInterpreterTraceForIr(buildFixtureIr(fixture), fixture.steps);
 
+/**
+ * A trace as the generated C can show it. Without a history junction the recorded history cannot be observed, and
+ * the generated C keeps none.
+ */
+export const toObservableTrace = (
+  ir: SemanticModel,
+  frames: readonly SemanticTraceFrame[],
+): readonly SemanticTraceFrame[] => (hasHistoryJunction(ir)
+  ? frames
+  : frames.map((frame) => Object.freeze({ ...frame, history: Object.freeze({}) })));
+
 export const runInterpreterTraceForIr = (
   ir: SemanticModel,
   steps: readonly DifferentialScenarioStep[],
@@ -438,7 +450,7 @@ export const runInterpreterTraceForIr = (
     else if (runtime.error?.code === 'XBRIDGES_NUMERIC') commitSafeOutputs(ir, observation);
     frames.push(observeFrame(frame, observation));
   }
-  return frames;
+  return [...toObservableTrace(ir, frames)];
 };
 
 const cString = (value: string): string =>
@@ -739,7 +751,7 @@ const renderFramePrinter = (ir: SemanticModel): string => {
     `    print_token(${cString(state.id)});`,
     `    printf(":%u", (unsigned)instance->state_timers[${stateIndex(state)}]);`,
   ]);
-  const historyPrints = layers.flatMap((layer) => {
+  const historyPrints = (hasHistoryJunction(ir) ? layers : []).flatMap((layer) => {
     const shallow = layer.activeSlot === null
       ? null
       : [
@@ -816,12 +828,7 @@ const renderFramePrinter = (ir: SemanticModel): string => {
     `    print_token(${cString(`${item.stateId}/${item.operationId}`)});`,
     `    printf(":b:%d", instance->${item.member}.${item.field} ? 1 : 0);`,
   ]);
-  return [
-    'static void print_frame(const ADIA_Instance_t *instance, unsigned sequence, unsigned elapsed_ms)',
-    '{',
-    '    unsigned action_index;',
-    '    bool first = true;',
-    '    bool item_first = true;',
+  const frame = [
     '    printf("FRAME|%u|elapsed=%u|active=", sequence, elapsed_ms);',
     ...activePrints,
     '    printf("|actions=");',
@@ -834,8 +841,7 @@ const renderFramePrinter = (ir: SemanticModel): string => {
     '    printf("|timers=");',
     ...timerPrints,
     '    printf("|history=");',
-    '    first = true;',
-    ...historyPrints,
+    ...(historyPrints.length === 0 ? [] : ['    first = true;', ...historyPrints]),
     '    printf("|outputs=");',
     ...outputPrints,
     '    printf("|faults=");',
@@ -844,6 +850,17 @@ const renderFramePrinter = (ir: SemanticModel): string => {
     '    printf("|effects=%u,%u", safe_outputs_applied, watchdog_kicks);',
     '    printf("|error=%u\\n", (unsigned)instance->error_status);',
     '}',
+  ].join('\n');
+  // The list separators are declared only when a section of the frame uses them.
+  const declarations = ['first', 'item_first']
+    .filter((name) => new RegExp(`\\b${name} = `).test(frame))
+    .map((name) => `    bool ${name} = true;`);
+  return [
+    'static void print_frame(const ADIA_Instance_t *instance, unsigned sequence, unsigned elapsed_ms)',
+    '{',
+    '    unsigned action_index;',
+    ...declarations,
+    frame,
   ].join('\n');
 };
 
@@ -1232,7 +1249,9 @@ export const compileHostPackage = async (
     request.packageDirectory,
     request.executableName ?? 'host_test_runner.exe',
   );
-  const sources = findPackageSourceFiles(request.packageDirectory);
+  const found = findPackageSourceFiles(request.packageDirectory);
+  // An exported package repeats the production sources at its root (legacy flat layout): link them once.
+  const sources = found.filter((file) => !found.includes(`production/${file}`));
 
   const compileArgs: string[] = [
     ...(request.compilerArgs ?? []),
