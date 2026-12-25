@@ -97,7 +97,11 @@ function compartmentsOf(element: KernelElement, byId: Index): Compartment[] {
         else if (child.role === 'verify') add('verified requirements', child.id, displayName(child, byId));
         else if (child.role === 'frame') add('framed concerns', child.id, displayName(child, byId));
         else if (child.role === 'entry' || child.role === 'do' || child.role === 'exit') add('actions', child.id, `${child.role} ${displayName(child, byId)}`);
-        else if (child.role === 'objective') add('objective', child.id, child.doc ?? displayName(child, byId));
+        else if (child.role === 'objective') {
+            // An objective without a name says what it verifies.
+            const verified = childrenOf(child, byId).filter(item => item.role === 'verify').map(item => displayName(item, byId));
+            add('objective', child.id, child.doc ?? (child.declaredName || !verified.length ? displayName(child, byId) : `verify ${verified.join(', ')}`));
+        }
         else if (child.role === 'expose') add('expose', child.id, displayName(child, byId));
         else if (meta === 'Membership' || entry.shape === 'note' || entry.shape === 'edge-only' || isPackage(child) || isDefinition(child)) continue;
         else if (/^Attribute|^Enumeration/.test(meta)) add(meta === 'EnumerationUsage' ? 'enums' : 'attributes', child.id, featureLine(child, byId));

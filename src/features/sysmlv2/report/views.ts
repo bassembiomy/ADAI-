@@ -7,7 +7,7 @@ import { EDGE_STYLES } from '../ui/notation/notation';
 import { esc, isAnnotation, readable, type Context } from './context';
 import { diagramSvg, sequenceSvg, type Figure } from './diagramSvg';
 import { kindOf } from './elements';
-import { unframedConcerns, type Framing } from './viewpoints';
+import { interested, unframedConcerns, type Framing } from './viewpoints';
 
 /** Wider than this, the text of a figure on a portrait page prints below 6 pt. */
 const WIDE = 900;
@@ -15,18 +15,14 @@ const WIDE = 900;
 type Answering = Framing & { views: KernelElement[] };
 
 const stakeholders = (context: Context, list: Framing['stakeholders']) => context.refs(list);
-/** Those of the viewpoint and of the concerns it frames: who reads the views. */
-const interested = (framing: Framing) =>
-    [...new Map([framing, ...framing.concerns].flatMap(item => item.stakeholders).map(ref => [ref.targetId ?? ref.name, ref])).values()];
-
 /** What a view shows: `first` stays with the heading in print. */
-interface Drawn { first: string; rest: string; wide?: boolean }
+export interface Drawn { first: string; rest: string; wide?: boolean }
 
 const block = (svg: string, wide: boolean, caption: string) =>
     `<figure class="report-figure${wide ? ' figure-wide' : ''}">${svg}<figcaption class="report-figure-caption">${esc(caption)}</figcaption></figure>`;
 
 /** `printed`: texts that a table of the view gives in full. */
-function figure(drawn: Figure, caption: string, printed: Set<string>): Drawn {
+export function figure(drawn: Figure, caption: string, printed: Set<string>): Drawn {
     // A tall diagram prints larger on an upright page.
     const wide = drawn.width > WIDE && drawn.width > drawn.height;
     const missing = drawn.shortened.filter(text => !printed.has(text));
@@ -83,16 +79,16 @@ async function drawing(context: Context, view: KernelElement, prefix: string): P
     if (needsContext && !of) body = note(`Nothing this view exposes can be shown as a ${label}.`);
     else if (kind === 'SequenceView') {
         const { lifelines, messages } = sequenceModel(of!, byId);
-        body = lifelines.length ? figure(sequenceSvg(lifelines, messages, byId, prefix, `${name}, ${label}`), `${name} (${label})`, printed)
+        body = lifelines.length ? figure(sequenceSvg(lifelines, messages, byId, prefix, `${name}, ${label}`, context.symbolAnchor), `${name} (${label})`, printed)
             : note(`${displayName(of!, byId)} has no parts to show as lifelines.`);
     } else if (!projection.nodes.length) body = note('There is nothing to draw.');
-    else body = figure(await diagramSvg(projection, input.layouts[view.id] ?? {}, prefix, `${name}, ${label}`), `${name} (${label})`, printed);
+    else body = figure(await diagramSvg(projection, input.layouts[view.id] ?? {}, prefix, `${name}, ${label}`, context.symbolAnchor), `${name} (${label})`, printed);
     return { ...body, rest: body.rest + exposedTable() };
 }
 
-async function viewBlock(context: Context, view: KernelElement): Promise<string> {
+export async function viewBlock(context: Context, view: KernelElement, headed = context.section): Promise<string> {
     const { byId, framing } = context;
-    const heading = context.section(displayName(view, byId));
+    const heading = headed(displayName(view, byId));
     const anchor = context.anchors.get(view.id)!;
     const chain = context.lineage(view);
     const stated = chain.flatMap(item => childrenOf(item, byId));
@@ -137,6 +133,8 @@ function overview(context: Context): string {
 
 export async function viewChapters(context: Context): Promise<string> {
     const { views, viewpoints, framing, byId, table, input } = context;
+    // The requirements report draws its views in its requirements chapter.
+    if (input.scope.kind === 'requirements') return '';
     let html = input.scope.kind === 'full' ? overview(context) : '';
     const described = new Set<string>();
     const blocks = async (list: KernelElement[]) => {

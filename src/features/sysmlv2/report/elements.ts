@@ -100,6 +100,7 @@ function card(context: Context, element: KernelElement): string | null {
 
     return `<div class="card" data-element="${esc(element.qualifiedName ?? name)}" id="${context.anchors.get(element.id)}">`
         + `<h4>${esc(name)} <span class="kind">${esc(kindOf(element))}</span></h4>`
+        + context.pathLine(element)
         + (element.doc ? `<p>${described(element)}</p>` : '')
         + (facts.length ? `<dl class="facts">${facts.map(([term, value]) => `<dt>${term}</dt><dd>${value}</dd>`).join('')}</dl>` : '')
         + tables
@@ -107,21 +108,24 @@ function card(context: Context, element: KernelElement): string | null {
 }
 
 /** Cards grouped under the path of their package. */
-export function byPackage<T>(context: Context, items: T[], elementOf: (item: T) => KernelElement, render: (group: T[]) => string): string {
+export function byPackage<T>(context: Context, items: T[], elementOf: (item: T) => KernelElement, render: (group: T[]) => string, headed = context.section): string {
     const groups = new Map<string, T[]>();
     for (const item of items) {
         const path = context.packagePath(elementOf(item)) || 'Model';
         groups.set(path, [...(groups.get(path) ?? []), item]);
     }
-    return [...groups].map(([path, group]) => context.section(path) + render(group)).join('');
+    return [...groups].map(([path, group]) => headed(path) + render(group)).join('');
 }
 
 /** The elements of a package without a card. */
 function others(context: Context, list: KernelElement[]): string {
     if (!list.length) return '';
     const path = context.packagePath(list[0]) || 'Model';
-    let html = context.table(`Other elements of ${path}`, ['Name', 'Kind', 'Type'],
-        list.map(element => [esc(displayName(element, context.byId)), esc(kindOf(element)), typed(context, element)]),
+    let html = context.table(`Other elements of ${path}`, ['Name', 'Kind', 'Type', 'Shown in', 'Used in'],
+        list.map(element => {
+            const { shown, used } = context.trail(element);
+            return [esc(displayName(element, context.byId)), esc(kindOf(element)), typed(context, element), shown, used];
+        }),
         undefined, list.map(element => `row-${element.id}`));
     for (const element of list) {
         html = html.replace(`<tr class="row-${element.id}">`,

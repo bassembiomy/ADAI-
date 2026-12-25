@@ -93,6 +93,13 @@ class Drawing {
 
     add(part: string) { this.parts.push(part); }
 
+    /** What `draw` adds leads to `anchor` when clicked; it looks the same. */
+    linked(anchor: string | undefined, draw: () => void) {
+        const from = this.parts.length;
+        draw();
+        if (anchor) this.parts.push(tag('a', { href: `#${anchor}`, 'text-decoration': 'none' }, this.parts.splice(from).join('')));
+    }
+
     /** `max`: the room inside a symbol; a longer text is cut and kept for the list under the figure. */
     text(x: number, y: number, content: string, options: { size?: number; max?: number; anchor?: 'start' | 'middle' | 'end'; fill?: string; bold?: boolean; italic?: boolean } = {}) {
         const { size = 11, max, anchor = 'middle', fill = INK, bold, italic } = options;
@@ -282,6 +289,9 @@ function symbol(drawing: Drawing, node: DiagramNode, box: Rect) {
     compartments();
 }
 
+/** Where a symbol leads: the anchor of an element in the report. */
+export type Href = (elementId: string) => string | undefined;
+
 const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 
 /** A place for a label near its line that covers no symbol, port name or other label. */
@@ -292,7 +302,7 @@ function clear(at: Point, width: number, points: Point[], taken: Rect[]): Point 
     return places.find(p => !taken.some(box => overlaps(boxAt(p), box))) ?? at;
 }
 
-export async function diagramSvg(projection: Projection, layout: Record<string, Layout>, prefix: string, label: string): Promise<Figure> {
+export async function diagramSvg(projection: Projection, layout: Record<string, Layout>, prefix: string, label: string, href?: Href): Promise<Figure> {
     const { nodes, edges } = projection;
     const arranged = nodes.some(node => layout[node.id]);
     // Swimlanes keep the sizes of their own placement.
@@ -304,7 +314,7 @@ export async function diagramSvg(projection: Projection, layout: Record<string, 
     const byId = new Map(nodes.map(node => [node.id, node]));
     const above = ancestorsOf(nodes);
     const drawing = new Drawing(prefix);
-    for (const node of nodes) symbol(drawing, node, boxes.get(node.id)!);
+    for (const node of nodes) drawing.linked(node.element ? href?.(node.element.id) : undefined, () => symbol(drawing, node, boxes.get(node.id)!));
 
     // What labels should not cover: symbols without contents, headers of containers and port names.
     const containers = new Set(nodes.map(node => node.parentId));
@@ -372,15 +382,17 @@ export async function diagramSvg(projection: Projection, layout: Record<string, 
 }
 
 /** The sequence view, placed as `SequenceView` places it. */
-export function sequenceSvg(lifelines: KernelElement[], messages: Message[], byId: Map<string, KernelElement>, prefix: string, label: string): Figure {
+export function sequenceSvg(lifelines: KernelElement[], messages: Message[], byId: Map<string, KernelElement>, prefix: string, label: string, href?: Href): Figure {
     const drawing = new Drawing(prefix);
     const x = (id: string) => 100 + lifelines.findIndex(line => line.id === id) * 200;
     const height = Math.max(160, 90 + messages.length * 48);
     for (const line of lifelines) {
-        drawing.rect({ x: x(line.id) - 80, y: 8, width: 160, height: 40 }, { rx: 8 });
+        drawing.linked(href?.(line.id), () => {
+            drawing.rect({ x: x(line.id) - 80, y: 8, width: 160, height: 40 }, { rx: 8 });
+            drawing.text(x(line.id), 25, keywordLabel(line['@type']), { max: 150, fill: MUTED });
+            drawing.text(x(line.id), 41, `${displayName(line, byId)} ${typingSuffix(line)}`, { max: 150, bold: true });
+        });
         drawing.solid.push({ x: x(line.id) - 80, y: 8, width: 160, height: height - 8 });
-        drawing.text(x(line.id), 25, keywordLabel(line['@type']), { max: 150, fill: MUTED });
-        drawing.text(x(line.id), 41, `${displayName(line, byId)} ${typingSuffix(line)}`, { max: 150, bold: true });
         drawing.line(x(line.id), 48, x(line.id), height, { 'stroke-dasharray': '5 4' });
     }
     messages.forEach((message, index) => {

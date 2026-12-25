@@ -1,5 +1,6 @@
 /** The report of a SysML v2 project as one HTML document (docs/sysmlv2/REPORT.md). The same input gives the same text. */
 import type { Diagnostic } from '../client/types';
+import { REPORT_NAV_BAR, REPORT_NAV_SCRIPT } from '../../reporting/systemReport/reportNavigation';
 import { SYSTEM_REPORT_CSS } from '../../reporting/systemReport/reportStyles';
 import { ancestors, displayName, userFiles } from '../ui/model';
 import { badge, createContext, esc, utc, type Context, type SysmlV2ReportInput, type Verdict } from './context';
@@ -61,6 +62,11 @@ function summary(context: Context, diagnostics: Diagnostic[]): string {
     const judgement = input.judgement;
     const errors = diagnostics.filter(item => item.severity === 'error').length;
     const alerts: [string, string][] = [];
+    if (input.scope.kind === 'requirements' && !context.requirements.length) {
+        alerts.push(['', input.scope.viewIds
+            ? 'There is no requirement behind the chosen views: they expose none, and nothing they expose satisfies or verifies one.'
+            : 'There is no requirement in the model.']);
+    }
     if (errors) alerts.push(['error', `The model has ${plural(errors, 'error')}. Parts of it are not understood, so results may be wrong or missing.`]);
     if (input.drafts?.length) alerts.push(['', `Text in ${input.drafts.join(', ')} is typed but not applied. It is not in this report.`]);
     if (!judgement) alerts.push(['', 'The verification matrix was not available. No requirement is judged.']);
@@ -138,14 +144,15 @@ export async function buildSysmlV2Report(input: SysmlV2ReportInput): Promise<str
     const { numbering } = context;
     let body = summary(context, diagnostics);
     body += await viewChapters(context);
-    body += requirementChapter(context);
+    body += await requirementChapter(context);
     body += elementChapters(context);
     body += verificationChapter(context);
     body += issues(context, diagnostics);
     body = numbering.numberFigures(body);
     body += appendix(context);
 
-    const scope = input.scope.kind === 'full' ? 'Full model' : input.scope.kind === 'requirements' ? 'Requirements'
+    const scope = input.scope.kind === 'full' ? 'Full model'
+        : input.scope.kind === 'requirements' ? input.scope.viewIds ? `Requirements of views: ${context.views.map(view => displayName(view, context.byId)).join(', ') || 'none found'}` : 'Requirements'
         : `By viewpoint: ${context.views.map(view => displayName(view, context.byId)).join(', ')}`;
     const run = input.judgement?.record ? utc(input.judgement.record.at) : '';
     const meta = ([
@@ -155,6 +162,6 @@ export async function buildSysmlV2Report(input: SysmlV2ReportInput): Promise<str
     const cover = `<header class="cover"><div class="kicker">SysML v2 report</div><h1>${esc(input.projectName)}</h1><table class="meta">`
         + `${meta.map(([term, value]) => `<tr><th>${term}</th><td>${esc(value)}</td></tr>`).join('')}</table></header>`;
     return `<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/>`
-        + `<title>${esc(input.projectName)} - SysML v2 report</title><style>${SYSTEM_REPORT_CSS}${V2_REPORT_CSS}</style></head>`
-        + `<body><main class="report">${cover}<nav class="front"><h2 class="first">Contents</h2>${numbering.tableOfContents()}</nav>${body}</main></body></html>`;
+        + `<title>${esc(input.projectName)} - SysML v2 report</title><style>${SYSTEM_REPORT_CSS}${V2_REPORT_CSS}</style>${REPORT_NAV_SCRIPT}</head>`
+        + `<body>${REPORT_NAV_BAR}<main class="report">${cover}<nav class="front"><h2 class="first" id="contents">Contents</h2>${numbering.tableOfContents()}</nav>${body}</main></body></html>`;
 }

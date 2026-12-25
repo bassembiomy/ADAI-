@@ -8,6 +8,7 @@ import { COMPOSABLE, elementKeyword, notationFor } from './notation/notation';
 import { TypePicker } from './TypePicker';
 import { DesignSection } from '../design/DesignViews';
 import { canLink } from '../design/model';
+import { reportFor } from '../report/viewpoints';
 import { Advice, Fixes } from './Problems';
 import { openNativeStateMachine } from './stateMachine';
 import { linkedChart } from './diagrams/ownedDiagrams';
@@ -73,7 +74,7 @@ function CaseResult({ element, result, store }: { element: KernelElement; result
 }
 
 export function Inspector({ store: injected, ...host }: SysmlV2HostProps & { store?: ModelStore }) {
-    const { byId, diagnostics, selectionId, store, edit } = useSysmlV2Model(host, injected);
+    const { elements, byId, diagnostics, selectionId, store, edit } = useSysmlV2Model(host, injected);
     const [assume, setAssume] = useState('');
     const [require, setRequire] = useState('');
     const element = selectionId ? byId.get(selectionId) : undefined;
@@ -96,6 +97,7 @@ export function Inspector({ store: injected, ...host }: SysmlV2HostProps & { sto
     const meta = (name: string) => element.metadata.find(item => item.type.split('::').pop() === name);
     const text = (value: unknown) => String(value ?? '').split('::').pop()!;
     const readOnly = isReadOnly(element);
+    const report = host.openReport && !readOnly ? reportFor(element, elements, byId) : null;
 
     return (
         <aside className="v2-inspector ui-card" data-testid="v2-inspector">
@@ -226,6 +228,13 @@ export function Inspector({ store: injected, ...host }: SysmlV2HostProps & { sto
 
             {linkedChart(element, byId) && (
                 <button type="button" className="ui-control v2-button v2-primary" onClick={() => openNativeStateMachine(linkedChart(element, byId)!, store, host)}>Open in state machine</button>
+            )}
+            {report && (
+                <div>
+                    <button type="button" data-help-topic="sysml-v2" className="ui-control v2-button" disabled={!report.viewIds.length}
+                        title={report.viewIds.length ? undefined : report.none} onClick={() => host.openReport!(report.viewIds)}>{report.title}</button>
+                    {!report.viewIds.length && <p className="v2-muted">{report.none}</p>}
+                </div>
             )}
             <div className="v2-inline">
                 <button type="button" className="ui-control v2-button" onClick={() => store.goToText(element)}>Go to text</button>

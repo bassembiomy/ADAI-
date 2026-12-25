@@ -4850,6 +4850,8 @@ const ADIA = () => {
   const errorDialogTriggerRef = useRef<HTMLElement | null>(null);
   const errorDismissButtonRef = useRef<HTMLButtonElement | null>(null);
   const [showReportDialog, setShowReportDialog] = useState(false);
+  /** The views a SysML v2 report is asked for from the properties of an element. */
+  const [reportViewIds, setReportViewIds] = useState<string[]>();
   const [showGlobalReportPreview, setShowGlobalReportPreview] = useState(false);
   const [globalReportData, setGlobalReportData] = useState<{ html: string, projectName: string, projectFilePath?: string | null } | null>(null);
 
@@ -15807,6 +15809,7 @@ const ADIA = () => {
     project: sysmlV2,
     onProjectChange: setSysmlV2,
     openStateMachine: openV2StateMachine,
+    openReport: viewIds => { setReportViewIds(viewIds); setShowReportDialog(true); },
     runtime: {
       tickMs,
       // Each file keeps its own id; only the file on screen is taken from the live canvas.
@@ -19620,8 +19623,10 @@ const ADIA = () => {
             <SysmlV2ReportDialog
               host={sysmlV2HostProps}
               projectName={currentProjectName || 'SysML v2 model'}
-              onClose={() => setShowReportDialog(false)}
+              initialViewIds={reportViewIds}
+              onClose={() => { setShowReportDialog(false); setReportViewIds(undefined); }}
               onReport={(html, projectName) => {
+                setReportViewIds(undefined);
                 setGlobalReportData({ html, projectName, projectFilePath: activeProjectPath });
                 setShowGlobalReportPreview(true);
                 setShowReportDialog(false);

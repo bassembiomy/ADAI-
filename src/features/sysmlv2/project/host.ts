@@ -30,4 +30,6 @@ export interface SysmlV2HostProps {
    */
   openStateMachine(elementId: string, name: string): void;
   runtime: SysmlV2Runtime;
+  /** Opens the report dialog with these views chosen. */
+  openReport?(viewIds: string[]): void;
 }

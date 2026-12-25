@@ -169,3 +169,4 @@
   requirements); the report is HTML in the existing preview. Verdicts come from `verification/judgement.ts`, shared with the Verification Matrix, and
   figures from `ui/diagrams/viewContent.ts`, shared with the diagrams. Code in `src/features/sysmlv2/report/`. Acceptance: report.acceptance.test.ts,
   tests/e2e/sysmlv2/report.acceptance.spec.ts. Limits: view filters are not applied to figures; Geometry, Grid and Browser views are tables. Windows not tried.
+- 2026-12-25: report navigation as in v1 (shared `reportNavigation.ts`, v1 output byte-identical), linked figure symbols and path lines; requirements report with the v1 sections, of all requirements or of chosen views; "Generate … report" in the properties of views, viewpoints and stakeholders.

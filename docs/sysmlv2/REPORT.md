@@ -20,7 +20,7 @@ viewpoint and `expose`s elements. The report follows that:
 |---|---|
 | Full | Summary, Views and viewpoints, one chapter per viewpoint, Views without a viewpoint, Requirements, Structure, Behavior, Analysis, Verification, Open points, Appendix |
 | By viewpoint | Summary, one chapter per viewpoint of the chosen views, then the same chapters with **only what these views expose** |
-| Requirements | Summary, Requirements, Verification, Open points (of requirements), Appendix |
+| Requirements | Summary, Requirements (diagrams, table, requirements only, assigned elements, by element, specifications), Verification, Open points (of requirements), Appendix |
 
 - A chapter with no content is left out; the chapter numbers have no gap.
 - An element is specified in one place. Every other place names it and links there. In the scope "By viewpoint" a name
@@ -31,6 +31,25 @@ viewpoint and `expose`s elements. The report follows that:
 - In print a heading stays with what follows it, and a table head with its first row.
 - Library elements are named, never specified.
 - Order: by package, then as written in the model. Requirements keep their containment (a nested requirement is indented).
+
+## Requirements report
+Of the whole model, or **through chosen views** (`viewIds`). Through a view it holds the requirements the view exposes with those they
+contain, and the requirements that an exposed element, or a part inside it, satisfies or verifies. The table says why each one is there ("Exposed by …", "Satisfied by …").
+Sections of its Requirements chapter, as in the SysML v1 requirements report (`section[data-section]`):
+- `diagrams`: the figures of the chosen views; without a choice, of every view that exposes a requirement.
+- `table`: every requirement once, nested by containment.
+- `only`: a figure per package of the requirements and the relations between them, nothing else.
+- `assigned`: a figure per package of the requirements and the elements that satisfy, verify, refine or are allocated to them.
+- `by-element`: the requirements grouped by the element that satisfies them, with links to the parent and child elements; then those not satisfied.
+- `specifications`: one card per requirement.
+Sections without content are left out. The full report keeps its overview table and cards.
+
+## Navigation (as in the SysML v1 report)
+- The same bar and script (`reporting/systemReport/reportNavigation.ts`): Back, Forward, Contents, Top, Alt+Left, Alt+Right; not printed.
+- A symbol in a figure links to the specification of its element; a usage without one links to its definition; a view symbol to the view.
+- A specification has a line `.path-line` with its package and owners, links to the views that show it ("Shown in"), to where a
+  definition is used ("Used in") and, for a requirement, to its parent and child requirements. A view links to its viewpoint.
+- The Properties panel of a view, a viewpoint and a stakeholder has "Generate … report": the dialog opens with those views chosen.
 
 ## The numbers and verdicts
 - Verdicts are those of the Verification Matrix, from the same function (`verification/judgement.ts`), so the two never differ:

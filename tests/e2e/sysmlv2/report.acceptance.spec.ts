@@ -58,4 +58,28 @@ test('the report of a v2 project follows its viewpoints and gives the verdicts o
 	await generate();
 	await expect(report.locator('[data-view]')).toHaveCount(1);
 	await expect(report.locator('[data-element="M::PowerTest"]')).toHaveCount(0);
+	await page.locator('[data-testid="report-preview-close"]').click();
+
+	// Requirements only, through one view.
+	await make('requirements');
+	await expect(dialog.getByRole('radio', { name: 'All requirements' })).toBeChecked();
+	await dialog.getByRole('radio', { name: 'Requirements of chosen views' }).check();
+	await dialog.getByRole('checkbox', { name: 'other' }).uncheck();
+	await generate();
+	await expect(report.locator('[data-section="specifications"] [data-element="M::powerReq"]')).toHaveCount(1);
+	await expect(report.locator('[data-chapter="structure"]')).toHaveCount(0);
+	// The bar works inside the preview of the app.
+	await report.locator('.toc a').last().click();
+	await expect(report.locator('[data-nav="back"]')).toBeEnabled();
+	await report.locator('[data-nav="back"]').click();
+	await expect(report.locator('[data-nav="forward"]')).toBeEnabled();
+	await page.screenshot({ path: info.outputPath('requirements.png') });
+	await page.locator('[data-testid="report-preview-close"]').click();
+
+	// From the properties of a viewpoint: the dialog opens with its views chosen.
+	await page.getByTestId('v2-explorer').getByText('SafetyViewpoint', { exact: true }).first().click();
+	await page.getByRole('button', { name: 'Generate viewpoint report' }).click();
+	await expect(page.getByTestId('v2-report-scope-views')).toBeChecked();
+	await expect(dialog.getByRole('checkbox', { name: 'heating' })).toBeChecked();
+	await expect(dialog.getByRole('checkbox', { name: 'other' })).not.toBeChecked();
 });

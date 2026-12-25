@@ -14,6 +14,8 @@ export interface SysmlV2ReportDialogProps {
     projectName: string;
     onClose(): void;
     onReport(html: string, projectName: string): void;
+    /** Opens on "By viewpoint" with exactly these views chosen. */
+    initialViewIds?: string[];
 }
 
 const SCOPES: { kind: ReportScope['kind']; title: string; text: string }[] = [
@@ -25,13 +27,15 @@ const field = 'ui-focus-ring w-full rounded-md border border-[var(--border-defau
 const button = 'ui-focus-ring rounded-md border border-[var(--border-default)] px-4 py-1.5 text-sm font-bold disabled:opacity-50';
 const help = { 'data-help-topic': 'sysml-v2' };
 
-export function SysmlV2ReportDialog({ host, store: injected, projectName, onClose, onReport }: SysmlV2ReportDialogProps) {
+export function SysmlV2ReportDialog({ host, store: injected, projectName, onClose, onReport, initialViewIds }: SysmlV2ReportDialogProps) {
     const { elements, byId, files, diagnostics, status, analyzed, analyzedFiles, busy, drafts, store } = useSysmlV2Model(host, injected);
     const judgement = useJudgement(host, store);
-    const [scope, setScope] = useState<ReportScope['kind']>('full');
+    const [scope, setScope] = useState<ReportScope['kind']>(initialViewIds ? 'views' : 'full');
+    const [throughViews, setThroughViews] = useState(false);
     const [name, setName] = useState(projectName);
     const [author, setAuthor] = useState('');
-    const [unchecked, setUnchecked] = useState<string[]>([]);
+    /** The boxes the user set; the others are as the dialog opened. */
+    const [checks, setChecks] = useState<Record<string, boolean>>({});
     const [making, setMaking] = useState(false);
     const [error, setError] = useState('');
     const title = useId();
@@ -63,14 +67,16 @@ export function SysmlV2ReportDialog({ host, store: injected, projectName, onClos
         ...viewpoints.filter(item => item.views.length).map(item => ({ id: item.viewpoint.id, title: displayName(item.viewpoint, byId), views: item.views })),
         { id: 'none', title: 'Views without a viewpoint', views: views.filter(view => !framing.get(view.id)!.length) },
     ].filter(group => group.views.length);
-    const chosen = views.filter(view => !unchecked.includes(view.id)).map(view => view.id);
+    const checked = (id: string) => checks[id] ?? initialViewIds?.includes(id) ?? true;
+    const chosen = views.filter(view => checked(view.id)).map(view => view.id);
+    const picking = scope === 'views' || scope === 'requirements' && throughViews;
 
     const unapplied = Object.keys(drafts);
     const blocked = status.state !== 'ready' ? 'The SysML v2 kernel is not ready.'
         : !analyzed || analyzedFiles !== files || busy ? 'The model is being checked.'
             : judgement.pending && !judgement.failed ? 'The verdicts are being computed.'
-                : scope === 'views' && !views.length ? 'The model has no views.'
-                    : scope === 'views' && !chosen.length ? 'Choose at least one view.' : '';
+                : picking && !views.length ? 'The model has no views.'
+                    : picking && !chosen.length ? 'Choose at least one view.' : '';
 
     const generate = async () => {
         setMaking(true);
@@ -78,7 +84,8 @@ export function SysmlV2ReportDialog({ host, store: injected, projectName, onClos
         try {
             const html = await buildSysmlV2Report({
                 projectName: name.trim() || projectName, author, generatedAt: new Date(), files, elements, diagnostics, layouts: host.project.layouts,
-                judgement, scope: scope === 'views' ? { kind: scope, viewIds: chosen } : { kind: scope }, drafts: unapplied,
+                judgement, drafts: unapplied,
+                scope: scope === 'views' ? { kind: scope, viewIds: chosen } : picking ? { kind: 'requirements', viewIds: chosen } : { kind: scope },
             });
             if (!closed.current) onReport(html, name.trim() || projectName);
         } catch (failure) {
@@ -111,13 +118,23 @@ export function SysmlV2ReportDialog({ host, store: injected, projectName, onClos
                         </label>
                     ))}
                 </div>
-                {scope === 'views' && groups.map(group => (
+                {scope === 'requirements' && (
+                    <div role="radiogroup" aria-label="Which requirements" className="flex flex-col gap-1 pl-6">
+                        {([['All requirements', false], ['Requirements of chosen views', true]] as const).map(([label, through]) => (
+                            <label key={label} className="flex cursor-pointer items-center gap-2 text-sm">
+                                <input {...help} type="radio" name="v2-report-requirements" checked={throughViews === through} onChange={() => setThroughViews(through)} />
+                                {label}
+                            </label>
+                        ))}
+                    </div>
+                )}
+                {picking && groups.map(group => (
                     <fieldset key={group.id} className="rounded-md border border-[var(--border-default)] px-3 py-2">
                         <legend className="px-1 text-xs font-bold text-[var(--text-muted)]">{group.title}</legend>
                         {group.views.map(view => (
                             <label key={view.id} className="flex cursor-pointer items-center gap-2 text-sm">
-                                <input {...help} type="checkbox" checked={!unchecked.includes(view.id)}
-                                    onChange={event => setUnchecked(now => event.target.checked ? now.filter(id => id !== view.id) : [...now, view.id])} />
+                                <input {...help} type="checkbox" checked={checked(view.id)}
+                                    onChange={event => { const on = event.target.checked; setChecks(now => ({ ...now, [view.id]: on })); }} />
                                 {displayName(view, byId)}
                             </label>
                         ))}

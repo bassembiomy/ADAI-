@@ -1,6 +1,6 @@
 /** Which viewpoints a view answers, and what each viewpoint asks (docs/sysmlv2/REPORT.md). Pure. */
 import type { KernelElement, Ref } from '../client/types';
-import { childrenOf, displayName, isReadOnly } from '../ui/model';
+import { childrenOf, displayName, isDefinition, isReadOnly } from '../ui/model';
 
 type Index = Map<string, KernelElement>;
 
@@ -93,4 +93,24 @@ export function viewpointsOf(elements: KernelElement[], byId: Index) {
         views: views.filter(view => framing.get(view.id)!.some(item => item.viewpoint.id === viewpoint.id)),
     }));
     return { viewpoints, views, framing };
+}
+
+/** Those of the viewpoint and of the concerns it frames: who reads its views. */
+export const interested = (framing: Framing) =>
+    unique([framing, ...framing.concerns].flatMap(item => item.stakeholders), ref => ref.targetId ?? ref.name);
+
+/** The "Generate … report" of an element's properties: what it is called and the views it opens with. */
+export function reportFor(element: KernelElement, elements: KernelElement[], byId: Index): { title: string; viewIds: string[]; none: string } | null {
+    if (element['@type'] === 'ViewUsage') return { title: 'Generate view report', viewIds: [element.id], none: '' };
+    const { viewpoints } = viewpointsOf(elements, byId);
+    const of = (list: typeof viewpoints) => [...new Set(list.flatMap(item => item.views.map(view => view.id)))];
+    // A stakeholder is a feature of a viewpoint or concern; its definition stands for every such feature.
+    const usage = element.role === 'stakeholder';
+    const key = usage ? element.types[0]?.targetId ?? displayName(element, byId) : element.id;
+    const reads = viewpoints.filter(item => interested(item).some(ref => (ref.targetId ?? ref.name) === key));
+    const stakeholder = usage || isDefinition(element) && elements.some(item => item.role === 'stakeholder' && item.types.some(ref => ref.targetId === element.id));
+    if (stakeholder) return { title: 'Generate stakeholder report', viewIds: of(reads), none: 'No view answers a viewpoint of this stakeholder.' };
+    if (!isViewpoint(element)) return null;
+    const own = canonical(element, byId).id;
+    return { title: 'Generate viewpoint report', viewIds: of(viewpoints.filter(item => item.viewpoint.id === own)), none: 'No view satisfies this viewpoint.' };
 }
