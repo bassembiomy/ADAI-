@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { closeWelcome as dismissOverlay } from './welcome';
 
 /**
  * Acceptance (Opus, 2026-12-10) for WP2 of docs/superpowers/plans/2026-12-10-diagram-drilldown-cameo.md.
@@ -35,11 +36,6 @@ async function openApp(page: Page) {
 }
 
 /** The intro overlay, and the standby overlay that returns after idle time, cover the whole app. */
-async function dismissOverlay(page: Page) {
-  const overlay = page.locator('[data-testid="welcome-overlay"]');
-  if (await overlay.count()) { await overlay.first().click({ position: { x: 10, y: 10 }, force: true }); await expect(overlay).toHaveCount(0); }
-}
-
 async function openDiagram(page: Page, diagramId: string) {
   await dismissOverlay(page);
   await page.locator(`[data-diagram-id="${diagramId}"]`).first().click();

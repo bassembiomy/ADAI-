@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { closeWelcome as dismissOverlay } from './welcome';
 
 /**
  * Acceptance in the real app (Opus, 2026-12-16) for docs/superpowers/plans/2026-12-16-sysml-editor-cameo-alignment.md.
@@ -14,11 +15,6 @@ async function command(page: Page, input: unknown) {
   const result = await page.evaluate(input => (window as any).__sysmlExecuteCommand(input), input);
   expect(result.committed, JSON.stringify(result.diagnostics)).toBe(true);
   return result;
-}
-
-async function dismissOverlay(page: Page) {
-  const overlay = page.locator('[data-testid="welcome-overlay"]');
-  if (await overlay.count()) { await overlay.first().click({ position: { x: 10, y: 10 }, force: true }); await expect(overlay).toHaveCount(0); }
 }
 
 async function openApp(page: Page) {

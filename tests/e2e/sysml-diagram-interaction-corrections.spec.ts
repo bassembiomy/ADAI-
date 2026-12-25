@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { openDefaultDiagram, createPackageDiagram, openNewBlockIbd } from './sysmlNavigation';
+import { closeWelcome as dismissOverlay } from './welcome';
 
 /**
  * Task 7 — Browser-level semantic workflows with real application reload
@@ -27,14 +28,6 @@ async function openModeler(page: import('@playwright/test').Page) {
     await intro.click({ position: { x: 10, y: 10 }, force: true });
     await intro.waitFor({ state: 'detached', timeout: 10000 });
   } catch {}
-}
-
-async function dismissOverlay(page: import('@playwright/test').Page) {
-  const intro = page.locator('[data-testid="welcome-overlay"]');
-  if (await intro.count() > 0) {
-    await intro.first().click({ position: { x: 10, y: 10 }, force: true, timeout: 2000 }).catch(() => {});
-    await intro.first().waitFor({ state: 'detached', timeout: 10000 }).catch(() => {});
-  }
 }
 
 async function semanticIdsInTree(page: import('@playwright/test').Page): Promise<string[]> {

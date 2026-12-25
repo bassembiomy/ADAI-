@@ -1,18 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { openDefaultDiagram, createPackageDiagram, openNewBlockIbd } from './sysmlNavigation';
-
-async function dismissOverlay(page: import('@playwright/test').Page) {
-  const intro = page.locator('[data-testid="welcome-overlay"]');
-  try {
-    if (await intro.isVisible({ timeout: 1500 })) {
-      await intro.click({ force: true });
-      await intro.waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
-    }
-  } catch {}
-  await page.evaluate(() => {
-    document.querySelectorAll('[data-testid="welcome-overlay"]').forEach(el => el.remove());
-  });
-}
+import { closeWelcome as dismissOverlay } from './welcome';
 
 test.describe('Requirements persistence across BDD/IBD navigation', () => {
   test('Scenario A: Click Requirements tab directly from IBD', async ({ page }) => {
