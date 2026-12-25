@@ -2,8 +2,8 @@
 
 Branch `automative`. Asked by the user on 2026-12-25: a plan for the Stateflow features ADIA does not have, with code
 generation for each, as safe and effective as MATLAB, with no effect on the rest of the program and a professional UI.
-**Status: approved by the user on 2026-12-25 ("start"); order as in section 3.** MATLAB on the user's machine and the need
-for fixed point (WP-7) are still open questions.
+**Status: approved by the user on 2026-12-25 ("start"); order as in section 3.** Fixed point (WP-7) is required.
+Reference runs in real Stateflow: see section 6.
 Opus plans, writes the acceptance tests and verifies; Sonnet and Haiku execute and may not edit the acceptance tests.
 
 ## 1. Rules for every work package
@@ -58,7 +58,8 @@ Opus plans, writes the acceptance tests and verifies; Sonnet and Haiku execute a
 - Junction loops: a run-time iteration limit latches `SM_ERR_FLOW_LIMIT` in simulation and C.
 - C: static functions of nested `if`, single exit, no `goto`.
 - UI: a "Condition action" field between Condition and Action, each with a one-line hint of when it runs. Label on the canvas
-  in Stateflow notation. A warning when a condition action writes a variable of a guard on the same path.
+  in Stateflow notation. No warning when a condition action writes a variable of a guard: counted loops always do.
+- A junction without outgoing transitions ends the evaluation without a state change and without trying other transitions.
 
 ### WP-3 Data scope and enumerations
 Scope Local (default), Input, Output, Constant, Parameter; unit and description; range check. Enumeration types.
@@ -90,7 +91,8 @@ Fixed size, 1-D and 2-D, element read and write, whole-array assignment, `for` p
 
 ### WP-7 Fixed point
 `fixdt(sign, word, fraction)`, binary scaling only, 8 / 16 / 32 bit.
-- C: integer code with a 64-bit intermediate, defined rounding (floor or nearest) and saturation or fault as today; helper
+- C: integer code with a 64-bit intermediate, floor rounding as in the R2026b run (division: truncated quotient of the stored
+  integers), saturation or fault as today; helper
   functions, no implementation-defined shift of negative numbers.
 - Oracle: exact rational arithmetic in the test, never the ADIA code. Last, because every operator is affected.
 
@@ -104,7 +106,7 @@ v2 text and reports, "Known limits" updated, a sample chart per feature.
 |---|---|
 | Hand-written semantics tests | Expected traces written from the Stateflow documentation, not from ADIA |
 | Simulation = compiled C | 300 accepted random charts using the feature, UBSan on, no difference |
-| Real Stateflow | Reference charts run in MATLAB **on the user's machine**; differences listed. Needs the user |
+| Real Stateflow | The reference script has a chart for the rule and the user's run agrees; a rule that was not run is listed as open |
 | MISRA | No mandatory / required finding, no deviation; C90, C99 and C11 strict builds |
 | Generated unit tests | 100 % statement and branch or named justification; CV-4 injected defects all detected |
 | No side effect | sha256 golden and C snapshot byte-identical; stateMachine, codegen, HIL, X-Bridges, TRM, SysML suites green |
@@ -121,8 +123,9 @@ atomic subcharts, variable-size data, undirected or recursive broadcasts, Moore 
 ## 6. Decisions of the user
 1. Approve the order WP-0 -> WP-1 -> WP-2 -> WP-3 -> WP-4 -> WP-5 -> WP-6 -> WP-7 -> WP-8 (recommended: temporal operators and
    condition actions are the most used, and functions depend on WP-2).
-2. MATLAB with Stateflow available on the user's machine for the reference runs, and its release.
-3. WP-7 fixed point: needed (target without a floating point unit) or left out.
+2. MATLAB: the user runs `scripts/matlab/adia_stateflow_reference.m` in MATLAB Online (R2026b with Simulink, Stateflow and
+   Fixed-Point Designer). First run 2026-12-25: `docs/state-machine/stateflow-reference-R2026b.md`. A last run after WP-7.
+3. WP-7 fixed point: **required** (user, 2026-12-25).
 
 ## Log
 - 2026-12-25 plan written.
