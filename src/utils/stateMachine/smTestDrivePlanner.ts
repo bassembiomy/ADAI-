@@ -63,7 +63,7 @@ const PLAIN_TICKS = 3;
 const BLOCK_TICKS = 2500;
 const MAX_FALSE_CANDIDATES = 10;
 
-const cloneRuntime = (rt: SemanticRuntime): SemanticRuntime => ({
+export const cloneRuntime = (rt: SemanticRuntime): SemanticRuntime => ({
   ...rt,
   data: { ...rt.data },
   activeSlots: [...rt.activeSlots],

@@ -1,3 +1,5 @@
+import { walkOperators } from './smOperatorWalk';
+import { usesNewOperators } from './smNewOperators';
 import { expressionChildren, toCIdentifier } from './smExpressions';
 import { coerceTypedValue } from './smTypedValue';
 import { createDrivePlanner } from './smTestDrivePlanner';
@@ -535,7 +537,33 @@ export const buildSMTestManifest = (ir: SemanticModel, options: SMTestPlanOption
     apiContract(ir), 'TEST-ROB-003', ['SM_Step', 'SM_WriteOutputs', 'SM_GetActiveSlot', 'SM_Validate_Mapping_Configuration']);
   if (helpers.length > 0) {
     contractCase('SM-TC-ROB-ARITHMETIC', 'robustness', 'Guarded arithmetic at both bounds, non-finite values and zero divisors',
-      arithmeticContract(helpers), 'TEST-ROB-004', helpers);
+      arithmeticContract(helpers, usesNewOperators(ir)), 'TEST-ROB-004', helpers);
+  }
+  if (usesNewOperators(ir)) {
+    const walk = walkOperators(ir);
+    const walkCase = (id: string, name: string, operations: SMTestOperation[], expectations: SMTestExpectation[]): void => {
+      cases.push({
+        id,
+        suite: 'actions',
+        name,
+        applicability: { status: 'applicable' },
+        operations,
+        expectations,
+        traceability: makeTraceability(id, [], [], ['TEST-ACT-001'], ['SM_Step']),
+      });
+    };
+    walkCase('SM-TC-ACT-OPERATOR-SEQUENCE', 'Temporal, state and change operators over a sequence of wake-ups', walk.operations, []);
+    walk.faults.forEach((operations, index) => walkCase(`SM-TC-ACT-OPERATOR-FAULT-${index + 1}`,
+      'An arithmetic fault latches in the wake-up that causes it', operations,
+      [{ kind: 'error', code: 'SM_ERR_ARITHMETIC' }, { kind: 'fault-latched', latched: true }]));
+    // Initial entry actions may write the value a variable already has: only the trace shows them.
+    const initial = createRuntime(ir);
+    const entered = initializeRuntime(initial).actions;
+    const hasExit = Object.values(ir.states).some((s) => initial.stateActive[s.activityIndex] && s.exitActions.length > 0);
+    if (!hasExit && entered.length > 0 && initial.error === null) {
+      walkCase('SM-TC-ACT-OPERATOR-RESET-ENTRY', 'Reset runs the initial entry actions',
+        [{ kind: 'init' }, { kind: 'reset' }], [{ kind: 'trace', labels: entered }]);
+    }
   }
   contractCase('SM-TC-SAFE-CONFIGURATION-CHECK', 'safety', 'Every corrupted configuration is rejected by the consistency check',
     configurationSweep(ir), 'TEST-SAFE-007', ['SM_Validate_State_Consistency']);

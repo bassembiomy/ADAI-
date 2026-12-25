@@ -6,9 +6,12 @@ import type { ModelDiagnostic } from './smModel';
 import { analyzeSemanticModel } from '../smAnalysisEngine';
 
 import { toCIdentifier } from './smExpressions';
+import { usesNewOperators } from './smNewOperators';
+import { dropSettledFaultTests } from './smCSettledFaultTests';
 import {
   expressionHasDivision,
   actionStoreIsTrivial,
+  withStoreProof,
   expressionNeedsModelArithmetic,
   isDivisionGuarded,
   renderCAction,
@@ -1491,6 +1494,8 @@ export const renderCoreHeader = (
             ? 'double SM_Coerce_Real(ADIA_Instance_t *instance, double value, bool single_precision, bool fault_on_overflow);'
           : name === 'SM_Min' || name === 'SM_Max'
             ? `double ${name}(double left, double right);`
+          : name === 'SM_Saturate'
+            ? 'double SM_Saturate(double value, double minimum, double maximum);'
           : name === 'SM_Round'
             ? 'double SM_Round(double value);'
             : `double ${name}(ADIA_Instance_t *instance, double dividend, double divisor);`)),
@@ -2002,6 +2007,22 @@ export const renderMcalTestStubs = (): string => lines(
 );
 
 const ARITHMETIC_HELPERS: Readonly<Record<string, readonly string[]>> = {
+  SM_Saturate: [
+  '/* A finite value limited to the range of its integer target. The caller truncates. */',
+  'double SM_Saturate(double value, double minimum, double maximum)',
+  '{',
+  '    double result = value;',
+  '    if (value < minimum) {',
+  '        result = minimum;',
+  '    } else if (value > maximum) {',
+  '        result = maximum;',
+  '    } else {',
+  '        /* In range. */',
+  '    }',
+  '    return result;',
+  '}',
+  '',
+  ],
   SM_Min: [
   '/* A NaN operand gives NaN. */',
   'double SM_Min(double left, double right)',
@@ -2742,10 +2763,12 @@ export const generateCArtifacts = (
   ir: SemanticModel,
   options: CGeneratorOptions = {},
 ): CGeneratorResult => {
-  const result = withGuardedDivision(modelNeedsGuardedArithmetic(ir), () =>
-    generateCArtifactsUnguarded(ir, options));
+  const newOperators = usesNewOperators(ir);
+  const result = withStoreProof(newOperators, () => withGuardedDivision(modelNeedsGuardedArithmetic(ir), () =>
+    generateCArtifactsUnguarded(ir, options)));
   // ISO C90 only: no <stdint.h>/<stdbool.h>, one width-correct type header, C90 math replacements.
-  const files = ir.verification.cStandard === 'c90' ? portFilesToC90(result.files) : result.files;
+  const settled = newOperators ? withoutSettledFaultTests(result.files) : result.files;
+  const files = ir.verification.cStandard === 'c90' ? portFilesToC90(settled) : settled;
   const banneredFiles = withBanners(ir, files);
   // Assessment work products of the verification package: rendered last, so their line numbers are those exported.
   const workProducts = options.includeVerificationPackage && !options.diagnosticsOnly && options.platform !== 'autosar'
@@ -2771,6 +2794,12 @@ const withBanners = (ir: SemanticModel, files: readonly GeneratedCFile[]): Gener
     );
     return { ...file, content: `${banner}${file.content}` };
   });
+};
+
+const withoutSettledFaultTests = (files: GeneratedCFile[]): GeneratedCFile[] => {
+  const sources = files.filter((file) => /(^|\/)sm_(core|user_logic)\.c$/.test(file.name));
+  const settled = dropSettledFaultTests(sources.map((file) => file.content));
+  return files.map((file) => (sources.includes(file) ? { ...file, content: settled[sources.indexOf(file)] } : file));
 };
 
 const generateCArtifactsUnguarded = (

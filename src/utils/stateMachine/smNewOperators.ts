@@ -1,0 +1,24 @@
+import { expressionNodes } from './smExpressions';
+import type { SemanticModel } from './smSemanticModel';
+
+/**
+ * The chart uses an operator or function added after the first release. Only such charts get the newer code and test
+ * generation; the output of every other chart is unchanged.
+ */
+export const usesNewOperators = (ir: SemanticModel): boolean => {
+  const actions = [
+    ...Object.values(ir.states).flatMap((state) => [...state.entryActions, ...state.duringActions, ...state.exitActions]),
+    ...Object.values(ir.transitions).flatMap((transition) => transition.actions),
+  ];
+  const expressions = [
+    ...actions.map((action) => action.value),
+    ...Object.values(ir.transitions).map((transition) => transition.guard),
+    ...(ir.changeTriggers ?? []).map((change) => change.expression),
+    ...ir.ioMappings.flatMap((mapping) => (mapping.conversionExpression === null ? [] : [mapping.conversionExpression])),
+  ];
+  return Object.values(ir.transitions).some((transition) => transition.temporalComparison === 'lt'
+      || transition.temporalComparison === 'every')
+    || expressions.flatMap((expression) => expressionNodes(expression)).some((node) => node.kind === 'temporal'
+      || node.kind === 'stateActive' || node.kind === 'changed'
+      || (node.kind === 'call' && !['sin', 'cos', 'exp', 'sqrt', 'abs'].includes(node.functionName)));
+};

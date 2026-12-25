@@ -361,6 +361,107 @@ export const renderCoercedStore = (
   ].join('\n');
 };
 
+/**
+ * Charts with the newer operators only (others keep their output): a store whose value is provably finite and cannot
+ * be rejected is written without the latching helpers, and a value that may not be finite is always coerced.
+ */
+let storeProof = false;
+
+export const withStoreProof = <T>(enabled: boolean, body: () => T): T => {
+  const previous = storeProof;
+  storeProof = enabled;
+  try {
+    return body();
+  } finally {
+    storeProof = previous;
+  }
+};
+
+const UINT32_LIMIT = 4294967295;
+/** Sums and products above this are treated as able to overflow to infinity. */
+const OVERFLOW_GUARD = 1e300;
+
+/** Largest magnitude the expression can have; Infinity when it is unknown or the value may not be finite. */
+const magnitudeBound = (
+  node: ExpressionNode,
+  variables: Readonly<Record<string, SemanticVariable>>,
+  tickMs: number,
+): number => {
+  const of = (child: ExpressionNode): number => magnitudeBound(child, variables, tickMs);
+  const combined = (value: number): number => (value > OVERFLOW_GUARD ? Infinity : value);
+  switch (node.kind) {
+    case 'literal': return Math.abs(Number(node.value));
+    case 'variable': {
+      const type = variables[node.name]?.type;
+      if (type === undefined) return Infinity;
+      if (type === 'bool') return 1;
+      const bounds = getTypeBounds(type);
+      // An application writes float inputs straight into the data, and copies carry them on: NaN and infinity occur.
+      return bounds === null ? Infinity : Math.max(Math.abs(bounds.min), Math.abs(bounds.max));
+    }
+    case 'unary': return node.operator === '!' ? 1 : of(node.operand);
+    case 'binary':
+      if (node.operator === '+' || node.operator === '-') return combined(of(node.left) + of(node.right));
+      if (node.operator === '*') return combined(of(node.left) * of(node.right));
+      return node.operator === '/' || node.operator === '%' ? Infinity : 1;
+    case 'call': {
+      const bounds = expressionChildren(node).map(of);
+      const largest = Math.max(...bounds);
+      if (['min', 'max', 'abs', 'floor', 'ceil', 'round'].includes(node.functionName)) {
+        return ['floor', 'ceil', 'round'].includes(node.functionName) ? largest + 1 : largest;
+      }
+      return ['sin', 'cos', 'atan2'].includes(node.functionName) && Number.isFinite(largest) ? 4 : Infinity;
+    }
+    case 'temporal':
+      if (node.operator === 'elapsed') return UINT32_LIMIT / 1000;
+      if (node.operator !== 'count') return 1;
+      return UINT32_LIMIT / (node.unit === 'msec' ? 1 : node.unit === 'sec' ? 1000 : tickMs);
+    default: return 1;
+  }
+};
+
+const isNonNegative = (node: ExpressionNode, variables: Readonly<Record<string, SemanticVariable>>): boolean => {
+  const all = (): boolean => expressionChildren(node).every((child) => isNonNegative(child, variables));
+  switch (node.kind) {
+    case 'literal': return Number(node.value) >= 0;
+    case 'variable': return variables[node.name]?.type === 'bool' || UNSIGNED_TYPES.has(variables[node.name]?.type as VariableType);
+    case 'call': return node.functionName === 'abs' || (['min', 'max', 'floor', 'ceil', 'round'].includes(node.functionName) && all());
+    case 'binary': return (node.operator !== '-' && node.operator !== '/' && node.operator !== '%') && all();
+    case 'unary': return node.operator === '!' || (node.operator === '+' && all());
+    default: return true;
+  }
+};
+
+/** A store that can never latch: the value is finite and, where an overflow is an error, it fits the target. */
+export const storeCannotLatch = (
+  action: ActionNode,
+  variables: Readonly<Record<string, SemanticVariable>>,
+  tickMs: number,
+): boolean => {
+  const target = variables[action.target];
+  if (target === undefined || expressionHasDivision(action.value)) return false;
+  if (target.type === 'bool') return Number.isFinite(magnitudeBound(action.value, variables, tickMs));
+  const bound = magnitudeBound(action.value, variables, tickMs);
+  if (!Number.isFinite(bound)) return false;
+  if (getTypeBounds(target.type) !== null) return target.overflowPolicy !== 'error' || fitsType(action.value, variables, target.type, bound);
+  return target.type === 'double' || bound <= 3.4028234663852886e38;
+};
+
+/** A plain copy that needs no coercion. With a store proof a value that may not be finite is coerced, so it latches. */
+const storeIsPlain = (
+  action: ActionNode,
+  variables: Readonly<Record<string, SemanticVariable>>,
+  tickMs: number,
+): boolean => !expressionHasDivision(action.value) && actionStoreIsTrivial(action, variables)
+  && Number.isFinite(magnitudeBound(action.value, variables, tickMs));
+
+const fitsType = (
+  value: ExpressionNode,
+  variables: Readonly<Record<string, SemanticVariable>>,
+  type: VariableType,
+  bound: number,
+): boolean => bound <= getTypeBounds(type)!.max && (!UNSIGNED_TYPES.has(type) || isNonNegative(value, variables));
+
 export const renderCAction = (
   action: ActionNode,
   variables: Readonly<Record<string, SemanticVariable>>,
@@ -370,7 +471,8 @@ export const renderCAction = (
   if (target === undefined) {
     throw new Error(`action target '${action.target}' is absent from semantic IR`);
   }
-  const trivial = !expressionHasDivision(action.value) && actionStoreIsTrivial(action, variables);
+  const trivial = !expressionHasDivision(action.value) && actionStoreIsTrivial(action, variables)
+    && (!storeProof || storeIsPlain(action, variables, scope?.tickMs ?? 1));
   const literal = trivial ? signedLiteral(action.value) : null;
   const value = literal !== null
     ? renderLiteral(literal, target.type)
@@ -380,6 +482,19 @@ export const renderCAction = (
     return `${store} = (${cType(target.type)})(${value});`;
   }
   // Once an arithmetic fault is latched the step is aborted in the model: no further assignment happens.
+  if (!trivial && storeProof && storeCannotLatch(action, variables, scope?.tickMs ?? 1)) {
+    const tickMs = scope?.tickMs ?? 1;
+    const bounds = target.type === 'bool' ? null : getTypeBounds(target.type);
+    const saturates = bounds !== null && !fitsType(action.value, variables, target.type, magnitudeBound(action.value, variables, tickMs));
+    const coerced = saturates
+      ? `SM_Saturate((double)(${value}), ${realText(bounds.min)}, ${realText(bounds.max)})`
+      : `(double)(${value})`;
+    const assign = target.type === 'bool' ? `${store} = (sm_value != 0.0);` : `${store} = (${cType(target.type)})(sm_value);`;
+    return [
+      '{', `    double sm_value = ${coerced};`,
+      '    if (instance->error_status == SM_ERR_NONE) {', `        ${assign}`, '    }', '}',
+    ].join('\n');
+  }
   if (trivial) {
     return [
       'if (instance->error_status == SM_ERR_NONE) {',

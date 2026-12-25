@@ -67,8 +67,14 @@ const renderOperation = (
     }
     case 'set-variable': {
       const varId = ir.variables[op.variableId]?.cName ?? cDataMemberName(op.variableId);
-      const valStr =
-        typeof op.value === 'boolean'
+      const nonFinite: Readonly<Record<string, string>> = {
+        NaN: '(HUGE_VAL - HUGE_VAL)', Infinity: 'HUGE_VAL', '-Infinity': '(-HUGE_VAL)',
+      };
+      const single = ['float', 'single'].includes(ir.variables[op.variableId]?.type ?? '');
+      const special = typeof op.value === 'string' ? nonFinite[op.value] : undefined;
+      const valStr = special !== undefined
+        ? (single ? `(float)${special}` : special)
+        : typeof op.value === 'boolean'
           ? op.value ? 'true' : 'false'
           : typeof op.value === 'number'
             ? String(op.value)
@@ -394,7 +400,7 @@ export const renderCTestSuite = (
  * ADIA Generated Test Suite: ${suite}
  * Automatically derived from state machine semantic model.
  */
-${usesCode ? systemIncludes : ''}#include "test_support.h"
+${usesCode || testFunctions.includes('HUGE_VAL') ? systemIncludes : ''}#include "test_support.h"
 #include "mcal_test_stub.h"
 #include "sm_core.h"
 #include "sm_config.h"

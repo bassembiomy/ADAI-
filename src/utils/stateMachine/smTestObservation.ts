@@ -1,3 +1,4 @@
+import { variableValue } from './smOperatorWalk';
 /**
  * Full observation of a driven test case: after its last operation everything the reference interpreter knows is
  * compared (configuration, state timers, variables, latched fault and, in SM_TRACE_ENABLED builds, the actions of the
@@ -70,7 +71,7 @@ const replay = (ir: SemanticModel, operations: readonly SMTestOperation[]): SMOb
       else if (op.kind === 'step') actions = stepRuntime(runtime, op.deltaMs ?? ir.tickMs).actions;
       else if (op.kind === 'repeat-step') {
         for (let cycle = 0; cycle < op.cycles; cycle += 1) actions = stepRuntime(runtime, op.deltaMs ?? ir.tickMs).actions;
-      } else if (op.kind === 'set-variable') runtime.data[op.variableId] = op.value as number | boolean;
+      } else if (op.kind === 'set-variable') runtime.data[op.variableId] = variableValue(op.value);
       else if (op.kind === 'set-timer') {
         const state = ir.states[op.stateId];
         if (state === undefined) return null;

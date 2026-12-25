@@ -124,7 +124,7 @@ export const execute = (directory: string, model: unknown, ops: readonly Op[], s
     const [actions, fault, active, ...values] = line.split('\t');
     return {
       active: active.split(',').filter(Boolean).join(','),
-      values: Object.fromEntries(values.map((entry) => [entry.split('=')[0], Number(entry.split('=')[1])])),
+      values: Object.fromEntries(values.map((entry) => [entry.split('=')[0], Number(entry.split('=')[1].replace('inf', 'Infinity'))])),
       actions: actions.split(';').filter(Boolean),
       fault: fault === '1',
     };

@@ -1,3 +1,5 @@
+import { usesNewOperators } from './smNewOperators';
+import { counterSetterRows } from './smOperatorWalk';
 /**
  * Unit-test cases that drive what the per-transition cases leave untouched: every condition of a compound guard
  * (independence pairs), history memory, and the infrastructure of the generated code (argument checks, configuration
@@ -181,6 +183,14 @@ export const configurationSweep = (ir: SemanticModel): SMTestOperation => code(
   '        probe = instance;',
   '        probe.state_active[parent] = false;',
   '        ADIA_ExpectConfiguration(&probe, SM_ERR_CONFIGURATION, (unsigned long)__LINE__);',
+  // A composite state that every configuration keeps active: its layer has to be seen inactive and empty too.
+  ...(usesNewOperators(ir) ? [
+    '        slot = SM_State_Active_Slot_Map[target];',
+    '        if (slot >= 0) {',
+    '            probe.active_states[(uint32_t)slot] = SM_NODE_INVALID;',
+    '            ADIA_ExpectConfiguration(&probe, SM_ERR_CONFIGURATION, (unsigned long)__LINE__);',
+    '        }',
+  ] : []),
   '    }',
   '    slot = SM_State_Active_Slot_Map[target];',
   '    if (slot >= 0) {',
@@ -437,6 +447,7 @@ export const apiContract = (ir: SemanticModel): SMTestOperation => {
     check('SM_ERR_NONE', 'SM_Test_SetActiveState(&instance, 0U, SM_NODE_INVALID)', 'setter'),
     check('SM_ERR_NONE', 'SM_Test_SetStateActive(&instance, (SM_Node_t)1, false)', 'setter'),
     check('SM_ERR_NONE', 'SM_Test_SetStateTimer(&instance, (SM_Node_t)1, 0U)', 'setter'),
+    ...counterSetterRows(ir),
     history && check('SM_ERR_NONE', 'SM_Test_SetHistoryState(&instance, 0U, SM_NODE_INVALID)', 'setter'),
     history && check('SM_ERR_NONE', 'SM_Test_SetDeepHistory(&instance, 0U, (SM_Node_t)1, false)', 'setter'),
     check('SM_ERR_NULL_INSTANCE', 'SM_Test_SetActiveState(NULL, 0U, SM_NODE_INVALID)', 'setter'),
@@ -491,12 +502,16 @@ export const apiContract = (ir: SemanticModel): SMTestOperation => {
 };
 
 /** Contract of the guarded arithmetic: both bounds, non-finite values, zero divisor, first fault kept. */
-export const arithmeticContract = (helpers: readonly string[]): SMTestOperation => {
+export const arithmeticContract = (helpers: readonly string[], newOperators = false): SMTestOperation => {
+  // SM_Saturate takes finite values only.
+  const nonFinite = helpers.some((helper) => helper !== 'SM_Saturate');
   const rows: string[] = [
     'ADIA_Instance_t instance;',
-    'volatile double huge_value = HUGE_VAL;',
-    'double not_a_number;',
-    'not_a_number = huge_value - huge_value;',
+    ...(nonFinite ? [
+      'volatile double huge_value = HUGE_VAL;',
+      'double not_a_number;',
+      'not_a_number = huge_value - huge_value;',
+    ] : []),
     '(void)memset(&instance, 0, sizeof(instance));',
   ];
   const expect = (value: string, call: string, fault: boolean): void => {
@@ -542,19 +557,39 @@ export const arithmeticContract = (helpers: readonly string[]): SMTestOperation 
     expect('0.0', 'SM_Coerce_Real(&instance, huge_value, false, false)', true);
     expect('0.0', 'SM_Coerce_Real(&instance, not_a_number, true, false)', true);
   }
-  // min, max and round cannot fault: each side of their decisions.
+  // min, max, round and saturation cannot fault: each side of their decisions.
+  const isNaN = (call: string): void => {
+    rows.push(`ADIA_AssertU32(1U, (uint32_t)(${call} != ${call}), "a NaN operand gives NaN", __FILE__, (unsigned long)__LINE__);`);
+  };
   if (helpers.includes('SM_Min')) {
     expect('1.0', 'SM_Min(1.0, 2.0)', false);
     expect('1.0', 'SM_Min(2.0, 1.0)', false);
+    isNaN('SM_Min(not_a_number, 1.0)');
   }
   if (helpers.includes('SM_Max')) {
     expect('2.0', 'SM_Max(2.0, 1.0)', false);
     expect('2.0', 'SM_Max(1.0, 2.0)', false);
+    isNaN('SM_Max(not_a_number, 1.0)');
   }
   if (helpers.includes('SM_Round')) {
     expect('3.0', 'SM_Round(2.5)', false);
     expect('-3.0', 'SM_Round(-2.5)', false);
     expect('2.0', 'SM_Round(2.25)', false);
+    isNaN('SM_Round(not_a_number)');
+  }
+  if (helpers.includes('SM_Saturate')) {
+    expect('2.0', 'SM_Saturate(2.0, -10.0, 10.0)', false);
+    expect('-10.0', 'SM_Saturate(-11.0, -10.0, 10.0)', false);
+    expect('10.0', 'SM_Saturate(11.0, -10.0, 10.0)', false);
+  }
+  // A second fault does not overwrite the first (the division helpers check this themselves).
+  const coerce = helpers.find((helper) => helper === 'SM_Coerce_Integer' || helper === 'SM_Coerce_Real');
+  if (newOperators && coerce !== undefined && !helpers.some((helper) => ['SM_Div', 'SM_IDiv', 'SM_Rem'].includes(helper))) {
+    rows.push(
+      'instance.error_status = SM_ERR_TIMING;',
+      `(void)${coerce}(&instance, not_a_number, ${coerce === 'SM_Coerce_Integer' ? '-10.0, 10.0, false' : 'false, false'});`,
+      'ADIA_AssertU32((uint32_t)SM_ERR_TIMING, (uint32_t)instance.error_status, "first fault kept", __FILE__, (unsigned long)__LINE__);',
+    );
   }
   return code([], ...rows);
 };
