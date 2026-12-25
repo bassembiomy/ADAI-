@@ -8,6 +8,7 @@ import {
   stepRuntime,
   type SemanticRuntime,
 } from './smInterpreter';
+import { SM_FLOW_LIMIT, usesFlowEvaluation } from './smFlow';
 import type { SemanticModel } from './smSemanticModel';
 import type { SMTestExpectation, SMTestOperation } from './smTestManifest';
 import { cloneRuntime, variablesOf } from './smTestDrivePlanner';
@@ -30,6 +31,8 @@ export interface OperatorWalk {
   readonly operations: SMTestOperation[];
   /** Sequences whose last move latches a fault. */
   readonly faults: SMTestOperation[][];
+  /** The error each of those sequences latches. */
+  readonly faultCodes: string[];
 }
 
 type Value = number | boolean;
@@ -39,7 +42,7 @@ export const variableValue = (value: unknown): Value => (typeof value === 'strin
 
 const chartExpressions = (ir: SemanticModel): ExpressionNode[] => [
   ...Object.values(ir.states).flatMap((s) => [...s.entryActions, ...s.duringActions, ...s.exitActions]).map((a) => a.value),
-  ...Object.values(ir.transitions).flatMap((t) => [t.guard, ...t.actions.map((a) => a.value)]),
+  ...Object.values(ir.transitions).flatMap((t) => [t.guard, ...[...t.actions, ...(t.conditionActions ?? [])].map((a) => a.value)]),
   ...(ir.changeTriggers ?? []).map((c) => c.expression),
 ];
 
@@ -48,7 +51,7 @@ const inputMoves = (ir: SemanticModel): Array<[string, Value | string]> => {
   const expressions = chartExpressions(ir);
   const written = new Set([
     ...Object.values(ir.states).flatMap((s) => [...s.entryActions, ...s.duringActions, ...s.exitActions]),
-    ...Object.values(ir.transitions).flatMap((t) => [...t.actions]),
+    ...Object.values(ir.transitions).flatMap((t) => [...t.actions, ...(t.conditionActions ?? [])]),
   ].map((a) => a.target));
   const decides = new Set<string>();
   for (const t of Object.values(ir.transitions)) variablesOf(t.guard, decides);
@@ -72,7 +75,11 @@ const inputMoves = (ir: SemanticModel): Array<[string, Value | string]> => {
       const raw = [0, 1, -1, ...(real ? [2.5, -2.5] : []), ...literals.flatMap((v) => [v, v + 1, v - 1])];
       const values = [...new Set(raw.map((v) => (real ? v : Math.round(v))))]
         .filter((v) => real || coerceSemanticValue(v, variable.type, 'saturate') === v);
-      return [...values.slice(0, MAX_VALUES).map((v): [string, Value] => [id, v]), ...nonFinite];
+      // Only a value beyond the segment limit makes a counted loop of a flow chart run into it.
+      const beyondLimit = 2 * SM_FLOW_LIMIT;
+      const long: Array<[string, Value]> = usesFlowEvaluation(ir) && decides.has(id)
+        && (real || coerceSemanticValue(beyondLimit, variable.type, 'saturate') === beyondLimit) ? [[id, beyondLimit]] : [];
+      return [...values.slice(0, MAX_VALUES).map((v): [string, Value] => [id, v]), ...long, ...nonFinite];
     });
 };
 
@@ -129,6 +136,7 @@ export const walkOperators = (ir: SemanticModel): OperatorWalk => {
   const operations: SMTestOperation[] = [{ kind: 'init' }, ...checksOf(ir, runtime)];
   const seen = new Set<string>();
   const faults: SMTestOperation[][] = [];
+  const faultCodes: string[] = [];
   const faultKeys = new Set<string>();
   // Linear congruential sequence with a fixed seed: ties and dead ends, the same on every generation.
   let seed = 1;
@@ -152,6 +160,7 @@ export const walkOperators = (ir: SemanticModel): OperatorWalk => {
         if (faults.length < MAX_FAULT_CASES && !faultKeys.has(key)) {
           faultKeys.add(key);
           faults.push([...path, ...move]);
+          faultCodes.push(rt.error.code === 'FLOW_LIMIT' ? 'SM_ERR_FLOW_LIMIT' : 'SM_ERR_ARITHMETIC');
         }
         return [];
       }
@@ -170,7 +179,7 @@ export const walkOperators = (ir: SemanticModel): OperatorWalk => {
     idle = best > 0 ? 0 : idle + 1;
     if (best > 0) kept = operations.length;
   }
-  return { operations: operations.slice(0, kept), faults };
+  return { operations: operations.slice(0, kept), faults, faultCodes };
 };
 
 /** `SM_Test_SetStateTimer` leaves every counter of the state where the interpreter's forced timer puts it. */

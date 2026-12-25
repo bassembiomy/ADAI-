@@ -89,6 +89,9 @@ export interface SemanticTransition {
   destinationKind: 'state' | 'junction';
   guard: ExpressionNode;
   actions: ActionNode[];
+  /** Condition actions; absent when the segment has none (older charts keep their model hash). */
+  conditionActions?: ActionNode[];
+  conditionActionSource?: string;
   exitStateIds: string[];
   entryStateIds: string[];
   routes: SemanticTransitionRoute[];

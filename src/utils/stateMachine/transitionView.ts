@@ -113,6 +113,7 @@ export interface TransitionLabelInput {
   afterTicks: number | null;
   temporalOperator?: TransitionData['temporalOperator'];
   temporalUnit?: TransitionData['temporalUnit'];
+  conditionAction?: string;
   action?: string;
   isInternal?: boolean;
 }
@@ -131,6 +132,13 @@ export function formatTransitionLabel(input: TransitionLabelInput): string[] {
   }
   if (input.isInternal) header = header ? `«local» ${header}` : '«local»';
   const lines: string[] = header ? [header] : [];
+  const conditionAction = (input.conditionAction ?? '').trim();
+  if (conditionAction) {
+    const parts = conditionAction.split('\n').map(s => s.trim()).filter(Boolean);
+    parts[0] = '{' + parts[0];
+    parts[parts.length - 1] += '}';
+    lines.push(...parts);
+  }
   const action = (input.action ?? '').trim();
   if (action) {
     const parts = action.split('\n').map(s => s.trim()).filter(Boolean);
@@ -207,6 +215,8 @@ export interface ParsedLabelPatch {
   trigger: TransitionTrigger | undefined;
   condition: string;
   action: string;
+  /** Undefined when the text has no `{...}`. */
+  conditionAction: string | undefined;
   type: TransitionData['type'];
   afterTicks: number | null;
   /** Undefined for the defaults (after, tick), which are not stored. */
@@ -245,6 +255,22 @@ export function parseTransitionLabel(text: string, ctx: ParseLabelContext): Pars
   let src = text.trim();
   if (src.startsWith('«local»')) src = src.slice('«local»'.length);
 
+  // `{condition action}`: the first brace block outside brackets and parentheses, before the action.
+  let conditionAction: string | undefined;
+  for (let i = 0, level = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (ch === '[' || ch === '(') level++;
+    else if (ch === ']' || ch === ')') level = Math.max(0, level - 1);
+    else if (ch === '/' && level === 0) break;
+    else if (ch === '{' && level === 0) {
+      const close = src.indexOf('}', i);
+      if (close < 0) return { ok: false, error: `Missing '}' in "${src}"` };
+      conditionAction = src.slice(i + 1, close).split('\n').map(l => l.trim()).filter(Boolean).join('\n') || undefined;
+      src = `${src.slice(0, i)} ${src.slice(close + 1)}`;
+      break;
+    }
+  }
+
   // Split the action at the first '/' outside brackets and parentheses.
   let depth = 0;
   let slash = -1;
@@ -264,7 +290,8 @@ export function parseTransitionLabel(text: string, ctx: ParseLabelContext): Pars
 
   const keepCondition = (guard: string): string =>
     guard !== '' ? guard : (ctx.currentCondition.trim() === '' || ctx.currentCondition.trim() === 'true' ? ctx.currentCondition : 'true');
-  const done = (patch: ParsedLabelPatch): ParseLabelResult => ({ ok: true, patch });
+  const done = (patch: Omit<ParsedLabelPatch, 'conditionAction'>): ParseLabelResult =>
+    ({ ok: true, patch: { ...patch, conditionAction } });
 
   const orMatch = /^\[(.*)\]\s*\|\|\s*((?:after|before|every)\([^()]*\))$/.exec(header);
   const orTimer = orMatch ? parseTimer(orMatch[2]) : null;

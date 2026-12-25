@@ -7,6 +7,14 @@
 const NO_FAULT = 'instance->error_status == SM_ERR_NONE';
 const FAULT = 'instance->error_status != SM_ERR_NONE';
 const LATCHES = /\bSM_(?:Div|IDiv|Rem|Coerce_Integer|Coerce_Real)\(/;
+/**
+ * The path evaluation of a flow chart (sm_search loop): every latch ends the search, so what one segment latches is
+ * not present in the others; and a path that completed latched nothing.
+ */
+const FLOW_LOOP = 'while (sm_search) {';
+const FLOW_LIMIT = 'instance->error_status = SM_ERR_FLOW_LIMIT;';
+const FLOW_CALL = /\bSM_Flow_(?:Outer|Inner|Default)_\d+\(/;
+const FLOW_PATH = /\bsm_flow\w* == [1-9]\d*U/;
 const DEFINITION = /^(static )?[A-Za-z_][\w ]*?\*?\s*\b(\w+)\(.*\)$/;
 
 interface Branch { header: string; body: Node[] }
@@ -91,6 +99,8 @@ export const dropSettledFaultTests = (sources: readonly string[]): string[] => {
   /** Effect of an expression or statement on "a fault may be latched". */
   const through = (text: string, dirty: boolean): boolean => {
     let state = dirty || LATCHES.test(text);
+    // The search ends at the limit: nothing after it in the evaluation sees the error. Its caller does.
+    if (text.includes(FLOW_LIMIT)) return dirty;
     for (const name of callsIn(text)) {
       if (state) raise(entered, name);
       if (latches.get(name) === true) state = true;
@@ -101,13 +111,17 @@ export const dropSettledFaultTests = (sources: readonly string[]): string[] => {
     return state;
   };
 
-  const walk = (nodes: readonly Node[], start: boolean, rewrite: boolean): { dirty: boolean; rows: string[] } => {
+  const walk = (
+    nodes: readonly Node[], start: boolean, rewrite: boolean, segmentSwitch = false,
+  ): { dirty: boolean; rows: string[] } => {
     let dirty = start;
+    let cleanFlow = false;
     const rows: string[] = [];
     for (const node of nodes) {
       if ('line' in node) {
         const label = /^\s*(case\b.*|default):/.test(node.line);
-        if (label) dirty = dirty || start;
+        if (label) dirty = segmentSwitch ? start : dirty || start;
+        if (FLOW_CALL.test(node.line)) cleanFlow = !dirty;
         dirty = through(node.line, dirty);
         rows.push(node.line);
         continue;
@@ -124,9 +138,10 @@ export const dropSettledFaultTests = (sources: readonly string[]): string[] => {
         pending = through(condition.replace(/^\s*}\s*/, ''), pending);
         const testsClean = condition.includes(NO_FAULT) && !condition.includes('||');
         const testsFault = condition.includes(FAULT) && !condition.includes('&&');
-        let inside = testsClean ? false : pending;
-        if (loop) inside = inside || walk(branch.body, inside, false).dirty;
-        const result = walk(branch.body, inside, rewrite);
+        let inside = testsClean || (cleanFlow && FLOW_PATH.test(condition)) ? false : pending;
+        const flowLoop = condition.trim() === FLOW_LOOP;
+        if (loop && !flowLoop) inside = inside || walk(branch.body, inside, false).dirty;
+        const result = walk(branch.body, inside, rewrite, condition.includes('switch (sm_segment)'));
         after = after || result.dirty;
         let header = condition;
         if (rewrite && !pending) {
@@ -152,7 +167,9 @@ export const dropSettledFaultTests = (sources: readonly string[]): string[] => {
     changed = false;
     for (const definition of all) {
       // Whether it can latch by itself, then what a latched fault reaches from here.
-      if (walk(definition.body, false, false).dirty) raise(latches, definition.name);
+      const limits = files.some((rows, position) => definitions[position].includes(definition)
+        && rows.slice(definition.from, definition.to + 1).some((row) => row.includes(FLOW_LIMIT)));
+      if (walk(definition.body, false, false).dirty || limits) raise(latches, definition.name);
       walk(definition.body, entered.get(definition.name)!, false);
     }
   }

@@ -162,7 +162,7 @@ export const createValuePresetter = (ir: SemanticModel) => {
   const inputs = new Set(ir.ioMappings.filter((m) => m.direction === 'read').map((m) => m.variableId));
   const targets = [...new Set([
     ...Object.values(ir.states).flatMap((s) => [...s.entryActions, ...s.duringActions, ...s.exitActions]),
-    ...Object.values(ir.transitions).flatMap((t) => [...t.actions]),
+    ...Object.values(ir.transitions).flatMap((t) => [...t.actions, ...(t.conditionActions ?? [])]),
   ].map((action) => action.target))]
     .filter((id) => ir.variables[id] !== undefined && !guards.has(id) && !inputs.has(id))
     .sort();

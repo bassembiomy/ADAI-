@@ -432,7 +432,9 @@ const buildBlocks = (
           trace === '-' ? '-' : `${trace} (sm_trans_${trace.replace(/^TRACE-TRANS-/, '').toLowerCase()})`,
           `${ir.states[transition.sourceStateId]?.name ?? transition.sourceStateId} -> ${ir.states[transition.destinationStateId]?.name ?? transition.destinationStateId}`,
           transition.guardSource === '' ? '-' : transition.guardSource,
-          transition.actionSource === '' ? '-' : transition.actionSource,
+          transition.conditionActionSource !== undefined
+            ? `{${transition.conditionActionSource}}${transition.actionSource === '' ? '' : ` /${transition.actionSource}`}`
+            : transition.actionSource === '' ? '-' : transition.actionSource,
           requirements(transition.id),
         ];
       }),

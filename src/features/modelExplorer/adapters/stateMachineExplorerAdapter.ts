@@ -282,7 +282,7 @@ export function createStateMachineExplorerAdapter(harness: StateMachineAdapterHa
             const triggerText = trans.trigger
               ? (trans.trigger.signalId ?? trans.trigger.operationId ?? trans.trigger.expression ?? trans.trigger.kind)
               : '';
-            const behaviour = `${triggerText}${trans.condition ? ` [${trans.condition}]` : ''}${trans.action ? ` / ${trans.action}` : ''}`.trim();
+            const behaviour = `${triggerText}${trans.condition ? ` [${trans.condition}]` : ''}${trans.conditionAction ? ` {${trans.conditionAction}}` : ''}${trans.action ? ` / ${trans.action}` : ''}`.trim();
             const transLabel = trans.name?.trim() || behaviour || 'Transition';
             registerNode({
               nodeId: `sm:transition:${trans.id}`,

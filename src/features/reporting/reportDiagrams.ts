@@ -642,7 +642,7 @@ function stateLines(state: StateData): string[] {
 
 function transitionLabel(t: TransitionData): string {
   const guard = t.condition ? `[${t.condition}]` : t.afterTicks != null ? timerLabelText(t) : '';
-  return [guard, t.action ? `/ ${t.action}` : ''].filter(Boolean).join(' ');
+  return [guard, t.conditionAction ? `{${t.conditionAction}}` : '', t.action ? `/ ${t.action}` : ''].filter(Boolean).join(' ');
 }
 
 export interface ReportTraceabilitySource {

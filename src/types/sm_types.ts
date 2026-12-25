@@ -127,6 +127,8 @@ export interface TransitionData {
   targetId: string;
   condition: string;
   action: string;
+  /** `{...}`: runs as soon as this segment is true, even if the path does not complete; absent when empty. */
+  conditionAction?: string;
   afterTicks: number | null;
   /** Operator of the timer; absent means `after`. */
   temporalOperator?: 'after' | 'before' | 'every';

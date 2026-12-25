@@ -206,7 +206,9 @@ export const actionStoreIsTrivial = (
   }
   if (value.kind === 'variable') {
     const source = variableType(value, variables);
-    return source !== undefined && (source === target.type || (target.type === 'double' && source !== 'int64' && source !== 'uint64'));
+    // A float variable may hold NaN or an infinity (broken sensor): storing that is a fault.
+    if (source === undefined || source === 'double' || FLOAT_TYPES.has(source)) return false;
+    return source === target.type || (target.type === 'double' && source !== 'int64' && source !== 'uint64');
   }
   return false;
 };

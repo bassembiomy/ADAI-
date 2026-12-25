@@ -772,6 +772,7 @@ const generateLegacyMISRACCode = (
     const srcName = sortedStates.find(s => s.id === tr.sourceId)?.name || chart.junctions.find(j => j.id === tr.sourceId)?.name || 'unknown';
     validateExpressionVariables(tr.condition, `transition from '${srcName}' condition`, tr.id);
     validateExpressionVariables(tr.action, `transition from '${srcName}' action`, tr.id);
+    validateExpressionVariables(tr.conditionAction, `transition from '${srcName}' condition action`, tr.id);
     if (tr.afterTicks !== null && tr.afterTicks <= 0) {
       errors.push({
         id: uuidv4(),
@@ -792,7 +793,7 @@ const generateLegacyMISRACCode = (
         elementId: tr.id
       });
     }
-    if (/\+\+|--/.test(tr.condition + tr.action)) {
+    if (/\+\+|--/.test(tr.condition + tr.action + (tr.conditionAction ?? ''))) {
       warnings.push(`[TR:${srcName}] Avoid ++/-- for MISRA compliance`);
     }
     if (/(?<![=!<>])=(?!=)/.test(tr.condition)) {

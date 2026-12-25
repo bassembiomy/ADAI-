@@ -98,7 +98,7 @@ export function extractSmInterface(model: { states?: any[]; transitions?: any[];
     });
   };
   for (const s of states) scanElement(s.id, [s.entry, s.during, s.exit, s.internalTransitions]);
-  for (const t of transitions) scanElement(t.id, [t.condition, t.action]);
+  for (const t of transitions) scanElement(t.id, [t.condition, t.conditionAction ?? '', t.action]);
 
   const hilOn = model.hilConfig?.enabled === true;
   const mappings: any[] = hilOn && Array.isArray(model.hilConfig?.mappings) ? model.hilConfig.mappings : [];

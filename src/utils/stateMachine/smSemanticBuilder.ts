@@ -238,6 +238,15 @@ const normalizeTriggerMode = (
 ): SemanticTransition['triggerMode'] =>
   type === 'internal' ? 'condition' : type;
 
+const conditionActionsOf = (
+  source: string,
+  symbols: Parameters<typeof parseActions>[1],
+  resolveState: Parameters<typeof parseActions>[2],
+): Pick<SemanticTransition, 'conditionActions' | 'conditionActionSource'> => {
+  const conditionActions = parseActions(source, symbols, resolveState);
+  return conditionActions.length === 0 ? {} : { conditionActions, conditionActionSource: source };
+};
+
 const parseInitialValue = (
   type: SemanticVariable['type'],
   source: string,
@@ -629,6 +638,7 @@ export const buildSemanticModel = (
       destinationKind: destinationIsState ? 'state' : 'junction',
       guard: parseCondition(transition.condition, symbols, resolveState),
       actions: parseActions(transition.action, symbols, resolveState),
+      ...conditionActionsOf(transition.conditionAction ?? '', symbols, resolveState),
       ...paths,
       routes: [],
       ...(transition.trigger !== undefined ? { trigger: { ...transition.trigger } } : {}),
@@ -890,6 +900,7 @@ export const buildSemanticModel = (
   const actionLists = [
     ...Object.values(states).flatMap((state) => [state.entryActions, state.duringActions, state.exitActions]),
     ...Object.values(transitions).map((transition) => transition.actions),
+    ...Object.values(transitions).map((transition) => transition.conditionActions ?? []),
   ];
   for (const action of actionLists.flat()) markIntegerDivision(action.value, isInteger);
   for (const transition of Object.values(transitions)) markIntegerDivision(transition.guard, isInteger);
@@ -907,7 +918,8 @@ export const buildSemanticModel = (
   ];
   const allNodes = [
     ...Object.values(states).flatMap((state) => nodesOf([...state.entryActions, ...state.duringActions, ...state.exitActions])),
-    ...Object.values(transitions).flatMap((transition) => nodesOf(transition.actions, transition.guard)),
+    ...Object.values(transitions).flatMap((transition) => nodesOf(
+      [...transition.actions, ...(transition.conditionActions ?? [])], transition.guard)),
     ...changeTriggers.flatMap((change) => expressionNodes(change.expression)),
   ];
   for (const node of allNodes) {
@@ -924,12 +936,23 @@ export const buildSemanticModel = (
       }
     };
     collect(nodesOf([...state.entryActions, ...state.duringActions, ...state.exitActions]));
+    const reached = new Set(transitionsBySource[stateId]);
+    for (const id of reached) {
+      const next = transitions[id];
+      if (next.conditionActions !== undefined || next.destinationKind === 'junction') {
+        collect(nodesOf(next.conditionActions ?? [], next.guard));
+      }
+      if (next.destinationKind === 'junction') {
+        (transitionsBySource[next.destinationStateId] ?? []).forEach((segmentId) => reached.add(segmentId));
+      }
+    }
     for (const id of transitionsBySource[stateId]) {
       collect(nodesOf(transitions[id].actions));
       for (const route of transitions[id].routes) {
         for (const segmentId of route.transitionIds) {
           const segment = transitions[segmentId];
           collect(expressionNodes(segment.guard));
+          collect(nodesOf(segment.conditionActions ?? []));
           if (segment.temporalComparison === 'every' && segment.triggerMode !== 'condition') {
             periods.add(segment.temporalThresholdMs! / model.tickMs);
           }

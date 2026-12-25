@@ -1,4 +1,5 @@
 import { expressionNodes } from './smExpressions';
+import { usesFlowEvaluation } from './smFlow';
 import type { SemanticModel } from './smSemanticModel';
 
 /**
@@ -9,6 +10,7 @@ export const usesNewOperators = (ir: SemanticModel): boolean => {
   const actions = [
     ...Object.values(ir.states).flatMap((state) => [...state.entryActions, ...state.duringActions, ...state.exitActions]),
     ...Object.values(ir.transitions).flatMap((transition) => transition.actions),
+    ...Object.values(ir.transitions).flatMap((transition) => transition.conditionActions ?? []),
   ];
   const expressions = [
     ...actions.map((action) => action.value),
@@ -16,7 +18,7 @@ export const usesNewOperators = (ir: SemanticModel): boolean => {
     ...(ir.changeTriggers ?? []).map((change) => change.expression),
     ...ir.ioMappings.flatMap((mapping) => (mapping.conversionExpression === null ? [] : [mapping.conversionExpression])),
   ];
-  return Object.values(ir.transitions).some((transition) => transition.temporalComparison === 'lt'
+  return usesFlowEvaluation(ir) || Object.values(ir.transitions).some((transition) => transition.temporalComparison === 'lt'
       || transition.temporalComparison === 'every')
     || expressions.flatMap((expression) => expressionNodes(expression)).some((node) => node.kind === 'temporal'
       || node.kind === 'stateActive' || node.kind === 'changed'

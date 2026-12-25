@@ -17,10 +17,14 @@ import {
   type XBRuntime,
 } from './xbInterpreter';
 import { normalizeLogicalTick } from './smTiming';
+import {
+  byFlowOrder, completesPath, flowLoops, segmentsOfJunction, SM_FLOW_LIMIT, usesFlowEvaluation,
+} from './smFlow';
 import { coerceTypedValue } from './smTypedValue';
 
 export interface SemanticRuntimeError {
   code:
+    | 'FLOW_LIMIT'
     | 'INVALID_ELAPSED_MS'
     | 'RUNTIME_EVALUATION_ERROR'
     | 'SAFETY_VIOLATION'
@@ -55,6 +59,16 @@ interface StepContext {
   runtime: SemanticRuntime;
   actions: string[];
 }
+
+/** A loop of a flow chart that did not end. */
+class FlowLimitError extends Error {}
+
+/** Where the path evaluation of one source ended. */
+type FlowOutcome =
+  | { kind: 'none' }
+  /** At a junction without outgoing transitions: nothing else of the source is tried. */
+  | { kind: 'stop' }
+  | { kind: 'path'; ids: string[] };
 
 interface SelectedTransition {
   transition: SemanticTransition;
@@ -444,6 +458,66 @@ const selectTransitionPath = (
   return null;
 };
 
+/**
+ * Path evaluation of a chart with condition actions: segments in order, a condition action at once, backtracking over
+ * junctions. `timerStateId` is the source state (undefined for a default path, whose segments start at their junction).
+ */
+const walkFlow = (
+  context: StepContext,
+  roots: readonly SemanticTransition[],
+  timerStateId: string | undefined,
+): FlowOutcome => {
+  const { ir } = context.runtime;
+  const frames: Array<{ segments: readonly SemanticTransition[]; next: number }> = [{ segments: roots, next: 0 }];
+  const ids: string[] = [];
+  const loops = flowLoops(ir, roots, timerStateId === undefined);
+  let taken = 0;
+  while (frames.length > 0) {
+    const frame = frames[frames.length - 1];
+    const segment = frame.segments[frame.next];
+    if (segment === undefined) {
+      frames.pop();
+      ids.pop();
+      continue;
+    }
+    frame.next += 1;
+    const timer = timerStateId ?? segment.sourceStateId;
+    if (!transitionIsEnabled(context, segment, timer)) continue;
+    if (loops.checked.has(segment.id) && taken >= SM_FLOW_LIMIT) {
+      throw new FlowLimitError(`a junction loop ran more than ${SM_FLOW_LIMIT} segments in one evaluation`);
+    }
+    if (loops.counted.has(segment.id)) taken += 1;
+    runActions(context, segment.conditionActions ?? [], `condition:${segment.id}`, timerStateId);
+    ids.push(segment.id);
+    if (completesPath(ir, segment)) return { kind: 'path', ids };
+    const next = segmentsOfJunction(ir, segment.destinationStateId, timerStateId === undefined);
+    if (next.length === 0) return { kind: 'stop' };
+    frames.push({ segments: next, next: 0 });
+  }
+  return { kind: 'none' };
+};
+
+const selectFlow = (
+  context: StepContext,
+  stateId: string,
+  phase: 'outer' | 'inner',
+): { selected: SelectedTransition | null; stopped: boolean } => {
+  if (!usesFlowEvaluation(context.runtime.ir)) {
+    return { selected: selectTransitionPath(context, stateId, phase), stopped: false };
+  }
+  const { ir } = context.runtime;
+  const kinds = phase === 'outer' ? ['outer', 'external-self'] : ['inner', 'internal-action'];
+  const roots = (ir.transitionsBySource[stateId] ?? []).map((id) => ir.transitions[id])
+    .filter((transition) => kinds.includes(transition.kind)).sort(byFlowOrder);
+  const outcome = walkFlow(context, roots, stateId);
+  if (outcome.kind !== 'path') return { selected: null, stopped: outcome.kind === 'stop' };
+  // Exit and entry lists depend on the source and the final destination only.
+  const transition = ir.transitions[outcome.ids[0]];
+  const last = outcome.ids[outcome.ids.length - 1];
+  const route = transition.routes.find((item) => item.transitionIds[item.transitionIds.length - 1] === last)!;
+  return { selected: { transition, route: { ...route, transitionIds: outcome.ids } }, stopped: false };
+};
+
 const exitConflictingConfiguration = (
   context: StepContext,
   entryStateIds: readonly string[],
@@ -512,7 +586,13 @@ const enterLayerDefault = (
     return;
   }
 
-  const transitionIds = selectJunctionPath(context, layer.defaultEntryId);
+  let transitionIds: string[] | null;
+  if (usesFlowEvaluation(context.runtime.ir)) {
+    const outcome = walkFlow(context, segmentsOfJunction(context.runtime.ir, layer.defaultEntryId, true), undefined);
+    transitionIds = outcome.kind === 'path' ? outcome.ids : null;
+  } else {
+    transitionIds = selectJunctionPath(context, layer.defaultEntryId);
+  }
   if (transitionIds === null || transitionIds.length === 0) {
     throw new Error(`default junction '${layer.defaultEntryId}' has no enabled path`);
   }
@@ -816,7 +896,7 @@ const executeState = (
   if (context.runtime.error !== null) return false;
   if (state.terminal) return false;
 
-  const outer = selectTransitionPath(context, stateId, 'outer');
+  const { selected: outer, stopped } = selectFlow(context, stateId, 'outer');
   if (outer !== null) {
     commitTransition(context, outer);
     return true;
@@ -848,7 +928,7 @@ const executeState = (
     context.actions.push(xBridgesTraceAction(stateActionLabel(state)));
   }
 
-  const inner = selectTransitionPath(context, stateId, 'inner');
+  const inner = stopped ? null : selectFlow(context, stateId, 'inner').selected;
   let transitioned = false;
   if (inner !== null) {
     commitTransition(context, inner);
@@ -1038,7 +1118,7 @@ const latchEvaluationError = (
   error: unknown,
 ): void => {
   runtime.error = {
-    code: 'RUNTIME_EVALUATION_ERROR',
+    code: error instanceof FlowLimitError ? 'FLOW_LIMIT' : 'RUNTIME_EVALUATION_ERROR',
     message: error instanceof Error ? error.message : String(error),
   };
 };

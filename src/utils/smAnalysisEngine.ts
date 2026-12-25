@@ -1015,6 +1015,7 @@ const projectSemanticModel = (ir: SemanticModel): {
       targetId: transition.destinationStateId,
       condition: transition.guardSource,
       action: transition.actionSource,
+      ...(transition.conditionActionSource !== undefined ? { conditionAction: transition.conditionActionSource } : {}),
       afterTicks: transition.afterTicks,
       // Ticks here; before and every keep their operator.
       ...(transition.temporalComparison === 'lt' ? { temporalOperator: 'before' as const }

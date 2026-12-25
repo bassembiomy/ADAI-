@@ -102,7 +102,7 @@ const assignedVariableIds = (ir: SemanticModel): Set<string> => {
     }
   }
   for (const transition of Object.values(ir.transitions)) {
-    for (const action of transition.actions) assigned.add(action.target);
+    for (const action of [...transition.actions, ...(transition.conditionActions ?? [])]) assigned.add(action.target);
   }
   return assigned;
 };
@@ -144,7 +144,7 @@ const readVariableNames = (ir: SemanticModel): { names: Set<string>; ids: Set<st
   }
   for (const transition of Object.values(ir.transitions)) {
     collectReads(transition.guard, names);
-    for (const action of transition.actions) collectReads(action.value, names);
+    for (const action of [...transition.actions, ...(transition.conditionActions ?? [])]) collectReads(action.value, names);
   }
   return { names, ids };
 };

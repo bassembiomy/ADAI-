@@ -129,6 +129,7 @@ export function chartLines(input: Chart, clauses: Clause[] = []): string[] {
             !accept && !timer && transition.type === 'after' && transition.afterTicks != null ? `after ${transition.afterTicks} ticks` : '',
             !accept && timer && `${timer.operator} ${transition.afterTicks} ${timer.unit === 'tick' ? 'ticks' : timer.unit}`,
             !guard && oneLine(transition.condition) && oneLine(transition.condition) !== 'true' && `if ${oneLine(transition.condition)}`,
+            oneLine(transition.conditionAction) && `{${oneLine(transition.conditionAction)}}`,
             oneLine(transition.action) && `do ${oneLine(transition.action)}`,
         ].filter(Boolean) as string[];
         if (transition.isInternal) {

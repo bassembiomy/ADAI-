@@ -26,8 +26,9 @@ export function buildStateExternalElements(
           ? (transition.temporalOperator || transition.temporalUnit ? timerLabelText(transition) : `after ${transition.afterTicks}`)
           : '');
       const guard = transition.condition?.trim();
+      const conditionAction = transition.conditionAction?.trim();
       const action = transition.action?.trim();
-      details.push(`${names.get(state.id)} → ${names.get(transition.targetId) ?? transition.targetId}${trigger ? ` on ${trigger}` : ''}${guard ? ` [${guard}]` : ''}${action ? ` / ${action}` : ''}`);
+      details.push(`${names.get(state.id)} → ${names.get(transition.targetId) ?? transition.targetId}${trigger ? ` on ${trigger}` : ''}${guard ? ` [${guard}]` : ''}${conditionAction ? ` {${conditionAction}}` : ''}${action ? ` / ${action}` : ''}`);
     }
     return { id: state.id, name: state.name || state.id, kind: 'State', details };
   });

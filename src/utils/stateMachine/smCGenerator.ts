@@ -5,8 +5,11 @@ import type { ErrorItem } from '../../types/sm_types';
 import type { ModelDiagnostic } from './smModel';
 import { analyzeSemanticModel } from '../smAnalysisEngine';
 
-import { toCIdentifier } from './smExpressions';
+import { expressionNodes, toCIdentifier } from './smExpressions';
 import { usesNewOperators } from './smNewOperators';
+import {
+  byFlowOrder, completesPath, flowLoops, segmentsOfJunction, SM_FLOW_LIMIT, usesFlowEvaluation, type FlowLoops,
+} from './smFlow';
 import { dropSettledFaultTests } from './smCSettledFaultTests';
 import {
   expressionHasDivision,
@@ -230,7 +233,7 @@ const isAlways = (condition: string): boolean => condition === '(true)' || condi
 
 /** A default junction without a path that is always enabled can leave its layer without an active state. */
 const hasUnconditionalDefaultPath = (ir: SemanticModel, junctionId: string): boolean =>
-  collectDefaultJunctionPaths(ir, junctionId).some((transitionIds) => transitionIds.every((id) =>
+  usesFlowEvaluation(ir) ? defaultFlowAlwaysEnters(ir, junctionId) : collectDefaultJunctionPaths(ir, junctionId).some((transitionIds) => transitionIds.every((id) =>
     isAlways(renderTransitionEnabled(ir, ir.transitions[id], ir.transitions[id].sourceStateId))));
 
 /**
@@ -268,26 +271,39 @@ const analyzeFaultSites = (ir: SemanticModel): FaultSites => {
   const latching = (actions: SemanticState['entryActions']): boolean =>
     actions.some((action) => LATCHING_CALL.test(renderCAction(action, ir.variables)));
   const divides = (guard: ExpressionNode): boolean => conditionCanFault(renderCExpression(guard, ir.variables));
+  const flow = usesFlowEvaluation(ir);
+  /** An evaluation that can run into the segment limit latches as an action does. */
+  const reachesLimit = (roots: readonly SemanticTransition[], timerStateId: string | undefined): boolean =>
+    flow && flowGraph(ir, roots, timerStateId).limited;
   const defaultLatches = (layer: SemanticLayer): boolean => layer.defaultEntryKind === 'junction'
     && layer.defaultEntryId !== null
     && (!hasUnconditionalDefaultPath(ir, layer.defaultEntryId)
       || collectDefaultJunctionPaths(ir, layer.defaultEntryId).some((ids) => ids.some((id) =>
-        latching(ir.transitions[id].actions) || divides(ir.transitions[id].guard))));
+        latching(ir.transitions[id].actions) || divides(ir.transitions[id].guard)))
+      || reachesLimit(segmentsOfJunction(ir, layer.defaultEntryId, true), undefined)
+      || (flow && flowSegments(ir, layer.defaultEntryId).some((segment) => conditionLatches(segment.id)
+        || latching(segment.actions) || divides(segment.guard))));
+  const conditionLatches = (id: string): boolean => latching(ir.transitions[id].conditionActions ?? []);
   const states = orderedStates(ir);
   const layers = orderedLayers(ir);
   const transitions = Object.values(ir.transitions);
   const exits = states.some((state) => latching(state.exitActions));
   const changes = (ir.changeTriggers ?? []).some((change) => divides(change.expression));
+  const stateRoots = (stateId: string): SemanticTransition[] => (ir.transitionsBySource[stateId] ?? [])
+    .map((id) => ir.transitions[id]);
   const stepLatches = (state: SemanticState): boolean => state.xBridges !== null || latching(state.duringActions);
   const ownLatches = (state: SemanticState): boolean => stepLatches(state)
     || latching(state.entryActions) || latching(state.exitActions)
     || state.childLayerIds.some((layerId) => defaultLatches(ir.layers[layerId]))
+    || reachesLimit(stateRoots(state.id), state.id)
+    || (flow && (ir.transitionsBySource[state.id] ?? []).some((id) => flowSegments(ir, id)
+      .some((segment) => conditionLatches(segment.id) || latching(segment.actions) || divides(segment.guard))))
     || (ir.transitionsBySource[state.id] ?? []).some((id) => divides(ir.transitions[id].guard)
       || ir.transitions[id].routes.some((route) => route.transitionIds.some((routeId) =>
         latching(ir.transitions[routeId].actions) || divides(ir.transitions[routeId].guard))));
   const subtreeLatches = (stateId: string): boolean => descendantsOfState(ir, stateId).some(ownLatches);
   const any = changes || layers.some(defaultLatches) || states.some(ownLatches)
-    || transitions.some((transition) => latching(transition.actions));
+    || transitions.some((transition) => latching(transition.actions) || conditionLatches(transition.id));
 
   const dirty = new Set<string>();
   const addSubtree = (stateId: string): void => {
@@ -333,8 +349,8 @@ const analyzeFaultSites = (ir: SemanticModel): FaultSites => {
       const layer = ir.layers[state.layerId];
       if (layer.decomposition === 'AND'
         && layer.children.slice(0, layer.children.indexOf(id)).some(subtreeLatches)) return true;
-      return id !== stateId && (stepLatches(state) || (ir.transitionsBySource[id] ?? []).some((transitionId) =>
-        latching(ir.transitions[transitionId].actions)));
+      return id !== stateId && (stepLatches(state) || reachesLimit(stateRoots(id), id) || (ir.transitionsBySource[id] ?? []).some((transitionId) =>
+        latching(ir.transitions[transitionId].actions) || conditionLatches(transitionId)));
     });
   };
 
@@ -655,6 +671,7 @@ const renderDefaultJunction = (
     '    instance->error_status = SM_ERR_CONFIGURATION;',
     '}',
   ).trimEnd();
+  if (usesFlowEvaluation(ir)) return renderDefaultFlow(core, junctionId, noPath, indent);
   let afterFault = false;
   const branches: Array<{ condition: string; body: string }> = [];
   for (const transitionIds of collectDefaultJunctionPaths(ir, junctionId)) {
@@ -719,6 +736,8 @@ const renderCommitRoute = (
   transition: SemanticTransition,
   route: SemanticTransitionRoute,
   indent: string,
+  /** The transition actions of a flow chart path; absent: those of the route. */
+  pathActions?: string,
 ): string => {
   const { ir } = core;
   const statements: string[] = [];
@@ -804,7 +823,8 @@ const renderCommitRoute = (
       }
     }
   }
-  for (const transitionId of route.transitionIds) {
+  if (pathActions !== undefined && pathActions !== '') statements.push(indentBlock(pathActions, indent));
+  for (const transitionId of pathActions === undefined ? route.transitionIds : []) {
     const actionCode = renderActions(
       ir,
       ir.transitions[transitionId].actions,
@@ -869,6 +889,9 @@ const renderCommitRoute = (
  */
 interface CoreFunctions {
   readonly ir: SemanticModel;
+  /** Numbers used in the names of the private functions. */
+  stateNumber(stateId: string): number;
+  junctionNumber(junctionId: string): number;
   readonly faults: FaultSites;
   readonly definitions: string[];
   enterState(stateId: string): string;
@@ -909,6 +932,8 @@ const createCoreFunctions = (ir: SemanticModel, index: RenderIndex): CoreFunctio
     ir,
     faults,
     definitions,
+    stateNumber: (stateId) => index.stateNumber.get(stateId)!,
+    junctionNumber: (junctionId) => Object.keys(ir.junctions).sort().indexOf(junctionId) + 1,
 
     enterState: (stateId) => {
       const name = stateFunction(index, 'SM_Enter_Deep', stateId);
@@ -1109,7 +1134,7 @@ const createCoreFunctions = (ir: SemanticModel, index: RenderIndex): CoreFunctio
  * The trace comment of a state stays.
  */
 const pruneUnreached = (definitions: string[], roots: readonly string[]): void => {
-  const nameOf = (code: string): string | undefined => /^static void (\w+)\(/m.exec(code)?.[1];
+  const nameOf = (code: string): string | undefined => /^static (?:void|uint32_t) (\w+)\(/m.exec(code)?.[1];
   const byName = new Map(definitions.flatMap((code) => {
     const name = nameOf(code);
     return name === undefined ? [] : [[name, code] as const];
@@ -1219,6 +1244,397 @@ const transitionBranches = (
   return out;
 };
 
+/** Every segment an evaluation starting with this transition (or at this default junction) can try. */
+const flowSegments = (ir: SemanticModel, id: string): SemanticTransition[] => {
+  const found = new Map<string, SemanticTransition>();
+  const pending = ir.transitions[id] === undefined ? segmentsOfJunction(ir, id, true) : [ir.transitions[id]];
+  while (pending.length > 0) {
+    const segment = pending.pop()!;
+    if (found.has(segment.id)) continue;
+    found.set(segment.id, segment);
+    if (!completesPath(ir, segment)) {
+      pending.push(...segmentsOfJunction(ir, segment.destinationStateId, ir.transitions[id] === undefined));
+    }
+  }
+  return [...found.values()];
+};
+
+interface FlowSegment {
+  readonly transition: SemanticTransition;
+  /** Number in the generated code: 1.. ; 0 means that the node has no further segment. */
+  readonly number: number;
+  readonly condition: string;
+  /** Junction the segment leads to; null when it completes a path. */
+  readonly junction: string | null;
+  after: number;
+}
+
+interface FlowGraph {
+  readonly segments: readonly FlowSegment[];
+  readonly nodes: ReadonlyMap<string, readonly FlowSegment[]>;
+  /** The evaluation can end with no path / at a junction without transitions. */
+  readonly canExhaust: boolean;
+  readonly canStop: boolean;
+  /** Some junction can run out of segments, so that the evaluation returns to the segment before it. */
+  readonly backtracks: boolean;
+  /** Loop segments, counted against the segment limit. */
+  readonly loops: FlowLoops;
+  /** The segment limit can be reached. */
+  readonly limited: boolean;
+  /** Longest stack of segments. */
+  readonly depth: number;
+}
+
+const FLOW_ROOT = '';
+
+/** The segments the C code needs: those that are never tried are left out, so that no code is unreachable. */
+const flowGraph = (
+  ir: SemanticModel,
+  roots: readonly SemanticTransition[],
+  timerStateId: string | undefined,
+): FlowGraph => {
+  const raw = new Map<string, Array<{ transition: SemanticTransition; condition: string; junction: string | null }>>();
+  const load = (node: string, transitions: readonly SemanticTransition[]): void => {
+    const list = transitions.map((transition) => ({
+      transition,
+      condition: renderTransitionEnabled(ir, transition, timerStateId ?? transition.sourceStateId),
+      junction: completesPath(ir, transition) ? null : transition.destinationStateId,
+    })).filter((item) => item.condition !== 'false');
+    raw.set(node, list);
+    for (const item of list) {
+      if (item.junction !== null && !raw.has(item.junction)) {
+        load(item.junction, segmentsOfJunction(ir, item.junction, timerStateId === undefined));
+      }
+    }
+  };
+  load(FLOW_ROOT, roots);
+  const deadEnd = (junction: string): boolean => segmentsOfJunction(ir, junction, timerStateId === undefined).length === 0;
+
+  // A node can run out of segments when each of them can be disabled or lead to a node that runs out.
+  const exhausts = new Set<string>();
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const [node, list] of raw) {
+      if (exhausts.has(node) || (node !== FLOW_ROOT && deadEnd(node))) continue;
+      if (list.every((item) => !isAlways(item.condition) || (item.junction !== null && exhausts.has(item.junction)))) {
+        exhausts.add(node);
+        changed = true;
+      }
+    }
+  }
+  const nodes = new Map<string, FlowSegment[]>();
+  const segments: FlowSegment[] = [];
+  const visit = (node: string): void => {
+    const list: FlowSegment[] = [];
+    nodes.set(node, list);
+    for (const item of raw.get(node)!) {
+      const segment: FlowSegment = { ...item, number: segments.length + 1, after: 0 };
+      segments.push(segment);
+      list.push(segment);
+      // Nothing returns from an unconditional segment whose destination cannot run out.
+      if (isAlways(item.condition) && (item.junction === null || !exhausts.has(item.junction))) break;
+    }
+    list.forEach((segment, at) => { segment.after = list[at + 1]?.number ?? 0; });
+    for (const segment of list) {
+      if (segment.junction !== null && !nodes.has(segment.junction)) visit(segment.junction);
+    }
+  };
+  visit(FLOW_ROOT);
+
+  const loops = flowLoops(ir, roots, timerStateId === undefined);
+  const limited = segments.some((segment) => loops.checked.has(segment.transition.id));
+  const open = new Set<string>();
+  const longest = (node: string): number => {
+    if (open.has(node)) return 0;
+    open.add(node);
+    const below = nodes.get(node)!.map((segment) => (segment.junction === null ? 0 : longest(segment.junction)) + 1);
+    open.delete(node);
+    return Math.max(0, ...below);
+  };
+  // A loop adds its counted segments to the longest path without one; the last pass can run past the test.
+  const depth = limited ? SM_FLOW_LIMIT + 2 * segments.length : longest(FLOW_ROOT);
+  return {
+    segments,
+    nodes,
+    canExhaust: exhausts.has(FLOW_ROOT),
+    canStop: segments.some((segment) => segment.junction !== null && deadEnd(segment.junction)),
+    backtracks: segments.some((segment) => segment.junction !== null && exhausts.has(segment.junction)),
+    loops,
+    limited,
+    depth,
+  };
+};
+
+const defaultFlowAlwaysEnters = (ir: SemanticModel, junctionId: string): boolean => {
+  const graph = flowGraph(ir, segmentsOfJunction(ir, junctionId, true), undefined);
+  return !graph.canExhaust && !graph.canStop && !graph.limited;
+};
+
+interface FlowCode {
+  /** Declarations and the call of the evaluation. */
+  readonly prelude: string;
+  /** Result of each complete path: the number of its last segment. */
+  readonly finals: ReadonlyArray<{ result: number; segment: FlowSegment }>;
+  /** The transition actions of the path, run at the commit; undefined when the last segment has them all. */
+  actionsOf(final: FlowSegment): string;
+  readonly graph: FlowGraph;
+  readonly canFault: boolean;
+}
+
+/**
+ * The evaluation of one source as a function of its own: a bounded loop over the segments, with the path as a stack.
+ * It returns the number of the segment that completed a path, 0 when there is none and, after the last segment number,
+ * the value for a path that ended at a junction without transitions.
+ */
+const renderFlow = (
+  core: CoreFunctions,
+  name: string,
+  result: string,
+  graph: FlowGraph,
+  timerStateId: string | undefined,
+  stopValue: boolean,
+): FlowCode => {
+  const { ir } = core;
+  const { segments } = graph;
+  const stopped = segments.length + 1;
+  const goesOn = new Set<number>();
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const segment of segments) {
+      if (goesOn.has(segment.number)) continue;
+      if (segment.junction === null || graph.nodes.get(segment.junction)!.some((next) => goesOn.has(next.number))) {
+        goesOn.add(segment.number);
+        changed = true;
+      }
+    }
+  }
+  const onPaths = segments.filter((segment) => goesOn.has(segment.number));
+  const replay = onPaths.some((segment) => segment.junction !== null && segment.transition.actions.length > 0);
+  const stack = replay || graph.backtracks;
+  const pathType = segments.length < 256 ? 'uint8_t' : 'uint16_t';
+  const latches = (actions: SemanticState['entryActions']): boolean =>
+    actions.some((action) => LATCHING_CALL.test(renderCAction(action, ir.variables)));
+  let canFault = false;
+  const to = (after: number): string => (after !== 0 ? `sm_segment = ${after}U;`
+    : graph.backtracks ? 'sm_segment = 0U;' : 'sm_search = false;');
+
+  const cases = segments.map((segment) => {
+    const { transition, junction } = segment;
+    const conditionActions = transition.conditionActions ?? [];
+    const guardFaults = conditionCanFault(segment.condition);
+    const actionFaults = latches(conditionActions);
+    canFault = canFault || guardFaults || actionFaults;
+    const next = junction === null ? [] : graph.nodes.get(junction)!;
+    let onward: string;
+    if (junction === null) {
+      onward = joinCode(`sm_result = ${segment.number}U;`, 'sm_search = false;');
+    } else if (next.length > 0) {
+      onward = `sm_segment = ${next[0].number}U;`;
+    } else if (segmentsOfJunction(ir, junction, timerStateId === undefined).length === 0) {
+      onward = joinCode(stopValue ? `sm_result = ${stopped}U;` : null, 'sm_search = false;');
+    } else {
+      // Every segment of the junction is never enabled: it runs out at once.
+      onward = to(segment.after);
+    }
+    let taken = joinCode(
+      conditionActions.length === 0 ? null : `${conditionFunction(ir, transition, timerStateId)}(instance);`,
+      stack ? 'sm_path[sm_depth] = ' + `${segment.number}U;` : null,
+      stack ? '++sm_depth;' : null,
+    );
+    if (actionFaults) {
+      taken = joinCode(taken, `if (${NO_FAULT}) {`, indentBlock(onward, '    '), '}', 'else {', '    sm_search = false;', '}');
+    } else {
+      taken = joinCode(taken, onward);
+    }
+    if (graph.limited && graph.loops.counted.has(transition.id)) taken = joinCode('++sm_taken;', taken);
+    if (graph.limited && graph.loops.checked.has(transition.id)) {
+      taken = joinCode(
+        'if (sm_taken >= SM_FLOW_LIMIT) {',
+        '    instance->error_status = SM_ERR_FLOW_LIMIT;',
+        '    sm_search = false;',
+        '}',
+        'else {',
+        indentBlock(taken, '    '),
+        '}',
+      );
+    }
+    let code: string;
+    if (guardFaults) {
+      const always = isAlways(segment.condition);
+      code = joinCode(
+        `const bool sm_enabled = ${segment.condition};`,
+        `if (${NO_FAULT}) {`,
+        indentBlock(always ? taken : joinCode('if (sm_enabled) {', indentBlock(taken, '    '), '}',
+          'else {', `    ${to(segment.after)}`, '}'), '    '),
+        '}', 'else {', '    sm_search = false;', '}',
+      );
+      code = joinCode('{', indentBlock(code, '    '), '}');
+    } else {
+      code = isAlways(segment.condition) ? taken : joinCode(
+        `if (${segment.condition}) {`, indentBlock(taken, '    '), '}',
+        'else {', `    ${to(segment.after)}`, '}');
+    }
+    const trace = transitionTrace(ir, transition);
+    // The last case is the default one: the segment number is always one of the cases.
+    const label = segment.number === segments.length && !graph.backtracks ? 'default:' : `case ${segment.number}U:`;
+    return joinCode(label, indentBlock(joinCode(trace.before, code, trace.after, 'break;'), '    '));
+  });
+  if (graph.backtracks) {
+    const pop = joinCode('--sm_depth;', 'sm_segment = sm_after[sm_path[sm_depth]];');
+    cases.push(joinCode('default:', indentBlock(joinCode(
+      '/* The junction has no further segment: back to the one after the segment that led to it. */',
+      graph.canExhaust
+        ? joinCode('if (sm_depth == 0U) {', '    sm_search = false;', '}', 'else {', indentBlock(pop, '    '), '}')
+        : pop,
+      'break;'), '    ')));
+  }
+  const single = segments.length === 1 && !graph.backtracks;
+  const loopBody = single
+    ? indentBlock(cases[0].split('\n').slice(1, -1).join('\n'), '')
+    : joinCode('switch (sm_segment) {', indentBlock(cases.join('\n'), '    '), '}');
+  const parameters = stack ? `ADIA_Instance_t *instance, ${pathType} *sm_path, uint32_t *sm_length` : 'ADIA_Instance_t *instance';
+  core.definitions.push(lines(
+    `static uint32_t ${name}(${parameters})`,
+    '{',
+    single ? null : '    uint32_t sm_segment = 1U;',
+    '    uint32_t sm_result = 0U;',
+    stack ? '    uint32_t sm_depth = 0U;' : null,
+    graph.limited ? '    uint32_t sm_taken = 0U;' : null,
+    graph.backtracks
+      ? `    static const ${pathType} sm_after[${segments.length + 1}U] = { 0U, ${segments.map((s) => `${s.after}U`).join(', ')} };`
+      : null,
+    '    bool sm_search = true;',
+    /\binstance\b/.test(loopBody) ? null : '    (void)instance;',
+    '    while (sm_search) {',
+    indentBlock(loopBody, '        '),
+    '    }',
+    stack ? '    *sm_length = sm_depth;' : null,
+    '    return sm_result;',
+    '}',
+  ));
+
+  const withActions = onPaths.filter((segment) => segment.transition.actions.length > 0);
+  const replayName = `${name}_Actions`;
+  if (replay) {
+    const branches = withActions.map((segment) => ({
+      segment,
+      body: renderActions(ir, segment.transition.actions, `transition:${segment.transition.id}`, '    ', timerStateId),
+    }));
+    const complete = withActions.length === onPaths.length;
+    const chain = branches.map((branch, at) => {
+      const head = at === 0 ? `if (segment == ${branch.segment.number}U) {`
+        : complete && at === branches.length - 1 ? 'else {' : `else if (segment == ${branch.segment.number}U) {`;
+      return joinCode(head, branch.body, '}');
+    });
+    if (!complete) chain.push(joinCode('else {', '    /* The segment has no transition action. */', '}'));
+    core.definitions.push(lines(
+      `static void ${replayName}(ADIA_Instance_t *instance, uint32_t segment)`,
+      '{',
+      indentBlock(branches.length === 1 && complete
+        ? branches[0].body.split('\n').map((row) => row.slice(4)).join('\n') : joinCode(...chain), '    '),
+      '}',
+    ));
+  }
+
+  const finals = segments.filter((segment) => segment.junction === null)
+    .map((segment) => ({ result: segment.number, segment }));
+  const prelude = joinCode(
+    stack ? `${pathType} sm_path[${graph.depth}U] = { 0 };` : null,
+    stack ? 'uint32_t sm_length = 0U;' : null,
+    segments.some((segment) => segment.junction === null) || stopValue
+      ? `const uint32_t ${result} = ${name}(instance${stack ? ', sm_path, &sm_length' : ''});`
+      // No path completes: only the condition actions count.
+      : `(void)${name}(instance${stack ? ', sm_path, &sm_length' : ''});`,
+  );
+  return {
+    prelude,
+    finals,
+    graph,
+    canFault,
+    actionsOf: (final) => (replay
+      ? joinCode(
+        '{',
+        '    uint32_t sm_index;',
+        '    for (sm_index = 0U; sm_index < sm_length; ++sm_index) {',
+        `        ${replayName}(instance, (uint32_t)sm_path[sm_index]);`,
+        '    }',
+        '}')
+      : renderActions(ir, final.transition.actions, `transition:${final.transition.id}`, '', timerStateId)),
+  };
+};
+
+/** The transitions of one phase of a state, in the order they are tried. */
+const phaseRoots = (ir: SemanticModel, stateId: string, phase: 'outer' | 'inner'): SemanticTransition[] => {
+  const kinds: ReadonlyArray<SemanticTransition['kind']> = phase === 'outer'
+    ? ['outer', 'external-self'] : ['inner', 'internal-action'];
+  return (ir.transitionsBySource[stateId] ?? []).map((id) => ir.transitions[id])
+    .filter((transition) => kinds.includes(transition.kind)).sort(byFlowOrder);
+};
+
+/** An evaluation whose result no branch tests (there is only one outcome) is called for its effect. */
+const withoutUnreadResult = (prelude: string, result: string, branches: ReadonlyArray<{ condition: string }>): string =>
+  (branches.some((branch) => branch.condition !== 'true') ? prelude
+    : prelude.replace(`const uint32_t ${result} = `, '(void)'));
+
+/**
+ * The transitions of one phase of a state in a flow chart, when some of them go through a junction or have a condition
+ * action; otherwise null and the plain branches are rendered.
+ */
+const renderStateFlow = (
+  core: CoreFunctions,
+  stateId: string,
+  phase: 'outer' | 'inner',
+): { prelude: string; branches: StepBranch[]; canStop: boolean; canExhaust: boolean; stopValue: boolean } | null => {
+  const { ir } = core;
+  if (!usesFlowEvaluation(ir)) return null;
+  const roots = phaseRoots(ir, stateId, phase);
+  if (!roots.some((root) => root.destinationKind === 'junction' || root.conditionActions !== undefined)) return null;
+  const graph = flowGraph(ir, roots, stateId);
+  if (graph.segments.length === 0) return null;
+  const result = phase === 'outer' ? 'sm_flow_outer' : 'sm_flow_inner';
+  // Only an outer evaluation tells a junction that goes nowhere from no path at all, and only where both can happen
+  // before inner transitions.
+  const stopValue = phase === 'outer' && graph.canStop && graph.canExhaust && (ir.transitionsBySource[stateId] ?? [])
+    .some((id) => ir.transitions[id].kind === 'inner' || ir.transitions[id].kind === 'internal-action');
+  const name = `SM_Flow_${phase === 'outer' ? 'Outer' : 'Inner'}_${core.stateNumber(stateId)}`;
+  const flow = renderFlow(core, name, result, graph, stateId, stopValue);
+  const branches: StepBranch[] = flow.finals.map(({ result: number, segment }) => {
+    // Exit and entry lists depend on the source and the final destination only.
+    const owner = roots.find((root) => root.routes.some((route) =>
+      route.transitionIds[route.transitionIds.length - 1] === segment.transition.id))!;
+    const route = owner.routes.find((item) => item.transitionIds[item.transitionIds.length - 1] === segment.transition.id)!;
+    return {
+      transition: owner,
+      route,
+      condition: `${result} == ${number}U`,
+      canFault: flow.canFault || graph.limited,
+      body: renderCommitRoute(core, owner, route, '', flow.actionsOf(segment)),
+    };
+  });
+  // Without any other outcome the last path needs no test.
+  if (branches.length > 0 && !graph.canExhaust && !graph.canStop && !graph.limited && !flow.canFault) {
+    branches[branches.length - 1] = { ...branches[branches.length - 1], condition: 'true' };
+  }
+  const prelude = stopValue ? flow.prelude : withoutUnreadResult(flow.prelude, result, branches);
+  return { prelude, branches, canStop: graph.canStop, canExhaust: graph.canExhaust, stopValue };
+};
+
+const renderDefaultFlow = (core: CoreFunctions, junctionId: string, noPath: string, indent: string): string => {
+  const { ir } = core;
+  const roots = segmentsOfJunction(ir, junctionId, true);
+  const graph = flowGraph(ir, roots, undefined);
+  if (graph.segments.length === 0) return renderIfChain([], noPath, indent);
+  const flow = renderFlow(core, `SM_Flow_Default_${core.junctionNumber(junctionId)}`, 'sm_flow', graph, undefined, false);
+  const branches = flow.finals.map(({ result, segment }) => ({
+    condition: `sm_flow == ${result}U`,
+    body: joinCode(flow.actionsOf(segment), `${core.enterState(segment.transition.destinationStateId)}(instance);`),
+  }));
+  if (branches.length > 0 && noPath === '' && !flow.canFault) {
+    branches[branches.length - 1] = { ...branches[branches.length - 1], condition: 'true' };
+  }
+  return indentBlock(joinCode(withoutUnreadResult(flow.prelude, 'sm_flow', branches), renderIfChain(branches, noPath, '')), indent);
+};
+
 const transitionTrace = (ir: SemanticModel, transition: SemanticTransition): { before: string; after: string } => {
   const traceId = `TRACE-TRANS-${toCIdentifier(transition.id).toUpperCase()}`;
   return {
@@ -1226,6 +1642,9 @@ const transitionTrace = (ir: SemanticModel, transition: SemanticTransition): { b
     after: `/* TRACE-END: traceId=${traceId} */`,
   };
 };
+
+/** A branch of a step; `body` replaces the commit of the route (flow charts). */
+type StepBranch = ReturnType<typeof transitionBranches>[number] & { body?: string };
 
 /**
  * One wake-up of a state as a single-exit structure: outer transitions; when none fires, during actions, X-Bridges
@@ -1242,25 +1661,37 @@ const renderStateStep = (core: CoreFunctions, state: SemanticState): string => {
     const execute = core.executeLayer(layerId);
     return execute === null ? null : `${execute}(instance);`;
   }));
-  const inner = transitionBranches(core, state.id, 'inner');
+  const flowOuter = renderStateFlow(core, state.id, 'outer');
+  // Where every way past the outer transitions ends at a junction, the inner transitions are never tried.
+  const innerSkipped = flowOuter?.canStop === true && !flowOuter.canExhaust;
+  const flowInner = innerSkipped ? null : renderStateFlow(core, state.id, 'inner');
+  const inner: StepBranch[] = innerSkipped ? [] : flowInner?.branches ?? transitionBranches(core, state.id, 'inner');
   // A transition that enters a substate ends the step of this state; an internal action does not.
   const needsStay = children !== ''
     && inner.some((branch) => branch.transition.kind === 'internal-action')
     && inner.some((branch) => branch.transition.kind !== 'internal-action');
   const onlyLeaving = inner.every((branch) => branch.transition.kind !== 'internal-action');
-  const innerChain = renderIfChain(inner.map((branch) => ({
+  let innerChain = renderIfChain(inner.map((branch) => ({
     condition: branch.condition,
     body: joinCode(
-      renderCommitRoute(core, branch.transition, branch.route, ''),
+      branch.body ?? renderCommitRoute(core, branch.transition, branch.route, ''),
       needsStay && branch.transition.kind !== 'internal-action' ? 'sm_stay = false;' : null,
     ),
-    ...transitionTrace(ir, branch.transition),
+    ...(branch.body === undefined ? transitionTrace(ir, branch.transition) : {}),
   })), onlyLeaving ? children : '', '');
+  if (flowInner !== null) innerChain = joinCode('{', indentBlock(joinCode(flowInner.prelude, innerChain), '    '), '}');
   // A transition whose guard is always false has no code, so nothing ends the step.
   const canLeave = needsStay && innerChain.includes('sm_stay = false;');
-  const afterDuring = onlyLeaving
-    ? (inner.length === 0 ? children : innerChain)
+  let afterDuring = onlyLeaving
+    ? (inner.length === 0 && flowInner === null ? children : innerChain)
     : joinCode(innerChain, canLeave ? joinCode('if (sm_stay) {', indentBlock(children, '    '), '}') : children);
+  // An outer path that ended at a junction leaves the inner transitions untried.
+  if (flowOuter?.canStop === true && !innerSkipped && (inner.length > 0 || flowInner !== null)) {
+    afterDuring = joinCode(
+      'if (sm_flow_outer == 0U) {', indentBlock(afterDuring, '    '), '}',
+      'else {', indentBlock(children === '' ? '/* Ended at a junction. */' : children, '    '), '}',
+    );
+  }
 
   const during = state.duringActions.length > 0
     ? `${cStateActionSymbol(stateNode(ir, state.id), 'During')}(instance);`
@@ -1284,12 +1715,13 @@ const renderStateStep = (core: CoreFunctions, state: SemanticState): string => {
     rest = joinCode(during, unlessFaulted(fault && during !== '', stepped));
   }
 
-  const outer = transitionBranches(core, state.id, 'outer');
-  const outerChain = renderIfChain(outer.map((branch) => ({
+  const outer: StepBranch[] = flowOuter?.branches ?? transitionBranches(core, state.id, 'outer');
+  let outerChain = renderIfChain(outer.map((branch) => ({
     condition: branch.condition,
-    body: renderCommitRoute(core, branch.transition, branch.route, ''),
-    ...transitionTrace(ir, branch.transition),
+    body: branch.body ?? renderCommitRoute(core, branch.transition, branch.route, ''),
+    ...(branch.body === undefined ? transitionTrace(ir, branch.transition) : {}),
   })), unlessFaulted(fault && outer.some((branch) => branch.canFault), rest), '');
+  if (flowOuter !== null) outerChain = joinCode('{', indentBlock(joinCode(flowOuter.prelude, outerChain), '    '), '}');
   const body = unlessFaulted(fault && core.faults.executed(state.id), outerChain);
   return body.includes('if (sm_stay) {') ? joinCode('bool sm_stay = true;', body) : body;
 };
@@ -1380,9 +1812,16 @@ export const renderConfigHeader = (ir: SemanticModel): string => {
     '    SM_ERR_CONFIGURATION,',
     '    SM_ERR_SAFETY_VIOLATION,',
     '    SM_ERR_XBRIDGES_NUMERIC,',
-    isDivisionGuarded() ? '    SM_ERR_INVALID_ARGUMENT,' : '    SM_ERR_INVALID_ARGUMENT',
-    ...(isDivisionGuarded() ? ['    SM_ERR_ARITHMETIC'] : []),
+    isDivisionGuarded() || usesFlowEvaluation(ir) ? '    SM_ERR_INVALID_ARGUMENT,' : '    SM_ERR_INVALID_ARGUMENT',
+    ...(usesFlowEvaluation(ir)
+      ? [...(isDivisionGuarded() ? ['    SM_ERR_ARITHMETIC,'] : []), '    SM_ERR_FLOW_LIMIT']
+      : isDivisionGuarded() ? ['    SM_ERR_ARITHMETIC'] : []),
     '} SM_Error_t;',
+    ...(usesFlowEvaluation(ir) ? [
+      '',
+      '/* Segments one evaluation of a flow chart may take before SM_ERR_FLOW_LIMIT is latched. */',
+      `#define SM_FLOW_LIMIT ${SM_FLOW_LIMIT}U`,
+    ] : []),
     '',
     ...renderEventEnum(ir),
     'typedef uint32_t SM_Group_t;',
@@ -1536,6 +1975,49 @@ const userActions = (state: SemanticState): Array<{ suffix: 'Entry' | 'During' |
   { suffix: 'Exit' as const, label: 'exit', actions: state.exitActions },
 ].filter((item) => item.actions.length > 0);
 
+/**
+ * The function of a condition action. One that reads the time of the source state exists once per source, the others
+ * once per transition.
+ */
+const conditionFunction = (ir: SemanticModel, transition: SemanticTransition, timerStateId: string | undefined): string => {
+  const timed = (transition.conditionActions ?? []).some((action) => expressionNodes(action.value)
+    .some((node) => node.kind === 'temporal'));
+  const source = timed && timerStateId !== undefined ? `_${stateNode(ir, timerStateId).replace(/^SM_ST_/, '')}` : '';
+  return limitCIdentifierLength(`SM_CA_${toCIdentifier(transition.id).toUpperCase()}${source}`);
+};
+
+/** The condition action functions the evaluations of a flow chart call, in the order of their names. */
+const conditionFunctions = (
+  ir: SemanticModel,
+): Array<{ name: string; transition: SemanticTransition; timerStateId: string | undefined }> => {
+  if (!usesFlowEvaluation(ir)) return [];
+  const found = new Map<string, { name: string; transition: SemanticTransition; timerStateId: string | undefined }>();
+  const collect = (roots: readonly SemanticTransition[], timerStateId: string | undefined): void => {
+    for (const { transition } of flowGraph(ir, roots, timerStateId).segments) {
+      if ((transition.conditionActions?.length ?? 0) === 0) continue;
+      const name = conditionFunction(ir, transition, timerStateId);
+      found.set(name, { name, transition, timerStateId });
+    }
+  };
+  // Phase by phase, as renderStateFlow builds the evaluations.
+  for (const state of orderedStates(ir)) {
+    if (state.terminal) continue;
+    const outer = phaseRoots(ir, state.id, 'outer');
+    collect(outer, state.id);
+    if (outer.some((root) => root.destinationKind === 'junction' || root.conditionActions !== undefined)) {
+      const graph = flowGraph(ir, outer, state.id);
+      if (graph.canStop && !graph.canExhaust) continue;
+    }
+    collect(phaseRoots(ir, state.id, 'inner'), state.id);
+  }
+  for (const layer of orderedLayers(ir)) {
+    if (layer.defaultEntryKind === 'junction' && layer.defaultEntryId !== null) {
+      collect(segmentsOfJunction(ir, layer.defaultEntryId, true), undefined);
+    }
+  }
+  return [...found.values()].sort((left, right) => left.name.localeCompare(right.name));
+};
+
 export const renderUserLogicHeader = (ir: SemanticModel): string => lines(
   '#ifndef SM_USER_LOGIC_H',
   '#define SM_USER_LOGIC_H',
@@ -1547,6 +2029,7 @@ export const renderUserLogicHeader = (ir: SemanticModel): string => lines(
     ...userActions(state).map(({ suffix }) =>
       `void ${cStateActionSymbol(stateNode(ir, state.id), suffix)}(ADIA_Instance_t *instance);`),
   ]),
+  ...conditionFunctions(ir).map(({ name }) => `void ${name}(ADIA_Instance_t *instance);`),
   '',
   '#endif /* SM_USER_LOGIC_H */',
 );
@@ -1570,6 +2053,13 @@ const renderUserLogicBody = (ir: SemanticModel): string => lines(
       '}',
     )),
   ])),
+  ...conditionFunctions(ir).map(({ name, transition, timerStateId }) => lines(
+    `/* Condition action of transition ${cCommentText(transition.id)}. */`,
+    `void ${name}(ADIA_Instance_t *instance)`,
+    '{',
+    renderActions(ir, transition.conditionActions!, `condition:${transition.id}`, '    ', timerStateId),
+    '}',
+  )),
 );
 
 /** Which hierarchy tables another file reads; a table only sm_mapping.c reads has internal linkage (Rule 8.7). */
@@ -2198,7 +2688,7 @@ const conversions = (ir: SemanticModel): Array<{
 export const modelNeedsGuardedArithmetic = (ir: SemanticModel): boolean => {
   const actions = [
     ...Object.values(ir.states).flatMap((state) => [...state.entryActions, ...state.duringActions, ...state.exitActions]),
-    ...Object.values(ir.transitions).flatMap((transition) => transition.actions),
+    ...Object.values(ir.transitions).flatMap((transition) => [...transition.actions, ...(transition.conditionActions ?? [])]),
   ];
   return modelHasDivision(ir)
     || actions.some((action) => !actionStoreIsTrivial(action, ir.variables)
@@ -2211,7 +2701,7 @@ export const modelNeedsGuardedArithmetic = (ir: SemanticModel): boolean => {
 export const modelHasDivision = (ir: SemanticModel): boolean => {
   const actions = [
     ...Object.values(ir.states).flatMap((state) => [...state.entryActions, ...state.duringActions, ...state.exitActions]),
-    ...Object.values(ir.transitions).flatMap((transition) => transition.actions),
+    ...Object.values(ir.transitions).flatMap((transition) => [...transition.actions, ...(transition.conditionActions ?? [])]),
   ];
   return actions.some((action) => expressionHasDivision(action.value))
     || Object.values(ir.transitions).some((transition) => expressionHasDivision(transition.guard))
@@ -2479,6 +2969,7 @@ export const renderCoreSource = (
   );
   const canLatchInStep = core.faults.any && (renderUserLogicSource(ir).match(LATCHING_CALL) !== null
     || core.definitions.some((definition) => LATCHING_CALL.test(definition)
+      || definition.includes('instance->error_status = SM_ERR_FLOW_LIMIT;')
       || definition.includes('instance->error_status = SM_ERR_CONFIGURATION;'))
     || changeTriggers.some((change) => LATCHING_CALL.test(renderCExpression(change.expression, ir.variables)))
     || orderedStates(ir).some((state) => state.xBridges !== null));

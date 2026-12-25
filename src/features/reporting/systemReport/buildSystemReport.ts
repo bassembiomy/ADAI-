@@ -1139,7 +1139,9 @@ ${groupTable('Requirements not assigned to a block', unassigned)}
         rows: layerTransitions.map(t => [
           `${esc(nameOf(t.sourceId))} &#8594; ${esc(nameOf(t.targetId))}`,
           t.condition ? `<code>[${esc(t.condition)}]</code>` : t.afterTicks != null ? `<code>${esc(timerLabelText(t))}</code>` : dash,
-          t.action ? `<code>${esc(t.action)}</code>` : dash,
+          t.conditionAction
+            ? `<code>{${esc(t.conditionAction)}}</code>${t.action ? ` <code>/${esc(t.action)}</code>` : ''}`
+            : t.action ? `<code>${esc(t.action)}</code>` : dash,
         ]),
       });
     }

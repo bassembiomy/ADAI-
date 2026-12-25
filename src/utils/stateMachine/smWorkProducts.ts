@@ -3,6 +3,7 @@
  * certification work product list. Everything is derived from the final generated files and the test manifest; a
  * statement that was not measured is marked as such.
  */
+import { usesFlowEvaluation } from './smFlow';
 import type { SemanticModel } from './smSemanticModel';
 import type { VerificationBundle } from './smVerificationEvidence';
 import type { VerificationEvidence } from './smReports';
@@ -349,7 +350,7 @@ const certificationWorkProducts = (
   '',
   '## 5. Known limitations',
   '',
-  '- Stateflow features that are not supported: condition actions, `before` / `every` / `temporalCount`,',
+  `- Stateflow features that are not supported: ${usesFlowEvaluation(ir) ? '' : 'condition actions, '}\`before\` / \`every\` / \`temporalCount\`,`,
   '  `send` / broadcast, `in()`, arrays, enumerations, fixed point in chart data, graphical functions, truth tables.',
   '- `int64` / `uint64` chart data is evaluated in `double`: exact only up to 2^53.',
   '- cppcheck is not a qualified tool and its MISRA addon does not implement every guideline (see',

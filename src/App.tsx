@@ -8265,6 +8265,7 @@ const ADIA = () => {
     transitions.forEach(t => {
       const sourceName = states.find(s => s.id === t.sourceId)?.name || junctions.find(j => j.id === t.sourceId)?.name || 'Unknown';
       checkSyntax(t.action, `Transition from '${sourceName}' Action`, t.id);
+      checkSyntax(t.conditionAction ?? '', `Transition from '${sourceName}' Condition action`, t.id);
       checkConditionSyntax(t.condition, `Transition from '${sourceName}' Condition`, t.id);
     });
 
@@ -8401,7 +8402,7 @@ const ADIA = () => {
         const boolVarsInCondition = (t.condition.match(/\b[a-zA-Z_]\w*\b/g) || []).filter(word => variables.find(v => v.name === word && v.type === 'bool'));
         if (boolVarsInCondition.length > 0) {
           const targetState = states.find(s => s.id === t.targetId);
-          const combinedActions = t.action + (targetState ? targetState.entry : '');
+          const combinedActions = `${t.conditionAction ?? ''} ${t.action}` + (targetState ? targetState.entry : '');
           const resetVars = new Set(
             Array.from(combinedActions.matchAll(/\b([a-zA-Z_]\w*)\s*=\s*(?:false|0)\b/g)).map(m => m[1])
           );
@@ -14031,6 +14032,7 @@ const ADIA = () => {
         afterTicks: transition.afterTicks,
         temporalOperator: transition.temporalOperator,
         temporalUnit: transition.temporalUnit,
+        conditionAction: transition.conditionAction,
         action: transition.action,
         isInternal: transition.isInternal,
       });
@@ -14196,6 +14198,7 @@ const ADIA = () => {
       afterTicks: transition.afterTicks,
       temporalOperator: transition.temporalOperator,
       temporalUnit: transition.temporalUnit,
+      conditionAction: transition.conditionAction,
       action: transition.action,
       isInternal: transition.isInternal,
     });
@@ -19346,6 +19349,20 @@ const ADIA = () => {
                   </div>
 
                   <div>
+                    <label htmlFor="transition-condition-action" className="block">
+                      <Label>Condition action</Label>
+                    </label>
+                    <textarea data-help-feature="app-transition-conditionAction" data-help-source="src/App.tsx"
+                      id="transition-condition-action"
+                      value={selectedTransition.conditionAction ?? ''}
+                      onChange={(e) => updateTransition(selectedTransition.id, { conditionAction: e.target.value || undefined })}
+                      placeholder="count = count + 1;"
+                      className="w-full h-20 min-h-[4rem] bg-[#1a1a1a] border border-[#333] rounded text-sm font-mono text-[#e0e0e0] p-2 mt-1 resize-y focus:outline-none focus:ring-1 focus:ring-[#f97316]"
+                    />
+                    <p className="text-xs text-[#888] mt-1">Runs as soon as the condition is true, even if the path does not complete.</p>
+                  </div>
+
+                  <div>
                     <Label>Action (C-like code)</Label>
                     <textarea data-help-feature="app-transition-action" data-help-source="src/App.tsx"
                       value={selectedTransition.action}
@@ -19353,6 +19370,7 @@ const ADIA = () => {
                       placeholder="/* Action on transition */ counter = 0; flag = false;"
                       className="w-full h-20 min-h-[4rem] bg-[#1a1a1a] border border-[#333] rounded text-sm font-mono text-[#e0e0e0] p-2 mt-1 resize-y focus:outline-none focus:ring-1 focus:ring-[#f97316]"
                     />
+                    <p className="text-xs text-[#888] mt-1">Runs after the exit actions and before the entry actions, when the path is complete.</p>
                   </div>
 
                   <Button data-help-feature="app-transition-delete" data-help-source="src/App.tsx"

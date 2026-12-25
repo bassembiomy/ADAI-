@@ -25,6 +25,9 @@ const supportedEverywhere = (name: string, overrides: Partial<Record<SMConsumer,
 const WRITTEN_AS_DOCUMENTATION = 'written as SysML documentation text unless the kernel accepts it as an expression';
 
 export const SM_FEATURES: Readonly<Record<string, SMFeature>> = {
+  'condition-actions': supportedEverywhere('Condition actions and flow charts', {
+    sysmlv2Text: 'written as SysML documentation text: SysML v2 has no condition action',
+  }),
   'temporal-operators': supportedEverywhere('Temporal operators and time units', {
     sysmlv2Text: 'after is written as accept after in seconds; before, every and counts are documentation text',
   }),
@@ -64,6 +67,10 @@ export const withoutNewExpressionWords = (text: string): string => text
     (_match, args: string) => `(${args.replace(/\b(?:tick|msec|sec)\b/g, ' ')})`)
   .replace(new RegExp(`\\b(?:hasChanged(?:From|To)?|${NEW_FUNCTIONS.join('|')})\\s*\\(`, 'g'), '(');
 
+/** Comments and separators alone are not a condition action. */
+const hasConditionAction = (transition: Partial<TransitionData>): boolean =>
+  withoutComments(transition.conditionAction ?? '').replace(/[;\s]/g, '') !== '';
+
 const usesTimer = (type: unknown): boolean => type === 'after' || type === 'and' || type === 'or';
 
 /** The features the chart uses, sorted. */
@@ -74,7 +81,8 @@ export const requiredFeaturesOf = (chart: FeatureChart): string[] => {
     texts.push(state.entry ?? '', state.during ?? '', state.exit ?? '', state.internalTransitions ?? '');
   }
   for (const transition of chart.transitions ?? []) {
-    texts.push(transition.condition ?? '', transition.action ?? '');
+    texts.push(transition.condition ?? '', transition.action ?? '', transition.conditionAction ?? '');
+    if (hasConditionAction(transition)) found.add('condition-actions');
     if (transition.trigger?.kind === 'change') texts.push(transition.trigger.expression ?? '');
     if (usesTimer(transition.type)
       && ((transition.temporalOperator ?? 'after') !== 'after' || (transition.temporalUnit ?? 'tick') !== 'tick')) {

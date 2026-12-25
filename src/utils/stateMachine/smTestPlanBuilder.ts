@@ -456,7 +456,7 @@ export const buildSMTestManifest = (ir: SemanticModel, options: SMTestPlanOption
   const actionVariables = new Set<string>();
   for (const actions of [
     ...states.flatMap((s) => [s.entryActions, s.duringActions, s.exitActions]),
-    ...sortedTransitions.map((t) => t.actions),
+    ...sortedTransitions.map((t) => [...t.actions, ...(t.conditionActions ?? [])]),
   ]) {
     for (const action of actions) collectActionVariables(action.value, actionVariables);
   }
@@ -554,8 +554,9 @@ export const buildSMTestManifest = (ir: SemanticModel, options: SMTestPlanOption
     };
     walkCase('SM-TC-ACT-OPERATOR-SEQUENCE', 'Temporal, state and change operators over a sequence of wake-ups', walk.operations, []);
     walk.faults.forEach((operations, index) => walkCase(`SM-TC-ACT-OPERATOR-FAULT-${index + 1}`,
-      'An arithmetic fault latches in the wake-up that causes it', operations,
-      [{ kind: 'error', code: 'SM_ERR_ARITHMETIC' }, { kind: 'fault-latched', latched: true }]));
+      walk.faultCodes[index] === 'SM_ERR_FLOW_LIMIT' ? 'A loop that does not end latches in the wake-up that runs it'
+        : 'An arithmetic fault latches in the wake-up that causes it', operations,
+      [{ kind: 'error', code: walk.faultCodes[index] }, { kind: 'fault-latched', latched: true }]));
     // Initial entry actions may write the value a variable already has: only the trace shows them.
     const initial = createRuntime(ir);
     const entered = initializeRuntime(initial).actions;

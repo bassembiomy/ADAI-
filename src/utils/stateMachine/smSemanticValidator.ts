@@ -28,6 +28,7 @@ import {
   type StateResolver,
   toCIdentifier,
 } from './smExpressions';
+import { requiredFeaturesOf } from './smFeatures';
 import type {
   AnyStateMachineModel,
   ModelDiagnostic,
@@ -633,6 +634,9 @@ const validateTransitionPaths = (
     return reachable;
   };
 
+  // With condition actions the path is evaluated segment by segment: junction loops are bounded at run time, and a
+  // junction without outgoing transitions ends the evaluation.
+  const flow = requiredFeaturesOf({ transitions: model.transitions }).includes('condition-actions');
   const cycleState = new Map<string, 'visiting' | 'visited'>();
   const cyclicJunctions = new Set<string>();
   const visitJunction = (junctionId: string, path: string[]): void => {
@@ -650,7 +654,7 @@ const validateTransitionPaths = (
     }
     cycleState.set(junctionId, 'visited');
   };
-  for (const junctionId of junctionIds) visitJunction(junctionId, []);
+  if (!flow) for (const junctionId of junctionIds) visitJunction(junctionId, []);
   for (const junctionId of [...cyclicJunctions].sort()) {
     diagnostics.push(diagnostic(
       'JUNCTION_PATH_CYCLE',
@@ -713,7 +717,7 @@ const validateTransitionPaths = (
     if (
       !knownIds.has(transition.sourceId)
       || !knownIds.has(transition.targetId)
-      || !reachesState(transition.targetId, new Set())
+      || (!flow && !reachesState(transition.targetId, new Set()))
     ) {
       diagnostics.push(diagnostic(
         'TRANSITION_PATH_DANGLING',
@@ -759,7 +763,8 @@ const validateTransitionPaths = (
         validHistoryTarget
         || (
           (
-            reachableInternalDestinations.size > 0
+            flow
+            || reachableInternalDestinations.size > 0
             || reachableInternalHistories.size > 0
           )
           && [...reachableInternalDestinations].every((stateId) =>
@@ -1189,6 +1194,9 @@ const validateExpressions = (
 
   for (const transition of model.transitions) {
     validateAction(transition.action, transition.id, 'a transition action');
+    // A condition action runs while its source is still active, so it may read that state's timer.
+    validateAction(transition.conditionAction ?? '', transition.id,
+      defaultPath.has(transition.id) ? 'a default path' : null);
     if (transition.condition.trim() !== '' && /(?:^|[^=!<>])=(?![=])/.test(transition.condition)) {
       diagnostics.push(diagnostic(
         'GUARD_ASSIGNMENT_DISALLOWED',
