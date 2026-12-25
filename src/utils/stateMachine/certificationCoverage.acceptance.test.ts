@@ -14,7 +14,7 @@ import { generateMISRACCode } from '../stateMachineCodeGenerator';
 import { COVERAGE_JUSTIFICATIONS, unjustifiedCoverageGaps } from './smCoverageJustifications';
 import { measureCoverage } from './smCoverageRunner';
 import { triggerlessCorpus } from './smEventTriggersAcceptanceCorpus';
-import { flowChart, temporalChart } from './smChartTestKit';
+import { dataChart, flowChart, temporalChart } from './smChartTestKit';
 import { releaseGateFixture } from './smFixtures';
 import { migrateStateMachineModel } from './smModelMigration';
 import { buildSemanticModel } from './smSemanticBuilder';
@@ -35,6 +35,7 @@ const charts: Array<[string, unknown, number, number]> = [
   ['project-MR_PLD_ECU', { ...project, hilConfig: undefined }, 95, 88],
   ['temporal-operators', temporalChart(), 95, 88],
   ['condition-actions', flowChart(), 95, 88],
+  ['data-scope', dataChart(), 95, 88],
 ];
 
 const measure = async (name: string, source: unknown, requireMcdc: boolean) => {
@@ -124,6 +125,7 @@ describe('CV-4 the generated tests detect defects (mutation)', () => {
     ['project-MR_PLD_ECU', { ...project, hilConfig: undefined }],
     ['temporal-operators', temporalChart()],
     ['condition-actions', flowChart()],
+    ['data-scope', dataChart()],
   ])('%s: no defect in the core survives', async (name, source) => {
     const generated = generateMISRACCode(JSON.parse(JSON.stringify(source)) as never);
     const dir = join(workspace.directory, `${name}-mutation`);

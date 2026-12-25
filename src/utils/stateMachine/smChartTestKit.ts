@@ -59,6 +59,18 @@ export const flowChart = () => M(
   [L('root', null, 'OR', ['P', 'C']), L('lp', 'P', 'OR', ['A', 'B'], ['j', 'k'])],
   [J('j', 'junction', { parentId: 'P' }), J('k', 'junction', { parentId: 'P' })]);
 
+/** Every scope, ranges and an enumeration. */
+export const dataChart = () => M(
+  [S('Off', { autostart: true, entry: 'cmd = Mode.Off; power = 0;' }), S('Heating', { priority: 2, during: 'cmd = Mode.Heat; power = min(u * gain, LIMIT);' }),
+    S('Cooling', { priority: 3, during: 'cmd = m; power = power - 1;' }), S('Failed', { priority: 4 })],
+  [T('h', 'Off', 'Heating', { condition: 'm == Mode.Heat && u > threshold' }), T('c', 'Heating', 'Cooling', { condition: 'm == Mode.Cool' }),
+    T('o', 'Cooling', 'Off', { condition: 'm != Mode.Cool', action: 'n = n + 1;' }), T('f', 'Heating', 'Failed', { condition: 'cmd != m', order: 2 })],
+  [V('m', 'int32', 'Mode.Off', { scope: 'input', enumType: 'Mode' }), V('u', 'double', '0', { scope: 'input', minimum: 0, maximum: 100, unit: 'degC' }),
+    V('cmd', 'int32', 'Mode.Off', { scope: 'output', enumType: 'Mode' }), V('power', 'int16', '0', { scope: 'output', minimum: -20, maximum: 50 }),
+    V('LIMIT', 'int32', '40', { scope: 'constant' }), V('gain', 'double', '2.5', { scope: 'parameter' }), V('threshold', 'double', '4', { scope: 'parameter' }), V('n')],
+  [L('root', null, 'OR', ['Off', 'Heating', 'Cooling', 'Failed'])], [],
+  { enumTypes: [{ name: 'Mode', literals: [{ name: 'Off', value: 0 }, { name: 'Heat', value: 5 }, { name: 'Cool', value: -2 }] }] });
+
 const copy = <V0>(value: V0): V0 => JSON.parse(JSON.stringify(value)) as V0;
 export const generate = (model: unknown, options: Extra = {}) => generateMISRACCode(copy(model) as never, options as never);
 export const front = (model: unknown) => runSmFrontEnd(copy(model) as never);
@@ -96,6 +108,10 @@ export const simulate = (model: unknown, ops: readonly Op[]): Frame[] => {
 
 const STRICT = '-pedantic-errors -Wall -Wextra -Werror -DSM_TRACE_ENABLED -fsanitize=undefined,float-cast-overflow -fno-sanitize-recover=all';
 
+/** Constants and parameters stand outside the instance. */
+const memory = (entry: { cName: string; scope?: string }): string =>
+  `${entry.scope === 'constant' ? 'SM_Constants' : entry.scope === 'parameter' ? 'SM_Parameters' : 'i.data'}.${entry.cName}`;
+
 /** Non-finite inputs (a broken sensor) as C90 constant expressions. */
 const cNumber = (value: number | boolean): string =>
   (Number.isNaN(value) ? '(0.0 / 0.0)' : value === Infinity ? '(1.0 / 0.0)' : value === -Infinity ? '(-1.0 / 0.0)' : String(value));
@@ -125,7 +141,7 @@ export const execute = (directory: string, model: unknown, ops: readonly Op[], s
     'static void frame(SM_Error_t error)', '{',
     '  printf("\\t%d\\t", ((error != SM_ERR_NONE) || i.fault_latched || (i.error_status != SM_ERR_NONE)) ? 1 : 0);',
     ...states.map(({ id, enumName }) => `  if (SM_IsStateActive(&i, ${enumName})) { printf("${id},"); }`),
-    ...variables.map(({ name, cName }) => `  printf("\\t${name}=%.17g", (double)i.data.${cName});`),
+    ...variables.map((entry) => `  printf("\\t${entry.name}=%.17g", (double)${memory(entry)});`),
     '  printf("\\n");', '}',
     'int main(void)', '{', '  frame(SM_Init(&i));', '  SM_SetTraceSink(&i, sink);', ...steps, '  return 0;', '}', '',
   ].join('\n'));

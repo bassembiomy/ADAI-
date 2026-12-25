@@ -133,3 +133,63 @@ test('WP-2 condition action: panel, label, C code, saved and reopened', async ({
   await page.getByTestId('diagram-workspace-tabs').getByText('Controller', { exact: true }).click();
   await expect(label).toBeVisible({ timeout: 30_000 });
 });
+
+/** Saves the project, opens it again and returns the saved text. */
+async function saveAndReopen(page: Page, path: string): Promise<string> {
+  const download = page.waitForEvent('download');
+  await page.getByTitle(/^Save/).first().click();
+  await (await download).saveAs(path);
+  await page.reload();
+  await closeWelcome(page);
+  await page.locator('input[type="file"][accept=".adia,.json"]').setInputFiles(path);
+  await page.getByTestId('diagram-workspace-tabs').getByText('Controller', { exact: true }).click();
+  await expect(page.getByTestId('statemachine-canvas')).toBeVisible({ timeout: 30_000 });
+  return readFileSync(path, 'utf8');
+}
+async function addVariable(page: Page, name: string) {
+  await page.locator('[data-help-feature="app-variable-name"]').first().fill(name);
+  await page.locator('[data-help-feature="app-variable-add"]').first().click();
+  await expect(page.getByTitle(name, { exact: true })).toBeVisible();
+}
+async function generated(page: Page, file: string) {
+  await page.getByRole('button', { name: /generate c/i }).first().click();
+  await page.getByRole('button', { name: file }).click({ timeout: 30_000 });
+}
+
+test('WP-3 scope, range and an enumeration in the Variables panel', async ({ page }, info) => {
+  await openChart(page);
+  const variables = page.getByTestId('statemachine-variables');
+  const tabs = variables.getByRole('tab');
+  await expect(tabs.filter({ hasText: /^(Data|Types)$/ })).toHaveText(['Data', 'Types']);
+
+  await tabs.filter({ hasText: 'Types' }).click();
+  await variables.getByRole('button', { name: 'Add type' }).click();
+  await variables.getByLabel('Type name').fill('Mode');
+  await variables.getByLabel('Literal name').first().fill('Off');
+  await variables.getByRole('button', { name: 'Add literal' }).click();
+  await variables.getByLabel('Literal name').nth(1).fill('Heat');
+  await variables.getByLabel('Literal value').nth(1).fill('5');
+
+  await tabs.filter({ hasText: 'Data' }).click();
+  await addVariable(page, 'speed');
+  await addVariable(page, 'mode');
+  await variables.getByLabel('Type of mode').selectOption({ label: 'Mode' });
+  await expect(variables.getByLabel('Scope of speed')).toHaveValue('local');
+  await variables.getByLabel('Scope of speed').selectOption('input');
+  // The rest of the settings is folded so that a long list stays short.
+  await expect(variables.getByLabel('Maximum')).toHaveCount(0);
+  await variables.getByRole('button', { name: 'Details of speed' }).click();
+  await variables.getByLabel('Minimum').fill('0');
+  await variables.getByLabel('Maximum').fill('120');
+  await variables.getByLabel('Unit').fill('km/h');
+  await variables.getByLabel('Description').fill('Vehicle speed');
+  await page.screenshot({ path: info.outputPath('variables.png') });
+
+  const saved = await saveAndReopen(page, info.outputPath('data.adia'));
+  expect(saved).toMatch(/requiredFeatures[^\]]*data-scope[^\]]*enumerations/);
+  await expect(page.getByLabel('Scope of speed')).toHaveValue('input');
+  await page.getByRole('button', { name: 'Details of speed' }).click();
+  await expect(page.getByLabel('Maximum')).toHaveValue('120');
+  await generated(page, 'production/sm_config.h');
+  await expect(page.getByText(/Heat = 5/).first()).toBeVisible();
+});
