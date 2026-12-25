@@ -79,7 +79,7 @@ test('WP-1 a chart that does not use the feature is saved without any trace of i
   const download = page.waitForEvent('download');
   await page.getByTitle(/^Save/).first().click();
   await (await download).saveAs(path);
-  expect(readFileSync(path, 'utf8')).not.toMatch(/temporalOperator|temporalUnit|requiredFeatures/);
+  expect(readFileSync(path, 'utf8')).not.toMatch(/temporalOperator|temporalUnit|conditionAction|requiredFeatures/);
 });
 
 test('WP-0 a project that needs a feature this version does not know is refused with its name', async ({ page }, info) => {
@@ -93,4 +93,43 @@ test('WP-0 a project that needs a feature this version does not know is refused 
   await page.locator('input[type="file"][accept=".adia,.json"]').setInputFiles(path);
   await expect(page.getByText(/quantum-states/).first()).toBeVisible();
   await expect(page.getByTestId('statemachine-canvas')).toBeVisible();
+});
+
+test('WP-2 condition action: panel, label, C code, saved and reopened', async ({ page }, info) => {
+  await openChart(page);
+  const conditionAction = page.getByLabel('Condition action', { exact: true });
+  await expect(conditionAction).toHaveValue('');
+  // Between the condition and the transition action, each with a line that says when it runs.
+  const [condition, middle, action] = await Promise.all([
+    page.locator('textarea[data-help-feature="app-transition-condition"]').boundingBox(), conditionAction.boundingBox(),
+    page.locator('textarea[data-help-feature="app-transition-action"]').boundingBox()]);
+  expect(condition!.y).toBeLessThan(middle!.y);
+  expect(middle!.y).toBeLessThan(action!.y);
+  await expect(page.getByText(/runs as soon as the condition is true/i)).toBeVisible();
+  await expect(page.getByText(/runs after the exit actions/i)).toBeVisible();
+
+  await page.locator('[data-help-feature="app-variable-name"]').first().fill('c');
+  await page.locator('[data-help-feature="app-variable-add"]').first().click();
+  await conditionAction.fill('c = c + 1;');
+  const label = page.getByTestId('statemachine-canvas').getByText('{c = c + 1;}');
+  await expect(label).toBeVisible();
+  await page.screenshot({ path: info.outputPath('panel.png') });
+
+  await page.getByRole('button', { name: /generate c/i }).first().click();
+  await page.getByRole('button', { name: 'production/sm_user_logic.c' }).click({ timeout: 30_000 });
+  await expect(page.getByText(/data\.c = /).first()).toBeVisible();
+  await page.keyboard.press('Escape');
+  const close = page.getByRole('button', { name: /^(close|✕)$/i }).last();
+  if (await close.isVisible().catch(() => false)) await close.click();
+
+  const path = info.outputPath('flow.adia');
+  const download = page.waitForEvent('download');
+  await page.getByTitle(/^Save/).first().click();
+  await (await download).saveAs(path);
+  expect(readFileSync(path, 'utf8')).toMatch(/requiredFeatures[^\]]*condition-actions/);
+  await page.reload();
+  await closeWelcome(page);
+  await page.locator('input[type="file"][accept=".adia,.json"]').setInputFiles(path);
+  await page.getByTestId('diagram-workspace-tabs').getByText('Controller', { exact: true }).click();
+  await expect(label).toBeVisible({ timeout: 30_000 });
 });

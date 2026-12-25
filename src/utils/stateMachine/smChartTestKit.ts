@@ -48,6 +48,17 @@ export const temporalChart = () => M(
   [V('x'), V('n'), V('m'), V('k'), V('r', 'double'), V('s', 'double', '3.7'), V('t', 'double')],
   [L('root', null, 'OR', ['P']), L('lp', 'P', 'AND', ['A', 'B']), L('la', 'A', 'OR', ['Idle', 'Run']), L('lb', 'B', 'OR', ['Wait', 'Seen'])]);
 
+/** Condition actions, a counted loop over a junction, a failed branch and a junction that ends the evaluation. */
+export const flowChart = () => M(
+  [S('P', { autostart: true }), S('A', { parentId: 'P', autostart: true, exit: 'e = e + 1;' }), S('B', { parentId: 'P', priority: 2, entry: 'e = e + 10;' }), S('C')],
+  [T('a', 'A', 'j', { condition: 'x > 0', conditionAction: 'i = 0; s = 0;', action: 'w = 1;' }),
+    T('l', 'j', 'j', { condition: 'i < x', conditionAction: 'i = i + 1; s = s + i;' }), T('b', 'j', 'B', { order: 2, condition: 's > 5', action: 'w = 2;' }),
+    T('c', 'j', 'k', { order: 3, conditionAction: 'miss = miss + 1;' }), T('r', 'B', 'A', { condition: 'x == 0' }),
+    T('up', 'P', 'C', { condition: 'miss > 3', conditionAction: 'miss = 0;' }), T('down', 'C', 'P', { type: 'after', afterTicks: 2 })],
+  ['x', 'i', 's', 'w', 'e', 'miss'].map((name) => V(name)),
+  [L('root', null, 'OR', ['P', 'C']), L('lp', 'P', 'OR', ['A', 'B'], ['j', 'k'])],
+  [J('j', 'junction', { parentId: 'P' }), J('k', 'junction', { parentId: 'P' })]);
+
 const copy = <V0>(value: V0): V0 => JSON.parse(JSON.stringify(value)) as V0;
 export const generate = (model: unknown, options: Extra = {}) => generateMISRACCode(copy(model) as never, options as never);
 export const front = (model: unknown) => runSmFrontEnd(copy(model) as never);

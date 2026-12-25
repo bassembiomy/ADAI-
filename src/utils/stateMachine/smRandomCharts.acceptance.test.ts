@@ -17,7 +17,7 @@ afterAll(() => workspace.cleanup());
 interface Chart { model: ReturnType<typeof M>; ops: Op[] }
 type Any = Record<string, any>;
 
-const randomChart = (seed: number, temporal: boolean, faulting = false): Chart => {
+const randomChart = (seed: number, temporal: boolean, faulting = false, flow = false): Chart => {
   let state = seed;
   const r = (n: number): number => { state = (Math.imul(state, 1103515245) + 12345) & 0x7fffffff; return (state >> 8) % n; };
   const states: Any[] = []; const layers: Any[] = []; const junctions: Any[] = []; const transitions: Any[] = [];
@@ -94,6 +94,22 @@ const randomChart = (seed: number, temporal: boolean, faulting = false): Chart =
         { order: i, condition: i ? 'x % 2 == 0' : guard(), action: 'y = (y + 1) % 5;' }));
     }
   }
+  if (flow) {
+    // Flow charts: condition actions, chains of junctions, loops that end or not, and junctions that go nowhere.
+    const plain = junctions.filter((j) => j.type === 'junction');
+    for (const junction of [...plain]) {
+      const layer = layers.find((l) => l.junctionIds.includes(junction.id))!;
+      const next = `${junction.id}n`;
+      junctions.push(J(next, 'junction', { parentId: layer.parentStateId }));
+      layer.junctionIds.push(next);
+      transitions.push(T(`${next}i`, junction.id, next, { order: -1, condition: guard() }));
+      if (r(4) > 0) transitions.push(T(`${next}o`, next, layer.stateIds[r(layer.stateIds.length)], { condition: guard(), action: 'y = (y + 1) % 5;' }));
+      if (r(2)) transitions.push(T(`${next}b`, next, junction.id, { order: 5, condition: ['x % 4 != 0', 'z < 6', 'y != 3'][r(3)] }));
+    }
+    for (const transition of transitions) {
+      if (r(3) > 0) transition.conditionAction = ['x = x + 1;', 'z = z + 1;', 'y = (y + 1) % 4; x = x + 2;', 'z = 0;'][r(4)];
+    }
+  }
   const events = [...new Set(transitions.filter((t) => t.trigger?.kind === 'signal').map((t) => t.trigger.signalId as string))];
   const ops: Op[] = Array.from({ length: 25 }, () => (events.length > 0 && r(3) === 0 ? { event: events[r(events.length)] } : 'tick'));
   if (faulting) {
@@ -102,14 +118,16 @@ const randomChart = (seed: number, temporal: boolean, faulting = false): Chart =
   return { model: M(states, transitions, [V('x'), V('y'), V('z'), ...(faulting ? [V('v', 'double', '1'), V('w', 'double')] : [])], layers, junctions), ops };
 };
 
-describe.each([['without new features', false, false], ['with temporal operators, queries and functions', true, false],
-  ['with new operators, faulting arithmetic and non-finite inputs', true, true]] as const)('random charts %s', (_name, temporal, faulting) => {
+describe.each([['without new features', false, false, false], ['with temporal operators, queries and functions', true, false, false],
+  ['with new operators, faulting arithmetic and non-finite inputs', true, true, false],
+  ['with condition actions and flow charts', false, false, true],
+  ['with condition actions, new operators and faults', true, true, true]] as const)('random charts %s', (_name, temporal, faulting, flow) => {
   it(`${COUNT} accepted charts give the same result in simulation and C`, () => {
     let accepted = 0;
     let refused = 0;
     let faulted = 0;
     for (let k = 0; accepted < COUNT; k += 1) {
-      const { model, ops } = randomChart(SEED + k * 7919, temporal, faulting);
+      const { model, ops } = randomChart(SEED + k * 7919, temporal, faulting, flow);
       if (front(model).ir === undefined) {
         refused += 1;
         expect(refused, 'too many refused charts: the generator makes invalid ones').toBeLessThan(COUNT + 20);
@@ -117,7 +135,7 @@ describe.each([['without new features', false, false], ['with temporal operators
       }
       accepted += 1;
       const label = `seed ${SEED + k * 7919}`;
-      const directory = join(workspace.directory, `${faulting ? 'f' : temporal ? 't' : 'p'}${k}`);
+      const directory = join(workspace.directory, `${flow ? 'c' : ''}${faulting ? 'f' : temporal ? 't' : 'p'}${k}`);
       const simulated = comparable(simulate(model, ops));
       if (simulated.some((frame) => frame.fault)) faulted += 1;
       expect(comparable(execute(directory, model, ops)), label).toEqual(simulated);
