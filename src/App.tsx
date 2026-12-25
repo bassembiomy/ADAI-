@@ -1,5 +1,5 @@
 import { transitionConflictKey } from './utils/stateMachine/smTransitionConflictKey';
-import { auditGeneratedFiles } from './utils/stateMachine/smGeneratedCodeAudit';
+import { auditGeneratedFiles, filesWithUnbalancedComments } from './utils/stateMachine/smGeneratedCodeAudit';
 import { toLegacyCompatibleResult } from './engine/doe/legacyCompatible';
 import React, { useState, useRef, useEffect, useCallback, useMemo, MouseEvent, KeyboardEvent, ChangeEvent, Profiler, startTransition, lazy, Suspense } from 'react';
 import { recordRenderCommit, resetProjectLoadTelemetry } from './features/sysml/performance/renderTelemetry';
@@ -13667,11 +13667,8 @@ const ADIA = () => {
       }
 
       // REQ-ENGINE-001: Validate output buffers before "writing"
-      files.forEach(f => {
-        const openComments = (f.content.match(/\/\*/g) || []).length;
-        const closeComments = (f.content.match(/\*\//g) || []).length;
-        if (openComments !== closeComments) throw new Error(`Unbalanced comments in ${f.name}`);
-      });
+      const unbalanced = filesWithUnbalancedComments(files);
+      if (unbalanced.length > 0) throw new Error(`Unbalanced comments in ${unbalanced[0]}`);
 
       // REQ-ENGINE-004: Maintain generation log with checksums
       const checksums = files.map(f => `${f.name}:${calculateChecksum(f.content)}`).join(', ');

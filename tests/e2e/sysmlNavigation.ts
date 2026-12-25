@@ -80,8 +80,11 @@ export async function openNewBlockIbd(page: Page, blockId: string): Promise<stri
   if (await filter.count() > 0 && (await filter.inputValue()) !== '') await filter.fill('');
   const row = page.locator(`.model-tree-row[data-node-id="sysml:element:${blockId}"]`).first();
   await expect(row).toBeVisible();
+  // Another IBD can be open already, so the mode alone does not say that the new one is.
+  const before = await activeDiagramId(page);
   await row.click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Internal Block Diagram (IBD)', exact: true }).click();
+  await expect.poll(() => activeDiagramId(page)).not.toBe(before);
   await expect.poll(() => diagramMode(page)).toBe('ibd');
   return (await activeDiagramId(page))!;
 }
