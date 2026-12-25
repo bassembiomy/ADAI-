@@ -19,7 +19,7 @@ describe('FT-1 a chart names the new features it needs', () => {
   });
 
   const uses: Array<[string, unknown, string[]]> = [
-    ['before', chart('before(3, tick)'), ['temporal-operators']],
+    ['before', chart('before(3, tick)'), ['temporal-operators', 'truth-tables']],
     ['after with a unit in the panel', chart('', { type: 'after', afterTicks: 20, temporalUnit: 'msec' }), ['temporal-operators']],
     ['in', chart('in(A)'), ['state-queries']],
     ['hasChanged', chart('hasChanged(x)'), ['change-detection']],
@@ -56,7 +56,7 @@ describe('FT-2 a chart of a newer ADIA is refused, not run without the feature',
 describe('FT-3 every consumer of a chart has a decision for every feature', () => {
   it('supported, or refused with a message', () => {
     const consumers = ['simulation', 'c', 'autosar', 'hil', 'hmiRuntime', 'vlab', 'trmSim', 'sysmlv2Text', 'report', 'scope'];
-    expect(Object.keys(SM_FEATURES).sort()).toEqual(['change-detection', 'condition-actions', 'data-scope', 'enumerations', 'math-functions', 'state-queries', 'temporal-operators']);
+    expect(Object.keys(SM_FEATURES).sort()).toEqual(['change-detection', 'condition-actions', 'data-scope', 'enumerations', 'graphical-functions', 'math-functions', 'state-queries', 'temporal-operators']);
     for (const [id, feature] of Object.entries(SM_FEATURES)) {
       expect(feature.name.length, id).toBeGreaterThan(3);
       expect(Object.keys(feature.consumers).sort(), id).toEqual([...consumers].sort());

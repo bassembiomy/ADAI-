@@ -193,3 +193,46 @@ test('WP-3 scope, range and an enumeration in the Variables panel', async ({ pag
   await generated(page, 'production/sm_config.h');
   await expect(page.getByText(/Heat = 5/).first()).toBeVisible();
 });
+
+test('WP-4 a graphical function and a truth table: create, edit, call, generate, reopen', async ({ page }, info) => {
+  await openChart(page);
+  await addVariable(page, 'x');
+  const variables = page.getByTestId('statemachine-variables');
+  await expect(variables.getByRole('tab')).toHaveText(['Data', 'Types', 'Functions']);
+  await variables.getByRole('tab', { name: 'Functions' }).click();
+
+  await variables.getByRole('button', { name: 'New truth table' }).click();
+  await variables.getByLabel('Function name').last().fill('pick');
+  await variables.getByRole('button', { name: 'Open pick' }).click();
+  // The editor is a workspace tab of its own; the chart stays open in its tab.
+  await expect(page.getByTestId('diagram-workspace-tabs').getByText('pick', { exact: true })).toBeVisible();
+  const editor = page.getByTestId('truth-table-editor');
+  await editor.getByLabel('Condition 1', { exact: true }).fill('u > 10');
+  while (await editor.getByLabel(/^Decision \d+ of condition 1$/).count() < 2) await editor.getByRole('button', { name: 'Add decision' }).click();
+  // Keyboard: T, F and - set the focused cell.
+  await editor.getByLabel('Decision 1 of condition 1').focus();
+  await page.keyboard.press('t');
+  await editor.getByLabel('Action of decision 1').fill('r = 1;');
+  await expect(editor.getByRole('status')).toContainText(/missing/i);
+  await editor.getByLabel('Decision 2 of condition 1').focus();
+  await page.keyboard.press('f');
+  await editor.getByLabel('Action of decision 2').fill('r = 2;');
+  await expect(editor.getByRole('status')).toContainText(/complete/i);
+  await page.screenshot({ path: info.outputPath('truth-table.png') });
+
+  await page.getByTestId('diagram-workspace-tabs').getByText('Controller', { exact: true }).click();
+  await variables.getByRole('tab', { name: 'Functions' }).click();
+  await variables.getByRole('button', { name: 'New graphical function' }).click();
+  await variables.getByLabel('Function name').last().fill('twice');
+  await variables.getByRole('button', { name: 'Open twice' }).click();
+  await expect(page.getByTestId('function-canvas')).toBeVisible();
+  await page.screenshot({ path: info.outputPath('function.png') });
+  await page.getByTestId('diagram-workspace-tabs').getByText('Controller', { exact: true }).click();
+
+  const saved = await saveAndReopen(page, info.outputPath('functions.adia'));
+  expect(saved).toMatch(/requiredFeatures[^\]]*graphical-functions[^\]]*truth-tables/);
+  const project = page.getByTestId('statemachine-variables');
+  await project.getByRole('tab', { name: 'Functions' }).click();
+  await project.getByRole('button', { name: 'Open pick' }).click();
+  await expect(page.getByTestId('truth-table-editor').getByLabel('Action of decision 2')).toHaveValue('r = 2;');
+});

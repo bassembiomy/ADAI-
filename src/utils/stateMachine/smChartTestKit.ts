@@ -71,6 +71,29 @@ export const dataChart = () => M(
   [L('root', null, 'OR', ['Off', 'Heating', 'Cooling', 'Failed'])], [],
   { enumTypes: [{ name: 'Mode', literals: [{ name: 'Off', value: 0 }, { name: 'Heat', value: 5 }, { name: 'Cool', value: -2 }] }] });
 
+type Typed = readonly [string, string];
+/** A graphical function and a truth table (entries of a decision as one text, for example 'T-F'). */
+export const F = (name: string, inputs: readonly Typed[], output: Typed, junctions: unknown[], transitions: unknown[], locals: ReadonlyArray<readonly [string, string, string]> = []) => ({
+  id: name, name, kind: 'graphical', inputs: inputs.map(([n, type]) => ({ name: n, type })), output: { name: output[0], type: output[1] },
+  locals: locals.map(([n, type, initialValue]) => ({ name: n, type, initialValue })), junctions, transitions,
+});
+export const TT = (name: string, inputs: readonly Typed[], output: Typed, conditions: readonly string[], decisions: ReadonlyArray<readonly [string, string]>) => ({
+  id: name, name, kind: 'truthTable', inputs: inputs.map(([n, type]) => ({ name: n, type })), output: { name: output[0], type: output[1] },
+  conditions: conditions.map((expression) => ({ expression })), decisions: decisions.map(([entries, action]) => ({ entries: [...entries], action })),
+});
+/** A loop, a branch, a truth table and a function that calls another one, used in guards and actions. */
+export const functionChart = () => M(
+  [S('Low', { autostart: true, during: 'level = filter(x, level);' }), S('High', { priority: 2, during: 'level = filter(x, level); n = n + count(x);' }), S('Off', { priority: 3, entry: 'level = 0;' })],
+  [T('up', 'Low', 'High', { condition: 'choose(level, x) == 2' }), T('down', 'High', 'Low', { condition: 'choose(level, x) == 1' }), T('off', 'High', 'Off', { condition: 'choose(level, x) == 3', order: 2 }), T('on', 'Off', 'Low', { condition: 'x == 0' })],
+  [V('x'), V('level'), V('n')], [L('root', null, 'OR', ['Low', 'High', 'Off'])], [],
+  { functions: [
+    F('filter', [['u', 'int32'], ['old', 'int32']], ['r', 'int32'], [J('a', 'junction', { autostart: true }), J('b')],
+      [T('1', 'a', 'b', { condition: 'u > old + 5', conditionAction: 'r = old + 5;' }), T('2', 'a', 'b', { order: 2, conditionAction: 'r = u;' })]),
+    F('count', [['u', 'int32']], ['r', 'int32'], [J('a', 'junction', { autostart: true }), J('b')],
+      [T('0', 'a', 'a', { condition: 'i * 10 < filter(u, 20)', conditionAction: 'i = i + 1; r = r + 1;' }), T('1', 'a', 'b', { order: 2 })], [['i', 'int32', '0']]),
+    TT('choose', [['now', 'int32'], ['u', 'int32']], ['r', 'int32'], ['now >= 10', 'u > 30'], [['TF', 'r = 2;'], ['TT', 'r = 3;'], ['F-', 'r = 1;']]),
+  ] });
+
 const copy = <V0>(value: V0): V0 => JSON.parse(JSON.stringify(value)) as V0;
 export const generate = (model: unknown, options: Extra = {}) => generateMISRACCode(copy(model) as never, options as never);
 export const front = (model: unknown) => runSmFrontEnd(copy(model) as never);
