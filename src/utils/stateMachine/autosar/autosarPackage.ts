@@ -1,3 +1,4 @@
+import { fractionOf, usesFixedPoint } from '../smFixedPoint';
 import type { ErrorItem } from '../../../types/sm_types';
 import { isSend } from '../smExpressions';
 import { allStateActions } from '../smStateActions';
@@ -139,6 +140,13 @@ export const generateAutosarCore = (
   const ir = frontEnd.ir;
 
   // Every port, initial value and safe value of the component is a scalar.
+  if (usesFixedPoint(ir)) {
+    const named = Object.values(ir.variables).find((variable) => fractionOf(variable) > 0)?.name;
+    return failure(swc, [makeError(
+      'AUTOSAR_FIXED_POINT_UNSUPPORTED',
+      `${named === undefined ? 'A function' : `Variable '${named}'`} is fixed point: AUTOSAR output of a chart with fixed-point data is not generated.`,
+    )]);
+  }
   const arrays = Object.values(ir.variables).filter((variable) => variable.dimensions !== undefined);
   if (arrays.length > 0) {
     return failure(swc, arrays.map((variable) => makeError(

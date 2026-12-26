@@ -2,7 +2,11 @@ import type { LiteralResolver } from './smData';
 import type { VariableType } from '../../types/sm_types';
 
 /** The functions of a chart by name. A call is only read where these are given. */
-export type FunctionSignatures = ReadonlyMap<string, { readonly inputs: readonly VariableType[]; readonly output: VariableType }>;
+export type FunctionSignatures = ReadonlyMap<string, {
+  readonly inputs: readonly VariableType[]; readonly output: VariableType;
+  /** Fraction lengths of a fixed-point function; absent otherwise. */
+  readonly inputFractions?: readonly number[]; readonly fraction?: number;
+}>;
 export type BinaryOperator =
   | '||'
   | '&&'
@@ -50,7 +54,10 @@ export type ExpressionNode =
     elements?: number; flat?: number;
   }
   /** A call of a chart function; the types are those of its signature. */
-  | { kind: 'userCall'; name: string; args: ExpressionNode[]; type: VariableType; inputTypes: VariableType[] }
+  | {
+    kind: 'userCall'; name: string; args: ExpressionNode[]; type: VariableType; inputTypes: VariableType[];
+    fraction?: number; inputFractions?: number[];
+  }
   /** in(State): `stateId` is the written path until a state resolver replaces it by the id. */
   | { kind: 'stateActive'; path: string; stateId: string }
   /** hasChanged / hasChangedFrom / hasChangedTo between the starts of the previous and of this wake-up. */
@@ -245,7 +252,7 @@ export const markIntegerDivision = (
     case 'temporal': return node.operator === 'count';
     case 'userCall': {
       for (const child of node.args) markIntegerDivision(child, isIntegerVariable);
-      return node.type.startsWith('int') || node.type.startsWith('uint');
+      return node.fraction === undefined && (node.type.startsWith('int') || node.type.startsWith('uint'));
     }
     case 'stateActive': return false;
     case 'element': {
@@ -619,7 +626,11 @@ class Parser {
     if (args.length !== expected) {
       throw new SyntaxError(`function ${name}(...) takes ${expected} argument${expected === 1 ? '' : 's'}, received ${args.length}`);
     }
-    return { kind: 'userCall', name, args, type: signature.output, inputTypes: [...signature.inputs] };
+    return {
+      kind: 'userCall', name, args, type: signature.output, inputTypes: [...signature.inputs],
+      ...(signature.fraction === undefined ? {} : { fraction: signature.fraction }),
+      ...(signature.inputFractions === undefined ? {} : { inputFractions: [...signature.inputFractions] }),
+    };
   }
 
   private parseUnit(operator: string): TemporalUnit {

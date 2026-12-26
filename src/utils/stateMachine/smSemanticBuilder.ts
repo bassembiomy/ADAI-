@@ -1,5 +1,7 @@
 import { sha256Hex } from '../../engine/opm/canonicalHash';
 import { getTypeBounds } from './smTypedValue';
+import { fractionField, fractionOf, roundToFraction } from './smFixedPoint';
+import { validateFixedDeclarations, validateFixedExpressions } from './smFixedValidator';
 import { cDataMemberName, cStateEnumName, cStateIndexSymbol } from './smCIdentifierPolicy';
 import type { StateData } from '../../types/sm_types';
 import {
@@ -269,6 +271,9 @@ const parseInitialValue = (
   const parsed = Number(source.replace(/[uUlLfF]+$/, ''));
   return Number.isFinite(parsed) ? parsed : fallback;
 };
+
+const roundedInitial = (value: number | boolean, fraction: number): number | boolean =>
+  (typeof value === 'number' ? roundToFraction(value, fraction) : value);
 
 const deepFreeze = <T>(value: T, seen = new WeakSet<object>()): T => {
   if (value === null || typeof value !== 'object') return value;
@@ -853,18 +858,19 @@ export const buildSemanticModel = (
 
     const elements = variable.size === undefined ? undefined
       : parseArrayInitial(variable.initialValue, variable.size, variable.type)
-        ?.map((value) => (variable.type === 'bool' ? value !== 0 : value));
+        ?.map((value) => (variable.type === 'bool' ? value !== 0 : roundToFraction(value, fractionOf(variable))));
     variables[variable.id] = {
       id: variable.id,
       name: variable.name,
       cName: cIdentifier,
       type: variable.type,
       overflowPolicy: variable.overflowPolicy ?? 'saturate',
-      initialValue: elements?.[0] ?? enumLiteralValue(variable.initialValue, model.enumTypes) ?? parseInitialValue(
+      initialValue: elements?.[0] ?? enumLiteralValue(variable.initialValue, model.enumTypes) ?? roundedInitial(parseInitialValue(
         variable.type,
         variable.initialValue,
         variable.currentValue,
-      ),
+      ), fractionOf(variable)),
+      ...fractionField(variable),
       ...(variable.size === undefined ? {} : { dimensions: [...variable.size], initialElements: elements ?? [] }),
       ...(variable.scope === undefined ? {} : { scope: variable.scope }),
       ...(variable.minimum === undefined ? {} : { minimum: variable.minimum }),
@@ -927,6 +933,7 @@ export const buildSemanticModel = (
       if (variable === undefined) continue;
       const refusal = variable.dimensions !== undefined ? 'is an array'
         : variable.enumType !== undefined ? 'is an enumeration'
+        : fractionOf(variable) > 0 ? 'is fixed point'
         : isCalibration(variable) ? `is a ${variable.scope}`
           : mapping.direction === 'out' && isReadOnlyData(variable) ? `is an ${variable.scope}, which a chart never writes`
             : mapping.direction === 'out' && (variable.minimum !== undefined || variable.maximum !== undefined)
@@ -971,7 +978,8 @@ export const buildSemanticModel = (
 
   const enumTypes = (model.enumTypes?.length ?? 0) > 0 ? model.enumTypes : undefined;
 
-  const isInteger = (name: string): boolean => variables[name] !== undefined && getTypeBounds(variables[name].type) !== null;
+  const isInteger = (name: string): boolean => variables[name] !== undefined && getTypeBounds(variables[name].type) !== null
+    && fractionOf(variables[name]) === 0;
   const actionLists = [
     ...Object.values(states).flatMap(stateActionLists),
     ...Object.values(transitions).map((transition) => transition.actions),
@@ -1097,6 +1105,8 @@ export const buildSemanticModel = (
     verification: resolveVerificationConfig((model as Partial<StateMachineModelV5>).verification),
   };
   if (sendSites(ir).length > 0) diagnostics.push(...validateSends(ir));
+  diagnostics.push(...validateFixedDeclarations(model));
+  if (!diagnostics.some((item) => item.severity === 'error')) diagnostics.push(...validateFixedExpressions(ir));
   if (diagnostics.some((item) => item.severity === 'error')) {
     return { diagnostics, variableSymbols, stateSymbols };
   }

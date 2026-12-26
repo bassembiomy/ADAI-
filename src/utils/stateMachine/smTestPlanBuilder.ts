@@ -7,7 +7,7 @@ import {
 import { errorEnumOf, walkOperators } from './smOperatorWalk';
 import { usesNewOperators } from './smNewOperators';
 import { expressionChildren, toCIdentifier } from './smExpressions';
-import { coerceTypedValue } from './smTypedValue';
+import { fractionOf } from './smFixedPoint';
 import { createDrivePlanner } from './smTestDrivePlanner';
 import {
   sendContract,
@@ -73,7 +73,7 @@ const extractVariableExpectationsFromActions = (
             kind: 'variable',
             variableId,
             // What the variable holds after the store (saturated, truncated).
-            value: coerceTypedValue(lit, variables[act.target].type).value,
+            value: coerceSemanticValue(lit, variables[act.target].type, 'saturate', fractionOf(variables[act.target])),
           });
         }
       }
@@ -132,11 +132,12 @@ const inputValues = (ir: SemanticModel, input: SemanticModel['variables'][string
     return [...literals, Math.max(...literals) + 1, Math.min(...literals) - 1];
   }
   const real = input.type === 'float' || input.type === 'double';
-  const step = (value: number): number => (real ? Math.max(1, Math.abs(value)) * 2 ** -20 : 1);
+  const resolution = 2 ** -fractionOf(input);
+  const step = (value: number): number => (real ? Math.max(1, Math.abs(value)) * 2 ** -20 : resolution);
   const values = [
     ...(input.minimum === undefined ? [] : [input.minimum, input.minimum - step(input.minimum)]),
     ...(input.maximum === undefined ? [] : [input.maximum, input.maximum + step(input.maximum)]),
-  ].filter((value) => real || coerceSemanticValue(value, input.type, 'saturate') === value);
+  ].filter((value) => real || coerceSemanticValue(value, input.type, 'saturate', fractionOf(input)) === value);
   return real ? [...values, 'NaN'] : values;
 };
 

@@ -1,4 +1,5 @@
 import { getTypeBounds } from './smTypedValue';
+import { fractionOf, roundToFraction } from './smFixedPoint';
 import { cDataMemberName } from './smCIdentifierPolicy';
 import { isTrivialGuard } from './smPseudostateRules';
 import {
@@ -1019,6 +1020,7 @@ const validateMappings = (
     const data = model.variables.find((item) => item.id === variableId)!;
     const refusal = data.size !== undefined ? 'an array cannot be mapped to a hardware channel'
       : data.enumType !== undefined ? 'an enumeration cannot be mapped to a hardware channel'
+      : fractionOf(data) > 0 ? 'a fixed-point variable cannot be mapped to a hardware channel'
       : data.scope === 'constant' || data.scope === 'parameter' ? `a ${data.scope} is calibration data and is not mapped to a channel`
         : mapping.direction === 'read' && data.scope === 'output' ? 'an output cannot be written by an input channel'
           : mapping.direction === 'write' && data.scope === 'input' ? 'an input cannot drive an output channel'
@@ -1310,8 +1312,12 @@ const validateExpressions = (
 const validateInitialValues = (
   model: StateMachineModelV4,
 ): ModelDiagnostic[] => {
-  const outOfType = (type: StateMachineModelV4['variables'][number]['type'], value: number): boolean => {
+  const outOfType = (type: StateMachineModelV4['variables'][number]['type'], value: number, fraction: number): boolean => {
     const bounds = getTypeBounds(type);
+    if (bounds !== null && fraction > 0) {
+      const stored = roundToFraction(value, fraction) * 2 ** fraction;
+      return stored < bounds.min || stored > bounds.max;
+    }
     if (bounds !== null) return !Number.isInteger(value) || value < bounds.min || value > bounds.max;
     return (type === 'float' || type === 'single') && Math.abs(value) > 3.4028234663852886e38;
   };
@@ -1329,7 +1335,7 @@ const validateInitialValues = (
         `Invalid initial value '${variable.initialValue}' for variable '${variable.id}'.`,
         variable.id,
       ));
-    } else if (variable.type !== 'bool' && outOfType(variable.type, Number(source.replace(/[uUlLfF]+$/, '')))) {
+    } else if (variable.type !== 'bool' && outOfType(variable.type, Number(source.replace(/[uUlLfF]+$/, '')), fractionOf(variable))) {
       diagnostics.push(diagnostic(
         'VARIABLE_INITIAL_VALUE_OUT_OF_TYPE',
         `Initial value '${variable.initialValue}' of variable '${variable.id}' is not a ${variable.type} value.`,

@@ -24,6 +24,8 @@ export interface VariableDef {
   description?: string;
   /** Name of an enumeration type of the model; `type` is then 'int32'. */
   enumType?: string;
+  /** Fixed point: 1..31 on an integer of 8, 16 or 32 bit; absent for a plain integer (smFixedPoint). */
+  fractionLength?: number;
   /** An array: [n] or [rows, columns]; absent for a scalar. */
   size?: number[];
 }
@@ -185,6 +187,8 @@ export interface Layer {
 export interface SMFunctionData {
   name: string;
   type: VariableType;
+  /** Fixed point, as on a variable. */
+  fractionLength?: number;
 }
 
 export interface SMFunctionLocal extends SMFunctionData {

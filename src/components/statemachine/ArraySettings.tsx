@@ -4,6 +4,7 @@ import type { VariableDef } from '../../types/sm_types';
 import {
   MAX_ARRAY_ELEMENTS, MAX_GRID_ELEMENTS, elementCount, elementSuffix, initialTexts, parseArrayInitial, parseSizeText, sizeText,
 } from '../../utils/stateMachine/smArrays';
+import { entryType } from '../../utils/stateMachine/smFixedPoint';
 import { withElement, type InitialBase } from '../../utils/stateMachine/smDataEdits';
 import { CAPTION, FIELD } from './fieldStyles';
 
@@ -47,7 +48,7 @@ export const ArraySettings = ({ variable, onSize, onInitialValue, disabled }: Pr
   const base = useRef<InitialBase | null>(null);
   const { size } = variable;
   const count = size === undefined ? 0 : elementCount(size);
-  const element = (text: string): boolean => parseArrayInitial(text, [1], variable.type) !== null && !text.includes('[');
+  const element = (text: string): boolean => parseArrayInitial(text, [1], entryType(variable)) !== null && !text.includes('[');
   const texts = size === undefined || count > MAX_GRID_ELEMENTS ? [] : initialTexts(variable.initialValue, size);
   return (
     <div className="col-span-full min-w-0 space-y-1">
@@ -72,7 +73,7 @@ export const ArraySettings = ({ variable, onSize, onInitialValue, disabled }: Pr
             value={variable.initialValue}
             placeholder="0, [1 2 3] or [1 2; 3 4]"
             disabled={disabled}
-            accepts={(text) => parseArrayInitial(text, size, variable.type) !== null}
+            accepts={(text) => parseArrayInitial(text, size, entryType(variable)) !== null}
             onCommit={onInitialValue}
           />
         </div>

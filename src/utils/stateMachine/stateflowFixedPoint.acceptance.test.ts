@@ -157,10 +157,10 @@ describe('FP-3 faults, policies, mixtures', () => {
     expect(one([Q('a', 'int16', 8, '1.5'), V('i', 'int32', '7'), V('j'), V('k')], 'j = i / 2; k = a;').values).toMatchObject({ j: 3, k: 1 });
   }, 60_000);
   it('constants, parameters, ranges, arrays and functions', () => {
-    const half = { ...F('half', [['u', 'int16']], ['r', 'int16'], [J('a', 'junction', { autostart: true }), J('b')], [T('1', 'a', 'b', { conditionAction: 'r = u * HALF;' })]) };
+    const half = { ...F('half', [['u', 'int16']], ['h', 'int16'], [J('a', 'junction', { autostart: true }), J('b')], [T('1', 'a', 'b', { conditionAction: 'h = u * HALF;' })]) };
     half.inputs = [{ name: 'u', type: 'int16', fractionLength: 6 }] as never;
-    half.output = { name: 'r', type: 'int16', fractionLength: 6 } as never;
-    const model = pair([Q('HALF', 'uint8', 8, '0.5', { scope: 'constant' }), Q('t', 'int16', 6, '[1.5 -3.25]', { size: [2] }), Q('r', 'int16', 6, '0', { minimum: -2, maximum: 1 }), V('i')], 'r = half(t[i]); i = i + 1;');
+    half.output = { name: 'h', type: 'int16', fractionLength: 6 } as never;
+    const model = pair([Q('HALF', 'uint8', 8, '0.5', { scope: 'constant' }), Q('t', 'int16', 6, '[1.5 -3.25]', { size: [2] }), Q('r', 'int16', 6, '0', { minimum: -2, maximum: 1 }), V('i')], 'r = half(t[i]); i = i + 1;', 'false', { functions: [half] });
     expect(runBoth(model, ['tick', 'tick']).map((f) => f.values.r)).toEqual([0, 0.75, -1.625]);
   }, 60_000);
 });
@@ -201,4 +201,50 @@ describe('FP-5 export', () => {
     expect(runGeneratedTests(directory, fixedChart())).toMatch(/Summary: [1-9]\d* passed, 0 failed/);
     expect(misraFindings(directory)).toEqual([]);
   }, 120_000);
+});
+
+describe('FP-6 random expressions: the simulation and the C agree', () => {
+  const COUNT = Number(process.env.SM_RANDOM_CHARTS ?? 12);
+  const TYPES = [['int8', 8], ['uint8', 8], ['int16', 16], ['uint16', 16], ['int32', 32], ['uint32', 32]] as const;
+  it('stores, operations, comparisons and mixed doubles', () => {
+    let state = Number(process.env.SM_RANDOM_SEED ?? 4711);
+    const next = (n: number): number => { state = (state * 48271) % 2147483647; return state % n; };
+    let compared = 0;
+    for (let chart = 0; chart < COUNT; chart += 1) {
+      const variables: unknown[] = []; const names: string[] = [];
+      for (let at = 0; at < 6; at += 1) {
+        const [type, bits] = TYPES[next(TYPES.length)];
+        const f = [0, 1, 4, 7, bits - 1, bits + 3][next(6)] % 32;
+        const raw = Math.min(next(2) === 0 ? next(200) : next(2 ** Math.min(bits - 1, 30)), 2 ** (bits - 1) - 1);
+        const value = (type.startsWith('u') || next(2) === 0 ? raw : -raw) / 2 ** f;
+        names.push(`x${at}`);
+        variables.push(Q(`x${at}`, type, f, String(value), next(4) === 0 ? { overflowPolicy: 'error' } : {}));
+      }
+      variables.push(V('d', 'double', '1.375')); names.push('d');
+      const leaf = (): string => (next(4) === 0 ? ['2', '3', '0.5', '7', '1.25'][next(5)] : names[next(names.length)]);
+      const term = (depth: number): string => {
+        if (depth === 0 || next(4) === 0) return leaf();
+        const kind = next(9);
+        if (kind === 0) return `abs(${term(depth - 1)})`;
+        if (kind === 1) return `${['min', 'max'][next(2)]}(${term(depth - 1)}, ${term(depth - 1)})`;
+        if (kind === 2) return `(-${term(depth - 1)})`;
+        return `(${term(depth - 1)} ${['+', '-', '*', '/', '+', '-'][next(6)]} ${term(depth - 1)})`;
+      };
+      const lines: string[] = [];
+      for (let tries = 0; tries < 24 && lines.length < 8; tries += 1) {
+        const line = `${names[next(names.length)]} = ${term(2)};`;
+        // What may need more than 64 bits is refused with a message; it is left out here.
+        if (generate(pair(variables, line)).errors.length === 0) lines.push(line);
+      }
+      const condition = `${term(1)} ${['<', '<=', '>', '>=', '==', '!='][next(6)]} ${term(1)}`;
+      const guard = generate(pair(variables, '', condition)).errors.length === 0 ? condition : 'x0 > x1';
+      compared += lines.length;
+      try {
+        runBoth(pair(variables, lines.join(' '), guard), ['tick', 'tick', 'tick', 'tick']);
+      } catch (problem) {
+        throw new Error(`chart ${chart}: ${JSON.stringify(variables)}\n${lines.join('\n')}\n[${guard}]\n${(problem as Error).message}`);
+      }
+    }
+    expect(compared).toBeGreaterThan(COUNT * 4);
+  }, 1_800_000);
 });

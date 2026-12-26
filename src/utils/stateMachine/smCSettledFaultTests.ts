@@ -6,7 +6,7 @@
 
 const NO_FAULT = 'instance->error_status == SM_ERR_NONE';
 const FAULT = 'instance->error_status != SM_ERR_NONE';
-const LATCHES = /\bSM_(?:Div|IDiv|Rem|Coerce_Integer|Coerce_Real|Range|Index)\(/;
+const LATCHES = /\bSM_(?:Div|IDiv|Rem|Coerce_Integer|Coerce_Real|Range|Index|Fx_Div|Fx_Rem|Fx_Store|Fx_Range|Fx_Index)\(/;
 /**
  * The path evaluation of a flow chart (sm_search loop): every latch ends the search, so what one segment latches is
  * not present in the others; and a path that completed latched nothing.

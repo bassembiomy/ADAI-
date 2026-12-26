@@ -156,6 +156,8 @@ export interface SemanticVariable {
   unit?: string;
   description?: string;
   enumType?: string;
+  /** Fixed point: the stored integer is the value times 2^fractionLength; absent for a plain integer. */
+  fractionLength?: number;
   /** An array: [n] or [r, c]; absent for a scalar. Its elements are stored row by row. */
   dimensions?: number[];
   /** The initial value of every element of an array (`initialValue` is the first). */

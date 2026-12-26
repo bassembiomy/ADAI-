@@ -3,6 +3,7 @@
  * certification work product list. Everything is derived from the final generated files and the test manifest; a
  * statement that was not measured is marked as such.
  */
+import { usesFixedPoint } from './smFixedPoint';
 import { usesFlowEvaluation } from './smFlow';
 import type { SemanticModel } from './smSemanticModel';
 import type { VerificationBundle } from './smVerificationEvidence';
@@ -336,6 +337,9 @@ const certificationWorkProducts = (
   '  MSVC `/fp:fast`, armclang `-ffp-mode=fast`, IAR `--relaxed_fp` or the equivalent of the target compiler.',
   '- Build with `-ffp-contract=off` (GCC contracts by default in its GNU dialects).',
   '- A target without IEEE 754 conforming arithmetic (in software or hardware) is outside these assumptions.',
+  ...(usesFixedPoint(ir)
+    ? ['- Fixed-point data are stored integers (real-world value times 2^fraction); their operations use `int64_t`.']
+    : []),
   '',
   '## 4. Proposed tool classification (to be confirmed)',
   '',

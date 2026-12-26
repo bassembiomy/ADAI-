@@ -24,6 +24,10 @@ import { coerceTypedValue } from './smTypedValue';
 import { functionModel } from './smFunctions';
 import { sentEventEnum } from './smSends';
 import { isCheckedInput, isRangeChecked, outOfRange } from './smData';
+import {
+  addExact, compareExact, exactOf, floorTo, fractionOf, kindOf, realOf, usesFixedPoint, type Exact,
+} from './smFixedPoint';
+import { getTypeBounds } from './smTypedValue';
 
 export interface SemanticRuntimeError {
   code:
@@ -90,6 +94,24 @@ const invalidInput = (runtime: SemanticRuntime): string | undefined =>
     return variable.enumType !== undefined && !(runtime.ir.enumTypes ?? [])
       .find((type) => type.name === variable.enumType)!.literals.some((literal) => literal.value === value);
   })?.name;
+
+/** Fixed-point data hold representable values only: what an application wrote is what the stored integer can take. */
+const quantize = (runtime: SemanticRuntime): void => {
+  if (!usesFixedPoint(runtime.ir)) return;
+  for (const variable of Object.values(runtime.ir.variables)) {
+    if (fractionOf(variable) === 0) continue;
+    const held = (value: number): number => (Number.isFinite(value)
+      ? coerceSemanticValue(value, variable.type, 'saturate', fractionOf(variable)) as number : value);
+    const value = runtime.data[variable.id] as unknown;
+    if (Array.isArray(value)) {
+      if (value.some((item) => held(Number(item)) !== Number(item))) {
+        runtime.data[variable.id] = value.map((item) => held(Number(item))) as unknown as number;
+      }
+    } else {
+      runtime.data[variable.id] = held(Number(value));
+    }
+  }
+};
 
 /** A loop of a flow chart that did not end. */
 class FlowLimitError extends Error {}
@@ -193,6 +215,10 @@ export const evaluateExpression = (
   stateId?: string,
 ): number | boolean => {
   if (expression.kind === 'literal') return expression.value;
+  if (usesFixedPoint(runtime.ir) && (expression.kind === 'binary' || expression.kind === 'unary' || expression.kind === 'call')) {
+    const inIntegers = evaluateInIntegers(runtime, expression, stateId);
+    if (inIntegers !== undefined) return inIntegers;
+  }
   if (expression.kind === 'variable') {
     if (!Object.prototype.hasOwnProperty.call(runtime.data, expression.name)) {
       throw new Error(`variable '${expression.name}' is not present in runtime data`);
@@ -221,8 +247,11 @@ export const evaluateExpression = (
   if (expression.kind === 'temporal') return evaluateTemporal(runtime, expression, stateId);
 
   if (expression.kind === 'userCall') {
-    return callFunction(runtime, expression.name,
-      expression.args.map((argument) => evaluateExpression(runtime, argument, stateId)));
+    const item = runtime.ir.functions![expression.name];
+    return callFunction(runtime, expression.name, expression.args.map((argument, at) => (usesFixedPoint(runtime.ir)
+      // Coerced to the input as a store coerces: the fraction is rounded from the exact value.
+      ? fixedStored(runtime, expression.name, item.variables[item.inputs[at]], argument, stateId)
+      : evaluateExpression(runtime, argument, stateId))));
   }
 
   if (expression.kind === 'stateActive') {
@@ -269,6 +298,92 @@ export const evaluateExpression = (
   throw new Error(`unhandled expression kind '${(expression as ExpressionNode).kind}'`);
 };
 
+const COMPARISON_OPERATORS: ReadonlySet<string> = new Set(['<', '<=', '>', '>=', '==', '!=']);
+
+/**
+ * Charts with fixed-point data: an operation or comparison of integers and fixed-point values is computed exactly, as the
+ * generated C computes it. Undefined: the node is not one of them (an operand is a double, or it is boolean).
+ */
+const evaluateInIntegers = (
+  runtime: SemanticRuntime, node: ExpressionNode, stateId: string | undefined,
+): number | boolean | undefined => {
+  const { variables } = runtime.ir;
+  if (node.kind === 'binary' && COMPARISON_OPERATORS.has(node.operator)) {
+    const exact = [node.left, node.right].every((side) => ['fixed', 'bool'].includes(kindOf(side, variables).kind));
+    return exact ? compareExact(node.operator, evaluateExact(runtime, node.left, stateId),
+      evaluateExact(runtime, node.right, stateId)) : undefined;
+  }
+  return kindOf(node, variables).kind === 'fixed' ? realOf(evaluateExact(runtime, node, stateId)) : undefined;
+};
+
+/** The stored integer and fraction of an integer, fixed-point or boolean expression. */
+const evaluateExact = (runtime: SemanticRuntime, node: ExpressionNode, stateId: string | undefined): Exact => {
+  const kind = kindOf(node, runtime.ir.variables);
+  const of = (child: ExpressionNode): Exact => evaluateExact(runtime, child, stateId);
+  if (kind.kind === 'fixed') {
+    if (node.kind === 'literal') return { s: BigInt(node.value), f: 0 };
+    if (node.kind === 'unary') {
+      const operand = of(node.operand);
+      return node.operator === '-' ? { s: -operand.s, f: operand.f } : operand;
+    }
+    if (node.kind === 'binary') {
+      const [a, b] = [of(node.left), of(node.right)];
+      switch (node.operator) {
+        case '+': return addExact(a, b, 1n);
+        case '-': return addExact(a, b, -1n);
+        case '*': return { s: a.s * b.s, f: a.f + b.f };
+        default:
+          if (b.s === 0n) throw new Error(node.operator === '/' ? 'division by zero' : 'remainder by zero');
+          // The quotient of the stored integers, truncated toward zero.
+          return node.operator === '/' ? { s: a.s / b.s, f: a.f - b.f } : { s: a.s % b.s, f: 0 };
+      }
+    }
+    if (node.kind === 'call') {
+      const [a, b] = expressionChildren(node).map(of);
+      if (node.functionName === 'abs') return { s: a.s < 0n ? -a.s : a.s, f: a.f };
+      const f = Math.max(a.f, b.f);
+      const x = { s: floorTo(a, f), f };
+      const y = { s: floorTo(b, f), f };
+      return (node.functionName === 'min' ? x.s < y.s : x.s > y.s) ? x : y;
+    }
+  }
+  const value = evaluateExpression(runtime, node, stateId);
+  return exactOf(Number(value), kind.kind === 'fixed' ? kind.f : 0);
+};
+
+/** What an integer target with `fraction` bits holds after an exact value: rounded down, then saturated or a fault. */
+const storeExact = (
+  name: string, target: SemanticModel['variables'][string], value: Exact,
+): number => {
+  const fraction = fractionOf(target);
+  const bounds = getTypeBounds(target.type)!;
+  let stored = floorTo(value, fraction);
+  const [low, high] = [BigInt(bounds.min), BigInt(bounds.max)];
+  if (stored < low || stored > high) {
+    if (target.overflowPolicy === 'error') {
+      throw new Error(`action '${name}' overflows variable type '${target.type}'.`);
+    }
+    stored = stored < low ? low : high;
+  }
+  const result = Number(stored) / 2 ** fraction;
+  if (isRangeChecked(target) && outOfRange(result, target)) {
+    throw new RangeFaultError(`action '${name}' stores a value outside the range of '${target.name}'`);
+  }
+  return result;
+};
+
+/** The value a target holds after a store of the expression, in a chart with fixed-point data. */
+const fixedStored = (
+  runtime: SemanticRuntime, name: string, target: SemanticModel['variables'][string],
+  node: ExpressionNode, stateId: string | undefined,
+): number | boolean => {
+  const kind = kindOf(node, runtime.ir.variables);
+  if (target.type !== 'bool' && getTypeBounds(target.type) !== null) {
+    if (kind.kind === 'fixed' || kind.kind === 'bool') return storeExact(name, target, evaluateExact(runtime, node, stateId));
+  }
+  return storedValue(name, target, evaluateExpression(runtime, node, stateId));
+};
+
 /**
  * A function call: inputs by value, coerced like a store; output and locals start again. The body runs on a copy of the
  * data, so a call has no side effect. A fault throws: the caller stores nothing.
@@ -286,7 +401,7 @@ const callFunction = (
     if (typeof value === 'number' && !Number.isFinite(value)) {
       throw new Error(`function '${name}' was called with a non-finite value`);
     }
-    data[id] = coerceSemanticValue(value, item.variables[id].type);
+    data[id] = coerceSemanticValue(value, item.variables[id].type, 'saturate', fractionOf(item.variables[id]));
   });
   for (const id of [item.output, ...item.locals]) data[id] = item.variables[id].initialValue;
   const context: StepContext = { runtime: { ...runtime, ir, data }, actions: [] };
@@ -304,10 +419,13 @@ export const coerceSemanticValue = (
   value: number | boolean,
   type: VariableType,
   policy: 'saturate' | 'error' = 'saturate',
+  fraction = 0,
 ): number | boolean => {
-  const result = coerceTypedValue(value, type, policy);
+  // A double in fixed point is truncated toward zero at the target's fraction, as a double in an integer is.
+  const scale = type === 'bool' ? 1 : 2 ** fraction;
+  const result = coerceTypedValue(scale === 1 ? value : Number(value) * scale, type, policy);
   if (result.error !== undefined) throw new Error(result.error);
-  return result.value;
+  return scale === 1 ? result.value : Number(result.value) / scale;
 };
 
 /** What the target holds after a store of `value`; throws when nothing may be stored. */
@@ -319,7 +437,7 @@ const storedValue = (
   if (typeof value === 'number' && !Number.isFinite(value)) {
     throw new Error(`action '${name}' produced a non-finite value`);
   }
-  const stored = coerceSemanticValue(value, target.type, target.overflowPolicy);
+  const stored = coerceSemanticValue(value, target.type, target.overflowPolicy, fractionOf(target));
   // The target keeps its value and nothing later runs.
   if (isRangeChecked(target) && outOfRange(Number(stored), target)) {
     throw new RangeFaultError(`action '${name}' stores a value outside the range of '${target.name}'`);
@@ -335,18 +453,26 @@ const storeInArray = (
   stateId?: string,
 ): void => {
   const held = runtime.data[action.target] as unknown as number[];
+  const store = (node: ExpressionNode): number | boolean => (usesFixedPoint(runtime.ir)
+    ? fixedStored(runtime, action.target, target, node, stateId)
+    : storedValue(action.target, target, evaluateExpression(runtime, node, stateId)));
   // Never in place: traces and snapshots may hold the list.
   let next: number[];
   if (action.indices !== undefined) {
     const at = elementPosition(runtime, action.target, action.indices, stateId);
-    const value = storedValue(action.target, target, evaluateExpression(runtime, action.value, stateId));
+    const value = store(action.value);
     next = [...held];
     next[at] = Number(value);
   } else if (action.value.kind === 'variable' && runtime.ir.variables[action.value.name]?.dimensions !== undefined) {
-    next = (runtime.data[action.value.name] as unknown as number[])
-      .map((value) => Number(storedValue(action.target, target, value)));
+    const source = runtime.ir.variables[action.value.name];
+    // Integer elements are rounded down to the target's fraction; a double element is truncated, as a double value is.
+    const exact = usesFixedPoint(runtime.ir) && getTypeBounds(source.type) !== null
+      && target.type !== 'bool' && getTypeBounds(target.type) !== null;
+    next = (runtime.data[action.value.name] as unknown as number[]).map((value) => Number(exact
+      ? storeExact(action.target, target, exactOf(value, fractionOf(source)))
+      : storedValue(action.target, target, value)));
   } else {
-    const value = Number(storedValue(action.target, target, evaluateExpression(runtime, action.value, stateId)));
+    const value = Number(store(action.value));
     next = held.map(() => value);
   }
   runtime.data[action.target] = next as unknown as number;
@@ -372,8 +498,9 @@ const runActions = (
       storeInArray(context.runtime, action, target, stateId);
       continue;
     }
-    const value = evaluateExpression(context.runtime, action.value, stateId);
-    context.runtime.data[action.target] = storedValue(action.target, target, value);
+    context.runtime.data[action.target] = usesFixedPoint(context.runtime.ir)
+      ? fixedStored(context.runtime, action.target, target, action.value, stateId)
+      : storedValue(action.target, target, evaluateExpression(context.runtime, action.value, stateId));
   }
   context.actions.push(traceLabel);
 };
@@ -1424,6 +1551,7 @@ export const stepRuntime = (
     return createTraceFrame(context, elapsedMs);
   }
 
+  quantize(runtime);
   const invalid = invalidInput(runtime);
   if (invalid !== undefined) {
     latchAndEnterFault(context, new RangeFaultError(`input '${invalid}' is outside its range`));
@@ -1453,6 +1581,7 @@ export const dispatchRuntime = (
   }
   const context: StepContext = { runtime, actions: [] };
   if (runtime.error !== null) return createTraceFrame(context, 0);
+  quantize(runtime);
   const invalid = invalidInput(runtime);
   if (invalid !== undefined) {
     latchAndEnterFault(context, new RangeFaultError(`input '${invalid}' is outside its range`));

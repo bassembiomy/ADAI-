@@ -5,6 +5,7 @@
 import type { TransitionData } from '../../types/sm_types';
 import { EXPRESSION_FUNCTIONS } from './smExpressions';
 import { withoutEnumLiterals } from './smData';
+import { fractionOf } from './smFixedPoint';
 
 export type SMConsumer =
   | 'simulation' | 'c' | 'autosar' | 'hil' | 'hmiRuntime' | 'vlab' | 'trmSim' | 'sysmlv2Text' | 'report' | 'scope';
@@ -46,6 +47,15 @@ export const SM_FEATURES: Readonly<Record<string, SMFeature>> = {
     sysmlv2Text: WRITTEN_AS_DOCUMENTATION,
     report: 'the analysis reads the arrays; the report has no list of chart variables',
     scope: 'every element is recorded and plotted as name[i] or name[r][c]',
+  }),
+  'fixed-point': supportedEverywhere('Fixed-point data (fraction length)', {
+    autosar: 'refused: AUTOSAR output of a chart with fixed-point data is not generated',
+    hil: 'a mapping of a fixed-point variable is refused',
+    hmiRuntime: 'computed exactly; components show the real-world values',
+    trmSim: 'computed exactly; signals carry the real-world values',
+    sysmlv2Text: 'the text does not declare variables: the fraction length is not written',
+    report: 'the analysis computes real-world values; the report has no list of chart variables',
+    scope: 'real-world values are recorded and plotted',
   }),
   'temporal-operators': supportedEverywhere('Temporal operators and time units', {
     sysmlv2Text: 'after is written as accept after in seconds; before, every and counts are documentation text',
@@ -90,10 +100,15 @@ interface FeatureChart {
   }>;
   transitions?: ReadonlyArray<Partial<TransitionData>>;
   hilConfig?: { mappings?: ReadonlyArray<{ conversionExpr?: string }> };
-  variables?: ReadonlyArray<{ scope?: string; minimum?: number; maximum?: number; enumType?: string; size?: readonly number[] }>;
+  variables?: ReadonlyArray<{
+    scope?: string; minimum?: number; maximum?: number; enumType?: string; size?: readonly number[]; fractionLength?: number;
+  }>;
   enumTypes?: readonly unknown[];
   functions?: ReadonlyArray<{
     kind?: string;
+    inputs?: ReadonlyArray<{ fractionLength?: number }>;
+    output?: { fractionLength?: number };
+    locals?: ReadonlyArray<{ fractionLength?: number }>;
     conditions?: ReadonlyArray<{ expression?: string }>;
     decisions?: ReadonlyArray<{ action?: string }>;
     transitions?: ReadonlyArray<{ condition?: string; conditionAction?: string }>;
@@ -143,9 +158,11 @@ export const requiredFeaturesOf = (chart: FeatureChart): string[] => {
     if (variable.scope !== undefined || variable.minimum !== undefined || variable.maximum !== undefined) found.add('data-scope');
     if (variable.enumType !== undefined) found.add('enumerations');
     if (variable.size !== undefined) found.add('arrays');
+    if (fractionOf(variable) !== 0) found.add('fixed-point');
   }
   if ((chart.enumTypes?.length ?? 0) > 0) found.add('enumerations');
   for (const item of chart.functions ?? []) {
+    if ([...(item.inputs ?? []), item.output, ...(item.locals ?? [])].some((data) => fractionOf(data) !== 0)) found.add('fixed-point');
     found.add(item.kind === 'truthTable' ? 'truth-tables' : 'graphical-functions');
     for (const condition of item.conditions ?? []) texts.push(condition.expression ?? '');
     for (const decision of item.decisions ?? []) texts.push(decision.action ?? '');

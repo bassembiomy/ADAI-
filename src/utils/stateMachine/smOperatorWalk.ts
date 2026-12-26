@@ -1,3 +1,5 @@
+import { fractionOf } from './smFixedPoint';
+import { getTypeBounds } from './smTypedValue';
 import { allStateActions } from './smStateActions';
 import { usesDataFeatures, isCalibration, isCheckedInput, isRangeChecked, outOfRange } from './smData';
 import {
@@ -97,20 +99,25 @@ const inputMoves = (ir: SemanticModel): Array<[string, Value | string]> => {
         ? [[id, 'NaN'], [id, 'Infinity'], [id, '-Infinity']] : [];
       if (!decides.has(id) && written.has(id)) return nonFinite;
       const real = variable.type === 'float' || variable.type === 'double';
-      const raw = [0, 1, -1, ...(real ? [2.5, -2.5] : []), ...literals.flatMap((v) => [v, v + 1, v - 1])];
-      const values = [...new Set(raw.map((v) => (real ? v : Math.round(v))))]
-        .filter((v) => real || coerceSemanticValue(v, variable.type, 'saturate') === v);
+      const fraction = fractionOf(variable);
+      const scale = 2 ** fraction;
+      const holds = (v: number): boolean => real || coerceSemanticValue(v, variable.type, 'saturate', fraction) === v;
+      const raw = [0, 1, -1, ...(real ? [2.5, -2.5] : []), ...literals.flatMap((v) => [v, v + 1, v - 1]),
+        // Fixed point: one step below, at and above what one step is, and both ends of the type.
+        ...(fraction > 0 ? [1 / scale, -1 / scale, getTypeBounds(variable.type)!.min / scale, getTypeBounds(variable.type)!.max / scale] : [])];
+      const values = [...new Set(raw.map((v) => (real ? v : Math.round(v * scale) / scale)))].filter(holds);
       // Only a value beyond the segment limit makes a counted loop of a flow chart run into it.
       const beyondLimit = 2 * SM_FLOW_LIMIT;
       const long: Array<[string, Value]> = (usesFlowEvaluation(ir) || functionsCanLoop(ir)) && decides.has(id)
-        && (real || coerceSemanticValue(beyondLimit, variable.type, 'saturate') === beyondLimit) ? [[id, beyondLimit]] : [];
+        && holds(beyondLimit) ? [[id, beyondLimit]] : [];
       // A range: its ends, and for a checked input the values just outside it.
       const bounds = [variable.minimum, variable.maximum].filter((v): v is number => v !== undefined);
       const outside = isCheckedInput(variable)
         ? [variable.minimum === undefined ? undefined : variable.minimum - 1, variable.maximum === undefined ? undefined : variable.maximum + 1]
-          .filter((v): v is number => v !== undefined && (real || coerceSemanticValue(v, variable.type, 'saturate') === v))
+          .filter((v): v is number => v !== undefined && holds(v))
         : [];
-      const most = calledFunctions(ir).length > 0 || indices.has(id) ? MAX_FUNCTION_VALUES : MAX_VALUES;
+      // Fixed point: the ends of the type are among the first, so that saturation is reached.
+      const most = calledFunctions(ir).length > 0 || indices.has(id) || fraction > 0 ? MAX_FUNCTION_VALUES : MAX_VALUES;
       const held = [...new Set([...bounds, ...values.filter((v) => !outOfRange(v, variable))])].slice(0, most + bounds.length);
       return [...[...held, ...outside].map((v): [string, Value] => [id, v]), ...long, ...nonFinite];
     });

@@ -5,6 +5,7 @@ import { calledFunctions } from './smFunctions';
 import type { SemanticModel } from './smSemanticModel';
 import { actionExpressions, usesArrays } from './smArrays';
 import { allStateActions } from './smStateActions';
+import { usesFixedPoint } from './smFixedPoint';
 
 /**
  * The chart uses an operator or function added after the first release. Only such charts get the newer code and test
@@ -22,7 +23,7 @@ export const usesNewOperators = (ir: SemanticModel): boolean => {
     ...(ir.changeTriggers ?? []).map((change) => change.expression),
     ...ir.ioMappings.flatMap((mapping) => (mapping.conversionExpression === null ? [] : [mapping.conversionExpression])),
   ];
-  return actions.some((action) => action.kind === 'send')
+  return usesFixedPoint(ir) || actions.some((action) => action.kind === 'send')
     || Object.values(ir.states).some((state) => state.eventActions !== undefined)
     || usesArrays(ir) || calledFunctions(ir).length > 0 || usesFlowEvaluation(ir) || usesDataFeatures(ir) || Object.values(ir.transitions).some((transition) => transition.temporalComparison === 'lt'
       || transition.temporalComparison === 'every')

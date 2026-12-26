@@ -3,6 +3,7 @@
  * of sizes, initial values, element references and constant indices for the parser, the validator, the interpreter,
  * the C generator, the test generation and the editor.
  */
+import { entryType } from './smFixedPoint';
 import type { VariableType } from '../../types/sm_types';
 import { expressionNodes, type ActionNode, type ExpressionNode } from './smExpressions';
 import type { SemanticModel, SemanticVariable } from './smSemanticModel';
@@ -283,7 +284,7 @@ export const seriesNames = (variable: { readonly name: string } & Sized): string
 
 /** The elements of a live value, row by row; the initial values when no run has set them. */
 export const liveElements = (
-  variable: Sized & { readonly type: VariableType; readonly initialValue: string }, value: unknown,
+  variable: Sized & { readonly type: VariableType; readonly initialValue: string; readonly fractionLength?: number }, value: unknown,
 ): number[] => (Array.isArray(value)
   ? value.map(Number)
-  : parseArrayInitial(variable.initialValue, variable.size ?? [1], variable.type) ?? []);
+  : parseArrayInitial(variable.initialValue, variable.size ?? [1], entryType(variable)) ?? []);

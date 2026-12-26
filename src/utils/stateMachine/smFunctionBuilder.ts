@@ -9,6 +9,7 @@ import { getTypeBounds } from './smTypedValue';
 import type { SemanticFunction, SemanticTransition, SemanticVariable } from './smSemanticModel';
 import { decisionTerms } from './smTruthTable';
 import { actionExpressions, annotateElements } from './smArrays';
+import { fractionField, fractionOf, roundToFraction } from './smFixedPoint';
 
 const initialValueOf = (type: SMFunctionData['type'], text: string): number | boolean => {
   if (type === 'bool') return text.trim().toLowerCase() === 'true' || text.trim() === '1';
@@ -25,21 +26,22 @@ export const buildFunction = (
 ): SemanticFunction => {
   const symbols = new Map<string, SymbolReference>(chartSymbols);
   const variables: Record<string, SemanticVariable> = {};
-  const declare = (name: string, type: SMFunctionData['type'], initialValue: number | boolean): string => {
+  const declare = (data: SMFunctionData, initial: number | boolean): string => {
+    const { name, type } = data;
+    const initialValue = typeof initial === 'number' ? roundToFraction(initial, fractionOf(data)) : initial;
     const id = `$${definition.name}.${name}`;
     const cName = `sm_l_${cDataMemberName(name)}`;
-    variables[id] = { id, name, cName, type, overflowPolicy: 'saturate', initialValue, local: true };
+    variables[id] = { id, name, cName, type, overflowPolicy: 'saturate', initialValue, local: true, ...fractionField(data) };
     symbols.set(name, { id, cName });
     return id;
   };
   const zero = (type: SMFunctionData['type']): number | boolean => (type === 'bool' ? false : 0);
-  const inputs = definition.inputs.map((input) => declare(input.name, input.type, zero(input.type)));
-  const output = declare(definition.output.name, definition.output.type, zero(definition.output.type));
-  const locals = (definition.locals ?? []).map((local) =>
-    declare(local.name, local.type, initialValueOf(local.type, local.initialValue)));
+  const inputs = definition.inputs.map((input) => declare(input, zero(input.type)));
+  const output = declare(definition.output, zero(definition.output.type));
+  const locals = (definition.locals ?? []).map((local) => declare(local, initialValueOf(local.type, local.initialValue)));
   const isInteger = (id: string): boolean => {
     const variable = variables[id] ?? chartVariables[id];
-    return variable !== undefined && getTypeBounds(variable.type) !== null;
+    return variable !== undefined && getTypeBounds(variable.type) !== null && fractionOf(variable) === 0;
   };
   const condition = (source: string) => {
     const node = parseCondition(source, symbols, undefined, resolveLiteral, signatures);

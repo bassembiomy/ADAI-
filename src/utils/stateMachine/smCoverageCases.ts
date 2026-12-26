@@ -527,10 +527,79 @@ export const apiContract = (ir: SemanticModel): SMTestOperation => {
   );
 };
 
+/** The int64_t helpers of fixed point: each side of every decision, and the first fault kept. */
+const fixedContract = (
+  helpers: readonly string[], expect: (value: string, call: string, fault: boolean) => void, rows: string[],
+): void => {
+  const has = (name: string): boolean => helpers.includes(name);
+  /** The helpers give int64_t; the assertion takes a double (strict -Wconversion). */
+  const whole = (value: string, call: string, fault: boolean): void => expect(value, `(double)${call}`, fault);
+  const kept = (call: string): void => {
+    rows.push(
+      'instance.error_status = SM_ERR_TIMING;',
+      `(void)${call};`,
+      'ADIA_AssertU32((uint32_t)SM_ERR_TIMING, (uint32_t)instance.error_status, "first fault kept", __FILE__, (unsigned long)__LINE__);',
+    );
+  };
+  if (has('SM_Fx_Real')) expect('2.5', 'SM_Fx_Real(5, 0.5)', false);
+  if (has('SM_Fx_Floor')) {
+    whole('3.0', 'SM_Fx_Floor(7, 2)', false);
+    whole('-4.0', 'SM_Fx_Floor(-7, 2)', false);
+    whole('-3.0', 'SM_Fx_Floor(-6, 2)', false);
+  }
+  if (has('SM_Fx_Saturate')) {
+    whole('6.0', 'SM_Fx_Saturate(3, 2, -10, 10)', false);
+    whole('10.0', 'SM_Fx_Saturate(6, 2, -10, 10)', false);
+    whole('-10.0', 'SM_Fx_Saturate(-6, 2, -10, 10)', false);
+  }
+  if (has('SM_Fx_Store')) {
+    whole('6.0', 'SM_Fx_Store(&instance, 3, 2, -10, 10)', false);
+    whole('0.0', 'SM_Fx_Store(&instance, 6, 2, -10, 10)', true);
+    whole('0.0', 'SM_Fx_Store(&instance, -6, 2, -10, 10)', true);
+    kept('SM_Fx_Store(&instance, 6, 2, -10, 10)');
+  }
+  for (const [name, quotient] of [['SM_Fx_Div', '-3.0'], ['SM_Fx_Rem', '-1.0']] as const) {
+    if (!has(name)) continue;
+    whole(quotient, `${name}(&instance, -7, 2)`, false);
+    whole('0.0', `${name}(&instance, 1, 0)`, true);
+    kept(`${name}(&instance, 1, 0)`);
+  }
+  if (has('SM_Fx_Abs')) {
+    whole('3.0', 'SM_Fx_Abs(-3)', false);
+    whole('3.0', 'SM_Fx_Abs(3)', false);
+  }
+  for (const [name, result] of [['SM_Fx_Min', '1.0'], ['SM_Fx_Max', '2.0']] as const) {
+    if (!has(name)) continue;
+    whole(result, `${name}(1, 2)`, false);
+    whole(result, `${name}(2, 1)`, false);
+  }
+  if (has('SM_Fx_Range')) {
+    for (const [value, fault] of [['2', false], ['-1', false], ['4', false], ['-2', true], ['5', true]] as const) {
+      rows.push(
+        'instance.error_status = SM_ERR_NONE;',
+        `ADIA_AssertDouble(${fault ? '7.0' : `${value}.0`}, (double)SM_Fx_Range(&instance, ${value}, -1, 4, 7), 0.0, "range result", __FILE__, (unsigned long)__LINE__);`,
+        `ADIA_AssertU32((uint32_t)${fault ? 'SM_ERR_RANGE' : 'SM_ERR_NONE'}, (uint32_t)instance.error_status, "range error", __FILE__, (unsigned long)__LINE__);`,
+      );
+    }
+    rows.push('instance.error_status = SM_ERR_TIMING;',
+      'ADIA_AssertDouble(7.0, (double)SM_Fx_Range(&instance, 2, -1, 4, 7), 0.0, "kept value", __FILE__, (unsigned long)__LINE__);');
+  }
+  if (has('SM_Fx_Index')) {
+    for (const [stored, index, fault] of [['0', 0, false], ['13', 3, false], ['-3', 0, false], ['16', 0, true], ['-4', 0, true]] as const) {
+      rows.push(
+        'instance.error_status = SM_ERR_NONE;',
+        `ADIA_AssertU32(${index}U, SM_Fx_Index(&instance, ${stored}, 4, 4U), "element index", __FILE__, (unsigned long)__LINE__);`,
+        `ADIA_AssertU32((uint32_t)${fault ? 'SM_ERR_INDEX' : 'SM_ERR_NONE'}, (uint32_t)instance.error_status, "index error", __FILE__, (unsigned long)__LINE__);`,
+      );
+    }
+    kept('SM_Fx_Index(&instance, 16, 4, 4U)');
+  }
+};
+
 /** Contract of the guarded arithmetic: both bounds, non-finite values, zero divisor, first fault kept. */
 export const arithmeticContract = (helpers: readonly string[], newOperators = false): SMTestOperation => {
   // SM_Saturate takes finite values only.
-  const nonFinite = helpers.some((helper) => helper !== 'SM_Saturate');
+  const nonFinite = helpers.some((helper) => helper !== 'SM_Saturate' && !helper.startsWith('SM_Fx_'));
   const rows: string[] = [
     'ADIA_Instance_t instance;',
     ...(nonFinite ? [
@@ -619,6 +688,7 @@ export const arithmeticContract = (helpers: readonly string[], newOperators = fa
     expect('0.0', 'SM_Coerce_Real(&instance, huge_value, false, false)', true);
     expect('0.0', 'SM_Coerce_Real(&instance, not_a_number, true, false)', true);
   }
+  fixedContract(helpers, expect, rows);
   // min, max, round and saturation cannot fault: each side of their decisions.
   const isNaN = (call: string): void => {
     rows.push(`ADIA_AssertU32(1U, (uint32_t)(${call} != ${call}), "a NaN operand gives NaN", __FILE__, (unsigned long)__LINE__);`);

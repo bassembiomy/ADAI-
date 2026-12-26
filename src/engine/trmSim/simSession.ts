@@ -69,7 +69,7 @@ const dedupe = (list: string[]): string[] => [...new Set(list)];
 const DISCRETE_VAR = /^(bool|u?int\d*)$/;
 
 function createSmSession(model: any, request: SimSessionRequest): { session: SimEngineSession | null; diagnostics: SimDiagnostic[] } {
-  const varType = new Map<string, string>((model?.variables ?? []).map((v: any) => [v.id, String(v.type)]));
+  const varType = new Map<string, string>((model?.variables ?? []).map((v: any) => [v.id, v.fractionLength ? 'fixed' : String(v.type)]));
   const arrayIds = new Set<string>((model?.variables ?? []).filter((v: any) => v.size !== undefined).map((v: any) => v.id));
   const stateIds = new Set<string>((model?.states ?? []).map((s: any) => s.id));
   const diagnostics: SimDiagnostic[] = [];

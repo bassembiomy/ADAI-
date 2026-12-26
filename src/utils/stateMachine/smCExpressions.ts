@@ -6,6 +6,11 @@ import { getTypeBounds } from './smTypedValue';
 import { cEnumLiteralName, cVariableRef, isRangeChecked, outOfRange } from './smData';
 import { constantIndex, isProvenIndex } from './smArrays';
 import { cSendFunction } from './smSends';
+import { fractionOf, hasFraction, kindOf } from './smFixedPoint';
+import {
+  convertToStored, powerOfTwo, renderFixedNode, renderFixedStore, renderRaw, storedRange,
+  type FixedRenderer,
+} from './smCFixed';
 
 const UNSIGNED_TYPES = new Set<VariableType>([
   'uint',
@@ -105,6 +110,47 @@ export const withGuardedDivision = <T>(enabled: boolean, body: () => T): T => {
 export const expressionHasDivision = (node: ExpressionNode): boolean =>
   (node.kind === 'binary' && (node.operator === '/' || node.operator === '%'))
   || expressionChildren(node).some(expressionHasDivision);
+
+/** Charts with fixed-point data (smCFixed): integers and fixed-point values are computed in int64_t. */
+let fixedPoint = false;
+
+export const withFixedPoint = <T>(enabled: boolean, body: () => T): T => {
+  const previous = fixedPoint;
+  fixedPoint = enabled;
+  try {
+    return body();
+  } finally {
+    fixedPoint = previous;
+  }
+};
+
+const fixedRenderer = (
+  variables: Readonly<Record<string, SemanticVariable>>,
+  resolveVariable?: (node: Extract<ExpressionNode, { kind: 'variable' }>) => string | undefined,
+): FixedRenderer => ({
+  variables,
+  resolve: resolveVariable,
+  value: (node) => renderNode(node, variables, undefined, resolveVariable),
+  subscripts: (node) => subscriptsOf(node, variables, resolveVariable),
+  call: (node) => renderCall(node, variables, resolveVariable),
+});
+
+const subscriptsOf = (
+  node: Extract<ExpressionNode, { kind: 'element' }>,
+  variables: Readonly<Record<string, SemanticVariable>>,
+  resolveVariable?: (node: Extract<ExpressionNode, { kind: 'variable' }>) => string | undefined,
+): string => node.indices
+  .map((index, at) => `[${renderIndex(index, variables[node.name].dimensions![at], variables, resolveVariable)}]`).join('');
+
+const renderCall = (
+  node: Extract<ExpressionNode, { kind: 'userCall' }>,
+  variables: Readonly<Record<string, SemanticVariable>>,
+  resolveVariable?: (node: Extract<ExpressionNode, { kind: 'variable' }>) => string | undefined,
+): string => {
+  const args = node.args.map((argument, index) => renderArgument(argument, node.inputTypes[index], variables,
+    resolveVariable, node.inputFractions?.[index] ?? 0));
+  return `${cFunctionName(node.name)}(${['instance', ...args].join(', ')})`;
+};
 
 /** A C floating constant: `1e+30` is one, `1e+30.0` is not. */
 const realText = (value: number): string => {
@@ -269,6 +315,10 @@ const renderNode = (
     node: Extract<ExpressionNode, { kind: 'variable' }>,
   ) => string | undefined,
 ): string => {
+  if (fixedPoint) {
+    const own = renderFixedNode(node, fixedRenderer(variables, resolveVariable));
+    if (own !== undefined) return own;
+  }
   switch (node.kind) {
     case 'variable':
       return resolveVariable?.(node) ?? cVariableRef(variables[node.name] ?? node);
@@ -318,16 +368,10 @@ const renderNode = (
     }
     case 'temporal':
       return renderTemporal(node);
-    case 'element': {
-      const variable = variables[node.name];
-      const subscripts = node.indices.map((index, at) => `[${renderIndex(index, variable.dimensions![at], variables, resolveVariable)}]`);
-      return `${cVariableRef(variable)}${subscripts.join('')}`;
-    }
-    case 'userCall': {
-      const args = node.args.map((argument, index) => renderArgument(argument, node.inputTypes[index], variables,
-        resolveVariable));
-      return `${cFunctionName(node.name)}(${['instance', ...args].join(', ')})`;
-    }
+    case 'element':
+      return `${cVariableRef(variables[node.name])}${subscriptsOf(node, variables, resolveVariable)}`;
+    case 'userCall':
+      return renderCall(node, variables, resolveVariable);
     case 'stateActive':
       return `instance->state_active[${cStateIndexSymbol(cStateEnumName(node.stateId))}]`;
     case 'changed': {
@@ -354,6 +398,18 @@ const renderIndex = (
   variables: Readonly<Record<string, SemanticVariable>>,
   resolveVariable?: (node: Extract<ExpressionNode, { kind: 'variable' }>) => string | undefined,
 ): string => {
+  const kind = fixedPoint ? kindOf(index, variables) : undefined;
+  if (kind !== undefined && kind.kind === 'fixed' && constantIndex(index) === null) {
+    const renderer = fixedRenderer(variables, resolveVariable);
+    const raw = renderRaw(index, renderer);
+    if (isProvenIndex(index, extent, variables)) {
+      // Unsigned data: rounding down and truncating are the same.
+      return kind.f > 0 ? `(uint32_t)(SM_Fx_Floor(${raw}, ${powerOfTwo(kind.f)}))`
+        : `(uint32_t)(${renderNode(index, variables, variableType(index, variables), resolveVariable)})`;
+    }
+    const stored = kind.f < 0 ? `(${raw} * ${powerOfTwo(-kind.f)})` : raw;
+    return `SM_Fx_Index(instance, ${stored}, ${powerOfTwo(Math.max(0, kind.f))}, ${extent}U)`;
+  }
   if (isProvenIndex(index, extent, variables)) {
     const constant = constantIndex(index);
     return constant !== null ? `${constant}U`
@@ -371,9 +427,24 @@ const renderArgument = (
   type: VariableType,
   variables: Readonly<Record<string, SemanticVariable>>,
   resolveVariable?: (node: Extract<ExpressionNode, { kind: 'variable' }>) => string | undefined,
+  fraction = 0,
 ): string => {
-  const argument: SemanticVariable = { id: '$argument', name: '$argument', cName: '', type, initialValue: 0 };
+  const argument: SemanticVariable = {
+    id: '$argument', name: '$argument', cName: '', type, initialValue: 0,
+    ...(fraction === 0 ? {} : { fractionLength: fraction }),
+  };
   const literal = signedLiteral(node);
+  const bounded = getTypeBounds(type);
+  if (fixedPoint && bounded !== null && type !== 'bool') {
+    const kind = kindOf(node, variables);
+    if (kind.kind === 'fixed' || kind.kind === 'bool') {
+      return `(${cType(type)})(${convertToStored(node, argument, false, fixedRenderer(variables, resolveVariable)).text})`;
+    }
+    if (fraction > 0) {
+      const value = renderNode(node, variables, type, resolveVariable);
+      return `(${cType(type)})(SM_Coerce_Integer(instance, (double)(${value}) * ${realText(2 ** fraction)}, ${realText(bounded.min)}, ${realText(bounded.max)}, false))`;
+    }
+  }
   if (!expressionHasDivision(node) && actionStoreIsTrivial({ kind: 'assign', target: argument.id, value: node },
     { ...variables, [argument.id]: argument })) {
     const value = literal !== null ? enumLiteralText(node) ?? renderLiteral(literal, type)
@@ -579,6 +650,10 @@ export const renderCAction = (
     throw new Error(`action target '${action.target}' is absent from semantic IR`);
   }
   if (target.dimensions !== undefined) return renderArrayAction(action, variables, target, scope);
+  if (fixedPoint) {
+    const own = withScope(scope, () => renderScalarFixed(action.value, target, variables));
+    if (own !== undefined) return own;
+  }
   const trivial = !expressionHasDivision(action.value) && !hasCheckedRead(action.value, variables)
     && actionStoreIsTrivial(action, variables)
     && (!storeProof || storeIsPlain(action, variables, scope?.tickMs ?? 1));
@@ -613,6 +688,32 @@ export const renderCAction = (
   }
   return renderCoercedStore(store, target.type, target.overflowPolicy, value,
     isRangeChecked(target) ? target : undefined);
+};
+
+/** A store that differs in a chart with fixed point; undefined when the normal rendering is right. */
+const renderScalarFixed = (
+  value: ExpressionNode, target: SemanticVariable, variables: Readonly<Record<string, SemanticVariable>>,
+): string | undefined => {
+  const kind = kindOf(value, variables);
+  if (target.type === 'bool') return undefined;
+  const bounds = getTypeBounds(target.type);
+  const fraction = fractionOf(target);
+  if (bounds !== null) {
+    if (kind.kind === 'fixed' || kind.kind === 'bool') {
+      return renderFixedStore(value, target, fixedRenderer(variables), cType(target.type));
+    }
+    if (fraction === 0) return undefined;
+  } else if (!hasFraction(kind)) {
+    return undefined;
+  }
+  // A double into fixed point (truncated toward zero at its fraction), or a fixed-point value into floating data.
+  const real = renderNode(value, variables, target.type);
+  const scale = 2 ** fraction;
+  const range = isRangeChecked(target) ? (fraction === 0 ? target : {
+    minimum: Number(storedRange(target).low), maximum: Number(storedRange(target).high),
+  }) : undefined;
+  return renderCoercedStore(cVariableRef(target), target.type, target.overflowPolicy,
+    fraction === 0 ? real : `(double)(${real}) * ${realText(scale)}`, range);
 };
 
 /** The element a compound assignment reads (`a[i] += 1`) is the one it stores: its index is evaluated once. */
@@ -669,6 +770,7 @@ const renderArrayAction = (
 
   const constant = signedLiteral(action.value);
   if (source?.dimensions === undefined && constant !== null && !isRangeChecked(target)
+    && !(fixedPoint && fractionOf(target) > 0)
     && (target.type === 'bool' || (!FLOAT_TYPES.has(target.type) && literalFits(constant, target.type)))) {
     const text = target.type === 'bool' ? (constant === 0 ? 'false' : 'true') : `(${cType(target.type)})(${renderLiteral(constant, target.type)})`;
     return block(...declareCounters, guarded(loop(`${store} = ${text};`)));
@@ -683,6 +785,17 @@ const renderArrayAction = (
 
   const from = elementVariable(source, '$source', subscripts);
   const value = cVariableRef(from);
+  if (fixedPoint) {
+    const copyOf = (to: SemanticVariable): string => renderCAction(
+      { kind: 'assign', target: to.id, value: { kind: 'variable', name: '$source', cName: '' } },
+      { ...variables, [to.id]: to, $source: from }, scope);
+    const each = copyOf(elementVariable(target, '$element', subscripts));
+    const copied = loop(each);
+    if (!/\bSM_(?:Fx_Store|Fx_Range|Range|Coerce_Integer|Coerce_Real)\(/.test(each)) return block(...declareCounters, copied);
+    // Every element is checked before the first one is stored: all of the array is copied, or nothing.
+    const probed: SemanticVariable = { ...elementVariable(target, '$sink', ''), cName: 'sm_sink', scope: undefined, local: true };
+    return block(...declareCounters, `${cType(target.type)} sm_sink = ${zero};`, loop(copyOf(probed)), '(void)sm_sink;', copied);
+  }
   let plain = target.type === 'bool' || canonicalType(target.type) === canonicalType(source.type)
     ? value : `(${cType(target.type)})(${value})`;
   const bounds = getTypeBounds(target.type);
@@ -707,7 +820,8 @@ export const renderCType = cType;
 
 export const renderCInitialValue = (
   variable: SemanticVariable,
-): string => renderLiteral(variable.initialValue, variable.type);
+): string => renderLiteral(typeof variable.initialValue === 'number' && fractionOf(variable) > 0
+  ? variable.initialValue * 2 ** fractionOf(variable) : variable.initialValue, variable.type);
 
 export function outerParenthesesWrapWholeExpression(expression: string): boolean {
   const trimmed = expression.trim();

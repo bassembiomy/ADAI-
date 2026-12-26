@@ -95,6 +95,7 @@ import { createRootRegion, ensureRootRegion } from './utils/stateMachine/smRootR
 import { applyStateHistoryChange, getStateHistoryType, type StateHistoryType } from './utils/stateMachine/smHistoryRegion';
 import { findInternalTransitionSyntaxErrors } from './utils/stateMachine/smExpressions';
 import { coerceTypedValue } from './utils/stateMachine/smTypedValue';
+import { fractionOf, roundToFraction, withoutUnusableFraction } from './utils/stateMachine/smFixedPoint';
 import { isInputFocused } from './utils/domUtils';
 import { validateImportedJson, ValidationResult } from './utils/jsonImportValidator';
 import { LanguageDialog } from './features/sysmlv2/LanguageDialog';
@@ -490,12 +491,14 @@ const CANVAS_PORT_EXPLORER_KIND: Record<CanonicalPortKind, string> = {
 const canvasPortPromptLabel = (portKind: CanonicalPortKind): string =>
   getElementKindLabel(CANVAS_PORT_EXPLORER_KIND[portKind]);
 
-const parseValue = (type: VariableType, value: string): number | boolean => {
+const parseValue = (type: VariableType, value: string, fraction = 0): number | boolean => {
   const trimmed = value.trim().toLowerCase();
   if (type === 'bool') return ['1', 'true', 't', 'yes', 'y', 'on'].includes(trimmed);
   const parsed = Number(trimmed);
   if (!Number.isFinite(parsed)) return 0;
-  return coerceTypedValue(parsed, type).value;
+  if (fraction === 0) return coerceTypedValue(parsed, type).value;
+  // Fixed point: the nearest value the stored integer can stand for.
+  return Number(coerceTypedValue(roundToFraction(parsed, fraction) * 2 ** fraction, type).value) / 2 ** fraction;
 };
 
 const getDefaultValue = (type: VariableType): string => {
@@ -7920,12 +7923,13 @@ const ADIA = () => {
   const updateVariableType = useCallback((id: string, type: VariableType) => {
     setVariables(prev => prev.map(v => {
       if (v.id !== id) return v;
-      const initial = validateInitialValue({ type, initialValue: v.initialValue, size: v.size });
+      const retyped = withoutUnusableFraction({ ...v, type });
+      const initial = validateInitialValue(retyped);
       if (initial === null) {
         addError('error', `Cannot change '${v.name}' to ${type}: initial value is invalid.`, 'Variable Type');
         return v;
       }
-      return { ...v, type, initialValue: initial, currentValue: parseValue(type, initial) };
+      return { ...retyped, initialValue: initial, currentValue: parseValue(type, initial, fractionOf(retyped)) };
     }));
   }, [addError]);
 
@@ -7952,7 +7956,7 @@ const ADIA = () => {
   const resetVariables = useCallback(() => {
     setVariables(prev => prev.map(v => ({
       ...v,
-      currentValue: initialNumber(v, enumTypes) ?? parseValue(v.type, v.initialValue)
+      currentValue: initialNumber(v, enumTypes) ?? parseValue(v.type, v.initialValue, fractionOf(v))
     })));
     setStateTimers({});
     setSimulationTime(0);
@@ -7975,7 +7979,7 @@ const ADIA = () => {
     })) : v));
   }, [variables, enumTypes, updateVariableType, addError]);
 
-  const updateVariableSetting = useCallback((id: string, key: 'scope' | 'minimum' | 'maximum' | 'unit' | 'description', value: string | number | undefined) => {
+  const updateVariableSetting = useCallback((id: string, key: 'scope' | 'minimum' | 'maximum' | 'unit' | 'description' | 'fractionLength', value: string | number | undefined) => {
     setVariables(prev => prev.map(v => v.id === id ? withSetting(v, key, value as never) : v));
   }, []);
 

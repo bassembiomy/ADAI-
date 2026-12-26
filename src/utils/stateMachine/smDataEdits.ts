@@ -3,6 +3,7 @@ import { mapStateActionTexts, stateActionSources } from './smStateActions';
 import type { EnumTypeDef, StateData, TransitionData, VariableDef, VariableScope, VariableType } from '../../types/sm_types';
 import { formatArrayInitial, initialTexts } from './smArrays';
 import { enumLiteralValue } from './smData';
+import { fractionOf, roundToFraction, withoutUnusableFraction } from './smFixedPoint';
 
 const IDENTIFIER = /^[A-Za-z_]\w*$/;
 
@@ -99,11 +100,11 @@ export const initialNumber = (variable: VariableDef, enumTypes: readonly EnumTyp
   (variable.enumType === undefined ? undefined : enumLiteralValue(variable.initialValue, enumTypes));
 
 /** Optional settings that are empty are removed, so that the saved file does not carry them. */
-export const withSetting = <K extends 'scope' | 'minimum' | 'maximum' | 'unit' | 'description'>(
+export const withSetting = <K extends 'scope' | 'minimum' | 'maximum' | 'unit' | 'description' | 'fractionLength'>(
   variable: VariableDef, key: K, value: VariableDef[K] | undefined,
 ): VariableDef => {
   const next = { ...variable };
-  if (value === undefined || value === '') delete next[key];
+  if (value === undefined || value === '' || (key === 'fractionLength' && value === 0)) delete next[key];
   else next[key] = value;
   return next;
 };
@@ -117,7 +118,7 @@ export const withType = (
 ): VariableDef => {
   const type = enumTypes.find((item) => item.name === choice);
   if (type !== undefined) {
-    const { minimum: _minimum, maximum: _maximum, ...rest } = variable;
+    const { minimum: _minimum, maximum: _maximum, fractionLength: _fraction, ...rest } = variable;
     const first = type.literals[0];
     return {
       ...rest,
@@ -129,7 +130,7 @@ export const withType = (
   }
   const { enumType, ...rest } = variable;
   const plain = enumType === undefined ? variable : { ...rest, initialValue: '0', currentValue: 0 };
-  const next = builtIn(plain, choice as VariableType);
+  const next = withoutUnusableFraction(builtIn(plain, choice as VariableType));
   if (next.type !== 'bool') return next;
   const { minimum: _minimum, maximum: _maximum, ...bool } = next;
   return bool;
@@ -151,9 +152,9 @@ export const withSize = (variable: VariableDef, size: number[] | undefined, base
   const list = source.startsWith('[');
   if (size === undefined) {
     const initialValue = list ? initialTexts(source, base.size ?? [1])[0] : source;
-    return { ...plain, initialValue, currentValue: scalarCurrent(variable.type, initialValue) };
+    return { ...plain, initialValue, currentValue: scalarCurrent(variable, initialValue) };
   }
-  if (!list) return { ...plain, size, initialValue: source, currentValue: scalarCurrent(variable.type, source) };
+  if (!list) return { ...plain, size, initialValue: source, currentValue: scalarCurrent(variable, source) };
   const from = base.size ?? [1];
   const texts = initialTexts(source, from);
   const fill = variable.type === 'bool' ? 'false' : '0';
@@ -165,14 +166,14 @@ export const withSize = (variable: VariableDef, size: number[] | undefined, base
     return row < oldRows && column < oldColumns ? texts[row * oldColumns + column] : fill;
   });
   const initialValue = formatArrayInitial(values, size);
-  return { ...plain, size, initialValue, currentValue: scalarCurrent(variable.type, initialValue) };
+  return { ...plain, size, initialValue, currentValue: scalarCurrent(variable, initialValue) };
 };
 
 /** The stored current value of data that no run has set; an array has none of its own, only its initial value. */
-const scalarCurrent = (type: VariableType, text: string): number | boolean => {
-  if (type === 'bool') return ['1', 'true'].includes(text.trim().toLowerCase());
+const scalarCurrent = (variable: VariableDef, text: string): number | boolean => {
+  if (variable.type === 'bool') return ['1', 'true'].includes(text.trim().toLowerCase());
   const value = Number(text.trim().replace(/[uUlLfF]+$/, ''));
-  return Number.isFinite(value) ? value : 0;
+  return Number.isFinite(value) ? roundToFraction(value, fractionOf(variable)) : 0;
 };
 
 /** The initial value with one element replaced. */

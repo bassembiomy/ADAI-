@@ -3,8 +3,9 @@
  * the rest (overflow policy, range, unit, description) is folded so that a long list stays short.
  */
 import React, { useState } from 'react';
-import type { EnumTypeDef, VariableDef, VariableOverflowPolicy, VariableScope } from '../../types/sm_types';
+import type { EnumTypeDef, VariableDef, VariableOverflowPolicy, VariableScope, VariableType } from '../../types/sm_types';
 import { isCalibration } from '../../utils/stateMachine/smData';
+import { canHaveFraction, fixedDescription, fractionOf, isValidFraction } from '../../utils/stateMachine/smFixedPoint';
 import { scopeOptions, type InitialBase } from '../../utils/stateMachine/smDataEdits';
 import { ArraySettings } from './ArraySettings';
 import { CAPTION, FIELD } from './fieldStyles';
@@ -12,8 +13,9 @@ import { CAPTION, FIELD } from './fieldStyles';
 export { CAPTION, FIELD };
 
 /** A number field that keeps what is typed until it reads as a number (or is emptied). */
-export const NumberField = ({ label, value, onCommit, integer = false, placeholder }: {
+export const NumberField = ({ label, value, onCommit, integer = false, placeholder, disabled }: {
   label: string; value: number | undefined; onCommit: (value: number | undefined) => void; integer?: boolean; placeholder?: string;
+  disabled?: boolean;
 }) => {
   const [draft, setDraft] = useState<string | null>(null);
   return (
@@ -22,7 +24,8 @@ export const NumberField = ({ label, value, onCommit, integer = false, placehold
       inputMode="decimal"
       aria-label={label}
       placeholder={placeholder}
-      className={FIELD}
+      disabled={disabled}
+      className={`${FIELD} disabled:opacity-40`}
       value={draft ?? (value === undefined ? '' : String(value))}
       onChange={(event) => {
         const text = event.target.value;
@@ -36,12 +39,25 @@ export const NumberField = ({ label, value, onCommit, integer = false, placehold
   );
 };
 
+/** The fixdt type of fixed-point data, with what it can tell apart and hold. */
+export const FixedPointNote = ({ data }: { data: { type: VariableType; fractionLength?: number; enumType?: string } }) => {
+  if (fractionOf(data) === 0 || !canHaveFraction(data.type, data.enumType)) return null;
+  const { name, resolution, range } = fixedDescription(data.type, fractionOf(data));
+  return (
+    <p className="col-span-full min-w-0 break-words text-[9px] font-mono text-[#888]">
+      <span className="block text-[#e0e0e0]">{name}</span>
+      <span className="block">{`resolution ${resolution}`}</span>
+      <span className="block">{`range ${range}`}</span>
+    </p>
+  );
+};
+
 interface Props {
   variable: VariableDef;
   enumTypes: readonly EnumTypeDef[];
   builtInTypes: readonly string[];
   onTypeChange: (choice: string) => void;
-  onSetting: (key: 'scope' | 'minimum' | 'maximum' | 'unit' | 'description', value: string | number | undefined) => void;
+  onSetting: (key: 'scope' | 'minimum' | 'maximum' | 'unit' | 'description' | 'fractionLength', value: string | number | undefined) => void;
   onOverflowChange: (policy: VariableOverflowPolicy) => void;
   onSize: (size: number[] | undefined, base: InitialBase) => void;
   onInitialValue: (value: string) => void;
@@ -95,6 +111,13 @@ export const VariableSettings = ({ variable, enumTypes, builtInTypes, onTypeChan
             </select>
           </label>
           {numeric && !isCalibration(variable) && <p className="text-[9px] text-[#888] self-end">A value outside the range latches a fault.</p>}
+          <div className="min-w-0">
+            <span className={CAPTION} aria-hidden="true">Fraction length</span>
+            <NumberField label="Fraction length" integer placeholder="0" value={variable.fractionLength}
+              disabled={disabled || !canHaveFraction(variable.type, variable.enumType)}
+              onCommit={(value) => { if (isValidFraction(value)) onSetting('fractionLength', value); }} />
+          </div>
+          <FixedPointNote data={variable} />
           {numeric && (['minimum', 'maximum'] as const).map((key) => (
             <div key={key} className="min-w-0">
               <span className={CAPTION} aria-hidden="true">{key === 'minimum' ? 'Minimum' : 'Maximum'}</span>

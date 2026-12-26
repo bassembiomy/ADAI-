@@ -11,6 +11,7 @@ import { stateActionSources } from './smStateActions';
 import { functionSignatures } from './smFunctions';
 import type { AnyStateMachineModel, ModelDiagnostic } from './smModel';
 import { getTypeBounds } from './smTypedValue';
+import { fractionOf, roundToFraction } from './smFixedPoint';
 import { unwrapChangeExpression } from './smEventTriggers';
 
 const FLOAT32_MAX = 3.4028234663852886e38;
@@ -38,18 +39,20 @@ const declarationProblems = (model: AnyStateMachineModel): ModelDiagnostic[] => 
     }
     const bounds = getTypeBounds(variable.type);
     const single = variable.type === 'float' || variable.type === 'single';
-    values.forEach((value, at) => {
+    const fraction = fractionOf(variable);
+    values.forEach((written, at) => {
+      const value = fraction > 0 ? roundToFraction(written, fraction) * 2 ** fraction : written;
       const place = `initial value of ${variable.name}${elementSuffix(variable.size!, at)}`;
       if (variable.type === 'bool') return;
       if (bounds !== null ? !Number.isInteger(value) || value < bounds.min || value > bounds.max
         : single && Math.abs(value) > FLOAT32_MAX) {
-        fail(`the ${place} (${value}) is not a ${variable.type} value.`);
+        fail(`the ${place} (${written}) is not a ${variable.type} value.`);
         return;
       }
-      const stored = single ? Math.fround(value) : value;
+      const stored = single ? Math.fround(value) : value / 2 ** fraction;
       if ((variable.minimum !== undefined && !(stored >= variable.minimum))
         || (variable.maximum !== undefined && !(stored <= variable.maximum))) {
-        fail(`the ${place} (${value}) is outside the range.`);
+        fail(`the ${place} (${written}) is outside the range.`);
       }
     });
   }

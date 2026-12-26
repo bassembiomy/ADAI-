@@ -1,3 +1,4 @@
+import { fractionOf, realScale, storedOf } from './smFixedPoint';
 import { elementCount, elementSuffix } from './smArrays';
 import { cVariableRef, isCalibration } from './smData';
 import { cStateIndexSymbol, limitCIdentifierLength } from './smCIdentifierPolicy';
@@ -563,7 +564,8 @@ const renderInputAssignments = (
   if (variable.dimensions !== undefined) {
     throw new Error(`scenario input '${reference}' is an array; a scenario writes one value`);
   }
-  const coerced = coerceSemanticValue(value, variable.type);
+  const held = coerceSemanticValue(value, variable.type, 'saturate', fractionOf(variable));
+  const coerced = typeof held === 'boolean' ? held : storedOf(variable, held);
   const literal = typeof coerced === 'boolean'
     ? coerced ? 'true' : 'false'
     : Number.isFinite(coerced)
@@ -744,7 +746,7 @@ const renderFramePrinter = (ir: SemanticModel): string => {
         `    print_token(${cString(variable.id)});`,
         '    printf(":a:");',
         ...Array.from({ length: elementCount(variable.dimensions) }, (_, at) =>
-          `    printf("${at === 0 ? '' : ','}%.17g", (double)${cVariableRef(variable)}${elementSuffix(variable.dimensions!, at)});`),
+          `    printf("${at === 0 ? '' : ','}%.17g", (double)${cVariableRef(variable)}${elementSuffix(variable.dimensions!, at)}${realScale(variable)});`),
       ];
     }
     return variable.type === 'bool'
@@ -756,7 +758,7 @@ const renderFramePrinter = (ir: SemanticModel): string => {
       : [
           ...(prefix === '' ? [] : [`    printf(${cString(prefix)});`]),
           `    print_token(${cString(variable.id)});`,
-          `    printf(":n:%.17g", (double)${cVariableRef(variable)});`,
+          `    printf(":n:%.17g", (double)${cVariableRef(variable)}${realScale(variable)});`,
         ];
   });
   const timerPrints = states.flatMap((state, index) => [

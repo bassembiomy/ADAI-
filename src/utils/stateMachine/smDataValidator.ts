@@ -4,6 +4,7 @@ import {
   cEnumLiteralName, cEnumTypeName, enumLiteralValue, hasRange, VARIABLE_SCOPES,
 } from './smData';
 import { getTypeBounds } from './smTypedValue';
+import { fractionOf, roundToFraction } from './smFixedPoint';
 
 const IDENTIFIER = /^[A-Za-z_]\w*$/;
 const FLOAT32_MAX = 3.4028234663852886e38;
@@ -91,10 +92,13 @@ const validateVariables = (model: AnyStateMachineModel): ModelDiagnostic[] => {
       continue;
     }
     const bounds = getTypeBounds(variable.type);
+    // Fixed point: any value within what the type represents; simulation and C compare it exactly.
+    const fraction = fractionOf(variable);
+    const scale = 2 ** fraction;
     for (const bound of [variable.minimum, variable.maximum]) {
       if (bound === undefined) continue;
       const fits = Number.isFinite(bound) && (bounds !== null
-        ? Number.isInteger(bound) && bound >= bounds.min && bound <= bounds.max
+        ? (fraction > 0 || Number.isInteger(bound)) && bound >= bounds.min / scale && bound <= bounds.max / scale
         : (variable.type !== 'float' && variable.type !== 'single') || Math.abs(bound) <= FLOAT32_MAX);
       if (!fits) fail('DATA_RANGE_BOUND', `the bound ${bound} is not a ${variable.type} value.`);
     }
@@ -104,7 +108,8 @@ const validateVariables = (model: AnyStateMachineModel): ModelDiagnostic[] => {
     // The elements of an array are checked one by one (validateArrays).
     if (variable.size !== undefined) continue;
     const initial = Number(variable.initialValue.trim().replace(/[uUlLfF]+$/, ''));
-    const stored = variable.type === 'float' || variable.type === 'single' ? Math.fround(initial) : initial;
+    const stored = variable.type === 'float' || variable.type === 'single' ? Math.fround(initial)
+      : roundToFraction(initial, fraction);
     if ((variable.minimum !== undefined && !(stored >= variable.minimum))
       || (variable.maximum !== undefined && !(stored <= variable.maximum))) {
       fail('DATA_RANGE_INITIAL', `the initial value ${variable.initialValue} is outside the range.`);

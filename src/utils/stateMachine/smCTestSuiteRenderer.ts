@@ -1,3 +1,4 @@
+import { storedOf } from './smFixedPoint';
 import { cVariableRef } from './smData';
 import { referenceVariable } from './smArrays';
 import { SM_FLOW_LIMIT } from './smFlow';
@@ -49,6 +50,13 @@ const memberOf = (ir: SemanticModel, variableId: string): string => {
   return variable === undefined ? `instance.data.${cDataMemberName(variableId)}` : cVariableRef(variable, 'instance.');
 };
 
+/**
+ * Test cases carry real-world values; C data hold the stored integer. This is the one place where the generated tests
+ * convert: everything they write to or compare with a fixed-point variable goes through it.
+ */
+const storedValueOf = (ir: SemanticModel, variableId: string, value: number): number =>
+  storedOf(referenceVariable(ir.variables, variableId), value);
+
 /** Failure messages name states and variables the way the model does, never by repository id. */
 const messageText = (text: string): string => text.replace(/[\\"]/g, '_').replace(/[\r\n]+/g, ' ');
 const stateLabel = (ir: SemanticModel, stateId: string): string =>
@@ -89,7 +97,7 @@ const renderOperation = (
         : typeof op.value === 'boolean'
           ? op.value ? 'true' : 'false'
           : typeof op.value === 'number'
-            ? String(op.value)
+            ? String(storedValueOf(ir, op.variableId, op.value))
             : String(op.value);
       const mapping = ir.ioMappings.find((m) => m.variableId === op.variableId && m.direction === 'read');
       if (mapping) {
@@ -208,10 +216,11 @@ const renderExpectation = (
         return `    ADIA_AssertBool(${exp.value ? 'true' : 'false'}, ${member}, "${variableLabel(ir, exp.variableId)} value", __FILE__, (unsigned long)__LINE__);`;
       }
       if (typeof exp.value === 'number') {
-        if (Number.isInteger(exp.value)) {
-          return `    ADIA_AssertU32((uint32_t)${exp.value}, (uint32_t)${member}, "${variableLabel(ir, exp.variableId)} value", __FILE__, (unsigned long)__LINE__);`;
+        const expected = storedValueOf(ir, exp.variableId, exp.value);
+        if (Number.isInteger(expected)) {
+          return `    ADIA_AssertU32((uint32_t)${expected}, (uint32_t)${member}, "${variableLabel(ir, exp.variableId)} value", __FILE__, (unsigned long)__LINE__);`;
         }
-        return `    ADIA_AssertDouble(${exp.value}, (double)${member}, 0.001, "${variableLabel(ir, exp.variableId)} value", __FILE__, (unsigned long)__LINE__);`;
+        return `    ADIA_AssertDouble(${expected}, (double)${member}, 0.001, "${variableLabel(ir, exp.variableId)} value", __FILE__, (unsigned long)__LINE__);`;
       }
       return `    /* variable expectation ${exp.variableId} */`;
     }
@@ -232,8 +241,9 @@ const renderExpectation = (
     }
     case 'number': {
       const member = memberOf(ir, exp.variableId);
-      const literal = Number.isInteger(exp.value) && Math.abs(exp.value) < 1e15 ? `${exp.value}.0` : String(exp.value);
-      return `    ADIA_AssertDouble(${literal}, (double)${member}, ${Math.max(1e-9, Math.abs(exp.value) * 1e-6)}, "${variableLabel(ir, exp.variableId)} value", __FILE__, (unsigned long)__LINE__);`;
+      const expected = storedValueOf(ir, exp.variableId, exp.value);
+      const literal = Number.isInteger(expected) && Math.abs(expected) < 1e15 ? `${expected}.0` : String(expected);
+      return `    ADIA_AssertDouble(${literal}, (double)${member}, ${Math.max(1e-9, Math.abs(expected) * 1e-6)}, "${variableLabel(ir, exp.variableId)} value", __FILE__, (unsigned long)__LINE__);`;
     }
     case 'trace':
       return [

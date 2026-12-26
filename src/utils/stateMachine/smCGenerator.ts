@@ -1,4 +1,7 @@
+import { getTypeBounds } from './smTypedValue';
 import { portFilesToC90 } from './smC90Portability';
+import { fixdtText, fractionOf, usesFixedPoint } from './smFixedPoint';
+import { int64Literal, storedRange } from './smCFixed';
 import { withFloatTests } from './smFloatTests';
 import { cDataMemberName, cMcalChannelMacro, cStateActionSymbol, cStateIndexSymbol, limitCIdentifierLength } from './smCIdentifierPolicy';
 import type { ErrorItem } from '../../types/sm_types';
@@ -33,6 +36,7 @@ import {
   renderCInitialValue,
   renderCoercedStore,
   renderCType,
+  withFixedPoint,
   renderEvery,
   cFunctionName,
   type CStateScope,
@@ -257,7 +261,8 @@ const chartCanFault = (ir: SemanticModel): boolean => isDivisionGuarded()
     && layer.defaultEntryId !== null && !hasUnconditionalDefaultPath(ir, layer.defaultEntryId));
 
 /** Of the guard helpers a division and an array index can latch a fault. */
-const conditionCanFault = (condition: string): boolean => /\bSM_(?:Div|IDiv|Rem|Index)\(/.test(condition) || callsLatching(condition);
+const conditionCanFault = (condition: string): boolean => /\bSM_(?:Div|IDiv|Rem|Index|Fx_Div|Fx_Rem|Fx_Index)\(/.test(condition)
+  || callsLatching(condition);
 
 /** The C names of the functions of the chart that can latch a fault. Set for one synchronous generation. */
 let latchingFunctions: readonly string[] = [];
@@ -268,7 +273,8 @@ const hasFlowLimit = (ir: SemanticModel): boolean => usesFlowEvaluation(ir) || f
 
 /** Code that calls a guarded helper can latch SM_ERR_ARITHMETIC. */
 const isLatchingCall = (code: string): boolean =>
-  /\bSM_(?:Div|IDiv|Rem|Coerce_Integer|Coerce_Real|Range|Index)\(/.test(code) || callsLatching(code);
+  /\bSM_(?:Div|IDiv|Rem|Coerce_Integer|Coerce_Real|Range|Index|Fx_Div|Fx_Rem|Fx_Store|Fx_Range|Fx_Index)\(/.test(code)
+  || callsLatching(code);
 
 /**
  * Where a latched fault can be present, so that the generated code tests for one only there: a test that can never fail
@@ -1612,7 +1618,9 @@ const renderFunction = (chart: SemanticModel, item: SemanticFunction, isStatic: 
     `    ${renderCType(variable.type)} ${variable.cName} = (${renderCType(variable.type)})(${renderCInitialValue(variable)});`);
   const conditions = item.conditions.map((condition) => data(condition.target));
   declarations.push(...conditions.map((variable) => `    bool ${variable.cName};`));
-  const comment = `/* ${item.kind === 'truthTable' ? 'Truth table' : 'Function'} ${cCommentText(item.name)}. */`;
+  const scalings = [...item.inputs, item.output, ...item.locals].map(data).filter((variable) => fractionOf(variable) > 0)
+    .map((variable) => ` ${cCommentText(variable.name)}: ${fixdtText(variable.type, variable.fractionLength!)}.`).join('');
+  const comment = `/* ${item.kind === 'truthTable' ? 'Truth table' : 'Function'} ${cCommentText(item.name)}.${scalings} */`;
 
   /**
    * A parameter or local nothing reads would not compile with -Werror. The instance is always named: the settled-fault
@@ -1994,7 +2002,8 @@ const renderEnumTypes = (ir: SemanticModel): string[] => (ir.enumTypes ?? []).fl
 
 /** A struct member; unit and description of the data are its comment. */
 const dataMember = (variable: SemanticVariable): string => {
-  const note = [variable.unit ? `[${variable.unit}]` : '', variable.description ?? ''].join(' ').trim();
+  const scaling = fractionOf(variable) > 0 ? fixdtText(variable.type, variable.fractionLength!) : '';
+  const note = [scaling, variable.unit ? `[${variable.unit}]` : '', variable.description ?? ''].join(' ').trim();
   const text = cCommentText(note).replace(/\/(?=[*/])/g, '/ ').replace(/[^\x20-\x7e]/g, '?');
   const extents = (variable.dimensions ?? []).map((extent) => `[${extent}U]`).join('');
   return `    ${renderCType(variable.type)} ${variable.cName}${extents};${note === '' ? '' : ` /* ${text} */`}`;
@@ -2066,12 +2075,19 @@ const renderCalibrationDefinitions = (ir: SemanticModel): string[] => CALIBRATIO
 
 /** Inputs with a range or an enumeration type, checked at the start of every wake-up. */
 const renderInputCheck = (ir: SemanticModel): string[] => {
+  const fixed = usesFixedPoint(ir);
   const inputs = sortedVariables(ir).filter(isCheckedInput);
   if (inputs.length === 0) return [];
   const bound = (value: number): string => (/[.eE]/.test(String(value)) ? String(value) : `${value}.0`);
   const tests = inputs.flatMap((variable) => {
     const test = (member: string): string[] => {
-      const valid = variable.enumType !== undefined
+      // With fixed point, integer data are compared as the stored integers.
+      const integers = fixed && getTypeBounds(variable.type) !== null && variable.enumType === undefined;
+      const stored = integers ? storedRange(variable) : undefined;
+      const valid = integers ? [
+        variable.minimum === undefined ? null : `((int64_t)${member} >= ${int64Literal(stored!.low)})`,
+        variable.maximum === undefined ? null : `((int64_t)${member} <= ${int64Literal(stored!.high)})`,
+      ].filter((item) => item !== null).join(' && ') : variable.enumType !== undefined
         ? (ir.enumTypes ?? []).find((type) => type.name === variable.enumType)!.literals
           .map((literal) => `(${member} == (int32_t)${cEnumLiteralName(variable.enumType!, literal.name)})`).join(' || ')
         : [
@@ -2273,7 +2289,7 @@ export const renderCoreHeader = (
     ...(helpers.length > 0
       ? [
         '/* Guarded arithmetic: a zero divisor or a non-finite result latches SM_ERR_ARITHMETIC. */',
-        ...helpers.map((name) => (name === 'SM_Coerce_Integer'
+        ...helpers.map((name) => (FIXED_HELPERS[name] !== undefined ? fixedPrototype(name) : name === 'SM_Coerce_Integer'
           ? 'double SM_Coerce_Integer(ADIA_Instance_t *instance, double value, double minimum, double maximum, bool fault_on_overflow);'
           : name === 'SM_Coerce_Real'
             ? 'double SM_Coerce_Real(ADIA_Instance_t *instance, double value, bool single_precision, bool fault_on_overflow);'
@@ -2853,7 +2869,123 @@ export const renderMcalTestStubs = (): string => lines(
   '}',
 );
 
+/** int64_t helpers of charts with fixed-point data (smCFixed). C division truncates toward zero (C99; gcc in C90). */
+const fxScaleHelper = (name: string, comment: string, instance: boolean, over: readonly string[], under: readonly string[]): string[] => [
+  comment,
+  `int64_t ${name}(${instance ? 'ADIA_Instance_t *instance, ' : ''}int64_t value, int64_t factor, int64_t minimum, int64_t maximum)`,
+  '{',
+  '    int64_t result = 0;',
+  '    if (value > (maximum / factor)) {',
+  ...over,
+  '    } else if (value < (minimum / factor)) {',
+  ...under,
+  '    } else {',
+  '        result = value * factor;',
+  '    }',
+  '    return result;',
+  '}',
+  '',
+];
+
+const fxChoice = (name: string, comment: string, operator: string): string[] => [
+  comment,
+  `int64_t ${name}(int64_t left, int64_t right)`,
+  '{',
+  `    return (left ${operator} right) ? left : right;`,
+  '}',
+  '',
+];
+
+const fxDivision = (name: string, comment: string, operator: string): string[] => [
+  comment,
+  `int64_t ${name}(ADIA_Instance_t *instance, int64_t dividend, int64_t divisor)`,
+  '{',
+  '    int64_t result = 0;',
+  '    if (divisor == 0) {',
+  '        SM_Latch_Arithmetic(instance);',
+  '    } else {',
+  `        result = dividend ${operator} divisor;`,
+  '    }',
+  '    return result;',
+  '}',
+  '',
+];
+
+const FIXED_HELPERS: Readonly<Record<string, readonly string[]>> = {
+  SM_Fx_Real: [
+    '/* The real-world value of a stored integer; scale is a power of two. */',
+    'double SM_Fx_Real(int64_t stored, double scale)',
+    '{',
+    '    return (double)stored * scale;',
+    '}',
+    '',
+  ],
+  SM_Fx_Floor: [
+    '/* value / divisor rounded toward minus infinity, divisor > 0. */',
+    'int64_t SM_Fx_Floor(int64_t value, int64_t divisor)',
+    '{',
+    '    int64_t result = value / divisor;',
+    '    if ((value % divisor) < 0) {',
+    '        result -= 1;',
+    '    }',
+    '    return result;',
+    '}',
+    '',
+  ],
+  SM_Fx_Saturate: fxScaleHelper('SM_Fx_Saturate', '/* value * factor limited to minimum .. maximum, without overflow. */', false,
+    ['        result = maximum;'], ['        result = minimum;']),
+  SM_Fx_Store: fxScaleHelper('SM_Fx_Store', '/* value * factor; outside minimum .. maximum latches SM_ERR_ARITHMETIC. */', true,
+    ['        SM_Latch_Arithmetic(instance);'], ['        SM_Latch_Arithmetic(instance);']),
+  SM_Fx_Div: fxDivision('SM_Fx_Div', '/* Quotient of stored integers truncated toward zero. */', '/'),
+  SM_Fx_Rem: fxDivision('SM_Fx_Rem', '/* Remainder of integers. */', '%'),
+  SM_Fx_Abs: [
+    'int64_t SM_Fx_Abs(int64_t value)',
+    '{',
+    '    return (value < 0) ? (-value) : value;',
+    '}',
+    '',
+  ],
+  SM_Fx_Min: fxChoice('SM_Fx_Min', '/* The smaller of two values of one scaling. */', '<'),
+  SM_Fx_Max: fxChoice('SM_Fx_Max', '/* The larger of two values of one scaling. */', '>'),
+  SM_Fx_Range: [
+    '/* A stored value outside its range latches SM_ERR_RANGE. With a latched fault the target keeps what it holds. */',
+    'int64_t SM_Fx_Range(ADIA_Instance_t *instance, int64_t value, int64_t low, int64_t high, int64_t kept)',
+    '{',
+    '    int64_t result = kept;',
+    '    if (instance->error_status == SM_ERR_NONE) {',
+    '        if ((value >= low) && (value <= high)) {',
+    '            result = value;',
+    '        } else {',
+    '            instance->error_status = SM_ERR_RANGE;',
+    '        }',
+    '    }',
+    '    return result;',
+    '}',
+    '',
+  ],
+  SM_Fx_Index: [
+    '/* A fixed-point subscript, truncated toward zero; outside 0 .. size - 1 latches SM_ERR_INDEX and gives 0. */',
+    'uint32_t SM_Fx_Index(ADIA_Instance_t *instance, int64_t stored, int64_t one, uint32_t size)',
+    '{',
+    '    uint32_t result = 0U;',
+    '    if ((stored > (-one)) && (stored < (one * (int64_t)size))) {',
+    '        result = (uint32_t)(stored / one);',
+    '    } else if (instance->error_status == SM_ERR_NONE) {',
+    '        instance->error_status = SM_ERR_INDEX;',
+    '    } else {',
+    '        /* The first fault is kept. */',
+    '    }',
+    '    return result;',
+    '}',
+    '',
+  ],
+};
+
+/** The declaration of an int64_t helper: its definition line. */
+const fixedPrototype = (name: string): string => `${FIXED_HELPERS[name].find((row) => row.includes(` ${name}(`))!};`;
+
 const ARITHMETIC_HELPERS: Readonly<Record<string, readonly string[]>> = {
+  ...FIXED_HELPERS,
   SM_Saturate: [
   '/* A finite value limited to the range of its integer target. The caller truncates. */',
   'double SM_Saturate(double value, double minimum, double maximum)',
@@ -3082,6 +3214,7 @@ export const modelNeedsGuardedArithmetic = (ir: SemanticModel): boolean => {
     ...Object.values(ir.transitions).flatMap((transition) => [...transition.actions, ...(transition.conditionActions ?? [])]),
   ];
   return modelHasDivision(ir)
+    || usesFixedPoint(ir)
     || usesArrays(ir)
     || calledFunctions(ir).length > 0
     || usesRangeErrors(ir)
@@ -3693,9 +3826,10 @@ export const generateCArtifacts = (
   ir: SemanticModel,
   options: CGeneratorOptions = {},
 ): CGeneratorResult => {
+  const fixed = usesFixedPoint(ir);
   const newOperators = usesNewOperators(ir);
   const guarded = modelNeedsGuardedArithmetic(ir);
-  const result = withStoreProof(newOperators, () => withGuardedDivision(guarded, () => {
+  const result = withFixedPoint(fixed, () => withStoreProof(newOperators, () => withGuardedDivision(guarded, () => {
     // Callees first: a function latches by what it does itself or through one it calls.
     latchingFunctions = [];
     for (const item of calledFunctions(ir)) {
@@ -3715,10 +3849,11 @@ export const generateCArtifacts = (
     } finally {
       latchingFunctions = [];
     }
-  }));
+  })));
   // ISO C90 only: no <stdint.h>/<stdbool.h>, one width-correct type header, C90 math replacements.
   const settled = newOperators ? withoutSettledFaultTests(result.files, usesRangeErrors(ir) || usesArrays(ir), usesArrays(ir)) : result.files;
-  const files = ir.verification.cStandard === 'c90' ? portFilesToC90(settled) : settled;
+  const lean = fixed ? withoutUnusedChannelValues(withoutUnusedMathHeaders(withUnusedInstanceNamed(settled))) : settled;
+  const files = ir.verification.cStandard === 'c90' ? portFilesToC90(lean) : lean;
   const banneredFiles = withBanners(ir, files);
   // Assessment work products of the verification package: rendered last, so their line numbers are those exported.
   const workProducts = options.includeVerificationPackage && !options.diagnosticsOnly && options.platform !== 'autosar'
@@ -3745,6 +3880,33 @@ const withBanners = (ir: SemanticModel, files: readonly GeneratedCFile[]): Gener
     return { ...file, content: `${banner}${file.content}` };
   });
 };
+
+/** Once the settled tests are removed, a function may no longer use its instance: it is then named, as -Werror needs. */
+const withUnusedInstanceNamed = (files: GeneratedCFile[]): GeneratedCFile[] => files.map((file) => {
+  if (!/(^|\/)sm_(core|user_logic)\.c$/.test(file.name)) return file;
+  const content = file.content.replace(/^([^\n]*\bADIA_Instance_t \*instance\b[^\n]*\)\n\{\n)([\s\S]*?)(?=^\}$)/gm,
+    (match, head: string, body: string) => (/\binstance\b/.test(body) ? match : `${head}    (void)instance;\n${body}`));
+  return { ...file, content };
+});
+
+/** Channel access by value is declared with double; code of a fixed-point chart without such mappings does not call it. */
+const withoutUnusedChannelValues = (files: GeneratedCFile[]): GeneratedCFile[] => {
+  const called = files.some((file) => /(^|\/)sm_\w+\.c$/.test(file.name)
+    && /\bMCAL_(?:Read|Write)ChannelValue\(/.test(file.content));
+  return called ? files : files.map((file) => (/(^|\/)mcal_dio\.h$/.test(file.name)
+    ? { ...file, content: file.content.replace(/^.*\bMCAL_(?:Read|Write)ChannelValue\(.*\n/gm, '') } : file));
+};
+
+/** A chart with fixed point includes <math.h> and <float.h> only where the code uses them (integer code needs neither). */
+const withoutUnusedMathHeaders = (files: GeneratedCFile[]): GeneratedCFile[] => files.map((file) => {
+  const code = file.content.replace(/\/\*[\s\S]*?\*\//g, ' ');
+  let content = file.content;
+  if (!/\b(?:sin|cos|exp|sqrt|fabs|fmod|trunc|tan|log|pow|atan2|floor|ceil|isfinite|isnan|isinf|SM_isfinite)\s*\(|\b(?:HUGE_VAL|NAN|INFINITY)\b/.test(code)) {
+    content = content.replace('#include <math.h>\n', '');
+  }
+  if (!/\b(?:FLT|DBL)_(?:MAX|MIN|EPSILON)\b/.test(code)) content = content.replace('#include <float.h>\n', '');
+  return content === file.content ? file : { ...file, content };
+});
 
 const withoutSettledFaultTests = (files: GeneratedCFile[], casesBreak: boolean, dispatchExclusive: boolean): GeneratedCFile[] => {
   const sources = files.filter((file) => /(^|\/)sm_(core|user_logic)\.c$/.test(file.name));

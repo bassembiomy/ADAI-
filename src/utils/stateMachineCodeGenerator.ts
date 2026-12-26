@@ -1,4 +1,5 @@
 import { portFilesToC90 } from './stateMachine/smC90Portability';
+import { entryType } from './stateMachine/smFixedPoint';
 import { isValidSize, parseArrayInitial } from './stateMachine/smArrays';
 import { withoutEnumLiterals } from './stateMachine/smData';
 import { v4 as uuidv4 } from 'uuid';
@@ -41,20 +42,23 @@ export const getCTimeType = (type: VariableType): string => {
 
 /* Validates a user-supplied initial value against its declared variable type.
  * Returns a normalized C literal string, or null when invalid. */
-export const validateInitialValue = (v: { type: VariableType; initialValue?: string; size?: number[] }): string | null => {
+export const validateInitialValue = (
+  v: { type: VariableType; initialValue?: string; size?: number[]; fractionLength?: number },
+): string | null => {
   const raw = (v.initialValue ?? '').trim();
   // An array: one value for all elements, or the elements in MATLAB notation.
-  if (v.size !== undefined) return isValidSize(v.size) && parseArrayInitial(raw, v.size, v.type) !== null ? raw : null;
+  if (v.size !== undefined) return isValidSize(v.size) && parseArrayInitial(raw, v.size, entryType(v)) !== null ? raw : null;
   if (v.type === 'bool') {
     if (raw === '' || raw === '0' || raw === 'false') return 'false';
     if (raw === '1' || raw === 'true') return 'true';
     return null;
   }
   const isUnsigned = ['uint', 'uint8', 'uint16', 'uint32', 'uint64'].includes(v.type);
-  const isFloat = ['float', 'single', 'double'].includes(v.type);
+  const isFloat = ['float', 'single', 'double'].includes(entryType(v));
   if (isFloat) {
     const floatRaw = raw.replace(/[fF]$/, '');
     if (!/^-?(\d+(\.\d+)?|\.\d+)([eE][+-]?\d+)?$/.test(floatRaw)) return null;
+    if (isUnsigned && floatRaw.startsWith('-')) return null;
     return raw;
   }
   /* Integer types: decimal or hex literal */

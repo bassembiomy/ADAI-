@@ -6,7 +6,8 @@ import {
   functionUse, newFunction, renameFunction, renameFunctionData, type FunctionChart,
 } from '../../utils/stateMachine/smFunctionEdits';
 import { FUNCTION_DATA_TYPES } from '../../utils/stateMachine/smFunctionValidator';
-import { CAPTION, FIELD } from './VariableSettings';
+import { canHaveFraction, fixedDescription, fractionOf, isValidFraction, withoutUnusableFraction } from '../../utils/stateMachine/smFixedPoint';
+import { CAPTION, FIELD, NumberField } from './VariableSettings';
 
 /** A name field that applies a usable name as it is typed and returns to the last one on leaving. */
 const NameField = ({ label, value, onRename, onStart }: {
@@ -76,9 +77,20 @@ export const FunctionsPanel = ({ chart, onChange, onBeforeChange, onRefuse, onOp
     update((locals.length > 0 ? { ...rest, locals } : rest) as SMFunctionDef);
   };
 
+  /** The same data with another fraction length, in the inputs, the output or the locals. */
+  const setFraction = (item: SMFunctionDef, name: string, fractionLength: number | undefined): void => {
+    const apply = <T extends SMFunctionData>(data: T): T => (data.name === name
+      ? withoutUnusableFraction({ ...data, fractionLength: fractionLength ?? 0 }) : data);
+    update({
+      ...item, inputs: item.inputs.map(apply), output: apply(item.output),
+      ...(item.locals === undefined ? {} : { locals: item.locals.map(apply) }),
+    } as SMFunctionDef);
+  };
+
   const dataRow = (item: SMFunctionDef, entry: SMFunctionData, caption: string, key: number,
     onType: (type: VariableType) => void, onRemove?: () => void) => (
-    <div key={key} className="flex gap-1 min-w-0">
+    <div key={key} className="space-y-1 min-w-0">
+    <div className="flex gap-1 min-w-0">
       <div className="flex-1 min-w-0">
         <NameField label={`${caption} name`} value={entry.name} onStart={onBeforeChange}
           onRename={(name) => renameData(item, entry.name, name)} />
@@ -87,6 +99,21 @@ export const FunctionsPanel = ({ chart, onChange, onBeforeChange, onRefuse, onOp
       {onRemove
         ? <button type="button" aria-label={`Remove ${entry.name}`} className={REMOVE} onClick={onRemove}>×</button>
         : <span className="w-5 shrink-0" />}
+    </div>
+    <div className="flex items-center gap-1 min-w-0">
+      <span className={`${CAPTION} shrink-0`} aria-hidden="true">Fraction</span>
+      <div className="w-10 shrink-0">
+        <NumberField label={`Fraction length of ${entry.name}`} integer placeholder="0" value={entry.fractionLength}
+          disabled={!canHaveFraction(entry.type)}
+          onCommit={(value) => { if (isValidFraction(value)) setFraction(item, entry.name, value); }} />
+      </div>
+      {fractionOf(entry) > 0 && canHaveFraction(entry.type) && (
+        <span className="min-w-0 truncate text-[9px] font-mono text-[#888]"
+          title={`resolution ${fixedDescription(entry.type, fractionOf(entry)).resolution}, range ${fixedDescription(entry.type, fractionOf(entry)).range}`}>
+          {fixedDescription(entry.type, fractionOf(entry)).name}
+        </span>
+      )}
+    </div>
     </div>
   );
 
@@ -119,7 +146,7 @@ export const FunctionsPanel = ({ chart, onChange, onBeforeChange, onRefuse, onOp
 
           <span className={CAPTION}>Inputs</span>
           {item.inputs.map((entry, index) => dataRow(item, entry, 'Input', index,
-            (type) => update({ ...item, inputs: item.inputs.map((input, at) => (at === index ? { ...input, type } : input)) }),
+            (type) => update({ ...item, inputs: item.inputs.map((input, at) => (at === index ? withoutUnusableFraction({ ...input, type }) : input)) }),
             () => update({ ...item, inputs: item.inputs.filter((_, at) => at !== index) })))}
           <button type="button" className={ADD}
             onClick={() => update({ ...item, inputs: [...item.inputs, { name: nextName(item, 'u'), type: 'int32' }] })}>
@@ -127,13 +154,13 @@ export const FunctionsPanel = ({ chart, onChange, onBeforeChange, onRefuse, onOp
           </button>
 
           <span className={CAPTION}>Output</span>
-          {dataRow(item, item.output, 'Output', 0, (type) => update({ ...item, output: { ...item.output, type } }))}
+          {dataRow(item, item.output, 'Output', 0, (type) => update({ ...item, output: withoutUnusableFraction({ ...item.output, type }) }))}
 
           <span className={CAPTION}>Local variables</span>
           {(item.locals ?? []).map((entry, index) => (
             <div key={index} className="space-y-1">
               {dataRow(item, entry, 'Local', 0,
-                (type) => setLocals(item, item.locals!.map((local, at) => (at === index ? { ...local, type } : local))),
+                (type) => setLocals(item, item.locals!.map((local, at) => (at === index ? withoutUnusableFraction({ ...local, type }) : local))),
                 () => setLocals(item, item.locals!.filter((_, at) => at !== index)))}
               <input aria-label={`Initial value of ${entry.name}`} className={FIELD} value={entry.initialValue}
                 placeholder="Initial value" onFocus={onBeforeChange}

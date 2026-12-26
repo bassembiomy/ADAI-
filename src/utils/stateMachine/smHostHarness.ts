@@ -1,3 +1,4 @@
+import { realScale } from './smFixedPoint';
 import type { SemanticModel } from './smSemanticModel';
 import { elementCount, elementSuffix } from './smArrays';
 import { cVariableRef } from './smData';
@@ -17,9 +18,9 @@ export const renderHostSmokeHarness = (ir: SemanticModel, vectorCount = 1): stri
     ? ', ' + vars.flatMap((v) => {
         const reference = cVariableRef(v, 'instance.');
         if (v.dimensions !== undefined) {
-          return Array.from({ length: elementCount(v.dimensions) }, (_, at) => `(double)(${reference}${elementSuffix(v.dimensions!, at)})`);
+          return Array.from({ length: elementCount(v.dimensions) }, (_, at) => `(double)(${reference}${elementSuffix(v.dimensions!, at)})${realScale(v)}`);
         }
-        return [v.type === 'bool' ? `(${reference} ? "true" : "false")` : `(double)(${reference})`];
+        return [v.type === 'bool' ? `(${reference} ? "true" : "false")` : `(double)(${reference})${realScale(v)}`];
       }).join(', ')
     : '';
 

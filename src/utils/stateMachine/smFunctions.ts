@@ -9,11 +9,17 @@ import { expressionNodes, type ExpressionNode, type FunctionSignatures } from '.
 import { flowLoops, segmentsOfJunction } from './smFlow';
 import type { SemanticFunction, SemanticModel } from './smSemanticModel';
 import { actionExpressions } from './smArrays';
+import { fractionOf } from './smFixedPoint';
 
 export const functionSignatures = (functions: readonly SMFunctionDef[] | undefined): FunctionSignatures =>
-  new Map((functions ?? []).map((item) => [String(item.name), {
-    inputs: (item.inputs ?? []).map((input) => input.type), output: item.output?.type,
-  }]));
+  new Map((functions ?? []).map((item) => {
+    const inputFractions = (item.inputs ?? []).map((input) => fractionOf(input));
+    return [String(item.name), {
+      inputs: (item.inputs ?? []).map((input) => input.type), output: item.output?.type,
+      ...(inputFractions.some((fraction) => fraction > 0) ? { inputFractions } : {}),
+      ...(fractionOf(item.output) > 0 ? { fraction: item.output.fractionLength } : {}),
+    }];
+  }));
 
 /** The model a function body runs on: its own data and flow chart in front of the chart's data. */
 export const functionModel = (ir: SemanticModel, name: string): SemanticModel => {

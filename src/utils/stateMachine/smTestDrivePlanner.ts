@@ -1,3 +1,4 @@
+import { fractionOf, usesFixedPoint } from './smFixedPoint';
 import { isCalibration, outOfRange } from './smData';
 import { nodeReferences, referenceVariable, singleReference, splitReference, writeData } from './smArrays';
 import { expressionChildren, expressionNodes, type ExpressionNode } from './smExpressions';
@@ -170,6 +171,8 @@ export const createDrivePlanner = (ir: SemanticModel) => {
     else if (variable.type === 'bool') list = [true, false];
     else {
       const integer = variable.type !== 'float' && variable.type !== 'double';
+      const fraction = fractionOf(variable);
+      const scale = 2 ** fraction;
       const raw: number[] = [];
       for (const c of constants.get(variableId) ?? []) raw.push(c, c + 1, c - 1);
       if (variable.minimum !== undefined) raw.push(variable.minimum);
@@ -178,9 +181,9 @@ export const createDrivePlanner = (ir: SemanticModel) => {
       const seen = new Set<number>();
       list = [];
       for (const r of raw) {
-        const v = integer ? Math.round(r) : r;
+        const v = integer ? Math.round(r * scale) / scale : r;
         // Only values the variable can hold (C would convert any other one).
-        if (!seen.has(v) && !outOfRange(v, variable) && (!integer || coerceSemanticValue(v, variable.type, 'saturate') === v)) {
+        if (!seen.has(v) && !outOfRange(v, variable) && (!integer || coerceSemanticValue(v, variable.type, 'saturate', fraction) === v)) {
           seen.add(v);
           list.push(v);
         }
@@ -580,16 +583,46 @@ export const createDrivePlanner = (ir: SemanticModel) => {
     return node.kind === 'unary' ? comparisonsOf(node.operand) : [];
   };
 
+  const representable = (variableId: string, value: number): boolean => coerceSemanticValue(
+    value, variableOf(variableId)!.type, 'saturate', fractionOf(variableOf(variableId))) === value;
+
   /** The values at a threshold: the neighbours the variable's type can tell apart from it, and itself. */
   let boundedTransitions = 0;
   const around = (variableId: string, value: number): number[] => {
     const type = variableOf(variableId)!.type;
     if (type !== 'float' && type !== 'double') {
       // Only values the type holds: there is nothing below zero of an unsigned variable.
-      return [value - 1, value, value + 1].filter((v) => coerceSemanticValue(v, type, 'saturate') === v);
+      const fraction = fractionOf(variableOf(variableId));
+      const step = 2 ** -fraction;
+      return [value - step, value, value + step].filter((v) => coerceSemanticValue(v, type, 'saturate', fraction) === v);
     }
     const distance = Math.max(1, Math.abs(value)) * 2 ** (type === 'float' ? -20 : -40);
     return [value - distance, value, value + distance].map((v) => (type === 'float' ? Math.fround(v) : v));
+  };
+
+  /**
+   * Fixed point: `x < -c` and `x / c > k` put the threshold of `x` at -c and at k * c. A truncated quotient changes only
+   * every `step` of x, so the values that far on each side of the threshold are needed as well.
+   */
+  const scaledThreshold = (left: ExpressionNode, right: ExpressionNode): { name: string; value: number; step: number } | null => {
+    const known = (node: ExpressionNode): number | null => {
+      if (node.kind !== 'unary' || node.operator !== '-') return literalOf(node, calibrated);
+      const inner = literalOf(node.operand, calibrated);
+      return inner === null ? null : -inner;
+    };
+    for (const [side, other] of [[left, right], [right, left]]) {
+      const bound = known(other);
+      if (bound === null) continue;
+      const name = singleReference(side);
+      if (name !== null) return writable(name) && literalOf(other, calibrated) === null ? { name, value: bound, step: 0 } : null;
+      if (side.kind !== 'binary' || side.operator !== '/') continue;
+      const dividend = singleReference(side.left);
+      const divisor = known(side.right);
+      if (dividend === null || divisor === null || !writable(dividend)) continue;
+      const by = side.right.kind === 'variable' ? fractionOf(variableOf(side.right.name)) : 0;
+      return { name: dividend, value: bound * divisor, step: Math.abs(divisor) * 2 ** (by - fractionOf(variableOf(dividend))) };
+    }
+    return null;
   };
 
   /** Active configuration after `ops` from a fresh instance; null when the sequence faults. */
@@ -616,21 +649,26 @@ export const createDrivePlanner = (ir: SemanticModel) => {
       const leftName = singleReference(left);
       const rightName = singleReference(right);
       const name = leftName !== null && writable(leftName) ? leftName : rightName !== null && writable(rightName) ? rightName : null;
-      if (name === null || variableOf(name)!.type === 'bool') continue;
+      if (name !== null && variableOf(name)!.type === 'bool') continue;
+      const constant = usesFixedPoint(ir) ? scaledThreshold(left, right) : null;
+      if (name === null && constant === null) continue;
       const other = name === leftName ? right : left;
       const otherName = singleReference(other);
       for (const base of bases) {
         const head = base.slice(0, base.length - triggerLength);
         const tail = base.slice(base.length - triggerLength);
-        let threshold = literalOf(other, calibrated);
+        let threshold = constant === null ? literalOf(other, calibrated) : constant.value;
+        const target = constant === null ? name! : constant.name;
         let held: SMTestOperation[] = [];
         if (threshold === null && otherName !== null && variableOf(otherName)?.type !== 'bool') {
           threshold = 1;
           held = [{ kind: 'set-variable', variableId: otherName, value: threshold }];
         }
         if (threshold === null) break;
-        const vectors = around(name, threshold).map((value): SMTestOperation[] =>
-          [...head, ...held, { kind: 'set-variable', variableId: name, value }, ...tail]);
+        const steps = constant === null || constant.step === 0 ? []
+          : [threshold - constant.step, threshold + constant.step].filter((v) => representable(target, v));
+        const vectors = [...around(target, threshold), ...steps].map((value): SMTestOperation[] =>
+          [...head, ...held, { kind: 'set-variable', variableId: target, value }, ...tail]);
         if (new Set(vectors.map(outcome)).size > 1) {
           out.push(...vectors);
           break;
