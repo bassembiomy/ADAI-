@@ -81,4 +81,4 @@ What Stateflow cannot take over as it is, and what the script does instead:
 **Difference found while preparing it.** A state with its own history junction that is entered through its parent (a default
 transition, the history of the parent, or as a region of a parallel state) starts with its default substate in ADIA; Stateflow uses the
 history junction in every entry that does not name a substate. ADIA follows UML here, where a history is used only by a transition that ends at it. The chart
-avoids the case; the engine is not changed.
+avoids the case; the engine is not changed. (The Stateflow side is taken from its documentation; it has not been measured.)
