@@ -50,6 +50,7 @@ describe('FP-1 the values measured in Stateflow R2026b', () => {
     ['a + b', [a, b], ['int16', 8], 1.6015625], ['a - b', [a, b], ['int16', 8], 5], ['a * b', [a, b], ['int16', 8], -5.609375], ['a / b', [a, b], ['int16', 8], -1],
     ['c + d', [c, d], ['int16', 6], -2.484375], ['c * d', [c, d], ['int32', 12], -14.0986328125], ['d', [d], ['int8', 3], 2.625], ['c', [c], ['int16', 0], -6],
     ['p + q', [Q('p', 'int16', 8, '120.5'), Q('q', 'int16', 8, '100.25')], ['int16', 8], 127.99609375],
+    ['p * q', [Q('p', 'int16', 8, '120.5'), Q('q', 'int16', 8, '100.25')], ['int16', 8], 127.99609375],
     ['q - p', [Q('p', 'int16', 8, '120.5'), Q('q', 'int16', 8, '-100')], ['uint16', 8], 0],
   ] as Array<[string, unknown[], [string, number], number]>)('%s', (text, variables, [type, fraction], expected) => {
     expect(one([...variables, fraction === 0 ? V('r', type) : Q('r', type, fraction)], `r = ${text};`).values.r).toBe(expected);
@@ -57,6 +58,11 @@ describe('FP-1 the values measured in Stateflow R2026b', () => {
   it('comparison keeps the finer scaling', () => {
     expect(runBoth(pair([Q('a', 'int16', 4, '1.5'), Q('b', 'int16', 12, '1.500244140625')], '', 'a < b'), ['tick'])[1].active).toBe('B');
     expect(runBoth(pair([Q('a', 'int16', 4, '1.5'), Q('b', 'int16', 12, '1.5')], '', 'a == b && !(a < b)'), ['tick'])[1].active).toBe('B');
+  }, 60_000);
+  it('comparison with a decimal and with an integer literal', () => {
+    const flag = (name: string) => V(name, 'bool', 'false');
+    expect(one([Q('a', 'int16', 4, '1.5'), Q('b', 'int16', 12, '1.500244140625'), flag('p'), flag('r'), flag('w')],
+      'p = a < b; r = a == 1.5; w = a > 1;').values).toMatchObject({ p: 1, r: 1, w: 1 });
   }, 60_000);
 });
 

@@ -165,7 +165,9 @@ atomic subcharts, variable-size data, undirected or recursive broadcasts, Moore 
   `verification/certification_workproducts.md`, whose list of unsupported features was wrong; no code hash changed).
 - Found in WP-8 and corrected: Validate reported a syntax error for `elapsed(sec)` and `every(n, tick)`; a MISRA 10.8 finding in the
   index of a chart with arrays and fixed point.
-- **Next: the user runs the MATLAB script (57 charts); a difference is a finding to correct.**
+- 2026-12-26 **the user ran the MATLAB script in R2026b: 57 charts, 53 same, 0 different, 4 for information** (their values equal ADIA's,
+  tests FP-1 and DS-3). No finding. Details: `docs/state-machine/stateflow-reference-R2026b.md`, "Second run".
+- **WP-0 to WP-8 are complete; nothing is open in this plan.**
 
 ### Known limits
 - Not supported: see "Not planned", arrays of enumerations, enumerations or arrays as function inputs, outputs and locals.

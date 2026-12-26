@@ -104,6 +104,15 @@ describe('DS-3 enumerations', () => {
     const frames = runBoth(model('o = m; n = n + 1;', 'm == Mode.Cool && o != Mode.Off'), ['tick', { m: 5 }, { m: -2 }]);
     expect(frames.map((f) => [f.active, f.values.o])).toEqual([['A', 0], ['A', 0], ['A', 5], ['B', 5]]);
   }, 60_000);
+  it('the chart `enumeration` of the Stateflow reference run', () => {
+    const chart = M(
+      [S('A', { autostart: true, during: 'm = Mode.Heat; h = m == Mode.Heat;' }), S('B', { priority: 2, entry: 'm = Mode.Cool; q = 1;' })],
+      [T('t', 'A', 'B', { condition: 'm == Mode.Heat && x == 1' })],
+      [V('x', 'int32', '0', { scope: 'input' }), E('m', 'Mode.Heat'), V('q'), V('h', 'bool', 'false')],
+      [L('root', null, 'OR', ['A', 'B'])], [], { enumTypes: [Mode] });
+    const frames = runBoth(chart, [{ x: 1 }, { x: 1 }]);
+    expect(frames.map((f) => [f.values.q, f.values.h])).toEqual([[0, 0], [1, 0], [1, 0]]);
+  }, 60_000);
   it('an input with no literal of the type latches the range error before anything runs', () => {
     expect(runBoth(model('n = n + 1;'), ['tick', { m: 1 }])[2]).toMatchObject({ fault: true, values: { n: 1 } });
   }, 60_000);

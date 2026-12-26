@@ -12,7 +12,7 @@ Tick 10 ms, C action language. The expected values were written before the run.
 The four differences are not a finding about the operators: in `every_restart_long` the entry counter stays 1, so the
 external self-transition of the script never ran (it was drawn without a midpoint outside the state; in `every_flow_restart`
 the execution order was also wrong). The restart itself is confirmed by `every_restart_other_state`. **Open: the restart by an
-external self-transition; the script is corrected and has not been run again.**
+external self-transition; the script is corrected (closed by the second run, below).**
 
 ## Fixed point (input for WP-7)
 
@@ -29,11 +29,26 @@ external self-transition; the script is corrected and has not been run again.**
 | negative into unsigned Q8 | -100 - 120.5 | 0 | saturates at zero |
 | a < b, Q4 against Q12 | 1.5, 1.500244140625 | true | compared without loss of the finer scaling |
 
-One sample per rule: WP-7 needs more operands (signs, ties, 32 bit) before the rules count as proven.
+One sample per rule; the second run below adds more operands (71 values).
 
-## Second run (pending)
+## Second run (2026-12-26)
 
-The script now has 57 charts: the 38 above (with corrections) and 19 for scope, enumerations, functions, truth tables, arrays, events with
-`send` and fixed point (71 fixed-point values with exact expected results). ADIA gives the expected value in all of the new charts that
-were compared with it (all but `enumeration`). **Not yet run in Stateflow; until then these rules rest on the documentation and on the
-samples of the first run.**
+The script with 57 charts, run by the user in the same release (26.2.0.3468271, R2026b Update 2):
+**53 same, 0 different, 4 for information, 0 not run.** The results are the output of the Command Window sent by the user.
+
+- The four charts that differed in the first run are the same now that the script draws the external self-transition correctly
+  (`every_restarts_on_entry`, `every_restart_long`, `every_flow_restart`, `on_after_restart`). The open point of the first run, the
+  restart by an external self-transition, is closed: it restarts the counts, as in ADIA.
+- `every_condition_restart` (did not parse in the first run) is not in the script any more.
+- The 19 new charts are all the same: scope_constant, enumeration, function_loop, function_saturates, truth_table, array_elements,
+  array_copy, send_is_immediate, receiver_runs_twice, on_event_after_during, fix_add, fix_sub, fix_mul, fix_div, fix_convert,
+  fix_from_double, fix_mixed, fix_functions, fix_order (71 fixed-point values).
+- The four charts for information (`fixpt_q8`, `fixpt_mixed_scaling`, `fixpt_saturation`, `fixpt_compare`) gave the values of the
+  table above again. The script compares nothing in them; ADIA gives the same values in simulation and C (`stateflowFixedPoint` FP-1).
+  `enumeration`, the one new chart that had not been compared with ADIA before, is now a test too (`stateflowDataScope` DS-3).
+- `every_flow_restart` carries the note "transition 4 has order 1, wanted 2". That is the inner transition of `P`;
+  the script numbered it after the outer one, and Stateflow seems to number the two kinds apart. The result is the same, so the
+  note is not a finding.
+
+What the run does not show: the C that Embedded Coder generates was not compared, only the simulation; and the charts are small
+samples of each rule, not a proof for every chart.
