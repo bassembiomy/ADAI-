@@ -165,6 +165,14 @@ describe('FP-3 faults, policies, mixtures', () => {
   }, 60_000);
 });
 
+describe('FP-3b a fault inside a call', () => {
+  it('stores nothing, also when the value is the call alone', () => {
+    const inverse = F('inverse', [['u', 'int32']], ['h', 'int32'], [J('a', 'junction', { autostart: true }), J('b')], [T('1', 'a', 'b', { conditionAction: 'h = 7; h = h / u;' })]);
+    const last = runBoth(pair([Q('q', 'int16', 8, '1.5'), V('z', 'int32', '4'), V('n')], 'z = inverse(n);', 'false', { functions: [inverse] }), ['tick', 'tick']).at(-1)!;
+    expect([last.fault, last.values.z]).toEqual([true, 4]);
+  }, 60_000);
+});
+
 describe('FP-4 refused, file and C', () => {
   it('declarations', () => {
     for (const [type, f] of [['double', 4], ['bool', 2], ['int64', 4], ['int16', 32], ['int16', -1], ['int16', 1.5]] as const) refused(pair([Q('q', type, f)], ''), /q/);

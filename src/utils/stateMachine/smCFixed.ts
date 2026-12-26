@@ -191,8 +191,8 @@ export const renderFixedStore = (
       return guarded(`(${cType})(${int64Literal(stored)})`);
     }
   }
-  const leaf = value.kind === 'variable' || value.kind === 'userCall';
-  if (leaf && converted.plain && kindOf(value, renderer.variables).kind === 'fixed') {
+  // (A call can latch a fault itself: its result is tested after it, below.)
+  if (value.kind === 'variable' && converted.plain && kindOf(value, renderer.variables).kind === 'fixed') {
     return guarded(`(${cType})(${converted.text})`);
   }
   return [

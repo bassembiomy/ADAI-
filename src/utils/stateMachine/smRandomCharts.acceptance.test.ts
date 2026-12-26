@@ -27,7 +27,7 @@ const DATA = {
 interface Chart { model: ReturnType<typeof M>; ops: Op[] }
 type Any = Record<string, any>;
 
-const randomChart = (seed: number, temporal: boolean, faulting = false, flow = false, data = false, sends = false): Chart => {
+const randomChart = (seed: number, temporal: boolean, faulting = false, flow = false, data = false, sends = false, fixed = false): Chart => {
   let state = seed;
   const r = (n: number): number => { state = (Math.imul(state, 1103515245) + 12345) & 0x7fffffff; return (state >> 8) % n; };
   const states: Any[] = []; const layers: Any[] = []; const junctions: Any[] = []; const transitions: Any[] = [];
@@ -76,10 +76,18 @@ const randomChart = (seed: number, temporal: boolean, faulting = false, flow = f
     const right = common ? to[to.indexOf(common) - 1] : to.at(-1);
     return Boolean(left && right && left !== right && layerOf(left) === layerOf(right) && layerOf(left).decomposition === 'AND');
   };
+  if (fixed) {
+    for (const item of states) {
+      if (r(2) === 0) continue;
+      const field = ['entry', 'during', 'exit'][r(3)];
+      item[field] = `${item[field]} ${['q = q + x / 4 - p;', 'p = q * 0.25;', 'p = p + 3; q = q - p;', 'big = q * p + big / 2;', 'q = abs(big) - y;', 'z = q / 3;',
+        faulting ? 'q = v;' : 'q = -p;', faulting ? 'q = p / (x % 9);' : 'q = p / 7;'][r(8)]}`;
+    }
+  }
   const old = ['x % 3 == 0', 'x % 5 < 2', 'y > 1', 'true', 'x % 7 == y'];
   const fresh = () => [`before(${1 + r(4)}, tick)`, `every(${1 + r(3)}, tick) && x % 2 == 0`, `in(s${r(states.length)})`,
     'hasChanged(y)', `hasChangedTo(y, ${r(4)})`, `max(x, y) % ${2 + r(3)} == 0`, 'temporalCount(msec) == 20'][r(7)];
-  const guard = () => (faulting && r(5) === 0 ? ['v > 2', `x / (x % ${5 + r(9)}) > 1`, 'log(v) > 1', 'min(v, 3) > 1',
+  const guard = () => (fixed && r(4) === 0 ? ['q > p', 'q * 2 < 1.5', 'big + q >= x', 'p != 2'][r(4)] : faulting && r(5) === 0 ? ['v > 2', `x / (x % ${5 + r(9)}) > 1`, 'log(v) > 1', 'min(v, 3) > 1',
     `a[x % ${5 + r(4)}] > 3`, 'inverse(x % 9) > 2', 'mode == Mode.On', 'x > 4 && a[y] < 3 || total(y) > 2'][data && r(3) > 0 ? 4 + r(4) : r(4)]
     : temporal && r(2) === 0 ? fresh() : old[r(5)]);
   for (let i = 0, n = 4 + r(6); i < n; i += 1) {
@@ -153,21 +161,24 @@ const randomChart = (seed: number, temporal: boolean, faulting = false, flow = f
   }
   return { model: M(states, transitions, [V('x'), V('y'), V('z'), ...(faulting ? [V('v', 'double', '1'), V('w', 'double')] : []),
     ...(data ? [V('a', 'int16', '[1 2 3 4 5]', { size: [5] }), V('b', 'uint8', '0', { size: [5] }), V('m', 'int32', '0', { size: [2, 3] }),
-      V('bounded', 'int32', '0', { maximum: 60 }), V('mode', 'int32', 'Mode.Off', { enumType: 'Mode' })] : [])], layers, junctions, data ? DATA : {}), ops };
+      V('bounded', 'int32', '0', { maximum: 60 }), V('mode', 'int32', 'Mode.Off', { enumType: 'Mode' })] : []),
+    ...(fixed ? [V('q', 'int16', '1.5', { fractionLength: 8 }), V('p', 'uint8', '0.25', { fractionLength: 4, ...(faulting ? { overflowPolicy: 'error' } : {}) }),
+      V('big', 'int32', '-2.75', { fractionLength: 12 })] : [])], layers, junctions, data ? DATA : {}), ops };
 };
 
-describe.each([['without new features', false, false, false, false, false], ['with temporal operators, queries and functions', true, false, false, false, false],
-  ['with new operators, faulting arithmetic and non-finite inputs', true, true, false, false, false],
-  ['with condition actions and flow charts', false, false, true, false, false],
-  ['with condition actions, new operators and faults', true, true, true, false, false],
-  ['with arrays, functions, ranges, enumerations and faults', true, true, true, true, false],
-  ['with event actions, send and new operators', true, false, false, false, true], ['with everything', true, true, true, true, true]] as const)('random charts %s', (_name, temporal, faulting, flow, data, sends) => {
+describe.each([['without new features', false, false, false, false, false, false], ['with temporal operators, queries and functions', true, false, false, false, false, false],
+  ['with new operators, faulting arithmetic and non-finite inputs', true, true, false, false, false, false],
+  ['with condition actions and flow charts', false, false, true, false, false, false],
+  ['with condition actions, new operators and faults', true, true, true, false, false, false],
+  ['with arrays, functions, ranges, enumerations and faults', true, true, true, true, false, false],
+  ['with event actions, send and new operators', true, false, false, false, true, false], ['with fixed point', false, false, false, false, false, true],
+  ['with everything', true, true, true, true, true, true]] as const)('random charts %s', (_name, temporal, faulting, flow, data, sends, fixed) => {
   it(`${COUNT} accepted charts give the same result in simulation and C`, () => {
     let accepted = 0;
     let refused = 0;
     let faulted = 0;
     for (let k = 0; accepted < COUNT; k += 1) {
-      const { model, ops } = randomChart(SEED + k * 7919, temporal, faulting, flow, data, sends);
+      const { model, ops } = randomChart(SEED + k * 7919, temporal, faulting, flow, data, sends, fixed);
       if (front(model).ir === undefined) {
         refused += 1; if (process.env.SM_DEBUG) console.log(front(model).errors.slice(0, 2).map((e) => e.message).join(' | '));
         expect(refused, 'too many refused charts: the generator makes invalid ones').toBeLessThan(COUNT + 20);
@@ -175,7 +186,7 @@ describe.each([['without new features', false, false, false, false, false], ['wi
       }
       accepted += 1;
       const label = `seed ${SEED + k * 7919}`;
-      const directory = join(workspace.directory, `${sends ? 's' : ''}${data ? 'd' : ''}${flow ? 'c' : ''}${faulting ? 'f' : temporal ? 't' : 'p'}${k}`);
+      const directory = join(workspace.directory, `${fixed ? 'x' : ''}${sends ? 's' : ''}${data ? 'd' : ''}${flow ? 'c' : ''}${faulting ? 'f' : temporal ? 't' : 'p'}${k}`);
       const simulated = comparable(simulate(model, ops));
       if (simulated.some((frame) => frame.fault)) faulted += 1;
       expect(comparable(execute(directory, model, ops)), label).toEqual(simulated);
