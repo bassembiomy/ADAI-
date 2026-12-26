@@ -30,3 +30,10 @@ external self-transition; the script is corrected and has not been run again.**
 | a < b, Q4 against Q12 | 1.5, 1.500244140625 | true | compared without loss of the finer scaling |
 
 One sample per rule: WP-7 needs more operands (signs, ties, 32 bit) before the rules count as proven.
+
+## Second run (pending)
+
+The script now has 57 charts: the 38 above (with corrections) and 19 for scope, enumerations, functions, truth tables, arrays, events with
+`send` and fixed point (71 fixed-point values with exact expected results). ADIA gives the expected value in all of the new charts that
+were compared with it (all but `enumeration`). **Not yet run in Stateflow; until then these rules rest on the documentation and on the
+samples of the first run.**
