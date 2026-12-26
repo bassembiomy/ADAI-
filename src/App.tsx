@@ -7636,10 +7636,14 @@ const ADIA = () => {
       projectId: currentProjectName || 'ADIA_Project',
       workspace: diagramMode,
       revision: canonicalSysmlRepository.revision,
-      nodes: globalXBridgesNodes,
-      edges: globalXBridgesEdges,
     });
-  }, [agentOrchestrator, currentProjectName, diagramMode, canonicalSysmlRepository.revision, globalXBridgesNodes, globalXBridgesEdges]);
+  }, [agentOrchestrator, currentProjectName, diagramMode, canonicalSysmlRepository.revision]);
+
+  // Without the revision: a late X-Bridges render must not take back the revision the agent has just committed, or its
+  // Undo is refused as stale. Undo itself compares the X-Bridges model with the committed one.
+  useEffect(() => {
+    agentOrchestrator.updateProjectContext({ nodes: globalXBridgesNodes, edges: globalXBridgesEdges });
+  }, [agentOrchestrator, globalXBridgesNodes, globalXBridgesEdges]);
 
   const confirmProjectReplacementIfDirty = useCallback((): boolean => {
     if (!confirmUnappliedText('kept')) return false;
