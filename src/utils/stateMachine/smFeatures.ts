@@ -25,6 +25,7 @@ const supportedEverywhere = (name: string, overrides: Partial<Record<SMConsumer,
 });
 
 const WRITTEN_AS_DOCUMENTATION = 'written as SysML documentation text unless the kernel accepts it as an expression';
+const DATA_AS_DOCUMENTATION = 'written as SysML documentation text: the chart text declares no SysML variables';
 
 export const SM_FEATURES: Readonly<Record<string, SMFeature>> = {
   'condition-actions': supportedEverywhere('Condition actions and flow charts', {
@@ -32,11 +33,11 @@ export const SM_FEATURES: Readonly<Record<string, SMFeature>> = {
   }),
   'data-scope': supportedEverywhere('Data scope and ranges', {
     hil: 'supported; a mapping that writes a constant, parameter or output, or that uses an input as output, is refused',
-    sysmlv2Text: 'the text does not declare variables: scope, range and unit are not written',
+    sysmlv2Text: DATA_AS_DOCUMENTATION,
   }),
   enumerations: supportedEverywhere('Enumeration types', {
     hil: 'a mapping of an enumeration variable is refused',
-    sysmlv2Text: WRITTEN_AS_DOCUMENTATION,
+    sysmlv2Text: DATA_AS_DOCUMENTATION,
     scope: 'literal values are recorded and plotted as numbers',
   }),
   arrays: supportedEverywhere('Arrays', {
@@ -44,8 +45,7 @@ export const SM_FEATURES: Readonly<Record<string, SMFeature>> = {
     hil: 'a mapping of an array is refused',
     hmiRuntime: 'arrays are computed; a component bound to an array is refused at export',
     trmSim: 'arrays are computed; they are not signals of the interface',
-    sysmlv2Text: WRITTEN_AS_DOCUMENTATION,
-    report: 'the analysis reads the arrays; the report has no list of chart variables',
+    sysmlv2Text: DATA_AS_DOCUMENTATION,
     scope: 'every element is recorded and plotted as name[i] or name[r][c]',
   }),
   'fixed-point': supportedEverywhere('Fixed-point data (fraction length)', {
@@ -53,8 +53,7 @@ export const SM_FEATURES: Readonly<Record<string, SMFeature>> = {
     hil: 'a mapping of a fixed-point variable is refused',
     hmiRuntime: 'computed exactly; components show the real-world values',
     trmSim: 'computed exactly; signals carry the real-world values',
-    sysmlv2Text: 'the text does not declare variables: the fraction length is not written',
-    report: 'the analysis computes real-world values; the report has no list of chart variables',
+    sysmlv2Text: DATA_AS_DOCUMENTATION,
     scope: 'real-world values are recorded and plotted',
   }),
   'temporal-operators': supportedEverywhere('Temporal operators and time units', {
@@ -62,10 +61,10 @@ export const SM_FEATURES: Readonly<Record<string, SMFeature>> = {
   }),
   'state-queries': supportedEverywhere('State activity query in()', { sysmlv2Text: WRITTEN_AS_DOCUMENTATION }),
   'graphical-functions': supportedEverywhere('Graphical functions', {
-    sysmlv2Text: 'the functions are not written; a call is written as documentation text unless the kernel accepts it',
+    sysmlv2Text: 'the functions are written with their logic as SysML documentation text',
   }),
   'truth-tables': supportedEverywhere('Truth tables', {
-    sysmlv2Text: 'the tables are not written; a call is written as documentation text unless the kernel accepts it',
+    sysmlv2Text: 'the tables are written with conditions and decisions as SysML documentation text',
   }),
   'change-detection': supportedEverywhere('Change detection hasChanged', { sysmlv2Text: WRITTEN_AS_DOCUMENTATION }),
   'state-event-actions': supportedEverywhere('State event actions (on Event:)', {
@@ -126,7 +125,8 @@ export const withoutNewExpressionWords = (text: string): string => text
   .replace(/\bsend\s*\([^()]*\)/g, ' ')
   .replace(/[^]+/, withoutEnumLiterals)
   .replace(/\b(?:before|after|every|temporalCount|elapsed)\s*\(([^()]*)\)/g,
-    (_match, args: string) => `(${args.replace(/\b(?:tick|msec|sec)\b/g, ' ')})`)
+    // What is left stays an expression: `every(3, tick)` is (3), `elapsed(sec)` is (0).
+    (_match, args: string) => `(${args.replace(/,?\s*\b(?:tick|msec|sec)\b/g, '').trim() || '0'})`)
   .replace(new RegExp(`\\b(?:hasChanged(?:From|To)?|${NEW_FUNCTIONS.join('|')})\\s*\\(`, 'g'), '(');
 
 /** Comments and separators alone are not a condition action. */

@@ -299,8 +299,15 @@ for (const name of ['temporal', 'condition-actions', 'data-and-enumerations', 'f
     await page.goto('/');
     await closeWelcome(page);
     await page.locator('input[type="file"][accept=".adia,.json"]').setInputFiles(file);
+    // A SysML v2 project opens on its model; the chart is the last tab.
+    await expect(page.getByTestId('v2-kernel-status')).toHaveText(/ready/i, { timeout: 60_000 });
+    await page.getByTestId('diagram-workspace-tabs').getByText(/^[A-Z][A-Za-z]+$/).last().click();
     const canvas = page.getByTestId('statemachine-canvas');
-    await expect(canvas, 'the chart is the open tab').toBeVisible({ timeout: 60_000 });
+    await expect(canvas.getByText(JSON.parse(readFileSync(file, 'utf8')).states[0].name, { exact: true }).first()).toBeVisible({ timeout: 60_000 });
+    await page.getByRole('button', { name: 'Validate', exact: true }).click();
+    // An error opens a dialog; there is none.
+    await page.waitForTimeout(1500);
+    await expect(page.getByText(/Syntax error|Unknown identifier|How to fix/)).toHaveCount(0);
     await page.screenshot({ path: info.outputPath(`${name}.png`) });
     const download = page.waitForEvent('download');
     await page.getByTitle(/^Save/).first().click();

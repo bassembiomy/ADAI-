@@ -9,12 +9,15 @@ import type { KernelElement, KernelFile } from '../client/types';
 import type { StateData, TransitionData, JunctionData } from '../../../types/sm_types';
 import { quoteName, isReadOnly } from './model';
 import { nativeId } from './stateMachine';
+import {
+    dataLine, enumLine, functionBody, functionSignature, usesDataSettings, type ChartData,
+} from '../../../utils/stateMachine/smChartDataText';
 import type { ModelStore } from './store';
 
 export const BEGIN = '// ADIA native chart: begin';
 export const END = '// ADIA native chart: end';
 
-interface Chart { states?: StateData[]; junctions?: JunctionData[]; transitions?: TransitionData[] }
+interface Chart extends ChartData { states?: StateData[]; junctions?: JunctionData[]; transitions?: TransitionData[] }
 type Vertex = { id: string; name: string; parentId: string | null; state?: StateData; junction?: JunctionData };
 
 const note = (lines: string[]) => `doc /* ${lines.join('\n').replace(/\*\//g, '* /')} */`;
@@ -71,6 +74,17 @@ const isParallelLevel = (states: StateData[], container: string | null) => {
     const inside = states.filter(state => state.parentId === container);
     return inside.length > 0 && inside.every(state => state.isParallel);
 };
+
+/** Data, enumeration types and functions of the chart: SysML has no form for them, so they are documentation. */
+function dataNotes(chart: Chart): string[] {
+    const variables = usesDataSettings(chart) ? chart.variables ?? [] : [];
+    const enumTypes = chart.enumTypes ?? [];
+    return [
+        ...(variables.length ? [note(['Chart data', ...variables.map(item => oneLine(dataLine(item)))])] : []),
+        ...(enumTypes.length ? [note(['Enumeration types', ...enumTypes.map(enumLine)])] : []),
+        ...(chart.functions ?? []).map(item => note([functionSignature(item), ...functionBody(item).map(line => `  ${oneLine(line)}`)])),
+    ].flatMap(text => text.split('\n'));
+}
 
 /** Body lines (tab indented, without the surrounding indent) for a native chart. */
 export function chartLines(input: Chart, clauses: Clause[] = []): string[] {
@@ -168,7 +182,7 @@ export function chartLines(input: Chart, clauses: Clause[] = []): string[] {
         }
         return [...lines, ...(transitions.get(container) ?? [])];
     };
-    return level(null);
+    return [...dataNotes(chart), ...level(null)];
 }
 
 const squash = (text: string) => text.split('\n').map(line => line.trim()).filter(Boolean).join('\n');

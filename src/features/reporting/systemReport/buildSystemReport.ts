@@ -22,6 +22,9 @@ import { buildScenarioEntries } from '../scenariosSection';
 import { ReportNumbering, notModelled, sectionId } from './numbering';
 import { SYSTEM_REPORT_CSS } from './reportStyles';
 import { renderRtmSection } from './rtmSection';
+import {
+  dataName, dataRange, dataType, enumLine, functionBody, functionSignature, usesDataSettings, type ChartData,
+} from '../../../utils/stateMachine/smChartDataText';
 import { attachmentHref } from './attachmentLinks';
 import { REPORT_NAV_BAR, REPORT_NAV_JS } from './reportNavigation';
 
@@ -38,6 +41,8 @@ export interface SystemReportInput {
   projectFilePath?: string | null;
   /** `full` (default) is the whole system report; `requirements` holds the requirements, their block view, the RTM and the appendices. */
   scope?: 'full' | 'requirements';
+  /** Data and functions of the chart; listed only when it uses data settings (scope, range, type ...) or functions. */
+  chartData?: ChartData;
 }
 
 interface ReqRow { elementId: string; id: string; name: string; status: string; priority: string; owner: string; text: string; level: number }
@@ -1098,6 +1103,44 @@ ${groupTable('Requirements not assigned to a block', unassigned)}
       body.push('<p>One subsection per state-machine layer, nested by the state that owns it. A state with sub-states links to its layer in the diagram.</p>');
       for (const node of smNodes) body.push(renderSmSection(node));
     }
+    body.push(renderChartData(smNodes.filter(node => !node.parent).length + 1));
+  }
+
+  function renderChartData(index: number): string {
+    const chart = input.chartData ?? {};
+    const functions = chart.functions ?? [];
+    if (!usesDataSettings(chart) && functions.length === 0) return '';
+    let html = num.heading(4, `7.3.${index}`, 'Chart data and functions');
+    const variables = chart.variables ?? [];
+    if (variables.length > 0) {
+      html += num.table({
+        caption: 'Chart data',
+        head: ['Name', 'Scope', 'Type', 'Initial value', 'Range', 'Unit', 'Description'],
+        rows: variables.map(item => [
+          `<code>${esc(dataName(item))}</code>`, esc(item.scope ?? 'local'), `<code>${esc(dataType(item))}</code>`,
+          `<code>${esc(item.initialValue)}</code>`, esc(dataRange(item)) || dash, item.unit ? esc(item.unit) : dash,
+          item.description ? esc(item.description) : dash,
+        ]),
+      });
+    }
+    if ((chart.enumTypes?.length ?? 0) > 0) {
+      html += num.table({
+        caption: 'Enumeration types',
+        head: ['Type', 'Literals'],
+        rows: chart.enumTypes!.map(type => [`<code>${esc(type.name)}</code>`, esc(enumLine(type).slice(type.name.length + 2))]),
+      });
+    }
+    if (functions.length > 0) {
+      html += num.table({
+        caption: 'Chart functions',
+        head: ['Function', 'Logic'],
+        rows: functions.map(item => [
+          `<code>${esc(functionSignature(item))}</code>`,
+          functionBody(item).map(line => `<code>${esc(line)}</code>`).join('<br>'),
+        ]),
+      });
+    }
+    return html;
   }
 
   function renderSmSection(node: SmNode): string {

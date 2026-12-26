@@ -60,7 +60,7 @@ describe('RE-2 help', () => {
 
 const SAMPLES: Record<string, string> = {
   temporal: 'temporal-operators', 'condition-actions': 'condition-actions', 'data-and-enumerations': 'enumerations',
-  functions: 'truth-tables', arrays: 'arrays', 'events-and-send': 'directed-send', 'fixed-point': 'fixed-point',
+  functions: 'truth-tables', arrays: 'arrays', 'events-and-send': 'send', 'fixed-point': 'fixed-point',
 };
 type Any = Record<string, any>;
 const project = (name: string): Any => {

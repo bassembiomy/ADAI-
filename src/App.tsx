@@ -13427,13 +13427,14 @@ const ADIA = () => {
       },
       extraSections: scope === 'requirements' ? [] : extraSections,
       diagramPresentations: sysmlDiagramPresentations,
+      chartData: { variables, ...chartDataPart },
       scope,
     });
     setGlobalReportData({ html, projectName, projectFilePath: activeProjectPath });
     setShowGlobalReportPreview(true);
     setShowReportDialog(false);
     addError('info', 'Report preview ready');
-  }, [blocks, parts, connectors, relationships, states, transitions, junctions, hmiComponents, variables, activeStates, addError, setShowReportDialog, layers, tickMs, safetyMode, canonicalSysmlRepository, traceabilityExternalElements, simEvidenceCurrency, sysmlDiagramPresentations, activeProjectPath, currentProjectName]);
+  }, [blocks, parts, connectors, relationships, states, transitions, junctions, hmiComponents, variables, activeStates, addError, setShowReportDialog, layers, tickMs, safetyMode, canonicalSysmlRepository, traceabilityExternalElements, simEvidenceCurrency, sysmlDiagramPresentations, activeProjectPath, currentProjectName, chartDataPart]);
 
   // KEYBOARD SHORTCUTS
   useEffect(() => {

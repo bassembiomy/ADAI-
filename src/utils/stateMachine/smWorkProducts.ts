@@ -4,7 +4,6 @@
  * statement that was not measured is marked as such.
  */
 import { usesFixedPoint } from './smFixedPoint';
-import { usesFlowEvaluation } from './smFlow';
 import type { SemanticModel } from './smSemanticModel';
 import type { VerificationBundle } from './smVerificationEvidence';
 import type { VerificationEvidence } from './smReports';
@@ -354,8 +353,11 @@ const certificationWorkProducts = (
   '',
   '## 5. Known limitations',
   '',
-  `- Stateflow features that are not supported: ${usesFlowEvaluation(ir) ? '' : 'condition actions, '}\`before\` / \`every\` / \`temporalCount\`,`,
-  `  \`send\` / broadcast, \`in()\`, arrays, enumerations, fixed point in chart data${ir.functions ? '' : ', graphical functions, truth tables'}.`,
+  '- Stateflow features that are not supported: MATLAB functions, Simulink functions, `ml.` calls, custom C calls,',
+  '  atomic subcharts, variable-size data, undirected or recursive broadcasts (`send` names its receiving state and',
+  '  the sends form no cycle), Moore and Mealy chart types, continuous-time charts.',
+  '- Restrictions: a graphical function or truth table writes only its own output and local variables; `%` and',
+  '  `int64` / `uint64` data do not mix with fixed point; arrays of an enumeration type are not supported.',
   '- `int64` / `uint64` chart data is evaluated in `double`: exact only up to 2^53.',
   '- cppcheck is not a qualified tool and its MISRA addon does not implement every guideline (see',
   '  `misra_compliance_report.md`); an assessor may ask for a qualified checker.',
