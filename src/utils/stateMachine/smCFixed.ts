@@ -67,8 +67,8 @@ const converted = (node: ExpressionNode, to: { f: number; signed: boolean }, ren
 };
 
 /** Both operands of `+ - min max` or of a comparison in their common type. */
-const inCommonType = (left: ExpressionNode, right: ExpressionNode, renderer: FixedRenderer, choice = false) => {
-  const to = commonType(fixedKindOf(left, renderer.variables), fixedKindOf(right, renderer.variables), choice);
+const inCommonType = (left: ExpressionNode, right: ExpressionNode, renderer: FixedRenderer) => {
+  const to = commonType(fixedKindOf(left, renderer.variables), fixedKindOf(right, renderer.variables));
   return { to, a: converted(left, to, renderer), b: converted(right, to, renderer) };
 };
 
@@ -128,7 +128,7 @@ export const renderRaw = (node: ExpressionNode, renderer: FixedRenderer): string
         const { min, signed, width } = fixedKindOf(operands[0], variables);
         return limited(`SM_Fx_Abs(${of(operands[0])})`, 0n, min < 0n ? -min : 0n, signed, width);
       }
-      const { a, b } = inCommonType(operands[0], operands[1], renderer, true);
+      const { a, b } = inCommonType(operands[0], operands[1], renderer);
       return `${node.functionName === 'min' ? 'SM_Fx_Min' : 'SM_Fx_Max'}(${a.text}, ${b.text})`;
     }
     default: throw new Error(`no integer form of '${node.kind}'`);

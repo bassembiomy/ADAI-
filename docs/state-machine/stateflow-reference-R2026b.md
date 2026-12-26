@@ -81,7 +81,7 @@ What Stateflow cannot take over as it is, and what the script does instead:
 **History, changed 2026-12-26 by decision of the user.** A state with its own history junction that is entered through its parent (a
 default transition, the history of the parent, or as a region of a parallel state) started with its default substate. It now uses its
 history, as Stateflow documents it; a transition to a substate still names that substate. This changes the behaviour of older charts
-that have the case, and only of those (test HI-1). Modules 36 and 37 of the chart measure it; that run has not been made yet.
+that have the case, and only of those (test HI-1). Measured with modules 36 and 37 of the chart: same.
 
 **First run in MATLAB (R2026b Update 2): 4 modules same, 31 different, 3 not run.** What was found, from the hashes:
 
@@ -98,12 +98,13 @@ that have the case, and only of those (test HI-1). Modules 36 and 37 of the char
 **Second run in MATLAB: 29 modules same, 6 different, 3 not run.** Every difference of the drawing is gone. What was left, and what
 was done:
 
-- **Fixed point (12, 25, 33): the engine now has Stateflow's rule**, in simulation and C. One rule gives all 300 measured expressions
+- **Fixed point (12, 25, 33): the engine now has Stateflow's rule**, in simulation and C. One rule gives every measured expression
   (`tests/fixtures/stateflow/fixed-point-R2026b.json`, test FP-7). An operation is 32 bit and saturates; it is signed unless an operand
   is an unsigned 32-bit value.
   - `*` and `/` work on the stored integers: the fractions are added or subtracted, a quotient is truncated toward zero.
-  - `+ - min max` and comparisons use the finer fraction of the two, unless the operand with the coarser fraction could then need more
-    than 32 bits. In that case they use the coarser fraction, and the other operand is rounded down.
+  - `+ - min max` and comparisons use the finer fraction of the two, unless the operand with the coarser fraction may then not fit 32
+    bits. In that case they use the finest fraction at which that operand always fits, with its own sign; the other operand is rounded
+    down. (This wording is from the fourth run; for 32-bit operands it is the coarser fraction.)
   - A whole literal counts as a signed value of 8 bits or as many more as it needs. A store rounds down and saturates.
   - A zero divisor latches a fault in ADIA, as before. An expression is no longer refused for needing more than 64 bits.
 - **Events (8, 21, 34): the engine now follows Stateflow.** `after(n, tick)` and `before(n, tick)` as the trigger of a transition are true
@@ -128,3 +129,8 @@ was done:
 - Loops at a junction: Stateflow refuses a transition action on the loop **and** on a transition that leads to it; after the loop it is
   accepted. It also refuses a loop without an unconditional way out. ADIA accepts all of them.
   Validate now gives a warning for each (`LOOP_TRANSITION_ACTION`, `LOOP_WITHOUT_ESCAPE`, test HI-2); the code is generated as before.
+
+**Fourth run in MATLAB: the whole chart is the same, with the two history modules.** 40 same, 0 different, 66,800 values. All 17 temporal
+triggers are the same. Of 460 new fixed-point expressions 418 were the same and 42 different, all where a coarse operand of 8 or 16
+bit meets a fine fraction: the separate rule for `min` and `max` from the third run was wrong. One rule without exceptions, for all
+operations, now gives all 1060 measured expressions (FP-7). The script has 460 new ones for it.

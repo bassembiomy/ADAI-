@@ -1,8 +1,8 @@
 /**
  * Fixed-point expressions for the MATLAB script. Every probe is one expression over constant data, stored in double, in
  * fixdt(1,32,12) and in fixdt(1,16,6), with the values ADIA computes. Reproducible: a fixed seed. It is not the seed of the
- * 600 expressions from which the rule was found (tests/fixtures/stateflow), so the comparison is a new one. The last 160 are
- * min and max of two fractions around the point where the operand with the coarser one no longer fits 32 bit.
+ * 1060 expressions from which the rule was found (tests/fixtures/stateflow), so the comparison is a new one. The last 160
+ * combine two fractions around the point where the operand with the coarser one no longer fits 32 bit.
  */
 import { L, M, S, V, simulate } from '../../src/utils/stateMachine/smChartTestKit';
 
@@ -11,7 +11,7 @@ export interface Probe { a: [string, number]; b: [string, number]; c: [string, n
 const type = (bits: number, signed: boolean, f: number): string => (f === 0 ? `${signed ? '' : 'u'}int${bits}` : `fixdt(${signed ? 1 : 0},${bits},${f})`);
 
 export const probes = (() => {
-  let seed = 731731;
+  let seed = 55443322;
   const next = (n: number) => { seed = (seed * 48271) % 2147483647; return seed % n; };
   const operand = (nonZero = false): [string, number] => {
     const bits = [8, 16, 32][next(3)]; const signed = next(3) > 0;
@@ -38,7 +38,7 @@ export const probes = (() => {
       const stored = 1 + next(limit);
       return [type(bits, signed, fraction), (signed && next(3) === 0 ? -stored : stored) / 2 ** fraction];
     };
-    return { a: value(coarse, coarseSigned, coarseFraction), b: value(fine, fineSigned, f), c: ['int8', 1], text: ['min(a, b)', 'max(a, b)', 'max(b, a)'][next(3)] };
+    return { a: value(coarse, coarseSigned, coarseFraction), b: value(fine, fineSigned, f), c: ['int8', 1], text: ['min(a, b)', 'max(b, a)', 'a + b', 'b - a', 'a < b', 'min(a * 3, b)', '(b - a) / 3', 'max(a, b) + b'][k % 8] };
   });
   return [...random, ...choices];
 })();

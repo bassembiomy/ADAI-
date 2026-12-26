@@ -82,15 +82,14 @@ const wideUnsigned = (v: Fx): boolean => v.width === 32 && !v.signed;
 const floorAt = ({ s, f }: Fx, to: number): bigint => (to >= f ? s << BigInt(to - f) : s >> BigInt(f - to));
 const store = (v: Fx, type: string, fraction: number): number => Number(limit(floorAt(v, fraction), type)) / 2 ** fraction;
 const result = (s: bigint, signed: boolean, f: number): Fx => ({ s: as32(s, signed), signed, width: 32, f });
-const aligned = (a: Fx, b: Fx, choice = false): { x: bigint; y: bigint; f: number; signed: boolean } => {
+const aligned = (a: Fx, b: Fx): { x: bigint; y: bigint; f: number; signed: boolean } => {
   let f = a.f; let signed = !wideUnsigned(a) && !wideUnsigned(b);
   if (a.f !== b.f) {
     const [low, high] = a.f < b.f ? [a, b] : [b, a];
+    // The bits above the point that the operand with the coarser fraction can use; the rest of 32 is for the fraction.
+    const whole = low.width - Number(low.signed) - low.f;
     const room = wideUnsigned(high) ? 32 : 31;
-    // min and max: the finer fraction for every operand of 8 or 16 bit.
-    const finer = (choice && low.width < 32) || low.width - Number(low.signed) + high.f - low.f <= room;
-    f = finer ? high.f : low.f;
-    signed = !wideUnsigned(finer ? high : low);
+    if (whole + high.f <= room) { f = high.f; signed = !wideUnsigned(high); } else { signed = low.signed; f = Math.min(high.f, 32 - Number(signed) - whole); }
   }
   return { x: as32(floorAt(a, f), signed), y: as32(floorAt(b, f), signed), f, signed };
 };
@@ -108,7 +107,7 @@ const randomTree = (r: (n: number) => number, names: string[], depth: number): T
     const [a, b] = [left.value(env), right.value(env)];
     return a === null || b === null ? null : operation(a, b);
   };
-  const common = (operation: (a: bigint, b: bigint) => bigint, choice = false) => both((a, b) => { const { x, y, f, signed } = aligned(a, b, choice); return result(operation(x, y), signed, f); });
+  const common = (operation: (a: bigint, b: bigint) => bigint) => both((a, b) => { const { x, y, f, signed } = aligned(a, b); return result(operation(x, y), signed, f); });
   const product = (operation: (a: bigint, b: bigint) => bigint | null, sign: 1 | -1) => both((a, b) => {
     const signed = !wideUnsigned(a) && !wideUnsigned(b);
     const s = operation(as32(a.s, signed), sign < 0 ? b.s : as32(b.s, signed));
@@ -119,7 +118,7 @@ const randomTree = (r: (n: number) => number, names: string[], depth: number): T
     case 2: return { text: `(${left.text} - ${right.text})`, value: common((a, b) => a - b) };
     case 3: return { text: `(${left.text} * ${right.text})`, value: product((a, b) => a * b, 1) };
     case 4: return { text: `(${left.text} / ${right.text})`, value: product((a, b) => (b === 0n ? null : a / b), -1) };
-    case 5: return { text: `min(${left.text}, ${right.text})`, value: common((a, b) => (a < b ? a : b), true) };
+    case 5: return { text: `min(${left.text}, ${right.text})`, value: common((a, b) => (a < b ? a : b)) };
     default: return { text: `(-${left.text})`, value: (env) => { const a = left.value(env); return a && result(-a.s, !wideUnsigned(a), a.f); } };
   }
 };
@@ -287,14 +286,14 @@ describe('FP-6 random expressions: the simulation and the C agree', () => {
   }, 1_800_000);
 });
 
-describe('FP-7 the 600 expressions measured in Stateflow R2026b', () => {
+describe('FP-7 the 1060 expressions measured in Stateflow R2026b', () => {
   type Measured = { a: [string, number]; b: [string, number]; c: [string, number]; text: string; measured: [number, number, number] };
   const measured = JSON.parse(readFileSync(new URL('../../../tests/fixtures/stateflow/fixed-point-R2026b.json', import.meta.url), 'utf8')) as Measured[];
   const declare = (name: string, [type, value]: [string, number]): unknown => {
     const fixdt = /fixdt\((\d),(\d+),(\d+)\)/.exec(type);
     return fixdt === null ? V(name, type, String(value)) : Q(name, `${fixdt[1] === '1' ? '' : 'u'}int${fixdt[2]}`, Number(fixdt[3]), String(value));
   };
-  it.each([0, 50, 100, 150, 200, 250, 300, 350, 400, 450, 500, 550])('from %s: a double, fixdt(1,32,12) and fixdt(1,16,6) hold the value of Stateflow', (from) => {
+  it.each(Array.from({ length: 22 }, (_, k) => k * 50))('from %s: a double, fixdt(1,32,12) and fixdt(1,16,6) hold the value of Stateflow', (from) => {
     const rows = measured.slice(from, from + 50);
     // ADIA does not store a comparison in a number: it goes to a boolean.
     const compares = (row: Measured): boolean => /<|==/.test(row.text);

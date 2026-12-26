@@ -140,16 +140,16 @@ export const productSigned = (a: FixedKind, b: FixedKind): boolean => !isUnsigne
 export const negatedSigned = (a: FixedKind): boolean => !isUnsigned32(a);
 
 /**
- * The common 32-bit type of the operands of `+ - min max` and of comparisons: the finer fraction, unless the coarser
- * operand may not fit the finer one's 32-bit type; then the coarser fraction and that operand's 32-bit type. `choice`
- * (`min` and `max`): a coarser operand of 8 or 16 bit always takes the finer fraction, saturated.
+ * The common 32-bit type of the operands of `+ - min max` and of comparisons: the finer fraction, unless the operand with the
+ * coarser one may then not fit. In that case the finest fraction at which it always fits, and its own sign.
  */
-export const commonType = (a: FixedKind, b: FixedKind, choice = false): { f: number; signed: boolean } => {
+export const commonType = (a: FixedKind, b: FixedKind): { f: number; signed: boolean } => {
   if (a.f === b.f) return { f: a.f, signed: productSigned(a, b) };
   const [coarse, fine] = a.f < b.f ? [a, b] : [b, a];
+  const bits = coarse.width - (coarse.signed ? 1 : 0);
   const fineSigned = !isUnsigned32(fine);
-  const needed = coarse.width - (coarse.signed ? 1 : 0) + fine.f - coarse.f;
-  return (choice && coarse.width < 32) || needed <= (fineSigned ? 31 : 32) ? { f: fine.f, signed: fineSigned } : { f: coarse.f, signed: !isUnsigned32(coarse) };
+  if (bits + fine.f - coarse.f <= (fineSigned ? 31 : 32)) return { f: fine.f, signed: fineSigned };
+  return { f: Math.min(fine.f, coarse.f + (coarse.signed ? 31 : 32) - bits), signed: coarse.signed };
 };
 
 /** A stored integer at another fraction (rounded toward minus infinity), saturated to 32 bit. */
@@ -181,8 +181,8 @@ const range32 = (values: bigint[], signed: boolean): [bigint, bigint] =>
   [saturate(least(...values), signed), saturate(greatest(...values), signed)];
 
 /** The ranges of both operands in their common type. */
-const aligned = (a: FixedKind, b: FixedKind, choice = false): { f: number; signed: boolean; a: [bigint, bigint]; b: [bigint, bigint] } => {
-  const to = commonType(a, b, choice);
+const aligned = (a: FixedKind, b: FixedKind): { f: number; signed: boolean; a: [bigint, bigint]; b: [bigint, bigint] } => {
+  const to = commonType(a, b);
   const range = (kind: FixedKind): [bigint, bigint] => [convertTo({ s: kind.min, f: kind.f }, to), convertTo({ s: kind.max, f: kind.f }, to)];
   return { ...to, a: range(a), b: range(b) };
 };
@@ -275,7 +275,7 @@ const compute = (node: ExpressionNode, variables: Variables): ExpressionKind => 
         const largest = saturate(greatest(absolute(a.min), absolute(a.max)), a.signed, a.width);
         return fixed(a.f, a.signed, a.width, 0n, largest, a.involved);
       }
-      const { f, signed, a: x, b: y } = aligned(a, b, true);
+      const { f, signed, a: x, b: y } = aligned(a, b);
       const pick = node.functionName === 'min' ? least : greatest;
       return fixed(f, signed, 32, pick(x[0], y[0]), pick(x[1], y[1]), a.involved || b.involved);
     }
@@ -392,7 +392,7 @@ export const operateExact = (operator: string, a: TypedExact, b: TypedExact): Ex
     // Truncated toward zero; an unsigned quotient by a negative divisor is 0 (measured), not a division by zero.
     return operator === '/' ? { s: saturate(x / b.value.s, signed), f: a.value.f - b.value.f } : { s: x % b.value.s, f: 0 };
   }
-  const to = commonType(a.kind, b.kind, operator === 'min' || operator === 'max');
+  const to = commonType(a.kind, b.kind);
   const [x, y] = [convertTo(a.value, to), convertTo(b.value, to)];
   switch (operator) {
     case '+': return { s: saturate(x + y, to.signed), f: to.f };
