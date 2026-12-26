@@ -290,3 +290,26 @@ test('WP-7 a fixed-point variable', async ({ page }, info) => {
   await variables.getByLabel('Type of q').selectOption('double');
   await expect(variables.getByLabel('Fraction length')).toBeDisabled();
 });
+
+for (const name of ['temporal', 'condition-actions', 'data-and-enumerations', 'functions', 'arrays', 'events-and-send', 'fixed-point']) {
+  test(`WP-8 sample ${name}: opens, generates code, saves the same chart`, async ({ page }, info) => {
+    const file = `samples/stateflow/${name}.adia`;
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(String(error)));
+    await page.goto('/');
+    await closeWelcome(page);
+    await page.locator('input[type="file"][accept=".adia,.json"]').setInputFiles(file);
+    const canvas = page.getByTestId('statemachine-canvas');
+    await expect(canvas, 'the chart is the open tab').toBeVisible({ timeout: 60_000 });
+    await page.screenshot({ path: info.outputPath(`${name}.png`) });
+    const download = page.waitForEvent('download');
+    await page.getByTitle(/^Save/).first().click();
+    const path = info.outputPath(`${name}.adia`);
+    await (await download).saveAs(path);
+    const charts = (text: string) => JSON.parse(text).sysmlV2.stateMachines;
+    expect(charts(readFileSync(path, 'utf8'))).toEqual(charts(readFileSync(file, 'utf8')));
+    await generated(page, 'production/sm_core.c');
+    await expect(page.getByText('SM_Step').first()).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+}
