@@ -251,3 +251,21 @@ test('WP-5 an array: size, initial value grid, generated declaration', async ({ 
   await generated(page, 'production/sm_config.h');
   await expect(page.getByText(/int32_t table\[2U?\]\[3U?\];/).first()).toBeVisible();
 });
+
+test('WP-6 an event action of a state', async ({ page }, info) => {
+  await openChart(page);
+  await addVariable(page, 'n');
+  const canvas = page.getByTestId('statemachine-canvas');
+  const box = (await canvas.boundingBox())!;
+  await page.mouse.click(box.x + box.width * 0.25, box.y + box.height * 0.45);
+  await page.getByRole('button', { name: 'Add event action' }).click();
+  await page.getByLabel('Event of event action 1').fill('Coin');
+  await page.getByLabel('Action on event 1').fill('n = n + 1;');
+  await expect(canvas.getByText(/on Coin/)).toBeVisible();
+  await page.screenshot({ path: info.outputPath('event-action.png') });
+  const saved = await saveAndReopen(page, info.outputPath('events.adia'));
+  expect(saved).toMatch(/requiredFeatures[^\]]*state-event-actions/);
+  await expect(canvas.getByText(/on Coin/)).toBeVisible();
+  await generated(page, 'production/sm_config.h');
+  await expect(page.getByText(/SM_EVT_SIG_Coin/).first()).toBeVisible();
+});

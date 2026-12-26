@@ -103,6 +103,18 @@ export const arrayChart = () => M(
     V('m', 'int32', '[1 2; 3 4]', { size: [2, 2] }), V('curve', 'double', '[0.5 1.5 2.5 3.5 4.5]', { size: [5], scope: 'constant' })],
   [L('root', null, 'OR', ['Fill', 'Run'])]);
 
+/** A turnstile: the gate is told by the control with send(), the counter by the gate. */
+export const eventChart = () => M(
+  [S('P', { autostart: true }), S('Control', { parentId: 'P' }), S('Gate', { parentId: 'P', priority: 2 }),
+    S('Counter', { parentId: 'P', priority: 3, eventActions: [{ signalId: 'Passed', action: 'people = people + 1;' }, { signalId: 'Coin', action: 'coins = coins + 1;' }] }),
+    S('Closed', { parentId: 'Control', autostart: true }), S('Paid', { parentId: 'Control', priority: 2, exit: 'send(Close, Gate);' }),
+    S('Locked', { parentId: 'Gate', autostart: true, eventActions: [{ signalId: 'Push', action: 'alarms = alarms + 1;' }] }), S('Open', { parentId: 'Gate', priority: 2, exit: 'send(Passed, Counter);' })],
+  [T('pay', 'Closed', 'Paid', { trigger: { kind: 'signal', signalId: 'Coin' }, action: 'send(Unlock, Gate);' }), T('push', 'Paid', 'Closed', { trigger: { kind: 'signal', signalId: 'Push' } }),
+    T('late', 'Paid', 'Closed', { type: 'after', afterTicks: 3, order: 2 }),
+    T('unlock', 'Locked', 'Open', { trigger: { kind: 'signal', signalId: 'Unlock' } }), T('close', 'Open', 'Locked', { trigger: { kind: 'signal', signalId: 'Close' } })],
+  [V('people'), V('coins'), V('alarms')],
+  [L('root', null, 'OR', ['P']), L('lp', 'P', 'AND', ['Control', 'Gate', 'Counter']), L('lc', 'Control', 'OR', ['Closed', 'Paid']), L('lg', 'Gate', 'OR', ['Locked', 'Open'])]);
+
 const copy = <V0>(value: V0): V0 => JSON.parse(JSON.stringify(value)) as V0;
 export const generate = (model: unknown, options: Extra = {}) => generateMISRACCode(copy(model) as never, options as never);
 export const front = (model: unknown) => runSmFrontEnd(copy(model) as never);
