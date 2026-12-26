@@ -134,3 +134,28 @@ was done:
 triggers are the same. Of 460 new fixed-point expressions 418 were the same and 42 different, all where a coarse operand of 8 or 16
 bit meets a fine fraction: the separate rule for `min` and `max` from the third run was wrong. One rule without exceptions, for all
 operations, now gives all 1060 measured expressions (FP-7). The script has 460 new ones for it.
+
+**Fifth run in MATLAB (2026-12-26): everything is the same.** 40 same, 0 different, 66,800 values; 460 of 460 new fixed-point expressions
+and all 17 temporal triggers the same. The one fixed-point rule is confirmed with expressions it was not derived from.
+
+## X-Bridges diagrams in states, against Simulink (2026-12-26)
+
+`XB_Showcase.adia` is a state machine with four parallel regions, a history junction and 18 states that hold an X-Bridges diagram:
+90 blocks of 53 kinds (delays, discrete and continuous integrators, transfer functions in z, state space, filters, PID, limits, relay, rate limiter,
+arithmetic, trigonometry, logic, bits, Clarke and Park, vectors, two closed loops). `scripts/build_xb_showcase.ts` makes it from
+`scripts/lib/xbShowcaseSpec.ts`, together with `scripts/matlab/adia_xb_compare.m`, which builds every diagram from Simulink blocks in an
+enabled subsystem (0.01 s, `ode1`, states reset at each activation) and compares every output of every step.
+
+Checked in ADIA: every diagram runs in at least two activations; simulation and compiled C are equal up to the last digit of single;
+the values of 7 diagrams follow the equations of the Simulink documentation, written independently (`xbShowcase.acceptance.test.ts`); the
+app validates the file, generates its code and saved it. **The run in Simulink is still to be done.**
+
+What the chart cannot hold, because ADIA has no code generation for it in a state: a lookup table and a continuous transfer function in
+s (a continuous state space or filter is used instead). Points seen while building it:
+
+- The output of a transfer function or a state space is a vector of one element and cannot be wired to a scalar input or an Outport;
+  Simulink accepts that. The chart uses a SumElements block after it.
+- A chart variable of type `double` cannot be mapped to a diagram in a state; the inputs are `single`.
+- The simulation of a continuous PID differs from the C in the last digit of single (at most 4.8e-7).
+- A diagram makes no step in the tick in which its state is entered. The last part of the script asks Stateflow in which ticks a
+  Simulink based state runs.
