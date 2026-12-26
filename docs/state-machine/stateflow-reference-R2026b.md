@@ -55,12 +55,12 @@ samples of each rule, not a proof for every chart.
 
 ## The 500-state chart (2026-12-26)
 
-`SM500_Showcase.adia` has 500 states in 38 parallel modules and uses every state machine capability of ADIA: hierarchy over five
+`SM500_Showcase.adia` has 500 states in 39 parallel modules and uses every state machine capability of ADIA: hierarchy over five
 levels, parallel states, shallow and deep history, flow charts with loops and backtracking, all temporal operators, inner, self and
 internal transitions, local events with `send()`, change detection, all data types, scopes, ranges and enumerations, arrays,
 graphical functions, truth tables, fixed point and eight X-Bridges states. `scripts/build_sm500_showcase.ts` makes it from
 `scripts/lib/sm500Spec.ts`, together with `scripts/matlab/adia_sm500_compare.m`, which draws the same chart in Stateflow and compares
-165 outputs in 400 ticks (66,000 values). Every entry, during and exit action changes a hash of its module, so that a different
+167 outputs in 400 ticks (66,800 values). Every entry, during and exit action changes a hash of its module, so that a different
 execution order shows as a different value.
 
 Checked in ADIA: every state becomes active and every transition is taken or evaluated as true; the simulation and the compiled C
@@ -78,10 +78,10 @@ What Stateflow cannot take over as it is, and what the script does instead:
 | Parameter | constant |
 | External signal between two ticks | not in the chart: a Stateflow chart with a sample time has no input events |
 
-**Difference found while preparing it.** A state with its own history junction that is entered through its parent (a default
-transition, the history of the parent, or as a region of a parallel state) starts with its default substate in ADIA; Stateflow uses the
-history junction in every entry that does not name a substate. ADIA follows UML here, where a history is used only by a transition that ends at it. The chart
-avoids the case; the engine is not changed. (The Stateflow side is taken from its documentation; it has not been measured.)
+**History, changed 2026-12-26 by decision of the user.** A state with its own history junction that is entered through its parent (a
+default transition, the history of the parent, or as a region of a parallel state) started with its default substate. It now uses its
+history, as Stateflow documents it; a transition to a substate still names that substate. This changes the behaviour of older charts
+that have the case, and only of those (test HI-1). Modules 36 and 37 of the chart measure it; that run has not been made yet.
 
 **First run in MATLAB (R2026b Update 2): 4 modules same, 31 different, 3 not run.** What was found, from the hashes:
 
@@ -127,3 +127,4 @@ was done:
 - `after` and `before` in `msec` or `sec` are true while a sent event is handled, also as a trigger: ADIA already did that.
 - Loops at a junction: Stateflow refuses a transition action on the loop **and** on a transition that leads to it; after the loop it is
   accepted. It also refuses a loop without an unconditional way out. ADIA accepts all of them.
+  Validate now gives a warning for each (`LOOP_TRANSITION_ACTION`, `LOOP_WITHOUT_ESCAPE`, test HI-2); the code is generated as before.

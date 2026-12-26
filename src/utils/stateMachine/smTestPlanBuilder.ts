@@ -34,6 +34,7 @@ import type {
   SemanticState,
   SemanticTransition,
 } from './smSemanticModel';
+import { historyOfLayer } from './smSemanticModel';
 import {
   sortSMTestCases,
   type SMApplicability,
@@ -530,8 +531,16 @@ export const buildSMTestManifest = (ir: SemanticModel, options: SMTestPlanOption
       }
     }
     for (const route of t.routes) {
-      if (route.destinationKind !== 'history' || !route.destinationJunctionId) continue;
-      historyPatterns(ir, route.destinationJunctionId).forEach((pattern, index) => {
+      // The history the route ends at, and those of the states it enters on the way.
+      const named = route.destinationKind === 'history' && route.destinationJunctionId ? [route.destinationJunctionId] : [];
+      const last = route.entryStateIds.length === 0 ? undefined : route.entryStateIds[0];
+      const passed = last === undefined ? [] : Object.keys(ir.layers).filter((layerId) => {
+        const owner = ir.layers[layerId].parentStateId;
+        return owner !== null && (owner === last || ir.states[owner].ancestorStateIds.includes(last));
+      }).flatMap((layerId) => historyOfLayer(ir, layerId)?.id ?? []);
+      const junctions = [...new Set([...named, ...passed])];
+      if (junctions.length === 0) continue;
+      junctions.flatMap((id) => historyPatterns(ir, id)).forEach((pattern, index) => {
         const operations = [...driven.trueOps!.slice(0, -driven.trueTriggerLength), ...pattern,
           ...driven.trueOps!.slice(-driven.trueTriggerLength)];
         const expectations = observed(operations, watched);

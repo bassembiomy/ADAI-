@@ -256,3 +256,16 @@ export const misraFindings = (directory: string): string[] => {
     return rule !== null && MISRA_C2012_CATEGORIES[rule[1]] !== 'Advisory';
   });
 };
+
+type HistoryKind = 'history' | 'deep-history';
+/** Work holds A (A1, A2) and B; A has a history junction. x = 1 goes on inside, x = 2 leaves to Off, x = 3 comes back. */
+export const historyChart = (kind: HistoryKind, over: { work?: HistoryKind; back?: string; and?: boolean; deeper?: boolean } = {}) => M(
+  [S('Work', { autostart: true }), S('Off', { priority: 2 }), S('A', { parentId: 'Work', autostart: !over.and }), S('B', { parentId: 'Work', priority: 2 }),
+    S('A1', { parentId: 'A', autostart: true }), S('A2', { parentId: 'A', priority: 2 }),
+    ...(over.deeper ? [S('A2a', { parentId: 'A2', autostart: true }), S('A2b', { parentId: 'A2', priority: 2 })] : [])],
+  [T('in', 'A1', over.deeper ? 'A2b' : 'A2', { condition: 'x == 1' }), T('off', 'Work', 'Off', { condition: 'x == 2' }), T('back', 'Off', over.back ?? 'Work', { condition: 'x == 3' }),
+    ...(over.and ? [] : [T('b', 'A', 'B', { condition: 'x == 4' })])],
+  [V('x')],
+  [L('root', null, 'OR', ['Work', 'Off']), L('lw', 'Work', over.and ? 'AND' : 'OR', ['A', 'B'], over.work ? ['hw'] : []), L('la', 'A', 'OR', ['A1', 'A2'], ['ha']),
+    ...(over.deeper ? [L('ld', 'A2', 'OR', ['A2a', 'A2b'])] : [])],
+  [J('ha', kind, { parentId: 'A' }), ...(over.work ? [J('hw', over.work, { parentId: 'Work' })] : [])]);

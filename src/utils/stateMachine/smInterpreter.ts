@@ -7,6 +7,7 @@ import type {
   SemanticTransition,
   SemanticTransitionRoute,
 } from './smSemanticModel';
+import { historyOfLayer } from './smSemanticModel';
 import type { SemanticTraceFrame, XBridgesTraceValue } from './smTrace';
 import { xBridgesTraceAction } from './smTrace';
 import {
@@ -905,6 +906,18 @@ const enterLayerDefault = (
   enterStateDeep(context, finalTransition.destinationStateId);
 };
 
+/** Entry of a layer without a named substate: by its history junction, or by its default entry. */
+const enterLayer = (context: StepContext, layerId: string): void => {
+  const junction = historyOfLayer(context.runtime.ir, layerId);
+  if (junction === undefined) {
+    enterLayerDefault(context, layerId);
+    return;
+  }
+  const { activeSlot } = context.runtime.ir.layers[layerId];
+  restoreLayerHistory(context, layerId, junction.kind === 'deep-history',
+    activeSlot === null ? null : context.runtime.historySlots[activeSlot], [...(context.runtime.deepHistory[layerId] ?? [])]);
+};
+
 const enterChildLayers = (
   context: StepContext,
   stateId: string,
@@ -912,7 +925,7 @@ const enterChildLayers = (
 ): void => {
   for (const childLayerId of context.runtime.ir.states[stateId].childLayerIds) {
     if (childLayerId === excludedLayerId) continue;
-    enterLayerDefault(context, childLayerId);
+    enterLayer(context, childLayerId);
   }
 };
 
@@ -949,7 +962,7 @@ const enterStateAlongPath = (
         excludedFinalLayerId,
       );
     } else {
-      enterLayerDefault(context, childLayerId);
+      enterLayer(context, childLayerId);
     }
   }
 };
@@ -1029,7 +1042,7 @@ const restoreStateFromSnapshot = (
     const hasSavedChild = childLayer.children.some((childId) =>
       snapshot.has(childId));
     if (!hasSavedChild) {
-      enterLayerDefault(context, childLayerId);
+      enterLayer(context, childLayerId);
       continue;
     }
     if (childLayer.decomposition === 'OR') {

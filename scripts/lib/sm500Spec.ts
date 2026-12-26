@@ -130,6 +130,24 @@ const history = (p: number, kind: 'shallow' | 'deep') => {
   m.tr('Stop', p % 2 === 0 ? 'Op' : 'H', { after: 2, unit: 'tick' });
 };
 
+// ---- 3b. a state with history that is entered through its parent: default transition, history of the parent, parallel regions
+const parentHistory = (p: number) => {
+  const m = startModule('History of a state entered through its parent');
+  m.out('n');
+  m.st('Main', '', p % 2 === 1 ? { history: 'shallow' } : {}); m.st('Away', '', { entry: '$n = $n + 1;' });
+  m.st('P', 'Main', { history: 'shallow' }); m.st('Q', 'Main', { and: true });
+  m.st('P1', 'P'); m.st('P2', 'P'); m.st('P3', 'P');
+  m.st('R1', 'Q', { history: 'shallow' }); m.st('R2', 'Q');
+  m.st('A1', 'R1'); m.st('A2', 'R1'); m.st('A3', 'R1'); m.st('B1', 'R2'); m.st('B2', 'R2');
+  m.jn('HP', 'P', 'history'); m.jn('HR', 'R1', 'history');
+  if (p % 2 === 1) m.jn('HM', 'Main', 'history');
+  m.tr('Main', 'Away', { c: `x > ${13 - p}` }); m.tr('Away', 'Main', { after: 2, unit: 'tick' });
+  m.tr('P1', 'P2', { after: 2, unit: 'tick' }); m.tr('P2', 'P3', { c: 'x % 2 == 0' }); m.tr('P3', 'P1', { after: 3, unit: 'tick' });
+  m.tr('P', 'Q', { after: 5 + p, unit: 'tick' }); m.tr('Q', 'P', { after: 6, unit: 'tick' });
+  m.tr('A1', 'A2', { after: 1, unit: 'tick' }); m.tr('A2', 'A3', { c: 'x > 4' }); m.tr('A3', 'A1', { after: 2, unit: 'tick' });
+  m.tr('B1', 'B2', { c: 'x > 6' }); m.tr('B2', 'B1', { after: 3, unit: 'tick' });
+};
+
 // ---- 4. flow charts: default through a junction, chains, backtracking, counted loops, condition actions
 const flow = (p: number) => {
   const m = startModule('Flow charts: junctions, backtracking, loops, condition actions');
@@ -309,7 +327,7 @@ const sequence = (p: number, size: number) => {
   members.forEach((list, g) => {
     for (const i of list) m.st(`N${i}`, `G${g}`, i % 3 === 0 ? { during: `$n = $n + ${1 + (i % 4)};` } : i % 3 === 1 ? { exit: '$n = $n - 1;' } : { entry: `$n = $n + x % ${3 + (i % 5)};` });
     list.forEach((i, at) => {
-      if (at % 3 === 2) m.tr(`N${i}`, `N${list[0]}`, { c: `x % 5 == ${(i + p + 1) % 5}` });
+      if (at % 3 === 2) m.tr(`N${i}`, `N${list[0]}`, { c: `x % 5 == ${(i + p + 2) % 5}` });
       if (at + 1 < list.length) m.tr(`N${i}`, `N${list[at + 1]}`, at % 2 === 0 ? { after: 1 + ((i + p) % 2), unit: 'tick' } : { c: `x % 2 == ${(i + p) % 2}`, ca: '$n = $n + 1;' });
       else m.tr(`N${i}`, `G${(g + 1) % groups}`, { c: `x > ${2 + p}` });
     });
@@ -321,6 +339,7 @@ for (let p = 0; p < ROUNDS; p += 1) {
   hierarchy(p); parallel(p); history(p, 'shallow'); history(p, 'deep'); flow(p); temporal(p); inner(p); eventsOf(p); change(p); types(p); arrays(p); fixed(p); xbridges(p);
 }
 hierarchy(2); parallel(2); history(2, 'shallow'); history(3, 'deep'); temporal(2); inner(2); fixed(2); eventsOf(2); flow(2);
+parentHistory(0); parentHistory(1);
 const missing = TOTAL - states.length;
 const SEQUENCES = Math.max(1, Math.round(missing / 24));
 for (let i = 0; i < SEQUENCES; i += 1) sequence(i, Math.floor(missing / SEQUENCES) + (i < missing % SEQUENCES ? 1 : 0));

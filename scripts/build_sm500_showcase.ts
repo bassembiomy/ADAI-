@@ -126,9 +126,7 @@ const chart = { tickMs: 10, safetyMode: false, states: chartStates, junctions: c
 
 // ---- the same chart as the MATLAB script draws it, still in ADIA: it shows that the translation itself changes nothing.
 // X-Bridges states become equations, guarded internal actions inner transitions to a junction, the change trigger
-// hasChangedTo(), a % b becomes a - a / b * b and the range a min / max. Deep history stays as it is: ADIA uses the history
-// junction of a state only when a transition ends at that state or junction, Stateflow in every entry of the state, so that
-// one junction in every level is deep history in Stateflow and not in ADIA.
+// hasChangedTo(), a % b becomes a - a / b * b and the range a min / max. Deep history stays as it is.
 const stateflowForm = () => {
   const both = (source: string) => toStateflow(source);
   const extra = states.filter((item) => item.guarded).map((item) => ({ junction: `${item.name}_I`, item }));

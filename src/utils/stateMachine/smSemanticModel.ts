@@ -324,6 +324,50 @@ export function fromSysmlTransitionRelationship(
 }
 
 
+/**
+ * The history junction of a layer inside a state. As in Stateflow, every entry of the state that names no substate uses it:
+ * not only a transition that ends at the state, also a default transition, the history of the parent and a parallel region.
+ */
+export const historyOfLayer = (ir: SemanticModel, layerId: string): SemanticJunction | undefined => {
+  if (ir.layers[layerId].parentStateId === null) return undefined;
+  return Object.values(ir.junctions).find((junction) => junction.layerId === layerId
+    && (junction.kind === 'history' || junction.kind === 'deep-history'));
+};
+
+/**
+ * The layers that something else than the start of the chart can enter without naming a substate. The history of the others is
+ * always empty at such an entry, so their code has only the default entry.
+ */
+export const layersEnteredAgain = (ir: SemanticModel): ReadonlySet<string> => {
+  const result = new Set<string>();
+  const addState = (stateId: string): void => ir.states[stateId].childLayerIds.forEach(addLayer);
+  function addLayer(layerId: string): void {
+    if (result.has(layerId)) return;
+    result.add(layerId);
+    ir.layers[layerId].children.forEach(addState);
+  }
+  const addPath = (path: readonly string[], historyLayerId: string | null): void => path.forEach((stateId, at) => {
+    const named = path[at + 1] === undefined ? null : ir.states[path[at + 1]].layerId;
+    ir.states[stateId].childLayerIds.filter((id) => id !== named && id !== historyLayerId).forEach(addLayer);
+    const layer = ir.layers[ir.states[stateId].layerId];
+    if (layer.decomposition === 'AND') layer.children.filter((id) => id !== stateId).forEach(addState);
+  });
+  for (const transition of Object.values(ir.transitions)) {
+    if (transition.kind === 'internal-action') continue;
+    for (const route of transition.routes) {
+      const layerId = route.destinationKind === 'history' && route.destinationJunctionId !== null
+        ? ir.junctions[route.destinationJunctionId].layerId : null;
+      addPath(route.entryStateIds, layerId);
+      if (layerId !== null) ir.layers[layerId].children.forEach(addState);
+      else if (route.entryStateIds.length === 0 && route.destinationStateId !== null) addState(route.destinationStateId);
+    }
+  }
+  if (ir.safetyMode && ir.safeStateId !== null) {
+    addPath([...[...ir.states[ir.safeStateId].ancestorStateIds].reverse(), ir.safeStateId], null);
+  }
+  return result;
+};
+
 /** History is stored, and observable, only in a chart that has a history junction. */
 export const hasHistoryJunction = (ir: SemanticModel): boolean => Object.values(ir.junctions)
   .some((junction) => junction.kind === 'history' || junction.kind === 'deep-history');

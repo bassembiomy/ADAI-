@@ -14,7 +14,7 @@ import { generateMISRACCode } from '../stateMachineCodeGenerator';
 import { COVERAGE_JUSTIFICATIONS, unjustifiedCoverageGaps } from './smCoverageJustifications';
 import { measureCoverage } from './smCoverageRunner';
 import { triggerlessCorpus } from './smEventTriggersAcceptanceCorpus';
-import { arrayChart, dataChart, eventChart, fixedChart, flowChart, functionChart, temporalChart } from './smChartTestKit';
+import { arrayChart, dataChart, eventChart, fixedChart, flowChart, functionChart, historyChart, temporalChart } from './smChartTestKit';
 import { releaseGateFixture } from './smFixtures';
 import { migrateStateMachineModel } from './smModelMigration';
 import { buildSemanticModel } from './smSemanticBuilder';
@@ -40,6 +40,8 @@ const charts: Array<[string, unknown, number, number]> = [
   ['arrays', arrayChart(), 95, 88],
   ['events', eventChart(), 95, 88],
   ['fixed-point', fixedChart(), 95, 88],
+  ['history-through-the-parent', historyChart('history', { deeper: true }), 95, 88],
+  ['deep-history-through-the-parent', historyChart('deep-history', { deeper: true }), 95, 88],
 ];
 
 const measure = async (name: string, source: unknown, requireMcdc: boolean) => {

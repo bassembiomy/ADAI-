@@ -1,6 +1,7 @@
 import { sha256Hex } from '../../engine/opm/canonicalHash';
 import { getTypeBounds } from './smTypedValue';
 import { fractionField, fractionOf, roundToFraction } from './smFixedPoint';
+import { validateJunctionLoops } from './smLoopValidator';
 import { validateFixedDeclarations, validateFixedExpressions } from './smFixedValidator';
 import { cDataMemberName, cStateEnumName, cStateIndexSymbol } from './smCIdentifierPolicy';
 import type { StateData } from '../../types/sm_types';
@@ -1124,7 +1125,7 @@ export const buildSemanticModel = (
       .some((item) => item.triggerMode === 'or' && item.temporalComparison === 'every')) ir.everyInSentEvents = true;
   }
   diagnostics.push(...validateFixedDeclarations(model));
-  if (!diagnostics.some((item) => item.severity === 'error')) diagnostics.push(...validateFixedExpressions(ir));
+  if (!diagnostics.some((item) => item.severity === 'error')) diagnostics.push(...validateFixedExpressions(ir), ...validateJunctionLoops(ir));
   if (diagnostics.some((item) => item.severity === 'error')) {
     return { diagnostics, variableSymbols, stateSymbols };
   }

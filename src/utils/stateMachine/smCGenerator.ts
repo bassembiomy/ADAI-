@@ -47,7 +47,7 @@ import {
   unwrapTopLevelCondition,
   withGuardedDivision,
 } from './smCExpressions';
-import { hasHistoryJunction } from './smSemanticModel';
+import { hasHistoryJunction, historyOfLayer, layersEnteredAgain } from './smSemanticModel';
 import { computeSemanticModelHash } from './smSemanticBuilder';
 import type { ExpressionNode } from './smExpressions';
 import type { VariableType } from '../../types/sm_types';
@@ -738,9 +738,10 @@ const renderRestoreLayer = (
   indent: string,
   snapshot: string = layerMacro(core.ir.layers[layerId]),
 ): string => {
+  // Without a stored substate: the default entry; a layer below the one that remembers may have a history of its own.
   const { ir } = core;
   const layer = ir.layers[layerId];
-  const enterDefault = core.enterLayer(layerId);
+  const enterDefault = snapshot === 'snapshot_layer' ? core.enterLayer(layerId) : core.enterLayerDefault(layerId);
   const fallback = enterDefault === null ? '' : `${enterDefault}(instance);`;
   if (deep && layer.decomposition === 'AND') {
     return layer.children.map((childId) => {
@@ -932,7 +933,9 @@ interface CoreFunctions {
   readonly faults: FaultSites;
   readonly definitions: string[];
   enterState(stateId: string): string;
+  /** Entry without a named substate: by the history junction of the layer, or its default entry. */
   enterLayer(layerId: string): string | null;
+  enterLayerDefault(layerId: string): string | null;
   exitState(stateId: string): string;
   exitLayer(layerId: string): string | null;
   recordHistory(layerId: string): string | null;
@@ -947,6 +950,7 @@ const createCoreFunctions = (ir: SemanticModel, index: RenderIndex): CoreFunctio
   const names = new Map<string, string | null>();
   const building = new Set<string>();
   const history = hasHistoryJunction(ir);
+  const enteredAgain = layersEnteredAgain(ir);
   const faults = analyzeFaultSites(ir);
   const fault = faults.exits;
   const define = (name: string, build: () => string | null): string | null => {
@@ -985,6 +989,16 @@ const createCoreFunctions = (ir: SemanticModel, index: RenderIndex): CoreFunctio
     },
 
     enterLayer: (layerId) => {
+      const junction = historyOfLayer(ir, layerId);
+      if (junction === undefined || !enteredAgain.has(layerId)) return core.enterLayerDefault(layerId);
+      const name = layerFunction(index, 'SM_Enter_Layer_History', layerId);
+      return define(name, () => {
+        const body = renderRestoreLayer(core, layerId, junction.kind === 'deep-history', '    ');
+        return body.trim() === '' ? null : procedure(instanceOnly(name), body);
+      });
+    },
+
+    enterLayerDefault: (layerId) => {
       const layer = ir.layers[layerId];
       const name = layerFunction(index, 'SM_Enter_Layer_Default', layerId);
       return define(name, () => {
