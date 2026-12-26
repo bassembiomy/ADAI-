@@ -60,6 +60,12 @@ Test run of 18.5 s: start, speed step 400 to 550 rpm, load gust, undervoltage, c
 - The ADIA simulation, the compiled C and an independent set of plain equations agree within the tolerances
   (`src/utils/stateMachine/bldcFan.acceptance.test.ts`). All three faults occur.
 - Validate, Generate C/H and Save succeed in the unmodified app.
-- **The Simulink model has not been run yet.** The script was only checked for syntax.
+- MATLAB R2026b Update 2, run by the user on 2026-12-26: 24 signals same, 0 different. The 17 mode changes, 6 fault
+  changes and 456 sector changes come in the same order, at most 1 ms apart. Simulink and the plain equations in double
+  agree to the digits printed (speed: 5e-5 rpm). ADIA computes in single; its largest speed difference is 1.75 rpm.
+  The run compares simulation results, not the C code of Embedded Coder.
+
+The "blocked fan" of the test is an extra load of 3 N m that keeps its sign, so it turns the fan backwards for a moment
+(down to -51 rpm). A fan that is really blocked would stay at rest.
 
 Rebuild after a change: `npx tsx scripts/build_bldc_fan.ts`, then `node scripts/build_xb_in_app.mjs BLDC_Fan_Inverter`.
