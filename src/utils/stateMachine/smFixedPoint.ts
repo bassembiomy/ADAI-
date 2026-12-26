@@ -1,10 +1,11 @@
 /**
  * Fixed point (plan 2026-12-25, WP-7): an integer variable of 8, 16 or 32 bit with a `fractionLength` 1..31 holds the
  * stored integer; its real-world value is stored / 2^fractionLength. The one definition of the types of expressions, of
- * the refusals and of the exact arithmetic for the validator, the interpreter and the C generator.
+ * the refusals and of the arithmetic for the validator, the interpreter and the C generator.
  *
- * It only acts in a chart that has such data. There, every expression of integers is exact (integers are fixed point with
- * fraction 0); an operation with a float, double or decimal literal is in double.
+ * It only acts in a chart that has such data. There, integers are fixed point with fraction 0 and an operation has the
+ * type Stateflow gives it (measured in R2026b, tests/fixtures/stateflow/fixed-point-R2026b.json): 32 bit, saturating. An operation with a float,
+ * double or decimal literal is in double.
  */
 import type { VariableType } from '../../types/sm_types';
 import { expressionNodes, type ActionNode, type ExpressionNode } from './smExpressions';
@@ -92,8 +93,8 @@ export const fixedDescription = (type: VariableType, fraction: number): { name: 
 // ---- the types of expressions ----------------------------------------------------------------------------------------
 
 export type ExpressionKind =
-  /** An integer or fixed-point value: stored integer with `f` fraction bits, within min .. max. */
-  | { kind: 'fixed'; f: number; min: bigint; max: bigint; involved: boolean }
+  /** An integer or fixed-point value: stored integer of the type (signed, width) with `f` fraction bits, within min .. max. */
+  | { kind: 'fixed'; f: number; signed: boolean; width: number; min: bigint; max: bigint; involved: boolean }
   /** `wide`: int64 / uint64, which keep their arithmetic and do not mix with fixed point. */
   | { kind: 'double' | 'bool' | 'wide' };
 
@@ -112,11 +113,46 @@ const absolute = (value: bigint): bigint => (value < 0n ? -value : value);
 const greatest = (...values: bigint[]): bigint => values.reduce((a, b) => (b > a ? b : a));
 const least = (...values: bigint[]): bigint => values.reduce((a, b) => (b < a ? b : a));
 
-const fixed = (f: number, min: bigint, max: bigint, involved: boolean): FixedKind =>
-  ({ kind: 'fixed', f, min, max, involved: involved || f !== 0 });
+const fixed = (f: number, signed: boolean, width: number, min: bigint, max: bigint, involved: boolean): FixedKind =>
+  ({ kind: 'fixed', f, signed, width, min, max, involved: involved || f !== 0 });
+
+/** The limits of a stored integer. */
+export const typeLimits = (signed: boolean, width = 32): [bigint, bigint] => (signed
+  ? [-(1n << BigInt(width - 1)), (1n << BigInt(width - 1)) - 1n]
+  : [0n, (1n << BigInt(width)) - 1n]);
+
+export const saturate = (value: bigint, signed: boolean, width = 32): bigint => {
+  const [low, high] = typeLimits(signed, width);
+  return value < low ? low : value > high ? high : value;
+};
 
 /** A boolean in arithmetic is 0 or 1. */
-const numeric = (kind: ExpressionKind): ExpressionKind => (kind.kind === 'bool' ? fixed(0, 0n, 1n, false) : kind);
+const numeric = (kind: ExpressionKind): ExpressionKind => (kind.kind === 'bool' ? fixed(0, false, 8, 0n, 1n, false) : kind);
+
+// ---- the types of Stateflow's operations -------------------------------------------------------------------------------
+
+const isUnsigned32 = (kind: FixedKind): boolean => !kind.signed && kind.width === 32;
+
+/** `* / %`: signed 32 bit, unsigned when an operand is an unsigned 32-bit value. */
+export const productSigned = (a: FixedKind, b: FixedKind): boolean => !isUnsigned32(a) && !isUnsigned32(b);
+
+/** A sign change is signed, except of an unsigned 32-bit value. */
+export const negatedSigned = (a: FixedKind): boolean => !isUnsigned32(a);
+
+/**
+ * The common 32-bit type of the operands of `+ - min max` and of comparisons: the finer fraction, unless the coarser
+ * operand may not fit the finer one's 32-bit type; then the coarser fraction and that operand's 32-bit type.
+ */
+export const commonType = (a: FixedKind, b: FixedKind): { f: number; signed: boolean } => {
+  if (a.f === b.f) return { f: a.f, signed: productSigned(a, b) };
+  const [coarse, fine] = a.f < b.f ? [a, b] : [b, a];
+  const fineSigned = !isUnsigned32(fine);
+  const needed = coarse.width - (coarse.signed ? 1 : 0) + fine.f - coarse.f;
+  return needed <= (fineSigned ? 31 : 32) ? { f: fine.f, signed: fineSigned } : { f: coarse.f, signed: !isUnsigned32(coarse) };
+};
+
+/** A stored integer at another fraction (rounded toward minus infinity), saturated to 32 bit. */
+export const convertTo = (value: Exact, to: { f: number; signed: boolean }): bigint => saturate(floorTo(value, to.f), to.signed);
 
 const PRECEDENCE: Readonly<Record<string, number>> = {
   '||': 1, '&&': 2, '==': 3, '!=': 3, '<': 4, '<=': 4, '>': 4, '>=': 4, '+': 5, '-': 5, '*': 6, '/': 6, '%': 6,
@@ -140,20 +176,17 @@ export const expressionText = (node: ExpressionNode, parent = 0): string => {
   }
 };
 
-/** Both operands at the finer fraction; refused (or, without fixed-point operands, double) when that may not fit. */
-const aligned = (a: FixedKind, b: FixedKind): { f: number; a: [bigint, bigint]; b: [bigint, bigint] } => {
-  const f = Math.max(a.f, b.f);
-  const scale = (kind: FixedKind): [bigint, bigint] => [kind.min << BigInt(f - kind.f), kind.max << BigInt(f - kind.f)];
-  return { f, a: scale(a), b: scale(b) };
+const range32 = (values: bigint[], signed: boolean): [bigint, bigint] =>
+  [saturate(least(...values), signed), saturate(greatest(...values), signed)];
+
+/** The ranges of both operands in their common type. */
+const aligned = (a: FixedKind, b: FixedKind): { f: number; signed: boolean; a: [bigint, bigint]; b: [bigint, bigint] } => {
+  const to = commonType(a, b);
+  const range = (kind: FixedKind): [bigint, bigint] => [convertTo({ s: kind.min, f: kind.f }, to), convertTo({ s: kind.max, f: kind.f }, to)];
+  return { ...to, a: range(a), b: range(b) };
 };
 
 const fits64 = (...values: bigint[]): boolean => values.every((value) => absolute(value) <= INT64_MAX);
-
-const checked = (node: ExpressionNode, involved: boolean, bounds: bigint[], result: () => ExpressionKind): ExpressionKind => {
-  if (fits64(...bounds)) return result();
-  if (!involved) return DOUBLE;
-  throw new FixedPointError(`the fixed-point expression '${expressionText(node)}' may need more than 64 bits`);
-};
 
 /** Operands of one operation: null when both are fixed point (or integers), otherwise the kind of the result. */
 const mixed = (node: ExpressionNode, operands: readonly ExpressionKind[]): ExpressionKind | null => {
@@ -169,41 +202,26 @@ const mixed = (node: ExpressionNode, operands: readonly ExpressionKind[]): Expre
 const combine = (node: Extract<ExpressionNode, { kind: 'binary' }>, left: ExpressionKind, right: ExpressionKind): ExpressionKind => {
   const operands = [numeric(left), numeric(right)];
   const other = mixed(node, operands);
-  if (COMPARISONS.has(node.operator)) {
-    if (other === null) {
-      const [a, b] = operands as FixedKind[];
-      const { a: x, b: y } = aligned(a, b);
-      const result = checked(node, a.involved || b.involved, [...x, ...y], () => BOOL);
-      if (result.kind !== 'bool') return BOOL;
-    }
-    return BOOL;
-  }
+  if (COMPARISONS.has(node.operator)) return BOOL;
   if (other !== null) return other;
   const [a, b] = operands as FixedKind[];
   const involved = a.involved || b.involved;
+  const result = (f: number, signed: boolean, ...values: bigint[]): FixedKind =>
+    fixed(f, signed, 32, ...range32(values, signed), involved);
+  if (node.operator === '+' || node.operator === '-') {
+    const { f, signed, a: x, b: y } = aligned(a, b);
+    return node.operator === '+' ? result(f, signed, x[0] + y[0], x[1] + y[1]) : result(f, signed, x[0] - y[1], x[1] - y[0]);
+  }
+  const signed = productSigned(a, b);
+  const x = range32([a.min, a.max], signed);
+  const y = range32([b.min, b.max], signed);
+  const largest = greatest(absolute(x[0]), absolute(x[1]));
   switch (node.operator) {
-    case '+':
-    case '-': {
-      const { f, a: x, b: y } = aligned(a, b);
-      const min = node.operator === '+' ? x[0] + y[0] : x[0] - y[1];
-      const max = node.operator === '+' ? x[1] + y[1] : x[1] - y[0];
-      return checked(node, involved, [...x, ...y, min, max], () => fixed(f, min, max, involved));
-    }
-    case '*': {
-      const corners = [a.min * b.min, a.min * b.max, a.max * b.min, a.max * b.max];
-      return checked(node, involved, corners, () => fixed(a.f + b.f, least(...corners), greatest(...corners), involved));
-    }
-    case '/': {
-      const largest = greatest(absolute(a.min), absolute(a.max));
-      return checked(node, involved, [largest], () => fixed(a.f - b.f, -largest, largest, involved));
-    }
-    case '%': {
-      if (involved) {
-        throw new FixedPointError(`'%' is not supported for fixed-point values: '${expressionText(node)}'`);
-      }
-      const largest = greatest(absolute(a.min), absolute(a.max));
-      return fixed(0, -largest, largest, false);
-    }
+    case '*': return result(a.f + b.f, signed, x[0] * y[0], x[0] * y[1], x[1] * y[0], x[1] * y[1]);
+    case '/': return result(a.f - b.f, signed, -largest, largest);
+    case '%':
+      if (involved) throw new FixedPointError(`'%' is not supported for fixed-point values: '${expressionText(node)}'`);
+      return result(0, signed, -largest, largest);
     default: return BOOL;
   }
 };
@@ -213,7 +231,9 @@ const ofData = (data: Data | undefined): ExpressionKind => {
   if (data.type === 'bool') return BOOL;
   if (data.type === 'int64' || data.type === 'uint64') return WIDE;
   const bounds = getTypeBounds(data.type);
-  return bounds === null ? DOUBLE : fixed(fractionOf(data), BigInt(bounds.min), BigInt(bounds.max), false);
+  if (bounds === null) return DOUBLE;
+  const width = Math.round(Math.log2(bounds.max - bounds.min + 1));
+  return fixed(fractionOf(data), bounds.min < 0, width, BigInt(bounds.min), BigInt(bounds.max), false);
 };
 
 const kinds = new WeakMap<ExpressionNode, ExpressionKind>();
@@ -225,7 +245,10 @@ const compute = (node: ExpressionNode, variables: Variables): ExpressionKind => 
       if (typeof node.value === 'boolean') return BOOL;
       const whole = node.enumType !== undefined
         || (node.real !== true && Number.isSafeInteger(node.value));
-      return whole ? fixed(0, BigInt(node.value), BigInt(node.value), false) : DOUBLE;
+      // A whole literal has the smallest signed type of 8 bit or more that holds it; one beyond int32 is a double.
+      if (!whole || Math.abs(node.value) > 2147483647) return DOUBLE;
+      const value = BigInt(node.value);
+      return fixed(0, true, node.enumType !== undefined ? 32 : Math.max(8, absolute(value).toString(2).length + 1), value, value, false);
     }
     case 'variable':
     case 'element': return ofData(variables[node.name]);
@@ -233,9 +256,9 @@ const compute = (node: ExpressionNode, variables: Variables): ExpressionKind => 
     case 'unary': {
       if (node.operator === '!') return BOOL;
       const operand = numeric(of(node.operand));
-      return node.operator === '-' && operand.kind === 'fixed'
-        ? checked(node, operand.involved, [-operand.min, -operand.max], () => fixed(operand.f, -operand.max, -operand.min, operand.involved))
-        : operand;
+      if (node.operator !== '-' || operand.kind !== 'fixed') return operand;
+      const signed = negatedSigned(operand);
+      return fixed(operand.f, signed, 32, ...range32([-operand.max, -operand.min], signed), operand.involved);
     }
     case 'binary': {
       if (node.operator === '&&' || node.operator === '||') return BOOL;
@@ -248,13 +271,12 @@ const compute = (node: ExpressionNode, variables: Variables): ExpressionKind => 
       if (other !== null) return other;
       const [a, b] = operands as FixedKind[];
       if (node.functionName === 'abs') {
-        const largest = greatest(absolute(a.min), absolute(a.max));
-        return checked(node, a.involved, [largest], () => fixed(a.f, 0n, largest, a.involved));
+        const largest = saturate(greatest(absolute(a.min), absolute(a.max)), a.signed, a.width);
+        return fixed(a.f, a.signed, a.width, 0n, largest, a.involved);
       }
-      const { f, a: x, b: y } = aligned(a, b);
+      const { f, signed, a: x, b: y } = aligned(a, b);
       const pick = node.functionName === 'min' ? least : greatest;
-      const involved = a.involved || b.involved;
-      return checked(node, involved, [...x, ...y], () => fixed(f, pick(x[0], y[0]), pick(x[1], y[1]), involved));
+      return fixed(f, signed, 32, pick(x[0], y[0]), pick(x[1], y[1]), a.involved || b.involved);
     }
     case 'temporal': return node.operator === 'count' || node.operator === 'elapsed' ? DOUBLE : BOOL;
     default: return BOOL;
@@ -309,7 +331,7 @@ export const settledComparisons = (expression: ExpressionNode, variables: Variab
       return [`'${text}' is always ${['==', '<=', '>='].includes(node.operator)}: both sides are the same`];
     }
     const { a, b } = aligned(left, right);
-    const at = (x: bigint, y: bigint): boolean => compareExact(node.operator, { s: x, f: 0 }, { s: y, f: 0 });
+    const at = (x: bigint, y: bigint): boolean => compareStored(node.operator, x, y);
     const apart = a[1] < b[0] || b[1] < a[0];
     const equality = node.operator === '==' || node.operator === '!=';
     const corners = [at(a[0], b[0]), at(a[0], b[1]), at(a[1], b[0]), at(a[1], b[1])];
@@ -336,7 +358,7 @@ export const checkFixedAction = (action: ActionNode, variables: Variables): void
   if (target !== undefined) checkFixedStore(action.value, target, variables);
 };
 
-// ---- the exact arithmetic of the interpreter ---------------------------------------------------------------------------
+// ---- the arithmetic of the interpreter ---------------------------------------------------------------------------
 
 export interface Exact { s: bigint; f: number }
 
@@ -350,14 +372,41 @@ export const floorTo = (value: Exact, f: number): bigint => (value.f <= f
   ? value.s << BigInt(f - value.f)
   : value.s >> BigInt(value.f - f));
 
-export const addExact = (a: Exact, b: Exact, sign: 1n | -1n): Exact => {
-  const f = Math.max(a.f, b.f);
-  return { s: floorTo(a, f) + sign * floorTo(b, f), f };
+/** An operand of the interpreter: its value and its type. */
+export interface TypedExact { value: Exact; kind: FixedKind }
+
+/** The type of an integer, fixed-point or boolean operand. */
+export const fixedKindOf = (node: ExpressionNode, variables: Variables): FixedKind => {
+  const kind = numeric(kindOf(node, variables));
+  if (kind.kind !== 'fixed') throw new Error(`'${expressionText(node)}' is not an integer value`);
+  return kind;
 };
 
-export const compareExact = (operator: string, a: Exact, b: Exact): boolean => {
-  const f = Math.max(a.f, b.f);
-  const [x, y] = [floorTo(a, f), floorTo(b, f)];
+/** `+ - * / %`, `min` and `max` as Stateflow computes them. The divisor is not zero. */
+export const operateExact = (operator: string, a: TypedExact, b: TypedExact): Exact => {
+  if (operator === '*' || operator === '/' || operator === '%') {
+    const signed = productSigned(a.kind, b.kind);
+    const x = saturate(a.value.s, signed);
+    if (operator === '*') return { s: saturate(x * saturate(b.value.s, signed), signed), f: a.value.f + b.value.f };
+    // Truncated toward zero; an unsigned quotient by a negative divisor is 0 (measured), not a division by zero.
+    return operator === '/' ? { s: saturate(x / b.value.s, signed), f: a.value.f - b.value.f } : { s: x % b.value.s, f: 0 };
+  }
+  const to = commonType(a.kind, b.kind);
+  const [x, y] = [convertTo(a.value, to), convertTo(b.value, to)];
+  switch (operator) {
+    case '+': return { s: saturate(x + y, to.signed), f: to.f };
+    case '-': return { s: saturate(x - y, to.signed), f: to.f };
+    case 'min': return { s: x < y ? x : y, f: to.f };
+    default: return { s: x > y ? x : y, f: to.f };
+  }
+};
+
+export const compareExact = (operator: string, a: TypedExact, b: TypedExact): boolean => {
+  const to = commonType(a.kind, b.kind);
+  return compareStored(operator, convertTo(a.value, to), convertTo(b.value, to));
+};
+
+const compareStored = (operator: string, x: bigint, y: bigint): boolean => {
   switch (operator) {
     case '==': return x === y;
     case '!=': return x !== y;

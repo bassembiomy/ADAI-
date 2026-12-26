@@ -613,6 +613,11 @@ const fixedContract = (
     whole('0.0', `${name}(&instance, 1, 0)`, true);
     kept(`${name}(&instance, 1, 0)`);
   }
+  if (has('SM_Fx_Mul')) {
+    whole('6.0', 'SM_Fx_Mul(3, 2)', false);
+    whole('0.0', 'SM_Fx_Mul(3, 0)', false);
+    whole('4294967295.0', 'SM_Fx_Mul(65536, 65536)', false);
+  }
   if (has('SM_Fx_Abs')) {
     whole('3.0', 'SM_Fx_Abs(-3)', false);
     whole('3.0', 'SM_Fx_Abs(3)', false);

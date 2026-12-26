@@ -1,8 +1,9 @@
 /**
  * C of the fixed-point and integer operations of a chart with fixed-point data (smFixedPoint): int64_t arithmetic on the
- * stored integers, scaled by multiplications and divisions with powers of two (no shift of a signed value).
+ * stored integers, scaled by multiplications and divisions with powers of two (no shift of a signed value), and limited to
+ * the 32-bit type of each operation where its result may be outside.
  */
-import { kindOf, type FixedKind } from './smFixedPoint';
+import { commonType, convertTo, fixedKindOf, INT64_MAX, kindOf, negatedSigned, productSigned, typeLimits } from './smFixedPoint';
 import type { ExpressionNode } from './smExpressions';
 import type { SemanticVariable } from './smSemanticModel';
 import { getTypeBounds } from './smTypedValue';
@@ -42,11 +43,29 @@ const realText = (value: number): string => {
   return /[.eE]/.test(text) ? text : `${text}.0`;
 };
 
-const scaled = (text: string, k: number): string => (k <= 0 ? text : `(${text} * ${powerOfTwo(k)})`);
+/** `text`, which is within min .. max, limited to a stored type; nothing to do when it always fits. */
+const limited = (text: string, min: bigint, max: bigint, signed: boolean, width = 32): string => {
+  const [low, high] = typeLimits(signed, width);
+  return min >= low && max <= high ? text : `SM_Fx_Saturate(${text}, (int64_t)1, ${int64Literal(low)}, ${int64Literal(high)})`;
+};
 
-const fixedKind = (node: ExpressionNode, variables: Variables): FixedKind => {
-  const kind = kindOf(node, variables);
-  return kind.kind === 'fixed' ? kind : { kind: 'fixed', f: 0, min: 0n, max: 1n, involved: false };
+/** An operand in the 32-bit type of its operation. */
+const converted = (node: ExpressionNode, to: { f: number; signed: boolean }, renderer: FixedRenderer): { text: string; min: bigint; max: bigint } => {
+  const kind = fixedKindOf(node, renderer.variables);
+  const shift = to.f - kind.f;
+  const move = (value: bigint): bigint => (shift >= 0 ? value << BigInt(shift) : value >> BigInt(-shift));
+  const raw = renderRaw(node, renderer);
+  const text = shift > 0 ? `(${raw} * ${powerOfTwo(shift)})` : floored(raw, -shift);
+  return {
+    text: limited(text, move(kind.min), move(kind.max), to.signed),
+    min: convertTo({ s: kind.min, f: kind.f }, to), max: convertTo({ s: kind.max, f: kind.f }, to),
+  };
+};
+
+/** Both operands of `+ - min max` or of a comparison in their common type. */
+const inCommonType = (left: ExpressionNode, right: ExpressionNode, renderer: FixedRenderer) => {
+  const to = commonType(fixedKindOf(left, renderer.variables), fixedKindOf(right, renderer.variables));
+  return { to, a: converted(left, to, renderer), b: converted(right, to, renderer) };
 };
 
 /** A divisor that is never zero, known when the code is generated: a literal or a constant. */
@@ -68,26 +87,45 @@ export const renderRaw = (node: ExpressionNode, renderer: FixedRenderer): string
     case 'variable': return `(int64_t)${renderer.resolve?.(node) ?? cVariableRef(variables[node.name] ?? node)}`;
     case 'element': return `(int64_t)${cVariableRef(variables[node.name])}${renderer.subscripts(node)}`;
     case 'userCall': return `(int64_t)${renderer.call(node)}`;
-    case 'unary': return node.operator === '-' ? `(-${of(node.operand)})` : of(node.operand);
+    case 'unary': {
+      if (node.operator !== '-') return of(node.operand);
+      const kind = fixedKindOf(node.operand, variables);
+      return limited(`(-${of(node.operand)})`, -kind.max, -kind.min, negatedSigned(kind));
+    }
     case 'binary': {
-      const left = fixedKind(node.left, variables);
-      const right = fixedKind(node.right, variables);
-      const f = Math.max(left.f, right.f);
-      switch (node.operator) {
-        case '*': return `(${of(node.left)} * ${of(node.right)})`;
-        case '/':
-        case '%':
-          if (neverZero(node.right, variables)) return `(${of(node.left)} ${node.operator} ${of(node.right)})`;
-          return `${node.operator === '/' ? 'SM_Fx_Div' : 'SM_Fx_Rem'}(instance, ${of(node.left)}, ${of(node.right)})`;
-        default: return `(${scaled(of(node.left), f - left.f)} ${node.operator} ${scaled(of(node.right), f - right.f)})`;
+      if (node.operator === '+' || node.operator === '-') {
+        const { to, a, b } = inCommonType(node.left, node.right, renderer);
+        const [min, max] = node.operator === '+' ? [a.min + b.min, a.max + b.max] : [a.min - b.max, a.max - b.min];
+        return limited(`(${a.text} ${node.operator} ${b.text})`, min, max, to.signed);
       }
+      const left = fixedKindOf(node.left, variables);
+      const right = fixedKindOf(node.right, variables);
+      const signed = productSigned(left, right);
+      const a = converted(node.left, { f: left.f, signed }, renderer);
+      const b = converted(node.right, { f: right.f, signed }, renderer);
+      if (node.operator === '*') {
+        const corners = [a.min * b.min, a.min * b.max, a.max * b.min, a.max * b.max];
+        const min = corners.reduce((x, y) => (y < x ? y : x));
+        const max = corners.reduce((x, y) => (y > x ? y : x));
+        // Only two unsigned 32-bit values have a product outside int64.
+        return max > INT64_MAX ? `SM_Fx_Mul(${a.text}, ${b.text})` : limited(`(${a.text} * ${b.text})`, min, max, signed);
+      }
+      // The divisor as it is: only a real zero latches, and an unsigned quotient by a negative divisor is limited to 0.
+      const divisor = of(node.right);
+      const text = neverZero(node.right, variables) ? `(${a.text} ${node.operator} ${divisor})`
+        : `${node.operator === '/' ? 'SM_Fx_Div' : 'SM_Fx_Rem'}(instance, ${a.text}, ${divisor})`;
+      if (node.operator === '%' || right.min >= 0n) return text;
+      // Divided by -1 or, unsigned, by a negative value the quotient can leave the type.
+      return limited(text, a.min < -a.max ? a.min : -a.max, -a.min > a.max ? -a.min : a.max, signed);
     }
     case 'call': {
       const operands = [node.argument, ...(node.extraArguments ?? [])];
-      if (node.functionName === 'abs') return `SM_Fx_Abs(${of(operands[0])})`;
-      const f = Math.max(...operands.map((item) => fixedKind(item, variables).f));
-      const args = operands.map((item) => scaled(of(item), f - fixedKind(item, variables).f));
-      return `${node.functionName === 'min' ? 'SM_Fx_Min' : 'SM_Fx_Max'}(${args.join(', ')})`;
+      if (node.functionName === 'abs') {
+        const { min, signed, width } = fixedKindOf(operands[0], variables);
+        return limited(`SM_Fx_Abs(${of(operands[0])})`, 0n, min < 0n ? -min : 0n, signed, width);
+      }
+      const { a, b } = inCommonType(operands[0], operands[1], renderer);
+      return `${node.functionName === 'min' ? 'SM_Fx_Min' : 'SM_Fx_Max'}(${a.text}, ${b.text})`;
     }
     default: throw new Error(`no integer form of '${node.kind}'`);
   }
@@ -106,10 +144,8 @@ export const renderFixedNode = (node: ExpressionNode, renderer: FixedRenderer): 
     const sides = [node.left, node.right].map((side) => kindOf(side, variables));
     if (sides.some((side) => side.kind === 'wide') || sides.every((side) => side.kind === 'bool')) return undefined;
     if (sides.every((side) => side.kind === 'fixed' || side.kind === 'bool')) {
-      const left = fixedKind(node.left, variables);
-      const right = fixedKind(node.right, variables);
-      const f = Math.max(left.f, right.f);
-      return `(${scaled(renderRaw(node.left, renderer), f - left.f)} ${node.operator} ${scaled(renderRaw(node.right, renderer), f - right.f)})`;
+      const { a, b } = inCommonType(node.left, node.right, renderer);
+      return `(${a.text} ${node.operator} ${b.text})`;
     }
     const real = (side: ExpressionNode): string => (side.kind === 'literal' && side.enumType === undefined
       && typeof side.value === 'number' ? realText(side.value) : `(double)(${renderer.value(side)})`);
@@ -136,7 +172,7 @@ const floored = (text: string, k: number): string => {
 export const convertToStored = (
   node: ExpressionNode, target: Pick<SemanticVariable, 'type' | 'fractionLength'>, fault: boolean, renderer: FixedRenderer,
 ): { text: string; min: bigint; max: bigint; plain: boolean } => {
-  const kind = fixedKind(node, renderer.variables);
+  const kind = fixedKindOf(node, renderer.variables);
   const fraction = target.fractionLength ?? 0;
   const bounds = getTypeBounds(target.type)!;
   const [low, high] = [BigInt(bounds.min), BigInt(bounds.max)];
@@ -182,7 +218,7 @@ export const renderFixedStore = (
   const guarded = (assigned: string): string => [
     'if (instance->error_status == SM_ERR_NONE) {', `    ${store} = ${assigned};`, '}',
   ].join('\n');
-  const kind = fixedKind(value, renderer.variables);
+  const kind = fixedKindOf(value, renderer.variables);
   // A constant that the target holds, and a copy of data of the same scaling, need no conversion.
   if (value.kind === 'literal' && value.enumType === undefined && kind.min === kind.max) {
     const bounds = getTypeBounds(target.type)!;

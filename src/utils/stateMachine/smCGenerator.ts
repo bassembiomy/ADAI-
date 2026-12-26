@@ -2947,6 +2947,18 @@ const FIXED_HELPERS: Readonly<Record<string, readonly string[]>> = {
     ['        SM_Latch_Arithmetic(instance);'], ['        SM_Latch_Arithmetic(instance);']),
   SM_Fx_Div: fxDivision('SM_Fx_Div', '/* Quotient of stored integers truncated toward zero. */', '/'),
   SM_Fx_Rem: fxDivision('SM_Fx_Rem', '/* Remainder of integers. */', '%'),
+  SM_Fx_Mul: [
+    '/* Product of two unsigned 32-bit values, limited to their type. */',
+    'int64_t SM_Fx_Mul(int64_t left, int64_t right)',
+    '{',
+    '    int64_t result = INT64_C(4294967295);',
+    '    if ((right == 0) || (left <= (result / right))) {',
+    '        result = left * right;',
+    '    }',
+    '    return result;',
+    '}',
+    '',
+  ],
   SM_Fx_Abs: [
     'int64_t SM_Fx_Abs(int64_t value)',
     '{',

@@ -25,7 +25,8 @@ import { functionModel } from './smFunctions';
 import { sentEventEnum } from './smSends';
 import { isCheckedInput, isRangeChecked, outOfRange } from './smData';
 import {
-  addExact, compareExact, exactOf, floorTo, fractionOf, kindOf, realOf, usesFixedPoint, type Exact,
+  compareExact, exactOf, fixedKindOf, floorTo, fractionOf, kindOf, negatedSigned, operateExact, realOf, saturate,
+  usesFixedPoint, type Exact, type TypedExact,
 } from './smFixedPoint';
 import { getTypeBounds } from './smTypedValue';
 
@@ -264,9 +265,18 @@ export const evaluateExpression = (
     const previous = runtime.watchedPrevious[expression.name];
     const current = runtime.watchedCurrent[expression.name];
     if (previous === current) return false;
-    if (expression.from !== undefined) return Number(previous) === Number(evaluateExpression(runtime, expression.from, stateId));
-    if (expression.to !== undefined) return Number(current) === Number(evaluateExpression(runtime, expression.to, stateId));
-    return true;
+    const operand = expression.from ?? expression.to;
+    if (operand === undefined) return true;
+    const sample = Number(expression.from !== undefined ? previous : current);
+    const { variables } = runtime.ir;
+    if (usesFixedPoint(runtime.ir)) {
+      // The same comparison as `==` of the data and the value.
+      const watched = kindOf({ kind: 'variable', name: expression.name, cName: expression.cName }, variables);
+      if (watched.kind === 'fixed' && ['fixed', 'bool'].includes(kindOf(operand, variables).kind)) {
+        return compareExact('==', { value: exactOf(sample, watched.f), kind: watched }, typedExact(runtime, operand, stateId));
+      }
+    }
+    return sample === Number(evaluateExpression(runtime, operand, stateId));
   }
 
   if (expression.kind === 'binary') {
@@ -303,8 +313,8 @@ export const evaluateExpression = (
 const COMPARISON_OPERATORS: ReadonlySet<string> = new Set(['<', '<=', '>', '>=', '==', '!=']);
 
 /**
- * Charts with fixed-point data: an operation or comparison of integers and fixed-point values is computed exactly, as the
- * generated C computes it. Undefined: the node is not one of them (an operand is a double, or it is boolean).
+ * Charts with fixed-point data: an operation or comparison of integers and fixed-point values is computed in the types of
+ * Stateflow's fixed point, as the generated C computes it. Undefined: the node is not one of them (an operand is a double, or it is boolean).
  */
 const evaluateInIntegers = (
   runtime: SemanticRuntime, node: ExpressionNode, stateId: string | undefined,
@@ -312,41 +322,36 @@ const evaluateInIntegers = (
   const { variables } = runtime.ir;
   if (node.kind === 'binary' && COMPARISON_OPERATORS.has(node.operator)) {
     const exact = [node.left, node.right].every((side) => ['fixed', 'bool'].includes(kindOf(side, variables).kind));
-    return exact ? compareExact(node.operator, evaluateExact(runtime, node.left, stateId),
-      evaluateExact(runtime, node.right, stateId)) : undefined;
+    return exact ? compareExact(node.operator, typedExact(runtime, node.left, stateId),
+      typedExact(runtime, node.right, stateId)) : undefined;
   }
   return kindOf(node, variables).kind === 'fixed' ? realOf(evaluateExact(runtime, node, stateId)) : undefined;
 };
 
+const typedExact = (runtime: SemanticRuntime, node: ExpressionNode, stateId: string | undefined): TypedExact =>
+  ({ value: evaluateExact(runtime, node, stateId), kind: fixedKindOf(node, runtime.ir.variables) });
+
 /** The stored integer and fraction of an integer, fixed-point or boolean expression. */
 const evaluateExact = (runtime: SemanticRuntime, node: ExpressionNode, stateId: string | undefined): Exact => {
   const kind = kindOf(node, runtime.ir.variables);
-  const of = (child: ExpressionNode): Exact => evaluateExact(runtime, child, stateId);
+  const of = (child: ExpressionNode): TypedExact => typedExact(runtime, child, stateId);
   if (kind.kind === 'fixed') {
     if (node.kind === 'literal') return { s: BigInt(node.value), f: 0 };
     if (node.kind === 'unary') {
-      const operand = of(node.operand);
-      return node.operator === '-' ? { s: -operand.s, f: operand.f } : operand;
+      const { value: operand, kind: type } = of(node.operand);
+      return node.operator === '-' ? { s: saturate(-operand.s, negatedSigned(type)), f: operand.f } : operand;
     }
     if (node.kind === 'binary') {
       const [a, b] = [of(node.left), of(node.right)];
-      switch (node.operator) {
-        case '+': return addExact(a, b, 1n);
-        case '-': return addExact(a, b, -1n);
-        case '*': return { s: a.s * b.s, f: a.f + b.f };
-        default:
-          if (b.s === 0n) throw new Error(node.operator === '/' ? 'division by zero' : 'remainder by zero');
-          // The quotient of the stored integers, truncated toward zero.
-          return node.operator === '/' ? { s: a.s / b.s, f: a.f - b.f } : { s: a.s % b.s, f: 0 };
+      if ((node.operator === '/' || node.operator === '%') && b.value.s === 0n) {
+        throw new Error(node.operator === '/' ? 'division by zero' : 'remainder by zero');
       }
+      return operateExact(node.operator, a, b);
     }
     if (node.kind === 'call') {
       const [a, b] = expressionChildren(node).map(of);
-      if (node.functionName === 'abs') return { s: a.s < 0n ? -a.s : a.s, f: a.f };
-      const f = Math.max(a.f, b.f);
-      const x = { s: floorTo(a, f), f };
-      const y = { s: floorTo(b, f), f };
-      return (node.functionName === 'min' ? x.s < y.s : x.s > y.s) ? x : y;
+      if (node.functionName !== 'abs') return operateExact(node.functionName, a, b);
+      return { s: saturate(a.value.s < 0n ? -a.value.s : a.value.s, a.kind.signed, a.kind.width), f: a.value.f };
     }
   }
   const value = evaluateExpression(runtime, node, stateId);
