@@ -161,6 +161,8 @@ atomic subcharts, variable-size data, undirected or recursive broadcasts, Moore 
   re-baselined for older charts; all code hashes unchanged). Help has a worked example per feature. `samples/stateflow/` holds one
   project per feature, written by the app's Save (`scripts/make_stateflow_samples.mjs`). SysML v2 text and the system report show
   chart data, enumerations and functions of charts that use them. `smRandomCharts` also exports charts with all features.
+- 2026-12-26 the user approved the WP-8 re-baseline of `smEventTriggers.triggerless-golden.json` (102 of 5892 hashes, all of
+  `verification/certification_workproducts.md`, whose list of unsupported features was wrong; no code hash changed).
 - Found in WP-8 and corrected: Validate reported a syntax error for `elapsed(sec)` and `every(n, tick)`; a MISRA 10.8 finding in the
   index of a chart with arrays and fixed point.
 - **Next: the user runs the MATLAB script (57 charts); a difference is a finding to correct.**
