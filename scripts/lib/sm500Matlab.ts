@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Frame } from '../../src/utils/stateMachine/smChartTestKit';
+import { probes } from './sm500Probes';
 import { data, events, inputs, junctions, modules, states, transitions, type DataSpec, type StateSpec, type TransitionSpec } from './sm500Spec';
 
 const quote = (value: string): string => `'${value.replace(/'/g, "''").replace(/\n/g, '\\n')}'`;
@@ -24,7 +25,7 @@ const transitionLabel = (t: TransitionSpec, actions: { conditionAction: string; 
   const condition = t.sfWhen ?? t.c ?? '';
   const time = t.after === undefined ? '' : `${t.op ?? 'after'}(${t.after}, ${t.unit})`;
   const head = t.or ? `[${time} || ${condition}]` : `${t.ev ?? time}${condition ? `[${condition}]` : ''}`;
-  return toStateflow(`${head}${actions.conditionAction ? `{${actions.conditionAction}}` : ''}/{${actions.action}}`);
+  return toStateflow(`${head}${actions.conditionAction ? `{${actions.conditionAction}}` : ''}${actions.action ? `/{${actions.action}}` : ''}`);
 };
 
 // ---- positions: every state holds its substates; junctions stand in a strip at the left
@@ -69,6 +70,13 @@ const layout = () => {
   return place;
 };
 
+/** The innermost state that holds both ends: the arrow must stay inside it, or Stateflow leaves and enters it again. */
+const holder = (t: TransitionSpec): string => {
+  const parentOf = (name: string): string => states.find((item) => item.name === name)?.parent ?? junctions.find((item) => item.name === name)?.parent ?? '';
+  const above = (name: string): string[] => { const parent = parentOf(name); return parent ? [parent, ...above(parent)] : []; };
+  return above(t.src).find((name) => above(t.dst).includes(name)) ?? '';
+};
+
 const typeOf = (item: DataSpec): string => (item.enumType ? `Enum: ${item.enumType}`
   : item.fraction !== undefined ? `fixdt(${item.type.startsWith('u') ? 0 : 1},${item.type.replace(/\D/g, '')},${item.fraction})`
     : item.type === 'bool' ? 'boolean' : item.type);
@@ -93,9 +101,9 @@ export const matlabScript = (frames: readonly Frame[], actionsOf: (item: StateSp
     return parent?.and !== true && states.find((other) => other.parent === item.parent) === item && !junctions.some((j) => j.isDefault && j.parent === item.parent);
   };
   const starts = [...states.filter(isDefault).map((item) => [item.module, item.name] as const), ...junctions.filter((j) => j.isDefault).map((j) => [j.module, j.name] as const)];
-  const transitionRows = [...starts.map(([module, name]) => `${module + 1}, '', ${quote(name)}, 1, 0, ''`),
-    ...transitions.map((t) => `${t.module + 1}, ${quote(t.src)}, ${quote(t.dst)}, ${t.order}, ${t.inner ? 1 : 0}, ${quote(transitionLabel(t, transitionActions(t)))}`),
-    ...guarded.map((item) => `${item.module + 1}, ${quote(item.name)}, ${quote(inner(item))}, 1, 1, ${quote(toStateflow(`[${item.guarded![0]}]{${item.guarded![1]}}`))}`)];
+  const transitionRows = [...starts.map(([module, name]) => `${module + 1}, '', ${quote(name)}, 1, 0, '', ''`),
+    ...transitions.map((t) => `${t.module + 1}, ${quote(t.src)}, ${quote(t.dst)}, ${t.order}, ${t.inner ? 1 : 0}, ${quote(transitionLabel(t, transitionActions(t)))}, ${quote(t.inner ? t.src : holder(t))}`),
+    ...guarded.map((item) => `${item.module + 1}, ${quote(item.name)}, ${quote(inner(item))}, 1, 1, ${quote(toStateflow(`[${item.guarded![0]}]{${item.guarded![1]}}`))}, ${quote(item.name)}`)];
   const dataRows = data.filter((item) => item.scope !== 'input').map((item) => {
     const scope = item.scope === 'output' ? 'Output' : item.scope === 'local' ? 'Local' : 'Constant';
     return `${(item.module < -1 ? -2 - item.module : item.module) + 1}, ${quote(item.name)}, ${quote(typeOf(item))}, ${quote(item.init)}, '${scope}', ${quote(item.size ? `[${item.size.join(' ')}]` : '')}`;
@@ -108,6 +116,7 @@ export const matlabScript = (frames: readonly Frame[], actionsOf: (item: StateSp
   return template.replace('%%DATA%%', () => [
     ...rows('module_titles', modules.map(quote)), ...rows('state_rows', stateRows), ...rows('junction_rows', junctionRows), ...rows('transition_rows', transitionRows), ...rows('data_rows', dataRows),
     ...rows('event_rows', events.map((name) => `${Number(name.slice(-2))}, ${quote(name)}`)), ...rows('expected_rows', expected),
+    ...rows('probe_rows', probes.map(({ a, b, c, text }) => `${[a, b, c].map(([t, v]) => `${quote(t)}, ${quote(String(v))}`).join(', ')}, ${quote(text)}`)),
     'function [x, u, go] = input_values()', `x = [${inputs.x.join(' ')}];`, `u = [${inputs.u.join(' ')}];`, `go = [${inputs.go.join(' ')}];`, 'end', '',
   ].join('\n'));
 };

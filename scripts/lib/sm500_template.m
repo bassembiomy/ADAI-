@@ -19,6 +19,8 @@ function adia_sm500_compare()
     if isempty(enumeration_or_empty('AdiaMode'))
         Simulink.defineIntEnumType('AdiaMode', {'Off', 'Heat', 'Cool'}, [0 5 -2]);
     end
+    old = warning('off', 'all');
+    restore = onCleanup(@() warning(old));
     titles = module_titles();
     count = numel(titles);
     fprintf('Drawing and running the chart with %d states ...\n', size(state_rows(), 1));
@@ -37,6 +39,7 @@ function adia_sm500_compare()
         out.message = result.message;
         for m = 1:count
             single = run_chart(m);
+            out.notes = [out.notes, single.notes];
             if isempty(single.message)
                 out.modules{m} = compare_module(m, titles{m}, single.values);
             else
@@ -46,7 +49,8 @@ function adia_sm500_compare()
         end
         out.order = struct('module', 0, 'title', 'Order of all states of the chart', 'status', 'NOT RUN', 'values', 0, 'lines', {{}});
     end
-    text = report(out);
+    fprintf('Measuring the fixed-point rules ...\n');
+    text = [report(out) probe_report()];
     fprintf('\n=====\n%s=====\n', text);
     fid = fopen('adia_sm500_results.txt', 'w');
     fprintf(fid, '%s', text);
@@ -114,12 +118,15 @@ end
 function result = run_chart(wanted)
     mdl = 'adia_sm500';
     result = struct('message', '', 'values', struct(), 'notes', {{}});
+    log = '';
     if bdIsLoaded(mdl)
         close_system(mdl, 0);
     end
     try
         [result.notes, names] = build_chart(mdl, wanted);
+        log = start_log();
         simout = sim(mdl, 'ReturnWorkspaceOutputs', 'on');
+        stop_log(log);
         for k = 1:numel(names)
             result.values.(names{k}) = simout.get(['o_' names{k}]);
         end
@@ -128,12 +135,39 @@ function result = run_chart(wanted)
             save_system(mdl);
         end
     catch err
-        result.message = full_message(err);
+        result.message = [full_message(err) stop_log(log)];
     end
     try
         close_system(mdl, 0);
     catch
     end
+end
+
+% What the Diagnostic Viewer says: the error of a parse failure does not hold its reason.
+function file = start_log()
+    file = [tempname '.txt'];
+    try
+        sldiagviewer.diary(file);
+    catch
+        file = '';
+    end
+end
+
+function text = stop_log(file)
+    text = '';
+    if isempty(file)
+        return
+    end
+    try
+        sldiagviewer.diary('off');
+    catch
+    end
+    try
+        text = [' | log: ' regexprep(fileread(file), '\s+', ' ')];
+        delete(file);
+    catch
+    end
+    text = text(1:min(end, 1500));
 end
 
 function text = full_message(err)
@@ -277,6 +311,29 @@ function [note, names] = build_chart(mdl, wanted)
                 t.SourceOClock = 1;
                 t.DestinationOClock = 2;
                 t.MidPoint = [to(1) + to(3) + 60, to(2) - 40]; % outside the state: an external self transition
+            else
+                % From the side that faces the other end, straight across: the arrow stays inside the state that holds both.
+                from = place.(src);
+                shift = 0.4 * (mod(k, 3) - 1);
+                if to(1) >= from(1) + from(3)
+                    clock = [3 + shift, 9 - shift];
+                elseif to(1) + to(3) <= from(1)
+                    clock = [9 + shift, 3 - shift];
+                elseif to(2) >= from(2) + from(4)
+                    clock = [6 + shift, mod(12 - shift, 12)];
+                else
+                    clock = [mod(12 + shift, 12), 6 - shift];
+                end
+                t.SourceOClock = clock(1);
+                t.DestinationOClock = clock(2);
+                t.MidPoint = (t.SourceEndPoint + t.DestinationEndPoint) / 2;
+                if ~isempty(transitions{k, 7})
+                    area = place.(transitions{k, 7});
+                    points = [t.SourceEndPoint; t.MidPoint; t.DestinationEndPoint];
+                    if any(points(:, 1) < area(1) | points(:, 1) > area(1) + area(3) | points(:, 2) < area(2) | points(:, 2) > area(2) + area(4))
+                        note{end + 1} = sprintf('transition %s -> %s leaves %s', src, dst, transitions{k, 7}); %#ok<AGROW>
+                    end
+                end
             end
         end
         if ~isempty(label)
@@ -398,6 +455,164 @@ function add_function(ch, box, label, ports, locals, transitions)
         if ~isempty(src) && t.ExecutionOrder ~= order
             t.ExecutionOrder = order;
         end
+    end
+end
+
+% The value of every probe in double, fixdt(1,32,12) and fixdt(1,16,6), and one chart that asks whether a loop at a junction may
+% have a transition action.
+function text = probe_report()
+    rows = probe_rows();
+    names = {'y', 'p', 'r'};
+    types = {'double', 'fixdt(1,32,12)', 'fixdt(1,16,6)'};
+    text = sprintf('PROBES %d\n', size(rows, 1));
+    step = 25;
+    for first = 1:step:size(rows, 1)
+        part = first:min(first + step - 1, size(rows, 1));
+        [values, message] = probe_chart(rows(part, :), names, types);
+        if isempty(message)
+            for k = 1:numel(part)
+                text = [text sprintf('%d: %s %s %s\n', part(k), sprintf('%.17g', values(k, 1)), sprintf('%.17g', values(k, 2)), sprintf('%.17g', values(k, 3)))]; %#ok<AGROW>
+            end
+        else
+            for k = part
+                [values, message] = probe_chart(rows(k, :), names, types);
+                if isempty(message)
+                    text = [text sprintf('%d: %.17g %.17g %.17g\n', k, values)]; %#ok<AGROW>
+                else
+                    text = [text sprintf('%d: %s\n', k, message(1:min(end, 200)))]; %#ok<AGROW>
+                end
+            end
+        end
+    end
+    text = [text sprintf('LOOP with a transition action: %s\n', loop_chart())];
+end
+
+function ch = empty_chart(mdl)
+    if bdIsLoaded(mdl)
+        close_system(mdl, 0);
+    end
+    new_system(mdl);
+    load_system('sflib');
+    set_param(mdl, 'SolverType', 'Fixed-step', 'Solver', 'FixedStepDiscrete', 'FixedStep', '0.01', 'StopTime', '0.01');
+    add_block('sflib/Chart', [mdl '/Chart']);
+    root = sfroot;
+    ch = root.find('-isa', 'Stateflow.Chart', 'Path', [mdl '/Chart']);
+    ch.ActionLanguage = 'C';
+    ch.ChartUpdate = 'DISCRETE';
+    ch.SampleTime = '0.01';
+    ch.SaturateOnIntegerOverflow = true;
+end
+
+function [values, message] = probe_chart(rows, names, types)
+    mdl = 'adia_sm500_probe';
+    values = zeros(size(rows, 1), 3);
+    message = '';
+    log = '';
+    try
+        ch = empty_chart(mdl);
+        label = 'A';
+        outputs = {};
+        for k = 1:size(rows, 1)
+            for n = 1:3
+                d = Stateflow.Data(ch);
+                d.Name = sprintf('%s%d', char('a' + n - 1), k);
+                d.Scope = 'Local';
+                d.DataType = rows{k, 2 * n - 1};
+                d.Props.InitialValue = rows{k, 2 * n};
+            end
+            expression = regexprep(rows{k, 7}, '\<([abc])\>', ['$1' int2str(k)]);
+            for n = 1:3
+                d = Stateflow.Data(ch);
+                d.Name = sprintf('%s%d', names{n}, k);
+                d.Scope = 'Output';
+                d.DataType = types{n};
+                outputs{end + 1} = d.Name; %#ok<AGROW>
+                if isempty(regexp(label, 'during', 'once'))
+                    label = [label char(10) 'during: ']; %#ok<AGROW>
+                end
+                label = [label sprintf('%s = %s;', d.Name, expression) char(10)]; %#ok<AGROW>
+            end
+        end
+        s = Stateflow.State(ch);
+        s.Position = [100 100 600 400];
+        s.LabelString = label;
+        t = Stateflow.Transition(ch);
+        t.Destination = s;
+        t.DestinationOClock = 0;
+        t.SourceEndPoint = [400 70];
+        t.MidPoint = [400 85];
+        for k = 1:numel(outputs)
+            block = sprintf('Out%d', k);
+            add_block('simulink/Sinks/To Workspace', [mdl '/' block], 'VariableName', ['o_' outputs{k}], 'SaveFormat', 'Array', 'MaxDataPoints', 'inf');
+            add_line(mdl, sprintf('Chart/%d', k), [block '/1']);
+        end
+        log = start_log();
+        simout = sim(mdl, 'ReturnWorkspaceOutputs', 'on');
+        stop_log(log);
+        for k = 1:numel(outputs)
+            v = double(simout.get(['o_' outputs{k}]));
+            values(ceil(k / 3), mod(k - 1, 3) + 1) = v(end);
+        end
+    catch err
+        message = [full_message(err) stop_log(log)];
+    end
+    try
+        close_system(mdl, 0);
+    catch
+    end
+end
+
+function message = loop_chart()
+    mdl = 'adia_sm500_probe';
+    message = 'accepted';
+    log = '';
+    try
+        ch = empty_chart(mdl);
+        names = {'i', 'n'};
+        for k = 1:2
+            d = Stateflow.Data(ch);
+            d.Name = names{k};
+            d.Scope = 'Local';
+            d.DataType = 'int32';
+        end
+        a = Stateflow.State(ch);
+        a.Position = [100 100 100 60];
+        a.LabelString = 'A';
+        b = Stateflow.State(ch);
+        b.Position = [500 100 100 60];
+        b.LabelString = 'B';
+        j = Stateflow.Junction(ch);
+        j.Position.Center = [350 130];
+        j.Position.Radius = 10;
+        t = Stateflow.Transition(ch);
+        t.Destination = a;
+        t.DestinationOClock = 0;
+        t.SourceEndPoint = [150 70];
+        t.MidPoint = [150 85];
+        ends = {a, j; j, j; j, b};
+        labels = {'{i = 0;}', '[i < 3]{i = i + 1;}/{n = n + 1;}', ''};
+        for k = 1:3
+            t = Stateflow.Transition(ch);
+            t.Source = ends{k, 1};
+            t.Destination = ends{k, 2};
+            if k == 2
+                t.SourceOClock = 5;
+                t.DestinationOClock = 7;
+                t.MidPoint = [350 210];
+            end
+            if ~isempty(labels{k})
+                t.LabelString = labels{k};
+            end
+        end
+        log = start_log();
+        sim(mdl, 'ReturnWorkspaceOutputs', 'on');
+        stop_log(log);
+    catch err
+        message = [full_message(err) stop_log(log)];
+    end
+    try
+        close_system(mdl, 0);
+    catch
     end
 end
 

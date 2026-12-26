@@ -53,7 +53,7 @@ The script with 57 charts, run by the user in the same release (26.2.0.3468271, 
 What the run does not show: the C that Embedded Coder generates was not compared, only the simulation; and the charts are small
 samples of each rule, not a proof for every chart.
 
-## The 500-state chart (prepared 2026-12-26, not run in MATLAB yet)
+## The 500-state chart (2026-12-26)
 
 `SM500_Showcase.adia` has 500 states in 38 parallel modules and uses every state machine capability of ADIA: hierarchy over five
 levels, parallel states, shallow and deep history, flow charts with loops and backtracking, all temporal operators, inner, self and
@@ -82,3 +82,15 @@ What Stateflow cannot take over as it is, and what the script does instead:
 transition, the history of the parent, or as a region of a parallel state) starts with its default substate in ADIA; Stateflow uses the
 history junction in every entry that does not name a substate. ADIA follows UML here, where a history is used only by a transition that ends at it. The chart
 avoids the case; the engine is not changed. (The Stateflow side is taken from its documentation; it has not been measured.)
+
+**First run in MATLAB (R2026b Update 2): 4 modules same, 31 different, 3 not run.** What was found, from the hashes:
+
+- 24 of the 31 differences are the drawing of the script, not the chart: Stateflow placed the arrow outside the state that holds both
+  ends, so it left that state and entered it again. Adding exactly one exit and one entry of that state to ADIA's order gives the
+  value of Stateflow in all 24. The script now draws every arrow between the facing sides, inside that state.
+- 4 modules (events 8, 21, 34 and parallel 28) and module 15 fit the same cause where parallel siblings are left as well; to be confirmed.
+- The 3 fixed-point modules (12, 25, 33) are a **real difference**: `temp + duty / 16` (Q8 and Q1) is computed by Stateflow at Q1, by ADIA
+  at Q8. The documentation gives the coarser of the two scalings for a sum; the charts of the second run (16-bit operands stored
+  directly) gave the finer one. The next run measures 300 expressions to settle the rule before the engine is changed.
+- The 3 flow chart modules (5, 18, 35) did not parse. The suspected reason is the transition action on a loop at a junction; the next run
+  asks Stateflow and holds the text of the error.

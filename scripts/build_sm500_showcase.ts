@@ -36,8 +36,12 @@ const mark = (item: StateSpec, step: number): string => (item.module < 0 ? `hAll
 export const actionsOf = (item: StateSpec) => ({
   entry: `${mark(item, 0)} ${item.entry ?? ''}`.trim(), during: `${mark(item, 1)} ${item.during ?? ''}`.trim(), exit: `${item.exit ?? ''} ${mark(item, 2)}`.trim(),
 });
-const tag = (t: TransitionSpec): string => `${moduleHash(t.module)} = mix(${moduleHash(t.module)}, ${2000 + transitions.indexOf(t)});`;
-export const transitionActions = (t: TransitionSpec) => ({ conditionAction: t.ca ?? '', action: `${tag(t)}${t.a ? ` ${t.a}` : ''}` });
+/** No tag where it can never run or is not allowed: a path that ends at a junction, and a loop at a junction. */
+const reachesState = (name: string, seen: readonly string[] = []): boolean => states.some((item) => item.name === name)
+  || junctions.some((j) => j.name === name && j.type !== 'junction')
+  || transitions.some((t) => t.src === name && !seen.includes(t.dst) && reachesState(t.dst, [...seen, name]));
+const tag = (t: TransitionSpec): string => (junctions.some((j) => j.name === t.src && t.src === t.dst) || !reachesState(t.dst) ? '' : `${moduleHash(t.module)} = mix(${moduleHash(t.module)}, ${2000 + transitions.indexOf(t)});`);
+export const transitionActions = (t: TransitionSpec) => ({ conditionAction: t.ca ?? '', action: `${tag(t)}${t.a ? ` ${t.a}` : ''}`.trim() });
 
 // ---- the ADIA chart, with the fields the editor writes
 const variableId = (name: string) => `var_${name}`;
