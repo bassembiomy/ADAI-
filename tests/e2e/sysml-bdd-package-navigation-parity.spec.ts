@@ -10,12 +10,8 @@ async function openModeler(page: import('@playwright/test').Page) {
   await page.goto('/', { waitUntil: 'domcontentloaded' });
   await page.waitForLoadState('domcontentloaded');
 
-  const intro = page.locator('[data-testid="welcome-overlay"]');
-  if (await intro.count() > 0) {
-    await intro.first().click({ position: { x: 10, y: 10 }, force: true, timeout: 2000 }).catch(() => {});
-    await intro.first().waitFor({ state: 'detached', timeout: 10000 }).catch(() => {});
-  }
   await page.waitForFunction(() => typeof (window as any).__sysmlExecuteCommand === 'function', null, { timeout: 30000 });
+  await dismissOverlay(page);
 }
 
 async function filterTree(page: import('@playwright/test').Page, query: string) {
