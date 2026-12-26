@@ -143,7 +143,10 @@ atomic subcharts, variable-size data, undirected or recursive broadcasts, Moore 
 - 2026-12-26 **WP-3 done.** Scope, unit, description, range, enumerations; Variables panel with the tabs Data | Types and no
   horizontal overflow. The range check runs in simulation and C (Stateflow checks only in simulation). HIL, X-Bridges and AUTOSAR
   mappings of enumerations and calibration data are refused with a message. Open: the scope shows an enumeration as its number.
-- Next: WP-4.
+- 2026-12-26 **WP-4 done.** Graphical functions and truth tables, tab Functions, one workspace tab per function. A function writes
+  only its own output and locals (stricter than Stateflow). Open: function tabs are not restored after reopening a project; SysML v2
+  text omits functions; the safety manual text still lists supported features as unsupported (WP-8).
+- Next: WP-5.
 
 ### Design decisions of WP-0 / WP-1
 - Expression nodes keep their shape: `call.argument` stays and further arguments go to an optional `extraArguments`; the
