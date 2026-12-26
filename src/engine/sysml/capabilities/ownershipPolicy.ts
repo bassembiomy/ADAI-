@@ -23,6 +23,7 @@ export const OWNERSHIP_MATRIX: Record<string, readonly MetaclassKind[]> = {
   Model: [
     'Diagram',
     'Package',
+    'Profile',
     'Block',
     'InterfaceBlock',
     'ConstraintBlock',
@@ -43,6 +44,7 @@ export const OWNERSHIP_MATRIX: Record<string, readonly MetaclassKind[]> = {
     'UseCase',
     'Activity',
     'Interaction',
+    'StateMachine',
     'Comment',
     'Rationale',
     'Constraint',
@@ -50,6 +52,7 @@ export const OWNERSHIP_MATRIX: Record<string, readonly MetaclassKind[]> = {
   Package: [
     'Diagram',
     'Package',
+    'Profile',
     'Block',
     'InterfaceBlock',
     'ConstraintBlock',
@@ -70,6 +73,19 @@ export const OWNERSHIP_MATRIX: Record<string, readonly MetaclassKind[]> = {
     'UseCase',
     'Activity',
     'Interaction',
+    'StateMachine',
+    'Comment',
+    'Rationale',
+    'Constraint',
+  ],
+  // UML 2.5.1 §12.3: a Profile owns its Stereotypes (and the packages and data types that support them).
+  Profile: [
+    'Diagram',
+    'Package',
+    'Profile',
+    'Stereotype',
+    'ValueType',
+    'Enumeration',
     'Comment',
     'Rationale',
     'Constraint',
@@ -84,8 +100,10 @@ export const OWNERSHIP_MATRIX: Record<string, readonly MetaclassKind[]> = {
     'Port',
     'Operation',
     'Reception',
+    'UseCase',
     'Activity',
     'Interaction',
+    'StateMachine',
     'Constraint',
     'Comment',
     'Rationale',
@@ -105,7 +123,6 @@ export const OWNERSHIP_MATRIX: Record<string, readonly MetaclassKind[]> = {
     'ConstraintProperty',
     'Constraint',
     'Parameter',
-    'Operation',
     'Comment',
     'Rationale',
   ],
@@ -175,6 +192,12 @@ export const OWNERSHIP_MATRIX: Record<string, readonly MetaclassKind[]> = {
     'Constraint',
   ],
   Interaction: [
+    'Diagram',
+    'Comment',
+    'Rationale',
+    'Constraint',
+  ],
+  StateMachine: [
     'Diagram',
     'Comment',
     'Rationale',
@@ -296,12 +319,16 @@ export function resolveSemanticElement(
           ? 'Viewpoint'
           : def.kind === 'stakeholder'
           ? 'Stakeholder'
+          : def.kind === 'stereotype'
+          ? 'Stereotype'
           : def.kind === 'constraintBlock'
           ? 'ConstraintBlock'
           : def.kind === 'activity'
           ? 'Activity'
           : def.kind === 'interaction'
           ? 'Interaction'
+          : def.kind === 'stateMachine'
+          ? 'StateMachine'
           : 'Block',
       namespace: def.namespace ?? [],
       ownerId: def.ownerId ?? null,
@@ -312,7 +339,7 @@ export function resolveSemanticElement(
     return {
       id: pkg.id,
       name: pkg.name,
-      metaclass: 'Package',
+      metaclass: pkg.stereotype === 'profile' ? 'Profile' : 'Package',
       namespace: pkg.namespace ?? [],
       ownerId: pkg.ownerId ?? null,
     } as SemanticElement;

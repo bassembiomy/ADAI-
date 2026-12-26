@@ -1,11 +1,8 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { closeWelcome } from './welcome';
 
 async function dismissWelcome(page: Page) {
-  const overlay = page.locator('[data-testid="welcome-overlay"]');
-  if (await overlay.count()) {
-    await overlay.first().click({ position: { x: 10, y: 10 }, force: true }).catch(() => {});
-    await overlay.first().waitFor({ state: 'detached', timeout: 10000 }).catch(() => {});
-  }
+  await closeWelcome(page);
 }
 
 async function createCanvasBlock(page: Page): Promise<string> {
@@ -32,19 +29,44 @@ async function moveBlock(page: Page, block: Locator, dx: number) {
   await page.mouse.up();
 }
 
-async function expectNoVisibleId(surface: Locator, ids: string[]) {
-  const presentation = await surface.evaluate(element => ({
+async function expectNoVisibleId(surface: Locator, ids: string[], authoredName?: string) {
+  const raw = await surface.evaluate(element => ({
     text: element.textContent ?? '',
     accessible: [element, ...element.querySelectorAll('*')]
       .flatMap(node => [node.getAttribute('aria-label'), node.getAttribute('aria-description'), node.getAttribute('title')])
       .filter(Boolean)
       .join(' '),
   }));
+  // A name the user typed is shown verbatim even when it looks like a UUID; only generated ids must stay hidden.
+  const presentation = authoredName
+    ? { text: raw.text.split(authoredName).join(' '), accessible: raw.accessible.split(authoredName).join(' ') }
+    : raw;
   for (const value of Object.values(presentation)) {
     expect(value).not.toMatch(/\b(?:Source ID|Target ID|ID)\b/i);
     expect(value).not.toMatch(/[0-9a-f]{8}-[0-9a-f-]{27,}/i);
     for (const id of ids) expect(value).not.toContain(id);
   }
+}
+
+// A straight horizontal association path has a zero-height SVG bounding box, which Playwright reports as hidden and
+// refuses to click. A path is shown when it is rendered with a non-zero length; it is clicked at its midpoint.
+async function expectPathShown(path: Locator) {
+  await expect(path).toHaveCount(1);
+  await expect.poll(() => path.evaluate(element => {
+    const line = element.querySelector('path') as SVGPathElement | null;
+    return line ? line.getTotalLength() : 0;
+  })).toBeGreaterThan(0);
+}
+
+async function clickPath(page: Page, path: Locator) {
+  await expectPathShown(path);
+  const point = await path.evaluate(element => {
+    const line = element.querySelector('path') as SVGPathElement;
+    const middle = line.getPointAtLength(line.getTotalLength() / 2);
+    const matrix = line.getScreenCTM()!;
+    return { x: middle.x * matrix.a + middle.y * matrix.c + matrix.e, y: middle.x * matrix.b + middle.y * matrix.d + matrix.f };
+  });
+  await page.mouse.click(point.x, point.y);
 }
 
 async function saveProject(page: Page) {
@@ -80,7 +102,8 @@ test('BDD names, unnamed association fallback, and endpoint labels survive renam
   await expect(inspector.locator('h3')).toHaveText('Block');
   await expect(first.getByText('Block', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Expand All' }).click();
-  const firstTreeRow = page.locator(`.model-tree-row[data-semantic-id="${firstId}"]`);
+  // The containment row: with Expand All, the BDD's diagram row also lists the Block as a `sysml:ref:` row.
+  const firstTreeRow = page.locator(`.model-tree-row[data-node-id="sysml:element:${firstId}"]`);
   await expect(firstTreeRow).toContainText('Block');
   await expectNoVisibleId(inspector, [firstId]);
   await expectNoVisibleId(first, [firstId]);
@@ -103,7 +126,7 @@ test('BDD names, unnamed association fallback, and endpoint labels survive renam
   await inspector.getByRole('textbox', { name: 'Element Name' }).fill(authoredUuidName);
   await inspector.getByRole('textbox', { name: 'Element Name' }).press('Enter');
   await expect(second.getByText(authoredUuidName, { exact: true })).toBeVisible();
-  await expectNoVisibleId(second, [firstId, secondId]);
+  await expectNoVisibleId(second, [firstId, secondId], authoredUuidName);
   await inspector.getByRole('textbox', { name: 'Element Name' }).fill('Telemetry Bus');
   await inspector.getByRole('textbox', { name: 'Element Name' }).press('Enter');
   await expect(second.getByText('Telemetry Bus', { exact: true })).toBeVisible();
@@ -123,8 +146,7 @@ test('BDD names, unnamed association fallback, and endpoint labels survive renam
   expect(await page.evaluate(id => (window as any).__sysmlRepository.relationships[id].name?.trim() ?? '', associationId)).toBe('');
 
   const association = canvas.locator(`g[data-semantic-id="${associationId}"][data-presentation-kind="relationship"]`);
-  await expect(association).toBeVisible();
-  await association.click();
+  await clickPath(page, association);
   await expect(inspector.locator('h3')).toHaveText('Association');
   await expect(inspector.getByRole('combobox', { name: 'Source' }).locator('option:checked')).toHaveText('Flight Computer');
   await expect(inspector.getByRole('combobox', { name: 'Target' }).locator('option:checked')).toHaveText('Telemetry Bus');
@@ -138,7 +160,7 @@ test('BDD names, unnamed association fallback, and endpoint labels survive renam
   await expect(first.getByText('Guidance Computer', { exact: true })).toBeVisible();
   await expect(firstTreeRow).toContainText('Guidance Computer');
   await expect(association.locator('title')).toContainText('Association: Guidance Computer -> Telemetry Bus');
-  await association.click();
+  await clickPath(page, association);
   await expect(inspector.getByRole('combobox', { name: 'Source' }).locator('option:checked')).toHaveText('Guidance Computer');
   await expectNoVisibleId(inspector, [firstId, secondId, associationId]);
 
@@ -148,7 +170,7 @@ test('BDD names, unnamed association fallback, and endpoint labels survive renam
   await page.locator('input[type="file"][accept=".adia,.json"]').setInputFiles(savedPath);
   await expect(canvas.locator(`g[data-semantic-id="${firstId}"]`)).toBeVisible();
   await expect(canvas.locator(`g[data-semantic-id="${secondId}"]`)).toBeVisible();
-  await expect(canvas.locator(`g[data-semantic-id="${associationId}"]`)).toBeVisible();
+  await expectPathShown(canvas.locator(`g[data-semantic-id="${associationId}"]`));
   await expect(canvas.getByText('Guidance Computer', { exact: true })).toBeVisible();
   await expect(canvas.getByText('Telemetry Bus', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Expand All' }).click();
@@ -159,7 +181,7 @@ test('BDD names, unnamed association fallback, and endpoint labels survive renam
     return rel ? [rel.sourceId, rel.targetId] : [];
   }, associationId)).toEqual([firstId, secondId]);
 
-  await canvas.locator(`g[data-semantic-id="${associationId}"]`).click();
+  await clickPath(page, canvas.locator(`g[data-semantic-id="${associationId}"]`));
   await expect(inspector.locator('h3')).toHaveText('Association');
   await expect(inspector.getByRole('combobox', { name: 'Source' }).locator('option:checked')).toHaveText('Guidance Computer');
   await expect(inspector.getByRole('combobox', { name: 'Target' }).locator('option:checked')).toHaveText('Telemetry Bus');

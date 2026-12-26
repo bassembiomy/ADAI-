@@ -8,7 +8,7 @@ import { buildSequenceDiagramView, type SequenceDiagramView } from '../sysml/seq
 import { edgeBadgeLabel } from '../sysml/edgeNotation';
 import { packageRelationshipKeyword } from '../sysml/packageRelationshipNotation';
 import { friendlySysmlKind, sysmlObjectLabel } from '../sysml/sysmlDisplayLabel';
-import { nodeLabel, resolveActivityEndpoint } from '../../engine/sysml/activity';
+import { isActionKind, nodeLabel, resolveActivityEndpoint } from '../../engine/sysml/activity';
 import { isUseCaseRelationshipKind } from '../../engine/sysml/useCases';
 import { isParametricBinding, isParametricEnd } from '../../engine/sysml/parametric';
 import { messageLabel, orderedMessages } from '../../engine/sysml/interaction';
@@ -60,7 +60,7 @@ function fig(inner: string, caption: string, bounds: DiagramRect, accounting: Fi
 const KIND_LABEL: Record<string, string> = {
   block: 'block', valueType: 'value type', interface: 'interface', enumeration: 'enumeration', signal: 'signal',
   constraintBlock: 'constraint block', quantityKind: 'quantity kind', unit: 'unit', view: 'view', viewpoint: 'viewpoint',
-  stakeholder: 'stakeholder', activity: 'activity', interaction: 'interaction', requirement: 'requirement',
+  stakeholder: 'stakeholder', stereotype: 'stereotype', activity: 'activity', interaction: 'interaction', requirement: 'requirement',
   verificationCase: 'verification case', actor: 'actor', subject: 'subject', useCase: 'use case', diagram: 'diagram',
 };
 
@@ -277,9 +277,9 @@ export function renderUseCaseDiagrams(repo: SysmlRepository): string[] {
 
   const defs: UseCaseFigureDef[] = subjects.map(s => ({
     title: sysmlObjectLabel(s, 'Subject'), boundary: true, subjectLabel: sysmlObjectLabel(s, 'Subject'),
-    insideIds: useCases.filter(u => u.subjectId === s.id).map(u => u.id), extraActorIds: [],
+    insideIds: useCases.filter(u => (u.subjectIds ?? []).includes(s.id)).map(u => u.id), extraActorIds: [],
   }));
-  const unassigned = useCases.filter(u => !u.subjectId || !repo.subjects?.[u.subjectId]).map(u => u.id);
+  const unassigned = useCases.filter(u => !(u.subjectIds ?? []).some(id => repo.subjects?.[id])).map(u => u.id);
   const placedActors = new Set<string>();
   const scopes = defs.map(def => useCaseScope(repo, rels, new Set(def.insideIds), new Set()));
   const unassignedScope = useCaseScope(repo, rels, new Set(unassigned), new Set());
@@ -402,7 +402,7 @@ function renderUseCaseFigure(
     if (r.kind === 'extend') {
       const ep = r.extensionPointId ? repo.extensionPoints?.[r.extensionPointId] : undefined;
       notes.push(`extension point: ${ep ? sysmlObjectLabel(ep, 'Extension Point') : '(unresolved)'}`);
-      if (r.name?.trim()) notes.push(`[${r.name.trim()}]`);
+      if (r.condition?.trim()) notes.push(`[${r.condition.trim()}]`);
     }
     const mid = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 };
     const markerEnd = notation.head === 'openArrow' ? 'rf-arrow-open' : notation.head === 'hollowTriangle' ? 'rf-triangle-hollow' : undefined;
@@ -440,9 +440,9 @@ const COL_GAP = 28;
 
 function activityNodeSize(node: ActivityNode, detail: string | undefined): { width: number; height: number } {
   const base = ACTIVITY_NODE_SIZES[node.kind];
-  if (node.kind === 'action' || node.kind === 'objectNode' || node.kind === 'activityParameterNode') {
+  if (isActionKind(node.kind) || node.kind === 'objectNode' || node.kind === 'activityParameterNode') {
     const m = measureNode(node.id, [nodeLabel(node), detail ?? ''], 'activity', base.width);
-    return { width: Math.max(m.width, node.kind === 'action' ? actionMinWidth(node) : base.width), height: Math.max(base.height, m.height + 6) };
+    return { width: Math.max(m.width, isActionKind(node.kind) ? actionMinWidth(node) : base.width), height: Math.max(base.height, m.height + 6) };
   }
   return base;
 }
@@ -451,6 +451,10 @@ function activityDetail(repo: SysmlRepository, activity: ActivityDefinition, nod
   if (node.kind === 'action' && node.behaviorId) {
     const b = repo.definitions[node.behaviorId];
     return `«call» ${sysmlObjectLabel(b, b?.kind === 'interaction' ? 'Interaction' : 'Activity')}`;
+  }
+  if ((node.kind === 'acceptEventAction' || node.kind === 'sendSignalAction') && node.signalId) {
+    const signal = sysmlObjectLabel(repo.definitions[node.signalId], 'Signal');
+    return node.kind === 'acceptEventAction' ? `«accept» ${signal}` : `«send» ${signal}`;
   }
   if (node.kind === 'objectNode' || node.kind === 'activityParameterNode') {
     const parameter = (activity.parameters ?? []).find(p => p.id === node.parameterId);

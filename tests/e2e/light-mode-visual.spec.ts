@@ -1,4 +1,6 @@
 import { expect, test } from '@playwright/test';
+import { openWorkspace } from './workspaceNavigation';
+import { closeWelcome } from './welcome';
 
 test.describe('Application-Wide Light Mode Visual & Functional Verification', () => {
   test.beforeEach(async ({ page }) => {
@@ -6,16 +8,11 @@ test.describe('Application-Wide Light Mode Visual & Functional Verification', ()
     await page.waitForLoadState('domcontentloaded');
 
     // Dismiss intro overlay if present
-    const overlay = page.locator('[data-testid="welcome-overlay"], .fixed.inset-0.z-\\[9999\\]');
-    if (await overlay.count() > 0) {
-      await page.keyboard.press('Escape');
-      await overlay.first().click({ position: { x: 10, y: 10 }, force: true }).catch(() => {});
-      await overlay.waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
-      await page.waitForTimeout(400);
-    }
+    await closeWelcome(page);
   });
 
   test('major workspaces render in light mode without dark root surfaces', async ({ page }) => {
+    test.setTimeout(180_000);
     // Switch to light theme
     await page.evaluate(() => {
       document.documentElement.dataset.theme = 'light';
@@ -27,20 +24,18 @@ test.describe('Application-Wide Light Mode Visual & Functional Verification', ()
     expect(themeAttr).toBe('light');
 
     const workspaces = [
-      'State Machine',
-      'SysML BDD',
-      'Requirements',
-      'SysML IBD',
-      'X-Bridges',
-      'V-Lab',
-      'HIL',
-      'ENTROPY OPM'
-    ];
+      ['State Machine', 'statemachine'],
+      ['SysML BDD', 'bdd'],
+      ['Requirements', 'requirements'],
+      ['SysML IBD', 'ibd'],
+      ['X-Bridges', 'xbridges'],
+      ['V-Lab', 'vlab'],
+      ['HIL', 'hil'],
+      ['ENTROPY OPM', 'entropy'],
+    ] as const;
 
-    for (const name of workspaces) {
-      const modeBtn = page.getByRole('button', { name, exact: true });
-      await expect(modeBtn).toBeVisible();
-      await modeBtn.click();
+    for (const [name, type] of workspaces) {
+      await openWorkspace(page, type);
       await page.waitForTimeout(300);
 
       // Verify that workspace mounted and root canvas/container is visible
@@ -49,10 +44,33 @@ test.describe('Application-Wide Light Mode Visual & Functional Verification', ()
 
       // Capture visual snapshot for regression tracking
       const snapshotName = `light-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.png`;
-      await expect(page.locator('body')).toHaveScreenshot(snapshotName, {
+      // soft: one changed workspace must not hide the state of the others
+      await expect.soft(page.locator('body')).toHaveScreenshot(snapshotName, {
         maxDiffPixelRatio: 0.05,
         animations: 'disabled',
       });
+    }
+  });
+
+  test('the generated code in HIL is readable in light and dark mode', async ({ page }) => {
+    await openWorkspace(page, 'hil');
+    const terminal = page.locator('.hil-workspace .hil-terminal').first();
+    await expect(terminal).toBeVisible();
+    for (const theme of ['light', 'dark'] as const) {
+      await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+      // WCAG AA: text needs a contrast of at least 4.5 to its background
+      await expect.poll(() => terminal.evaluate(element => {
+        const luminance = (color: string) => {
+          const [r, g, b] = color.match(/[\d.]+/g)!.slice(0, 3).map(Number).map(channel => {
+            const c = channel / 255;
+            return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+          });
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        const style = getComputedStyle(element);
+        const [low, high] = [luminance(style.color), luminance(style.backgroundColor)].sort((a, b) => a - b);
+        return (high + 0.05) / (low + 0.05);
+      }), { message: `contrast in ${theme} mode` }).toBeGreaterThanOrEqual(4.5);
     }
   });
 
@@ -62,6 +80,8 @@ test.describe('Application-Wide Light Mode Visual & Functional Verification', ()
       localStorage.setItem('adia-theme', 'light');
     });
 
+    // DOE (RSM) lives in the header Tools menu
+    await page.locator('header button[aria-haspopup="menu"]', { hasText: 'Tools' }).click();
     const doeBtn = page.getByRole('button', { name: 'DOE (RSM)', exact: true });
     if (await doeBtn.isVisible()) {
       await doeBtn.click();

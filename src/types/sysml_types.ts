@@ -19,6 +19,8 @@ export interface ValuePropertyData {
   type: string;
   defaultValue?: string;
   kind?: 'value' | 'part' | 'reference' | 'flow' | 'constraint';
+  /** Flow properties only (SysML 1.6 §9.3.2.7). */
+  direction?: 'in' | 'out' | 'inout';
   typeId?: string;
   multiplicity?: string;
   unit?: string;
@@ -28,12 +30,18 @@ export interface ValuePropertyData {
   isDerived?: boolean;
   redefinesId?: string;
   subsetsId?: string;
+  /** Inherited flow properties only: the supertype that owns it. */
+  inheritedFromId?: string;
 }
 
 export interface BlockData {
+  /** Flow properties inherited through generalization (SysML 1.6 §9.3.2.7), shown `^`-prefixed. Not editable here. */
+  inheritedFlowProperties?: ValuePropertyData[];
   id: string;
   name: string;
   stereotype: string; // 'block', 'requirement', 'interface', 'valueType'
+  /** Names of the user-defined Stereotypes applied (UML 2.5.1 §12.3), shown as «block, Hardware». */
+  appliedStereotypes?: string[];
   x: number;
   y: number;
   width: number;
@@ -63,7 +71,7 @@ export interface BlockData {
   ibdY?: number;
   ibdWidth?: number;
   ibdHeight?: number;
-  attachedFiles?: { name: string; content: string }[];
+  attachedFiles?: { id: string; name: string; relPath?: string; absPath?: string; kind: 'pdf' | 'docx' | 'doc'; sizeBytes: number }[];
   assignedTo?: string;
   layerId?: string; // Which requirements layer this block belongs to ('root' or a block id)
   namespace?: string[];
@@ -101,8 +109,10 @@ export interface PackageData {
   name: string;
   ownerId?: string;
   namespace?: string[];
-  /** Applied Package stereotype keyword, e.g. 'modelLibrary'. */
+  /** Applied Package stereotype keyword, e.g. 'modelLibrary' or 'profile'. */
   stereotype?: string;
+  /** Names of the user-defined Stereotypes applied. */
+  appliedStereotypes?: string[];
   x: number;
   y: number;
   width: number;

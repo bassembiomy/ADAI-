@@ -1,4 +1,5 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { AlertTriangle, ShieldAlert, Check, X } from 'lucide-react';
 import type { ExplorerImpact } from '../../features/modelExplorer/modelExplorerTypes';
 
@@ -24,12 +25,12 @@ export const MoveImpactDialog: React.FC<MoveImpactDialogProps> = ({
   if (isOpen === false) return null;
   const hasInvalidations = impact.invalidated.length > 0;
 
-  return (
+  const dialog = (
     <div
       role="dialog"
       aria-modal="true"
       aria-labelledby="move-impact-dialog-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
+      className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
     >
       <div
         className={`bg-[var(--surface-panel)] border border-[var(--border-default)] rounded-lg shadow-2xl w-full max-w-lg overflow-hidden flex flex-col text-xs text-[var(--text-primary)] ${className}`}
@@ -148,4 +149,7 @@ export const MoveImpactDialog: React.FC<MoveImpactDialogProps> = ({
       </div>
     </div>
   );
+
+  // A modal sits above all panel chrome (resize separators are z 70): render it at the top layer.
+  return typeof document === 'undefined' ? dialog : createPortal(dialog, document.body);
 };

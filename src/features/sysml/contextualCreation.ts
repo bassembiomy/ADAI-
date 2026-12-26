@@ -9,6 +9,8 @@ import {
   type InteractionContextInput,
 } from './interactionContext';
 import { resolveSemanticElement } from '../../engine/sysml/capabilities/ownershipPolicy';
+import { collectRequirementIds, nextRequirementId } from '../../engine/sysml/services/requirementIds';
+import { generateUniqueName } from '../modelExplorer/adapters/modelExplorerFactories';
 
 export type PropertyMetaclass =
   | 'PartProperty'
@@ -76,8 +78,8 @@ export function buildOwnedElementPlan(
   diagramId?: string
 ): ContextualCreationPlan {
   if (intent.metaclass === 'Port') {
-    // Ports of every kind are created directly on the owner block; without
-    // an explicit type they stay untyped until set from the inspector.
+    // Every port kind (an untyped ProxyPort included) is created directly on the owner; the gateway refuses a
+    // kind the owner may not hold, and validation flags an untyped ProxyPort until it is typed.
     return {
       kind: 'command',
       command: {
@@ -161,11 +163,10 @@ export function buildOwnedElementPlan(
   const uid = Math.random().toString(36).slice(2, 8);
 
   switch (intent.metaclass) {
-    case 'Block':
-    case 'InterfaceBlock': {
+    case 'Block': {
       element = {
         id: `blk_${Date.now()}_${uid}`,
-        name: intent.name ?? (intent.metaclass === 'InterfaceBlock' ? 'InterfaceBlock' : 'Block'),
+        name: intent.name ?? 'Block',
         kind: 'block',
         isAbstract: false,
         isLeaf: false,
@@ -173,6 +174,19 @@ export function buildOwnedElementPlan(
         ports: [],
         operations: [],
         constraints: [],
+        ownerId,
+        namespace: [],
+      };
+      break;
+    }
+    case 'InterfaceBlock': {
+      element = {
+        id: `ifb_${Date.now()}_${uid}`,
+        name: intent.name ?? 'InterfaceBlock',
+        kind: 'interface',
+        features: [],
+        properties: [],
+        ports: [],
         ownerId,
         namespace: [],
       };
@@ -189,10 +203,13 @@ export function buildOwnedElementPlan(
       break;
     }
     case 'Requirement': {
+      // The gateway refuses two siblings with one name, so the default name is numbered like the other creation paths'.
+      const names = Object.values<{ name?: string }>({ ...repository.requirements, ...repository.elements })
+        .flatMap(existing => (existing.name ? [existing.name] : []));
       element = {
         id: `req_${Date.now()}_${uid}`,
-        requirementId: `REQ-${Date.now().toString().slice(-4)}`,
-        name: intent.name ?? 'Requirement',
+        requirementId: nextRequirementId(collectRequirementIds(repository)),
+        name: intent.name ?? generateUniqueName('Requirement', names),
         text: '',
         status: 'draft',
         version: '1.0',
@@ -229,7 +246,7 @@ export function buildOwnedElementPlan(
         id: `uc_${Date.now()}_${uid}`,
         name: intent.name ?? 'UseCase',
         kind: 'useCase',
-        subjectId: '',
+        subjectIds: [],
         extensionPointIds: [],
         behaviorArtifactIds: [],
         ownerId,

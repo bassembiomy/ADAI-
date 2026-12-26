@@ -225,7 +225,8 @@ type, control-port defaults and the integrator methods are
 
 An X-Bridges model belongs to an ordinary state. Its default memory policy is
 `reset`: state slots initialize on every ordinary state entry. `retain` keeps
-the slots while the owner is inactive. Under `retain` the discrete
+the slots while the owner is inactive. The State panel sets the policy
+("Block states on entry": Reset or Held). Under `retain` the discrete
 sample-hit counter (the tick counter that decides on which ticks a discrete block runs) is
 part of that memory: it is frozen while the owning state is inactive, it does
 not advance during the ticks the owner is not executing, and it continues from
@@ -240,7 +241,11 @@ re-entered owner's block memory, while history plus `retain` preserves it.
 
 ## Stateflow-style execution order
 
-For one active owner state, each tick executes:
+The tick that enters the owner already makes the first step of its diagram,
+after the `entry` action, as Stateflow does for a Simulink based state (measured
+in R2026b). This also holds for the default entry in `SM_Init()` and
+`SM_Reset()`; under `escalate` a numeric fault in that step makes the call fail.
+In the ticks that follow, for one active owner state, each tick executes:
 
 1. outer transitions;
 2. if no outer transition exits, the textual `during` action;
@@ -253,6 +258,12 @@ Parents execute before children. Parallel regions execute in deterministic
 semantic priority order. This selected ordering is tested for simulator/C
 parity, but it is not a claim that every MathWorks Stateflow option or Simulink
 block semantic is implemented.
+
+A `RATE_LIMITER` with inherited sample time runs at the tick of the chart: its
+first step already moves by rate times step, at the start of the chart too, as
+in Simulink (the initial condition as first output, decision D12, holds on the
+X-Bridges canvas only). The clamping anti-windup of a continuous PID
+uses the decision of the step before, like the Memory block in Simulink's PID.
 
 ## Time base of one tick
 

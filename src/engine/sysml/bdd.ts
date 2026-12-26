@@ -93,6 +93,7 @@ export function resolveInheritedFeatures(repo: SysmlRepository, blockId: string)
       if (parent) merge(parent);
       else diagnostics.push(diagnostic('MISSING_SUPERTYPE', current.id, 'supertypeIds', `Supertype ${parentId} does not exist`));
     }
+    const ownedHere = new Set<string>();
     for (const property of current.properties) {
       const propWithOrigin: PropertyDefinition = {
         ...property,
@@ -102,8 +103,13 @@ export function resolveInheritedFeatures(repo: SysmlRepository, blockId: string)
         const index = properties.findIndex(candidate => candidate.id === property.redefinesId);
         if (index >= 0) properties.splice(index, 1, propWithOrigin);
         else properties.push(propWithOrigin);
+        ownedHere.add(property.id);
       } else if (!properties.some(candidate => candidate.id === property.id)) {
-        properties.push(propWithOrigin);
+        // UML §9.2.3.3 hiding: an owned property named like an inherited one hides it (as ports do).
+        const hidden = properties.findIndex(candidate => candidate.name === property.name && !ownedHere.has(candidate.id));
+        if (hidden >= 0) properties.splice(hidden, 1, propWithOrigin);
+        else properties.push(propWithOrigin);
+        ownedHere.add(property.id);
       }
       annotatedProperties.push({
         ...propWithOrigin,
@@ -211,6 +217,11 @@ export function validateBlockDefinition(repo: SysmlRepository, blockId: string):
   return dedupDiagnostics(diagnostics);
 }
 
+/** Id of the member-end property a composition / shared aggregation created on its whole (deleted with it). */
+export function aggregationEndPropertyId(relationshipId: string): string {
+  return `${relationshipId}-end`;
+}
+
 export function validateAssociationEnds(repo: SysmlRepository, relationshipId: string): SysmlDiagnostic[] {
   const diagnostics: SysmlDiagnostic[] = [];
   const rel = repo.relationships[relationshipId];
@@ -241,13 +252,13 @@ export function validateAssociationEnds(repo: SysmlRepository, relationshipId: s
 
   // Validate unique role names per classifier
   if (source && source.kind === 'block' && rel.sourceRole) {
-    const duplicateProperty = source.properties.some(p => p.name === rel.sourceRole);
+    const duplicateProperty = source.properties.some(p => p.name === rel.sourceRole && p.id !== aggregationEndPropertyId(rel.id));
     if (duplicateProperty) {
       diagnostics.push(diagnostic('DUPLICATE_ROLE_NAME', rel.id, `relationships.${rel.id}.sourceRole`, `Role ${rel.sourceRole} collides with existing property in ${source.name}`));
     }
   }
   if (target && target.kind === 'block' && rel.targetRole) {
-    const duplicateProperty = target.properties.some(p => p.name === rel.targetRole);
+    const duplicateProperty = target.properties.some(p => p.name === rel.targetRole && p.id !== aggregationEndPropertyId(rel.id));
     if (duplicateProperty) {
       diagnostics.push(diagnostic('DUPLICATE_ROLE_NAME', rel.id, `relationships.${rel.id}.targetRole`, `Role ${rel.targetRole} collides with existing property in ${target.name}`));
     }
@@ -255,7 +266,8 @@ export function validateAssociationEnds(repo: SysmlRepository, relationshipId: s
 
   // Validate navigability flags
   if (rel.sourceNavigable === false && rel.targetNavigable === false) {
-    diagnostics.push(diagnostic('NON_NAVIGABLE_ENDS', rel.id, `relationships.${rel.id}.navigability`, `At least one end must be navigable`));
+    // UML 2.5 §11.5.3 allows an association with no navigable end; it is reported as a warning only.
+    diagnostics.push({ ...diagnostic('NON_NAVIGABLE_ENDS', rel.id, `relationships.${rel.id}.navigability`, `Neither end of the association is navigable`), severity: 'warning' });
   }
 
   return diagnostics;

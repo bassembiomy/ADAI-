@@ -145,7 +145,8 @@ export function requiresDeletionConfirmation(impact: MutationImpact): boolean {
     || impact.affectedRequirementIds.some(id => !requested.has(id))
     || impact.affectedBaselineIds.length > 0
     || (impact.affectedPresentationIds ?? []).length > 0
-    || (impact.affectedBehaviorElementIds ?? []).length > 0;
+    || (impact.affectedBehaviorElementIds ?? []).length > 0
+    || (impact.affectedStereotypeApplicationIds ?? []).length > 0;
 }
 
 export function formatLegacyDeletionImpact(impact: MutationImpact): string {
@@ -163,6 +164,7 @@ export function formatLegacyDeletionImpact(impact: MutationImpact): string {
     `Affected diagrams: ${impact.affectedDiagramKinds.join(', ') || 'none'}`,
     `Affected presentations: ${(impact.affectedPresentationIds ?? []).join(', ') || 'none'}`,
     `Interaction lifelines/messages losing a reference: ${(impact.affectedBehaviorElementIds ?? []).join(', ') || 'none'}`,
+    `Elements losing an applied stereotype: ${(impact.affectedStereotypeApplicationIds ?? []).join(', ') || 'none'}`,
     `Affected requirements: ${impact.affectedRequirementIds.join(', ') || 'none'}`,
     `Typed usages left unresolved: ${impact.unresolvedUsageIds.join(', ') || 'none'}`,
     `Invalidated evidence: ${impact.invalidatedEvidenceIds.join(', ') || 'none'}`,

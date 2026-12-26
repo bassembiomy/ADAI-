@@ -29,6 +29,7 @@ describe('activity diagram notation', () => {
     expect(ACTIVITY_NODE_SHAPES).toEqual({
       action: 'roundedRect', initial: 'filledCircle', activityFinal: 'bullseye', flowFinal: 'crossCircle',
       decision: 'diamond', merge: 'diamond', fork: 'bar', join: 'bar', objectNode: 'rect', activityParameterNode: 'rect',
+      acceptEventAction: 'roundedRect', sendSignalAction: 'roundedRect',
     });
   });
 

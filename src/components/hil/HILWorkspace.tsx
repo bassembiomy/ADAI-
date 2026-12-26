@@ -1,8 +1,9 @@
 import React, { useMemo, useState, useEffect, useRef } from 'react';
 import { 
   ChevronLeft, Cpu, Settings2, FileText, Code2, Play, Terminal, 
-  Database, ShieldCheck, Zap, HardDrive, RefreshCcw, Radio, Sparkles, CheckCircle2, Trash2,
-  ChevronDown, ChevronUp
+  Database, ShieldCheck, Zap, HardDrive, RefreshCcw, Radio, Trash2,
+  ChevronDown, ChevronUp,
+  Circle
 } from 'lucide-react';
 import { ResizableSplitPaneGroup, PanelMaximizeButton } from '../common/ResizableSplitPane';
 import { HILDriverPanel } from './HILDriverPanel';
@@ -936,32 +937,32 @@ export const HILWorkspace: React.FC<HILWorkspaceProps> = ({
                   </div>
                 </div>
 
-                {/* Safety & Compliance Audits */}
+                {/* Safety & Compliance Audits: nothing is assessed here, so no result is shown */}
                 <div className="hil-panel ui-card col-span-3 bg-[#111] border border-[#222] rounded-xl p-3 flex flex-col justify-between">
                   <h3 className="text-xs font-bold text-white uppercase tracking-wider flex items-center gap-1">
-                    <ShieldCheck size={14} className="text-emerald-500" />
-                    Standards Audit Compliance
+                    <ShieldCheck size={14} className="text-[#777]" />
+                    Standards Assessment
                   </h3>
                   <div className="grid grid-cols-2 gap-1.5 text-[9px] font-mono text-[#aaa] mt-1">
                     <div className="flex items-center gap-1">
-                      <CheckCircle2 size={10} className="text-emerald-500" />
+                      <Circle size={10} className="text-[#777]" />
                       <span>MISRA-C:2012</span>
                     </div>
                     <div className="flex items-center gap-1">
-                      <CheckCircle2 size={10} className="text-emerald-500" />
-                      <span>IEC 61508 SIL2</span>
+                      <Circle size={10} className="text-[#777]" />
+                      <span>IEC 61508</span>
                     </div>
                     <div className="flex items-center gap-1">
-                      <CheckCircle2 size={10} className="text-emerald-500" />
-                      <span>ISO 26262 ASIL-B</span>
+                      <Circle size={10} className="text-[#777]" />
+                      <span>ISO 26262</span>
                     </div>
                     <div className="flex items-center gap-1">
-                      <CheckCircle2 size={10} className="text-emerald-500" />
-                      <span>EN 50128 SW-SIL4</span>
+                      <Circle size={10} className="text-[#777]" />
+                      <span>EN 50128</span>
                     </div>
                   </div>
-                  <div className="hil-status text-[9px] text-emerald-400 font-semibold text-right flex items-center justify-end gap-1 shrink-0 mt-1">
-                    <Sparkles size={11} className="animate-pulse" /> Safety Audits Checked (100% Passed)
+                  <div className="hil-status text-[9px] text-[#888] font-semibold text-right flex items-center justify-end gap-1 shrink-0 mt-1">
+                    Not assessed: see the verification package
                   </div>
                 </div>
 

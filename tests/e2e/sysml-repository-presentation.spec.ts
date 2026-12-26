@@ -1,14 +1,12 @@
 import { test, expect } from '@playwright/test';
+import { openDefaultDiagram, createPackageDiagram } from './sysmlNavigation';
+import { closeWelcome } from './welcome';
 
 async function openModeler(page: import('@playwright/test').Page) {
   await page.goto('/');
   await page.waitForLoadState('domcontentloaded');
 
-  const intro = page.locator('[data-testid="welcome-overlay"]');
-  if (await intro.count() > 0) {
-    await intro.first().click({ position: { x: 10, y: 10 }, force: true }).catch(() => {});
-    await intro.first().waitFor({ state: 'detached', timeout: 10000 }).catch(() => {});
-  }
+  await closeWelcome(page);
 }
 
 async function semanticIdsInTree(page: import('@playwright/test').Page): Promise<string[]> {
@@ -49,13 +47,23 @@ test.describe('Cameo-style repository presentation and tree workflows', () => {
   test('creates a repository-backed BDD from the Structural tree pillar', async ({ page }) => {
     await openModeler(page);
     const structural = page.locator('.model-tree-row[data-node-id="project:pillar:structural"]');
+    const diagramRows = page.locator('.model-tree-row[data-kind="diagram"][data-semantic-id]');
+    const diagramIds = async () => diagramRows.evaluateAll(rows => rows.map(row => row.getAttribute('data-semantic-id')!));
+    await filterTree(page, 'BDD');
+    // The project already owns its default "Main SysML BDD"; the new BDD is the one row that was not there before.
+    const before = new Set(await diagramIds());
+    await filterTree(page, '');
     await structural.click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Block Definition Diagram (BDD)', exact: true }).click();
 
     await filterTree(page, 'BDD');
-    const diagram = page.locator('.model-tree-row[data-kind="diagram"]');
-    await expect(diagram).toHaveCount(1);
+    await expect.poll(async () => (await diagramIds()).filter(id => !before.has(id)).length).toBe(1);
+    const newId = (await diagramIds()).find(id => !before.has(id))!;
+    // In the unfiltered containment tree the diagram row carries its kind badge.
+    await filterTree(page, '');
+    const diagram = page.locator(`.model-tree-row[data-node-id="sysml:element:${newId}"]`);
     await expect(diagram).toContainText('[BDD]');
+    expect(await page.evaluate(id => (window as any).__sysmlRepository.diagrams[id]?.diagramKind, newId)).toBe('bdd');
   });
 
   test('creates and opens a repository-backed Package Diagram from the Model tree', async ({ page }) => {
@@ -79,9 +87,13 @@ test.describe('Cameo-style repository presentation and tree workflows', () => {
     await expect(packagePresentation).toBeVisible();
 
     await packagePresentation.click();
-    await page.getByLabel('Package Name').fill('RenamedPackage');
+    // The Package is renamed in the shared Properties panel ("Element Name"), as any other element.
+    await page.getByLabel('Element Name').fill('RenamedPackage');
+    await page.getByLabel('Element Name').press('Enter');
     await expect(packagePresentation).toContainText('RenamedPackage');
+    await filterTree(page, 'RenamedPackage');
     await expect(page.locator(`.model-tree-row[data-semantic-id="${packageId}"]`)).toContainText('RenamedPackage');
+    await filterTree(page, 'Package');
 
     const originalTransform = await packagePresentation.getAttribute('transform');
     await movePresentation(page, packagePresentation, -95, -35);
@@ -93,8 +105,11 @@ test.describe('Cameo-style repository presentation and tree workflows', () => {
     await movePresentation(page, packagePresentation.locator('[data-resize-handle="se"]'), 40, 30);
     await expect(folderPath).not.toHaveAttribute('d', originalOutline ?? '');
 
-    await page.getByRole('button', { name: 'SysML BDD' }).click();
-    await page.getByRole('button', { name: 'Package Diagram' }).click();
+    // Leave and reopen the Package Diagram from its containment row (the former "Package Diagram" button is gone).
+    await openDefaultDiagram(page, 'bdd');
+    await filterTree(page, 'Package');
+    await packageDiagram.dblclick();
+    await expect.poll(() => page.evaluate(() => (window as any).__adiaTestHooks?.getActiveDiagramId?.())).toBe(diagramId);
     await expect(packagePresentation).toBeVisible();
     await expect(packagePresentation).not.toHaveAttribute('transform', originalTransform ?? '');
     await expect(folderPath).not.toHaveAttribute('d', originalOutline ?? '');
@@ -102,11 +117,14 @@ test.describe('Cameo-style repository presentation and tree workflows', () => {
     await packagePresentation.click();
     await page.keyboard.press('Delete');
     await expect(packagePresentation).toHaveCount(0);
+    await filterTree(page, 'RenamedPackage');
     await expect(page.locator(`.model-tree-row[data-semantic-id="${packageId}"]`)).toHaveCount(1);
 
-    await packageDiagram.dblclick();
+    await filterTree(page, '');
+    const packageDiagramRow = page.locator(`.model-tree-row[data-node-id="sysml:element:${diagramId}"]`);
+    await packageDiagramRow.dblclick();
     await expect(packagePresentation).toHaveCount(0);
-    await expect(packageDiagram).toContainText('[PACKAGE]');
+    await expect(packageDiagramRow).toContainText('[PACKAGE]');
   });
 
   test('canvas creation in a Package Diagram uses the diagram Package as semantic owner', async ({ page }) => {
@@ -175,14 +193,18 @@ test.describe('Cameo-style repository presentation and tree workflows', () => {
     const importLine = page.locator('#adia-diagram-canvas [data-presentation-kind="relationship"]');
     await expect(importLine).toHaveCount(1);
     await expect(importLine).toContainText('«import»');
-    await page.getByRole('button', { name: 'SysML BDD' }).click();
-    await page.getByRole('button', { name: 'Package Diagram' }).click();
+    const packageDiagramId = await page.evaluate(() => (window as any).__adiaTestHooks?.getActiveDiagramId?.());
+    await openDefaultDiagram(page, 'bdd');
+    await expect(importLine).toHaveCount(0);
+    // Reopen the Package Diagram from its containment row (the former "Package Diagram" button is gone).
+    await page.locator(`.model-tree-row[data-node-id="sysml:element:${packageDiagramId}"], .model-tree-row[data-kind="diagram"][data-semantic-id="${packageDiagramId}"]`).first().dblclick();
+    await expect.poll(() => page.evaluate(() => (window as any).__adiaTestHooks?.getActiveDiagramId?.())).toBe(packageDiagramId);
     await expect(importLine).toHaveCount(1);
   });
 
   test('dragging a newly presented Block continues from its active diagram position', async ({ page }) => {
     await openModeler(page);
-    await page.getByRole('button', { name: 'Requirements', exact: true }).click();
+    await openDefaultDiagram(page, 'requirements');
 
     const idsBeforeCreation = new Set(await semanticIdsInTree(page));
     await page.getByRole('button', { name: '+ Block', exact: true }).click();
@@ -205,7 +227,7 @@ test.describe('Cameo-style repository presentation and tree workflows', () => {
 
   test('dragging an existing Part Property follows the pointer in its IBD presentation', async ({ page }) => {
     await openModeler(page);
-    await page.getByRole('button', { name: 'Requirements', exact: true }).click();
+    await openDefaultDiagram(page, 'requirements');
 
     const idsBeforeCreation = new Set(await semanticIdsInTree(page));
     await page.getByRole('button', { name: '+ Block', exact: true }).click();
@@ -213,9 +235,10 @@ test.describe('Cameo-style repository presentation and tree workflows', () => {
       .toBe(1);
     const vehicleId = (await semanticIdsInTree(page)).find(id => !idsBeforeCreation.has(id))!;
     const vehicleCanvasNode = page.locator(`#adia-diagram-canvas [data-semantic-id="${vehicleId}"]`);
-    const vehicleTreeNode = page.locator(`.model-tree-row[data-semantic-id="${vehicleId}"]`);
+    // The containment row (diagram rows also list the elements they show, as `sysml:ref:` rows with the same id).
+    const vehicleTreeNode = page.locator(`.model-tree-row[data-node-id="sysml:element:${vehicleId}"]`);
 
-    await page.getByRole('button', { name: 'SysML BDD' }).click();
+    await openDefaultDiagram(page, 'bdd');
     await filterTree(page, 'Block');
     await vehicleTreeNode.click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Add to Diagram', exact: true }).click();
@@ -223,32 +246,34 @@ test.describe('Cameo-style repository presentation and tree workflows', () => {
 
     await vehicleTreeNode.click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Part Property', exact: true }).click();
-    // Typed Part creation requires explicit type selection: choose the Vehicle
-    // Block itself as the part type through the shared chooser, then confirm.
-    const partPrompt = typeSelectionPrompt(page);
-    await expect(partPrompt).toBeVisible();
-    await expect(partPrompt).toContainText(/Select Type for Part Property/i);
-    await partPrompt.getByRole('button').filter({ hasText: vehicleId }).first().click();
-    await partPrompt.getByRole('button', { name: 'Confirm' }).click();
-    await expect(partPrompt).toHaveCount(0);
-    await filterTree(page, 'part');
-    const partTreeNode = page.locator('.model-tree-row[data-kind="part"][data-semantic-id]');
-    await expect(partTreeNode).toHaveCount(1);
-    const partId = await partTreeNode.getAttribute('data-semantic-id');
-    if (!partId) throw new Error('Created Part Property is missing its semantic identity');
-    const partName = (await partTreeNode.textContent())?.trim();
-    if (!partName) throw new Error('Created Part Property is missing its repository name');
+    // The tree's Part Property command creates the property directly in the Block (no type chooser any more; the
+    // type is edited afterwards in its Properties panel). It is an owned property of the Block.
+    const vehicleProperties = () => page.evaluate(id => ((window as any).__sysmlRepository.definitions[id]?.properties ?? [])
+      .map((p: any) => ({ id: p.id, name: p.name })), vehicleId);
+    await expect.poll(async () => (await vehicleProperties()).length).toBe(1);
+    const [{ id: partId, name: partName }] = await vehicleProperties();
+    await filterTree(page, '');
+    await page.getByRole('button', { name: 'Expand All' }).click();
+    const partTreeNode = page.locator(`.model-tree-row[data-semantic-id="${partId}"]:not([data-node-id^="sysml:ref:"])`);
+    await expect(partTreeNode).toHaveAttribute('data-kind', 'PartProperty');
 
     // On a BDD the same semantic PartProperty is an owned feature row of its
     // Block, not a second standalone part box.
-    await filterTree(page, '');
     await expect(vehicleCanvasNode.getByText(new RegExp(partName))).toBeVisible();
 
-    await vehicleCanvasNode.dblclick();
+    // Open the Block's IBD explicitly from its tree context menu (Cameo: Create Diagram > Internal Block Diagram).
+    await vehicleTreeNode.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Internal Block Diagram (IBD)', exact: true }).click();
+    await expect.poll(() => page.evaluate(() => (window as any).__adiaTestHooks?.getDiagramMode?.())).toBe('ibd');
     await expect(page.locator('#adia-diagram-canvas').getByText(/ibd \[Block\]/)).toBeVisible();
-    await filterTree(page, 'part');
-    await partTreeNode.click({ button: 'right' });
-    await page.getByRole('menuitem', { name: 'Add to Diagram', exact: true }).click();
+    const presentedInIbd = () => page.evaluate(pid => {
+      const hooks = (window as any).__adiaTestHooks;
+      return (hooks.getDiagramPresentations()[hooks.getActiveDiagramId()]?.elementIds ?? []).includes(pid);
+    }, partId);
+    if (!(await presentedInIbd())) {
+      await partTreeNode.click({ button: 'right' });
+      await page.getByRole('menuitem', { name: 'Add to Diagram', exact: true }).click();
+    }
     const partCanvasNode = page.locator(`#adia-diagram-canvas [data-semantic-id="${partId}"]`);
     await expect(partCanvasNode).toBeVisible();
 
@@ -265,7 +290,7 @@ test.describe('Cameo-style repository presentation and tree workflows', () => {
 
   test('adds and moves a repository Package as a Package presentation, not a Block', async ({ page }) => {
     await openModeler(page);
-    await page.getByRole('button', { name: 'SysML BDD' }).click();
+    await openDefaultDiagram(page, 'bdd');
 
     const model = page.locator('.model-tree-row[data-semantic-id="model"]');
     await model.click({ button: 'right' });
@@ -299,7 +324,7 @@ test.describe('Cameo-style repository presentation and tree workflows', () => {
 
   test('one semantic Block keeps independent Requirements and BDD positions', async ({ page }) => {
     await openModeler(page);
-    await page.getByRole('button', { name: 'Requirements', exact: true }).click();
+    await openDefaultDiagram(page, 'requirements');
 
     const idsBeforeCreation = new Set(await semanticIdsInTree(page));
     await page.getByRole('button', { name: '+ Block', exact: true }).click();
@@ -312,7 +337,7 @@ test.describe('Cameo-style repository presentation and tree workflows', () => {
     await movePresentation(page, requirementsNode, 145, 95);
     const requirementsPosition = await requirementsNode.getAttribute('transform');
 
-    await page.getByRole('button', { name: 'SysML BDD' }).click();
+    await openDefaultDiagram(page, 'bdd');
     const bddNode = page.locator(`#adia-diagram-canvas [data-semantic-id="${blockId}"]`);
     await expect(bddNode).toHaveCount(0);
     await filterTree(page, 'Block');
@@ -323,7 +348,7 @@ test.describe('Cameo-style repository presentation and tree workflows', () => {
     const bddPosition = await bddNode.getAttribute('transform');
     expect(bddPosition).not.toBe(requirementsPosition);
 
-    await page.getByRole('button', { name: 'Requirements', exact: true }).click();
+    await openDefaultDiagram(page, 'requirements');
     await filterTree(page, 'Block');
     await expect(page.locator(`#adia-diagram-canvas [data-semantic-id="${blockId}"]`))
       .toHaveAttribute('transform', requirementsPosition!);
@@ -332,7 +357,7 @@ test.describe('Cameo-style repository presentation and tree workflows', () => {
 
   test('remove from Requirements preserves the Block and its BDD presentation', async ({ page }) => {
     await openModeler(page);
-    await page.getByRole('button', { name: 'Requirements', exact: true }).click();
+    await openDefaultDiagram(page, 'requirements');
 
     const idsBeforeCreation = new Set(await semanticIdsInTree(page));
     await page.getByRole('button', { name: '+ Block', exact: true }).click();
@@ -343,7 +368,7 @@ test.describe('Cameo-style repository presentation and tree workflows', () => {
     const requirementsNode = page.locator(`#adia-diagram-canvas [data-semantic-id="${blockId}"]`);
     await expect(requirementsNode).toBeVisible();
 
-    await page.getByRole('button', { name: 'SysML BDD' }).click();
+    await openDefaultDiagram(page, 'bdd');
     const bddNode = page.locator(`#adia-diagram-canvas [data-semantic-id="${blockId}"]`);
     await expect(bddNode).toHaveCount(0);
     await filterTree(page, 'Block');
@@ -351,14 +376,14 @@ test.describe('Cameo-style repository presentation and tree workflows', () => {
     await page.getByRole('menuitem', { name: 'Add to Diagram', exact: true }).click();
     await expect(bddNode).toBeVisible();
 
-    await page.getByRole('button', { name: 'Requirements', exact: true }).click();
+    await openDefaultDiagram(page, 'requirements');
     await filterTree(page, 'Block');
     await treeBlock.click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Remove from Diagram', exact: true }).click();
     await expect(requirementsNode).toHaveCount(0);
     await expect(treeBlock).toHaveCount(1);
 
-    await page.getByRole('button', { name: 'SysML BDD' }).click();
+    await openDefaultDiagram(page, 'bdd');
     await expect(bddNode).toBeVisible();
     await expect(treeBlock).toHaveCount(1);
   });
@@ -366,12 +391,12 @@ test.describe('Cameo-style repository presentation and tree workflows', () => {
   test('one Block is presented across Requirements and BDD with functional tree actions', async ({ page }) => {
     await openModeler(page);
 
-    await page.getByRole('button', { name: 'Requirements', exact: true }).click();
+    await openDefaultDiagram(page, 'requirements');
     await page.getByRole('button', { name: '+ Block', exact: true }).click();
     const motor = page.locator('[role="treeitem"]:has-text("Block")');
     await expect(motor).toHaveCount(1);
 
-    await page.getByRole('button', { name: 'SysML BDD' }).click();
+    await openDefaultDiagram(page, 'bdd');
     await motor.first().click({ button: 'right' });
     await page.getByText('Add to Diagram', { exact: true }).click();
     await expect(page.locator('#adia-diagram-canvas').getByText('Block', { exact: true })).toBeVisible();

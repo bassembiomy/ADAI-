@@ -139,9 +139,12 @@ describe('SysML Owned Feature Commands', () => {
       ownerBlockId: 'vehicle',
       portKind: 'proxyPort',
     });
+    // An untyped ProxyPort is built at once (Cameo practice); validation flags it until it is typed.
     expect(untyped.ok).toBe(true);
-    expect(untyped.command?.intent).toMatchObject({ featureKind: 'port', ownerBlockId: 'vehicle', portKind: 'proxyPort' });
     expect((untyped.command?.intent as { typeId?: string }).typeId).toBeUndefined();
+    const untypedUml = buildCreateOwnedPortCommand(repo, { ownerBlockId: 'vehicle', portKind: 'umlPort' });
+    expect(untypedUml.ok).toBe(true);
+    expect((untypedUml.command?.intent as { typeId?: string }).typeId).toBeUndefined();
 
     const unresolved = buildCreateOwnedPortCommand(repo, {
       ownerBlockId: 'vehicle',
@@ -340,7 +343,15 @@ describe('SysML Owned Feature Commands', () => {
       expect(plan.command.intent.typeId).toBeUndefined();
     });
 
-    it.each(['proxyPort', 'fullPort', 'flowPort'] as const)(
+    it('plans canvas proxyPort without a type as an immediate untyped command (no type dialog)', () => {
+      const plan = planOwnedPortCreation(createFixture(), { ownerBlockId: 'vehicle', portKind: 'proxyPort', diagramId: 'bdd-1' });
+      expect(plan.outcome).toBe('command');
+      if (plan.outcome !== 'command') return;
+      expect(plan.command.intent).toMatchObject({ featureKind: 'port', ownerBlockId: 'vehicle', portKind: 'proxyPort' });
+      expect((plan.command.intent as { typeId?: string }).typeId).toBeUndefined();
+    });
+
+    it.each(['fullPort', 'flowPort'] as const)(
       'plans canvas %s without a type as a direct untyped command on the owner',
       (portKind) => {
         const repo = createFixture();

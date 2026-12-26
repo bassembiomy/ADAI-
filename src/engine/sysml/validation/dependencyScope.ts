@@ -1,5 +1,6 @@
 import {
   qualifiedName,
+  namespaceMetaclass,
   type BlockDefinition,
   type SysmlRelationship,
   type SysmlRepository,
@@ -14,6 +15,7 @@ import {
 } from '../validation';
 import { classifyRelationship, parsePolicyDiagnostic } from '../policy';
 import { validateAssociationEnds } from '../bdd';
+import { validateDefinitionRules } from './definitionRules';
 import { effectiveSupertypeIds } from '../services/supertypes';
 import type { SemanticEndpointContext } from '../semanticEndpointIndex';
 
@@ -66,9 +68,11 @@ export function checkDuplicateQualifiedName(
   element: { name: string; namespace: readonly string[] },
 ): SysmlDiagnostic | null {
   const targetQName = qualifiedName(element.namespace, element.name);
+  // UML 2.5 §7.8.2.4: only members of the same metaclass must be distinguishable.
+  const targetMetaclass = namespaceMetaclass((element as { kind?: string }).kind);
   for (const id in repo.definitions) {
     const def = repo.definitions[id];
-    if (!def || def.id === elementId || def.name !== element.name) continue;
+    if (!def || def.id === elementId || def.name !== element.name || namespaceMetaclass(def.kind) !== targetMetaclass) continue;
     if (qualifiedName(def.namespace, def.name) === targetQName) {
       return {
         code: 'DUPLICATE_QUALIFIED_NAME',
@@ -81,7 +85,7 @@ export function checkDuplicateQualifiedName(
   }
   for (const id in repo.requirements) {
     const req = repo.requirements[id];
-    if (!req || req.id === elementId || req.name !== element.name) continue;
+    if (!req || req.id === elementId || req.name !== element.name || namespaceMetaclass(req.kind) !== targetMetaclass) continue;
     if (qualifiedName(req.namespace, req.name) === targetQName) {
       return {
         code: 'DUPLICATE_QUALIFIED_NAME',
@@ -244,6 +248,8 @@ export function validateScopedSysmlRepository(
       const diagnostics: SysmlDiagnostic[] = [];
       const nameDiagnostic = checkDuplicateQualifiedName(repo, elementId, target);
       if (nameDiagnostic) diagnostics.push(nameDiagnostic);
+      // The definition's own rules (e.g. a ValueType's unit must be a Unit) hold from creation on.
+      if (def) diagnostics.push(...validateDefinitionRules(repo, new Set([elementId])).filter(d => d.severity === 'error'));
       return {
         valid: diagnostics.filter(d => d.severity === 'error').length === 0,
         diagnostics,

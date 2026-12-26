@@ -14,6 +14,7 @@ import {
   compileAndRunCTrace,
   renderDifferentialHarness,
   runInterpreterTrace,
+  toObservableTrace,
 } from '../../../utils/stateMachine/smCHarness';
 import type { DifferentialFixture, DifferentialScenarioStep } from '../../../utils/stateMachine/smFixtures';
 import {
@@ -182,7 +183,7 @@ export const runStandalone = (f: DifferentialFixture): SemanticTraceFrame[] => {
     ADIAStateMachineRuntime.applyInputs(rt, op.inputs ?? {});
     frames.push(ADIAStateMachineRuntime.stepRuntime(rt, op.elapsedMs ?? rt.ir.tickMs));
   }
-  return frames;
+  return [...toObservableTrace(built.ir, frames)];
 };
 
 export const runCompiledC = (f: DifferentialFixture): SemanticTraceFrame[] => compileAndRunCTrace(f);

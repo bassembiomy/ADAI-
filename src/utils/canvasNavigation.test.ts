@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  beginNavGesture, createMiddleClickTracker, dragZoomFactor, fitViewToBounds, navigationModeForPress,
+  beginNavGesture, createDiagramViewMemory, createMiddleClickTracker, viewOnDiagramSwitch, dragZoomFactor, fitViewToBounds, navigationModeForPress,
   normalizedWheelDelta, stepNavGesture, switchNavGestureToZoom, wheelZoomFactor, zoomViewAt, type NavView,
 } from './canvasNavigation';
 
@@ -106,5 +106,34 @@ describe('canvas navigation (SolidWorks mouse scheme)', () => {
     clicks.move(100, 100);
     t = 150;
     expect(clicks.press(100, 100)).toBe(false);
+  });
+});
+
+describe('per-diagram view memory', () => {
+  const dflt: NavView = { scale: 1, offsetX: 0, offsetY: 0 };
+  it('A -> B -> A restores the view A had; B opened for the first time uses the default', () => {
+    const memory = createDiagramViewMemory();
+    const viewA: NavView = { scale: 2, offsetX: -120, offsetY: 40 };
+    // leaving A stores its view
+    memory.remember('A', viewA);
+    expect(viewOnDiagramSwitch(memory, 'B', false)).toEqual({ view: dflt, fitOnOpen: false });
+    memory.remember('B', { scale: 0.5, offsetX: 10, offsetY: 10 });
+    expect(viewOnDiagramSwitch(memory, 'A', false).view).toEqual(viewA);
+    expect(viewOnDiagramSwitch(memory, 'B', false).view).toEqual({ scale: 0.5, offsetX: 10, offsetY: 10 });
+  });
+  it('an IBD is fitted on its first open only', () => {
+    const memory = createDiagramViewMemory();
+    expect(viewOnDiagramSwitch(memory, 'ibd1', true)).toEqual({ view: dflt, fitOnOpen: true });
+    memory.remember('ibd1', { scale: 0.4, offsetX: 5, offsetY: 5 });
+    expect(viewOnDiagramSwitch(memory, 'ibd1', true)).toEqual({ view: { scale: 0.4, offsetX: 5, offsetY: 5 }, fitOnOpen: false });
+  });
+  it('stores copies and clear() forgets every diagram', () => {
+    const memory = createDiagramViewMemory();
+    const v: NavView = { scale: 3, offsetX: 1, offsetY: 2 };
+    memory.remember('A', v);
+    v.scale = 9;
+    expect(memory.recall('A')?.scale).toBe(3);
+    memory.clear();
+    expect(memory.recall('A')).toBeUndefined();
   });
 });

@@ -31,6 +31,14 @@
   color: #f8fafc !important;
 }
 
+/* In light mode the shared rules turn dark literals pale and accent text dark,
+   so the terminal follows them: a pale surface needs dark text. */
+[data-theme="light"] .hil-workspace .hil-terminal,
+.light .hil-workspace .hil-terminal {
+  background-color: var(--surface-raised) !important;
+  color: var(--text-primary) !important;
+}
+
 .hil-workspace .hil-status,
 .hil-status {
   display: inline-flex;

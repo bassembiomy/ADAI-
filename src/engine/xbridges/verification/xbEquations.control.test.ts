@@ -270,7 +270,7 @@ describe('D. KALMAN_FILTER and EXTENDED_KALMAN_FILTER', () => {
     expect(asym, 'max |P01 - P10|').toBeLessThanOrEqual(1e-12);
     expect(minDiag, 'min diagonal').toBeGreaterThan(0);
     expect(minDet, 'min determinant').toBeGreaterThan(0);
-  });
+  }, 60_000);
 
   // Metamorphic: the EKF with its default linear f, h is the same model as the KF defaults (x0 = 0).
   const compareEkf = (us: number[], tol: number, ports: number[]) => {

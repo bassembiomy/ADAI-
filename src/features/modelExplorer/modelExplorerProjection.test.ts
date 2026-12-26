@@ -127,3 +127,26 @@ describe('modelExplorerProjection', () => {
     expect(matchKind.nodes.root.childNodeIds).toEqual(['c2']);
   });
 });
+
+describe('quick filter (Cameo: case-insensitive substring over every named element)', () => {
+  const nodes: Record<string, ModelTreeNode> = {
+    root: { nodeId: 'root', semanticId: 'model', domain: 'sysml', kind: 'model', label: 'Model', parentNodeId: null, childNodeIds: ['pkg', 'blk'], hasChildren: true },
+    pkg: { nodeId: 'pkg', semanticId: 'pkg', domain: 'sysml', kind: 'package', label: 'RenamedPackage', parentNodeId: 'root', childNodeIds: [], hasChildren: false },
+    blk: { nodeId: 'blk', semanticId: 'blk', domain: 'sysml', kind: 'block', label: 'Test Package BDD-A', parentNodeId: 'root', childNodeIds: ['part'], hasChildren: true },
+    part: { nodeId: 'part', semanticId: 'part', domain: 'sysml', kind: 'PartProperty', label: 'prop1 : Vehicle', parentNodeId: 'blk', childNodeIds: [], hasChildren: false },
+  };
+  const proj: ModelTreeProjection = { roots: ['root'], nodes, revision: 1 };
+  const matched = (q: string) => Object.keys(filterProjection(proj, q).nodes).sort();
+
+  it('matches substrings inside a name, ignoring case, with spaces and hyphens', () => {
+    expect(matched('package')).toEqual(['blk', 'pkg', 'root']);
+    expect(matched('test package')).toEqual(['blk', 'root']);
+    expect(matched('bdd-a')).toEqual(['blk', 'root']);
+  });
+
+  it('finds Block-owned features and keeps their kind and ancestors', () => {
+    const result = filterProjection(proj, 'PROP1');
+    expect(Object.keys(result.nodes).sort()).toEqual(['blk', 'part', 'root']);
+    expect(result.nodes.part.kind).toBe('PartProperty');
+  });
+});

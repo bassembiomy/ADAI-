@@ -1,5 +1,7 @@
-import type { VariableOverflowPolicy, VariableType } from '../../types/sm_types';
-import type { ActionNode, ExpressionNode } from './smExpressions';
+import type {
+  EnumTypeDef, TransitionTrigger, VariableOverflowPolicy, VariableScope, VariableType,
+} from '../../types/sm_types';
+import type { ActionNode, AssignNode, ExpressionNode } from './smExpressions';
 import type {
   ModelDiagnostic,
   SMCStandard,
@@ -57,6 +59,14 @@ export interface SemanticState {
   duringActions: ActionNode[];
   exitActions: ActionNode[];
   xBridges: XBSemanticModel | null;
+  /** `on Event:` actions in the order written; absent when the state has none (older charts keep their model hash). */
+  eventActions?: SemanticEventAction[];
+}
+
+export interface SemanticEventAction {
+  eventEnum: string;
+  actionSource: string;
+  actions: ActionNode[];
 }
 
 export interface SemanticLayer {
@@ -89,9 +99,40 @@ export interface SemanticTransition {
   destinationKind: 'state' | 'junction';
   guard: ExpressionNode;
   actions: ActionNode[];
+  /** Condition actions; absent when the segment has none (older charts keep their model hash). */
+  conditionActions?: ActionNode[];
+  conditionActionSource?: string;
   exitStateIds: string[];
   entryStateIds: string[];
   routes: SemanticTransitionRoute[];
+  /** UML 2.5.1 §14.2.3.8 Transition::trigger, when the transition has one (absent: completion / guard-only). */
+  trigger?: TransitionTrigger;
+  /** C enumerator of the signal / call event this transition reacts to (absent: any wake-up). */
+  eventEnum?: string;
+  /** Index into `SemanticModel.changeTriggers` of the change trigger of this transition. */
+  changeIndex?: number;
+  /** `ge` (default): state time >= threshold (`after`); `eq`: state time == threshold (`at`). */
+  /** `lt`: state time < threshold (`before`); `every`: the period counter of the source state has wrapped. */
+  temporalComparison?: 'ge' | 'eq' | 'lt' | 'every';
+  /** `after(n, tick)` as the trigger, in a model with events: true in the tick only, not while an event is handled. */
+  onTickOnly?: true;
+}
+
+/** Phase counter of one `every` period of one state. */
+export interface SemanticEveryCounter {
+  stateId: string;
+  ticks: number;
+}
+
+export interface SemanticEvent {
+  enumName: string;
+  kind: 'signal' | 'call';
+  sourceName: string;
+}
+
+export interface SemanticChangeTrigger {
+  transitionId: string;
+  expression: ExpressionNode;
 }
 
 export interface SemanticTransitionRoute {
@@ -110,6 +151,21 @@ export interface SemanticVariable {
   type: VariableType;
   overflowPolicy?: VariableOverflowPolicy;
   initialValue: number | boolean;
+  /** The data settings are absent when the variable has none, so older charts keep their model hash. */
+  scope?: VariableScope;
+  minimum?: number;
+  maximum?: number;
+  unit?: string;
+  description?: string;
+  enumType?: string;
+  /** Fixed point: the stored integer is the value times 2^fractionLength; absent for a plain integer. */
+  fractionLength?: number;
+  /** An array: [n] or [r, c]; absent for a scalar. Its elements are stored row by row. */
+  dimensions?: number[];
+  /** The initial value of every element of an array (`initialValue` is the first). */
+  initialElements?: Array<number | boolean>;
+  /** Data of a function: a parameter or local variable in C. */
+  local?: boolean;
 }
 
 export interface SemanticIOMapping {
@@ -171,7 +227,40 @@ export interface SemanticModel {
   activeSlotCount: number;
   traceableElements: TraceableElement[];
   modelHash?: string;
+  /** Distinct signal / call events of the chart, sorted by enumerator (absent when the chart has none). */
+  events?: SemanticEvent[];
+  /** Change triggers `when(expr)` in transition order (absent when the chart has none). */
+  changeTriggers?: SemanticChangeTrigger[];
+  /** `every` counters by state and period (absent when the chart has none). */
+  everyCounters?: SemanticEveryCounter[];
+  /** Some `every` is also true while a sent event is handled: an event from outside, in which no tick passes, ends it. */
+  everyInSentEvents?: true;
+  /** Enumeration types of the chart (absent when it has none). */
+  enumTypes?: EnumTypeDef[];
+  /** Ids of the variables hasChanged... watches (absent when the chart has none). */
+  watchedVariables?: string[];
+  /** Graphical functions and truth tables by name (absent when the chart has none). */
+  functions?: Record<string, SemanticFunction>;
   verification: ResolvedSMVerificationConfig;
+}
+
+export interface SemanticFunction {
+  name: string;
+  kind: 'graphical' | 'truthTable';
+  /** Ids in `variables`. */
+  inputs: string[];
+  output: string;
+  locals: string[];
+  /** The inputs, output and locals; chart data is read from the chart's variables. */
+  variables: Record<string, SemanticVariable>;
+  /** Graphical function: the start junction, the junctions and their segments. */
+  start: string | null;
+  junctions: Record<string, SemanticJunction>;
+  transitions: Record<string, SemanticTransition>;
+  transitionsBySource: Record<string, string[]>;
+  /** Truth table: the conditions some decision tests, each stored in a boolean of `variables`. */
+  conditions: AssignNode[];
+  decisions: Array<{ terms: Array<{ variable: string; value: boolean }>; actions: AssignNode[] }>;
 }
 
 export interface SemanticBuildResult {
@@ -234,3 +323,51 @@ export function fromSysmlTransitionRelationship(
   };
 }
 
+
+/**
+ * The history junction of a layer inside a state. As in Stateflow, every entry of the state that names no substate uses it:
+ * not only a transition that ends at the state, also a default transition, the history of the parent and a parallel region.
+ */
+export const historyOfLayer = (ir: SemanticModel, layerId: string): SemanticJunction | undefined => {
+  if (ir.layers[layerId].parentStateId === null) return undefined;
+  return Object.values(ir.junctions).find((junction) => junction.layerId === layerId
+    && (junction.kind === 'history' || junction.kind === 'deep-history'));
+};
+
+/**
+ * The layers that something else than the start of the chart can enter without naming a substate. The history of the others is
+ * always empty at such an entry, so their code has only the default entry.
+ */
+export const layersEnteredAgain = (ir: SemanticModel): ReadonlySet<string> => {
+  const result = new Set<string>();
+  const addState = (stateId: string): void => ir.states[stateId].childLayerIds.forEach(addLayer);
+  function addLayer(layerId: string): void {
+    if (result.has(layerId)) return;
+    result.add(layerId);
+    ir.layers[layerId].children.forEach(addState);
+  }
+  const addPath = (path: readonly string[], historyLayerId: string | null): void => path.forEach((stateId, at) => {
+    const named = path[at + 1] === undefined ? null : ir.states[path[at + 1]].layerId;
+    ir.states[stateId].childLayerIds.filter((id) => id !== named && id !== historyLayerId).forEach(addLayer);
+    const layer = ir.layers[ir.states[stateId].layerId];
+    if (layer.decomposition === 'AND') layer.children.filter((id) => id !== stateId).forEach(addState);
+  });
+  for (const transition of Object.values(ir.transitions)) {
+    if (transition.kind === 'internal-action') continue;
+    for (const route of transition.routes) {
+      const layerId = route.destinationKind === 'history' && route.destinationJunctionId !== null
+        ? ir.junctions[route.destinationJunctionId].layerId : null;
+      addPath(route.entryStateIds, layerId);
+      if (layerId !== null) ir.layers[layerId].children.forEach(addState);
+      else if (route.entryStateIds.length === 0 && route.destinationStateId !== null) addState(route.destinationStateId);
+    }
+  }
+  if (ir.safetyMode && ir.safeStateId !== null) {
+    addPath([...[...ir.states[ir.safeStateId].ancestorStateIds].reverse(), ir.safeStateId], null);
+  }
+  return result;
+};
+
+/** History is stored, and observable, only in a chart that has a history junction. */
+export const hasHistoryJunction = (ir: SemanticModel): boolean => Object.values(ir.junctions)
+  .some((junction) => junction.kind === 'history' || junction.kind === 'deep-history');

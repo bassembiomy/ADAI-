@@ -1,15 +1,12 @@
 import { test, expect } from '@playwright/test';
+import { dismissWelcome } from './sysmlNavigation';
 
 test.describe('SysML Persistence & Report Qualification', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto('/');
     await page.waitForLoadState('domcontentloaded');
-    // Dismiss intro overlay if present
-    const intro = page.locator('.fixed.inset-0.z-\\[9999\\]');
-    if (await intro.isVisible()) {
-      await intro.click();
-      await page.waitForTimeout(600);
-    }
+    // The overlay mounts after domcontentloaded: wait for it, then dismiss it
+    await dismissWelcome(page);
   });
 
   test('ensures project save payload retains canonical SysML structure', async ({ page }) => {
@@ -21,7 +18,8 @@ test.describe('SysML Persistence & Report Qualification', () => {
   });
 
   test('validates report generation includes SysML traceability and diagrams', async ({ page }) => {
-    // Check for Report button
+    // Report lives in the header File menu
+    await page.locator('header button[aria-haspopup="menu"]', { hasText: 'File' }).click();
     const reportButton = page.locator('button:has-text("Report"), button[title*="Report"]').first();
     if (await reportButton.isVisible()) {
       await reportButton.click({ force: true });

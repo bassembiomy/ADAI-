@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { closeWelcome } from './welcome';
 
 /**
  * End-to-end authoring scenarios for Cameo-style Model Explorer in State Machine mode.
@@ -10,21 +11,15 @@ test.describe('Model Explorer - State Machine Real Authoring (Task 17)', () => {
     await page.waitForLoadState('domcontentloaded');
 
     // Dismiss welcome overlay if present
-    const intro = page.locator('[data-testid="welcome-overlay"], .fixed.inset-0.z-\\[9999\\]');
-    if (await intro.count() > 0) {
-      await page.keyboard.press('Escape');
-      await intro.first().click({ position: { x: 10, y: 10 }, force: true }).catch(() => {});
-      await intro.waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
-      await page.waitForTimeout(300);
-    }
+    await closeWelcome(page);
   });
 
   test('creates states, performs inline rename with F2, and creates a transition via Relationship Wizard', async ({ page }) => {
     const explorer = page.locator('.model-explorer-container');
     await expect(explorer).toBeVisible();
 
-    // 1. Locate Root in containment tree
-    const rootRow = page.locator('[role="treeitem"]').first();
+    // 1. Locate the state machine's Root region in the containment tree (the first row is now the project Model)
+    const rootRow = page.locator('[role="treeitem"][data-node-id="sm:region:root"]');
     await expect(rootRow).toBeVisible();
 
     // 2. Open context menu on Root and create first state

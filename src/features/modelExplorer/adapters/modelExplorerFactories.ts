@@ -22,8 +22,10 @@ import type {
   ViewDefinition,
   ActivityDefinition,
   InteractionDefinition,
+  StateMachineDefinition,
   ViewpointDefinition,
   StakeholderDefinition,
+  StereotypeDefinition,
 } from '../../../engine/sysml/model';
 import type {
   Block,
@@ -36,6 +38,7 @@ import type {
   ValueType,
   UseCase,
 } from '../../../engine/sysml/domain';
+import { nextRequirementId } from '../../../engine/sysml/services/requirementIds';
 import { createSemanticElement } from '../../../engine/sysml/services/elementFactory';
 import { createEmptyRepository } from '../../../engine/sysml/model';
 
@@ -68,7 +71,7 @@ export function createPackage(options: {
   stereotype?: PackageDefinition['stereotype'];
 }): PackageDefinition {
   const chosenId = options.id ?? generateId('pkg');
-  const baseName = options.stereotype === 'modelLibrary' ? 'ModelLibrary' : 'Package';
+  const baseName = options.stereotype === 'modelLibrary' ? 'ModelLibrary' : options.stereotype === 'profile' ? 'Profile' : 'Package';
   const chosenName = options.name ?? (options.existingNames ? generateUniqueName(baseName, options.existingNames) : baseName);
   const outcome = createSemanticElement(
     {
@@ -235,6 +238,20 @@ export function createStakeholder(options: {
   return { id: options.id ?? generateId('stk'), name, kind: 'stakeholder', namespace: [], ownerId: options.ownerId, concerns: [] };
 }
 
+export function createStereotype(options: {
+  id?: string;
+  name?: string;
+  ownerId: string;
+  existingNames?: Iterable<string>;
+  extendedMetaclasses?: string[];
+}): StereotypeDefinition {
+  const name = options.name ?? (options.existingNames ? generateUniqueName('Stereotype', options.existingNames) : 'Stereotype');
+  return {
+    id: options.id ?? generateId('ste'), name, kind: 'stereotype', namespace: [], ownerId: options.ownerId,
+    extendedMetaclasses: options.extendedMetaclasses ?? [],
+  };
+}
+
 export function createConstraintBlock(options: {
   id?: string;
   name?: string;
@@ -276,6 +293,16 @@ export function createInteraction(options: {
   };
 }
 
+export function createStateMachine(options: {
+  id?: string;
+  name?: string;
+  ownerId: string;
+  existingNames?: Iterable<string>;
+}): StateMachineDefinition {
+  const name = options.name ?? (options.existingNames ? generateUniqueName('StateMachine', options.existingNames) : 'StateMachine');
+  return { id: options.id ?? generateId('sm'), name, kind: 'stateMachine', namespace: [], ownerId: options.ownerId };
+}
+
 export function createInterface(options: {
   id?: string;
   name?: string;
@@ -310,6 +337,8 @@ export function createRequirement(options: {
   ownerId: string;
   existingNames?: Iterable<string>;
   text?: string;
+  /** The model's requirement Ids; the new requirement gets the next unused one. */
+  existingRequirementIds?: Iterable<string>;
 }): RequirementDefinition {
   const chosenId = options.id ?? generateId('req');
   const chosenName = options.name ?? (options.existingNames ? generateUniqueName('Requirement', options.existingNames) : 'Requirement');
@@ -320,6 +349,7 @@ export function createRequirement(options: {
       name: chosenName,
       ownerId: options.ownerId,
       text: options.text,
+      requirementId: nextRequirementId(options.existingRequirementIds ?? []),
     },
     DUMMY_REPO
   );
@@ -392,7 +422,7 @@ export function createUseCase(options: {
     kind: 'useCase',
     namespace: el?.namespace ?? [],
     ownerId: options.ownerId,
-    subjectId: el?.subjectIds?.[0],
+    subjectIds: el?.subjectIds ?? [],
     extensionPointIds: el?.extensionPointIds ?? [],
     behaviorArtifactIds: [],
   };
@@ -515,6 +545,8 @@ export function createDiagramDefinition(options: {
   const defaultBase = options.diagramKind === 'useCase' ? 'UseCaseDiagram'
     : options.diagramKind === 'activity' ? 'ActivityDiagram'
     : options.diagramKind === 'sequence' ? 'SequenceDiagram'
+    : options.diagramKind === 'parametric' ? 'ParametricDiagram'
+    : options.diagramKind === 'stateMachine' ? 'StateMachineDiagram'
     : options.diagramKind.toUpperCase();
   const name = options.name ?? generateUniqueName(defaultBase, options.existingNames ?? []);
   return {

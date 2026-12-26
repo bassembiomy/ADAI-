@@ -47,7 +47,7 @@ describe('SysML Use Case Large Model Performance & Conformance Gates', () => {
         name: `Perform Operational Task ${i}`,
         kind: 'useCase',
         namespace: [],
-        subjectId,
+        subjectIds: [subjectId],
         extensionPointIds: [epId],
         behaviorArtifactIds: [],
       };

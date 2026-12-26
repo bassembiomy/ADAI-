@@ -62,9 +62,9 @@ describe('receptions', () => {
     expect(codes(repo, withMessages(repo, [signalTo('d', 'alarm')]))).toEqual(['warning:SIGNAL_NOT_RECEIVED']);
   });
 
-  it('stays quiet for a receiver that declares no receptions, or an untyped one', () => {
+  it('warns for a receiver that declares no receptions, and stays quiet for an untyped one', () => {
     const repo = model();
-    expect(codes(repo, withMessages(repo, [signalTo('p', 'alarm')]))).toEqual([]);
+    expect(codes(repo, withMessages(repo, [signalTo('p', 'alarm')]))).toEqual(['warning:SIGNAL_NOT_RECEIVED']);
     const untyped = { ...withMessages(repo, [signalTo('x', 'alarm')]), lifelines: [...interaction(repo).lifelines, { id: 'x', name: 'x' }] };
     expect(codes(repo, untyped)).toEqual([]);
   });

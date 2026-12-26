@@ -155,8 +155,13 @@ describe('interaction rules: messages', () => {
     expect(codes(none.repo, none.interaction, 'warning')).toEqual(['SIGNAL_MESSAGE_WITHOUT_SIGNAL']);
     expect(codes(none.repo, none.interaction, 'error')).toEqual([]);
 
-    const ok = repoWith({ messages: [msg('s', 1, 'asynchSignal', 'a', 'b', { signatureId: 'Ignite' })] });
+    // The receiver declares a Reception for the Signal (a Block with none accepts no Signal: SIGNAL_NOT_RECEIVED).
+    const ok = repoWith({ messages: [msg('s', 1, 'asynchSignal', 'a', 'b', { signatureId: 'Ignite' })] }, repo => {
+      repo.definitions.Car = { ...repo.definitions.Car, receptions: ['Ignite'] } as typeof repo.definitions.Car;
+    });
     expect(codes(ok.repo, ok.interaction)).toEqual([]);
+    const unreceived = repoWith({ messages: [msg('s', 1, 'asynchSignal', 'a', 'b', { signatureId: 'Ignite' })] });
+    expect(codes(unreceived.repo, unreceived.interaction, 'warning')).toEqual(['SIGNAL_NOT_RECEIVED']);
 
     const notSignal = repoWith({ messages: [msg('s', 1, 'asynchSignal', 'a', 'b', { signatureId: 'Vehicle' })] });
     expect(codes(notSignal.repo, notSignal.interaction, 'error')).toEqual(['MISSING_MESSAGE_SIGNAL']);

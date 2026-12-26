@@ -1,11 +1,28 @@
-import { cDataMemberName, cStateIndexSymbol, limitCIdentifierLength } from './smCIdentifierPolicy';
+import { sha256Hex } from '../../engine/opm/canonicalHash';
+import { getTypeBounds } from './smTypedValue';
+import { fractionField, fractionOf, roundToFraction } from './smFixedPoint';
+import { validateJunctionLoops } from './smLoopValidator';
+import { validateFixedDeclarations, validateFixedExpressions } from './smFixedValidator';
+import { cDataMemberName, cStateEnumName, cStateIndexSymbol } from './smCIdentifierPolicy';
 import type { StateData } from '../../types/sm_types';
 import {
   parseActions,
   parseCondition,
   parseInternalTransitions,
+  isAssign,
+  markIntegerDivision,
   toCIdentifier,
+  createStateResolver,
+  expressionNodes,
+  temporalLimitMs,
+  type ExpressionNode,
 } from './smExpressions';
+import { actionExpressions, annotateElements, parseArrayInitial, usesArrays } from './smArrays';
+import { unknownFeaturesOf, unsupportedFeatureMessage } from './smFeatures';
+import { createLiteralResolver, enumLiteralValue, isCalibration, isReadOnlyData } from './smData';
+import { panelTimerMs } from './smTiming';
+import { functionSignatures } from './smFunctions';
+import { buildFunction } from './smFunctionBuilder';
 import {
   defaultSMVerificationConfig,
   type ModelDiagnostic,
@@ -18,6 +35,8 @@ import {
 import type {
   ResolvedSMVerificationConfig,
   SemanticBuildResult,
+  SemanticChangeTrigger,
+  SemanticEvent,
   SemanticIOMapping,
   SemanticJunction,
   SemanticLayer,
@@ -30,6 +49,15 @@ import type {
   TraceableElement,
   XBOwnerState,
 } from './smSemanticModel';
+import { isTrivialGuard } from './smPseudostateRules';
+import {
+  eventEnumName,
+  parseTimeTrigger,
+  resolveEventName,
+  unwrapChangeExpression,
+} from './smEventTriggers';
+import { sendSites, validateSends } from './smSends';
+import { allStateActions, stateActionLists } from './smStateActions';
 import { adaptXBModel } from './xbModelAdapter';
 import { buildXBSemanticModel } from './xbSemanticBuilder';
 import {
@@ -220,6 +248,17 @@ const normalizeTriggerMode = (
 ): SemanticTransition['triggerMode'] =>
   type === 'internal' ? 'condition' : type;
 
+const conditionActionsOf = (
+  source: string,
+  symbols: Parameters<typeof parseActions>[1],
+  resolveState: Parameters<typeof parseActions>[2],
+  resolveLiteral: Parameters<typeof parseActions>[3],
+  signatures: Parameters<typeof parseActions>[4],
+): Pick<SemanticTransition, 'conditionActions' | 'conditionActionSource'> => {
+  const conditionActions = parseActions(source, symbols, resolveState, resolveLiteral, signatures);
+  return conditionActions.length === 0 ? {} : { conditionActions, conditionActionSource: source };
+};
+
 const parseInitialValue = (
   type: SemanticVariable['type'],
   source: string,
@@ -233,6 +272,9 @@ const parseInitialValue = (
   const parsed = Number(source.replace(/[uUlLfF]+$/, ''));
   return Number.isFinite(parsed) ? parsed : fallback;
 };
+
+const roundedInitial = (value: number | boolean, fraction: number): number | boolean =>
+  (typeof value === 'number' ? roundToFraction(value, fraction) : value);
 
 const deepFreeze = <T>(value: T, seen = new WeakSet<object>()): T => {
   if (value === null || typeof value !== 'object') return value;
@@ -248,6 +290,34 @@ const deepFreeze = <T>(value: T, seen = new WeakSet<object>()): T => {
 export const freezeSemanticModel = (
   model: SemanticModel,
 ): SemanticModel => deepFreeze(model);
+
+/** JSON with sorted object keys, so that the text does not depend on insertion order. */
+const canonicalJson = (value: unknown): string => {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (value instanceof Map) return canonicalJson(Object.fromEntries(value));
+  if (value instanceof Set) return canonicalJson([...value]);
+  if (value !== null && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    return `{${Object.keys(record).sort()
+      .filter((key) => record[key] !== undefined)
+      .map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+};
+
+/**
+ * SHA-256 of the behaviour of the model: the IR without trace links and without the settings that only steer
+ * verification tools. Layout never enters the IR.
+ */
+export const computeSemanticModelHash = (ir: SemanticModel): string => {
+  const { modelHash: _hash, traceableElements: _trace, verification, ...behaviour } = ir;
+  const { tickToleranceMs, timerPolicy, resetPolicy, watchdogAfterCriticalFault, invalidInputPolicies } = verification;
+  return sha256Hex(canonicalJson({
+    ...behaviour,
+    policies: { tickToleranceMs, timerPolicy, resetPolicy, watchdogAfterCriticalFault, invalidInputPolicies },
+  }));
+};
 
 export const resolveVerificationConfig = (
   config: Partial<SMVerificationConfig> = {},
@@ -341,14 +411,6 @@ export const validateVerificationConfig = (
     }
   }
 
-  if (verification.requireMcdc && !model.safetyMode) {
-    diagnostics.push({
-      code: 'SM_VERIFY_MCDC_REQUIRES_SAFETY',
-      message: 'MC/DC coverage requirement is only valid when safety mode is enabled.',
-      severity: 'error',
-    });
-  }
-
   if (verification.targetId !== null && model.hilConfig) {
     const hilTargetId = resolveTargetSelection(model.hilConfig)?.targetId ?? null;
     if (hilTargetId !== null && verification.targetId !== hilTargetId) {
@@ -365,8 +427,16 @@ export const validateVerificationConfig = (
 
 export const buildSemanticModel = (
   model: StateMachineModelV4 | StateMachineModelV5,
-  options?: { requirementLinks?: ReadonlyMap<string, readonly string[]> },
+  options?: {
+    requirementLinks?: ReadonlyMap<string, readonly string[]>;
+    /** SysML Signal id -> name; resolves signal triggers to SM_EVT_SIG_<NAME>. */
+    signalNames?: ReadonlyMap<string, string>;
+  },
 ): SemanticBuildResult => {
+  const unknown = unknownFeaturesOf(model);
+  if (unknown.length > 0) {
+    return { diagnostics: [{ code: 'FEATURE_NOT_SUPPORTED', message: unsupportedFeatureMessage(unknown), severity: 'error' }] };
+  }
   const diagnostics = validateModelStructure(model as StateMachineModelV4);
   diagnostics.push(...validateVerificationConfig(model));
   if (diagnostics.some((item) => item.severity === 'error')) {
@@ -394,6 +464,9 @@ export const buildSemanticModel = (
     symbols.set(variable.name, symbol);
   }
 
+  const resolveState = createStateResolver(codegenModel);
+  const resolveLiteral = createLiteralResolver(model.enumTypes);
+  const signatures = functionSignatures(model.functions);
   const states: Record<string, SemanticState> = {};
   for (const stateId of hierarchy.orderedStateIds) {
     const state = hierarchy.stateById.get(stateId)!;
@@ -405,7 +478,7 @@ export const buildSemanticModel = (
       entrySource: state.entry,
       duringSource: state.during,
       exitSource: state.exit,
-      enumName: limitCIdentifierLength(`SM_ST_${toCIdentifier(state.id).toUpperCase()}`),
+      enumName: cStateEnumName(state.id),
       parentStateId,
       layerId: containingLayer.id,
       depth: ancestorsFromSelf(state.id, hierarchy.parentByStateId).length - 1,
@@ -419,9 +492,9 @@ export const buildSemanticModel = (
       ).slice(1),
       childLayerIds: [...(hierarchy.childLayerIdsByStateId.get(state.id) ?? [])],
       internalTransitionIds: [],
-      entryActions: parseActions(state.entry, symbols),
-      duringActions: parseActions(state.during, symbols),
-      exitActions: parseActions(state.exit, symbols),
+      entryActions: parseActions(state.entry, symbols, resolveState, resolveLiteral, signatures),
+      duringActions: parseActions(state.during, symbols, resolveState, resolveLiteral, signatures),
+      exitActions: parseActions(state.exit, symbols, resolveState, resolveLiteral, signatures),
       xBridges: null,
     };
   }
@@ -499,6 +572,8 @@ export const buildSemanticModel = (
     left.localeCompare(right))) {
     transitionsBySource[junctionId] = [];
   }
+  const events = new Map<string, SemanticEvent>();
+  const changeTriggers: SemanticChangeTrigger[] = [];
   for (const transition of transitionOrder) {
     const sourceIsState = stateIds.has(transition.sourceId);
     const destinationIsState = stateIds.has(transition.targetId);
@@ -522,6 +597,45 @@ export const buildSemanticModel = (
       )
       : { exitStateIds: [], entryStateIds: [], lcaStateId: null, transitionKind: 'external' as const };
 
+    // Executable triggers (plan 2026-12-13): malformed triggers are reported by validatePseudostates, not here.
+    const trigger = transition.trigger;
+    let eventEnum: string | undefined;
+    let changeIndex: number | undefined;
+    let temporal: { kind: 'after' | 'at'; thresholdMs: number } | undefined;
+    if (trigger !== undefined) {
+      if (trigger.kind === 'signal' || trigger.kind === 'call') {
+        const resolved = resolveEventName(trigger, options?.signalNames);
+        if (resolved?.ok === true) {
+          eventEnum = eventEnumName(trigger.kind, resolved.name);
+          if (!events.has(eventEnum)) {
+            events.set(eventEnum, { enumName: eventEnum, kind: trigger.kind, sourceName: resolved.name });
+          }
+        }
+      } else if (trigger.kind === 'change') {
+        const inner = unwrapChangeExpression(trigger.expression ?? '');
+        if (inner !== null) {
+          try {
+            changeTriggers.push({ transitionId: transition.id, expression: parseCondition(inner, symbols, resolveState, resolveLiteral, signatures) });
+            changeIndex = changeTriggers.length - 1;
+          } catch {
+            // reported as TRIGGER_CHANGE_MALFORMED by the validator
+          }
+        }
+      } else if (
+        trigger.kind === 'time'
+        && transition.afterTicks === null
+        && (transition.type === 'condition' || transition.type === 'internal')
+      ) {
+        const parsed = parseTimeTrigger(trigger.expression ?? '', model.tickMs);
+        if (parsed.ok) temporal = { kind: parsed.kind, thresholdMs: parsed.thresholdMs };
+      }
+    }
+
+    // The panel's timer operator and unit; a number in ticks keeps its old meaning.
+    const unit = transition.temporalUnit ?? 'tick';
+    const panelMs = transition.afterTicks === null ? null : panelTimerMs(transition.afterTicks, unit, model.tickMs);
+    const operator = transition.temporalOperator ?? 'after';
+
     transitions[transition.id] = {
       id: transition.id,
       guardSource: transition.condition,
@@ -530,25 +644,65 @@ export const buildSemanticModel = (
       destinationStateId: transition.targetId,
       kind,
       priority: transition.order,
-      triggerMode: normalizeTriggerMode(transition.type),
-      afterTicks: transition.afterTicks,
-      temporalThresholdMs: transition.afterTicks === null
-        ? null
-        : transition.afterTicks * model.tickMs,
+      triggerMode: temporal !== undefined
+        ? (isTrivialGuard(transition.condition) ? 'after' : 'and')
+        : normalizeTriggerMode(transition.type),
+      afterTicks: temporal !== undefined
+        ? temporal.thresholdMs / model.tickMs
+        : panelMs === null || unit === 'tick' ? transition.afterTicks : panelMs / model.tickMs,
+      temporalThresholdMs: temporal !== undefined ? temporal.thresholdMs : panelMs,
       sourceKind: sourceIsState ? 'state' : 'junction',
       destinationKind: destinationIsState ? 'state' : 'junction',
-      guard: parseCondition(transition.condition, symbols),
-      actions: parseActions(transition.action, symbols),
+      guard: parseCondition(transition.condition, symbols, resolveState, resolveLiteral, signatures),
+      actions: parseActions(transition.action, symbols, resolveState, resolveLiteral, signatures),
+      ...conditionActionsOf(transition.conditionAction ?? '', symbols, resolveState, resolveLiteral, signatures),
       ...paths,
       routes: [],
+      ...(transition.trigger !== undefined ? { trigger: { ...transition.trigger } } : {}),
+      ...(eventEnum !== undefined ? { eventEnum } : {}),
+      ...(changeIndex !== undefined ? { changeIndex } : {}),
+      ...(temporal?.kind === 'at' ? { temporalComparison: 'eq' as const } : {}),
+      ...(temporal === undefined && panelMs !== null && operator !== 'after' && normalizeTriggerMode(transition.type) !== 'condition'
+        ? { temporalComparison: operator === 'before' ? 'lt' as const : 'every' as const }
+        : {}),
     };
     transitionsBySource[transition.sourceId].push(transition.id);
+  }
+  for (const stateId of hierarchy.orderedStateIds) {
+    const items = hierarchy.stateById.get(stateId)!.eventActions ?? [];
+    if (items.length === 0) continue;
+    states[stateId].eventActions = items.map((item) => {
+      const signalId = (item.signalId ?? '').trim();
+      const sourceName = options?.signalNames?.get(signalId) ?? signalId;
+      const enumName = eventEnumName('signal', sourceName);
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(sourceName)) {
+        diagnostics.push({
+          code: 'EVENT_ACTION_EVENT', elementId: stateId, severity: 'error',
+          message: `An event action of state '${states[stateId].name}' does not name an event (letters, digits and '_').`,
+        });
+      } else if (states[stateId].terminal) {
+        diagnostics.push({
+          code: 'EVENT_ACTION_TERMINAL', elementId: stateId, severity: 'error',
+          message: `State '${states[stateId].name}' is terminal and is never executed: its event action cannot run.`,
+        });
+      } else if (!events.has(enumName)) {
+        events.set(enumName, { enumName, kind: 'signal', sourceName });
+      }
+      return {
+        eventEnum: enumName,
+        actionSource: item.action,
+        actions: parseActions(item.action, symbols, resolveState, resolveLiteral, signatures),
+      };
+    });
   }
   for (const stateId of hierarchy.orderedStateIds) {
     const state = hierarchy.stateById.get(stateId)!;
     const internalTransitions = parseInternalTransitions(
       state.internalTransitions ?? '',
       symbols,
+      resolveState,
+      resolveLiteral,
+      signatures,
     );
     internalTransitions.forEach((internal, index) => {
       const id = `$internal_${state.id}_${index}`;
@@ -703,17 +857,28 @@ export const buildSemanticModel = (
       variableSymbols.set(variable.name, varSymbol);
     }
 
+    const elements = variable.size === undefined ? undefined
+      : parseArrayInitial(variable.initialValue, variable.size, variable.type)
+        ?.map((value) => (variable.type === 'bool' ? value !== 0 : roundToFraction(value, fractionOf(variable))));
     variables[variable.id] = {
       id: variable.id,
       name: variable.name,
       cName: cIdentifier,
       type: variable.type,
       overflowPolicy: variable.overflowPolicy ?? 'saturate',
-      initialValue: parseInitialValue(
+      initialValue: elements?.[0] ?? enumLiteralValue(variable.initialValue, model.enumTypes) ?? roundedInitial(parseInitialValue(
         variable.type,
         variable.initialValue,
         variable.currentValue,
-      ),
+      ), fractionOf(variable)),
+      ...fractionField(variable),
+      ...(variable.size === undefined ? {} : { dimensions: [...variable.size], initialElements: elements ?? [] }),
+      ...(variable.scope === undefined ? {} : { scope: variable.scope }),
+      ...(variable.minimum === undefined ? {} : { minimum: variable.minimum }),
+      ...(variable.maximum === undefined ? {} : { maximum: variable.maximum }),
+      ...(variable.unit ? { unit: variable.unit } : {}),
+      ...(variable.description ? { description: variable.description } : {}),
+      ...(variable.enumType === undefined ? {} : { enumType: variable.enumType }),
     };
   }
 
@@ -762,6 +927,30 @@ export const buildSemanticModel = (
     return { diagnostics, variableSymbols, stateSymbols };
   }
 
+  // An X-Bridges block writes its mapped variables and reads them from the instance data.
+  for (const state of Object.values(states)) {
+    for (const mapping of state.xBridges?.mappings ?? []) {
+      const variable = variables[mapping.variableId];
+      if (variable === undefined) continue;
+      const refusal = variable.dimensions !== undefined ? 'is an array'
+        : variable.enumType !== undefined ? 'is an enumeration'
+        : fractionOf(variable) > 0 ? 'is fixed point'
+        : isCalibration(variable) ? `is a ${variable.scope}`
+          : mapping.direction === 'out' && isReadOnlyData(variable) ? `is an ${variable.scope}, which a chart never writes`
+            : mapping.direction === 'out' && (variable.minimum !== undefined || variable.maximum !== undefined)
+              ? 'has a range, which a block output does not check' : null;
+      if (refusal !== null) {
+        diagnostics.push({
+          code: 'XB_MAPPING_DATA_SCOPE', elementId: state.id, severity: 'error',
+          message: `State '${state.id}': the X-Bridges mapping of '${variable.name}' is not supported: it ${refusal}.`,
+        });
+      }
+    }
+  }
+  if (diagnostics.some((item) => item.severity === 'error')) {
+    return { diagnostics, variableSymbols, stateSymbols };
+  }
+
   const variableIdByReference = new Map<string, string>();
   for (const variable of model.variables) {
     variableIdByReference.set(variable.id, variable.id);
@@ -788,6 +977,93 @@ export const buildSemanticModel = (
     }))
     .sort((left, right) => left.id.localeCompare(right.id));
 
+  const enumTypes = (model.enumTypes?.length ?? 0) > 0 ? model.enumTypes : undefined;
+
+  const isInteger = (name: string): boolean => variables[name] !== undefined && getTypeBounds(variables[name].type) !== null
+    && fractionOf(variables[name]) === 0;
+  const actionLists = [
+    ...Object.values(states).flatMap(stateActionLists),
+    ...Object.values(transitions).map((transition) => transition.actions),
+    ...Object.values(transitions).map((transition) => transition.conditionActions ?? []),
+  ];
+  for (const action of actionLists.flat()) actionExpressions(action).forEach((value) => markIntegerDivision(value, isInteger));
+  for (const transition of Object.values(transitions)) markIntegerDivision(transition.guard, isInteger);
+  for (const change of changeTriggers) markIntegerDivision(change.expression, isInteger);
+  // Conversions: `x` is the variable on an output; on an input it is the channel value, which the MCAL reads as real.
+  for (const mapping of ioMappings) {
+    if (mapping.conversionExpression === null) continue;
+    markIntegerDivision(mapping.conversionExpression, () => mapping.direction === 'write' && isInteger(mapping.variableId));
+  }
+
+  if (usesArrays({ variables })) {
+    [...actionLists.flat().flatMap(actionExpressions), ...Object.values(transitions).map((transition) => transition.guard),
+      ...changeTriggers.map((change) => change.expression)].forEach((value) => annotateElements(value, variables));
+  }
+
+  // Time limits of the temporal operators in milliseconds, then the counters and samples they need.
+  const nodesOf = (actions: SemanticState['entryActions'], guard?: ExpressionNode): ExpressionNode[] => [
+    ...(guard === undefined ? [] : expressionNodes(guard)),
+    ...actions.flatMap(actionExpressions).flatMap((value) => expressionNodes(value)),
+  ];
+  const allNodes = [
+    ...Object.values(states).flatMap((state) => nodesOf(allStateActions(state))),
+    ...Object.values(transitions).flatMap((transition) => nodesOf(
+      [...transition.actions, ...(transition.conditionActions ?? [])], transition.guard)),
+    ...changeTriggers.flatMap((change) => expressionNodes(change.expression)),
+  ];
+  for (const node of allNodes) {
+    if (node.kind === 'temporal' && node.amount !== undefined) node.limitMs = temporalLimitMs(node, model.tickMs);
+  }
+  const watchedVariables = [...new Set(allNodes.flatMap((node) => (node.kind === 'changed' ? [node.name] : [])))].sort();
+
+  const everyCounters = hierarchy.orderedStateIds.flatMap((stateId) => {
+    const state = states[stateId];
+    const periods = new Set<number>();
+    const collect = (nodes: ExpressionNode[]): void => {
+      for (const node of nodes) {
+        if (node.kind === 'temporal' && node.operator === 'every') periods.add(node.limitMs! / model.tickMs);
+      }
+    };
+    collect(nodesOf(allStateActions(state)));
+    const reached = new Set(transitionsBySource[stateId]);
+    for (const id of reached) {
+      const next = transitions[id];
+      if (next.conditionActions !== undefined || next.destinationKind === 'junction') {
+        collect(nodesOf(next.conditionActions ?? [], next.guard));
+      }
+      if (next.destinationKind === 'junction') {
+        (transitionsBySource[next.destinationStateId] ?? []).forEach((segmentId) => reached.add(segmentId));
+      }
+    }
+    for (const id of transitionsBySource[stateId]) {
+      collect(nodesOf(transitions[id].actions));
+      for (const route of transitions[id].routes) {
+        for (const segmentId of route.transitionIds) {
+          const segment = transitions[segmentId];
+          collect(expressionNodes(segment.guard));
+          collect(nodesOf(segment.conditionActions ?? []));
+          if (segment.temporalComparison === 'every' && segment.triggerMode !== 'condition') {
+            periods.add(segment.temporalThresholdMs! / model.tickMs);
+          }
+        }
+      }
+    }
+    return [...periods].sort((left, right) => left - right).map((ticks) => ({ stateId, ticks }));
+  });
+
+  // Stateflow's trigger notation: the transition is taken only while the chart handles the tick (`every` always is).
+  if (events.size > 0) {
+    for (const transition of model.transitions) {
+      const built = transitions[transition.id];
+      if (built !== undefined && built.trigger === undefined && built.eventEnum === undefined && built.temporalThresholdMs !== null
+        && (transition.temporalUnit ?? 'tick') === 'tick' && (built.triggerMode === 'after' || built.triggerMode === 'and')
+        && built.temporalComparison !== 'every') built.onTickOnly = true;
+    }
+  }
+
+  const functions = (model.functions?.length ?? 0) === 0 ? undefined : Object.fromEntries(model.functions!
+    .map((item) => [item.name, buildFunction(item, symbols, variables, resolveLiteral, signatures)]));
+
   const traceableElements: TraceableElement[] = [];
   for (const state of Object.values(states)) {
     traceableElements.push({
@@ -808,29 +1084,55 @@ export const buildSemanticModel = (
     });
   }
 
+  const ir: SemanticModel = {
+    tickMs: model.tickMs,
+    safetyMode: model.safetyMode,
+    safeStateId: model.states.find((state) => state.isSafeState === true)?.id
+      ?? null,
+    rootLayerId: hierarchy.rootLayerId,
+    states,
+    layers,
+    junctions,
+    transitions,
+    transitionsBySource,
+    variables,
+    ...(enumTypes === undefined ? {} : { enumTypes: enumTypes.map((type) => ({
+      name: type.name, literals: type.literals.map((literal) => ({ name: literal.name, value: literal.value })),
+    })) }),
+    ioMappings,
+    activeSlotCount: [...slots.values()].filter(
+      (slot): slot is number => slot !== null,
+    ).length,
+    traceableElements,
+    ...(events.size > 0
+      ? { events: [...events.values()].sort((left, right) =>
+        (left.kind === right.kind ? 0 : left.kind === 'signal' ? -1 : 1)
+        || left.enumName.localeCompare(right.enumName)) }
+      : {}),
+    ...(changeTriggers.length > 0 ? { changeTriggers } : {}),
+    ...(everyCounters.length > 0 ? { everyCounters } : {}),
+    ...(watchedVariables.length > 0 ? { watchedVariables } : {}),
+    ...(functions === undefined ? {} : { functions }),
+    verification: resolveVerificationConfig((model as Partial<StateMachineModelV5>).verification),
+  };
+  if (sendSites(ir).length > 0) {
+    diagnostics.push(...validateSends(ir));
+    // Stateflow's condition notation `[every(n, tick)]` counts in every wake-up; `every` of an action of a state does not.
+    const conditions = Object.values(ir.transitions).filter((item) => item.kind !== 'internal-action')
+      .flatMap((item) => expressionNodes(item.guard)).filter((node) => node.kind === 'temporal' && node.operator === 'every');
+    conditions.forEach((node) => { if (node.kind === 'temporal') node.inSentEvents = true; });
+    if (conditions.length > 0 || Object.values(ir.transitions)
+      .some((item) => item.triggerMode === 'or' && item.temporalComparison === 'every')) ir.everyInSentEvents = true;
+  }
+  diagnostics.push(...validateFixedDeclarations(model));
+  if (!diagnostics.some((item) => item.severity === 'error')) diagnostics.push(...validateFixedExpressions(ir), ...validateJunctionLoops(ir));
+  if (diagnostics.some((item) => item.severity === 'error')) {
+    return { diagnostics, variableSymbols, stateSymbols };
+  }
   return {
     diagnostics,
     variableSymbols,
     stateSymbols,
-    ir: freezeSemanticModel({
-      tickMs: model.tickMs,
-      safetyMode: model.safetyMode,
-      safeStateId: model.states.find((state) => state.isSafeState === true)?.id
-        ?? null,
-      rootLayerId: hierarchy.rootLayerId,
-      states,
-      layers,
-      junctions,
-      transitions,
-      transitionsBySource,
-      variables,
-      ioMappings,
-      activeSlotCount: [...slots.values()].filter(
-        (slot): slot is number => slot !== null,
-      ).length,
-      traceableElements,
-      modelHash: "0000000000000000",
-      verification: resolveVerificationConfig((model as Partial<StateMachineModelV5>).verification),
-    }),
+    ir: freezeSemanticModel({ ...ir, modelHash: computeSemanticModelHash(ir) }),
   };
 };

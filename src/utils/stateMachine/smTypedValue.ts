@@ -19,6 +19,8 @@ const INTEGER_BOUNDS: Partial<Record<VariableType, { min: number; max: number }>
   uint64: { min: 0, max: Number.MAX_SAFE_INTEGER },
 };
 
+const FLOAT32_MAX = 3.4028234663852886e38;
+
 export const getTypeBounds = (type: VariableType): { min: number; max: number } | null =>
   INTEGER_BOUNDS[type] ?? null;
 
@@ -33,9 +35,12 @@ export const coerceTypedValue = (
   const nonFinite = !Number.isFinite(numeric) || !Number.isFinite(floatValue);
   const bounds = getTypeBounds(type);
   const integerType = bounds !== null;
-  const overflowed = nonFinite || (bounds !== null && (numeric < bounds.min || numeric > bounds.max));
+  const overflowed = nonFinite
+    || (bounds !== null && (numeric < bounds.min || numeric > bounds.max))
+    || ((type === 'float' || type === 'single') && Math.abs(numeric) > FLOAT32_MAX);
   if (!overflowed) {
-    return { value: integerType ? Math.trunc(numeric) : floatValue, overflowed: false };
+    // `+ 0` turns -0 into 0, as an integer store does in C.
+    return { value: integerType ? Math.trunc(numeric) + 0 : floatValue, overflowed: false };
   }
   if (policy === 'error') {
     return {
@@ -48,9 +53,8 @@ export const coerceTypedValue = (
     return { value: Math.min(bounds.max, Math.max(bounds.min, Math.trunc(numeric))), overflowed: true };
   }
   return {
-    value: type === 'float' || type === 'single'
-      ? (numeric < 0 ? -Number.MAX_VALUE : Number.MAX_VALUE)
-      : (numeric < 0 ? -Number.MAX_VALUE : Number.MAX_VALUE),
+    value: (numeric < 0 ? -1 : 1)
+      * (type === 'float' || type === 'single' ? FLOAT32_MAX : Number.MAX_VALUE),
     overflowed: true,
   };
 };

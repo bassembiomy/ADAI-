@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { closeWelcome } from './welcome';
 
 /**
  * Visual and functional theme verification for the Cameo-style Model Explorer.
@@ -10,13 +11,7 @@ test.describe('Model Explorer - Theme Verification (Task 16)', () => {
     await page.waitForLoadState('domcontentloaded');
 
     // Dismiss intro/welcome overlay if visible
-    const overlay = page.locator('[data-testid="welcome-overlay"], .fixed.inset-0.z-\\[9999\\]');
-    if (await overlay.count() > 0) {
-      await page.keyboard.press('Escape');
-      await overlay.first().click({ position: { x: 10, y: 10 }, force: true }).catch(() => {});
-      await overlay.waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
-      await page.waitForTimeout(300);
-    }
+    await closeWelcome(page);
   });
 
   test('renders properly in dark mode using theme tokens without raw slate surfaces', async ({ page }) => {

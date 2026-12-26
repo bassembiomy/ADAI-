@@ -6,6 +6,7 @@
 import { test, expect, type Page, type Locator } from '@playwright/test';
 import * as fs from 'fs';
 import * as path from 'path';
+import { closeWelcome } from '../welcome';
 
 /** Playwright 1.65 wants a browser build the sandbox may not have; fall back to any installed chromium. */
 export function useLocalChromium(): void {
@@ -54,12 +55,7 @@ export function trackErrors(page: Page): ErrorLog {
 
 export async function openXbridges(page: Page, switchToTab = true): Promise<void> {
   await page.goto('/?projectName=adia', { waitUntil: 'domcontentloaded' });
-  const overlay = page.locator('[data-testid="welcome-overlay"], .fixed.inset-0.z-\\[9999\\]');
-  await page.waitForTimeout(2500);
-  if (await overlay.count()) {
-    await page.keyboard.press('Escape');
-    await overlay.first().click({ position: { x: 10, y: 10 }, force: true }).catch(() => {});
-  }
+  await closeWelcome(page);
   if (!switchToTab) return;
   await page.getByText('Main X-Bridges', { exact: true }).click();
   await expect(page.getByRole('button', { name: 'Run Engine', exact: true })).toBeVisible();

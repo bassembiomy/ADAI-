@@ -13,20 +13,21 @@ export interface SMReportOptions {
 }
 
 export function createStateMachineVerificationReport(options: SMReportOptions): ReportDocument {
-  const reportStatus = options.bundle
-    ? (options.bundle.acceptance
-      ? 'Formal Verification Passed'
-      : (options.bundle.overallStatus === 'FAIL' ? 'Verification Failed' : 'Verification Incomplete'))
-    : (options.hasDeadlocks ? 'Verification Blocked' : 'Formal Verification Passed');
+  // Only a bundle carries results: without one nothing was verified, whatever the model analysis says.
+  const reportStatus = !options.bundle
+    ? 'Verification not run'
+    : options.bundle.acceptance
+      ? 'Verification gates passed'
+      : (options.bundle.overallStatus === 'FAIL' ? 'Verification gates failed' : 'Verification gates incomplete');
 
   return {
     header: {
       systemTitle: `ADIA State Machine Suite — ${options.modelName}`,
       documentTitle: 'C-Code Generation & Model Verification Report',
       subtitle: 'Deterministic AST Analysis, Dynamic Traceability & Safety Verification',
-      primaryObjective: 'Formally verify finite state machine reachability, absence of deadlock, and equivalence between semantic model and emitted C code.',
+      primaryObjective: 'Check finite state machine reachability, absence of deadlock, and equivalence between semantic model and emitted C code.',
       status: reportStatus,
-      safetyClassification: 'ISO 26262 / IEC 61508 Verification Suite',
+      safetyClassification: 'No safety classification (not assessed)',
       runningHeader: `ADIA Verification Suite — ${options.modelName}`,
     },
     safetyGate: {
@@ -129,7 +130,7 @@ export function createStateMachineVerificationReport(options: SMReportOptions): 
       releaseCondition: 'Do not flash generated C firmware to target MCU hardware until all T01–T02 tests have recorded PASS evidence in this verification log.',
     },
     consistency: {
-      revision: options.bundle?.modelHash || 'rev_sm_verified',
+      revision: options.bundle?.modelHash || 'not_verified',
       removedRelationshipIds: [],
       removedConnectorIds: [],
       errors: [],

@@ -1,22 +1,20 @@
 import { test, expect } from '@playwright/test';
+import { openDefaultDiagram, createPackageDiagram } from './sysmlNavigation';
+import { closeWelcome } from './welcome';
 
 test.describe('SysML Cameo-style existing element presentation', () => {
   test('displays an existing repository Block and connects it to a Requirement', async ({ page }) => {
     await page.goto('/');
     await page.waitForLoadState('domcontentloaded');
 
-    const intro = page.locator('[data-testid="welcome-overlay"]');
-    if (await intro.count() > 0) {
-      await intro.first().click({ position: { x: 10, y: 10 }, force: true }).catch(() => {});
-      await intro.first().waitFor({ state: 'detached', timeout: 10000 }).catch(() => {});
-    }
+    await closeWelcome(page);
 
-    await page.getByRole('button', { name: 'SysML BDD' }).click();
+    await openDefaultDiagram(page, 'bdd');
     await page.getByRole('button', { name: 'Block', exact: true }).click();
     const blockItem = page.locator('[role="treeitem"]:has-text("Block")').last();
     await expect(blockItem).toBeVisible({ timeout: 15000 });
 
-    await page.getByRole('button', { name: 'Requirements', exact: true }).click();
+    await openDefaultDiagram(page, 'requirements');
     const treeRows = page.locator('.model-tree-row[data-semantic-id]');
     const existingIds = new Set(await treeRows.evaluateAll(rows => rows.map(row => row.getAttribute('data-semantic-id'))));
     await page.getByRole('button', { name: '+ Requirement', exact: true }).click();

@@ -13,6 +13,20 @@ function namespace(repo: SysmlRepository, id: string): PackagePolicyDecision {
   return repo.packages[id] ? allow() : deny('INVALID_NAMESPACE', `Element ${id} is not a package namespace.`);
 }
 
+/** `id` and its owners up to the Model, innermost first. */
+function ownerChain(repo: SysmlRepository, id: string): string[] {
+  const chain: string[] = [];
+  const seen = new Set<string>();
+  let current: string | undefined = id;
+  while (current && !seen.has(current)) {
+    seen.add(current);
+    chain.push(current);
+    const element: { ownerId?: string } | undefined = repo.packages[current] ?? repo.definitions[current] ?? repo.requirements[current] ?? repo.useCases[current];
+    current = element?.ownerId;
+  }
+  return chain;
+}
+
 function matchingImport(repo: SysmlRepository, kind: SysmlRelationship['kind'], sourceId: string, targetId: string, alias?: string): boolean {
   return Object.values(repo.relationships).some(r => r.kind === kind && r.sourceId === sourceId && r.targetId === targetId && (kind !== 'elementImport' || r.alias === alias));
 }
@@ -23,6 +37,11 @@ export function validatePackageImport(repo: SysmlRepository, importingNamespaceI
   if (!exists(repo, importedPackageId)) return deny('ELEMENT_NOT_FOUND', `Package ${importedPackageId} does not exist.`);
   if (!repo.packages[importedPackageId]) return deny('PACKAGE_IMPORT_TARGET_NOT_PACKAGE', `Element ${importedPackageId} is not a Package.`);
   if (visibility !== 'public' && visibility !== 'private') return deny('INVALID_VISIBILITY', `Visibility ${visibility} is invalid.`);
+  // UML §7.8.11: importedPackage ≠ importingNamespace. Tool policy (Cameo): an ancestor's members are already
+  // visible and a descendant's are already owned, so neither is imported.
+  if (importingNamespaceId === importedPackageId) return deny('PACKAGE_IMPORT_SELF', 'A Package cannot import itself.');
+  if (ownerChain(repo, importingNamespaceId).includes(importedPackageId)) return deny('PACKAGE_IMPORT_ANCESTOR', 'A Package cannot import one of its own owners; their members are already visible.');
+  if (ownerChain(repo, importedPackageId).includes(importingNamespaceId)) return deny('PACKAGE_IMPORT_DESCENDANT', 'A Package cannot import a Package it owns; its members are already owned.');
   const existing = Object.values(repo.relationships).find(r =>
     r.kind === 'packageImport' && r.sourceId === importingNamespaceId && r.targetId === importedPackageId);
   if (existing) {
@@ -40,6 +59,9 @@ export function validateElementImport(repo: SysmlRepository, importingNamespaceI
   if (!exists(repo, importedElementId)) return deny('ELEMENT_NOT_FOUND', `Element ${importedElementId} does not exist.`);
   if (repo.diagrams[importedElementId]) return deny('ELEMENT_IMPORT_TARGET_NOT_PACKAGEABLE', `Diagram ${importedElementId} is not packageable.`);
   if (visibility !== 'public' && visibility !== 'private') return deny('INVALID_VISIBILITY', `Visibility ${visibility} is invalid.`);
+  const owned = repo.packages[importedElementId] ?? repo.definitions[importedElementId] ?? repo.requirements[importedElementId]
+    ?? repo.verificationCases[importedElementId] ?? repo.useCases[importedElementId] ?? repo.actors[importedElementId] ?? repo.subjects[importedElementId];
+  if (owned && (owned as { ownerId?: string }).ownerId === importingNamespaceId) return deny('ELEMENT_IMPORT_OWNED', 'A Package cannot import an element it already owns.');
   if (alias !== undefined && !alias.trim()) return deny('INVALID_ALIAS', 'Alias must not be empty.');
   if (matchingImport(repo, 'elementImport', importingNamespaceId, importedElementId, alias)) return deny('DUPLICATE_IMPORT', 'Element import already exists.');
   return allow();

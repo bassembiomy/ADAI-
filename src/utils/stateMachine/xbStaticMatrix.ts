@@ -211,7 +211,7 @@ export function renderCMatrixInverseGaussJordan(
     `                if (abs_c > row_scale) row_scale = abs_c;`,
     `            }`,
     `            double eff_thresh = (${threshold} > (1e-9 * row_scale) ? ${threshold} : (1e-9 * row_scale));`,
-    `            if (maxVal <= eff_thresh || isnan(maxVal) || isinf(maxVal)) { inv_failed = true; break; }`,
+    `            if (maxVal <= eff_thresh || SM_isnan(maxVal) || SM_isinf(maxVal)) { inv_failed = true; break; }`,
     `            if (maxRow != i) {`,
     `                for (uint32_t c = 0U; c < ${2 * n}U; ++c) {`,
     `                    double tmp = aug_${outputVar}[i][c];`,

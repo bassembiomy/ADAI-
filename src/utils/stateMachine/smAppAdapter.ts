@@ -1,10 +1,12 @@
-import type { ExpressionNode } from './smExpressions';
+import { applyFunction, divideValues, expressionChildren, type ExpressionNode } from './smExpressions';
 import {
   coerceSemanticValue,
   createRuntime,
   initializeRuntime,
   resetRuntime,
   stepRuntime,
+  dispatchRuntime,
+  faultOnEvaluationError,
   type SemanticRuntime,
 } from './smInterpreter';
 import type {
@@ -16,6 +18,7 @@ import type {
 } from './smModel';
 import { migrateStateMachineModel } from './smModelMigration';
 import { buildSemanticModel } from './smSemanticBuilder';
+import { validatePseudostates } from './smSemanticValidator';
 import type {
   SemanticIOMapping,
   SemanticModel,
@@ -118,15 +121,10 @@ const evaluateConversion = (
   }
 
   if (expression.kind === 'call') {
-    const arg = Number(evaluateConversion(expression.argument, input));
-    switch (expression.functionName) {
-      case 'sin': return Math.sin(arg);
-      case 'cos': return Math.cos(arg);
-      case 'exp': return Math.exp(arg);
-      case 'sqrt': return Math.sqrt(arg);
-      case 'abs': return Math.abs(arg);
-      default: throw new Error(`Unsupported function call '${expression.functionName}'`);
-    }
+    return applyFunction(
+      expression.functionName,
+      expressionChildren(expression).map((argument) => Number(evaluateConversion(argument, input))),
+    );
   }
 
   if (expression.kind === 'binary') {
@@ -145,8 +143,8 @@ const evaluateConversion = (
       case '+': return Number(left) + Number(right);
       case '-': return Number(left) - Number(right);
       case '*': return Number(left) * Number(right);
-      case '/': return Number(left) / Number(right);
-      case '%': return Number(left) % Number(right);
+      case '/':
+      case '%': return divideValues(expression.operator, Number(left), Number(right), expression.integerDivision);
       case '<': return Number(left) < Number(right);
       case '<=': return Number(left) <= Number(right);
       case '>': return Number(left) > Number(right);
@@ -391,6 +389,7 @@ export const shouldReportAppOperationError = (
 export const createAppSimulationSession = (
   model: StateMachineModelV4 | LegacyStateMachineModel,
   mappings?: readonly AppIOMapping[],
+  options: { signalNames?: ReadonlyMap<string, string> } = {},
 ): AppSimulationSession => {
   const migrated = migrateStateMachineModel(model);
   const migrationErrors = migrated.diagnostics.filter(
@@ -398,8 +397,11 @@ export const createAppSimulationSession = (
   );
   if (migrationErrors.length > 0) throw new SemanticModelError(migrationErrors);
 
-  const built = buildSemanticModel(migrated.model);
+  const built = buildSemanticModel(migrated.model, { signalNames: options.signalNames });
   if (!built.ir) throw new SemanticModelError(built.diagnostics);
+  const triggerErrors = validatePseudostates(migrated.model, { signalNames: options.signalNames })
+    .filter((item) => item.severity === 'error' && item.code.startsWith('TRIGGER_'));
+  if (triggerErrors.length > 0) throw new SemanticModelError(triggerErrors);
 
   const runtime = createRuntime(built.ir);
   const initialFrame = initializeRuntime(runtime);
@@ -417,6 +419,21 @@ export const stepAppSimulationSession = (
   elapsedMs: number,
 ): SemanticTraceFrame => stepRuntime(session.runtime, elapsedMs);
 
+/** Raise one signal / call event: an event wake-up without time advance. */
+export const dispatchAppSimulationEvent = (
+  session: AppSimulationSession,
+  enumName: string,
+): SemanticTraceFrame => dispatchRuntime(session.runtime, enumName);
+
+export const listAppSimulationEvents = (
+  session: AppSimulationSession,
+): readonly { enumName: string; kind: 'signal' | 'call'; sourceName: string }[] =>
+  (session.ir.events ?? []).map((event) => ({
+    enumName: event.enumName,
+    kind: event.kind,
+    sourceName: event.sourceName,
+  }));
+
 export const setSessionVariableValue = (
   session: AppSimulationSession,
   variableIdOrName: string,
@@ -424,7 +441,8 @@ export const setSessionVariableValue = (
 ): void => {
   const variable = session.ir.variables[variableIdOrName]
     ?? Object.values(session.ir.variables).find((v) => v.name === variableIdOrName);
-  if (!variable) return;
+  // Arrays are written by the chart only; a scalar write has no element to go to.
+  if (!variable || variable.dimensions !== undefined) return;
   session.runtime.data[variable.id] = coerceVariableValue(variable, value);
 };
 
@@ -440,10 +458,17 @@ export const applyMappedInputs = (
       continue;
     }
     const variable = session.ir.variables[mapping.variableId];
-    const converted = evaluateConversion(
-      mapping.conversionExpression,
-      inputValues[mapping.channelId],
-    );
+    if (variable?.dimensions !== undefined) continue;
+    let converted: AppSimulationValue;
+    try {
+      converted = evaluateConversion(
+        mapping.conversionExpression,
+        inputValues[mapping.channelId],
+      );
+    } catch (error) {
+      faultOnEvaluationError(session.runtime, error);
+      return;
+    }
     session.runtime.data[mapping.variableId] = coerceVariableValue(
       variable,
       converted,
@@ -457,10 +482,14 @@ export const readMappedOutputs = (
   const outputs: Record<string, AppSimulationValue> = {};
   for (const mapping of session.ioMappings) {
     if (mapping.direction !== 'write') continue;
-    outputs[mapping.channelId] = evaluateConversion(
-      mapping.conversionExpression,
-      session.runtime.data[mapping.variableId],
-    );
+    try {
+      outputs[mapping.channelId] = evaluateConversion(
+        mapping.conversionExpression,
+        session.runtime.data[mapping.variableId],
+      );
+    } catch (error) {
+      faultOnEvaluationError(session.runtime, error);
+    }
   }
   return freezeRecord(outputs);
 };

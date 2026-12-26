@@ -1,4 +1,6 @@
 import { test, expect } from '@playwright/test';
+import { openWorkspace } from './workspaceNavigation';
+import { closeWelcome } from './welcome';
 
 test.describe('Prompt-Driven ADIA Agent Approval Flow E2E', () => {
   test.setTimeout(180000);
@@ -6,13 +8,7 @@ test.describe('Prompt-Driven ADIA Agent Approval Flow E2E', () => {
     await page.goto('/?projectName=adia', { waitUntil: 'domcontentloaded' });
 
     // Dismiss intro/welcome overlay if present
-    const overlay = page.locator('[data-testid="welcome-overlay"], .fixed.inset-0.z-\\[9999\\]');
-    if (await overlay.count() > 0) {
-      await page.keyboard.press('Escape');
-      await overlay.first().click({ position: { x: 10, y: 10 }, force: true }).catch(() => {});
-      await overlay.waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
-      await page.waitForTimeout(400);
-    }
+    await closeWelcome(page);
   });
 
   test('renders the agent toggle button and opens agent side panel with offline mode', async ({ page }) => {
@@ -141,7 +137,7 @@ test.describe('Prompt-Driven ADIA Agent Approval Flow E2E', () => {
   });
 
   test('builds a three-phase inverter after approvals and shows a measured engine run', async ({ page }) => {
-    await page.getByRole('button', { name: 'X-Bridges' }).first().click();
+    await openWorkspace(page, 'xbridges');
     await page.locator('.adia-agent-toggle-tab').click();
     await expect(page.locator('.delegate-status-xbridges')).toContainText('Ready');
     const input = page.locator('.adia-agent-input');

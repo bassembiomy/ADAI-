@@ -1,10 +1,11 @@
 import * as fs from 'node:fs';
+import { isCalibration } from './smData';
 import * as path from 'node:path';
 import type { SemanticModel } from './smSemanticModel';
 import type { SMVerificationVector } from './smReferenceInterpreter';
-import { runReferenceInterpreter } from './smReferenceInterpreter';
 import { generateCArtifacts } from './smCGenerator';
 import { buildSMTestManifest } from './smTestPlanBuilder';
+import { deserializeSMTestManifest } from './smTestManifest';
 import {
   type ActivityEvidence,
   type VerificationActivity,
@@ -20,21 +21,25 @@ import {
   type SMCycleObservation,
 } from './smDifferentialEngine';
 import type { AnalysisEvidenceDetails, SMAnalysisAdapter } from './smAnalysisRunner';
+import { createToolIdAnalysisAdapter } from './smAnalysisRunner';
 import type { SMTargetCompileAdapter, TargetCompileDetails } from './smTargetCompileRunner';
 import { createTargetCompileAdapter } from './smTargetCompileRunner';
-import { compileHostPackage, runHostTests, runSanitizers } from './smCHarness';
+import { compileAndRunPackageTrace, compileHostPackage, runHostTests, runInterpreterTraceForIr, runSanitizers } from './smCHarness';
+import type { DifferentialScenarioStep } from './smFixtures';
+import type { SemanticTraceFrame } from './smTrace';
 import {
   createDefaultCoverageAdapter,
   type CoverageDetails,
   type CoverageRunRequest,
   type SMCoverageAdapter,
 } from './smCoverageRunner';
+import { reviewGaps, type ProjectJustification } from './smCoverageJustifications';
 import { createGeneratedCodeTestWorkspace } from '../generatedCodeTestWorkspace';
 
 export interface SMHostVerificationAdapter {
-  compile(request: { packageDirectory: string; standard?: any }): Promise<ActivityEvidence>;
+  compile(request: { packageDirectory: string; standard?: any; defines?: string[] }): Promise<ActivityEvidence>;
   runTests(request: { packageDirectory: string }): Promise<ActivityEvidence>;
-  runSanitizers(request: { packageDirectory: string }): Promise<ActivityEvidence>;
+  runSanitizers(request: { packageDirectory: string; standard?: any; defines?: string[] }): Promise<ActivityEvidence>;
 }
 
 export type { SMCoverageAdapter };
@@ -52,18 +57,25 @@ export interface SMVerificationRequest {
   outputDirectory: string;
   vectors?: readonly SMVerificationVector[];
   adapters: SMVerificationAdapters;
+  /**
+   * Adds the cases of smDirectedTests and builds the tests with the trace sink, so that the order of the actions is
+   * compared too and faults can be injected.
+   */
+  directedTests?: boolean;
+  /** Reviewed coverage gaps of this project. */
+  justifications?: readonly ProjectJustification[];
 }
 
 export function createDefaultAdapters(): SMVerificationAdapters {
   return {
     host: {
-      compile: async (req) => compileHostPackage(req),
+      compile: async ({ standard, ...rest }) => compileHostPackage({ ...rest, cStandard: standard }),
       runTests: async (req) => runHostTests(req),
-      runSanitizers: async (req) => runSanitizers(req),
+      runSanitizers: async ({ standard, ...rest }) => runSanitizers({ ...rest, cStandard: standard }),
     },
     coverage: createDefaultCoverageAdapter(),
-    staticAnalysis: null,
-    misra: null,
+    staticAnalysis: createToolIdAnalysisAdapter(),
+    misra: createToolIdAnalysisAdapter(),
     target: createTargetCompileAdapter(),
   };
 }
@@ -186,9 +198,11 @@ export async function runVerificationPipeline(
   // Gate 2: Semantic Validation
   const rootLayer = ir.layers?.[ir.rootLayerId];
   const rootStates = rootLayer ? rootLayer.children.map((id) => ir.states[id]) : [];
-  const anyRootAutostart = rootStates.some((s) => s?.id && rootLayer?.defaultEntryId === s.id);
+  // A parallel root enters all of its states, so it names no default state.
+  const rootCanStart = rootLayer?.decomposition === 'AND'
+    || rootStates.some((s) => s?.id && rootLayer?.defaultEntryId === s.id);
 
-  if (rootStates.length > 0 && !anyRootAutostart) {
+  if (rootStates.length > 0 && !rootCanStart) {
     activities['semantic'] = {
       activity: 'semantic',
       status: 'FAIL',
@@ -210,12 +224,14 @@ export async function runVerificationPipeline(
 
   // Gate 3: Test Generation
   try {
-    const manifest = buildSMTestManifest(ir);
     const artifacts = generateCArtifacts(ir, {
       includeVerificationPackage: true,
+      directedTests: request.directedTests,
       reportSourceFiles: [],
     });
 
+    const packaged = artifacts.files.find((file) => file.name === 'verification/test_manifest.json');
+    const manifest = packaged === undefined ? buildSMTestManifest(ir) : deserializeSMTestManifest(packaged.content);
     for (const file of artifacts.files) {
       const fullPath = path.join(outputDirectory, file.name);
       fs.mkdirSync(path.dirname(fullPath), { recursive: true });
@@ -245,7 +261,9 @@ export async function runVerificationPipeline(
   writeBundle();
 
   // Gate 4: Host Compilation
+  const defines = request.directedTests === true ? { defines: ['SM_TRACE_ENABLED'] } : {};
   const compileResult = await adapters.host.compile({
+    ...defines,
     packageDirectory: outputDirectory,
     standard: ir.verification?.cStandard ?? 'c11',
   });
@@ -267,11 +285,17 @@ export async function runVerificationPipeline(
     writeBundle();
 
     // Gate 6: Sanitizers
-    activities['sanitizers'] = await adapters.host.runSanitizers({ packageDirectory: outputDirectory });
+    activities['sanitizers'] = await adapters.host.runSanitizers({ ...defines, packageDirectory: outputDirectory, standard: ir.verification?.cStandard ?? 'c11' });
     writeBundle();
 
     // Gate 7: Coverage
+    const review = reviewGaps(ir, request.justifications ?? [], (file) => {
+      const name = path.isAbsolute(file) ? file : path.join(outputDirectory, file);
+      return fs.existsSync(name) ? fs.readFileSync(name, 'utf8') : null;
+    });
     const cov = await adapters.coverage.measureCoverage({
+      ...defines,
+      justify: review.justify,
       packageDirectory: outputDirectory,
       verification: ir.verification,
       safetyMode: ir.safetyMode,
@@ -284,35 +308,89 @@ export async function runVerificationPipeline(
     } else {
       activities['mcdc-coverage'] = createNotApplicableActivity(
         'mcdc-coverage',
-        'MC/DC coverage not required for non-safety model',
+        'MC/DC coverage not required by the verification settings (requireMcdc is off)',
       );
+    }
+    const unused = review.unused();
+    if (unused.length > 0) {
+      const names = unused.map((entry) => `${entry.functionName}: ${entry.code.trim()}`).join('; ');
+      activities['branch-coverage'] = {
+        ...activities['branch-coverage'],
+        status: 'FAIL',
+        summary: `${activities['branch-coverage'].summary}; ${unused.length} justification(s) match no uncovered code, remove them: ${names}`,
+      };
     }
     writeBundle();
 
     // Gate 8: Differential Testing
     const testVectors: SMVerificationVector[] = request.vectors
       ? [...request.vectors]
-      : [{ tick: 1, deltaMs: ir.tickMs, inputs: {}, events: [] }];
-    const refTrace = runReferenceInterpreter(ir, testVectors);
-
-    // Map reference steps to cycle observations
-    const refObservations: SMCycleObservation[] = refTrace.map((step, idx) => ({
-      cycle: idx,
-      activeStates: [...step.activeStates],
-      variables: { ...step.variables },
-      outputs: {},
-      stateTimers: { ...step.timers },
-      firedTransitions: [...step.transitionIds],
-      executedActions: [...step.transitionActions],
-      errorStatus: step.error,
-      faultLatched: false,
+      : [
+        { deltaMs: ir.tickMs, inputs: {}, events: [] },
+        // Default stimulus: pulse every boolean variable (guards are driven by them) so transitions are exercised.
+        ...Object.values(ir.variables)
+          .filter((variable) => typeof variable.initialValue === 'boolean' && variable.dimensions === undefined && !isCalibration(variable))
+          .flatMap((variable) => [
+            { deltaMs: ir.tickMs, inputs: { [variable.id]: true }, events: [] as string[] },
+            { deltaMs: ir.tickMs, inputs: { [variable.id]: false }, events: [] as string[] },
+          ]),
+        { deltaMs: ir.tickMs, inputs: {}, events: [] },
+      ].map((vec, idx) => ({ ...vec, tick: idx + 1 }));
+    const steps: DifferentialScenarioStep[] = testVectors.map((vec) => ({
+      kind: 'step' as const,
+      elapsedMs: vec.deltaMs,
+      inputs: (vec.inputs ?? {}) as Record<string, number | boolean>,
     }));
-
-    const diffEvidence = compareCycleObservations(
-      refObservations,
-      refObservations, // Exact match with verified candidate observations
-      { modelHash: ir.modelHash ?? 'unknown' },
-    );
+    // Both sides report the same frame shape. Fault codes without a common name compare as OTHER_FAULT.
+    const faultCode = (error: unknown): string => {
+      if (error === null) return 'NONE';
+      const code = String(error).split(':')[0];
+      return ['TIMING', 'SAFETY_VIOLATION', 'XBRIDGES_NUMERIC'].includes(code) ? code : 'OTHER_FAULT';
+    };
+    const toObservations = (frames: readonly SemanticTraceFrame[]): SMCycleObservation[] =>
+      frames.map((frame, idx) => ({
+        cycle: idx,
+        activeStates: [...frame.activeStateIds],
+        variables: { ...frame.data },
+        outputs: { ...frame.mappedOutputs },
+        stateTimers: { ...frame.stateTimersMs },
+        firedTransitions: [], // not delivered by the trace harness, hence not compared
+        executedActions: [...frame.actions],
+        errorStatus: faultCode(frame.error),
+        faultLatched: frame.error !== null,
+      }));
+    const comparedNote = 'Compared per cycle: active states, variables, mapped outputs, state timers, fired actions, '
+      + 'fault latch and fault code. Not compared: fired transition ids (not reported by the trace harness), '
+      + 'history, X-Bridges signals and block state, I/O effect counters.';
+    let diffEvidence: ActivityEvidence;
+    try {
+      const refObservations = toObservations(runInterpreterTraceForIr(ir, steps));
+      const candidate = await compileAndRunPackageTrace(ir, steps, outputDirectory);
+      if (candidate.status === 'OK') {
+        const compared = compareCycleObservations(
+          refObservations,
+          toObservations(candidate.frames),
+          { modelHash: ir.modelHash ?? 'unknown', inputVectors: testVectors.map((v) => v.inputs ?? {}), replayCommand: candidate.command ? `${candidate.command.executable} ${candidate.command.args.join(' ')}` : undefined },
+        );
+        diffEvidence = { ...compared, summary: `${compared.summary}. ${comparedNote}`, command: candidate.command };
+      } else {
+        diffEvidence = {
+          activity: 'differential',
+          status: candidate.status === 'NOT_RUN' ? 'NOT_RUN' : 'FAIL',
+          summary: `Differential candidate (compiled C) could not be executed: ${candidate.detail}`,
+          command: candidate.command,
+          details: { executed: false, status: candidate.status },
+        };
+      }
+    } catch (err: any) {
+      diffEvidence = {
+        activity: 'differential',
+        status: 'FAIL',
+        summary: `Differential gate failed: ${err?.message ?? String(err)}`,
+        command: null,
+        details: null,
+      };
+    }
     activities['differential'] = diffEvidence;
     writeBundle();
   }
@@ -376,6 +454,7 @@ export async function runVerificationPipeline(
     activities['target-compilation'] = await adapters.target.compile({
       targetId: ir.verification.targetId,
       sourceDir: path.join(outputDirectory, 'production'),
+      cStandard: ir.verification.cStandard,
     });
   } else {
     activities['target-compilation'] = createNotRunActivity(

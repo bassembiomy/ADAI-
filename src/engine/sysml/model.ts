@@ -9,11 +9,13 @@ export interface Multiplicity {
   unique: boolean;
 }
 
-export interface NamedElement { id: string; name: string; namespace: string[]; ownerId?: string; }
+export interface NamedElement { id: string; name: string; namespace: string[]; ownerId?: string;
+  /** UML 2.5.1 §12.3 applied Stereotypes (ids of `StereotypeDefinition`). Additive; absent in older files. */
+  appliedStereotypeIds?: string[]; }
 export interface PackageDefinition extends NamedElement {
   kind: 'package';
   /** SysML 1.6 §7.3.2.4 «modelLibrary»: a Package of reusable, shareable elements. */
-  stereotype?: 'modelLibrary';
+  stereotype?: 'modelLibrary' | 'profile';
 }
 export interface ModelDiagramDefinition extends NamedElement {
   kind: 'diagram';
@@ -31,8 +33,10 @@ export interface ValueTypeDefinition extends NamedElement {
   /** SysML 1.6 §8.3.2.11: the QuantityKind this ValueType quantifies. */
   quantityKindId?: string;
 }
-export interface InterfaceDefinition extends NamedElement { kind: 'interface'; features: string[]; }
-export interface PropertyDefinition { id: string; name: string; kind: 'value' | 'part' | 'reference' | 'flow' | 'constraint'; typeId: string; multiplicity: Multiplicity; unit?: string; dimension?: string; defaultValue?: string; isDerived?: boolean; redefinesId?: string; subsetsId?: string; inheritedFromId?: string; }
+export interface InterfaceDefinition extends NamedElement { kind: 'interface'; features: string[]; /** SysML 1.6 §9.3.2.7 FlowProperties of the InterfaceBlock (kind 'flow'). */ properties?: PropertyDefinition[];
+  /** SysML 1.6 §9.3.2.10: ports of an InterfaceBlock are ProxyPorts only. Additive; old files have none. */
+  ports?: PortDefinition[]; operations?: string[]; constraints?: string[]; supertypeIds?: string[]; isAbstract?: boolean; }
+export interface PropertyDefinition { id: string; name: string; kind: 'value' | 'part' | 'reference' | 'flow' | 'constraint'; typeId: string; multiplicity: Multiplicity; /** Flow properties only (SysML 1.6 §9.3.2.7). */ direction?: 'in' | 'out' | 'inout'; unit?: string; dimension?: string; defaultValue?: string; isDerived?: boolean; redefinesId?: string; subsetsId?: string; inheritedFromId?: string; }
 export interface PortDefinition { id: string; name: string; kind: 'standard' | 'proxy' | 'full' | 'flow'; portKind?: 'umlPort' | 'proxyPort' | 'fullPort' | 'flowPort'; appliedStereotypeIds?: string[]; typeId: string; direction: 'in' | 'out' | 'inout'; isConjugated: boolean; multiplicity: Multiplicity; inheritedFromId?: string; ownerPortId?: string; nestedPortPathIds?: string[]; }
 export interface BlockDefinition extends NamedElement {
   kind: 'block'; isAbstract: boolean; isLeaf: boolean; supertypeIds?: string[]; properties: PropertyDefinition[]; ports: PortDefinition[]; operations: string[]; constraints: string[];
@@ -58,6 +62,11 @@ export interface ConstraintBlockDefinition extends NamedElement {
   /** Constraint expressions over the parameters, e.g. "F = m * a". */
   constraints: string[];
 }
+/**
+ * UML 2.5.1 §12.3.3 Stereotype: owned by a Profile (a Package with `stereotype: 'profile'`); `extendedMetaclasses`
+ * names the metaclasses it may be applied to ('Element' = any element).
+ */
+export interface StereotypeDefinition extends NamedElement { kind: 'stereotype'; extendedMetaclasses: string[]; }
 /** SysML 1.6 §8.3.2.11 (QUDV): the kind of a measurable quantity, e.g. Length. */
 export interface QuantityKindDefinition extends NamedElement { kind: 'quantityKind'; symbol?: string; description?: string; }
 /** SysML 1.6 §8.3.2.10 (QUDV): a unit of measure, optionally of one QuantityKind. */
@@ -90,17 +99,22 @@ export interface ViewDefinition extends NamedElement { kind: 'view'; }
 /** SysML 1.6 Clause 11 / UML activity node kinds (the Cameo core set). */
 export type ActivityNodeKind =
   | 'action' | 'initial' | 'activityFinal' | 'flowFinal' | 'decision' | 'merge'
-  | 'fork' | 'join' | 'objectNode' | 'activityParameterNode';
-/** A pin on an action: the typed input/output through which object flows reach it. */
-export interface ActivityPin { id: string; name: string; direction: 'in' | 'out'; typeId?: string; }
+  | 'fork' | 'join' | 'objectNode' | 'activityParameterNode' | 'acceptEventAction' | 'sendSignalAction';
+/**
+ * A pin on an action: the typed input/output through which object flows reach it.
+ * `isStream` is UML Pin::isStream (SysML «continuous» / «rate» streaming).
+ */
+export interface ActivityPin { id: string; name: string; direction: 'in' | 'out'; typeId?: string; isStream?: boolean; }
 export interface ActivityNode {
   id: string;
   kind: ActivityNodeKind;
   name: string;
   /** `action` only: the behavior (Activity) this call-behavior action invokes. */
   behaviorId?: string;
-  /** `action` only. */
+  /** Any action kind (`action`, `acceptEventAction`, `sendSignalAction`). */
   pins?: ActivityPin[];
+  /** `acceptEventAction` (the signal trigger) / `sendSignalAction` (the signal sent): a Signal. */
+  signalId?: string;
   /** `objectNode` / `activityParameterNode`: the type of the values held. */
   typeId?: string;
   /** `activityParameterNode` only: the ActivityParameter it is bound to. */
@@ -204,6 +218,25 @@ export interface CombinedFragment {
   operator: CombinedFragmentOperator;
   operands: CombinedFragmentOperand[];
   coveredLifelineIds: string[];
+  /**
+   * Where a fragment that encloses no message sits: right after this message (absent = before the first one).
+   * Ignored once an operand holds a message (additive; absent in older files).
+   */
+  afterMessageId?: string;
+}
+/**
+ * UML 2.5.1 §17.12.10 ExecutionSpecification: the period a lifeline spends executing, from the message that starts
+ * it to the one that finishes it. A named model element of the Interaction (additive; absent in older files, which
+ * keep the bar derived from each synchronous call).
+ */
+export interface ExecutionSpecification {
+  id: string;
+  name: string;
+  lifelineId: string;
+  /** Absent = the bar starts at the top of the lifeline, before the first message. */
+  startMessageId?: string;
+  /** Absent = a short bar below the start message. */
+  finishMessageId?: string;
 }
 /**
  * SysML 1.6 Clause 12 Interaction. Lifelines, messages and combined fragments
@@ -221,17 +254,26 @@ export interface InteractionDefinition extends NamedElement {
   stateInvariants?: StateInvariant[];
   /** Time and duration constraints (additive; absent in older files). */
   constraints?: InteractionConstraint[];
+  /** Named execution bars (additive; absent in older files). */
+  executionSpecifications?: ExecutionSpecification[];
+}
+/**
+ * UML 2.5.1 §14 StateMachine / SysML 1.6 Clause 13. A State Machine Diagram on a Block creates one of these, owned by the
+ * Block (Behavior owned as classifier behaviour). The Stateflow-like canvas content lives in the project-level SM editor.
+ */
+export interface StateMachineDefinition extends NamedElement {
+  kind: 'stateMachine';
 }
 export type SysmlDefinition =
   | BlockDefinition | ValueTypeDefinition | InterfaceDefinition
   | EnumerationDefinition | SignalDefinition | ConstraintBlockDefinition
   | QuantityKindDefinition | UnitDefinition
-  | ViewDefinition | ViewpointDefinition | StakeholderDefinition
-  | ActivityDefinition | InteractionDefinition;
+  | ViewDefinition | ViewpointDefinition | StakeholderDefinition | StereotypeDefinition
+  | ActivityDefinition | InteractionDefinition | StateMachineDefinition;
 
 /** Every `kind` stored in `SysmlRepository.definitions`; routing code must use this, not a hand-written subset. */
 export const DEFINITION_KINDS: ReadonlyArray<SysmlDefinition['kind']> =
-  ['block', 'valueType', 'interface', 'enumeration', 'signal', 'constraintBlock', 'quantityKind', 'unit', 'view', 'viewpoint', 'stakeholder', 'activity', 'interaction'];
+  ['block', 'valueType', 'interface', 'enumeration', 'signal', 'constraintBlock', 'quantityKind', 'unit', 'view', 'viewpoint', 'stakeholder', 'stereotype', 'activity', 'interaction', 'stateMachine'];
 
 export function isDefinitionKind(kind: unknown): kind is SysmlDefinition['kind'] {
   return typeof kind === 'string' && (DEFINITION_KINDS as readonly string[]).includes(kind);
@@ -249,11 +291,13 @@ export type SysmlUsage = PartUsage | PortUsage;
  * context Block and, when that property is a constraint property, the parameter
  * of its ConstraintBlock that is bound.
  */
-export interface ParametricEnd { propertyId: string; parameterId?: string; }
+export interface ParametricEnd { propertyId: string; parameterId?: string; /** SysML 1.6 §8.3.2.4 NestedConnectorEnd: the part properties, from the context Block, that lead to the Block owning `propertyId`. */ propertyPath?: string[]; }
 export interface ConnectorUsage { id: string; kind: 'assembly' | 'delegation' | 'binding'; ownerId: string; sourcePortId: string; targetPortId: string;
   /** Present on a parametric binding; `sourcePortId`/`targetPortId` then hold the property ids. */
   sourceEnd?: ParametricEnd | ConnectorEnd; targetEnd?: ParametricEnd | ConnectorEnd; itemFlowId?: string; sourceParameterId?: string; targetParameterId?: string; itemProperty?: string; itemMultiplicity?: Multiplicity; itemUnit?: string; }
-export interface RequirementDefinition extends NamedElement { kind: 'requirement'; requirementId: string; text: string; status: 'draft' | 'approved' | 'implemented' | 'verified' | 'failed' | 'stale' | 'retired'; version: string; baselineId?: string; source?: string; rationale?: string; owner?: string; risk?: 'low' | 'medium' | 'high' | 'critical'; priority?: 'low' | 'medium' | 'high' | 'critical'; copiedFromId?: string; }
+/** A PDF or Word file attached to a requirement. The file is copied next to the project (`relPath` is relative to the project folder). */
+export interface RequirementAttachment { id: string; name: string; kind: 'pdf' | 'docx' | 'doc'; sizeBytes: number; /** Exactly one of relPath (copied into the project) or absPath (file referenced in place, unsaved project). */ relPath?: string; absPath?: string; }
+export interface RequirementDefinition extends NamedElement { kind: 'requirement'; requirementId: string; text: string; status: 'draft' | 'approved' | 'implemented' | 'verified' | 'failed' | 'stale' | 'retired'; version: string; baselineId?: string; source?: string; rationale?: string; owner?: string; risk?: 'low' | 'medium' | 'high' | 'critical'; priority?: 'low' | 'medium' | 'high' | 'critical'; copiedFromId?: string; attachments?: RequirementAttachment[]; }
 export interface VerificationCase extends NamedElement {
   kind: 'verificationCase'; method: string; verifiesRequirementIds: string[];
   /** The Activity or Interaction that is this test case's procedure (additive). */
@@ -291,7 +335,8 @@ export interface SubjectDefinition extends NamedElement {
 
 export interface UseCaseDefinition extends NamedElement {
   kind: 'useCase';
-  subjectId?: string;
+  /** UML 2.5.1 §18.2.5 UseCase::subject [0..*] {unique}: ids of Subject elements. */
+  subjectIds?: string[];
   description?: string;
   extensionPointIds: string[];
   behaviorArtifactIds: string[];
@@ -363,8 +408,12 @@ export interface SysmlRelationship {
   sourceAggregation?: 'none' | 'shared' | 'composite';
   targetAggregation?: 'none' | 'shared' | 'composite';
   suspect?: boolean;
+  /** Applied Stereotypes (additive; absent in older files). */
+  appliedStereotypeIds?: string[];
   lastValidatedRevision?: number;
   extensionPointId?: string;
+  /** UML Extend::condition (a Constraint in UML, its specification text here); never the relationship name. */
+  condition?: string;
   sourceFamily?: string;
   targetFamily?: string;
 }
@@ -436,6 +485,19 @@ export function createEmptyRepository(): SysmlRepository {
     extensionPoints: {},
     diagramReferences: {},
   };
+}
+
+/**
+ * The UML metaclass a namespace member is distinguished by (UML 2.5 §7.8.2.4 isDistinguishableFrom):
+ * members of different metaclasses may share a name; members of the same one may not.
+ * Block, ConstraintBlock, InterfaceBlock and Requirement are all UML Classes; ValueType and Enumeration are DataTypes.
+ */
+export function namespaceMetaclass(kind: string | undefined): string {
+  switch (kind) {
+    case 'block': case 'constraintBlock': case 'interface': case 'requirement': return 'Class';
+    case 'valueType': case 'enumeration': return 'DataType';
+    default: return kind ?? 'element';
+  }
 }
 
 export function qualifiedName(namespace: readonly string[], name: string): string {

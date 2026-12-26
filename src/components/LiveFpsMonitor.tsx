@@ -152,7 +152,7 @@ export const LiveFpsMonitor: React.FC<LiveFpsMonitorProps> = ({
         height={14}
         className="w-10 h-3.5 block opacity-90"
       />
-      <span className={`font-semibold ${fpsColorClass}`}>
+      <span className={`font-semibold tabular-nums inline-block w-[4.5ch] text-right whitespace-nowrap ${fpsColorClass}`}>
         {displayFps} <span className="text-[9px] text-zinc-500 font-normal">FPS</span>
       </span>
     </div>

@@ -20,6 +20,7 @@ export type TypedFeatureKind =
   | 'part'
   | 'reference'
   | 'valueProperty'
+  | 'constraintProperty'
   | 'port'
   | 'standardPort'
   | 'proxyPort'

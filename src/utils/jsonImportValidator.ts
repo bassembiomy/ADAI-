@@ -1,3 +1,5 @@
+import { modelingLanguageErrors } from '../features/sysmlv2/project/types';
+
 export interface ValidationResult {
   isValid: boolean;
   errorTitle?: string;
@@ -33,7 +35,7 @@ export function validateImportedJson(data: unknown): ValidationResult {
     'blocks', 'relationships', 'parts', 'connectors', 'interfaceRealizations',
     'hmiComponents', 'vlabNodes', 'vlabEdges', 'globalXBridgesNodes',
     'globalXBridgesEdges', 'entropyNodes', 'entropyEdges', 'workspaceFiles', 'openTabs',
-    'diagramNavigationStack'
+    'diagramNavigationStack', 'stateMachineDiagrams'
   ];
 
   for (const field of arrayFields) {
@@ -59,6 +61,8 @@ export function validateImportedJson(data: unknown): ValidationResult {
     && typeof obj.activeSysmlDiagramId !== 'string') {
     errors.push("Field 'activeSysmlDiagramId' must be a string.");
   }
+
+  errors.push(...modelingLanguageErrors(obj));
 
   // Validate Node Entities if arrays exist
   if (Array.isArray(obj.states)) {

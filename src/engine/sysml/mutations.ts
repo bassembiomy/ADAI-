@@ -1,10 +1,12 @@
 import type { ConnectorUsage, SysmlRepository } from './model';
 import { classifyDeletionTarget } from './policy';
 import { connectorEndOf } from './connectorEnds';
-import { findPortOwner, findPropertyOwner, PATH_SEPARATOR, resolveOccurrenceKey } from './partOccurrences';
-import { activityNestedIds, clearCalledBehaviorReferences } from './activity';
+import { isParametricEnd } from './parametric';
+import { findInterfaceFlowOwner, findPortOwner, findPropertyOwner, PATH_SEPARATOR, resolveOccurrenceKey } from './partOccurrences';
+import { activityNestedIds, clearActivityReferences } from './activity';
 import { clearInteractionReferences, interactionNestedIds, interactionReferencesTo } from './interaction';
 import { getNestedRequirementIds } from './requirements';
+import { elementsWithApplications } from './stereotypes';
 import { validateSysmlRepository, type SysmlValidationReport } from './validation';
 
 export type SysmlCommand = { kind: 'deleteElements'; elementIds: string[] };
@@ -41,6 +43,14 @@ export interface MutationImpact {
    * so the user should review them before confirming.
    */
   affectedBehaviorElementIds?: string[];
+  /** Elements that apply a deleted Stereotype; the application is removed with it (UML 2.5.1 §12.3.3). */
+  affectedStereotypeApplicationIds?: string[];
+  /**
+   * Properties and ports of a deleted Block. They live inside the BlockDefinition (not as repository
+   * elements), so they are not in `deletedElementIds`; the confirmation lists them as deleted descendants.
+   * Present only when a deleted Block owns features.
+   */
+  deletedFeatureIds?: string[];
   severity: ImpactSeverity;
   affectedDiagramKinds: Array<'bdd' | 'ibd' | 'requirements' | 'rtm' | 'useCase' | 'package' | 'sequence'>;
 }
@@ -119,7 +129,7 @@ export function computeTouchedProtectedBaselines(
 }
 
 export function impactSeverity(
-  impact: Pick<MutationImpact, 'affectedBaselineIds' | 'deletedElementIds' | 'requestedElementIds' | 'nestedRequirementIds' | 'removedRelationshipIds' | 'unresolvedUsageIds' | 'invalidatedEvidenceIds' | 'affectedRequirementIds' | 'affectedPresentationIds'> & { affectedBehaviorElementIds?: string[] },
+  impact: Pick<MutationImpact, 'affectedBaselineIds' | 'deletedElementIds' | 'requestedElementIds' | 'nestedRequirementIds' | 'removedRelationshipIds' | 'unresolvedUsageIds' | 'invalidatedEvidenceIds' | 'affectedRequirementIds' | 'affectedPresentationIds'> & { affectedBehaviorElementIds?: string[]; affectedStereotypeApplicationIds?: string[] },
   authorizedBaselineIds: readonly string[] = [],
 ): ImpactSeverity {
   const authorized = new Set(authorizedBaselineIds);
@@ -139,7 +149,8 @@ export function impactSeverity(
     impact.invalidatedEvidenceIds.length > 0 ||
     impact.affectedRequirementIds.some(id => !requested.has(id)) ||
     (impact.affectedPresentationIds ?? []).length > 0 ||
-    (impact.affectedBehaviorElementIds ?? []).length > 0;
+    (impact.affectedBehaviorElementIds ?? []).length > 0 ||
+    (impact.affectedStereotypeApplicationIds ?? []).length > 0;
   return needsReview ? 'review' : 'safe';
 }
 
@@ -156,6 +167,8 @@ function featureTargets(repo: SysmlRepository, ids: Iterable<string>): Array<{ i
     }
     const property = findPropertyOwner(repo, id);
     if (property) { targets.push({ id, blockId: property.block.id, propertyId: id }); continue; }
+    const flowOwner = findInterfaceFlowOwner(repo, id);
+    if (flowOwner) { targets.push({ id, blockId: flowOwner.id, propertyId: id }); continue; }
     const port = findPortOwner(repo, id);
     if (port) targets.push({ id, blockId: port.block.id, portId: id });
   }
@@ -164,10 +177,17 @@ function featureTargets(repo: SysmlRepository, ids: Iterable<string>): Array<{ i
 
 /** A connector depends on a deleted element when its owner, a path segment or its port is deleted. */
 function pathConnectorTouches(connector: ConnectorUsage, deleted: ReadonlySet<string>): boolean {
+  // A parametric binding end names a property (and its parameter, and a part path for a nested end).
+  for (const end of [connector.sourceEnd, connector.targetEnd]) {
+    if (!isParametricEnd(end)) continue;
+    if (deleted.has(end.propertyId) || (end.parameterId && deleted.has(end.parameterId))
+      || (end.propertyPath ?? []).some(step => deleted.has(step))) return true;
+  }
   for (const side of ['source', 'target'] as const) {
     const end = connectorEndOf(connector, side);
     if (!end) continue;
-    if (end.path.some(segment => deleted.has(segment)) || (end.portId && deleted.has(end.portId))) return true;
+    if (end.path.some(segment => deleted.has(segment)) || (end.portId && deleted.has(end.portId))
+      || (end.propertyId && deleted.has(end.propertyId))) return true;
   }
   return false;
 }
@@ -265,6 +285,11 @@ export function analyzeMutation(repo: SysmlRepository, command: SysmlCommand): M
     for (const property of definition.properties) goneFeatureIds.add(property.id);
     for (const port of definition.ports) goneFeatureIds.add(port.id);
   }
+  // The parameters of a deleted ConstraintBlock go with it; bindings on them are removed too.
+  for (const id of deleted) {
+    const definition = repo.definitions[id];
+    if (definition?.kind === 'constraintBlock') for (const parameter of definition.parameters) goneFeatureIds.add(parameter.id);
+  }
   const goneForConnectors = new Set([...deleted, ...goneFeatureIds]);
   for (const connId in repo.connectors) {
     const connector = repo.connectors[connId];
@@ -293,7 +318,8 @@ export function analyzeMutation(repo: SysmlRepository, command: SysmlCommand): M
     const relationship = repo.relationships[relId];
     if (deleted.has(relationship.id) || deleted.has(relationship.sourceId) || deleted.has(relationship.targetId)
       || goneFeatureIds.has(relationship.sourceId) || goneFeatureIds.has(relationship.targetId)
-      || deletedNested.has(relationship.sourceId) || deletedNested.has(relationship.targetId)) {
+      || deletedNested.has(relationship.sourceId) || deletedNested.has(relationship.targetId)
+      || (relationship.kind === 'extend' && relationship.extensionPointId !== undefined && deleted.has(relationship.extensionPointId))) {
       deleted.add(relationship.id);
       removedRelationshipIdsSet.add(relationship.id);
       if (repo.requirements[relationship.sourceId]) affectedRequirements.add(relationship.sourceId);
@@ -379,7 +405,7 @@ export function analyzeMutation(repo: SysmlRepository, command: SysmlCommand): M
   const affectedBehaviorElementIds = [
     ...interactionReferencesTo(repo, goneForBehaviors),
     // Actions that call a deleted Activity/Interaction become opaque actions.
-    ...clearCalledBehaviorReferences(repo, goneForBehaviors).flatMap(edit => edit.nodeIds),
+    ...clearActivityReferences(repo, goneForBehaviors).flatMap(edit => edit.nodeIds),
     // Test cases whose procedure is deleted keep existing without it.
     ...affectedVerificationCases,
   ].sort();
@@ -389,6 +415,11 @@ export function analyzeMutation(repo: SysmlRepository, command: SysmlCommand): M
   }
   if ([...deleted].some(id => repo.packages[id] || repo.diagrams[id]) ||
     [...removedRelationshipIdsSet].some(id => ['packageImport', 'elementImport', 'packageMerge'].includes(repo.relationships[id]?.kind ?? ''))) diagramKinds.add('package');
+
+  // Elements applying a deleted Stereotype lose that application (listed so the user sees them).
+  const stereotypeApplications = [...new Set(elementsWithApplications(repo)
+    .filter(({ element }) => !deleted.has(element.id) && (element.appliedStereotypeIds ?? []).some(id => deleted.has(id)))
+    .map(({ element }) => element.id))].sort();
 
   // Protected-baseline touch set: only baselines whose frozen content (or
   // baselined requirements) intersect this deletion are affected. A protected
@@ -409,6 +440,8 @@ export function analyzeMutation(repo: SysmlRepository, command: SysmlCommand): M
     // this list from its coordinates/diagramPresentations before gating.
     affectedPresentationIds: [],
     affectedBehaviorElementIds,
+    ...(stereotypeApplications.length > 0 ? { affectedStereotypeApplicationIds: stereotypeApplications } : {}),
+    ...(goneFeatureIds.size > 0 ? { deletedFeatureIds: [...goneFeatureIds].sort() } : {}),
   };
   const severity = impactSeverity(partial);
   return {
@@ -562,6 +595,38 @@ export function applyCommand(
       if (updated !== definition) next.definitions[definition.id] = updated;
     }
   }
+  // An element must not keep applying a deleted Stereotype: the application is removed in the same atomic deletion.
+  if (impact.deletedElementIds.some(id => repo.definitions[id]?.kind === 'stereotype')) {
+    for (const { collection, element } of elementsWithApplications(repo)) {
+      if (removed.has(element.id)) continue;
+      const before = element.appliedStereotypeIds ?? [];
+      const after = before.filter(sId => !removed.has(sId));
+      if (after.length === before.length) continue;
+      const table = (next as unknown as Record<string, Record<string, unknown>>)[collection];
+      table[element.id] = { ...(table[element.id] ?? element), appliedStereotypeIds: after };
+      forwardOps.push({ op: 'replace', collection, id: element.id, path: ['appliedStereotypeIds'], oldValue: before, value: after });
+      inverseOps.push({ op: 'replace', collection, id: element.id, path: ['appliedStereotypeIds'], oldValue: after, value: before });
+    }
+  }
+  // A use case must not keep a deleted subject or extension point (UML UseCase::subject, UseCase::extensionPoint).
+  for (const id in repo.useCases ?? {}) {
+    const useCase = repo.useCases[id];
+    if (!useCase || removed.has(useCase.id)) continue;
+    if (useCase.subjectIds?.some(subjectId => removed.has(subjectId))) {
+      const before = useCase.subjectIds;
+      const after = before.filter(subjectId => !removed.has(subjectId));
+      next.useCases[id] = { ...(next.useCases[id] ?? useCase), subjectIds: after };
+      forwardOps.push({ op: 'replace', collection: 'useCases', id, path: ['subjectIds'], oldValue: before, value: after });
+      inverseOps.push({ op: 'replace', collection: 'useCases', id, path: ['subjectIds'], oldValue: after, value: before });
+    }
+    if (useCase.extensionPointIds?.some(epId => removed.has(epId))) {
+      const before = useCase.extensionPointIds;
+      const after = before.filter(epId => !removed.has(epId));
+      next.useCases[id] = { ...(next.useCases[id] ?? useCase), extensionPointIds: after };
+      forwardOps.push({ op: 'replace', collection: 'useCases', id, path: ['extensionPointIds'], oldValue: before, value: after });
+      inverseOps.push({ op: 'replace', collection: 'useCases', id, path: ['extensionPointIds'], oldValue: after, value: before });
+    }
+  }
   // An Actor must not keep specializing a deleted Actor.
   if (hasRemovedActor && repo.actors) {
     for (const id in repo.actors) {
@@ -593,7 +658,7 @@ export function applyCommand(
   if (removedDefinitionIds.size > 0) {
     for (const id in repo.definitions) {
       const definition = repo.definitions[id];
-      if (!definition || definition.kind !== 'block' || removed.has(definition.id) || !definition.properties?.some(property => removedDefinitionIds.has(property.typeId))) continue;
+      if (!definition || (definition.kind !== 'block' && definition.kind !== 'interface') || removed.has(definition.id) || !definition.properties?.some(property => removedDefinitionIds.has(property.typeId))) continue;
       const before = definition.properties;
       const after = before.map(property => removedDefinitionIds.has(property.typeId) ? { ...property, typeId: '' } : property);
       next.definitions[definition.id] = { ...definition, properties: after };
@@ -620,6 +685,17 @@ export function applyCommand(
   }
   for (const blockId of new Set([...removedProperties.keys(), ...removedPorts.keys()])) {
     const block = next.definitions[blockId];
+    if (block?.kind === 'interface') {
+      // A deleted flow property is removed from its InterfaceBlock.
+      const propertyIds = removedProperties.get(blockId);
+      if (!propertyIds) continue;
+      const before = block.properties ?? [];
+      const after = before.filter(property => !propertyIds.has(property.id));
+      next.definitions[blockId] = { ...block, properties: after };
+      forwardOps.push({ op: 'replace', collection: 'definitions', id: blockId, path: ['properties'], oldValue: before, value: after });
+      inverseOps.push({ op: 'replace', collection: 'definitions', id: blockId, path: ['properties'], oldValue: after, value: before });
+      continue;
+    }
     if (block?.kind !== 'block') continue;
     let updated = block;
     const propertyIds = removedProperties.get(blockId);
@@ -662,12 +738,15 @@ export function applyCommand(
       inverseOps.push({ op: 'replace', collection: 'definitions', id: edit.interactionId, path: [key], oldValue: edit[key], value: before[key] });
     }
   }
-  for (const edit of clearCalledBehaviorReferences(repo, goneRefs)) {
+  for (const edit of clearActivityReferences(repo, goneRefs)) {
     const before = repo.definitions[edit.activityId];
     if (before?.kind !== 'activity') continue;
-    next.definitions[edit.activityId] = { ...before, nodes: edit.nodes };
-    forwardOps.push({ op: 'replace', collection: 'definitions', id: edit.activityId, path: ['nodes'], oldValue: before.nodes, value: edit.nodes });
-    inverseOps.push({ op: 'replace', collection: 'definitions', id: edit.activityId, path: ['nodes'], oldValue: edit.nodes, value: before.nodes });
+    next.definitions[edit.activityId] = { ...before, nodes: edit.nodes, partitions: edit.partitions, parameters: edit.parameters };
+    for (const key of ['nodes', 'partitions', 'parameters'] as const) {
+      if (JSON.stringify(before[key]) === JSON.stringify(edit[key])) continue;
+      forwardOps.push({ op: 'replace', collection: 'definitions', id: edit.activityId, path: [key], oldValue: before[key], value: edit[key] });
+      inverseOps.push({ op: 'replace', collection: 'definitions', id: edit.activityId, path: [key], oldValue: edit[key], value: before[key] });
+    }
   }
   next.revision = repo.revision + 1;
 

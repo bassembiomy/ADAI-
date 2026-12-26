@@ -74,7 +74,7 @@ describe('SysML Use-Case Metamodel and Validation', () => {
       name: 'CruiseControl',
       kind: 'useCase',
       namespace: [],
-      subjectId: 'sub1',
+      subjectIds: ['sub1'],
       description: 'Maintain constant speed',
       extensionPointIds: ['ep1'],
       behaviorArtifactIds: [],
@@ -85,7 +85,7 @@ describe('SysML Use-Case Metamodel and Validation', () => {
       name: 'EmergencyBraking',
       kind: 'useCase',
       namespace: [],
-      subjectId: 'sub1',
+      subjectIds: ['sub1'],
       description: 'Trigger autonomous braking',
       extensionPointIds: [],
       behaviorArtifactIds: [],
@@ -96,7 +96,7 @@ describe('SysML Use-Case Metamodel and Validation', () => {
       name: 'SpeedLimiter',
       kind: 'useCase',
       namespace: [],
-      subjectId: 'sub1',
+      subjectIds: ['sub1'],
       description: 'Cap maximum velocity',
       extensionPointIds: [],
       behaviorArtifactIds: [],
@@ -166,7 +166,7 @@ describe('SysML Use-Case Metamodel and Validation', () => {
 
     it('detects missing subject reference on use case', () => {
       const repo = createPopulatedRepo();
-      repo.useCases.uc1.subjectId = 'non-existent-sub';
+      repo.useCases.uc1.subjectIds = ['non-existent-sub'];
       const diags = validateUseCaseElement(repo, 'uc1');
       expect(diags.some(d => d.code === 'MISSING_USE_CASE_SUBJECT')).toBe(true);
     });

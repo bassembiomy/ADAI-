@@ -252,6 +252,37 @@ describe('buildUnifiedModelProjection', () => {
     expect(projection.nodes['sm:diagram:adia-default-state-machine'].parentNodeId).toBe('project:pillar:behavior');
   });
 
+  it('lazy: lists state-machine diagrams under Behavior and under their open Region', () => {
+    const input = defaultWorkspaceInput();
+    const stateMachine: UnifiedExplorerInput['stateMachine'] = {
+      ...input.stateMachine,
+      states: [{ id: 's1', name: 'S1' } as any],
+      layers: [
+        { id: 'root', name: 'Root', parentStateId: null, stateIds: ['s1'], transitionIds: [], junctionIds: [] },
+        { id: 'region-1', name: 'R1', parentStateId: 's1', stateIds: [], transitionIds: [], junctionIds: [] },
+      ],
+      diagrams: [
+        ...(input.stateMachine.diagrams ?? []),
+        { id: 'sm-new', name: 'State Machine Diagram', ownerId: 'root', contextRegionId: 'root' },
+        { id: 'sm-nested', name: 'Nested', ownerId: 'region-1', contextRegionId: 'region-1' },
+      ],
+    };
+    const behavior = 'project:pillar:behavior';
+    const project = (open: string[]) => buildUnifiedModelProjection({
+      ...input, stateMachine, sysmlStore: fromRepository(input.sysml, {}, {}), expandedNodeIds: new Set(['project:model', ...open]),
+    }).nodes;
+
+    const top = project([behavior]);
+    expect(top[behavior].childNodeIds).toEqual(['sm:machine:main', 'sm:diagram:adia-default-state-machine', 'sm:diagram:sm-new']);
+    expect(top['sm:diagram:sm-nested']).toBeUndefined();
+
+    const toRegion = [behavior, 'sm:machine:main', 'sm:region:root', 'sm:state:s1'];
+    const closed = project(toRegion);
+    expect(closed['sm:region:region-1'].hasChildren).toBe(true);
+    expect(closed['sm:diagram:sm-nested']).toBeUndefined();
+    expect(project([...toRegion, 'sm:region:region-1'])['sm:diagram:sm-nested'].parentNodeId).toBe('sm:region:region-1');
+  });
+
   it('keeps nested state-machine diagrams under their Region', () => {
     const input = defaultWorkspaceInput();
     input.stateMachine = {

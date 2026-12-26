@@ -19,9 +19,16 @@ const {
   ALLOWED_DOWNLOAD_HOSTS,
 } = require('./toolchainManager.cjs');
 
+// toolchainManager detects an installation by the host's executable name: `checkFile` (e.g. avr-g++.exe) on
+// Windows, the bare `cmd` (e.g. avr-g++) elsewhere (installationMarker). Fake installs must use the same name,
+// otherwise every detection assertion fails off Windows.
+function hostMarker(spec) {
+  return process.platform === 'win32' ? spec.checkFile : spec.cmd;
+}
+
 function writeFakeAvrInstall(bin) {
   fs.mkdirSync(bin, { recursive: true });
-  fs.writeFileSync(path.join(bin, 'avr-g++.exe'), '');
+  fs.writeFileSync(path.join(bin, hostMarker(TOOLCHAINS.Arduino)), '');
   const cc1plusDir = path.resolve(bin, '..', 'libexec', 'gcc', 'avr', '15.2.0');
   fs.mkdirSync(cc1plusDir, { recursive: true });
   fs.writeFileSync(path.join(cc1plusDir, 'cc1plus.exe'), '');
@@ -84,7 +91,7 @@ async function runTests() {
   // Such a directory is not a usable installation and must not shadow a complete fallback.
   const interruptedCanonical = path.join(legacyRepo, 'toolchains', ...TOOLCHAINS.Arduino.binPathSegments);
   fs.mkdirSync(interruptedCanonical, { recursive: true });
-  fs.writeFileSync(path.join(interruptedCanonical, 'avr-g++.exe'), '');
+  fs.writeFileSync(path.join(interruptedCanonical, hostMarker(TOOLCHAINS.Arduino)), '');
   const completeCc1plus = path.join(legacyRepo, 'avr-gcc', 'avr-gcc-15.2.0-x64-windows', 'libexec', 'gcc', 'avr', '15.2.0');
   fs.mkdirSync(completeCc1plus, { recursive: true });
   fs.writeFileSync(path.join(completeCc1plus, 'cc1plus.exe'), '');
@@ -99,7 +106,7 @@ async function runTests() {
   const packagedResources = path.join(tmp, 'packaged-resources');
   const packagedBin = path.join(packagedResources, 'toolchains', ...TOOLCHAINS.Arduino.binPathSegments);
   writeFakeAvrInstall(packagedBin);
-  fs.writeFileSync(path.join(packagedBin, 'avrdude.exe'), '');
+  fs.writeFileSync(path.join(packagedBin, hostMarker(FLASH_TOOLS.avrdude)), '');
   const packagedResolved = resolveInstalledToolchain('Arduino', {
     toolchainsDir: path.join(legacyRepo, 'toolchains'),
     repoRoot: legacyRepo,
@@ -123,7 +130,7 @@ async function runTests() {
     }),
     error => error.code === 'OFFLINE_TOOLCHAIN_MISSING'
       && /npm run provision:hil/.test(error.message)
-      && /arm-none-eabi-gcc\.exe/.test(error.message),
+      && error.message.includes(path.join('bin', hostMarker(TOOLCHAINS.STM32))),
   );
 
   // Test 9: provisioning is explicit, coalesced, and uses disposable paths
@@ -203,7 +210,7 @@ async function runTests() {
       extractZip: async (_zip, dest) => {
         const bin = path.join(dest, 'xpack-openocd-0.12.0-3', 'bin');
         fs.mkdirSync(bin, { recursive: true });
-        fs.writeFileSync(path.join(bin, 'openocd.exe'), '');
+        fs.writeFileSync(path.join(bin, hostMarker(FLASH_TOOLS.openocd)), '');
       },
       skipHashVerify: true,
     }),
@@ -212,7 +219,7 @@ async function runTests() {
       extractZip: async (_zip, dest) => {
         const bin = path.join(dest, 'esptool-win64');
         fs.mkdirSync(bin, { recursive: true });
-        fs.writeFileSync(path.join(bin, 'esptool.exe'), '');
+        fs.writeFileSync(path.join(bin, hostMarker(FLASH_TOOLS.esptool)), '');
       },
       skipHashVerify: true,
     }),

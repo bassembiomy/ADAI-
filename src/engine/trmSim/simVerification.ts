@@ -68,7 +68,7 @@ export function simCandidates(project: any): { stimulus: SimCandidate[]; observe
   const observe: SimCandidate[] = [];
   const sm = extractSmInterface({
     states: arr(project?.states), transitions: arr(project?.transitions), variables: arr(project?.variables),
-    junctions: arr(project?.junctions), hilConfig: project?.hilConfig,
+    junctions: arr(project?.junctions), hilConfig: project?.hilConfig, functions: arr(project?.functions),
   });
   for (const s of sm.signals) {
     if (s.direction !== 'output') stimulus.push({ target: s.target, name: s.name, engine: 'sm' });

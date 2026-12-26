@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { hybridXBridgesFixture } from './smFixtures';
-import { compileAndRunCTrace } from './smCHarness';
+import { compileAndRunCTrace, toObservableTrace } from './smCHarness';
 import { compareSemanticTraces } from './smTrace';
 import {
   createAppSimulationSession,
@@ -157,9 +157,10 @@ describe('application X-Bridges simulation integration', () => {
   it('T14-INT-CORE-DIRECT maps an SM variable through Inport and Outport in the integrated runtime', () => {
     const model = boundaryMappingModel();
     const session = createAppSimulationSession(model);
+    expect(session.initialFrame.data.x).toBe(2); // the entry makes the first step, as in Stateflow
     const frame = stepAppSimulationSession(session, model.tickMs);
 
-    expect(frame.data.x).toBe(2);
+    expect(frame.data.x).toBe(3);
   });
 
   it('orchestrates exactly one stateful X-Bridges step before a first-tick inner transition', async () => {
@@ -203,7 +204,7 @@ describe('application X-Bridges simulation integration', () => {
     const session = createAppSimulationSession(model);
     const frame = stepAppSimulationSession(session, model.tickMs);
     const substeps = session.ir.states.controller.xBridges!.solver.substepsPerTick;
-    const expectedState = 3 + substeps * 7;
+    const expectedState = 3 + 2 * substeps * 7; // the entry and the tick
 
     expect(substeps).toBe(5);
     expect(frame.xBridges.controller.blockState.integrator.y)
@@ -215,7 +216,8 @@ describe('application X-Bridges simulation integration', () => {
       steps: [{ kind: 'step' }],
     });
     expect(compareSemanticTraces(
-      [session.initialFrame, frame],
+      // The C trace sink is connected after SM_Init, so the actions of the entry are not in the C trace.
+      toObservableTrace(session.ir, [{ ...session.initialFrame, actions: [] }, frame]),
       cTrace,
     )).toBeNull();
   }, 60_000);
@@ -306,21 +308,21 @@ describe('application X-Bridges simulation integration', () => {
     expect(session.initialFrame.activeStateIds).toEqual(['ordinary']);
     expect(session.initialFrame.data.count).toBe(0);
 
-    // Tick 1: input count=1 -> transition to controller
+    // Tick 1: input count=1 -> transition to controller, which runs 50 substeps in its entry: count 1 (+1) -> 2
     session.runtime.data.count = 1;
     const f1 = stepAppSimulationSession(session, 10);
     expect(f1.activeStateIds).toEqual(['controller']);
+    expect(f1.data.count).toBe(2);
 
-    // Tick 2: controller runs 50 substeps. count was 1, sum(+1) -> count becomes 2
+    // Tick 2: count is 2 -> transition to state_3
     const f2 = stepAppSimulationSession(session, 10);
-    expect(f2.activeStateIds).toEqual(['controller']);
-    expect(f2.data.count).toBe(2);
+    expect(f2.activeStateIds).toEqual(['state_3']);
 
-    // Tick 3: count is 2 -> transition to state_3
+    // Tick 3: count >= 2 -> transition back to ordinary
     const f3 = stepAppSimulationSession(session, 10);
-    expect(f3.activeStateIds).toEqual(['state_3']);
+    expect(f3.activeStateIds).toEqual(['ordinary']);
 
-    // Tick 4: count >= 2 -> transition back to ordinary
+    // Tick 4: count is 2, not 1 -> ordinary stays
     const f4 = stepAppSimulationSession(session, 10);
     expect(f4.activeStateIds).toEqual(['ordinary']);
 
@@ -336,7 +338,7 @@ describe('application X-Bridges simulation integration', () => {
       ],
     });
     expect(compareSemanticTraces(
-      [session.initialFrame, f1, f2, f3, f4],
+      toObservableTrace(session.ir, [session.initialFrame, f1, f2, f3, f4]),
       cTrace,
     )).toBeNull();
   }, 60_000);

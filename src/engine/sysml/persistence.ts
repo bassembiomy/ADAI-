@@ -13,7 +13,10 @@ import {
   type ExtensionPoint,
   type DiagramReference,
   type UseCaseRelationshipKind,
+  namespaceMetaclass,
+  qualifiedName,
 } from './model';
+import { connectorEndKey, isConnectorEnd, type ConnectorEnd } from './connectorEnds';
 import { validateSysmlRepository, type SysmlDiagnostic } from './validation';
 import { activityNestedIds } from './activity';
 import { interactionNestedIds } from './interaction';
@@ -368,6 +371,45 @@ function carryBaselinesThroughMigration(
   }
   return touched;
 }
+const NAMESPACED = ['packages', 'definitions', 'requirements', 'verificationCases', 'useCases'] as const;
+
+/** Sets every element's `namespace` to the names of its owner chain (Model excluded); returns the ids changed. */
+function deriveNamespaces(repository: SysmlRepository, remember: (id: string) => void): string[] {
+  const owners = (id: string) => repository.packages?.[id] ?? repository.definitions?.[id] ?? repository.requirements?.[id] ?? repository.useCases?.[id];
+  const chain = (ownerId: string | undefined): string[] => {
+    const names: string[] = [];
+    const seen = new Set<string>();
+    let current = ownerId;
+    while (current && current !== 'model' && !seen.has(current)) {
+      seen.add(current);
+      const owner = owners(current);
+      if (!owner) break;
+      names.unshift(owner.name);
+      current = owner.ownerId;
+    }
+    return names;
+  };
+  const changed: string[] = [];
+  for (const collection of NAMESPACED) {
+    const records = (repository as unknown as Record<string, Record<string, { id: string; ownerId?: string; namespace?: string[] }> | undefined>)[collection];
+    if (!records) continue;
+    for (const [key, element] of Object.entries(records)) {
+      if (element.id === 'model') continue;
+      const namespace = chain(element.ownerId);
+      if (JSON.stringify(element.namespace ?? []) === JSON.stringify(namespace)) continue;
+      remember(element.id);
+      records[key] = { ...element, namespace };
+      changed.push(element.id);
+    }
+  }
+  return changed;
+}
+
+function looksLikeV4Repository(raw: unknown): boolean {
+  const r = raw as Record<string, unknown>;
+  return r.profileId !== undefined || (isRecord(r.elements) && isRecord(r.relationships ?? {}));
+}
+
 export function loadRepository(input: string | unknown, context?: SemanticEndpointContext, options: LoadRepositoryOptions = {}): LoadRepositoryResult {
   const diagnostics: SysmlDiagnostic[] = [];
   const migrationReport = createEmptyInterchangeReport();
@@ -379,7 +421,9 @@ export function loadRepository(input: string | unknown, context?: SemanticEndpoi
   }
 
   if (raw && typeof raw === 'object') {
-    if ((raw as any).schemaVersion === 4) {
+    // A project payload of an older format also carries a project-level `schemaVersion: 4` but has no
+    // repository records; it is not a V4 repository and goes through the legacy flat-payload path below.
+    if ((raw as any).schemaVersion === 4 && looksLikeV4Repository(raw)) {
       const res: any = {
         repository: raw,
         elements: (raw as any).elements,
@@ -396,6 +440,7 @@ export function loadRepository(input: string | unknown, context?: SemanticEndpoi
   }
 
   let migrated = false;
+  let fromLegacyFlatPayload = false;
   let repository: SysmlRepository;
   if (isEnvelope(raw)) {
     if ((raw as any).schemaVersion === 4 || (raw.repository as any)?.schemaVersion === 4) {
@@ -431,6 +476,7 @@ export function loadRepository(input: string | unknown, context?: SemanticEndpoi
   } else {
     repository = migrateLegacy(raw, diagnostics, migrationReport);
     migrated = true;
+    fromLegacyFlatPayload = true;
   }
   // Format 5 stores parts only as Block properties. A file that is already
   // format 5 is loaded as it is; anything older is upgraded after the other
@@ -486,6 +532,44 @@ export function loadRepository(input: string | unknown, context?: SemanticEndpoi
       message: `${linkedUnits.length} value type unit(s) given as text were linked to the matching Unit element.`,
     });
   }
+  // `namespace` is derived from the owner chain (UML §7.8.9 qualifiedName), never trusted from the file.
+  const derivedNamespaces = deriveNamespaces(repository, rememberHash);
+  if (derivedNamespaces.length > 0) {
+    migrated = true;
+    diagnostics.push({
+      code: 'NAMESPACES_DERIVED', severity: 'info',
+      message: `${derivedNamespaces.length} qualified-name path(s) were recomputed from the ownership chain.`,
+    });
+  }
+  // An older file may use one name for two members of a namespace (a Block and a Requirement both called "HW"), which the
+  // current rules reject. Rather than refuse the whole file, the later member gets its id appended and the change is reported.
+  if (fromLegacyFlatPayload) {
+    const renamed = renameDuplicateLegacyNames(repository, rememberHash);
+    for (const entry of renamed) {
+      migrated = true;
+      diagnostics.push({
+        code: 'LEGACY_DUPLICATE_NAME_RENAMED', severity: 'warning', elementId: entry.id,
+        message: `'${entry.from}' was already used in its namespace; ${entry.id} was renamed to '${entry.to}'.`,
+      });
+    }
+  }
+  // Older models stored the «extend» condition as the relationship name; it is Extend::condition.
+  let movedConditions = 0;
+  for (const id in repository.relationships) {
+    const rel = repository.relationships[id];
+    if (rel.kind !== 'extend' || rel.condition !== undefined || !rel.name?.trim()) continue;
+    rememberHash(id);
+    const { name, ...rest } = rel;
+    repository.relationships[id] = { ...rest, condition: name!.trim() };
+    movedConditions++;
+  }
+  if (movedConditions > 0) {
+    migrated = true;
+    diagnostics.push({
+      code: 'EXTEND_CONDITION_MOVED', severity: 'info',
+      message: `${movedConditions} «extend» condition(s) stored as the relationship name were moved to the condition field.`,
+    });
+  }
   let upgradeReport: V5UpgradeReport | undefined;
   let retiredUsageIds: string[] = [];
   let upgradeCreated: string[] = [];
@@ -504,6 +588,30 @@ export function loadRepository(input: string | unknown, context?: SemanticEndpoi
         if (change.code) diagnostics.push({ code: change.code, severity: 'warning', message: change.message });
       }
     }
+  }
+  // A binding between parts that names the bound properties (sourceParameterId / targetParameterId) is a binding
+  // between value-property ends (SysML 1.6 §8.3.2.3): the property is part of the end.
+  let rewrittenBindings = 0;
+  for (const id in repository.connectors) {
+    const connector = repository.connectors[id];
+    if (connector.kind !== 'binding' || !connector.sourceParameterId || !connector.targetParameterId) continue;
+    const source = connector.sourceEnd;
+    const target = connector.targetEnd;
+    const plainPartEnd = (end: unknown): end is ConnectorEnd => isConnectorEnd(end) && !end.portId && !end.propertyId && end.path.length > 0;
+    if (!plainPartEnd(source) || !plainPartEnd(target)) continue;
+    rememberHash(id);
+    const { sourceParameterId, targetParameterId, ...rest } = connector;
+    const sourceEnd: ConnectorEnd = { path: [...source.path], propertyId: sourceParameterId };
+    const targetEnd: ConnectorEnd = { path: [...target.path], propertyId: targetParameterId };
+    repository.connectors[id] = { ...rest, sourceEnd, targetEnd, sourcePortId: connectorEndKey(sourceEnd), targetPortId: connectorEndKey(targetEnd) };
+    rewrittenBindings++;
+  }
+  if (rewrittenBindings > 0) {
+    migrated = true;
+    diagnostics.push({
+      code: 'BINDING_PROPERTIES_MOVED_TO_ENDS', severity: 'info',
+      message: `${rewrittenBindings} binding connector(s) naming bound properties were rewritten as value-property ends.`,
+    });
   }
   const carriedBaselines = carryBaselinesThroughMigration(repository, hashBeforeMigration, [
     ...materialized,
@@ -631,7 +739,39 @@ function hydrateCanonical(raw: Partial<SysmlRepository>): SysmlRepository {
     }
   }
 
+  // UseCase::subject is [0..*]: a legacy single `subjectId` becomes `subjectIds: [subjectId]`.
+  for (const useCase of Object.values(repo.useCases)) {
+    const legacy = (useCase as { subjectId?: unknown }).subjectId;
+    if (legacy === undefined) continue;
+    delete (useCase as { subjectId?: unknown }).subjectId;
+    const ids = useCase.subjectIds ?? [];
+    if (typeof legacy === 'string' && legacy && !ids.includes(legacy)) ids.unshift(legacy);
+    useCase.subjectIds = ids;
+  }
+
   return repo;
+}
+
+function renameDuplicateLegacyNames(repository: SysmlRepository, rememberHash: (id: string) => void): Array<{ id: string; from: string; to: string }> {
+  const seen = new Set<string>();
+  const renamed: Array<{ id: string; from: string; to: string }> = [];
+  const keyOf = (kind: string | undefined, namespace: readonly string[] | undefined, name: string) =>
+    `${namespaceMetaclass(kind)}\u0000${qualifiedName(namespace ?? [], name)}`;
+  const members: Array<{ id: string; kind?: string; namespace?: readonly string[]; name: string; apply: (name: string) => void }> = [
+    ...Object.values(repository.definitions).map(d => ({ id: d.id, kind: d.kind, namespace: d.namespace, name: d.name, apply: (n: string) => { repository.definitions[d.id] = { ...repository.definitions[d.id], name: n }; } })),
+    ...Object.values(repository.requirements).map(r => ({ id: r.id, kind: r.kind, namespace: r.namespace, name: r.name, apply: (n: string) => { repository.requirements[r.id] = { ...repository.requirements[r.id], name: n }; } })),
+  ];
+  for (const member of members) {
+    const key = keyOf(member.kind, member.namespace, member.name);
+    if (!seen.has(key)) { seen.add(key); continue; }
+    let candidate = `${member.name} (${member.id})`;
+    while (seen.has(keyOf(member.kind, member.namespace, candidate))) candidate += '_';
+    rememberHash(member.id);
+    member.apply(candidate);
+    seen.add(keyOf(member.kind, member.namespace, candidate));
+    renamed.push({ id: member.id, from: member.name, to: candidate });
+  }
+  return renamed;
 }
 
 function migrateLegacy(raw: unknown, diagnostics: SysmlDiagnostic[] = [], migrationReport = createEmptyInterchangeReport()): SysmlRepository {
@@ -846,14 +986,12 @@ function migrateLegacy(raw: unknown, diagnostics: SysmlDiagnostic[] = [], migrat
         }
 
         const parentId = text(node.parentId);
-        const subjectId = parentId ? legacyNodeMap.get(parentId) || parentId : undefined;
 
         repo.useCases[canonicalId] = {
           id: canonicalId,
           name: text(data.label) || rawNodeId,
           kind: 'useCase',
           namespace: [],
-          subjectId,
           description: optionalText(data.description),
           extensionPointIds: epIds,
           behaviorArtifactIds: [],
@@ -902,7 +1040,7 @@ function migrateLegacy(raw: unknown, diagnostics: SysmlDiagnostic[] = [], migrat
       if (canonicalId && parentId && repo.useCases[canonicalId]) {
         const resolvedSubjectId = legacyNodeMap.get(parentId) || parentId;
         if (repo.subjects[resolvedSubjectId]) {
-          repo.useCases[canonicalId].subjectId = resolvedSubjectId;
+          repo.useCases[canonicalId].subjectIds = [resolvedSubjectId];
         }
       }
     }

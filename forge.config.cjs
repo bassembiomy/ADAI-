@@ -42,6 +42,11 @@ module.exports = {
     extraResource: [
       path.resolve(__dirname, 'toolchains'),
       path.resolve(__dirname, 'target-packs'),
+      // SysML v2: bundled Java runtime and kernel (npm run provision:sysmlv2), outside the asar.
+      path.resolve(__dirname, 'resources/sysmlv2-runtime'),
+      path.resolve(__dirname, 'resources/sysmlv2-kernel'),
+      // Design link adapter scripts (resources/adapters): other programs read them, so they are outside the asar.
+      path.resolve(__dirname, 'src/toolLink/adapters'),
       path.resolve(__dirname, 'icon.ico'),
     ],
     fileAssociations: [
@@ -63,6 +68,8 @@ module.exports = {
     // Only compiled V8 bytecode (dist-electron/) and minified web application (dist/) are shipped in app.asar
     ignore: (filePath) => {
       if (!filePath) return false;
+      // Shipped as extraResource (Java cannot read from an asar); sources and build output are not shipped.
+      if (/^\/(sysmlv2-kernel|resources\/sysmlv2-(runtime|kernel))(\/|$)/.test(filePath)) return true;
       // Always include dist, dist-electron, package.json, icon files, and node_modules
       if (
         filePath.startsWith('/dist') ||
@@ -87,7 +94,8 @@ module.exports = {
   },
   rebuildConfig: {},
   hooks: {
-    prePackage: async () => {
+    prePackage: async (_forgeConfig, platform, arch) => {
+      require('./scripts/provision_sysmlv2_runtime.cjs').assertProvisioned(platform, arch);
       const toolchainsDir = path.resolve(__dirname, 'toolchains');
       if (fs.existsSync(toolchainsDir)) {
         const strayZips = fs.readdirSync(toolchainsDir).filter(f => f.endsWith('.zip') || f.endsWith('.tar.gz'));

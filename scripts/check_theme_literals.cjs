@@ -60,6 +60,22 @@ const defaultTargetFiles = [
   'src/styles/workspaces/xbridges.css',
   'src/styles/workspaces/vlab.css',
   'src/styles/workspaces/doe.css',
+  'src/features/sysmlv2/LanguageDialog.tsx',
+  'src/features/sysmlv2/client/ExternalAccessCard.tsx',
+  'src/features/sysmlv2/ui/CreateDialog.tsx',
+  'src/features/sysmlv2/ui/Inspector.tsx',
+  'src/features/sysmlv2/ui/KernelNotice.tsx',
+  'src/features/sysmlv2/ui/SysmlV2Explorer.tsx',
+  'src/features/sysmlv2/ui/SysmlV2Workspace.tsx',
+  'src/features/sysmlv2/ui/TextEditor.tsx',
+  'src/features/sysmlv2/ui/TypePicker.tsx',
+  'src/features/sysmlv2/ui/diagrams/Canvas.tsx',
+  'src/features/sysmlv2/ui/diagrams/DiagramView.tsx',
+  'src/features/sysmlv2/ui/diagrams/TextualViews.tsx',
+  'src/features/sysmlv2/ui/icons.tsx',
+  'src/features/sysmlv2/ui/notation/Markers.tsx',
+  'src/features/sysmlv2/ui/notation/NotationNode.tsx',
+  'src/features/sysmlv2/ui/sysmlv2.css',
 ];
 
 const targetFiles = process.argv.slice(2).length > 0 ? process.argv.slice(2) : defaultTargetFiles;
