@@ -79,7 +79,7 @@ const chartStates = states.map((item) => {
   return {
     id: item.name, name: item.name, x: (at % 5) * 340, y: 90 + Math.floor(at / 5) * 240, width: 230, height: 130,
     ...Object.fromEntries(Object.entries(actionsOf(item)).map(([field, source]) => [field, adia(source)])),
-    isActive: false, color: item.xb ? '#4caf50' : COLOR, parentId: item.parent || 'root', children: [], priority: (at + 1) * 10, isParallel: parallel, regionId: null,
+    isActive: false, color: item.xb ? '#4caf50' : COLOR, parentId: item.parent ? `layer_${item.parent}` : 'root', children: [], priority: (at + 1) * 10, isParallel: parallel, regionId: null,
     autostart: parallel || (at === 0 && !viaJunction), historyType: item.history ?? 'none', internalTransitions: internal.join('\n'),
     ...(item.on ? { eventActions: item.on.map(([signalId, action]) => ({ signalId, action })) } : {}),
     ...(item.xb ? { isXBridges: true, xBridgesModel: xbModel(item) } : {}),

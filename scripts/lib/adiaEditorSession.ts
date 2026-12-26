@@ -175,13 +175,24 @@ export function createXBridgesCanvas(editor: ReturnType<typeof createStateMachin
   let edges: any[] = [];
   const mappings: XBMappingV1[] = [];
   return {
-    /** XbridgesWorkspace onDrop; `params` are the block Properties panel fields. */
-    addBlock(type: string, id: string, x: number, y: number, params: Record<string, unknown> = {}) {
+    /** XbridgesWorkspace onDrop; `params` are the block Properties panel fields, `parentId` the subsystem that is open. */
+    addBlock(type: string, id: string, x: number, y: number, params: Record<string, unknown> = {}, parentId?: string) {
       const factory = (BLOCK_LIBRARY as Record<string, (id: string, params: Record<string, unknown>) => any>)[type];
       if (!factory) throw new Error(`no X-Bridges block ${type}`);
       const def = factory(id, params);
-      nodes.push({ id: def.id, type: 'xblock', position: { x, y }, data: { ...def, parentId: undefined, selected: false } });
+      nodes.push({ id: def.id, type: 'xblock', position: { x, y }, data: { ...def, parentId, selected: false } });
       return def.id as string;
+    },
+    /** The workspace gives a Subsystem the ports of the Inport and Outport blocks inside it (its port synchronization). */
+    syncSubsystemPorts() {
+      const ports = (parent: string, type: string, direction: string, position: string) => nodes
+        .filter(n => n.data.parentId === parent && n.data.type === type)
+        .sort((a, b) => (a.data.params.port_index || 0) - (b.data.params.port_index || 0))
+        .map(n => ({ id: n.id, name: n.data.params.name, type: n.data.params.data_type || 'auto', direction, value: 0, position }));
+      for (const node of nodes) {
+        if (node.data.type !== 'Subsystem') continue;
+        node.data = { ...node.data, label: node.data.params.name, inputs: ports(node.id, 'Inport', 'input', 'left'), outputs: ports(node.id, 'Outport', 'output', 'right') };
+      }
     },
     /** XbridgesWorkspace onConnect. */
     connect(source: string, sourceHandle: string, target: string, targetHandle: string) {

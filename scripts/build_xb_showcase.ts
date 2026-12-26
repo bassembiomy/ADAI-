@@ -60,7 +60,7 @@ const states = all.map((item) => {
   const at = childrenOf(item.parent).indexOf(item); const parallel = all.find((other) => other.name === item.parent)?.and === true;
   return {
     id: item.name, name: item.name, x: 60 + (at % 3) * 360, y: 90 + Math.floor(at / 3) * 260, width: 240, height: 130, entry: item.entry ?? '', during: '', exit: '',
-    isActive: false, color: item.diagram ? '#4caf50' : '#4a7fb5', parentId: item.parent || 'root', children: [], priority: (at + 1) * 10, isParallel: parallel, regionId: null,
+    isActive: false, color: item.diagram ? '#4caf50' : '#4a7fb5', parentId: item.parent ? `layer_${item.parent}` : 'root', children: [], priority: (at + 1) * 10, isParallel: parallel, regionId: null,
     autostart: parallel || at === 0, historyType: 'none', internalTransitions: '', ...(item.diagram ? { isXBridges: true, xBridgesModel: xbModel(item.diagram) } : {}),
   };
 });
