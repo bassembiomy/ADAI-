@@ -56,15 +56,19 @@ const converted = (node: ExpressionNode, to: { f: number; signed: boolean }, ren
   const move = (value: bigint): bigint => (shift >= 0 ? value << BigInt(shift) : value >> BigInt(-shift));
   const raw = renderRaw(node, renderer);
   const text = shift > 0 ? `(${raw} * ${powerOfTwo(shift)})` : floored(raw, -shift);
+  const [low, high] = typeLimits(to.signed);
+  const inside = move(kind.min) >= low && move(kind.max) <= high;
   return {
-    text: limited(text, move(kind.min), move(kind.max), to.signed),
+    // The helper scales and limits in one step, without overflow.
+    text: shift > 0 && !inside ? `SM_Fx_Saturate(${raw}, ${powerOfTwo(shift)}, ${int64Literal(low)}, ${int64Literal(high)})`
+      : limited(text, move(kind.min), move(kind.max), to.signed),
     min: convertTo({ s: kind.min, f: kind.f }, to), max: convertTo({ s: kind.max, f: kind.f }, to),
   };
 };
 
 /** Both operands of `+ - min max` or of a comparison in their common type. */
-const inCommonType = (left: ExpressionNode, right: ExpressionNode, renderer: FixedRenderer) => {
-  const to = commonType(fixedKindOf(left, renderer.variables), fixedKindOf(right, renderer.variables));
+const inCommonType = (left: ExpressionNode, right: ExpressionNode, renderer: FixedRenderer, choice = false) => {
+  const to = commonType(fixedKindOf(left, renderer.variables), fixedKindOf(right, renderer.variables), choice);
   return { to, a: converted(left, to, renderer), b: converted(right, to, renderer) };
 };
 
@@ -124,7 +128,7 @@ export const renderRaw = (node: ExpressionNode, renderer: FixedRenderer): string
         const { min, signed, width } = fixedKindOf(operands[0], variables);
         return limited(`SM_Fx_Abs(${of(operands[0])})`, 0n, min < 0n ? -min : 0n, signed, width);
       }
-      const { a, b } = inCommonType(operands[0], operands[1], renderer);
+      const { a, b } = inCommonType(operands[0], operands[1], renderer, true);
       return `${node.functionName === 'min' ? 'SM_Fx_Min' : 'SM_Fx_Max'}(${a.text}, ${b.text})`;
     }
     default: throw new Error(`no integer form of '${node.kind}'`);

@@ -1,7 +1,8 @@
 /**
  * Fixed-point expressions for the MATLAB script. Every probe is one expression over constant data, stored in double, in
  * fixdt(1,32,12) and in fixdt(1,16,6), with the values ADIA computes. Reproducible: a fixed seed. It is not the seed of the
- * 300 expressions from which the rule was found (tests/fixtures/stateflow), so the comparison is a new one.
+ * 600 expressions from which the rule was found (tests/fixtures/stateflow), so the comparison is a new one. The last 160 are
+ * min and max of two fractions around the point where the operand with the coarser one no longer fits 32 bit.
  */
 import { L, M, S, V, simulate } from '../../src/utils/stateMachine/smChartTestKit';
 
@@ -10,7 +11,7 @@ export interface Probe { a: [string, number]; b: [string, number]; c: [string, n
 const type = (bits: number, signed: boolean, f: number): string => (f === 0 ? `${signed ? '' : 'u'}int${bits}` : `fixdt(${signed ? 1 : 0},${bits},${f})`);
 
 export const probes = (() => {
-  let seed = 20261226;
+  let seed = 731731;
   const next = (n: number) => { seed = (seed * 48271) % 2147483647; return seed % n; };
   const operand = (nonZero = false): [string, number] => {
     const bits = [8, 16, 32][next(3)]; const signed = next(3) > 0;
@@ -25,7 +26,21 @@ export const probes = (() => {
   };
   const forms = ['a + b', 'a - b', 'a * b', 'a / b', 'a + b', 'a + b / 16', 'a + b / 4', 'a * b + c', 'a + b * c', 'a * b / c', 'a / b + c', 'a + b + c', 'a * 3 + b', 'a * 4', 'a / 3', '3 / b', 'a + 5',
     'max(a, b)', 'min(a, b) + c', 'abs(a) + b', '-a + b', 'a < b', 'a == b', '(a + b) * c', '(a - b) / c'];
-  return Array.from({ length: 300 }, (_, k): Probe => ({ a: operand(), b: operand(true), c: operand(true), text: forms[k % forms.length] }));
+  const random = Array.from({ length: 300 }, (_, k): Probe => ({ a: operand(), b: operand(true), c: operand(true), text: forms[k % forms.length] }));
+  const choices = Array.from({ length: 160 }, (_, k): Probe => {
+    const [coarse, fine] = [[8, 16, 32][k % 3], [8, 16, 32][next(3)]];
+    const [coarseSigned, fineSigned] = [next(3) > 0, next(3) > 0];
+    const coarseFraction = next(4);
+    // From three bits too few to eight too many.
+    const f = Math.min(31, Math.max(coarseFraction + 1, 31 - coarse + coarseFraction - 3 + next(12)));
+    const value = (bits: number, signed: boolean, fraction: number): [string, number] => {
+      const limit = Math.min(2 ** (bits - (signed ? 1 : 0)) - 1, 60 * 2 ** fraction);
+      const stored = 1 + next(limit);
+      return [type(bits, signed, fraction), (signed && next(3) === 0 ? -stored : stored) / 2 ** fraction];
+    };
+    return { a: value(coarse, coarseSigned, coarseFraction), b: value(fine, fineSigned, f), c: ['int8', 1], text: ['min(a, b)', 'max(a, b)', 'max(b, a)'][next(3)] };
+  });
+  return [...random, ...choices];
 })();
 
 /** What ADIA stores for every probe: in double, fixdt(1,32,12) and fixdt(1,16,6); a comparison as 0 or 1. */

@@ -493,21 +493,19 @@ function text = probe_report()
         end
     end
     text = sprintf('FIXED POINT: %d expressions, %d same, %d different, %d not run\n%s', size(rows, 1), same, different, refused, lines);
-    % Measurements without a value of ADIA: which loops at a junction Stateflow accepts, and which temporal triggers are
-    % true while a local event is handled (1: while the event is handled, 2: in the state's own turn, 0: never).
-    loops = {'plain', '', '[i < 3]{i = i + 1;}', '';
-        'action before the loop', '/{n = 1;}', '[i < 3]{i = i + 1;}', '';
-        'action after the loop', '', '[i < 3]{i = i + 1;}', '/{n = 1;}';
-        'action in the loop', '', '[i < 3]{i = i + 1;}/{n = n + 1;}', '';
-        'no unconditional way out', '', '[i < 3]{i = i + 1;}', '[i > 5]'};
-    for k = 1:size(loops, 1)
-        text = [text sprintf('LOOP %s: %s\n', loops{k, 1}, loop_chart(loops(k, 2:4)))]; %#ok<AGROW>
-    end
-    triggers = {'after(3, tick)', '[after(3, tick)]', 'after(30, msec)', '[after(30, msec)]', 'after(0.03, sec)', 'before(3, tick)', ...
-        '[before(3, tick)]', 'before(30, msec)', 'every(3, tick)', '[every(3, tick)]', '[temporalCount(tick) >= 3]', 'after(3, tick)[x == 0]', ...
-        'E[after(3, tick)]', 'Never[after(3, tick)]', '[after(3, tick) || x == 1]'};
-    for k = 1:numel(triggers)
-        text = [text sprintf('TRIGGER %s: %s\n', triggers{k}, trigger_chart(triggers{k}))]; %#ok<AGROW>
+    % Temporal conditions while a sent event is handled. 1: true while the event is handled, 2: only in the state's own turn,
+    % 0: never. The second column is the value of ADIA.
+    triggers = {'after(3, tick)', 2; '[after(3, tick)]', 1; 'after(30, msec)', 1; '[after(30, msec)]', 1; 'after(0.03, sec)', 1; ...
+        'before(3, tick)', 2; '[before(3, tick)]', 1; 'before(30, msec)', 1; 'every(3, tick)', 2; '[every(3, tick)]', 1; ...
+        '[temporalCount(tick) >= 3]', 1; 'after(3, tick)[x == 0]', 2; 'E[after(3, tick)]', 1; 'Never[after(3, tick)]', 0; ...
+        '[after(3, tick) || x == 1]', 1; '[every(3, tick) || x == 1]', 1; 'E[every(3, tick)]', 1};
+    for k = 1:size(triggers, 1)
+        answer = trigger_chart(triggers{k, 1});
+        status = 'DIFFERENT';
+        if strncmp(answer, sprintf('%d in', triggers{k, 2}), 4)
+            status = 'SAME';
+        end
+        text = [text sprintf('TRIGGER %-9s %s: Stateflow %s, ADIA %d\n', status, triggers{k, 1}, answer, triggers{k, 2})]; %#ok<AGROW>
     end
 end
 
@@ -577,59 +575,6 @@ function [values, message] = probe_chart(rows, names, types)
             v = double(simout.get(['o_' outputs{k}]));
             values(ceil(k / 3), mod(k - 1, 3) + 1) = v(end);
         end
-    catch err
-        message = [full_message(err) stop_log(log)];
-    end
-    try
-        close_system(mdl, 0);
-    catch
-    end
-end
-
-function message = loop_chart(labels)
-    mdl = 'adia_sm500_probe';
-    message = 'accepted';
-    log = '';
-    try
-        ch = empty_chart(mdl);
-        names = {'i', 'n'};
-        for k = 1:2
-            d = Stateflow.Data(ch);
-            d.Name = names{k};
-            d.Scope = 'Local';
-            d.DataType = 'int32';
-        end
-        a = Stateflow.State(ch);
-        a.Position = [100 100 100 60];
-        a.LabelString = 'A';
-        b = Stateflow.State(ch);
-        b.Position = [500 100 100 60];
-        b.LabelString = 'B';
-        j = Stateflow.Junction(ch);
-        j.Position.Center = [350 130];
-        j.Position.Radius = 10;
-        t = Stateflow.Transition(ch);
-        t.Destination = a;
-        t.DestinationOClock = 0;
-        t.SourceEndPoint = [150 70];
-        t.MidPoint = [150 85];
-        ends = {a, j; j, j; j, b};
-        for k = 1:3
-            t = Stateflow.Transition(ch);
-            t.Source = ends{k, 1};
-            t.Destination = ends{k, 2};
-            if k == 2
-                t.SourceOClock = 5;
-                t.DestinationOClock = 7;
-                t.MidPoint = [350 210];
-            end
-            if ~isempty(labels{k})
-                t.LabelString = labels{k};
-            end
-        end
-        log = start_log();
-        sim(mdl, 'ReturnWorkspaceOutputs', 'on');
-        stop_log(log);
     catch err
         message = [full_message(err) stop_log(log)];
     end

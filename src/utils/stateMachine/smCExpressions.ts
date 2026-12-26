@@ -44,10 +44,10 @@ const withScope = <T>(scope: CStateScope | undefined, body: () => T): T => {
   }
 };
 
-/** A rising count of the `every` counter; false in an event wake-up, in which no time passes. */
-export const renderEvery = (ticks: number, scope: CStateScope): string => {
+/** A rising count of the `every` counter; false in an event wake-up, in which no time passes, unless `inSentEvents`. */
+export const renderEvery = (ticks: number, scope: CStateScope, inSentEvents = false): string => {
   const phase = `(instance->every_phase[${scope.everySlot(ticks)}U] == ${ticks}U)`;
-  return scope.hasEvents ? `(${phase} && (instance->current_event == SM_EVT_NONE))` : phase;
+  return scope.hasEvents && !inSentEvents ? `(${phase} && (instance->current_event == SM_EVT_NONE))` : phase;
 };
 
 const renderTemporal = (node: TemporalNode): string => {
@@ -57,7 +57,7 @@ const renderTemporal = (node: TemporalNode): string => {
   switch (node.operator) {
     case 'before': return `(${timer} < ${node.limitMs}U)`;
     case 'after': return `(${timer} >= ${node.limitMs}U)`;
-    case 'every': return renderEvery(node.limitMs! / stateScope.tickMs, stateScope);
+    case 'every': return renderEvery(node.limitMs! / stateScope.tickMs, stateScope, node.inSentEvents);
     case 'elapsed': return `((double)${timer} / 1000.0)`;
     case 'count':
       if (node.unit === 'msec') return `((double)${timer})`;

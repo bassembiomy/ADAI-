@@ -116,4 +116,14 @@ was done:
   unconditional way to a state or to a junction without outgoing arrows. The chart now has such a way out. ADIA accepts both kinds
   of loop: it limits their number of passes at run time.
 
-The next run has 300 new expressions with the values of ADIA, so the fixed-point rule is tested on values it was not made from.
+**Third run in MATLAB: the whole chart is the same.** All 38 modules and the order of all 500 states: 39 same, 0 different, 0 not run,
+66,000 values. The measurements next to the chart:
+
+- 300 new fixed-point expressions: 298 same, 2 different, both `min` / `max` with a 16-bit operand at the coarser fraction. There
+  Stateflow keeps the finer fraction. The engine now does the same for every coarser operand of 8 or 16 bit; this agrees with all 600
+  expressions (FP-7), but only two of them tell the two rules apart, so the next run has 160 expressions around that point.
+- `[every(n, tick)]` as a condition of a transition is also true while a sent event is handled in that tick; ADIA was changed. As a
+  trigger, and as an action of a state, `every` waits for the tick as before (EV-7).
+- `after` and `before` in `msec` or `sec` are true while a sent event is handled, also as a trigger: ADIA already did that.
+- Loops at a junction: Stateflow refuses a transition action on the loop **and** on a transition that leads to it; after the loop it is
+  accepted. It also refuses a loop without an unconditional way out. ADIA accepts all of them.

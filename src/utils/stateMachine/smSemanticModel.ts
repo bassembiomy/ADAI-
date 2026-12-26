@@ -233,6 +233,8 @@ export interface SemanticModel {
   changeTriggers?: SemanticChangeTrigger[];
   /** `every` counters by state and period (absent when the chart has none). */
   everyCounters?: SemanticEveryCounter[];
+  /** Some `every` is also true while a sent event is handled: an event from outside, in which no tick passes, ends it. */
+  everyInSentEvents?: true;
   /** Enumeration types of the chart (absent when it has none). */
   enumTypes?: EnumTypeDef[];
   /** Ids of the variables hasChanged... watches (absent when the chart has none). */

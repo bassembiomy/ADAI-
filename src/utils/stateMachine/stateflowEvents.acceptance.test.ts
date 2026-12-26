@@ -137,11 +137,23 @@ describe('EV-7 a timer trigger while a sent event is handled (measured in Statef
     ['after(3, tick)[x > 0]', { type: 'and', afterTicks: 3, condition: 'x > 0' }, 2],
     ['before(3, tick)[x > 0]', { type: 'and', afterTicks: 3, temporalOperator: 'before', condition: 'x > 0' }, 2],
     ['every(2, tick)', { type: 'after', afterTicks: 2, temporalOperator: 'every' }, 2],
+    ['[every(3, tick)]', { condition: 'every(3, tick)' }, 1],
+    ['[every(3, tick) || x > 100]', { type: 'or', afterTicks: 3, temporalOperator: 'every', condition: 'x > 100' }, 1],
+    ['after(30, msec)', { type: 'after', afterTicks: 30, temporalUnit: 'msec' }, 1],
+    ['before(30, msec)[x >= 0]', { type: 'and', afterTicks: 30, temporalUnit: 'msec', temporalOperator: 'before', condition: 'x >= 0' }, 1],
     // As a condition, or with an event of its own, the timer is a value like any other.
     ['[after(3, tick)]', { condition: 'after(3, tick)' }, 1],
     ['[after(3, tick) || x > 100]', { type: 'or', afterTicks: 3, condition: 'x > 100' }, 1],
     ['E[after(3, tick)]', { ...signal('E'), condition: 'after(3, tick)' }, 1],
   ] as Array<[string, object, number]>)('%s', (_label, transition, expected) => {
     expect(taken(transition)).toBe(expected);
+  }, 60_000);
+  it('an event from outside is not in the tick in which the period of every() ended', () => {
+    const model = parallel({
+      idle: { during: 'send(E, R1);' }, wait: { eventActions: [on('E', 'x = x + 1;')] }, go: { condition: 'x < 0', action: '' },
+      got_: { trigger: undefined, condition: 'every(2, tick) && x > 3', action: 'o = x;' },
+    });
+    const frames = runBoth(model, ['tick', 'tick', { event: 'E' }, { event: 'E' }, 'tick', 'tick']);
+    expect(frames.map((frame) => frame.active.includes('Got'))).toEqual([false, false, false, false, false, false, true]);
   }, 60_000);
 });

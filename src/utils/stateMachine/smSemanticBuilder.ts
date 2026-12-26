@@ -1114,7 +1114,15 @@ export const buildSemanticModel = (
     ...(functions === undefined ? {} : { functions }),
     verification: resolveVerificationConfig((model as Partial<StateMachineModelV5>).verification),
   };
-  if (sendSites(ir).length > 0) diagnostics.push(...validateSends(ir));
+  if (sendSites(ir).length > 0) {
+    diagnostics.push(...validateSends(ir));
+    // Stateflow's condition notation `[every(n, tick)]` counts in every wake-up; `every` of an action of a state does not.
+    const conditions = Object.values(ir.transitions).filter((item) => item.kind !== 'internal-action')
+      .flatMap((item) => expressionNodes(item.guard)).filter((node) => node.kind === 'temporal' && node.operator === 'every');
+    conditions.forEach((node) => { if (node.kind === 'temporal') node.inSentEvents = true; });
+    if (conditions.length > 0 || Object.values(ir.transitions)
+      .some((item) => item.triggerMode === 'or' && item.temporalComparison === 'every')) ir.everyInSentEvents = true;
+  }
   diagnostics.push(...validateFixedDeclarations(model));
   if (!diagnostics.some((item) => item.severity === 'error')) diagnostics.push(...validateFixedExpressions(ir));
   if (diagnostics.some((item) => item.severity === 'error')) {

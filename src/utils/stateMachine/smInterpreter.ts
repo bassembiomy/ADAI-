@@ -180,17 +180,17 @@ const evaluateTemporal = (runtime: SemanticRuntime, node: TemporalNode, stateId:
   switch (node.operator) {
     case 'before': return timerMs < node.limitMs!;
     case 'after': return timerMs >= node.limitMs!;
-    case 'every': return everyElapsed(runtime, state.id, node.limitMs! / runtime.ir.tickMs);
+    case 'every': return everyElapsed(runtime, state.id, node.limitMs! / runtime.ir.tickMs, node.inSentEvents === true);
     case 'elapsed': return timerMs / 1000;
     case 'count': return node.unit === 'msec' ? timerMs
       : Math.floor(timerMs / (node.unit === 'sec' ? 1000 : runtime.ir.tickMs));
   }
 };
 
-/** True only in the tick wake-up in which the counter reaches its period. */
-const everyElapsed = (runtime: SemanticRuntime, stateId: string, ticks: number): boolean => {
+/** True only in the tick in which the counter reaches its period; `inSentEvents`: also while a sent event is handled in it. */
+const everyElapsed = (runtime: SemanticRuntime, stateId: string, ticks: number, inSentEvents: boolean): boolean => {
   const index = (runtime.ir.everyCounters ?? []).findIndex((counter) => counter.stateId === stateId && counter.ticks === ticks);
-  return runtime.currentEvent === null && index >= 0 && runtime.everyPhases[index] === ticks;
+  return (inSentEvents || runtime.currentEvent === null) && index >= 0 && runtime.everyPhases[index] === ticks;
 };
 
 /** The flat position of an element; each index is evaluated, truncated and checked in the order written. */
@@ -697,7 +697,8 @@ const transitionIsEnabled = (
   const temporal = threshold !== null
     && (transition.temporalComparison === 'eq' ? timerMs === threshold
       : transition.temporalComparison === 'lt' ? timerMs < threshold
-        : transition.temporalComparison === 'every' ? everyElapsed(context.runtime, timerStateId, threshold / context.runtime.ir.tickMs)
+        : transition.temporalComparison === 'every' ? everyElapsed(context.runtime, timerStateId, threshold / context.runtime.ir.tickMs,
+          context.runtime.ir.everyInSentEvents === true && transition.triggerMode === 'or')
           : timerMs >= threshold);
   switch (transition.triggerMode) {
     case 'condition': return guard();
@@ -1626,6 +1627,12 @@ export const dispatchRuntime = (
   if (invalid !== undefined) {
     latchAndEnterFault(context, new RangeFaultError(`input '${invalid}' is outside its range`));
     return createTraceFrame(context, 0);
+  }
+  if (runtime.ir.everyInSentEvents === true) {
+    // The tick in which a period ended is over; the next tick counts from one again, as it would have.
+    runtime.ir.everyCounters!.forEach((counter, index) => {
+      if (runtime.everyPhases[index] >= counter.ticks) runtime.everyPhases[index] = 0;
+    });
   }
   runtime.currentEvent = enumName;
   try {

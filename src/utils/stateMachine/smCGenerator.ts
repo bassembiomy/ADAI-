@@ -454,7 +454,7 @@ const renderTransitionEnabled = (
     temporal = transition.temporalComparison !== 'eq' && threshold === 0
       ? 'true'
       : transition.temporalComparison === 'every'
-        ? unwrapTopLevelCondition(renderEvery(threshold / ir.tickMs, scope!))
+        ? unwrapTopLevelCondition(renderEvery(threshold / ir.tickMs, scope!, ir.everyInSentEvents === true && transition.triggerMode === 'or'))
         : `instance->state_timers[${stateIndex(ir, timerStateId)}] ${
           transition.temporalComparison === 'eq' ? '==' : transition.temporalComparison === 'lt' ? '<' : '>='} ${threshold}U`;
   }
@@ -3388,6 +3388,18 @@ export const renderCoreSource = (
       '}',
       '',
     ]),
+    ...(ir.everyInSentEvents !== true ? [] : [
+      '/* every(): an event from outside is not in the tick in which a period ended. */',
+      'static void SM_End_Every(ADIA_Instance_t *instance)',
+      '{',
+      ...everyCounters.flatMap((counter, slot) => [
+        `    if (instance->every_phase[${slot}U] >= ${counter.ticks}U) {`,
+        `        instance->every_phase[${slot}U] = 0U;`,
+        '    }',
+      ]),
+      '}',
+      '',
+    ]),
     ...(watched.length === 0 ? [] : [
       '/* hasChanged(): the watched values at the start of the previous and of this wake-up. */',
       'static void SM_Sample_Watched(ADIA_Instance_t *instance)',
@@ -3695,6 +3707,7 @@ export const renderCoreSource = (
           '            result = (instance->error_status != SM_ERR_NONE) ? instance->error_status : SM_ERR_SAFETY_VIOLATION;',
           '        } else {',
           whenConsistent(afterInputs(joinCode(
+            ir.everyInSentEvents === true ? '                SM_End_Every(instance);' : null,
             '                instance->current_event = event;',
             execute,
             '                instance->current_event = SM_EVT_NONE;',

@@ -74,6 +74,8 @@ export type TemporalNode = {
   amount?: number;
   /** The limit in milliseconds, set by the semantic builder from the tick period. */
   limitMs?: number;
+  /** `every` as a condition of a transition, in a model with sends: also true while a sent event is handled in that tick. */
+  inSentEvents?: true;
 };
 
 /** Name of the operator as the user writes it. */
