@@ -214,7 +214,7 @@ export const execute = (directory: string, model: unknown, ops: readonly Op[], s
     '  printf("\\n");', '}',
     'int main(void)', '{', '  frame(SM_Init(&i));', '  SM_SetTraceSink(&i, sink);', ...steps, '  return 0;', '}', '',
   ].join('\n'));
-  const build = spawnSync('sh', ['-c', `gcc -std=${standard} ${STRICT} *.c -lm -o app && ./app`], { cwd: directory, encoding: 'utf8' });
+  const build = spawnSync('sh', ['-c', `gcc -std=${standard} ${STRICT} *.c -lm -o app && ./app`], { cwd: directory, encoding: 'utf8', maxBuffer: 2 ** 27 });
   if (build.status !== 0 || build.stderr !== '') throw new Error(`C build or run failed:\n${build.stderr.slice(0, 2000)}`);
   return build.stdout.trimEnd().split('\n').map((line) => {
     const [actions, fault, active, ...values] = line.split('\t');

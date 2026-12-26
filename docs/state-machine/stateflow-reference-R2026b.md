@@ -52,3 +52,33 @@ The script with 57 charts, run by the user in the same release (26.2.0.3468271, 
 
 What the run does not show: the C that Embedded Coder generates was not compared, only the simulation; and the charts are small
 samples of each rule, not a proof for every chart.
+
+## The 500-state chart (prepared 2026-12-26, not run in MATLAB yet)
+
+`SM500_Showcase.adia` has 500 states in 38 parallel modules and uses every state machine capability of ADIA: hierarchy over five
+levels, parallel states, shallow and deep history, flow charts with loops and backtracking, all temporal operators, inner, self and
+internal transitions, local events with `send()`, change detection, all data types, scopes, ranges and enumerations, arrays,
+graphical functions, truth tables, fixed point and eight X-Bridges states. `scripts/build_sm500_showcase.ts` makes it from
+`scripts/lib/sm500Spec.ts`, together with `scripts/matlab/adia_sm500_compare.m`, which draws the same chart in Stateflow and compares
+165 outputs in 400 ticks (66,000 values). Every entry, during and exit action changes a hash of its module, so that a different
+execution order shows as a different value.
+
+Checked in ADIA: every state becomes active and every transition is taken or evaluated as true; the simulation and the compiled C
+are equal in every tick (`sm500Showcase.acceptance.test.ts`); the app validates it, generates its code and saved the file.
+
+What Stateflow cannot take over as it is, and what the script does instead:
+
+| ADIA | MATLAB script |
+|---|---|
+| X-Bridges state (block diagram, forward Euler) | the difference equations of the diagram in the during action; compared to 1e-5 because ADIA stores single |
+| Deep history junction | a history junction in every level |
+| Change trigger `when(go > 0)` | `hasChangedTo(go, 1)` on an input of 0 and 1 |
+| Range of a data item saturates | `min(max(...))` |
+| `a % b` | `a - a / b * b` |
+| Parameter | constant |
+| External signal between two ticks | not in the chart: a Stateflow chart with a sample time has no input events |
+
+**Difference found while preparing it.** A state with its own history junction that is entered through its parent (a default
+transition, the history of the parent, or as a region of a parallel state) starts with its default substate in ADIA; Stateflow uses the
+history junction in every entry that does not name a substate. ADIA follows UML here, where a history is used only by a transition that ends at it. The chart
+avoids the case; the engine is not changed.
