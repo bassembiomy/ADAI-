@@ -157,7 +157,23 @@ atomic subcharts, variable-size data, undirected or recursive broadcasts, Moore 
   arithmetic in the simulation, stores rounded down. Refused: expressions that may need more than 64 bits, `%`, int64 data, mappings
   to HIL and X-Bridges, AUTOSAR. FP-6 compares random expressions, `smRandomCharts` has two groups with fixed point.
 - Found in review by the random charts and corrected before the push: C stored the result of a function call that had faulted.
-- Next: WP-8.
+- 2026-12-26 **WP-8 done.** The safety manual lists what is really unsupported (hash of `certification_workproducts.md` alone
+  re-baselined for older charts; all code hashes unchanged). Help has a worked example per feature. `samples/stateflow/` holds one
+  project per feature, written by the app's Save (`scripts/make_stateflow_samples.mjs`). SysML v2 text and the system report show
+  chart data, enumerations and functions of charts that use them. `smRandomCharts` also exports charts with all features.
+- Found in WP-8 and corrected: Validate reported a syntax error for `elapsed(sec)` and `every(n, tick)`; a MISRA 10.8 finding in the
+  index of a chart with arrays and fixed point.
+- **Next: the user runs the MATLAB script (57 charts); a difference is a finding to correct.**
+
+### Known limits
+- Not supported: see "Not planned", arrays of enumerations, enumerations or arrays as function inputs, outputs and locals.
+- AUTOSAR refuses event actions, `send`, arrays and fixed point; HIL and X-Bridges mappings refuse arrays, enumerations, constants,
+  parameters and fixed point. HMI components cannot write an array.
+- Function tabs are not reopened with a project. The scope shows an enumeration as its number. Renaming a repository signal does not
+  change event actions; renaming a state changes `send()` but not `in()`.
+- SysML v2: transition order has no counterpart, so the model check warns about transitions of one state without exclusive guards;
+  the SysML v2 report does not show chart content.
+- Controls of the function editors are not in the live-UI help coverage.
 
 ### Design decisions of WP-0 / WP-1
 - Expression nodes keep their shape: `call.argument` stays and further arguments go to an optional `extraArguments`; the

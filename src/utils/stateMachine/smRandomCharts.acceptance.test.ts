@@ -6,7 +6,7 @@
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createGeneratedCodeTestWorkspace, type GeneratedCodeTestWorkspace } from '../generatedCodeTestWorkspace';
-import { F, J, L, M, S, T, TT, V, comparable, execute, front, simulate, type Op } from './smChartTestKit';
+import { F, J, L, M, S, T, TT, V, comparable, execute, front, misraFindings, runGeneratedTests, simulate, type Op } from './smChartTestKit';
 
 const COUNT = Number(process.env.SM_RANDOM_CHARTS ?? 25);
 const SEED = Number(process.env.SM_RANDOM_SEED ?? 20261225);
@@ -193,4 +193,19 @@ describe.each([['without new features', false, false, false, false, false, false
     }
     if (faulting) expect(faulted, 'charts that reached a fault').toBeGreaterThan(COUNT / 4);
   }, 60_000 + COUNT * 4_000);
+});
+
+/** SM_EXPORT_CHARTS=25 for more. */
+describe('all features in one chart', () => {
+  const EXPORTS = Number(process.env.SM_EXPORT_CHARTS ?? 4);
+  it('the generated unit tests pass and there is no mandatory or required MISRA finding', () => {
+    for (let k = 0, exported = 0; exported < EXPORTS; k += 1) {
+      const { model } = randomChart(31337 + k * 7919, true, k % 2 === 0, true, true, true, true);
+      if (front(model).ir === undefined) continue;
+      exported += 1;
+      const directory = join(workspace.directory, `export${k}`);
+      expect(runGeneratedTests(directory, model), `chart ${k}`).toMatch(/Summary: [1-9]\d* passed, 0 failed/);
+      expect(misraFindings(directory), `chart ${k}`).toEqual([]);
+    }
+  }, 60_000 + EXPORTS * 30_000);
 });
