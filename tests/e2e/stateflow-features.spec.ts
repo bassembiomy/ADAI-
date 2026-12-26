@@ -269,3 +269,24 @@ test('WP-6 an event action of a state', async ({ page }, info) => {
   await generated(page, 'production/sm_config.h');
   await expect(page.getByText(/SM_EVT_SIG_COIN/).first()).toBeVisible();
 });
+
+test('WP-7 a fixed-point variable', async ({ page }, info) => {
+  await openChart(page);
+  await addVariable(page, 'q');
+  const variables = page.getByTestId('statemachine-variables');
+  await variables.getByLabel('Type of q').selectOption('int16');
+  await variables.getByRole('button', { name: 'Details of q' }).click();
+  await variables.getByLabel('Fraction length').fill('8');
+  await expect(variables.getByText('fixdt(1,16,8)')).toBeVisible();
+  // Resolution and range, so that the user need not calculate them.
+  await expect(variables.getByText(/0\.00390625/)).toBeVisible();
+  await expect(variables.getByText(/127\.99609375/)).toBeVisible();
+  await page.screenshot({ path: info.outputPath('fixed-point.png') });
+  const saved = await saveAndReopen(page, info.outputPath('fixed.adia'));
+  expect(saved).toMatch(/requiredFeatures[^\]]*fixed-point/);
+  await variables.getByRole('button', { name: 'Details of q' }).click();
+  await expect(variables.getByLabel('Fraction length')).toHaveValue('8');
+  // No fraction for a type that cannot have one.
+  await variables.getByLabel('Type of q').selectOption('double');
+  await expect(variables.getByLabel('Fraction length')).toBeDisabled();
+});

@@ -56,7 +56,7 @@ describe('FT-2 a chart of a newer ADIA is refused, not run without the feature',
 describe('FT-3 every consumer of a chart has a decision for every feature', () => {
   it('supported, or refused with a message', () => {
     const consumers = ['simulation', 'c', 'autosar', 'hil', 'hmiRuntime', 'vlab', 'trmSim', 'sysmlv2Text', 'report', 'scope'];
-    expect(Object.keys(SM_FEATURES).sort()).toEqual(['arrays', 'change-detection', 'condition-actions', 'data-scope', 'enumerations', 'graphical-functions', 'math-functions', 'send', 'state-event-actions', 'state-queries', 'temporal-operators', 'truth-tables']);
+    expect(Object.keys(SM_FEATURES).sort()).toEqual(['arrays', 'change-detection', 'condition-actions', 'data-scope', 'enumerations', 'fixed-point', 'graphical-functions', 'math-functions', 'send', 'state-event-actions', 'state-queries', 'temporal-operators', 'truth-tables']);
     for (const [id, feature] of Object.entries(SM_FEATURES)) {
       expect(feature.name.length, id).toBeGreaterThan(3);
       expect(Object.keys(feature.consumers).sort(), id).toEqual([...consumers].sort());

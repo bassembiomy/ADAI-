@@ -115,6 +115,16 @@ export const eventChart = () => M(
   [V('people'), V('coins'), V('alarms')],
   [L('root', null, 'OR', ['P']), L('lp', 'P', 'AND', ['Control', 'Gate', 'Counter']), L('lc', 'Control', 'OR', ['Closed', 'Paid']), L('lg', 'Gate', 'OR', ['Locked', 'Open'])]);
 
+/** A PI controller in fixed point only. */
+export const fixedChart = () => M(
+  [S('Idle', { autostart: true, entry: 'out = 0; sum = 0;', during: 'error = set - temp;' }),
+    S('Control', { priority: 2, during: 'error = set - temp; sum = sum + error / 4; out = error * kp + sum * ki; peak = max(peak, out);' })],
+  [T('on', 'Idle', 'Control', { condition: 'error > band' }), T('off', 'Control', 'Idle', { condition: 'error < -band || temp / band > 70', action: 'n = n + 1;' })],
+  [V('temp', 'int16', '22', { fractionLength: 8, scope: 'input' }), V('set', 'int16', '22', { fractionLength: 8 }), V('error', 'int16', '0', { fractionLength: 7 }), V('sum', 'int32', '0', { fractionLength: 12 }),
+    V('out', 'uint8', '0', { fractionLength: 2, scope: 'output' }), V('peak', 'uint16', '0', { fractionLength: 2 }), V('kp', 'uint16', '3.3', { fractionLength: 10, scope: 'parameter' }), V('ki', 'uint16', '0.2', { fractionLength: 14, scope: 'parameter' }),
+    V('band', 'uint8', '0.5', { fractionLength: 4, scope: 'constant' }), V('n')],
+  [L('root', null, 'OR', ['Idle', 'Control'])]);
+
 const copy = <V0>(value: V0): V0 => JSON.parse(JSON.stringify(value)) as V0;
 export const generate = (model: unknown, options: Extra = {}) => generateMISRACCode(copy(model) as never, options as never);
 export const front = (model: unknown) => runSmFrontEnd(copy(model) as never);
@@ -161,6 +171,9 @@ export const simulate = (model: unknown, ops: readonly Op[]): Frame[] => {
 
 const STRICT = '-pedantic-errors -Wall -Wextra -Werror -DSM_TRACE_ENABLED -fsanitize=undefined,float-cast-overflow -fno-sanitize-recover=all';
 
+/** Fixed point: the stored integer is the real-world value times this. */
+const scaleOf = (entry: object): number => 2 ** ((entry as { fractionLength?: number }).fractionLength ?? 0);
+
 /** Constants and parameters stand outside the instance. */
 const memory = (entry: { cName: string; scope?: string }): string =>
   `${entry.scope === 'constant' ? 'SM_Constants' : entry.scope === 'parameter' ? 'SM_Parameters' : 'i.data'}.${entry.cName}`;
@@ -184,7 +197,10 @@ export const execute = (directory: string, model: unknown, ops: readonly Op[], s
     if (isEvent(op)) return [`  frame(SM_Dispatch(&i, SM_EVT_SIG_${op.event.toUpperCase()}));`];
     return [
       ...(op === 'tick' ? [] : Object.entries(op).map(([name, value]) =>
-        `  i.data.${variables.find((entry) => entry.name === name)!.cName} = ${cNumber(value)};`)),
+      {
+        const entry = variables.find((candidate) => candidate.name === name)!;
+        return `  i.data.${entry.cName} = ${cNumber(scaleOf(entry) === 1 ? value : Number(value) * scaleOf(entry))};`;
+      })),
       '  frame(SM_Step(&i, 10U));',
     ];
   });
@@ -194,7 +210,7 @@ export const execute = (directory: string, model: unknown, ops: readonly Op[], s
     'static void frame(SM_Error_t error)', '{',
     '  printf("\\t%d\\t", ((error != SM_ERR_NONE) || i.fault_latched || (i.error_status != SM_ERR_NONE)) ? 1 : 0);',
     ...states.map(({ id, enumName }) => `  if (SM_IsStateActive(&i, ${enumName})) { printf("${id},"); }`),
-    ...variables.flatMap((entry) => elementsOf(entry.name, entry).map(([text, at]) => `  printf("\\t${text}=%.17g", (double)${memory(entry)}${at});`)),
+    ...variables.flatMap((entry) => elementsOf(entry.name, entry).map(([text, at]) => `  printf("\\t${text}=%.17g", (double)${memory(entry)}${at}${scaleOf(entry) === 1 ? '' : ` / ${scaleOf(entry)}.0`});`)),
     '  printf("\\n");', '}',
     'int main(void)', '{', '  frame(SM_Init(&i));', '  SM_SetTraceSink(&i, sink);', ...steps, '  return 0;', '}', '',
   ].join('\n'));
