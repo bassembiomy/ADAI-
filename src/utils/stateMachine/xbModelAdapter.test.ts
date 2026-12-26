@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { adaptXBModel } from './xbModelAdapter';
+import { withXBMemoryPolicy } from './xbModel';
 
 const legacyModel = () => ({
   nodes: [{
@@ -186,5 +187,19 @@ describe('adaptXBModel', () => {
     expect(result.diagnostics).toContainEqual(expect.objectContaining({
       code: 'XB_MODEL_INVALID',
     }));
+  });
+});
+
+describe('withXBMemoryPolicy (State panel, "Block states on entry")', () => {
+  it('changes the memory policy and nothing else', () => {
+    const model = { ...legacyModel(), policy: { memory: 'reset' as const, numericFault: 'continue' as never }, solver: { kind: 'euler' as const, stepSeconds: 0.01 } };
+    const held = withXBMemoryPolicy(model, 'retain');
+    expect(held).toEqual({ ...model, mappings: [], policy: { memory: 'retain', numericFault: 'continue' } });
+    expect(withXBMemoryPolicy(held, 'reset')).toEqual({ ...model, mappings: [] });
+    expect(model.policy.memory).toBe('reset');
+  });
+
+  it('works for a state whose diagram was never opened', () => {
+    expect(withXBMemoryPolicy(undefined, 'retain')).toEqual({ nodes: [], edges: [], mappings: [], policy: { memory: 'retain', numericFault: 'escalate' } });
   });
 });

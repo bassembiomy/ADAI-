@@ -225,7 +225,8 @@ type, control-port defaults and the integrator methods are
 
 An X-Bridges model belongs to an ordinary state. Its default memory policy is
 `reset`: state slots initialize on every ordinary state entry. `retain` keeps
-the slots while the owner is inactive. Under `retain` the discrete
+the slots while the owner is inactive. The State panel sets the policy
+("Block states on entry": Reset or Held). Under `retain` the discrete
 sample-hit counter (the tick counter that decides on which ticks a discrete block runs) is
 part of that memory: it is frozen while the owning state is inactive, it does
 not advance during the ticks the owner is not executing, and it continues from

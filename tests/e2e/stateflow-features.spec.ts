@@ -320,3 +320,35 @@ for (const name of ['temporal', 'condition-actions', 'data-and-enumerations', 'f
     expect(errors).toEqual([]);
   });
 }
+
+test('X-Bridges state: block states on entry are Reset or Held, saved and reopened', async ({ page }, info) => {
+  await openChart(page);
+  const canvas = page.getByTestId('statemachine-canvas');
+  const box = (await canvas.boundingBox())!;
+  const select = async () => page.mouse.click(box.x + box.width * 0.25 + 30, box.y + box.height * 0.45 + 20);
+  await page.keyboard.press('Escape');
+  await select();
+  const policy = page.getByLabel('Block states on entry');
+  await expect(policy).toHaveCount(0);
+  await page.locator('#isXBridges').click();
+  await expect(policy).toHaveValue('reset');
+  await expect(policy.locator('option')).toHaveText([/^Reset/, /^Held.*Stateflow/]);
+  await policy.selectOption('retain');
+  await expect(policy).toHaveValue('retain');
+
+  const path = info.outputPath('held.adia');
+  const download = page.waitForEvent('download');
+  await page.getByTitle(/^Save/).first().click();
+  await (await download).saveAs(path);
+  expect(readFileSync(path, 'utf8')).toMatch(/"memory":\s*"retain"/);
+
+  await page.reload();
+  await closeWelcome(page);
+  await page.locator('input[type="file"][accept=".adia,.json"]').setInputFiles(path);
+  await page.getByTestId('diagram-workspace-tabs').getByText('Controller', { exact: true }).click();
+  await expect(canvas).toBeVisible();
+  await canvas.getByText(/State/).first().click();
+  await expect(policy).toHaveValue('retain');
+  await policy.selectOption('reset');
+  await expect(policy).toHaveValue('reset');
+});

@@ -129,7 +129,7 @@ import {
 } from './utils/stateMachine/smAppAdapter';
 import { serializeInlineScriptJson } from './utils/stateMachine/smInlineScriptSerialization';
 import { migrateStateMachineModel } from './utils/stateMachine/smModelMigration';
-import type { XBMappingV1 } from './utils/stateMachine/xbModel';
+import { withXBMemoryPolicy, type XBMappingV1 } from './utils/stateMachine/xbModel';
 import { embeddedSolverKind, type XSimulationSettings } from './engine/xbridges/simulationConfig';
 import {
   createXBBoundaryMapping,
@@ -18280,6 +18280,20 @@ const ADIA = () => {
 
                   {selectedState.isXBridges && (
                     <div className="space-y-3 p-3 bg-[#1a1a1a] rounded border border-[#f97316]/30">
+                      <div className="space-y-1">
+                        <Label htmlFor="xbMemoryPolicy" className="text-amber-400 font-bold">Block states on entry</Label>
+                        <select id="xbMemoryPolicy" data-help-feature="app-xb-memory-policy" data-help-source="src/App.tsx"
+                          title="What the integrators, delays and controllers of the diagram do when the state is entered again"
+                          value={selectedState.xBridgesModel?.policy?.memory ?? 'reset'}
+                          onChange={(e) => updateState(selectedState.id, {
+                            xBridgesModel: withXBMemoryPolicy(selectedState.xBridgesModel, e.target.value === 'retain' ? 'retain' : 'reset'),
+                          })}
+                          className="w-full h-7 bg-[#1a1a1a] border border-[#333] rounded text-[10px] px-1 text-amber-200"
+                        >
+                          <option value="reset">Reset: start from the initial values</option>
+                          <option value="retain">Held: continue from the last values (as Stateflow)</option>
+                        </select>
+                      </div>
                       <div className="flex justify-between items-center">
                         <Label className="text-amber-400 font-bold">Variable Mappings</Label>
                         <div className="flex gap-1">

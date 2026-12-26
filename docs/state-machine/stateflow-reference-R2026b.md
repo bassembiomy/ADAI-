@@ -188,9 +188,9 @@ s (a continuous state space or filter is used instead). Points seen while buildi
 2. RATE_LIMITER with inherited sample time: its first step moves by rate times step; D12 holds on the canvas only.
 3. Continuous PID with clamping: the decision of the step before.
 
-One difference stays: ADIA starts a diagram again at every entry (memory policy `reset`, which the application writes); Stateflow holds it.
-The file format has the held policy (`retain`), and with it the steps of the small chart are the ones measured in Stateflow. ADIA has no
-control for it in its user interface.
+Reset or held is a choice of the state: State panel, "Block states on entry". **Reset** (the default, and what every older file has) starts the
+diagram again at every entry; **Held** continues from the last values, as Stateflow always does in a Simulink based state. With Held the steps
+of the small chart are the ones measured in Stateflow.
 
 `SM500_Showcase.adia`, `XB_Showcase.adia` and both scripts are made again with the new timing.
 

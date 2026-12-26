@@ -72,6 +72,21 @@ export interface XBLegacyXBridgesModel extends Partial<
   simulation?: XSimulationSettings;
 }
 
+/**
+ * State panel "Block states on entry": `reset` starts the blocks from their initial values at every entry of the state,
+ * `retain` holds them while the state is not active, as Stateflow does in a Simulink based state.
+ */
+export const withXBMemoryPolicy = (
+  model: XBPersistedModelV1 | XBLegacyXBridgesModel | undefined,
+  memory: XBMemoryPolicy,
+): XBLegacyXBridgesModel => ({
+  ...model,
+  nodes: Array.from(model?.nodes ?? []),
+  edges: Array.from(model?.edges ?? []),
+  mappings: Array.from(model?.mappings ?? []),
+  policy: { numericFault: model?.policy?.numericFault ?? 'escalate', memory },
+});
+
 import type { XBEmbeddedLimits } from './xbEmbeddedProfile';
 
 /** Static limits and optional libraries supplied by an embedded target. */

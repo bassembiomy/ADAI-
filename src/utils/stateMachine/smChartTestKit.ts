@@ -163,7 +163,7 @@ export const simulate = (model: unknown, ops: readonly Op[]): Frame[] => {
       if (op !== 'tick') {
         for (const [name, value] of Object.entries(op)) runtime.data[variables.find((entry) => entry.name === name)!.id] = value;
       }
-      frames.push(frame(stepRuntime(runtime, 10)));
+      frames.push(frame(stepRuntime(runtime, ir.tickMs)));
     }
   }
   return frames;
@@ -201,7 +201,7 @@ export const execute = (directory: string, model: unknown, ops: readonly Op[], s
         const entry = variables.find((candidate) => candidate.name === name)!;
         return `  i.data.${entry.cName} = ${cNumber(scaleOf(entry) === 1 ? value : Number(value) * scaleOf(entry))};`;
       })),
-      '  frame(SM_Step(&i, 10U));',
+      '  frame(SM_Step(&i, SM_TICK_MS));',
     ];
   });
   writeFileSync(join(directory, 'main.c'), [
