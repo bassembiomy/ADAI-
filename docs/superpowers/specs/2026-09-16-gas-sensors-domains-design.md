@@ -2,20 +2,20 @@
 
 ## Goal
 
-إضافة حساسي ضغط وتدفق إلى مكتبة Gas، وتصحيح Domains، وإزالة واجهات Gas غير القابلة للاختبار حاليًا.
+Add a pressure sensor and a flow sensor to the Gas library, correct the Domains, and remove Gas interfaces that cannot be tested at present.
 
 ## Scope
 
-- `gas_pressure_sensor`: منفذ Gas واحد `p` ومنفذ Physical واحد `out`; فرع تدفق صفري وإشارة خرج تساوي ضغط العقدة.
-- `gas_flow_sensor`: منفذا Gas (`p`, `n`) ومنفذ Physical (`out`); فرع تدفق يمرر الخط دون هبوط ضغط، وإشارة الخرج تساوي التدفق.
-- تصحيح Domains وفق جدول الطلب، مع إبقاء `h` في المحوّلات Gas وتصحيح `r/c` إلى المجال الميكانيكي المناسب.
-- حذف `h` من `gas_pipe` ووصف البلوك كأنبوب مقاومة ضغط فقط.
-- حذف `gas_properties` من مكتبة Gas لأن `R` و`gamma` غير مرتبطين حاليًا بالـDAE.
+- `gas_pressure_sensor`: one Gas port `p` and one Physical port `out`; a zero-flow branch and an output signal equal to the node pressure.
+- `gas_flow_sensor`: two Gas ports (`p`, `n`) and one Physical port (`out`); a flow branch that passes the line without a pressure drop, and an output signal equal to the flow.
+- Correct the Domains according to the table of the request, keeping `h` in the Gas converters and correcting `r/c` to the appropriate mechanical domain.
+- Remove `h` from `gas_pipe` and describe the block as a pressure-resistance pipe only.
+- Remove `gas_properties` from the Gas library, because `R` and `gamma` are not connected to the DAE at present.
 
 ## Architecture and equations
 
-تظل تعريفات الواجهة في `vlabLibrary.ts` مصدر الشكل والـDomains، بينما يضيف `DAEAssembler.ts` فروعًا للحساسات. حساس الضغط لا يضيف فرعًا؛ يفرض `mass_flow = 0` ويصدر `P(p)`. حساس التدفق يضيف فرعًا بين `p/n`، وتُضاف مساواة الضغط المثالي وإشارة `mdot` إلى خرج Physical وفق آلية إشارات الـDAE الحالية.
+The interface definitions in `vlabLibrary.ts` stay the source of the shape and the Domains, while `DAEAssembler.ts` adds branches for the sensors. The pressure sensor adds no branch; it imposes `mass_flow = 0` and outputs `P(p)`. The flow sensor adds a branch between `p/n`; the ideal pressure equality and the `mdot` signal are added to the Physical output through the current signal mechanism of the DAE.
 
 ## Verification
 
-اختبارات المكتبة تتحقق من وجود البلوكين، أسماء المنافذ، Domains، الوحدات، والمعادلات النصية. اختبارات محرك V-Lab تتحقق من أن حساس الضغط لا يسحب تدفقًا وأن حساس التدفق يمرر تدفقًا دون مقاومة، مع تشغيل مجموعة اختبارات V-Lab وTypeScript.
+The library tests check that both blocks exist, and their port names, Domains, units and text equations. The V-Lab engine tests check that the pressure sensor draws no flow and that the flow sensor passes flow without resistance, along with the V-Lab test suite and TypeScript.
