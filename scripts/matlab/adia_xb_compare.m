@@ -170,6 +170,11 @@ function notes = build_diagram(path, name, ins, outs)
         if strcmp(lib, 'built-in/Subsystem')
             params = {};
         end
+        if contains(lib, 'State-Space') || contains(lib, 'Transfer Fcn')
+            % The sizes of the matrices belong together: one after the other, the block refuses them.
+            set_together(block, params);
+            params = {};
+        end
         for n = 1:2:numel(params)
             note = set_one(block, params{n}, params{n + 1});
             if ~isempty(note)
@@ -188,6 +193,20 @@ function notes = build_diagram(path, name, ins, outs)
         end
         add_line(owner, from, to, 'autorouting', 'on');
     end
+end
+
+function set_together(block, params)
+    known = fieldnames(get_param(block, 'DialogParameters'));
+    for n = 1:2:numel(params)
+        names = strsplit(params{n}, '|');
+        found = names(ismember(lower(names), lower(known)));
+        if ~isempty(found)
+            params{n} = found{1};
+        else
+            params{n} = names{1};
+        end
+    end
+    set_param(block, params{:});
 end
 
 % A name such as 'A|B' tries A, then B: some parameters changed their name between releases.
@@ -217,12 +236,22 @@ function text = full_message(err)
     text = text(1:min(end, 1500));
 end
 
-% ---- the same diagram as a Simulink based state of a real Stateflow chart: in which ticks does it run, and what is reset?
+% ---- a diagram as a Simulink based state of a real Stateflow chart: in which ticks does it run, and what is reset?
 % Rest (3 ticks) -> Run (5 ticks) -> Rest. Run holds a forward Euler Discrete-Time Integrator of the constant 100 from 0,
 % so that its output counts the steps of the diagram: 0, 1, 2 ... A difference here is a difference of timing, not of a block.
+% Three charts: the states of the diagram are held (the default of Simulink), are reset, and are reset with Run as first state.
 function text = state_in_chart(folder)
-    mdl = 'adia_xb_state_in_chart';
     text = sprintf('SIMULINK BASED STATE (information, does not count above)\n');
+    adia = timing_text();
+    names = {'held', 'reset', 'reset, Run is the first state'};
+    for k = 1:3
+        text = [text sprintf('%s\n%s  ADIA      %s\n', names{k}, timing_chart(folder, k), adia{k})]; %#ok<AGROW>
+    end
+end
+
+function text = timing_chart(folder, variant)
+    mdl = sprintf('adia_xb_state_in_chart_%d', variant);
+    text = '';
     try
         if isempty(ver('stateflow'))
             error('Stateflow is not installed.');
@@ -253,6 +282,10 @@ function text = state_in_chart(folder)
         for k = 1:numel(old)
             delete_block(old{k});
         end
+        if variant > 1
+            port = find_system(inside, 'SearchDepth', 1, 'LookUnderMasks', 'all', 'FollowLinks', 'on', 'BlockType', 'ActionPort');
+            set_param(port{1}, 'InitializeStates', 'reset');
+        end
         add_block('simulink/Sources/Constant', [inside '/Hundred'], 'Value', '100');
         add_block('simulink/Discrete/Discrete-Time Integrator', [inside '/Count'], 'SampleTime', '-1');
         add_block('simulink/Sinks/Out1', [inside '/y']);
@@ -260,6 +293,10 @@ function text = state_in_chart(folder)
         add_line(inside, 'Count/1', 'y/1');
         labels = {'', '[after(3, tick)]{active = 1;}', '[after(5, tick)]'};
         ends = {[], rest; rest, state; state, rest};
+        if variant == 3
+            labels{1} = '{active = 1;}';
+            ends{1, 2} = state;
+        end
         for k = 1:3
             t = Stateflow.Transition(ch);
             if ~isempty(ends{k, 1})
@@ -268,7 +305,7 @@ function text = state_in_chart(folder)
             t.Destination = ends{k, 2};
             if k == 1
                 t.DestinationOClock = 0;
-                t.SourceEndPoint = [150 40];
+                t.SourceEndPoint = [ends{1, 2}.Position(1) + 100, 40];
             elseif k == 2
                 t.SourceOClock = 3;
                 t.DestinationOClock = 9;
@@ -284,11 +321,10 @@ function text = state_in_chart(folder)
         end
         save_system(mdl, fullfile(folder, [mdl '.slx']));
         simout = sim(mdl, 'ReturnWorkspaceOutputs', 'on');
-        text = [text sprintf('active    %s\nStateflow %s\n', mat2str(double(simout.get('o_active'))'), mat2str(double(simout.get('o_y'))', 6))];
+        text = [text sprintf('  active    %s\n  Stateflow %s\n', mat2str(double(simout.get('o_active'))'), mat2str(double(simout.get('o_y'))', 6))];
     catch err
-        text = [text sprintf('not run: %s\n', full_message(err))];
+        text = [text sprintf('  not run: %s\n', full_message(err))];
     end
-    text = [text sprintf('ADIA      %s\n', timing_text())];
     close_model(mdl);
 end
 
@@ -733,5 +769,5 @@ v.n = struct('type', 'int32', 'data', [0 999 -3975 1024 -3950 1049 -3925 1074 -3
 end
 
 function text = timing_text()
-text = '[0 0 0 0 0 1 2 3 3 3 3 3 0 1 2 3 3 3 3 3]';
+text = {'[0 0 0 0 0 1 2 3 3 3 3 3 4 5 6 7 7 7 7 7]', '[0 0 0 0 0 1 2 3 3 3 3 3 0 1 2 3 3 3 3 3]', '[0 0 1 2 3 3 3 3 3 0 1 2 3 3 3 3 3 0 1 2]'};
 end

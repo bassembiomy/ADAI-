@@ -61,8 +61,8 @@ const rowsOf = (diagram: Diagram): { blocks: string[]; lines: string[] } => {
   return { blocks, lines };
 };
 
-/** Rest for 3 ticks, Run for 5: the same chart as state_in_chart of the script. */
-export const matlabScript = (frames: readonly Frame[], timing: readonly number[]): string => {
+/** `timing`: ADIA's values for the three charts of timing_chart. */
+export const matlabScript = (frames: readonly Frame[], timing: ReadonlyArray<readonly number[]>): string => {
   const template = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'xb_template.m'), 'utf8');
   const table = (name: string, rows: string[]) => [`function r = ${name}()`, 'r = {', ...rows.map((text) => `    ${text}`), '    };', 'end', ''];
   const width = Math.max(...diagrams.map((diagram) => diagram.outs.length));
@@ -76,6 +76,6 @@ export const matlabScript = (frames: readonly Frame[], timing: readonly number[]
     ...table('block_rows', parts.flatMap((part) => part.blocks)), ...table('line_rows', parts.flatMap((part) => part.lines)),
     'function v = input_values()', ...data.filter((item) => item.scope === 'input').map(({ name, type }) =>
       `v.${name} = struct('type', ${quote(type === 'bool' ? 'boolean' : type === 'single' ? 'double' : type)}, 'data', ${numbers(inputs.map((entry) => entry[name as keyof typeof entry]))});`), 'end', '',
-    'function text = timing_text()', `text = '[${timing.join(' ')}]';`, 'end',
+    'function text = timing_text()', `text = ${list(timing.map((values) => `[${values.join(' ')}]`))};`, 'end',
   ].join('\n'));
 };

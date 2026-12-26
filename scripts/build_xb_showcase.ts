@@ -120,8 +120,8 @@ writeFileSync(OUT, `${JSON.stringify(createUnifiedProjectPayload({
 console.log(`wrote ${OUT}`);
 const script = resolve(ROOT, 'scripts/matlab/adia_xb_compare.m');
 // The small chart of the last part of the script: in which ticks a diagram runs.
-const timing = (() => {
-  const state = (name: string, at: number, xb?: Diagram) => ({ ...states[0], id: name, name, parentId: 'root', isParallel: false, autostart: at === 0, priority: at + 1, entry: '', ...(xb ? { isXBridges: true, xBridgesModel: xbModel(xb) } : {}) });
+const timing = [['retain', 0], ['reset', 0], ['reset', 1]].map(([memory, first]) => {
+  const state = (name: string, at: number, xb?: Diagram) => ({ ...states[0], id: name, name, parentId: 'root', isParallel: false, autostart: at === first, priority: at + 1, entry: '', ...(xb ? { isXBridges: true, xBridgesModel: { ...xbModel(xb), policy: { memory, numericFault: 'escalate' } } } : {}) });
   const count: Diagram = { name: 'Run', parent: '', title: '', ins: [], outs: ['tz_first'], blocks: [
     { id: 'Hundred', type: 'Constant', params: { value: 100 }, ins: [], outs: ['out'], sl: { lib: '' } },
     { id: 'Count', type: 'INTEGRATOR_DISCRETE', params: { method: 'forward_euler', sample_time: STEP, initial_condition: 0 }, ins: ['u'], outs: ['y'], sl: { lib: '' } }], wires: [['Hundred.out', 'Count.u'], ['Count.y', 'tz_first']] };
@@ -129,6 +129,6 @@ const timing = (() => {
   return simulate({ schemaVersion: 5, ...chart, states: [state('Rest', 0), state('Run', 1, count)], junctions: [], transitions: [arrow('a', 'Rest', 'Run', 3), arrow('b', 'Run', 'Rest', 5)],
     variables: variables.filter((item) => item.name === 'tz_first'), layers: [{ id: 'root', name: 'Root', parentStateId: null, stateIds: ['Rest', 'Run'], junctionIds: [], transitionIds: ['a', 'b'], decomposition: 'OR' }] },
   Array(19).fill('tick')).map((frame) => frame.values.tz_first);
-})();
+});
 writeFileSync(script, matlabScript(frames, timing));
 console.log(`wrote ${script}`);

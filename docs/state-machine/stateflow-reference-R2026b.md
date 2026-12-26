@@ -148,7 +148,7 @@ enabled subsystem (0.01 s, `ode1`, states reset at each activation) and compares
 
 Checked in ADIA: every diagram runs in at least two activations; simulation and compiled C are equal up to the last digit of single;
 the values of 7 diagrams follow the equations of the Simulink documentation, written independently (`xbShowcase.acceptance.test.ts`); the
-app validates the file, generates its code and saved it. **The run in Simulink is still to be done.**
+app validates the file, generates its code and saved it. The runs in Simulink are below.
 
 What the chart cannot hold, because ADIA has no code generation for it in a state: a lookup table and a continuous transfer function in
 s (a continuous state space or filter is used instead). Points seen while building it:
@@ -157,5 +157,19 @@ s (a continuous state space or filter is used instead). Points seen while buildi
   Simulink accepts that. The chart uses a SumElements block after it.
 - A chart variable of type `double` cannot be mapped to a diagram in a state; the inputs are `single`.
 - The simulation of a continuous PID differs from the C in the last digit of single (at most 4.8e-7).
-- A diagram makes no step in the tick in which its state is entered. The last part of the script asks Stateflow in which ticks a
-  Simulink based state runs.
+- A diagram makes no step in the tick in which its state is entered; the last part of the script compares that with a
+  Simulink based state.
+
+**First run in Simulink (R2026b Update 2, 2026-12-26): 14 diagrams same, 1 different, 3 not run; 5,682 values compared.**
+
+- Not run (TransferZ, ContinuousBlocks, ContinuousPid): a fault of the script, which set the matrices of a block one after the other. It
+  now sets them together.
+- **Different: RATE_LIMITER with inherited sample time.** ADIA gives the initial condition in the first step of every activation (decision
+  D12: no time has elapsed); Simulink limits by one step of 0.01 s when the activation is not at time 0. 87 of 186 steps differ, at most
+  0.06 (one step of the falling rate). With an explicit sample time the block is the same.
+- **Different: the first step of a diagram.** Stateflow runs a Simulink based state already in the tick in which it is entered; ADIA starts
+  one tick later. In 5 active ticks Stateflow makes 5 steps, ADIA 4.
+- Not a difference: Stateflow kept the block states at the second activation. That is the setting of the action port (held or reset);
+  ADIA has the same choice in the memory policy of the state, and the application writes reset. The next run measures both settings.
+
+Both differences are open: no engine change is made before the user decides, because the first step changes the results of existing charts.
