@@ -4,7 +4,7 @@ import type { ResolvedSMVerificationConfig } from './smSemanticModel';
 import type { ActivityEvidence, CommandEvidence } from './smVerificationEvidence';
 import { runTool } from './smToolRunner';
 import { compileHostPackage } from './smCHarness';
-import { COVERAGE_JUSTIFICATIONS, isJustifiedGap } from './smCoverageJustifications';
+import { justificationOf } from './smCoverageJustifications';
 
 export interface UncoveredCode {
   file: string;
@@ -31,9 +31,13 @@ export interface CoverageDetails {
   justified?: readonly JustifiedCode[];
 }
 
+/** The reason a gap is accepted for this chart or project, beyond the ones that hold for every chart; else null. */
+export type GapJustifier = (gap: UncoveredCode) => string | null;
+
 export interface CoverageParseOptions {
   verification: ResolvedSMVerificationConfig;
   safetyMode: boolean;
+  justify?: GapJustifier;
 }
 
 export interface CoverageRunRequest {
@@ -42,6 +46,9 @@ export interface CoverageRunRequest {
   safetyMode: boolean;
   compiler?: string;
   timeoutMs?: number;
+  /** Preprocessor symbols of the coverage builds besides ADIA_TESTING. */
+  defines?: readonly string[];
+  justify?: GapJustifier;
 }
 
 const isProductionFile = (file: string): boolean => {
@@ -72,6 +79,7 @@ const metricEvidence = (
   total: number,
   threshold: number,
   uncovered: readonly UncoveredCode[],
+  justify: GapJustifier = () => null,
 ): ActivityEvidence<CoverageDetails> => {
   if (total === 0) {
     return {
@@ -83,11 +91,13 @@ const metricEvidence = (
     };
   }
   const percent = (covered / total) * 100;
-  const open = uncovered.filter((gap) => !isJustifiedGap(gap));
-  const justified: JustifiedCode[] = uncovered.filter(isJustifiedGap).map((gap) => ({
-    ...gap,
-    justification: COVERAGE_JUSTIFICATIONS.find((entry) => entry.functionName === gap.functionName)!.reason,
-  }));
+  const open: UncoveredCode[] = [];
+  const justified: JustifiedCode[] = [];
+  for (const gap of uncovered) {
+    const justification = justificationOf(gap) ?? justify(gap);
+    if (justification === null) open.push(gap);
+    else justified.push({ ...gap, justification });
+  }
   const meetsRaw = percent >= threshold;
   // Every item that was not covered must be one of the justified ones; a report without the list proves nothing.
   const allJustified = !meetsRaw && open.length === 0 && justified.length === total - covered;
@@ -100,7 +110,7 @@ const metricEvidence = (
       ? `${measured} meets target threshold ${threshold}%`
       : allJustified
         ? `${measured} is below threshold ${threshold}%; passed with justification: all ${justified.length} uncovered `
-          + `items are justified defensive code (${functions}) and are not counted as covered`
+          + `items are justified (${functions}) and are not counted as covered`
         : `${measured} is below threshold ${threshold}%`
           + (justified.length > 0 ? `; ${justified.length} justified and ${open.length} unjustified uncovered items` : ''),
     command: null,
@@ -181,9 +191,9 @@ export const parseGcovJson = (
 
   return {
     statement: metricEvidence('statement-coverage', 'Statement', coveredLines, merged.size,
-      options.verification.statementCoverageTarget, uncoveredStatements),
+      options.verification.statementCoverageTarget, uncoveredStatements, options.justify),
     branch: metricEvidence('branch-coverage', 'Branch', coveredBranches, totalBranches,
-      options.verification.branchCoverageTarget, uncoveredBranches),
+      options.verification.branchCoverageTarget, uncoveredBranches, options.justify),
     mcdc: mcdcWithout(options.verification.requireMcdc,
       'MC/DC coverage is required, but gcov does not measure MC/DC (not supported); clang source-based coverage is needed'),
   };
@@ -250,7 +260,7 @@ export const parseLlvmCovJson = (
   const mcdc = !options.verification.requireMcdc || totals.mcdc[1] === 0
     ? mcdcWithout(options.verification.requireMcdc,
       'MC/DC coverage not measured: llvm-cov reported no MC/DC decision for the production code')
-    : metricEvidence('mcdc-coverage', 'MC/DC', totals.mcdc[0], totals.mcdc[1], 100, uncovered);
+    : metricEvidence('mcdc-coverage', 'MC/DC', totals.mcdc[0], totals.mcdc[1], 100, uncovered, options.justify);
 
   return {
     statement: metricEvidence('statement-coverage', 'Statement', totals.lines[0], totals.lines[1],
@@ -313,6 +323,7 @@ const measureClangMcdc = async (request: CoverageRunRequest): Promise<ActivityEv
     packageDirectory: cwd,
     cStandard: request.verification.cStandard,
     compiler: clang.name,
+    defines: request.defines,
     // Coverage build only: warnings are judged by the host-compilation gate.
     extraFlags: ['-Wno-error', '-fprofile-instr-generate', '-fcoverage-mapping', '-fcoverage-mcdc', '-O0'],
     executableName: 'mcdc_test_runner.exe',
@@ -391,6 +402,7 @@ export const measureCoverage = async (
     packageDirectory: directory,
     cStandard: request.verification.cStandard,
     compiler: request.compiler,
+    defines: request.defines,
     extraFlags: ['--coverage', '-O0'],
     executableName: 'coverage_test_runner.exe',
   });

@@ -1298,6 +1298,8 @@ export const compileHostPackage = async (
     cwd: request.packageDirectory,
     versionArgs: ['--version'],
     inputFiles: sources,
+    // A chart of some hundred states with all its test cases takes a sanitizer build more than the default.
+    timeoutMs: 300_000,
   });
 
   if (!toolResult.available) {

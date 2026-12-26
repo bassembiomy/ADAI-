@@ -5,6 +5,7 @@ import type { SemanticModel } from './smSemanticModel';
 import type { SMVerificationVector } from './smReferenceInterpreter';
 import { generateCArtifacts } from './smCGenerator';
 import { buildSMTestManifest } from './smTestPlanBuilder';
+import { deserializeSMTestManifest } from './smTestManifest';
 import {
   type ActivityEvidence,
   type VerificationActivity,
@@ -32,12 +33,13 @@ import {
   type CoverageRunRequest,
   type SMCoverageAdapter,
 } from './smCoverageRunner';
+import { reviewGaps, type ProjectJustification } from './smCoverageJustifications';
 import { createGeneratedCodeTestWorkspace } from '../generatedCodeTestWorkspace';
 
 export interface SMHostVerificationAdapter {
-  compile(request: { packageDirectory: string; standard?: any }): Promise<ActivityEvidence>;
+  compile(request: { packageDirectory: string; standard?: any; defines?: string[] }): Promise<ActivityEvidence>;
   runTests(request: { packageDirectory: string }): Promise<ActivityEvidence>;
-  runSanitizers(request: { packageDirectory: string; standard?: any }): Promise<ActivityEvidence>;
+  runSanitizers(request: { packageDirectory: string; standard?: any; defines?: string[] }): Promise<ActivityEvidence>;
 }
 
 export type { SMCoverageAdapter };
@@ -55,6 +57,13 @@ export interface SMVerificationRequest {
   outputDirectory: string;
   vectors?: readonly SMVerificationVector[];
   adapters: SMVerificationAdapters;
+  /**
+   * Adds the cases of smDirectedTests and builds the tests with the trace sink, so that the order of the actions is
+   * compared too and faults can be injected.
+   */
+  directedTests?: boolean;
+  /** Reviewed coverage gaps of this project. */
+  justifications?: readonly ProjectJustification[];
 }
 
 export function createDefaultAdapters(): SMVerificationAdapters {
@@ -189,9 +198,11 @@ export async function runVerificationPipeline(
   // Gate 2: Semantic Validation
   const rootLayer = ir.layers?.[ir.rootLayerId];
   const rootStates = rootLayer ? rootLayer.children.map((id) => ir.states[id]) : [];
-  const anyRootAutostart = rootStates.some((s) => s?.id && rootLayer?.defaultEntryId === s.id);
+  // A parallel root enters all of its states, so it names no default state.
+  const rootCanStart = rootLayer?.decomposition === 'AND'
+    || rootStates.some((s) => s?.id && rootLayer?.defaultEntryId === s.id);
 
-  if (rootStates.length > 0 && !anyRootAutostart) {
+  if (rootStates.length > 0 && !rootCanStart) {
     activities['semantic'] = {
       activity: 'semantic',
       status: 'FAIL',
@@ -213,12 +224,14 @@ export async function runVerificationPipeline(
 
   // Gate 3: Test Generation
   try {
-    const manifest = buildSMTestManifest(ir);
     const artifacts = generateCArtifacts(ir, {
       includeVerificationPackage: true,
+      directedTests: request.directedTests,
       reportSourceFiles: [],
     });
 
+    const packaged = artifacts.files.find((file) => file.name === 'verification/test_manifest.json');
+    const manifest = packaged === undefined ? buildSMTestManifest(ir) : deserializeSMTestManifest(packaged.content);
     for (const file of artifacts.files) {
       const fullPath = path.join(outputDirectory, file.name);
       fs.mkdirSync(path.dirname(fullPath), { recursive: true });
@@ -248,7 +261,9 @@ export async function runVerificationPipeline(
   writeBundle();
 
   // Gate 4: Host Compilation
+  const defines = request.directedTests === true ? { defines: ['SM_TRACE_ENABLED'] } : {};
   const compileResult = await adapters.host.compile({
+    ...defines,
     packageDirectory: outputDirectory,
     standard: ir.verification?.cStandard ?? 'c11',
   });
@@ -270,11 +285,17 @@ export async function runVerificationPipeline(
     writeBundle();
 
     // Gate 6: Sanitizers
-    activities['sanitizers'] = await adapters.host.runSanitizers({ packageDirectory: outputDirectory, standard: ir.verification?.cStandard ?? 'c11' });
+    activities['sanitizers'] = await adapters.host.runSanitizers({ ...defines, packageDirectory: outputDirectory, standard: ir.verification?.cStandard ?? 'c11' });
     writeBundle();
 
     // Gate 7: Coverage
+    const review = reviewGaps(ir, request.justifications ?? [], (file) => {
+      const name = path.isAbsolute(file) ? file : path.join(outputDirectory, file);
+      return fs.existsSync(name) ? fs.readFileSync(name, 'utf8') : null;
+    });
     const cov = await adapters.coverage.measureCoverage({
+      ...defines,
+      justify: review.justify,
       packageDirectory: outputDirectory,
       verification: ir.verification,
       safetyMode: ir.safetyMode,
@@ -289,6 +310,15 @@ export async function runVerificationPipeline(
         'mcdc-coverage',
         'MC/DC coverage not required by the verification settings (requireMcdc is off)',
       );
+    }
+    const unused = review.unused();
+    if (unused.length > 0) {
+      const names = unused.map((entry) => `${entry.functionName}: ${entry.code.trim()}`).join('; ');
+      activities['branch-coverage'] = {
+        ...activities['branch-coverage'],
+        status: 'FAIL',
+        summary: `${activities['branch-coverage'].summary}; ${unused.length} justification(s) match no uncovered code, remove them: ${names}`,
+      };
     }
     writeBundle();
 

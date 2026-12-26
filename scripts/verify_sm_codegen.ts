@@ -12,6 +12,14 @@ import {
 import { createGeneratedCodeTestWorkspace } from '../src/utils/generatedCodeTestWorkspace';
 import { analyzeSemanticModel } from '../src/utils/smAnalysisEngine';
 import { renderTestingReport } from '../src/utils/stateMachine/smReports';
+import {
+  parseProjectJustifications,
+  type ProjectJustification,
+  type ProjectJustificationFile,
+} from '../src/utils/stateMachine/smCoverageJustifications';
+import { renderIntegrationGuide } from '../src/utils/stateMachine/smIntegrationGuide';
+import type { UncoveredCode } from '../src/utils/stateMachine/smCoverageRunner';
+import { getDefaultTargetRegistry } from '../src/engine/targetPacks/defaultTargetPacks';
 import type { LegacyStateMachineModel } from '../src/utils/stateMachine/smModel';
 import type {
   VerificationActivity,
@@ -93,10 +101,47 @@ export const decideRelease = (
   return { accepted: reasons.length === 0, reasons, handedOver };
 };
 
+/** The tools of a model that names none of its own. */
+export const DEFAULT_STATIC_ANALYSIS_TOOL = 'clang-tidy';
+export const DEFAULT_MISRA_TOOL = 'cppcheck-misra';
+
+export const USAGE = `Usage: npm run verify:sm:codegen -- [options]
+  --model <file.adia>            the project to verify (default: the reviewed release fixture)
+  --output <folder>              where the package, INTEGRATION_GUIDE.md, the test report and the evidence are written
+  --target <id>                  also compile for this microcontroller: ${getDefaultTargetRegistry().getAllTargetIds().join(', ')}
+  --mcdc                         require 100 % MC/DC coverage too (needs clang 18 or later)
+  --justifications <file.json>   reviewed reasons for the code that no test can reach
+  --write-justifications <file>  write the open coverage gaps as such a file, with the reasons left empty
+  --help                         this text
+clang-tidy and cppcheck (MISRA C:2012 addon) always run.`;
+
+/** The gaps the run left open, as a justification file to be reviewed and filled in. */
+export const justificationTemplate = (
+  modelHash: string,
+  activities: Readonly<Record<string, { details?: unknown }>>,
+  packageDirectory: string,
+  kept: readonly ProjectJustification[] = [],
+): ProjectJustificationFile => {
+  const entries: ProjectJustification[] = [...kept];
+  for (const name of ['statement-coverage', 'branch-coverage', 'mcdc-coverage']) {
+    const gaps = (activities[name]?.details as { uncovered?: readonly UncoveredCode[] } | undefined)?.uncovered ?? [];
+    for (const gap of gaps) {
+      const file = resolve(packageDirectory, gap.file);
+      const code = existsSync(file) ? (readFileSync(file, 'utf-8').split('\n')[gap.line - 1] ?? '').trim() : '';
+      if (entries.some((entry) => entry.functionName === gap.functionName && entry.kind === gap.kind && entry.code === code)) continue;
+      entries.push({ functionName: gap.functionName, kind: gap.kind, code, reason: '', reviewedBy: '' });
+    }
+  }
+  return { schemaVersion: 1, modelHash, entries };
+};
+
 export interface VerifySmCodegenOptions {
   modelPath?: string;
   outputDir?: string;
   targetId?: string;
+  requireMcdc?: boolean;
+  justificationsPath?: string;
+  writeJustificationsPath?: string;
   log?: (message: string) => void;
   error?: (message: string) => void;
 }
@@ -112,6 +157,10 @@ export const runVerifySmCodegen = async (
   let outputDir = customOptions?.outputDir;
   let targetId = customOptions?.targetId;
 
+  let requireMcdc = customOptions?.requireMcdc ?? false;
+  let justificationsPath = customOptions?.justificationsPath;
+  let writeJustificationsPath = customOptions?.writeJustificationsPath;
+
   for (let i = 0; i < rawArgs.length; i++) {
     if (rawArgs[i] === '--model' && i + 1 < rawArgs.length) {
       modelPath = rawArgs[++i];
@@ -119,7 +168,24 @@ export const runVerifySmCodegen = async (
       outputDir = rawArgs[++i];
     } else if (rawArgs[i] === '--target' && i + 1 < rawArgs.length) {
       targetId = rawArgs[++i];
+    } else if (rawArgs[i] === '--justifications' && i + 1 < rawArgs.length) {
+      justificationsPath = rawArgs[++i];
+    } else if (rawArgs[i] === '--write-justifications' && i + 1 < rawArgs.length) {
+      writeJustificationsPath = rawArgs[++i];
+    } else if (rawArgs[i] === '--mcdc') {
+      requireMcdc = true;
+    } else if (rawArgs[i] === '--help') {
+      log(USAGE);
+      return 0;
+    } else {
+      errLog(`[FAIL] Unknown or incomplete option: ${rawArgs[i]}\n${USAGE}`);
+      return 1;
     }
+  }
+  const targets = getDefaultTargetRegistry().getAllTargetIds();
+  if (targetId && !targets.includes(targetId)) {
+    errLog(`[FAIL] Unknown target: ${targetId}. Known targets: ${targets.join(', ')}`);
+    return 1;
   }
 
   log('=== ADIA State Machine Code Verification Pipeline ===');
@@ -155,15 +221,34 @@ export const runVerifySmCodegen = async (
     return 1;
   }
 
-  const ir = targetId
-    ? {
-        ...built.ir,
-        verification: {
-          ...built.ir.verification,
-          targetId,
-        },
-      }
-    : built.ir;
+  const settings = built.ir.verification;
+  const ir = {
+    ...built.ir,
+    verification: {
+      ...settings,
+      targetId: targetId ?? settings.targetId,
+      requireMcdc: requireMcdc || settings.requireMcdc,
+      staticAnalysisToolId: settings.staticAnalysisToolId || DEFAULT_STATIC_ANALYSIS_TOOL,
+      misraToolId: settings.misraToolId || DEFAULT_MISRA_TOOL,
+    },
+  };
+
+  let justifications: readonly ProjectJustification[] = [];
+  if (justificationsPath) {
+    const file = resolve(process.cwd(), justificationsPath);
+    if (!existsSync(file)) {
+      errLog(`[FAIL] Justification file not found: ${file}`);
+      return 1;
+    }
+    const parsed = parseProjectJustifications(readFileSync(file, 'utf-8'), ir.modelHash);
+    if (parsed.problems.length > 0) {
+      errLog(`[FAIL] Justification file ${justificationsPath} is not valid:`);
+      for (const problem of parsed.problems) errLog(`  - ${problem}`);
+      return 1;
+    }
+    justifications = parsed.entries;
+    log(`Reviewed justifications: ${justifications.length}`);
+  }
 
   if (targetId) {
     log(`Applied target override: ${targetId}`);
@@ -174,6 +259,7 @@ export const runVerifySmCodegen = async (
   // Render complete verification package
   const artifacts = generateCArtifacts(ir, {
     includeVerificationPackage: true,
+    directedTests: true,
   });
 
   const resolvedOutputDir = outputDir ? resolve(process.cwd(), outputDir) : undefined;
@@ -184,7 +270,9 @@ export const runVerifySmCodegen = async (
       mkdirSync(dirname(fullPath), { recursive: true });
       writeFileSync(fullPath, file.content, 'utf-8');
     }
-    log(`Wrote ${artifacts.files.length} artifacts to: ${resolvedOutputDir}`);
+    writeFileSync(join(resolvedOutputDir, 'INTEGRATION_GUIDE.md'),
+      renderIntegrationGuide(ir, artifacts.files.filter((file) => file.name.startsWith('production/'))), 'utf-8');
+    log(`Wrote ${artifacts.files.length} artifacts and INTEGRATION_GUIDE.md to: ${resolvedOutputDir}`);
   }
 
   // Run pipeline orchestration
@@ -195,6 +283,8 @@ export const runVerifySmCodegen = async (
     ir,
     outputDirectory: pipelineOutputDir,
     adapters: createDefaultAdapters(),
+    directedTests: true,
+    justifications,
   });
 
   log('');
@@ -213,6 +303,18 @@ export const runVerifySmCodegen = async (
   }
 
   log('');
+  if (!ir.verification.targetId) {
+    log(`Not compiled for a microcontroller: add --target <id> (${targets.join(', ')})`);
+    log('');
+  }
+  if (writeJustificationsPath) {
+    const template = justificationTemplate(ir.modelHash ?? 'unknown', bundle.activities, pipelineOutputDir, justifications);
+    const file = resolve(process.cwd(), writeJustificationsPath);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, `${JSON.stringify(template, null, 2)}\n`, 'utf-8');
+    log(`Wrote ${template.entries.length} coverage gap(s) to review to: ${file}`);
+    log('');
+  }
   log('--- Final Acceptance Decision ---');
   log(`Overall Status: ${bundle.overallStatus}`);
   const toolGatesInLinuxJob = process.env[TOOL_GATES_IN_LINUX_JOB_ENV] === '1';

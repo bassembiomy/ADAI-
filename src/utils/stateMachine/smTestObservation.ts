@@ -12,7 +12,9 @@ import {
   initializeRuntime,
   stepRuntime,
   type SemanticRuntime,
+  configureRuntime,
   forceStateTimer,
+  runStateAction,
 } from './smInterpreter';
 import type { SemanticModel } from './smSemanticModel';
 import { variablesOf } from './smTestDrivePlanner';
@@ -79,7 +81,9 @@ const replay = (ir: SemanticModel, operations: readonly SMTestOperation[]): SMOb
         const state = ir.states[op.stateId];
         if (state === undefined) return null;
         forceStateTimer(runtime, state.id, op.valueMs);
-      } else if (op.kind === 'dispatch-event') actions = dispatchRuntime(runtime, op.eventEnum).actions;
+      } else if (op.kind === 'configure') configureRuntime(runtime, op.stateIds);
+      else if (op.kind === 'call-action') actions = runStateAction(runtime, op.stateId, op.suffix);
+      else if (op.kind === 'dispatch-event') actions = dispatchRuntime(runtime, op.eventEnum).actions;
       else if (op.kind === 'set-history') runtime.historySlots[op.slot] = op.stateId;
       else if (op.kind === 'set-deep-history') {
         const remembered = new Set(runtime.deepHistory[op.layerId] ?? []);

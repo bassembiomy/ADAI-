@@ -3,6 +3,9 @@ import { portFilesToC90 } from './smC90Portability';
 import { fixdtText, fractionOf, usesFixedPoint } from './smFixedPoint';
 import { int64Literal, storedRange } from './smCFixed';
 import { withFloatTests } from './smFloatTests';
+import { directedCases } from './smDirectedTests';
+import { sortSMTestCases, type SMTestManifest } from './smTestManifest';
+import { createCaseStrengthener } from './smTestObservation';
 import { cDataMemberName, cMcalChannelMacro, cStateActionSymbol, cStateIndexSymbol, limitCIdentifierLength } from './smCIdentifierPolicy';
 import type { ErrorItem } from '../../types/sm_types';
 import type { ModelDiagnostic } from './smModel';
@@ -82,6 +85,11 @@ export interface CGeneratorOptions {
   includeTestShims?: boolean;
   includeHostHarness?: boolean;
   includeVerificationPackage?: boolean;
+  /**
+   * The verification command only: adds the cases of smDirectedTests (wake-ups from every state, single action
+   * functions, injected faults) to the unit-test package. An export never sets it.
+   */
+  directedTests?: boolean;
   vectorCount?: number;
   reportSourceFiles?: readonly GeneratedCFile[];
   verificationEvidence?: VerificationEvidence;
@@ -3823,6 +3831,14 @@ const receiverLatches = (ir: SemanticModel, receiverId: string): boolean => {
     }));
 };
 
+const testManifest = (ir: SemanticModel, helpers: readonly string[], directedFor: readonly GeneratedCFile[] | null): SMTestManifest => {
+  const manifest = buildSMTestManifest(ir, { arithmeticHelpers: helpers });
+  if (directedFor === null) return manifest;
+  const source = (name: string): string => directedFor.find((file) => file.name === name)?.content ?? '';
+  const added = directedCases(ir, manifest.modelId, { core: source('sm_core.c'), userLogic: source('sm_user_logic.c') });
+  return { ...manifest, cases: sortSMTestCases([...manifest.cases, ...added.map(createCaseStrengthener(ir))]) };
+};
+
 export const generateCArtifacts = (
   ir: SemanticModel,
   options: CGeneratorOptions = {},
@@ -3957,7 +3973,10 @@ const generateCArtifactsUnguarded = (
   if (options.includeVerificationPackage) {
     const testPackage = options.diagnosticsOnly === true
       ? []
-      : renderSMCTestPackage(ir, buildSMTestManifest(ir, { arithmeticHelpers: helpers }), {
+      : renderSMCTestPackage(ir, testManifest(ir, helpers, options.directedTests !== true ? null
+        : usesNewOperators(ir)
+          ? withoutSettledFaultTests(implementationFiles, usesRangeErrors(ir) || usesArrays(ir), usesArrays(ir))
+          : implementationFiles), {
         standard: ir.verification.cStandard,
       });
 

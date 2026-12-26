@@ -424,7 +424,11 @@ export const BUILTIN_ANALYSIS_TOOLS: Readonly<Record<string, AnalysisToolConfig>
     // bugprone-easily-swappable-parameters is excluded: it is a style heuristic, not a MISRA C:2012 rule, and the
     // flagged parameters are generated internal layer/state ids whose call sites are produced and checked by the
     // generator. Recorded as a deviation in the SM code-verification plan (section 7).
-    args: ['{sources}', '--checks=-*,clang-analyzer-*,bugprone-*,-bugprone-easily-swappable-parameters', '--warnings-as-errors=', '--', '-std={standard}', '-I{sourceDir}'],
+    // bugprone-branch-clone: two decisions of a truth table, or two transitions, may have the same actions in the model;
+    // each keeps its own branch so that it stays traceable.
+    // DeprecatedOrUnsafeBufferHandling (reported for C11 only) asks for memset_s of the optional Annex K, which the C
+    // libraries of the supported toolchains do not have.
+    args: ['{sources}', '--checks=-*,clang-analyzer-*,bugprone-*,-bugprone-easily-swappable-parameters,-bugprone-branch-clone,-clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling', '--warnings-as-errors=', '--', '-std={standard}', '-I{sourceDir}'],
     rules: ['clang-analyzer-*', 'bugprone-*'],
   },
   cppcheck: {

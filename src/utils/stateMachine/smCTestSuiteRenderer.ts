@@ -4,7 +4,7 @@ import { referenceVariable } from './smArrays';
 import { SM_FLOW_LIMIT } from './smFlow';
 import { functionsCanLoop } from './smFunctions';
 import { toCIdentifier } from './smExpressions';
-import { cDataMemberName, cMcalChannelMacro, limitCIdentifierLength } from './smCIdentifierPolicy';
+import { cDataMemberName, cMcalChannelMacro, cStateActionSymbol, limitCIdentifierLength } from './smCIdentifierPolicy';
 import type { SMCStandard } from './smModel';
 import type {
   SemanticIOMapping,
@@ -139,6 +139,29 @@ const renderOperation = (
       });
       return `    instance.state_timers[${idx}] = (uint32_t)${u32Literal(op.valueMs)};${counters.join('')}`;
     }
+    case 'configure':
+      return [
+        '    {',
+        '        uint32_t index;',
+        '        for (index = 0U; index <= SM_NUM_STATES; ++index) {',
+        '            instance.state_active[index] = false;',
+        '            instance.state_timers[index] = 0U;',
+        '        }',
+        '        for (index = 0U; index < SM_NUM_ACTIVE_SLOTS; ++index) {',
+        '            instance.active_states[index] = SM_NODE_INVALID;',
+        '        }',
+        ...((ir.everyCounters ?? []).map((_, slot) => `        instance.every_phase[${slot}U] = 0U;`)),
+        ...op.stateIds.flatMap((id) => {
+          const slot = ir.layers[ir.states[id].layerId].activeSlot;
+          return [
+            `        instance.state_active[(uint32_t)${resolveStateEnum(ir, id)}] = true;`,
+            ...(slot === null ? [] : [`        instance.active_states[${slot}U] = ${resolveStateEnum(ir, id)};`]),
+          ];
+        }),
+        '    }',
+      ].join('\n');
+    case 'call-action':
+      return `    ${cStateActionSymbol(ir.states[op.stateId].enumName, op.suffix)}(&instance);`;
     case 'repeat-step': {
       const delta = op.deltaMs !== undefined ? String(op.deltaMs) : 'SM_TICK_MS';
       return `    {\n        size_t cycle;\n        for (cycle = 0; cycle < ${op.cycles}; cycle++) {\n            (void)SM_Step(&instance, ${delta});\n        }\n        (void)SM_Sync_IO(&instance);\n    }`;
@@ -428,7 +451,7 @@ ${usesCode || testFunctions.includes('HUGE_VAL') ? systemIncludes : ''}#include 
 #include "sm_config.h"
 #include "sm_mapping.h"
 #include "sm_safety.h"
-#include "mcal_dio.h"
+${testFunctions.includes('SM_ST_') && /\n {4,8}SM_(?:ST|CA)_\w+\(&instance\);/.test(testFunctions) ? '#include "sm_user_logic.h"\n' : ''}#include "mcal_dio.h"
 
 ${testFunctions.includes('adia_trace_start(') ? `${TRACE_HELPERS}\n` : ''}${helperNames.map((name) => helper(name).code).join('\n')}${testFunctions}
 ${applicableCases.length > 0 ? `static const ADIA_TestCase s_${suite}_cases[] = {

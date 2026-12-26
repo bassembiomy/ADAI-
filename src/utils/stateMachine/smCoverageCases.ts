@@ -139,6 +139,55 @@ static void ADIA_Configure(ADIA_Instance_t *instance, uint32_t target)
 }
 `,
   },
+  hold: {
+    requires: [],
+    code: `#ifdef SM_TRACE_ENABLED
+static ADIA_Instance_t *adia_hold_instance;
+static ADIA_Instance_t adia_held;
+
+/* Writes the first data back after every action: a counter that does not advance. */
+static void adia_hold_sink(const SM_TraceEvent_t *event)
+{
+    (void)event;
+    adia_hold_instance->data = adia_held.data;
+}
+
+static void ADIA_HoldData(ADIA_Instance_t *instance)
+{
+    adia_hold_instance = instance;
+    adia_held = *instance;
+    SM_SetTraceSink(instance, adia_hold_sink);
+}
+#endif
+`,
+  },
+  inject: {
+    requires: [],
+    code: `#ifdef SM_TRACE_ENABLED
+static ADIA_Instance_t *adia_inject_instance;
+static uint32_t adia_inject_after;
+
+/* Latches a fault behind the chosen action of the wake-up, as a corrupted operand would. */
+static void adia_inject_sink(const SM_TraceEvent_t *event)
+{
+    (void)event;
+    if (adia_inject_after == 0U) {
+        adia_inject_instance->error_status = SM_ERR_INVALID_ARGUMENT;
+        SM_SetTraceSink(adia_inject_instance, NULL);
+    } else {
+        --adia_inject_after;
+    }
+}
+
+static void ADIA_InjectFault(ADIA_Instance_t *instance, uint32_t after)
+{
+    adia_inject_instance = instance;
+    adia_inject_after = after;
+    SM_SetTraceSink(instance, adia_inject_sink);
+}
+#endif
+`,
+  },
   inLayer: {
     requires: ['hierarchy'],
     code: `/* Contract of the deep history memory: a layer remembers states of the layer or below it only. */
@@ -359,7 +408,7 @@ export const sendContract = (ir: SemanticModel, send: SendNode): SMTestOperation
   '}',
 );
 
-const faultConfiguration = (ir: SemanticModel): string[] | null => {
+export const faultConfiguration = (ir: SemanticModel): string[] | null => {
   const runtime = createRuntime(ir);
   try {
     initializeRuntime(runtime);

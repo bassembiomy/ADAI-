@@ -72,6 +72,45 @@ const definitionsOf = (rows: readonly string[]): Definition[] => {
   return found;
 };
 
+/**
+ * The rows (from 1) of each source with a test for a latched fault that cannot fail. The generator keeps such tests in
+ * the code of charts without the newer operators.
+ */
+export const settledFaultTestRows = (sources: readonly string[], integerMembers: ReadonlySet<string> = new Set()): Array<Set<number>> => {
+  // A sum or product of a few integers is finite, and an integer store that saturates latches only what is not finite.
+  const finite = (text: string): boolean => {
+    let rest = text.replace(/\((?:double|u?int\d+_t|bool)\)/g, ' ')
+      .replace(/instance->data\.(\w+)\b(?!\s*\[)/g, (match, member: string) => (integerMembers.has(member) ? ' 1 ' : match));
+    if ((rest.match(/[-+*]/g) ?? []).length > 12) return false;
+    rest = rest.replace(/\b\d{1,12}(?:\.\d{1,12})?(?:U|UL)?(?![\w.])/g, ' ');
+    return /^[-+*()\s]*$/.test(rest);
+  };
+  const known = sources.map((source) => source.split('\n').map((row) => {
+    const store = /^(\s*double sm_value = )SM_Coerce_Integer\(instance, (.*), -?[\d.]+, -?[\d.]+, false\);$/.exec(row);
+    return store !== null && finite(store[2]) ? `${store[1]}${store[2]};` : row;
+  }).join('\n'));
+  return settledRows(known);
+};
+
+const settledRows = (sources: readonly string[]): Array<Set<number>> => {
+  const lean = dropSettledFaultTests(sources, true, true);
+  return sources.map((source, position) => {
+    const before = source.split('\n').map((row) => row.trim());
+    const after = lean[position].split('\n').map((row) => row.trim());
+    const settled = new Set<number>();
+    let at = 0;
+    before.forEach((row, index) => {
+      if (row === after[at]) at += 1;
+      else if (row.replace(` && (${NO_FAULT})`, '') === after[at]) {
+        settled.add(index + 1);
+        at += 1;
+      } else if (row === `if (${NO_FAULT}) {`) settled.add(index + 1);
+    });
+    // Rows that do not line up prove nothing.
+    return at === after.length ? settled : new Set<number>();
+  });
+};
+
 /** The dispatch of a layer: of consecutive tests of the one state read once, only one runs. */
 const STATE_DISPATCH = /^\s*if \(active_state == SM_ST_\w+\) \{$/;
 

@@ -66,6 +66,8 @@ export interface SemanticRuntime {
   watchedCurrent: Record<string, number | boolean>;
   /** Lowered by the unit-test planner to reach the limit of a loop no input makes endless; absent: SM_FLOW_LIMIT. */
   flowLimit?: number;
+  /** Test support: called where the generated code calls its trace sink after an action. */
+  afterAction?: () => void;
 }
 
 interface StepContext {
@@ -503,6 +505,7 @@ const runActions = (
       : storedValue(action.target, target, evaluateExpression(context.runtime, action.value, stateId));
   }
   context.actions.push(traceLabel);
+  context.runtime.afterAction?.();
 };
 
 /**
@@ -1215,6 +1218,7 @@ const executeState = (
       return false;
     }
     context.actions.push(xBridgesTraceAction(stateActionLabel(state)));
+    context.runtime.afterAction?.();
   }
 
   const inner = stopped ? null : selectFlow(context, stateId, 'inner').selected;
@@ -1423,6 +1427,36 @@ const latchAndEnterFault = (context: StepContext, error: unknown): void => {
   } catch {
     // a second error in an exit or safe-state action keeps the first
   }
+};
+
+/** The interpreter side of the `configure` operation: exactly these states are active, all timers restart. */
+export const configureRuntime = (runtime: SemanticRuntime, stateIds: readonly string[]): void => {
+  runtime.activeSlots.fill(null);
+  runtime.stateActive.fill(false);
+  runtime.stateTimersMs.fill(0);
+  runtime.everyPhases.fill(0);
+  for (const id of stateIds) {
+    const state = runtime.ir.states[id];
+    runtime.stateActive[state.activityIndex] = true;
+    const slot = runtime.ir.layers[state.layerId].activeSlot;
+    if (slot !== null) runtime.activeSlots[slot] = id;
+  }
+};
+
+export type StateActionSuffix = 'Entry' | 'During' | 'Exit' | `On_${number}`;
+
+/** Runs one action function of a state by itself, as a generated test calls it. An evaluation error is thrown. */
+export const runStateAction = (runtime: SemanticRuntime, stateId: string, suffix: StateActionSuffix): string[] => {
+  const context: StepContext = { runtime, actions: [] };
+  const state = runtime.ir.states[stateId];
+  if (suffix === 'Entry') runActions(context, state.entryActions, `entry:${stateActionLabel(state)}`, stateId);
+  else if (suffix === 'During') runActions(context, state.duringActions, `during:${stateActionLabel(state)}`, stateId);
+  else if (suffix === 'Exit') runActions(context, state.exitActions, `exit:${stateActionLabel(state)}`, stateId);
+  else {
+    const item = state.eventActions![Number(suffix.slice(3)) - 1];
+    runActions(context, item.actions, eventActionLabel(state, item.eventEnum), stateId);
+  }
+  return context.actions;
 };
 
 export const faultOnEvaluationError = (runtime: SemanticRuntime, error: unknown): void =>

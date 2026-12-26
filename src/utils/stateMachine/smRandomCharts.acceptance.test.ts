@@ -177,7 +177,9 @@ describe.each([['without new features', false, false, false, false, false, false
     let accepted = 0;
     let refused = 0;
     let faulted = 0;
-    for (let k = 0; accepted < COUNT; k += 1) {
+    // A few charts more when the first ones reach too few faults.
+    const enough = (): boolean => accepted >= COUNT && (!faulting || faulted > COUNT / 4 || accepted >= 2 * COUNT);
+    for (let k = 0; !enough(); k += 1) {
       const { model, ops } = randomChart(SEED + k * 7919, temporal, faulting, flow, data, sends, fixed);
       if (front(model).ir === undefined) {
         refused += 1; if (process.env.SM_DEBUG) console.log(front(model).errors.slice(0, 2).map((e) => e.message).join(' | '));

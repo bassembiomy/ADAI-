@@ -51,6 +51,10 @@ export type SMTestOperation =
       invalidValue: unknown;
     }
   | { kind: 'set-timer'; stateId: string; valueMs: number }
+  /** Exactly these states are active, their timers restart (cases of the verification command only). */
+  | { kind: 'configure'; stateIds: readonly string[] }
+  /** One action function of a state, called by itself (cases of the verification command only). */
+  | { kind: 'call-action'; stateId: string; suffix: 'Entry' | 'During' | 'Exit' | `On_${number}` }
   | { kind: 'repeat-step'; cycles: number; deltaMs?: number }
   /** Stateflow input event wake-up (no time passes): `SM_Dispatch(&instance, eventEnum)`. */
   | { kind: 'dispatch-event'; eventEnum: string }

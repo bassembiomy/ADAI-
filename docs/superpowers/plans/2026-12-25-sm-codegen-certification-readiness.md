@@ -59,3 +59,16 @@ Numeric rule: see the header of `stateflowConformance.acceptance.test.ts`.
 - C goldens re-baselined after review. avr-gcc tests pass. The release gate pins arm-none-eabi-gcc 10.3.1: only CI has it.
 - Known limits, not implemented: condition actions, before / every / temporalCount, send, in(), arrays, enumerations, fixed
   point, graphical functions, truth tables. ADIA is not a qualified tool (ISO 26262-8, DO-330); an assessor decides.
+- 2026-12-26 Verification command (`npm run verify:sm:codegen`) for the charts of a project, not only the release fixture:
+  - A chart with a parallel root is accepted.
+  - `smDirectedTests.ts` adds cases for the command only: wake-ups from every state with chosen data, action functions by
+    themselves, faults injected through the trace sink, loops that do not advance. An export does not contain them.
+  - Result: the seven Stateflow samples, inductance_heater, MR_PLD_ECU, MR_PLD_A5414465340 and TRUCK_v2 reach the statement and
+    branch targets. SM250_Scenario (250 states, X-Bridges) does not: 92.3 % / 68.4 %, with 841 / 773 open gaps.
+  - Two kinds of gaps are justified by proof on the chart: a test for a latched fault that nothing before it can latch
+    (`settledFaultTestRows`), and an elapsed time not longer than one tick. Everything else needs a reviewed file
+    (`--justifications`), which is void when the model or the quoted code changes. Justified code never counts as covered.
+  - clang-tidy and cppcheck MISRA always run; `--mcdc` and `--target` add the other two. Excluded from clang-tidy, with the
+    reason in `smAnalysisRunner.ts`: `bugprone-branch-clone` and the Annex K `memset_s` check.
+  - `INTEGRATION_GUIDE.md` (names, data, example for the drivers) is written by the command. It is not in the export of the app: that
+    changes the approved export goldens. General guide in Arabic: `docs/state-machine/MCU-INTEGRATION-GUIDE.ar.md`.
