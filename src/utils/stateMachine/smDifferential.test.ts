@@ -344,9 +344,11 @@ const runNumericFault = (
   const runtime = createRuntime(built.ir);
   initializeRuntime(runtime);
   stepRuntime(runtime, built.ir.tickMs);
-  const frame = runInterpreterTrace({
+  // The first frame with the fault (an escalated fault already comes at the entry), or the last one.
+  const frames = runInterpreterTrace({
     name: 'flat-priority', model, steps: [{ kind: 'step' }],
-  }).at(-1)!;
+  });
+  const frame = frames.find((item) => item.error !== null) ?? frames.at(-1)!;
   const xBridges = runtime.xBridgesByStateId.controller as typeof runtime.xBridgesByStateId.controller & {
     operationFaults?: Record<string, { active: boolean }>;
   };
@@ -598,10 +600,12 @@ describe('X-Bridges numeric fault recovery and escalation', () => {
       const fixture = {
         name: 'flat-priority' as const,
         model: numericFaultFixture(faultCase, policy),
-        steps: [{ kind: 'step' as const }],
+        // The fault comes at the entry, in SM_Init and again in SM_Reset; a step after it stays latched.
+        steps: [{ kind: 'step' as const }, { kind: 'reset' as const }, { kind: 'step' as const }],
       };
       const expected = runInterpreterTrace(fixture);
       const actual = compileAndRunCTrace(fixture);
+      expect(expected.map((frame) => frame.ioEffects.safeOutputsApplied)).toEqual(policy === 'escalate' ? [1, 0, 1, 0] : [0, 0, 0, 0]);
 
       const operationId = {
         'division-by-zero': 'divide',
@@ -649,10 +653,11 @@ describe('TypeScript-versus-generated-C differential gate', () => {
     const actual = compileAndRunCTrace(fixture);
 
     // D9 (start-of-tick time base, WP-21 batch F; XBV-195): tick 10 ms, euler substeps 2 ms evaluated at their start. The
-    // published value is the last substep's: 8, 18, 28 ms give 2 (step_time 30 ms); tick 4 runs 30..38 ms and publishes 5.
+    // published value is the last substep's. The entry (frame 0) makes the first step, as in Stateflow: 8, 18, 28 ms give 2
+    // (step_time 30 ms); tick 3 runs 30..38 ms and publishes 5.
     expect(expected.map((frame) =>
       frame.xBridges.controller.signals['step:out']))
-      .toEqual([0, 2, 2, 2, 5]);
+      .toEqual([2, 2, 2, 5, 5]);
     expect(compareSemanticTraces(expected, actual)).toBeNull();
   }, 60_000);
 
@@ -669,8 +674,8 @@ describe('TypeScript-versus-generated-C differential gate', () => {
     const expected = runInterpreterTrace(fixture);
     const actual = compileAndRunCTrace(fixture);
 
-    // TEST-008 / TEST-011: Sequence output matches reference delayed sequence
-    expect(expected.map((frame) => frame.data.delay_y)).toEqual([-1, -1, -1, 7]);
+    // TEST-008 / TEST-011: Sequence output matches reference delayed sequence; the entry (frame 0) makes the first step
+    expect(expected.map((frame) => frame.data.delay_y)).toEqual([-1, -1, 7, 7]);
     expect(compareSemanticTraces(expected, actual)).toBeNull();
   }, 60_000);
 
@@ -713,7 +718,7 @@ describe('TypeScript-versus-generated-C differential gate', () => {
     const expected = runInterpreterTrace(fixture);
     const actual = compileAndRunCTrace(fixture);
 
-    expect(expected.at(-1)?.data.x).toBe(2);
+    expect(expected.map((frame) => frame.data.x)).toEqual([2, 3]); // x := x + 1 at the entry and in the tick
     expect(compareSemanticTraces(expected, actual)).toBeNull();
   }, 60_000);
 

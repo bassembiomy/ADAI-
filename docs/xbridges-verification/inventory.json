@@ -29,7 +29,7 @@
    "PT_AUTOMATED_MANUAL_TRANSMISSION",
    "PT_DUAL_CLUTCH_TRANSMISSION"
   ],
-  "withDiscreteUpdate": 3,
+  "withDiscreteUpdate": 4,
   "dynamicInputs": 14,
   "dynamicOutputs": 1,
   "capabilityEntries": 291,
@@ -3836,7 +3836,7 @@
    "directFeedthroughDeclared": true,
    "hasDerivatives": true,
    "hasZeroCrossing": false,
-   "hasDiscreteUpdate": false,
+   "hasDiscreteUpdate": true,
    "dynamicInputs": false,
    "dynamicOutputs": false,
    "capability": "codegen",

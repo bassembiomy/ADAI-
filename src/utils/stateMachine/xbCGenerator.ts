@@ -164,6 +164,9 @@ const stateLayout = (state: SemanticState): XBStateLayout => {
   if (usesSimTime(xb)) {
     declarations.push('    double sim_time;');
   }
+  if (knowsChartStart(xb)) {
+    declarations.push('    bool at_chart_start;');
+  }
 
   return {
     declarations: declarations.length === 0
@@ -229,6 +232,10 @@ const renderXBInstanceMembersRaw = (
   ir: SemanticModel,
 ): readonly string[] => stateMemberEntries(ir).map(({ state, member }) =>
   `${stateType(state)} ${member};`);
+
+/** The instance members of the diagrams that must know whether the chart has started. */
+export const xbStartMembers = (ir: SemanticModel): readonly string[] => stateMemberEntries(ir)
+  .filter(({ state }) => knowsChartStart(state.xBridges!)).map(({ member }) => member);
 
 const renderXBHeaderRaw = (ir: SemanticModel): string => {
   const states = orderedXBStates(ir);
@@ -658,7 +665,7 @@ const rateStepExpression = (
   const constant = derivedConstant(rate * dtNumber, legacy);
   if (constant === legacy) return legacy;
   return operation.parameters.sampleTimeInherited === true
-    ? `((instance->${member}.sim_time == 0) ? 0.0 : ${constant})`
+    ? `((instance->${member}.at_chart_start && (instance->${member}.sim_time == 0)) ? 0.0 : ${constant})`
     : constant;
 };
 
@@ -1150,6 +1157,7 @@ const emitInport: OperationEmitter = emitBoundaryPort;
 const emitOutport: OperationEmitter = emitBoundaryPort;
 const emitTerminator: OperationEmitter = () => [];
 
+/** The first step of a diagram runs in the wake-up that enters the state, so the state timer is the time of the diagram. */
 const emitStep: OperationEmitter = (state, operation, operationIndex, layout, member) => {
   if (operation.stepParameters) {
     const { initialValue, finalValue, threshold, timerSource } = operation.stepParameters;
@@ -1158,7 +1166,7 @@ const emitStep: OperationEmitter = (state, operation, operationIndex, layout, me
     const timerIndexSymbol = timerSource.stateIndexSymbol;
     const expr = threshold.milliseconds <= 0
       ? finalFmt
-      : `(((instance->state_timers[${timerIndexSymbol}] < ${threshold.milliseconds}U) || ((instance->state_timers[${timerIndexSymbol}] - ${threshold.milliseconds}U) < SM_TICK_MS)) ? ${initialFmt} : ${finalFmt})`;
+      : `((instance->state_timers[${timerIndexSymbol}] < ${threshold.milliseconds}U) ? ${initialFmt} : ${finalFmt})`;
     return renderSignalWrite(
       state,
       operation,
@@ -1195,7 +1203,7 @@ const emitStep: OperationEmitter = (state, operation, operationIndex, layout, me
   }
   const expr = thresholdMs === 0
     ? final.toFixed(1)
-    : `(((instance->state_timers[${ownerIndexSymbol}] < UINT32_C(${thresholdMs})) || ((instance->state_timers[${ownerIndexSymbol}] - UINT32_C(${thresholdMs})) < SM_TICK_MS)) ? ${initial.toFixed(1)} : ${final.toFixed(1)})`;
+    : `((instance->state_timers[${ownerIndexSymbol}] < UINT32_C(${thresholdMs})) ? ${initial.toFixed(1)} : ${final.toFixed(1)})`;
   return renderSignalWrite(
     state,
     operation,
@@ -1209,6 +1217,10 @@ const emitStep: OperationEmitter = (state, operation, operationIndex, layout, me
 };
 
 const SIM_TIME_BLOCK_TYPES: ReadonlySet<string> = new Set(['Clock', 'CLOCK', 'WaveformGen', 'WAVEFORM_GEN', 'RATE_LIMITER']);
+
+/** A rate limiter with an inherited sample time holds its initial condition in the first step, only when the chart starts (D12). */
+const knowsChartStart = (xb: XBSemanticModel): boolean => xb.executionOrder.some((id) =>
+  xb.operations[id]?.parameters.sampleTimeInherited === true);
 
 /** True when any block reads the simulation time (sim_time member, advanced once per solver substep). */
 const usesSimTime = (xb: XBSemanticModel): boolean =>
@@ -2620,6 +2632,22 @@ const stateSlotForRole = (
   role: string,
 ) => (operation.state?.slots ?? []).find((slot) => slot.role === role);
 
+/** The decision of the anti-windup moves on by one step; a disabled block holds it, as its states. */
+const renderClampUpdates = (state: SemanticState, operation: XBSemanticOperation, layout: XBStateLayout, member: string): string[] => {
+  const now = stateSlotForRole(operation, 'clamp_now');
+  const held = stateSlotForRole(operation, 'clamp_held');
+  if (now === undefined || held === undefined) return [];
+  const identifier = toCIdentifier(operation.id);
+  const assign = (slot: typeof now, expression: string, role: string) =>
+    renderStateSlotAssignment(state, slot, expression, layout, member, `${operation.id}_${role}_update`, layout.errorFields.get(operation.id), operation);
+  return [
+    `        if ((xb_pid_${identifier}_reset > 0.5) || (xb_pid_${identifier}_enabled >= 0.5)) {`,
+    ...assign(held, stateSlotRealExpression(now, layout, member), 'clamp_held'),
+    ...assign(now, `xb_pid_${identifier}_clamp`, 'clamp_now'),
+    '        }',
+  ];
+};
+
 const renderPIDComputation = (
   state: SemanticState,
   operation: XBSemanticOperation,
@@ -2695,6 +2723,10 @@ const renderPIDComputation = (
     const iOut = `xb_pid_${identifier}_i_out`;
     const errorOut = `xb_pid_${identifier}_error`;
     const prevI = stateSlotRealExpression(iSlot, layout, member);
+    // Continuous form (Simulink): the decision of the anti-windup acts one step later.
+    const clampSlot = stateSlotForRole(operation, 'clamp_now');
+    const clamp = `xb_pid_${identifier}_clamp`;
+    const beyond = `((${ki}) != 0.0) && (((${unlimited} > ${maximum}) && (${e} > 0.0)) || ((${unlimited} < ${minimum}) && (${e} < 0.0)))`;
     const hasI = structure === 'PI' || structure === 'PID';
     const hasD = structure === 'PD' || structure === 'PID';
     const resetDerivative = (input: string, resetKind: 'forward' | 'backward' | 'tustin'): string => resetKind === 'forward'
@@ -2733,12 +2765,19 @@ const renderPIDComputation = (
       `        double ${iTerm} = 0.0;`,
       `        double ${dTerm} = 0.0;`,
       `        double ${errorOut} = 0.0;`,
+      ...(clampSlot === undefined ? [] : [`        double ${clamp} = ${stateSlotRealExpression(clampSlot, layout, member)};`]),
       // Reset: the states are cleared, the proportional action and the derivative of a zero filter state stay (XBV-168).
       `        if (${reset} > 0.5) {`,
       `            ${i} = 0.0; ${d} = 0.0; ${lastE} = 0.0;`,
       `            ${pTerm} = (${kp}) * ((${beta}) * (${r}) - (${yFeedback}));`,
       `            ${derivative} = ${hasD ? resetDerivative(ed, kind) : '0.0'};`,
-      `            ${output} = fmax(${minimum}, fmin(${maximum}, ${pTerm} + ${derivative}));`,
+      ...(clampSlot === undefined
+        ? [`            ${output} = fmax(${minimum}, fmin(${maximum}, ${pTerm} + ${derivative}));`]
+        : [
+          `            ${unlimited} = ${pTerm} + ${derivative};`,
+          `            ${output} = fmax(${minimum}, fmin(${maximum}, ${unlimited}));`,
+          `            ${clamp} = (${beyond}) ? 1.0 : 0.0;`,
+        ]),
       `            ${dTerm} = ${derivative};`,
       `            ${errorOut} = ${e};`,
       '        }',
@@ -2752,9 +2791,12 @@ const renderPIDComputation = (
       `            ${iTerm} = ${iOut};`,
       `            ${dTerm} = ${derivative};`,
       `            ${errorOut} = ${e};`,
-      `            if (((${ki}) != 0.0) && (((${unlimited} > ${maximum}) && (${e} > 0.0)) || ((${unlimited} < ${minimum}) && (${e} < 0.0)))) ${i} = ${prevI};`,
+      ...(clampSlot === undefined
+        ? [`            if (${beyond}) ${i} = ${prevI};`]
+        : [`            if (${clamp} > 0.5) ${i} = ${prevI};`, `            ${clamp} = (${beyond}) ? 1.0 : 0.0;`]),
       `            ${lastE} = ${e};`,
       '        }',
+      ...(clampSlot === undefined ? [] : [`        (void)${clamp};`]),
       `        (void)${output};`,
       `        (void)${pTerm};`,
       `        (void)${iTerm};`,
@@ -2993,7 +3035,7 @@ const renderStateOutputsInner = (
       const dtValue = cNumber(Number.isFinite(parsedDt) && parsedDt > 0 ? parsedDt : (state.xBridges?.solver?.stepSeconds ?? 0.01));
         // D12: with an inherited/continuous sample time the first output is the initial condition (no time elapsed).
         const dt = operation.parameters.sampleTimeInherited === true
-          ? `((instance->${member}.sim_time == 0) ? 0.0 : ${dtValue})`
+          ? `((instance->${member}.at_chart_start && (instance->${member}.sim_time == 0)) ? 0.0 : ${dtValue})`
           : dtValue;
 
       const count = outputSignal.elementCount;
@@ -4088,6 +4130,7 @@ const renderDiscreteStateUpdates = (
       ...(solverIntegrates ? [] : renderStateSlotAssignment(state, iSlot, `xb_pid_${identifier}_i`, layout, member, `${operation.id}_i_state_update`, layout.errorFields.get(operation.id), operation)),
       ...(solverIntegrates ? [] : renderStateSlotAssignment(state, dSlot, `xb_pid_${identifier}_d`, layout, member, `${operation.id}_d_state_update`, layout.errorFields.get(operation.id), operation)),
       ...renderStateSlotAssignment(state, lastESlot, `xb_pid_${identifier}_last_e`, layout, member, `${operation.id}_last_e_state_update`, layout.errorFields.get(operation.id), operation),
+      ...renderClampUpdates(state, operation, layout, member),
     ];
     const block = ['    {', ...renderPIDComputation(state, operation, layout, member),
       ...renderTransactionalStateUpdates(operation, updates, layout, member).map((line) => `    ${line}`), '    }'];
@@ -4482,7 +4525,7 @@ const renderDiscreteStateUpdates = (
         const dtValue = cNumber(Number.isFinite(parsedDt) && parsedDt > 0 ? parsedDt : (state.xBridges?.solver?.stepSeconds ?? 0.01));
         // D12: with an inherited/continuous sample time the first output is the initial condition (no time elapsed).
         const dt = operation.parameters.sampleTimeInherited === true
-          ? `((instance->${member}.sim_time == 0) ? 0.0 : ${dtValue})`
+          ? `((instance->${member}.at_chart_start && (instance->${member}.sim_time == 0)) ? 0.0 : ${dtValue})`
           : dtValue;
         const risingStep = rateStepExpression(operation, member, Number(scalarParameter(operation, ['risingSlewRate', 'risingLimit'], 1)), rising, dt,
           Number.isFinite(parsedDt) && parsedDt > 0 ? parsedDt : (state.xBridges?.solver?.stepSeconds ?? 0.01));
@@ -4669,9 +4712,9 @@ const pidRateExpression = (
   const idle = `((${signalRealExpression(state, resetId, layout, member)}) > 0.5 || (${signalRealExpression(state, enableId, layout, member)}) < 0.5)`;
   if (which === 'pid_d') return hasD ? `(${idle} ? 0.0 : ((${n}) * (${ed} - ${dState})))` : '0.0';
   if (!hasI) return '0.0';
-  const unlimited = `((${kp}) * ((${beta}) * (${r}) - (${y})) + ${iState} + ${hasD ? `(${kd}) * (${n}) * (${ed} - ${dState})` : '0.0'})`;
-  const saturated = `(((${ki}) != 0.0) && ((${unlimited} > ${maximum} && ${e} > 0.0) || (${unlimited} < ${minimum} && ${e} < 0.0)))`;
-  return `(${idle} ? 0.0 : (${saturated} ? 0.0 : ((${ki}) * ${e})))`;
+  const heldSlot = stateSlotForRole(operation, 'clamp_held');
+  if (heldSlot === undefined) throw new Error(`X-Bridges PID_CONTROLLER '${operation.id}' requires clamp_held`);
+  return `(${idle} ? 0.0 : ((${stateSlotRealExpression(heldSlot, layout, member)} > 0.5) ? 0.0 : ((${ki}) * ${e})))`;
 };
 
 const renderContinuousStateUpdates = (
@@ -5029,6 +5072,7 @@ const renderStateLifecycle = (
   const layout = stateLayout(state);
   const initLines: string[] = [
     `    (void)memset(&instance->${member}, 0, sizeof(instance->${member}));`,
+    ...(knowsChartStart(xb) ? [`    instance->${member}.at_chart_start = true;`] : []),
   ];
   for (const [operationIndex, operationId] of xb.executionOrder.entries()) {
     const operation = xb.operations[operationId];
@@ -5127,7 +5171,13 @@ const renderStateLifecycle = (
       ? [
         `void SM_XB_${stateSuffix(state)}_Enter(ADIA_Instance_t *instance)`,
         '{',
-        `    SM_XB_${stateSuffix(state)}_Init(instance);`,
+        ...(knowsChartStart(xb)
+          ? [
+            `    const bool at_chart_start = instance->${member}.at_chart_start;`,
+            `    SM_XB_${stateSuffix(state)}_Init(instance);`,
+            `    instance->${member}.at_chart_start = at_chart_start;`,
+          ]
+          : [`    SM_XB_${stateSuffix(state)}_Init(instance);`]),
         '}',
         '',
       ]

@@ -5,11 +5,8 @@ import { fileURLToPath } from 'node:url';
 import type { Frame } from '../../src/utils/stateMachine/smChartTestKit';
 import { data, diagrams, inputs, type Diagram, type XbBlock } from './xbShowcaseSpec';
 
-/** The ticks in which the diagram of a state makes a step: its during ticks (active before and after the tick). */
-export const ranAt = (frames: readonly Frame[], state: string): boolean[] => {
-  const active = frames.map((frame) => frame.active.split(',').includes(state));
-  return active.map((on, k) => on && k > 0 && active[k - 1]);
-};
+/** The ticks in which the diagram of a state makes a step: every tick that ends in the state, the one that enters it included. */
+export const ranAt = (frames: readonly Frame[], state: string): boolean[] => frames.map((frame) => frame.active.split(',').includes(state));
 
 const quote = (value: string): string => `'${value.replace(/'/g, "''")}'`;
 const list = (values: readonly string[]): string => `{${values.map(quote).join(', ')}}`;
@@ -61,7 +58,7 @@ const rowsOf = (diagram: Diagram): { blocks: string[]; lines: string[] } => {
   return { blocks, lines };
 };
 
-/** `timing`: ADIA's values for the three charts of timing_chart. */
+/** `timing`: ADIA's values for the two charts of timing_chart: for each one the step counter and the Rate Limiter. */
 export const matlabScript = (frames: readonly Frame[], timing: ReadonlyArray<readonly number[]>): string => {
   const template = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'xb_template.m'), 'utf8');
   const table = (name: string, rows: string[]) => [`function r = ${name}()`, 'r = {', ...rows.map((text) => `    ${text}`), '    };', 'end', ''];

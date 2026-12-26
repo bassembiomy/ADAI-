@@ -147,7 +147,7 @@ arithmetic, trigonometry, logic, bits, Clarke and Park, vectors, two closed loop
 enabled subsystem (0.01 s, `ode1`, states reset at each activation) and compares every output of every step.
 
 Checked in ADIA: every diagram runs in at least two activations; simulation and compiled C are equal up to the last digit of single;
-the values of 7 diagrams follow the equations of the Simulink documentation, written independently (`xbShowcase.acceptance.test.ts`); the
+the values of 9 diagrams follow the equations of the Simulink documentation, written independently (`xbShowcase.acceptance.test.ts`); the
 app validates the file, generates its code and saved it. The runs in Simulink are below.
 
 What the chart cannot hold, because ADIA has no code generation for it in a state: a lookup table and a continuous transfer function in
@@ -157,8 +157,7 @@ s (a continuous state space or filter is used instead). Points seen while buildi
   Simulink accepts that. The chart uses a SumElements block after it.
 - A chart variable of type `double` cannot be mapped to a diagram in a state; the inputs are `single`.
 - The simulation of a continuous PID differs from the C in the last digit of single (at most 4.8e-7).
-- A diagram makes no step in the tick in which its state is entered; the last part of the script compares that with a
-  Simulink based state.
+- The last part of the script measures in which ticks a Simulink based state runs.
 
 **First run in Simulink (R2026b Update 2, 2026-12-26): 14 diagrams same, 1 different, 3 not run; 5,682 values compared.**
 
@@ -172,4 +171,26 @@ s (a continuous state space or filter is used instead). Points seen while buildi
 - Not a difference: Stateflow kept the block states at the second activation. That is the setting of the action port (held or reset);
   ADIA has the same choice in the memory policy of the state, and the application writes reset. The next run measures both settings.
 
-Both differences are open: no engine change is made before the user decides, because the first step changes the results of existing charts.
+**Second run (the same day): 16 diagrams same, 2 different, 0 not run; 7,563 values compared.**
+
+- RateInherited: the difference above.
+- **ContinuousPid** (limits with clamping): 4 steps differ after the output leaves its limit. Simulink's continuous PID passes the clamping
+  decision through a Memory block, so the integrator stands still one step longer. The equations with that delay give Simulink's values
+  exactly (3.425256, 3.041408, 2.750528, 2.465799). The discrete PID has no such delay and is the same.
+- Simulink based state: the steps are `0 1 2 3 4`, the first one in the entry tick. The states of its blocks are always held; Simulink refuses to
+  set the action port inside such a state to reset.
+
+**Changed in ADIA after the decision of the user ("as Stateflow"), in the simulation and in the generated C:**
+
+1. A diagram makes its first step in the tick that enters its state, the default entry in `SM_Init` and `SM_Reset` included. The results of
+   every existing chart with an X-Bridges diagram move by one tick and its `sm_core.c` changes; charts without one generate the same files,
+   byte by byte.
+2. RATE_LIMITER with inherited sample time: the initial condition in the first step (D12) stays only for the start of the chart.
+3. Continuous PID with clamping: the decision of the step before.
+
+One difference stays: ADIA starts a diagram again at every entry (memory policy `reset`, which the application writes); Stateflow holds it.
+The file format has the held policy (`retain`), and with it the steps of the small chart are the ones measured in Stateflow. ADIA has no
+control for it in its user interface.
+
+`SM500_Showcase.adia`, `XB_Showcase.adia` and both scripts are made again with the new timing. Expected in the next run: 18 of 18 diagrams same.
+The small chart now also measures the first step of a Rate Limiter at time 0, which ADIA sets to the initial condition without a measurement.

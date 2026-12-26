@@ -65,6 +65,7 @@ import {
   renderXBInstanceMembers,
   renderXBLifecycleSource,
   renderXBSource,
+  xbStartMembers,
 } from './xbCGenerator';
 import { pruneXBridgesC } from './xbCPruning';
 import {
@@ -302,6 +303,9 @@ interface FaultSites {
   executed(stateId: string): boolean;
 }
 
+/** Stateflow runs a Simulink based state already in the wake-up that enters it. */
+const stepsAtEntry = (state: SemanticState): boolean => state.xBridges !== null && !state.terminal;
+
 const analyzeFaultSites = (ir: SemanticModel): FaultSites => {
   const latching = (actions: SemanticState['entryActions']): boolean =>
     actions.some((action) => isLatchingCall(renderCAction(action, ir.variables)));
@@ -328,6 +332,8 @@ const analyzeFaultSites = (ir: SemanticModel): FaultSites => {
     .map((id) => ir.transitions[id]);
   const stepLatches = (state: SemanticState): boolean => state.xBridges !== null || latching(state.duringActions)
     || (state.eventActions ?? []).some((item) => latching(item.actions));
+  /** The entry action, or the first step of the diagram of an X-Bridges state. */
+  const entryLatches = (state: SemanticState): boolean => latching(state.entryActions) || stepsAtEntry(state);
   const ownLatches = (state: SemanticState): boolean => stepLatches(state)
     || latching(state.entryActions) || latching(state.exitActions)
     || state.childLayerIds.some((layerId) => defaultLatches(ir.layers[layerId]))
@@ -367,7 +373,7 @@ const analyzeFaultSites = (ir: SemanticModel): FaultSites => {
     }
   }
   for (const state of states) {
-    if (latching(state.entryActions)) {
+    if (entryLatches(state)) {
       descendantsOfState(ir, state.id).filter((child) => child.id !== state.id).forEach((child) => dirty.add(child.id));
       addLaterRegions(state.id);
     }
@@ -402,7 +408,7 @@ const analyzeFaultSites = (ir: SemanticModel): FaultSites => {
     for (const id of targets) {
       if (fromDefault.has(id)) continue;
       fromDefault.add(id);
-      if (latching(ir.states[id].entryActions)) initLatches = true;
+      if (entryLatches(ir.states[id])) initLatches = true;
       ir.states[id].childLayerIds.forEach((layerId) => visitLayer(ir.layers[layerId]));
     }
   };
@@ -546,6 +552,12 @@ const unlessFaulted = (guard: boolean, code: string): string => (guard && code !
   ? joinCode(`if (${NO_FAULT}) {`, indentBlock(code, '    '), '}')
   : code);
 
+/** One step of the diagram of an X-Bridges state, reported when it did not fault. */
+const renderDiagramStep = (state: SemanticState): string => joinCode(
+  `${xbStateFunction(state, 'Step')}(instance);`,
+  unlessFaulted(true, `SM_TraceAction(instance, ${renderCStringLiteral(`xbridges:${stateActionLabel(state)}`)});`),
+);
+
 const renderMarkEntered = (
   core: CoreFunctions,
   stateId: string,
@@ -583,6 +595,9 @@ const renderEnteredStatements = (
       : null,
     state.entryActions.length > 0
       ? `${indent}${cStateActionSymbol(stateNode(ir, stateId), 'Entry')}(instance);`
+      : null,
+    stepsAtEntry(state)
+      ? indentBlock(unlessFaulted(state.entryActions.some((action) => isLatchingCall(renderCAction(action, ir.variables))), renderDiagramStep(state)), indent)
       : null,
   ).trimEnd();
 };
@@ -3466,6 +3481,8 @@ export const renderCoreSource = (
   const xbInits = states
     .filter((state) => state.xBridges !== null)
     .map((state) => `        ${xbStateFunction(state, 'Init')}(instance);`);
+  // The chart has started: a diagram that is entered from here on has a sample period behind it.
+  const xbStarted = xbStartMembers(ir).map((member) => `        instance->${member}.at_chart_start = false;`);
   const initialData = variables.filter((variable) => !isCalibration(variable)).flatMap(initialStatements);
   const loopDeclarations = [
     ...(history ? ['    uint32_t layer_index;'] : []),
@@ -3650,6 +3667,7 @@ export const renderCoreSource = (
       '        } else {',
       initWatched('            '),
       enterRoot === null ? null : `            ${enterRoot}`,
+      ...xbStarted.map((line) => `    ${line}`),
       initWatched('            '),
       core.faults.init
         ? joinCode(
@@ -3677,6 +3695,7 @@ export const renderCoreSource = (
       clearState,
       initWatched('        '),
       enterRoot === null ? null : `        ${enterRoot}`,
+      ...xbStarted,
       initWatched('        '),
       changeTriggers.length > 0 ? '        SM_Init_Change_Triggers(instance);' : null,
       '        result = SM_WriteOutputs(instance);',

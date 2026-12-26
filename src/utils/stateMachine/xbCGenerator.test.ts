@@ -992,7 +992,7 @@ describe('X-Bridges C99 static storage', () => {
       expect(source).toContain('#define SM_XB_MAX_SOLVE_DIMENSION 8U');
       writeFileSync(join(workspace.directory, 'harness.c'), [
         '#include "sm_core.h"', '#include <stdio.h>', '',
-        'int main(void) {', '  ADIA_Instance_t instance;', '  if (SM_Init(&instance) != SM_ERR_NONE) return 1;',
+        'int main(void) {', '  ADIA_Instance_t instance;', '  /* The entry steps on zero matrices, which is a singular solve: escalated by the policy of this diagram. */', '  if (SM_Init(&instance) == SM_ERR_NONE) return 1;', '    SM_XB_CONTROLLER_Init(&instance); /* the entry already made a step: start the diagram again */',
         '  const double a[3] = {1, 2, 3}; const double b[3] = {4, -2, 0.5};',
         '  const double ma[6] = {1,2,3,4,5,6}; const double mb[6] = {7,8,9,10,11,12};',
         '  const double m22a[4] = {1,2,3,4}; const double m22b[4] = {5,6,7,8}; const double rhs[2] = {5,7}; const double singular[4] = {1,2,2,4};',
@@ -1083,7 +1083,7 @@ describe('X-Bridges C99 static storage', () => {
       for (const file of generateCArtifacts(ir, { includeTestShims: true }).files) writeFileSync(join(workspace.directory, file.name), file.content);
       writeFileSync(join(workspace.directory, 'harness.c'), [
         '#include "sm_core.h"', '#include <stdio.h>', '#include <math.h>', '',
-        'int main(void) {', '    ADIA_Instance_t instance;', '    if (SM_Init(&instance) != SM_ERR_NONE) return 1;',
+        'int main(void) {', '    ADIA_Instance_t instance;', '    if (SM_Init(&instance) != SM_ERR_NONE) return 1;', '    SM_XB_CONTROLLER_Init(&instance); /* the entry already made a step: start the diagram again */',
         '    const double trace[4][5] = {{2,1,0,1,1},{-2,1,0,-1,0.5},{0,0,0,0.5,2},{3,1,1,2,-0.5}};',
         '    for (unsigned i = 0; i < 4; ++i) { instance.xb_controller.pid_e=trace[i][0]; instance.xb_controller.pid_enable=trace[i][1]; instance.xb_controller.pid_reset=trace[i][2]; instance.xb_controller.tf_u[0]=trace[i][3]; instance.xb_controller.ss_u[0]=trace[i][4]; SM_XB_CONTROLLER_Step(&instance); printf("%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g%s", instance.xb_controller.pid_u, instance.xb_controller.tf_y[0], instance.xb_controller.tf_x[0], instance.xb_controller.tf_x[1], instance.xb_controller.ss_y[0], instance.xb_controller.ss_x[0], instance.xb_controller.ss_x[1], i == 3 ? "\\n" : ","); }',
         '    return 0;', '}', '',
@@ -2124,7 +2124,7 @@ describe('X-Bridges stateful solver parity', { timeout: 60_000 }, () => {
           'int main(void)',
           '{',
           '    ADIA_Instance_t instance;',
-          '    if (SM_Init(&instance) != SM_ERR_NONE) return 1;',
+          '    if (SM_Init(&instance) != SM_ERR_NONE) return 1;', '    SM_XB_CONTROLLER_Init(&instance); /* the entry already made a step: start the diagram again */',
           '    for (unsigned tick = 0U; tick < 5U; ++tick) {',
           '        instance.data.u = 1.0;',
           '        if (SM_Step(&instance, SM_TICK_MS) != SM_ERR_NONE) return 2;',
@@ -2554,7 +2554,7 @@ describe('X-Bridges fixed-point state parity', { timeout: 60_000 }, () => {
       '#include "sm_core.h"', '#include <stdio.h>',
       'int main(void) {',
       '    ADIA_Instance_t instance;',
-      '    if (SM_Init(&instance) != SM_ERR_NONE) return 1;',
+      '    if (SM_Init(&instance) != SM_ERR_NONE) return 1;', '    SM_XB_CONTROLLER_Init(&instance); /* the entry already made a step: start the diagram again */',
       '    SM_XB_CONTROLLER_Step(&instance);',
       '    (void)printf("%.0f,%.0f,%.0f,%.0f,%.0f,%.0f\\n",',
       '        instance.xb_controller.unit_y,',
@@ -2587,7 +2587,7 @@ describe('X-Bridges fixed-point state parity', { timeout: 60_000 }, () => {
         '#include "sm_core.h"', '#include <stdio.h>', '',
         'int main(void) {',
         '    ADIA_Instance_t instance;',
-        '    if (SM_Init(&instance) != SM_ERR_NONE) return 1;',
+        '    if (SM_Init(&instance) != SM_ERR_NONE) return 1;', '    SM_XB_CONTROLLER_Init(&instance); /* the entry already made a step: start the diagram again */',
         '    instance.data.u = 0.5;',
         '    if (SM_Step(&instance, SM_TICK_MS) != SM_ERR_NONE) return 2;',
         '    (void)printf("%.17g\\n", instance.data.d);',

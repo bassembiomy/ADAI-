@@ -4954,6 +4954,22 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
 
   if(sampleTime <= 0) {
     block.projectsState = true; // the reset input clears the states at the major step
+    // Clamping anti-windup of the continuous form, measured in Simulink R2026b: a Memory block delays its decision, so the
+    // integral is frozen by the decision of the previous major step (clamp_held); the current one waits in clamp_now.
+    block.state = { ...block.state, clamp_now: 0, clamp_held: 0 };
+    block.discreteStateKeys = ['last_e', 'last_ed', 'clamp_now', 'clamp_held'];
+    block.updateDiscrete = (ins, p, state) => {
+      const inReset = Number(ins[3]) > 0.5;
+      if (!inReset && Number(ins[2]) < 0.5) return state;
+      const r = Number(ins[0]) || 0;
+      const y = Number(ins[1]) || 0;
+      const error = r - y;
+      const cleared = inReset ? { ...state, i_state: 0, d_state: 0 } : state;
+      const unlimited = p.Kp * (p.beta * r - y) + (String(p.mode).includes('I') ? (cleared.i_state || 0) : 0)
+        + (String(p.mode).includes('D') ? p.Kd * p.N * (p.gamma * r - y - (cleared.d_state || 0)) : 0);
+      const clamp = p.Ki !== 0 && ((unlimited > p.max && error > 0) || (unlimited < p.min && error < 0));
+      return { ...cleared, last_e: inReset ? 0 : error, clamp_held: state.clamp_now || 0, clamp_now: clamp ? 1 : 0 };
+    };
     block.evaluateDerivatives = (ins, p, state) => {
       // Disabled or in reset: the integrator and the derivative filter are held.
       if (!(Number(ins[2]) >= 0.5) || Number(ins[3]) > 0.5) return { i_state: 0, d_state: 0 };
@@ -4962,19 +4978,9 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
       const error = r - y;
       const ed = p.gamma * r - y;
 
-      const P = p.Kp * (p.beta * r - y);
       const hasI = String(p.mode).includes('I');
       const hasD = String(p.mode).includes('D');
-      const I = hasI ? (state.i_state || 0) : 0;
-      const D = hasD ? p.Kd * p.N * (ed - (state.d_state || 0)) : 0;
-      const u_unlimited = P + I + D;
-
-      let di = hasI ? p.Ki * error : 0;
-      if (hasI && p.Ki !== 0) {
-        if ((u_unlimited > p.max && error > 0) || (u_unlimited < p.min && error < 0)) {
-          di = 0;
-        }
-      }
+      const di = hasI && !((state.clamp_held || 0) > 0.5) ? p.Ki * error : 0;
       const dd = hasD ? p.N * (ed - (state.d_state || 0)) : 0;
       return { i_state: di, d_state: dd };
     };

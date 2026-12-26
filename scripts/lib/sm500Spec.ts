@@ -292,6 +292,8 @@ const fixed = (p: number) => {
 };
 
 // ---- 12. X-Bridges states: a block diagram runs while the state is active. In Stateflow: the same difference equations.
+// The tick that enters the state already makes one step of the diagram.
+const steps = (start: string, equations: string) => ({ sfEntry: `${start} ${equations}`.trim(), sfDuring: equations });
 const xbridges = (p: number) => {
   const m = startModule('X-Bridges states: integrator, first-order lag, saturation, algebraic');
   const { nr, k } = m;
@@ -302,13 +304,13 @@ const xbridges = (p: number) => {
   const gain = 2 + p;
   m.st('Idle', '', { during: '$r = u;' }); m.st('Run', '', { during: '$r = u + 3;' }); m.st('Done');
   m.st('Energy', 'Run', { xb: { input: '$r', output: '$e', blocks: inOut([{ type: 'GAIN', id: 'Gain1', params: { gain } }, { type: 'Integrator', id: 'Int1', params: { initialCondition: 1 } }]),
-    wires: [['In1', 'out', 'Gain1', 'u'], ['Gain1', 'y', 'Int1', 'in'], ['Int1', 'out', 'Out1', 'in']], sfEntry: '$q1 = 1;', sfDuring: `$e = $q1; $q1 = $q1 + 0.01 * ${gain} * $r;` } });
+    wires: [['In1', 'out', 'Gain1', 'u'], ['Gain1', 'y', 'Int1', 'in'], ['Int1', 'out', 'Out1', 'in']], ...steps('$q1 = 1;', `$e = $q1; $q1 = $q1 + 0.01 * ${gain} * $r;`) } });
   m.st('Lag', 'Run', { xb: { input: '$r', output: '$v', blocks: inOut([{ type: 'Sum', id: 'Sum1', params: { signs: '+-', numInputs: 2 } }, { type: 'GAIN', id: 'Gain1', params: { gain: 20 } }, { type: 'Integrator', id: 'Int1', params: { initialCondition: 0 } }]),
-    wires: [['In1', 'out', 'Sum1', 'in1'], ['Int1', 'out', 'Sum1', 'in2'], ['Sum1', 'out', 'Gain1', 'u'], ['Gain1', 'y', 'Int1', 'in'], ['Int1', 'out', 'Out1', 'in']], sfEntry: '$q2 = 0;', sfDuring: '$v = $q2; $q2 = $q2 + 0.01 * 20 * ($r - $q2);' } });
+    wires: [['In1', 'out', 'Sum1', 'in1'], ['Int1', 'out', 'Sum1', 'in2'], ['Sum1', 'out', 'Gain1', 'u'], ['Gain1', 'y', 'Int1', 'in'], ['Int1', 'out', 'Out1', 'in']], ...steps('$q2 = 0;', '$v = $q2; $q2 = $q2 + 0.01 * 20 * ($r - $q2);') } });
   m.st('Clamp', 'Run', { xb: { input: '$r', output: '$w', blocks: inOut([{ type: 'Integrator', id: 'Int1', params: { initialCondition: 0 } }, { type: 'GAIN', id: 'Gain1', params: { gain: 10 } }, { type: 'SATURATION', id: 'Sat1', params: { lowerLimit: -1, upperLimit: 2 } }]),
-    wires: [['In1', 'out', 'Int1', 'in'], ['Int1', 'out', 'Gain1', 'u'], ['Gain1', 'y', 'Sat1', 'u'], ['Sat1', 'y', 'Out1', 'in']], sfEntry: '$q3 = 0;', sfDuring: '$w = min(max(10 * $q3, -1), 2); $q3 = $q3 + 0.01 * $r;' } });
+    wires: [['In1', 'out', 'Int1', 'in'], ['Int1', 'out', 'Gain1', 'u'], ['Gain1', 'y', 'Sat1', 'u'], ['Sat1', 'y', 'Out1', 'in']], ...steps('$q3 = 0;', '$w = min(max(10 * $q3, -1), 2); $q3 = $q3 + 0.01 * $r;') } });
   m.st('Algebra', 'Run', { xb: { input: '$r', output: '$z', blocks: inOut([{ type: 'Constant', id: 'Const1', params: { value: -4 } }, { type: 'Sum', id: 'Sum1', params: { signs: '++', numInputs: 2 } }, { type: 'Abs', id: 'Abs1' }]),
-    wires: [['In1', 'out', 'Sum1', 'in1'], ['Const1', 'out', 'Sum1', 'in2'], ['Sum1', 'out', 'Abs1', 'in'], ['Abs1', 'out', 'Out1', 'in']], sfEntry: '', sfDuring: '$z = abs($r - 4);' } });
+    wires: [['In1', 'out', 'Sum1', 'in1'], ['Const1', 'out', 'Sum1', 'in2'], ['Sum1', 'out', 'Abs1', 'in'], ['Abs1', 'out', 'Out1', 'in']], ...steps('', '$z = abs($r - 4);') } });
   m.st('D1', 'Done'); m.st('D2', 'Done');
   m.tr('Idle', 'Run', { after: 3, unit: 'tick' });
   m.tr('Energy', 'Lag', { after: 8 + p, unit: 'tick' }); m.tr('Lag', 'Clamp', { after: 9, unit: 'tick' }); m.tr('Clamp', 'Algebra', { after: 12, unit: 'tick' }); m.tr('Algebra', 'Energy', { after: 4, unit: 'tick' });

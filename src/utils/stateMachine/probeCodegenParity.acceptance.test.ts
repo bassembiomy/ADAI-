@@ -98,10 +98,10 @@ describe('P2 direct-feedthrough block output reaches its Outport in the same ste
     const ops = steps(40);
     const sim = runSimulator(newSession({ chart }), 10, ops);
     const c = runGeneratedC(dir, newSession({ chart }), 10, ops);
-    // The simulator gives the PID's first sample in the first step the X-Bridges state runs (precondition).
+    // The simulator gives the PID's first sample in the step that enters the X-Bridges state, as in Stateflow (precondition).
     const firstSim = sim.findIndex((row) => row.values.u !== 0);
     expect(firstSim).toBeGreaterThan(0);
-    expect(sim[firstSim - 1].active).toBe('Ctrl');
+    expect([sim[firstSim - 1].active, sim[firstSim].active]).toEqual(['Idle', 'Ctrl']);
     // Same step in C, and the whole trace equal.
     expect(c[firstSim].values.u).toBeCloseTo(sim[firstSim].values.u, 9);
     const cmp = compareRows(sim, c);

@@ -240,7 +240,11 @@ re-entered owner's block memory, while history plus `retain` preserves it.
 
 ## Stateflow-style execution order
 
-For one active owner state, each tick executes:
+The tick that enters the owner already makes the first step of its diagram,
+after the `entry` action, as Stateflow does for a Simulink based state (measured
+in R2026b). This also holds for the default entry in `SM_Init()` and
+`SM_Reset()`; under `escalate` a numeric fault in that step makes the call fail.
+In the ticks that follow, for one active owner state, each tick executes:
 
 1. outer transitions;
 2. if no outer transition exits, the textual `during` action;
@@ -253,6 +257,12 @@ Parents execute before children. Parallel regions execute in deterministic
 semantic priority order. This selected ordering is tested for simulator/C
 parity, but it is not a claim that every MathWorks Stateflow option or Simulink
 block semantic is implemented.
+
+A `RATE_LIMITER` with inherited sample time gives its initial condition in the
+first step only when its state is entered by `SM_Init()` or `SM_Reset()` (no
+time has elapsed, decision D12). Entered later, its first step already moves by
+rate times step, as in Simulink. The clamping anti-windup of a continuous PID
+uses the decision of the step before, like the Memory block in Simulink's PID.
 
 ## Time base of one tick
 

@@ -182,12 +182,13 @@ describe('XB alignment 2: lifecycle', () => {
   };
 
   it.each(MEMORY)('exit and re-entry A -> B -> A under memory policy %s', (memory) => {
-    // tick3 go (A exits), tick4 back (A re-enters, no step in the entry tick), ticks 5, 6 step again.
+    // Tick 0 enters A and makes its first step; tick3 go (A exits), tick4 back (A re-enters and steps, as in Stateflow), ticks 5, 6 step.
     const three = expectAligned(abModel(memory), steps([{}, {}, { go: true }, { go: false, back: true }, { back: false }, {}]));
     const f = three.sim;
     expect(f[3].activeStateIds).toEqual(['B']);
     expect(f[4].activeStateIds).toEqual(['A']);
-    expect(integ(f[2], 'A')).toBeCloseTo(0.2, 6);
+    expect(integ(f[0], 'A')).toBeCloseTo(0.1, 6);
+    expect(integ(f[2], 'A')).toBeCloseTo(0.3, 6);
     if (memory === 'reset') {
       // docs: reset policy initialises the slots on every ordinary state entry.
       expect(bs(f[4], 'A')).toEqual(bs(f[0], 'A'));
@@ -196,9 +197,9 @@ describe('XB alignment 2: lifecycle', () => {
     } else {
       // docs: retain keeps the slots while the owner is inactive and continues on re-entry.
       expect(bs(f[3], 'A')).toEqual(bs(f[2], 'A'));
-      expect(bs(f[4], 'A')).toEqual(bs(f[2], 'A'));
+      expect(integ(f[4], 'A')).toBeCloseTo(0.4, 6);
       expect(integ(f[5], 'A') - integ(f[4], 'A')).toBeCloseTo(integ(f[1], 'A') - integ(f[0], 'A'), 6);
-      expect(integ(f[6], 'A')).toBeCloseTo(0.4, 6);
+      expect(integ(f[6], 'A')).toBeCloseTo(0.6, 6);
     }
   }, T);
 
@@ -206,7 +207,7 @@ describe('XB alignment 2: lifecycle', () => {
     const three = expectAligned(abModel(memory), steps([{}, {}, { ping: true }, { ping: false }, {}]));
     const f = three.sim;
     if (memory === 'reset') expect(bs(f[3], 'A')).toEqual(bs(f[0], 'A')); // exit + entry re-initialises
-    else expect(bs(f[3], 'A')).toEqual(bs(f[2], 'A')); // retained, the entry tick does not step
+    else expect(integ(f[3], 'A') - integ(f[2], 'A')).toBeCloseTo(0.1, 6); // retained, the entry tick steps on
     expect(f[3].activeStateIds).toEqual(['A']);
 
     // internal transition: the state is not exited, so the memory keeps integrating under both policies
@@ -325,8 +326,9 @@ describe('XB alignment 2: lifecycle', () => {
       expect(f[6].activeStateIds).toEqual(expect.arrayContaining(['W', 'C1', restored]));
       expect(f[6].activeStateIds).not.toContain(other);
       // docs: history plus reset reinitialises the re-entered owner's memory; history plus retain preserves it.
-      if (memory === 'reset') expect(bs(f[6], restored)).toEqual(bs(f[0], restored));
-      else expect(bs(f[6], restored)).toEqual(bs(f[5], restored));
+      // The entry tick makes one step: under reset it equals the first entry of that state (G1 in tick 0, G2 in tick 3).
+      if (memory === 'reset') expect(bs(f[6], restored)).toEqual(bs(f[kind === 'deep' ? 3 : 0], restored));
+      else expect(integ(f[6], restored) - integ(f[5], restored)).toBeCloseTo(0.1, 6);
       if (memory === 'retain') expect(integ(f[5], restored)).toBeGreaterThan(0);
     }, T);
   });
@@ -361,9 +363,9 @@ describe('XB alignment 3: timing', () => {
     expect(substeps(one)).toBe(1);
     const a = expectAligned(two, idle(4)).sim;
     const b = expectAligned(one, idle(4)).sim;
-    // Ts = 0.1 s hits once per tick with either solver step: y(k) = 0.1 k for the integrator (state after tick k).
+    // Ts = 0.1 s hits once per tick with either solver step, the entry tick 0 included: 0.1 (k + 1) after tick k.
     for (let k = 0; k <= 4; k += 1) {
-      expect(integ(a[k], 'A')).toBeCloseTo(0.1 * k, 6);
+      expect(integ(a[k], 'A')).toBeCloseTo(0.1 * (k + 1), 6);
       expect(integ(a[k], 'A')).toBe(integ(b[k], 'A'));
     }
   }, T);
@@ -386,22 +388,22 @@ describe('XB alignment 3: timing', () => {
   });
 
   it.each(MEMORY)('discrete block with Ts 0.2 s in a 0.1 s tick holds between hits and hits on the same ticks (%s)', (memory) => {
-    // ticks 1..3 in A, tick 4 go (A exits), tick 5 back (re-entry), ticks 6..9 in A
-    const list = steps([{}, {}, {}, { go: true }, { go: false, back: true }, { back: false }, {}, {}, {}]);
+    // ticks 0..2 in A, tick 3 go (A exits), tick 4 back (re-entry), ticks 5..9 in A
+    const list = steps([{}, {}, { go: true }, { go: false, back: true }, { back: false }, {}, {}, {}, {}]);
     const f = expectAligned(timingModel({ step: 0.1, sample: 0.2, memory }), list).sim;
-    const hit = (k: number) => integ(f[k], 'A') !== integ(f[k - 1], 'A');
-    const hits = [1, 2, 3, 6, 7, 8, 9].filter(hit);
-    // first hit on entry (tick 1), zero-order hold in tick 2, hit in tick 3
-    expect([hit(1), hit(2), hit(3)]).toEqual([true, false, true]);
+    const hit = (k: number) => integ(f[k], 'A') !== (k === 0 ? 0 : integ(f[k - 1], 'A'));
+    const hits = [0, 1, 2, 4, 5, 6, 7, 8, 9].filter(hit);
+    // first hit in the entry tick 0, zero-order hold in tick 1, hit in tick 2
+    expect([hit(0), hit(1), hit(2)]).toEqual([true, false, true]);
     if (memory === 'reset') {
-      // docs: reset reinitialises on entry, so the schedule restarts: the first tick after re-entry is a hit.
-      expect(hits).toEqual([1, 3, 6, 8]);
+      // docs: reset reinitialises on entry, so the schedule restarts: the entry tick is a hit.
+      expect(hits).toEqual([0, 2, 4, 6, 8]);
     } else {
-      // The hit counter is part of the retained memory and does not advance while the owner is inactive or in the
-      // entry tick (observed, identical in all three executions; the docs do not spell the counter out).
-      expect(hits).toEqual([1, 3, 7, 9]);
+      // The hit counter is part of the retained memory and does not advance while the owner is inactive
+      // (observed, identical in all three executions; the docs do not spell the counter out).
+      expect(hits).toEqual([0, 2, 5, 7, 9]);
     }
-    expect(integ(f[9], 'A')).toBeCloseTo(memory === 'reset' ? 0.4 : 0.8, 6);
+    expect(integ(f[9], 'A')).toBeCloseTo(memory === 'reset' ? 0.6 : 1, 6);
   }, T);
 
   it('after(n) timer and the X-Bridges time of the same state agree', () => {
@@ -420,10 +422,10 @@ describe('XB alignment 3: timing', () => {
     const three = expectAligned(model, idle(7));
     for (const t of [three.sim, three.standalone, three.c]) {
       const stepOn = t.findIndex((f) => f.data.y === 5);
-      // D9 (start of tick): frame n follows tick n, whose blocks see t = (n - 1) 100 ms, so the Step (300 ms) is on from
-      // tick 4, when the state timer of A reads 400 ms.
-      expect(stepOn).toBe(4);
-      expect(t[stepOn].stateTimersMs.A).toBe(400);
+      // The entry tick 0 makes the first step at t = 0, as in Stateflow: the blocks of tick n see t = n 100 ms, the time of
+      // the state timer, so the Step (300 ms) is on from tick 3.
+      expect(stepOn).toBe(3);
+      expect(t[stepOn].stateTimersMs.A).toBe(300);
       // after(5) fires in tick 5, when the timer of A has reached 5 ticks.
       expect(firstActive(t, 'B')).toBe(5);
     }
@@ -553,7 +555,7 @@ describe('XB alignment 4: boundary mappings', () => {
 /* ------------------------------------------------------------------------------------------------ 5 */
 describe('XB alignment 5: numeric fault policy', () => {
   // Scalar division is VectorDiv (PRODUCT only multiplies in the SM embedded path); the model sits in state B so the fault
-  // happens at a scripted tick: tick 1 A runs, tick 2 go (B entered), tick 3 B steps -> division by zero.
+  // happens at a scripted tick: tick 1 A runs, tick 2 go: B is entered and steps in the same tick -> division by zero.
   const faultModel = (numericFault: 'signal-only' | 'escalate') => {
     const vec = (id: string, dir: 'input' | 'output') => ({ id, direction: dir, shape: 'vector', dimensions: [2], dataType: 'float32' });
     const b = asXbOwner(smState('B', { priority: 2 }), {
@@ -580,17 +582,17 @@ describe('XB alignment 5: numeric fault policy', () => {
     const f = expectAligned(faultModel('signal-only'), steps([{}, { go: true }, {}, {}])).sim;
     expect(f.map((x) => x.error)).toEqual([null, null, null, null, null]);
     const faults = f.map((x) => x.xBridges.B?.faults ?? []);
-    expect(faults.map((x) => x.length > 0)).toEqual([false, false, false, true, true]);
-    expect(faults[3]).toEqual(['div']);
-    expect(f[3].xBridges.B.signals['div:y']).toEqual([Infinity, Infinity]);
+    expect(faults.map((x) => x.length > 0)).toEqual([false, false, true, true, true]);
+    expect(faults[2]).toEqual(['div']);
+    expect(f[2].xBridges.B.signals['div:y']).toEqual([Infinity, Infinity]);
     expect(f[4].activeStateIds).toEqual(['B']);
   }, T);
 
-  it('escalate: the state machine is faulted in the same tick (tick 3) with XBRIDGES_NUMERIC in all three; fault flag compared', () => {
-    const three = expectAligned(faultModel('escalate'), steps([{}, { go: true }, {}]));
+  it('escalate: the state machine is faulted in the entry tick (tick 2) with XBRIDGES_NUMERIC in all three; fault flag compared', () => {
+    const three = expectAligned(faultModel('escalate'), steps([{}, { go: true }]));
     for (const t of [three.sim, three.standalone, three.c]) {
-      expect(t.map((x) => x.error)).toEqual([null, null, null, 'XBRIDGES_NUMERIC: X-Bridges numeric fault']);
-      expect(t[3].xBridges.B.faults).toEqual(['div']);
+      expect(t.map((x) => x.error)).toEqual([null, null, 'XBRIDGES_NUMERIC: X-Bridges numeric fault']);
+      expect(t[2].xBridges.B.faults).toEqual(['div']);
     }
   }, T);
 });
@@ -623,10 +625,11 @@ describe('XB alignment 6: events - a continuous Integrator crossing a guard', ()
     const three = expectAligned(crossing(kind), idle(6));
     const ticks = [three.sim, three.standalone, three.c].map((t) => firstActive(t, 'P2'));
     // D9: two substeps of 0.05 s per tick, output then update per substep, so the published y after tick k is the output of
-    // its last substep, y = 0.1 k - 0.05: y >= 0.35 first holds after tick 4 (0.35) and the inner transition fires in tick 4.
-    expect(ticks).toEqual([4, 4, 4]);
-    expect(three.sim[3].data.y).toBeCloseTo(0.25, 6);
-    expect(three.sim[4].data.y).toBeCloseTo(0.35, 6);
+    // its last substep, y = 0.1 (k + 1) - 0.05 (tick 0 enters P and steps): y >= 0.35 first holds after tick 3 (0.35) and the
+    // inner transition fires in tick 3.
+    expect(ticks).toEqual([3, 3, 3]);
+    expect(three.sim[2].data.y).toBeCloseTo(0.25, 6);
+    expect(three.sim[3].data.y).toBeCloseTo(0.35, 6);
   }, T);
 });
 
@@ -726,10 +729,10 @@ describe('XBV-172: non-finite shift operand under the numeric fault policy', () 
       layers: [{ id: 'root', parent: null, states: ['A', 'B'], transitions: ['ab'] }],
     });
   };
-  it('escalate: XBRIDGES_NUMERIC at tick 3 in all three, aligned', () => {
-    const three = expectAligned(shiftModel('escalate'), steps([{}, { go: true }, {}]));
+  it('escalate: XBRIDGES_NUMERIC in the entry tick 2 in all three, aligned', () => {
+    const three = expectAligned(shiftModel('escalate'), steps([{}, { go: true }]));
     for (const t of [three.sim, three.standalone, three.c]) {
-      expect(t.map((x) => x.error)).toEqual([null, null, null, 'XBRIDGES_NUMERIC: X-Bridges numeric fault']);
+      expect(t.map((x) => x.error)).toEqual([null, null, 'XBRIDGES_NUMERIC: X-Bridges numeric fault']);
     }
   }, T);
   it('signal-only: the shift output is NaN with the fault indicated, the machine keeps running; aligned', () => {

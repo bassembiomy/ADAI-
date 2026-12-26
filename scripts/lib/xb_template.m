@@ -236,16 +236,18 @@ function text = full_message(err)
     text = text(1:min(end, 1500));
 end
 
-% ---- a diagram as a Simulink based state of a real Stateflow chart: in which ticks does it run, and what is reset?
+% ---- a diagram as a Simulink based state of a real Stateflow chart: in which ticks does it run?
 % Rest (3 ticks) -> Run (5 ticks) -> Rest. Run holds a forward Euler Discrete-Time Integrator of the constant 100 from 0,
 % so that its output counts the steps of the diagram: 0, 1, 2 ... A difference here is a difference of timing, not of a block.
-% Three charts: the states of the diagram are held (the default of Simulink), are reset, and are reset with Run as first state.
+% A Rate Limiter with inherited sample time (50 per second towards 100) shows what its first step does.
+% Two charts: Rest is the first state, and Run is the first state. Simulink always holds the states of such a diagram, and so
+% does ADIA here (its own default is to start the diagram again at every entry).
 function text = state_in_chart(folder)
     text = sprintf('SIMULINK BASED STATE (information, does not count above)\n');
     adia = timing_text();
-    names = {'held', 'reset', 'reset, Run is the first state'};
-    for k = 1:3
-        text = [text sprintf('%s\n%s  ADIA      %s\n', names{k}, timing_chart(folder, k), adia{k})]; %#ok<AGROW>
+    names = {'Rest is the first state', 'Run is the first state'};
+    for k = 1:2
+        text = [text sprintf('%s\n%s  ADIA      count %s\n  ADIA      rate  %s\n', names{k}, timing_chart(folder, k), adia{2 * k - 1}, adia{2 * k})]; %#ok<AGROW>
     end
 end
 
@@ -264,8 +266,8 @@ function text = timing_chart(folder, variant)
         ch.ActionLanguage = 'C';
         ch.ChartUpdate = 'DISCRETE';
         ch.SampleTime = '0.01';
-        outputs = {'y', 'active'};
-        for k = 1:2
+        outputs = {'y', 'rate', 'active'};
+        for k = 1:3
             d = Stateflow.Data(ch);
             d.Name = outputs{k};
             d.Scope = 'Output';
@@ -282,18 +284,18 @@ function text = timing_chart(folder, variant)
         for k = 1:numel(old)
             delete_block(old{k});
         end
-        if variant > 1
-            port = find_system(inside, 'SearchDepth', 1, 'LookUnderMasks', 'all', 'FollowLinks', 'on', 'BlockType', 'ActionPort');
-            set_param(port{1}, 'InitializeStates', 'reset');
-        end
         add_block('simulink/Sources/Constant', [inside '/Hundred'], 'Value', '100');
         add_block('simulink/Discrete/Discrete-Time Integrator', [inside '/Count'], 'SampleTime', '-1');
+        add_block('simulink/Discontinuities/Rate Limiter', [inside '/Limit'], 'risingSlewLimit', '50', 'fallingSlewLimit', '-50', 'SampleTimeMode', 'inherited', 'InitialCondition', '0');
         add_block('simulink/Sinks/Out1', [inside '/y']);
+        add_block('simulink/Sinks/Out1', [inside '/rate']);
         add_line(inside, 'Hundred/1', 'Count/1');
         add_line(inside, 'Count/1', 'y/1');
+        add_line(inside, 'Hundred/1', 'Limit/1');
+        add_line(inside, 'Limit/1', 'rate/1');
         labels = {'', '[after(3, tick)]{active = 1;}', '[after(5, tick)]'};
         ends = {[], rest; rest, state; state, rest};
-        if variant == 3
+        if variant == 2
             labels{1} = '{active = 1;}';
             ends{1, 2} = state;
         end
@@ -316,12 +318,12 @@ function text = timing_chart(folder, variant)
             end
             t.LabelString = labels{k};
         end
-        for k = 1:2
+        for k = 1:3
             sink(mdl, outputs{k}, sprintf('Chart/%d', k), 40 * k);
         end
         save_system(mdl, fullfile(folder, [mdl '.slx']));
         simout = sim(mdl, 'ReturnWorkspaceOutputs', 'on');
-        text = [text sprintf('  active    %s\n  Stateflow %s\n', mat2str(double(simout.get('o_active'))'), mat2str(double(simout.get('o_y'))', 6))];
+        text = [text sprintf('  active    %s\n  Stateflow count %s\n  Stateflow rate  %s\n', mat2str(double(simout.get('o_active'))'), mat2str(double(simout.get('o_y'))', 6), mat2str(double(simout.get('o_rate'))', 6))];
     catch err
         text = [text sprintf('  not run: %s\n', full_message(err))];
     end

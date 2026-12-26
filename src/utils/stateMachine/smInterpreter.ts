@@ -566,6 +566,11 @@ export const forceStateTimer = (runtime: SemanticRuntime, stateId: string, timer
   setEveryPhases(runtime, stateId, Math.floor(timerMs / runtime.ir.tickMs));
 };
 
+/** A numeric fault of a diagram in the wake-up that enters its state. */
+class XBridgesNumericError extends Error {
+  constructor() { super('X-Bridges numeric fault'); }
+}
+
 const markStateEntered = (
   context: StepContext,
   stateId: string,
@@ -585,6 +590,25 @@ const markStateEntered = (
     `entry:${stateActionLabel(state)}`,
     stateId,
   );
+  // Stateflow runs a Simulink based state already in the wake-up that enters it.
+  if (!state.terminal && !stepDiagram(context, state)) throw new XBridgesNumericError();
+};
+
+/** One step of the X-Bridges diagram of a state (none: nothing to do); false when a numeric fault stops the chart. */
+const stepDiagram = (context: StepContext, state: SemanticState): boolean => {
+  const xBridges = context.runtime.xBridgesByStateId[state.id];
+  if (xBridges === undefined) return true;
+  const faults = stepXBState(xBridges, context.runtime.data);
+  if (faults.length > 0 && xBridges.ir.policy.numericFault === 'escalate') {
+    context.runtime.error = {
+      code: 'XBRIDGES_NUMERIC',
+      message: 'X-Bridges numeric fault',
+    };
+    return false;
+  }
+  context.actions.push(xBridgesTraceAction(stateActionLabel(state)));
+  context.runtime.afterAction?.();
+  return true;
 };
 
 const collectActiveStateConfiguration = (
@@ -1221,25 +1245,7 @@ const executeState = (
     runActions(context, item.actions, eventActionLabel(state, item.eventEnum), stateId);
   }
 
-  const xBridges = context.runtime.xBridgesByStateId[stateId];
-  if (xBridges !== undefined && context.runtime.currentEvent === null) {
-    const faults = stepXBState(
-      xBridges,
-      context.runtime.data,
-    );
-    if (
-      faults.length > 0
-      && xBridges.ir.policy.numericFault === 'escalate'
-    ) {
-      context.runtime.error = {
-        code: 'XBRIDGES_NUMERIC',
-        message: 'X-Bridges numeric fault',
-      };
-      return false;
-    }
-    context.actions.push(xBridgesTraceAction(stateActionLabel(state)));
-    context.runtime.afterAction?.();
-  }
+  if (context.runtime.currentEvent === null && !stepDiagram(context, state)) return false;
 
   const inner = stopped ? null : selectFlow(context, stateId, 'inner').selected;
   let transitioned = false;
@@ -1433,6 +1439,7 @@ const latchEvaluationError = (
 ): void => {
   runtime.error = {
     code: error instanceof FlowLimitError ? 'FLOW_LIMIT'
+      : error instanceof XBridgesNumericError ? 'XBRIDGES_NUMERIC'
       : error instanceof RangeFaultError ? 'RANGE'
         : error instanceof IndexFaultError ? 'INDEX' : 'RUNTIME_EVALUATION_ERROR',
     message: error instanceof Error ? error.message : String(error),
@@ -1577,6 +1584,7 @@ export const initializeRuntime = (
   } catch (error) {
     latchAndEnterFault(context, error);
   }
+  for (const xBridges of Object.values(runtime.xBridgesByStateId)) xBridges.atChartStart = false;
   initializeWatched(runtime);
   initializeChangeTriggers(runtime);
   return createTraceFrame(context, 0);
@@ -1697,6 +1705,7 @@ export const resetRuntime = (
   } catch (error) {
     latchAndEnterFault(context, error);
   }
+  for (const xBridges of Object.values(runtime.xBridgesByStateId)) xBridges.atChartStart = false;
   initializeWatched(runtime);
   initializeChangeTriggers(runtime);
   return createTraceFrame(context, 0);

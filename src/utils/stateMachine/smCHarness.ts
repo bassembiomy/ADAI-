@@ -421,6 +421,8 @@ export const runInterpreterTraceForIr = (
     watchdogKicks: 0,
   };
   const initialized = initializeRuntime(runtime);
+  // An X-Bridges diagram steps when its state is entered, so the default entry can already escalate a numeric fault.
+  if (runtime.error?.code === 'XBRIDGES_NUMERIC') commitSafeOutputs(ir, observation);
   const frames = [observeFrame({
     ...initialized,
     actions: [],
@@ -429,7 +431,8 @@ export const runInterpreterTraceForIr = (
     resetEffects(observation);
     if (operation.kind === 'reset') {
       const frame = resetRuntime(runtime);
-      commitMappedOutputs(ir, runtime.data, observation);
+      if (runtime.error?.code === 'XBRIDGES_NUMERIC') commitSafeOutputs(ir, observation);
+      else commitMappedOutputs(ir, runtime.data, observation);
       frames.push(observeFrame(frame, observation));
       continue;
     }
@@ -440,12 +443,13 @@ export const runInterpreterTraceForIr = (
       continue;
     }
     applyInputs(runtime, operation.inputs ?? {});
+    const latched = runtime.error !== null;
     const frame = stepRuntime(
       runtime,
       operation.elapsedMs ?? runtime.ir.tickMs,
     );
     if (frame.error === null) commitMappedOutputs(ir, runtime.data, observation);
-    else if (runtime.error?.code === 'XBRIDGES_NUMERIC') commitSafeOutputs(ir, observation);
+    else if (!latched && runtime.error?.code === 'XBRIDGES_NUMERIC') commitSafeOutputs(ir, observation);
     frames.push(observeFrame(frame, observation));
   }
   return [...toObservableTrace(ir, frames)];

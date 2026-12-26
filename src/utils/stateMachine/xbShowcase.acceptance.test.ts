@@ -50,6 +50,13 @@ const references: Record<string, Reference> = {
     const w1 = 4 * Math.PI; const w2 = 3 * Math.PI; let i = 0.75; let l = 0; let h = 0; let p = 0.2; let q = 0;
     return (u) => { const out = [i, l, u - h, p]; i += T * u; l += T * w1 * (u - l); h += T * w2 * (u - h); [p, q] = [p + T * q, q + T * (-25 * p - 4 * q + 25 * u)]; return out; };
   },
+  // Limits with clamping: whether the integrator stands still is decided from the step before (the Memory block in Simulink).
+  ContinuousPid: () => { let i = 0; let d = 0; let clamped = false; let x = [0, 0]; return (u, v) => {
+    const y = 2 * x[0]; const e = v - y; const rate = 25 * (0.1 * (0.3 * v - y) - d); const raw = 3 * (0.9 * v - y) + i + rate; const out = clamp(raw, -3, 3.5); const load = out + 0.1 * u;
+    i += clamped ? 0 : T * 7 * e; d += T * rate; clamped = raw !== out && Math.sign(raw) === Math.sign(e); x = [x[0] + T * (x[1] - 2 * x[0]), x[1] + T * 5 * (load - x[1])];
+    return [y, out, load]; }; },
+  // Entered after the start of the chart: the first step already moves by rate * T.
+  RateInherited: () => { let previous = 0; return (u) => { previous += clamp(u - previous, -0.06, 0.09); return [previous]; }; },
   RateSampled: () => { let previous = 0; let held = 0; return (u) => { const y = previous + clamp(held - previous, -0.05, 0.08); previous = y; held = u; return [y]; }; },
   TransferZ: () => { const one = transfer([0, 0.2], [1, -0.8]); const two = transfer([0.1, 0.05, 0.02], [1, -1.2, 0.45]); let x = [0.5, -0.25];
     return (u) => { const y = x[0] + 0.5 * x[1] + 0.25 * u; x = [0.9 * x[0] + 0.1 * x[1] + 0.1 * u, -0.2 * x[0] + 0.8 * x[1] + 0.05 * u]; return [one(u), two(u), y]; }; },
@@ -85,6 +92,14 @@ describe('XB_Showcase.adia', () => {
       });
     });
     expect(count).toBeGreaterThan(20);
+  });
+
+  it('a diagram makes its first step in the tick that enters its state, as measured in Stateflow', () => {
+    // Discrete integrals: the outputs of the entry tick are the initial values of the blocks.
+    const ran = ranAt(frames, 'DiscreteIntegrals'); const outs = diagrams.find((item) => item.name === 'DiscreteIntegrals')!.outs;
+    const entries = ran.map((on, k) => (on && !ran[k - 1] ? k : -1)).filter((k) => k > 0);
+    expect(entries.length).toBeGreaterThan(1);
+    for (const k of entries) expect(frames[k].values[outs[0]]).toBe(0.25);
   });
 
   it('simulation = compiled C in every tick, up to the last digit of single', () => {

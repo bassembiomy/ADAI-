@@ -4,7 +4,7 @@
  * Pipeline: ModelSpec -> toEmbeddedModel (same persisted model as runEmbedded) -> one-state machine owning it
  * (hybridXBridgesFixture, state 'controller') -> buildSemanticModel -> IR.
  *   interpreter side: createRuntime / initializeRuntime / stepRuntime(ir.tickMs) per tick, signals read from the trace frame.
- *   C side: generateCArtifacts(ir), harness main() = SM_Init then SM_Step(tickMs) N times, every probed X-Bridges
+ *   C side: generateCArtifacts(ir), harness main() = SM_Init (the first step) then SM_Step(tickMs) N - 1 times, every probed X-Bridges
  *   signal printed with "%.17g" per tick, compiled with a configurable compiler and flags in a fresh mkdtemp
  *   directory that is always removed.
  * Probes are 'block.port'. Numeric fault policy defaults to 'signal-only' so out-of-domain results are compared as values
@@ -101,9 +101,9 @@ export function interpretIr(ir: SemanticModel, steps: number, probes: string[]):
   const signals: PerTick = {};
   for (const p of probes) signals[p] = [];
   const runtime = createRuntime(ir);
-  initializeRuntime(runtime);
   for (let i = 0; i < steps; i++) {
-    const frame = stepRuntime(runtime, ir.tickMs);
+    // Entering the state makes the first step of its diagram.
+    const frame = i === 0 ? initializeRuntime(runtime) : stepRuntime(runtime, ir.tickMs);
     if (frame.error !== null) return { signals, error: `tick ${i + 1}: ${JSON.stringify(frame.error)}` };
     const sigs = frame.xBridges[PARITY_STATE_ID]?.signals ?? {};
     for (const p of probes) signals[p].push(flatNumbers(sigs[p.replace('.', ':')]));
@@ -156,7 +156,7 @@ export function renderParityHarness(ir: SemanticModel, sources: ParitySources, s
     '        return 1;',
     '    }',
     `    for (tick = 0U; tick < ${steps}U; ++tick) {`,
-    `        if (SM_Step(&instance, ${ir.tickMs}U) != SM_ERR_NONE) {`,
+    `        if ((tick > 0U) && (SM_Step(&instance, ${ir.tickMs}U) != SM_ERR_NONE)) {`,
     '            return 2;',
     '        }',
     ...printers,

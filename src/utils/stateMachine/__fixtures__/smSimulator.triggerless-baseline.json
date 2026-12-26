@@ -1,5 +1,5 @@
 {
- "note": "Captured from the unmodified simulator (smAppAdapter/smInterpreter) before SIM1; never regenerate. Exception 2026-12-25: semantic-inner-history only (inner transition to history re-enters the active child).",
+ "note": "Captured from the unmodified simulator (smAppAdapter/smInterpreter) before SIM1; never regenerate. Exception 2026-12-25: semantic-inner-history only (inner transition to history re-enters the active child). Exception 2026-12-26, at the request of the user: xb6Step only (as in Stateflow, an X-Bridges diagram makes its first step in the tick that enters its state).",
  "steps": 40,
  "entries": {
   "flatOr": [
@@ -135,10 +135,10 @@
    "eabfa1db470d7e8b"
   ],
   "xb6Step": [
-   "c511f160096e650d",
+   "37c2ce6e5503b33f",
    "e4f9d4eb44096756",
    "d75d6ed84d2eadd9",
-   "c46e2c2df2843aaf",
+   "25a5467bef6debf7",
    "3f73e0f4f5a3ce40",
    "314b275b30b2a134",
    "5d7ae7d8a336a78e",
@@ -176,7 +176,7 @@
    "f1ce703c68aebfec",
    "5a06002c50ee7a73",
    "0617f6bef8a67d33",
-   "c511f160096e650d"
+   "37c2ce6e5503b33f"
   ],
   "reviewedTwoState": [
    "790c3ae180abae66",

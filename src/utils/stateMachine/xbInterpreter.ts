@@ -41,6 +41,8 @@ export interface XBRuntime {
   operationFaults: Record<string, { active: boolean; fault: XBNumericFault | null }>;
   numericFaults: Array<{ operationId: string; fault: XBNumericFault }>;
   simTime?: number;
+  /** False once the chart has started: a diagram that is entered later has a sample period behind it (Simulink). */
+  atChartStart?: boolean;
   /** Inputs of the mode-held blocks (SWITCH, SATURATION, DEADZONE) at the major step, set during the rk4 minor stages. */
   heldInputs?: ReadonlyMap<string, readonly (readonly XBScalar[])[]>;
 }
@@ -265,6 +267,7 @@ export const enterXBState = (runtime: XBRuntime): void => {
 
 export const resetXBState = (runtime: XBRuntime): void => {
   resetStorage(runtime);
+  runtime.atChartStart = true;
 };
 
 const signalValues = (
@@ -1071,7 +1074,7 @@ const evaluateDirectOperation = (
       const rawDt = operation.parameters.sampleTime ?? operation.parameters.dt;
       const parsedDt = typeof rawDt === 'number' ? rawDt : (typeof rawDt === 'string' ? parseFloat(rawDt) : NaN);
       // D12: with an inherited/continuous sample time the first output is the initial condition (no time elapsed).
-    const dt = operation.parameters.sampleTimeInherited === true && (runtime.simTime ?? 0) === 0
+    const dt = operation.parameters.sampleTimeInherited === true && runtime.atChartStart !== false && (runtime.simTime ?? 0) === 0
       ? 0
       : (Number.isFinite(parsedDt) && parsedDt > 0 ? parsedDt : (runtime.ir.solver?.stepSeconds ?? 0.01));
 
@@ -1453,6 +1456,8 @@ interface PIDValues {
   /** Continuous form (sample time <= 0): d(i_state)/dt and d(d_state)/dt integrated by the solver stages (XBV-159). */
   readonly iRate?: number;
   readonly dRate?: number;
+  /** Continuous form: the output is beyond a limit in the direction of the error in this step (decision of the anti-windup). */
+  readonly clampNow?: boolean;
   /** The reset input is high: the states are cleared at the major step. */
   readonly reset?: boolean;
 }
@@ -1506,6 +1511,7 @@ const pidControllerValues = (
   previousD: number,
   previousE: number,
   A: XBArith = xbArith('float64'),
+  clamp?: { readonly now: boolean; readonly held: boolean },
 ): PIDValues => {
   const pidParams = operation.pidParameters as Record<string, unknown> | undefined;
   const kp = Number(pidParams?.kp ?? parameter(operation, ['Kp', 'kp'], 1));
@@ -1534,8 +1540,10 @@ const pidControllerValues = (
   if (reset > 0.5) {
     // Reset: the states are cleared, the proportional action and the derivative of a zero filter state stay (XBV-168).
     const dReset = pidResetDerivative(mode === 'PD' || mode === 'PID', kd, n, ed, dt, method, continuousForm, A);
+    const raw = A.add(pTerm, dReset);
     return {
-      output: Math.max(lower, Math.min(upper, A.add(pTerm, dReset))), iState: 0, dState: 0, lastE: 0,
+      clampNow: ki !== 0 && ((raw > upper && error > 0) || (raw < lower && error < 0)),
+      output: Math.max(lower, Math.min(upper, raw)), iState: 0, dState: 0, lastE: 0,
       pTerm, iTerm: 0, dTerm: dReset, error, iRate: 0, dRate: 0, reset: true,
     };
   }
@@ -1580,13 +1588,25 @@ const pidControllerValues = (
   const unlimited = A.add(A.add(pTerm, iOut), dOut);
   const output = Math.max(lower, Math.min(upper, unlimited));
   const saturated = ki !== 0 && ((unlimited > upper && error > 0) || (unlimited < lower && error < 0));
-  if (saturated) nextI = previousI;
+  // Continuous form (Simulink): a Memory block delays the decision, so the one of the previous step freezes the integral.
+  if (clamp === undefined ? saturated : clamp.now) nextI = previousI;
   return {
+    clampNow: saturated,
     output, iState: nextI, dState: nextD, lastE: error, pTerm, iTerm: iOut, dTerm: dOut, error,
     // Continuous form: dI/dt = Ki e (0 while the output saturates in the direction of e), dD/dt = N (ed - D).
-    iRate: mode === 'PI' || mode === 'PID' ? (saturated ? 0 : ki * error) : 0,
+    iRate: mode === 'PI' || mode === 'PID' ? ((clamp === undefined ? saturated : clamp.held) ? 0 : ki * error) : 0,
     dRate: mode === 'PD' || mode === 'PID' ? n * (ed - previousD) : 0,
   };
+};
+
+/** The decisions of the anti-windup of a continuous PID_CONTROLLER: of the last step, and of the one before it. */
+const clampSlots = (runtime: XBRuntime, operation: XBSemanticOperation): { now: boolean; held: boolean } | undefined => {
+  const read = (role: string): boolean | undefined => {
+    const slot = stateSlotForRole(operation, role);
+    return slot === undefined ? undefined : Number((runtime.stateSlots[slot.id] ?? slot.initialValues)[0] ?? 0) > 0.5;
+  };
+  const now = read('clamp_now');
+  return now === undefined ? undefined : { now, held: read('clamp_held') === true };
 };
 
 const pidValues = (
@@ -1637,7 +1657,7 @@ const pidValues = (
   if (operation.type === 'PID_CONTROLLER' && refId !== undefined && feedbackId !== undefined) {
     return pidControllerValues(
       operation, Number(signalValues(runtime, refId)[0] ?? 0), Number(signalValues(runtime, feedbackId)[0] ?? 0),
-      enabled, reset, previousI, previousD, previousE, A,
+      enabled, reset, previousI, previousD, previousE, A, clampSlots(runtime, operation),
     );
   }
   const pidParams = operation.pidParameters as Record<string, unknown> | undefined;
@@ -2036,7 +2056,7 @@ function writeStateOutputs(
       const rawDt = operation.parameters.sampleTime ?? operation.parameters.dt;
       const parsedDt = typeof rawDt === 'number' ? rawDt : (typeof rawDt === 'string' ? parseFloat(rawDt) : NaN);
       // D12: with an inherited/continuous sample time the first output is the initial condition (no time elapsed).
-    const dt = operation.parameters.sampleTimeInherited === true && (runtime.simTime ?? 0) === 0
+    const dt = operation.parameters.sampleTimeInherited === true && runtime.atChartStart !== false && (runtime.simTime ?? 0) === 0
       ? 0
       : (Number.isFinite(parsedDt) && parsedDt > 0 ? parsedDt : (runtime.ir.solver?.stepSeconds ?? 0.01));
 
@@ -2119,9 +2139,12 @@ const statefulUpdate = (
   if (operation.type === 'PID_BASIC' || operation.type === 'PID_CONTROLLER') {
     const values = pidValues(runtime, operation);
     const updates: Record<string, XBScalar[]> = {};
+    const clamp = clampSlots(runtime, operation);
     const solverIntegrates = isContinuousPid(operation) && runtime.ir.solver.kind !== 'discrete';
     for (const [role, value] of Object.entries({
       i_state: values.iState, d_state: values.dState, last_e: values.lastE,
+      // A disabled block holds its decisions, as its states.
+      ...(clamp === undefined || values.clampNow === undefined ? {} : { clamp_held: clamp.now ? 1 : 0, clamp_now: values.clampNow ? 1 : 0 }),
     })) {
       // Continuous form: the integrator and filter states are advanced by the solver stages (updateContinuousState).
       if (solverIntegrates && (role === 'i_state' || role === 'd_state')) continue;
@@ -2176,7 +2199,7 @@ const statefulUpdate = (
     const rawDt = operation.parameters.sampleTime ?? operation.parameters.dt;
     const parsedDt = typeof rawDt === 'number' ? rawDt : (typeof rawDt === 'string' ? parseFloat(rawDt) : NaN);
     // D12: with an inherited/continuous sample time the first output is the initial condition (no time elapsed).
-    const dt = operation.parameters.sampleTimeInherited === true && (runtime.simTime ?? 0) === 0
+    const dt = operation.parameters.sampleTimeInherited === true && runtime.atChartStart !== false && (runtime.simTime ?? 0) === 0
       ? 0
       : (Number.isFinite(parsedDt) && parsedDt > 0 ? parsedDt : (runtime.ir.solver?.stepSeconds ?? 0.01));
 
