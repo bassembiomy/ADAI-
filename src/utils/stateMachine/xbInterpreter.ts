@@ -41,8 +41,6 @@ export interface XBRuntime {
   operationFaults: Record<string, { active: boolean; fault: XBNumericFault | null }>;
   numericFaults: Array<{ operationId: string; fault: XBNumericFault }>;
   simTime?: number;
-  /** False once the chart has started: a diagram that is entered later has a sample period behind it (Simulink). */
-  atChartStart?: boolean;
   /** Inputs of the mode-held blocks (SWITCH, SATURATION, DEADZONE) at the major step, set during the rk4 minor stages. */
   heldInputs?: ReadonlyMap<string, readonly (readonly XBScalar[])[]>;
 }
@@ -267,7 +265,6 @@ export const enterXBState = (runtime: XBRuntime): void => {
 
 export const resetXBState = (runtime: XBRuntime): void => {
   resetStorage(runtime);
-  runtime.atChartStart = true;
 };
 
 const signalValues = (
@@ -1073,10 +1070,7 @@ const evaluateDirectOperation = (
         : -Math.abs(Number(parameter(operation, ['fallingLimit'], 1)));
       const rawDt = operation.parameters.sampleTime ?? operation.parameters.dt;
       const parsedDt = typeof rawDt === 'number' ? rawDt : (typeof rawDt === 'string' ? parseFloat(rawDt) : NaN);
-      // D12: with an inherited/continuous sample time the first output is the initial condition (no time elapsed).
-    const dt = operation.parameters.sampleTimeInherited === true && runtime.atChartStart !== false && (runtime.simTime ?? 0) === 0
-      ? 0
-      : (Number.isFinite(parsedDt) && parsedDt > 0 ? parsedDt : (runtime.ir.solver?.stepSeconds ?? 0.01));
+    const dt = Number.isFinite(parsedDt) && parsedDt > 0 ? parsedDt : (runtime.ir.solver?.stepSeconds ?? 0.01);
 
       // D26 rule 6: rate * dt is a derived constant of the block, rounded once.
       const maxIncrease = A.round(rising * dt);
@@ -2055,10 +2049,7 @@ function writeStateOutputs(
         : -Math.abs(Number(parameter(operation, ['fallingLimit'], 1)));
       const rawDt = operation.parameters.sampleTime ?? operation.parameters.dt;
       const parsedDt = typeof rawDt === 'number' ? rawDt : (typeof rawDt === 'string' ? parseFloat(rawDt) : NaN);
-      // D12: with an inherited/continuous sample time the first output is the initial condition (no time elapsed).
-    const dt = operation.parameters.sampleTimeInherited === true && runtime.atChartStart !== false && (runtime.simTime ?? 0) === 0
-      ? 0
-      : (Number.isFinite(parsedDt) && parsedDt > 0 ? parsedDt : (runtime.ir.solver?.stepSeconds ?? 0.01));
+    const dt = Number.isFinite(parsedDt) && parsedDt > 0 ? parsedDt : (runtime.ir.solver?.stepSeconds ?? 0.01);
 
       // D26 rule 6: rate * dt is a derived constant of the block, rounded once.
       const maxIncrease = A.round(rising * dt);
@@ -2198,10 +2189,7 @@ const statefulUpdate = (
       : -Math.abs(Number(parameter(operation, ['fallingLimit'], 1)));
     const rawDt = operation.parameters.sampleTime ?? operation.parameters.dt;
     const parsedDt = typeof rawDt === 'number' ? rawDt : (typeof rawDt === 'string' ? parseFloat(rawDt) : NaN);
-    // D12: with an inherited/continuous sample time the first output is the initial condition (no time elapsed).
-    const dt = operation.parameters.sampleTimeInherited === true && runtime.atChartStart !== false && (runtime.simTime ?? 0) === 0
-      ? 0
-      : (Number.isFinite(parsedDt) && parsedDt > 0 ? parsedDt : (runtime.ir.solver?.stepSeconds ?? 0.01));
+    const dt = Number.isFinite(parsedDt) && parsedDt > 0 ? parsedDt : (runtime.ir.solver?.stepSeconds ?? 0.01);
 
     const maxIncrease = A.round(rising * dt);
     const maxDecrease = A.round(falling * dt);

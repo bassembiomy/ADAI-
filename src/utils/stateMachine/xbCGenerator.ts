@@ -164,9 +164,6 @@ const stateLayout = (state: SemanticState): XBStateLayout => {
   if (usesSimTime(xb)) {
     declarations.push('    double sim_time;');
   }
-  if (knowsChartStart(xb)) {
-    declarations.push('    bool at_chart_start;');
-  }
 
   return {
     declarations: declarations.length === 0
@@ -232,10 +229,6 @@ const renderXBInstanceMembersRaw = (
   ir: SemanticModel,
 ): readonly string[] => stateMemberEntries(ir).map(({ state, member }) =>
   `${stateType(state)} ${member};`);
-
-/** The instance members of the diagrams that must know whether the chart has started. */
-export const xbStartMembers = (ir: SemanticModel): readonly string[] => stateMemberEntries(ir)
-  .filter(({ state }) => knowsChartStart(state.xBridges!)).map(({ member }) => member);
 
 const renderXBHeaderRaw = (ir: SemanticModel): string => {
   const states = orderedXBStates(ir);
@@ -650,24 +643,14 @@ const derivedConstant = (value: number, legacyText: string): string =>
 
 /**
  * RATE_LIMITER `rate * dt` (D26 rule 6): in float32 one derived constant, computed in double from the parameters and rounded once
- * (the interpreter does the same); a float64 block keeps the product of the two literals. With an inherited sample time the
- * first tick has no elapsed time, so the step is 0.0 until the simulation time advances (D12).
+ * (the interpreter does the same); a float64 block keeps the product of the two literals.
  */
 const rateStepExpression = (
-  operation: XBSemanticOperation,
-  member: string,
   rate: number,
   rateText: string,
   dtText: string,
   dtNumber: number,
-): string => {
-  const legacy = `(${rateText}) * (${dtText})`;
-  const constant = derivedConstant(rate * dtNumber, legacy);
-  if (constant === legacy) return legacy;
-  return operation.parameters.sampleTimeInherited === true
-    ? `((instance->${member}.at_chart_start && (instance->${member}.sim_time == 0)) ? 0.0 : ${constant})`
-    : constant;
-};
+): string => derivedConstant(rate * dtNumber, `(${rateText}) * (${dtText})`);
 
 const cNumber = (value: number | boolean): string => {
   if (f32Mode) {
@@ -1216,11 +1199,7 @@ const emitStep: OperationEmitter = (state, operation, operationIndex, layout, me
   );
 };
 
-const SIM_TIME_BLOCK_TYPES: ReadonlySet<string> = new Set(['Clock', 'CLOCK', 'WaveformGen', 'WAVEFORM_GEN', 'RATE_LIMITER']);
-
-/** A rate limiter with an inherited sample time holds its initial condition in the first step, only when the chart starts (D12). */
-const knowsChartStart = (xb: XBSemanticModel): boolean => xb.executionOrder.some((id) =>
-  xb.operations[id]?.parameters.sampleTimeInherited === true);
+const SIM_TIME_BLOCK_TYPES: ReadonlySet<string> = new Set(['Clock', 'CLOCK', 'WaveformGen', 'WAVEFORM_GEN']);
 
 /** True when any block reads the simulation time (sim_time member, advanced once per solver substep). */
 const usesSimTime = (xb: XBSemanticModel): boolean =>
@@ -3032,16 +3011,12 @@ const renderStateOutputsInner = (
         : `(-fabs(${cNumber(scalarParameter(operation, ['fallingLimit'], 1))}))`;
       const rawDt = operation.parameters.sampleTime ?? operation.parameters.dt;
       const parsedDt = typeof rawDt === 'number' ? rawDt : (typeof rawDt === 'string' ? parseFloat(rawDt) : NaN);
-      const dtValue = cNumber(Number.isFinite(parsedDt) && parsedDt > 0 ? parsedDt : (state.xBridges?.solver?.stepSeconds ?? 0.01));
-        // D12: with an inherited/continuous sample time the first output is the initial condition (no time elapsed).
-        const dt = operation.parameters.sampleTimeInherited === true
-          ? `((instance->${member}.at_chart_start && (instance->${member}.sim_time == 0)) ? 0.0 : ${dtValue})`
-          : dtValue;
+      const dt = cNumber(Number.isFinite(parsedDt) && parsedDt > 0 ? parsedDt : (state.xBridges?.solver?.stepSeconds ?? 0.01));
 
       const count = outputSignal.elementCount;
       const sanitizedId = toCIdentifier(operation.id);
       const rateStep = (rate: number, rateText: string): string =>
-        rateStepExpression(operation, member, rate, rateText, dt, dtNumber);
+        rateStepExpression(rate, rateText, dt, dtNumber);
       const risingNumber = Number(scalarParameter(operation, ['risingSlewRate', 'risingLimit'], 1));
       const fallingNumber = fallingParam !== undefined
         ? Number(fallingParam)
@@ -4522,14 +4497,10 @@ const renderDiscreteStateUpdates = (
           : `(-fabs(${cNumber(scalarParameter(operation, ['fallingLimit'], 1))}))`;
         const rawDt = operation.parameters.sampleTime ?? operation.parameters.dt;
         const parsedDt = typeof rawDt === 'number' ? rawDt : (typeof rawDt === 'string' ? parseFloat(rawDt) : NaN);
-        const dtValue = cNumber(Number.isFinite(parsedDt) && parsedDt > 0 ? parsedDt : (state.xBridges?.solver?.stepSeconds ?? 0.01));
-        // D12: with an inherited/continuous sample time the first output is the initial condition (no time elapsed).
-        const dt = operation.parameters.sampleTimeInherited === true
-          ? `((instance->${member}.at_chart_start && (instance->${member}.sim_time == 0)) ? 0.0 : ${dtValue})`
-          : dtValue;
-        const risingStep = rateStepExpression(operation, member, Number(scalarParameter(operation, ['risingSlewRate', 'risingLimit'], 1)), rising, dt,
+        const dt = cNumber(Number.isFinite(parsedDt) && parsedDt > 0 ? parsedDt : (state.xBridges?.solver?.stepSeconds ?? 0.01));
+        const risingStep = rateStepExpression(Number(scalarParameter(operation, ['risingSlewRate', 'risingLimit'], 1)), rising, dt,
           Number.isFinite(parsedDt) && parsedDt > 0 ? parsedDt : (state.xBridges?.solver?.stepSeconds ?? 0.01));
-        const fallingStep = rateStepExpression(operation, member,
+        const fallingStep = rateStepExpression(
           fallingParam !== undefined ? Number(fallingParam) : -Math.abs(Number(scalarParameter(operation, ['fallingLimit'], 1))), falling, dt,
           Number.isFinite(parsedDt) && parsedDt > 0 ? parsedDt : (state.xBridges?.solver?.stepSeconds ?? 0.01));
         const inputId = operation.inputSignalIds[0];
@@ -5072,7 +5043,6 @@ const renderStateLifecycle = (
   const layout = stateLayout(state);
   const initLines: string[] = [
     `    (void)memset(&instance->${member}, 0, sizeof(instance->${member}));`,
-    ...(knowsChartStart(xb) ? [`    instance->${member}.at_chart_start = true;`] : []),
   ];
   for (const [operationIndex, operationId] of xb.executionOrder.entries()) {
     const operation = xb.operations[operationId];
@@ -5171,13 +5141,7 @@ const renderStateLifecycle = (
       ? [
         `void SM_XB_${stateSuffix(state)}_Enter(ADIA_Instance_t *instance)`,
         '{',
-        ...(knowsChartStart(xb)
-          ? [
-            `    const bool at_chart_start = instance->${member}.at_chart_start;`,
-            `    SM_XB_${stateSuffix(state)}_Init(instance);`,
-            `    instance->${member}.at_chart_start = at_chart_start;`,
-          ]
-          : [`    SM_XB_${stateSuffix(state)}_Init(instance);`]),
+        `    SM_XB_${stateSuffix(state)}_Init(instance);`,
         '}',
         '',
       ]

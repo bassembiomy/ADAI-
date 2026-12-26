@@ -432,6 +432,27 @@ describe('XB alignment 3: timing', () => {
   }, T);
 });
 
+describe('XB alignment 3b: RATE_LIMITER with inherited sample time', () => {
+  it('its first step already moves by rate * step, at the start of the chart too, as measured in Stateflow R2026b', () => {
+    const a = asXbOwner(smState('A', { autostart: true }), {
+      nodes: [xbNode('c', 'Constant', { value: 100 }, [], ['y']), xbNode('r', 'RATE_LIMITER', { risingSlewRate: 50, fallingSlewRate: -50, initialCondition: 0, sampleTime: 'inherited' }, ['u'], ['y'])],
+      edges: [xbEdge('c.y', 'r.u')],
+      mappings: [xbMap('y', 'r.y', 'out')],
+      solver: { kind: 'euler', stepSeconds: 0.01 },
+      memory: 'retain',
+    });
+    const model = buildSmModel({
+      tickMs: 10,
+      states: [a, smState('B', { priority: 2 })],
+      transitions: [smTransition('ab', 'A', 'B', { type: 'after', afterTicks: 5 }), smTransition('ba', 'B', 'A', { type: 'after', afterTicks: 3 })],
+      variables: [smVar('y')],
+      layers: [{ id: 'root', parent: null, states: ['A', 'B'], transitions: ['ab', 'ba'] }],
+    });
+    // The output of Stateflow for this chart (run of 2026-12-26, "Run is the first state").
+    expect(expectAligned(model, idle(9)).sim.map((f) => f.data.y)).toEqual([0.5, 1, 1.5, 2, 2.5, 2.5, 2.5, 2.5, 3, 3.5]);
+  }, T);
+});
+
 /* ------------------------------------------------------------------------------------------------ 4 */
 describe('XB alignment 4: boundary mappings', () => {
   const single = (owner: ReturnType<typeof smState>, vars: ReturnType<typeof smVar>[]) =>

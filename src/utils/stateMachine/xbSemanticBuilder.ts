@@ -1711,8 +1711,7 @@ export const buildXBSemanticModel = (
         clonedParams.sampleTime = parsedDt;
       } else {
         clonedParams.sampleTime = input.model.solver.stepSeconds;
-        // The raw sample time was inherited/continuous: the first output is the initial condition (D12).
-        clonedParams.sampleTimeInherited = true;
+        // Inherited: a diagram in a state runs at the tick of the chart, so its first step already has a sample period (measured in Simulink).
       }
     }
 

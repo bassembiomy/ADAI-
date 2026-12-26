@@ -185,12 +185,17 @@ s (a continuous state space or filter is used instead). Points seen while buildi
 1. A diagram makes its first step in the tick that enters its state, the default entry in `SM_Init` and `SM_Reset` included. The results of
    every existing chart with an X-Bridges diagram move by one tick and its `sm_core.c` changes; charts without one generate the same files,
    byte by byte.
-2. RATE_LIMITER with inherited sample time: the initial condition in the first step (D12) stays only for the start of the chart.
+2. RATE_LIMITER with inherited sample time: its first step moves by rate times step; D12 holds on the canvas only.
 3. Continuous PID with clamping: the decision of the step before.
 
 One difference stays: ADIA starts a diagram again at every entry (memory policy `reset`, which the application writes); Stateflow holds it.
 The file format has the held policy (`retain`), and with it the steps of the small chart are the ones measured in Stateflow. ADIA has no
 control for it in its user interface.
 
-`SM500_Showcase.adia`, `XB_Showcase.adia` and both scripts are made again with the new timing. Expected in the next run: 18 of 18 diagrams same.
-The small chart now also measures the first step of a Rate Limiter at time 0, which ADIA sets to the initial condition without a measurement.
+`SM500_Showcase.adia`, `XB_Showcase.adia` and both scripts are made again with the new timing.
+
+**Third run (the same day): 18 diagrams same, 0 different, 0 not run; 7,831 values compared.** The small chart gives the same step count as
+Stateflow, both when Run is entered later and when it is the first state. Its Rate Limiter differed in one case: with Run as the first
+state Stateflow starts with 0.5 (one step of the rate), ADIA with 0, because D12 was still kept for the start of the chart. That exception is
+now removed (item 2), and the values of Stateflow are a test (`xbStateMachineAlignment.test.ts`, 3b). The 500-state script was also run
+again: 40 modules same, 66,800 values; its output does not show which version of the script ran.

@@ -1584,7 +1584,6 @@ export const initializeRuntime = (
   } catch (error) {
     latchAndEnterFault(context, error);
   }
-  for (const xBridges of Object.values(runtime.xBridgesByStateId)) xBridges.atChartStart = false;
   initializeWatched(runtime);
   initializeChangeTriggers(runtime);
   return createTraceFrame(context, 0);
@@ -1705,7 +1704,6 @@ export const resetRuntime = (
   } catch (error) {
     latchAndEnterFault(context, error);
   }
-  for (const xBridges of Object.values(runtime.xBridgesByStateId)) xBridges.atChartStart = false;
   initializeWatched(runtime);
   initializeChangeTriggers(runtime);
   return createTraceFrame(context, 0);

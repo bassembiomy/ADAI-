@@ -75,7 +75,7 @@
    "id": "D12",
    "date": "2026-11-12",
    "topic": "Rate Limiter initial condition",
-   "decision": "ADIA's Rate Limiter has an explicit initialCondition parameter (default 0) that Simulink's block lacks; it is the output before the first sample, y(-1) = IC. Ts > 0: y(0) = clamp(u(0), IC + falling Ts, IC + rising Ts); inherited/continuous sample time: y(0) = IC (no time has elapsed). This is the canvas behaviour, adopted for the embedded path. Revised 2026-12-26 after a Simulink R2026b run, decided by the user: in a state machine this holds only for a state entered at the start of the chart; entered later, the first step moves by rate times step, as Simulink does."
+   "decision": "ADIA's Rate Limiter has an explicit initialCondition parameter (default 0) that Simulink's block lacks; it is the output before the first sample, y(-1) = IC. Ts > 0: y(0) = clamp(u(0), IC + falling Ts, IC + rising Ts); inherited/continuous sample time: y(0) = IC (no time has elapsed). This is the canvas behaviour, adopted for the embedded path. Revised 2026-12-26 after a Simulink R2026b run, decided by the user: in a state of a state machine the first step always moves by rate times step, as Stateflow does (measured at the start of the chart and later); y(0) = IC holds on the canvas only."
   },
   {
    "id": "D13",

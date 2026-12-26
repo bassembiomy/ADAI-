@@ -65,7 +65,6 @@ import {
   renderXBInstanceMembers,
   renderXBLifecycleSource,
   renderXBSource,
-  xbStartMembers,
 } from './xbCGenerator';
 import { pruneXBridgesC } from './xbCPruning';
 import {
@@ -3481,8 +3480,6 @@ export const renderCoreSource = (
   const xbInits = states
     .filter((state) => state.xBridges !== null)
     .map((state) => `        ${xbStateFunction(state, 'Init')}(instance);`);
-  // The chart has started: a diagram that is entered from here on has a sample period behind it.
-  const xbStarted = xbStartMembers(ir).map((member) => `        instance->${member}.at_chart_start = false;`);
   const initialData = variables.filter((variable) => !isCalibration(variable)).flatMap(initialStatements);
   const loopDeclarations = [
     ...(history ? ['    uint32_t layer_index;'] : []),
@@ -3667,7 +3664,6 @@ export const renderCoreSource = (
       '        } else {',
       initWatched('            '),
       enterRoot === null ? null : `            ${enterRoot}`,
-      ...xbStarted.map((line) => `    ${line}`),
       initWatched('            '),
       core.faults.init
         ? joinCode(
@@ -3695,7 +3691,6 @@ export const renderCoreSource = (
       clearState,
       initWatched('        '),
       enterRoot === null ? null : `        ${enterRoot}`,
-      ...xbStarted,
       initWatched('        '),
       changeTriggers.length > 0 ? '        SM_Init_Change_Triggers(instance);' : null,
       '        result = SM_WriteOutputs(instance);',

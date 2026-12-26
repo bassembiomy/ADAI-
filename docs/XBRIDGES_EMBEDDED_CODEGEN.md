@@ -258,10 +258,10 @@ semantic priority order. This selected ordering is tested for simulator/C
 parity, but it is not a claim that every MathWorks Stateflow option or Simulink
 block semantic is implemented.
 
-A `RATE_LIMITER` with inherited sample time gives its initial condition in the
-first step only when its state is entered by `SM_Init()` or `SM_Reset()` (no
-time has elapsed, decision D12). Entered later, its first step already moves by
-rate times step, as in Simulink. The clamping anti-windup of a continuous PID
+A `RATE_LIMITER` with inherited sample time runs at the tick of the chart: its
+first step already moves by rate times step, at the start of the chart too, as
+in Simulink (the initial condition as first output, decision D12, holds on the
+X-Bridges canvas only). The clamping anti-windup of a continuous PID
 uses the decision of the step before, like the Memory block in Simulink's PID.
 
 ## Time base of one tick
