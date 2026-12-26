@@ -464,27 +464,51 @@ function text = probe_report()
     rows = probe_rows();
     names = {'y', 'p', 'r'};
     types = {'double', 'fixdt(1,32,12)', 'fixdt(1,16,6)'};
-    text = sprintf('PROBES %d\n', size(rows, 1));
+    same = 0;
+    different = 0;
+    refused = 0;
+    lines = '';
     step = 25;
     for first = 1:step:size(rows, 1)
         part = first:min(first + step - 1, size(rows, 1));
         [values, message] = probe_chart(rows(part, :), names, types);
-        if isempty(message)
-            for k = 1:numel(part)
-                text = [text sprintf('%d: %s %s %s\n', part(k), sprintf('%.17g', values(k, 1)), sprintf('%.17g', values(k, 2)), sprintf('%.17g', values(k, 3)))]; %#ok<AGROW>
+        for k = part
+            if isempty(message)
+                one = values(k - first + 1, :);
+                failed = '';
+            else
+                [one, failed] = probe_chart(rows(k, :), names, types);
             end
-        else
-            for k = part
-                [values, message] = probe_chart(rows(k, :), names, types);
-                if isempty(message)
-                    text = [text sprintf('%d: %.17g %.17g %.17g\n', k, values)]; %#ok<AGROW>
-                else
-                    text = [text sprintf('%d: %s\n', k, message(1:min(end, 200)))]; %#ok<AGROW>
-                end
+            adia = [rows{k, 8:10}];
+            if ~isempty(failed)
+                refused = refused + 1;
+                lines = [lines sprintf('%d: %s\n', k, failed(1:min(end, 200)))]; %#ok<AGROW>
+            elseif isequal(one, adia)
+                same = same + 1;
+            else
+                different = different + 1;
+                lines = [lines sprintf('%d: %s with a = %s %s, b = %s %s, c = %s %s: Stateflow %.17g %.17g %.17g, ADIA %.17g %.17g %.17g\n', ...
+                    k, rows{k, 7}, rows{k, 1:6}, one, adia)]; %#ok<AGROW>
             end
         end
     end
-    text = [text sprintf('LOOP with a transition action: %s\n', loop_chart())];
+    text = sprintf('FIXED POINT: %d expressions, %d same, %d different, %d not run\n%s', size(rows, 1), same, different, refused, lines);
+    % Measurements without a value of ADIA: which loops at a junction Stateflow accepts, and which temporal triggers are
+    % true while a local event is handled (1: while the event is handled, 2: in the state's own turn, 0: never).
+    loops = {'plain', '', '[i < 3]{i = i + 1;}', '';
+        'action before the loop', '/{n = 1;}', '[i < 3]{i = i + 1;}', '';
+        'action after the loop', '', '[i < 3]{i = i + 1;}', '/{n = 1;}';
+        'action in the loop', '', '[i < 3]{i = i + 1;}/{n = n + 1;}', '';
+        'no unconditional way out', '', '[i < 3]{i = i + 1;}', '[i > 5]'};
+    for k = 1:size(loops, 1)
+        text = [text sprintf('LOOP %s: %s\n', loops{k, 1}, loop_chart(loops(k, 2:4)))]; %#ok<AGROW>
+    end
+    triggers = {'after(3, tick)', '[after(3, tick)]', 'after(30, msec)', '[after(30, msec)]', 'after(0.03, sec)', 'before(3, tick)', ...
+        '[before(3, tick)]', 'before(30, msec)', 'every(3, tick)', '[every(3, tick)]', '[temporalCount(tick) >= 3]', 'after(3, tick)[x == 0]', ...
+        'E[after(3, tick)]', 'Never[after(3, tick)]', '[after(3, tick) || x == 1]'};
+    for k = 1:numel(triggers)
+        text = [text sprintf('TRIGGER %s: %s\n', triggers{k}, trigger_chart(triggers{k}))]; %#ok<AGROW>
+    end
 end
 
 function ch = empty_chart(mdl)
@@ -562,7 +586,7 @@ function [values, message] = probe_chart(rows, names, types)
     end
 end
 
-function message = loop_chart()
+function message = loop_chart(labels)
     mdl = 'adia_sm500_probe';
     message = 'accepted';
     log = '';
@@ -590,7 +614,6 @@ function message = loop_chart()
         t.SourceEndPoint = [150 70];
         t.MidPoint = [150 85];
         ends = {a, j; j, j; j, b};
-        labels = {'{i = 0;}', '[i < 3]{i = i + 1;}/{n = n + 1;}', ''};
         for k = 1:3
             t = Stateflow.Transition(ch);
             t.Source = ends{k, 1};
@@ -609,6 +632,70 @@ function message = loop_chart()
         stop_log(log);
     catch err
         message = [full_message(err) stop_log(log)];
+    end
+    try
+        close_system(mdl, 0);
+    catch
+    end
+end
+
+% Control sends E to Gate in every tick and Gate has its own turn after it. The answer is 'phase in tick n': 1 or 2 as above.
+function message = trigger_chart(trigger)
+    mdl = 'adia_sm500_probe';
+    log = '';
+    try
+        ch = empty_chart(mdl);
+        set_param(mdl, 'StopTime', '0.1');
+        ch.Decomposition = 'PARALLEL_AND';
+        rows = {'phase', 'Local'; 'x', 'Local'; 'n', 'Local'; 'w_phase', 'Output'; 'w_tick', 'Output'};
+        for k = 1:size(rows, 1)
+            d = Stateflow.Data(ch);
+            d.Name = rows{k, 1};
+            d.Scope = rows{k, 2};
+            d.DataType = 'int32';
+        end
+        for name = {'E', 'Never'}
+            e = Stateflow.Event(ch);
+            e.Name = name{1};
+            e.Scope = 'Local';
+        end
+        control = Stateflow.State(ch);
+        control.Position = [50 50 300 200];
+        control.LabelString = ['Control' char(10) 'during: n = n + 1; phase = 1; send(E, Gate); phase = 2;'];
+        gate = Stateflow.State(ch);
+        gate.Position = [400 50 500 200];
+        gate.LabelString = 'Gate';
+        a = Stateflow.State(ch);
+        a.Position = [440 130 100 60];
+        a.LabelString = 'A';
+        b = Stateflow.State(ch);
+        b.Position = [740 130 100 60];
+        b.LabelString = 'B';
+        t = Stateflow.Transition(ch);
+        t.Destination = a;
+        t.DestinationOClock = 0;
+        t.SourceEndPoint = [490 100];
+        t.MidPoint = [490 115];
+        t = Stateflow.Transition(ch);
+        t.Source = a;
+        t.Destination = b;
+        t.SourceOClock = 3;
+        t.DestinationOClock = 9;
+        t.LabelString = [trigger '{w_phase = phase; w_tick = n;}'];
+        for k = 1:2
+            block = sprintf('Out%d', k);
+            add_block('simulink/Sinks/To Workspace', [mdl '/' block], 'VariableName', ['o_' rows{3 + k, 1}], 'SaveFormat', 'Array', 'MaxDataPoints', 'inf');
+            add_line(mdl, sprintf('Chart/%d', k), [block '/1']);
+        end
+        log = start_log();
+        simout = sim(mdl, 'ReturnWorkspaceOutputs', 'on');
+        stop_log(log);
+        when = double(simout.get('o_w_phase'));
+        at = double(simout.get('o_w_tick'));
+        message = sprintf('%d in tick %d', when(end), at(end));
+    catch err
+        message = [full_message(err) stop_log(log)];
+        message = message(1:min(end, 300));
     end
     try
         close_system(mdl, 0);

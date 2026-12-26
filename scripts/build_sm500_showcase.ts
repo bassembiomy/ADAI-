@@ -36,11 +36,11 @@ const mark = (item: StateSpec, step: number): string => (item.module < 0 ? `hAll
 export const actionsOf = (item: StateSpec) => ({
   entry: `${mark(item, 0)} ${item.entry ?? ''}`.trim(), during: `${mark(item, 1)} ${item.during ?? ''}`.trim(), exit: `${item.exit ?? ''} ${mark(item, 2)}`.trim(),
 });
-/** No tag where it can never run or is not allowed: a path that ends at a junction, and a loop at a junction. */
+/** No tag where it can never run or is not allowed: a path that ends at a junction, and the arrows at a junction with a loop. */
 const reachesState = (name: string, seen: readonly string[] = []): boolean => states.some((item) => item.name === name)
   || junctions.some((j) => j.name === name && j.type !== 'junction')
   || transitions.some((t) => t.src === name && !seen.includes(t.dst) && reachesState(t.dst, [...seen, name]));
-const tag = (t: TransitionSpec): string => (junctions.some((j) => j.name === t.src && t.src === t.dst) || !reachesState(t.dst) ? '' : `${moduleHash(t.module)} = mix(${moduleHash(t.module)}, ${2000 + transitions.indexOf(t)});`);
+const tag = (t: TransitionSpec): string => (transitions.some((loop) => loop.src === loop.dst && [t.src, t.dst].includes(loop.src) && junctions.some((j) => j.name === loop.src)) || !reachesState(t.dst) ? '' : `${moduleHash(t.module)} = mix(${moduleHash(t.module)}, ${2000 + transitions.indexOf(t)});`);
 export const transitionActions = (t: TransitionSpec) => ({ conditionAction: t.ca ?? '', action: `${tag(t)}${t.a ? ` ${t.a}` : ''}`.trim() });
 
 // ---- the ADIA chart, with the fields the editor writes
@@ -168,7 +168,8 @@ const never = states.filter((item) => !reached.has(item.name)).map((item) => ite
 console.log(`${states.length} states, ${modules.length} modules, ${transitions.length} transitions, ${chartJunctions.length} junctions, ${variables.length} data; ${TICKS} ticks`);
 console.log(`states never active at the end of a tick (${never.length}): ${never.join(' ')}`);
 const executed = new Set(frames.flatMap((frame) => frame.actions));
-const unused = transitions.filter((t) => !['transition', 'condition'].some((kind) => executed.has(`${kind}:t${String(transitions.indexOf(t)).padStart(3, '0')}`))).map((t) => `${t.src}->${t.dst}`);
+// An arrow without an action leaves no trace.
+const unused = transitions.filter((t) => Object.values(transitionActions(t)).some((text) => text !== '') && !['transition', 'condition'].some((kind) => executed.has(`${kind}:t${String(transitions.indexOf(t)).padStart(3, '0')}`))).map((t) => `${t.src}->${t.dst}`);
 console.log(`transitions never taken (${unused.length}): ${unused.join(' ')}`);
 if (process.env.SM500_SKIP_C !== '1') {
   const directory = mkdtempSync(join(tmpdir(), 'sm500-'));

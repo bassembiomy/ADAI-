@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Frame } from '../../src/utils/stateMachine/smChartTestKit';
-import { probes } from './sm500Probes';
+import { probes, probeValues } from './sm500Probes';
 import { data, events, inputs, junctions, modules, states, transitions, type DataSpec, type StateSpec, type TransitionSpec } from './sm500Spec';
 
 const quote = (value: string): string => `'${value.replace(/'/g, "''").replace(/\n/g, '\\n')}'`;
@@ -87,6 +87,7 @@ export const matlabScript = (frames: readonly Frame[], actionsOf: (item: StateSp
   transitionActions: (t: TransitionSpec) => { conditionAction: string; action: string }): string => {
   const place = layout();
   const box = (name: string) => `[${place.get(name)!.map((v) => Math.round(v)).join(' ')}]`;
+  const adia = probeValues();
   const template = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'sm500_template.m'), 'utf8');
   const guarded = states.filter((item) => item.guarded);
   const stateRows = states.map((item) => {
@@ -116,7 +117,7 @@ export const matlabScript = (frames: readonly Frame[], actionsOf: (item: StateSp
   return template.replace('%%DATA%%', () => [
     ...rows('module_titles', modules.map(quote)), ...rows('state_rows', stateRows), ...rows('junction_rows', junctionRows), ...rows('transition_rows', transitionRows), ...rows('data_rows', dataRows),
     ...rows('event_rows', events.map((name) => `${Number(name.slice(-2))}, ${quote(name)}`)), ...rows('expected_rows', expected),
-    ...rows('probe_rows', probes.map(({ a, b, c, text }) => `${[a, b, c].map(([t, v]) => `${quote(t)}, ${quote(String(v))}`).join(', ')}, ${quote(text)}`)),
+    ...rows('probe_rows', probes.map(({ a, b, c, text }, at) => `${[a, b, c].map(([t, v]) => `${quote(t)}, ${quote(String(v))}`).join(', ')}, ${quote(text)}, ${adia[at].join(', ')}`)),
     'function [x, u, go] = input_values()', `x = [${inputs.x.join(' ')}];`, `u = [${inputs.u.join(' ')}];`, `go = [${inputs.go.join(' ')}];`, 'end', '',
   ].join('\n'));
 };

@@ -465,6 +465,7 @@ const renderTransitionEnabled = (
     case 'and': base = andCondition(guard, temporal); break;
     case 'or': base = orCondition(guard, temporal); break;
   }
+  if (transition.onTickOnly === true) base = andCondition('instance->current_event == SM_EVT_NONE', base);
   if (transition.eventEnum === undefined && transition.changeIndex === undefined) return base;
   // UML trigger of the transition: the signal / call event of this wake-up, or the change edge, and the guard.
   const terms: string[] = [];

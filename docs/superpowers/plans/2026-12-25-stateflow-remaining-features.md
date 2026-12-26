@@ -167,6 +167,9 @@ atomic subcharts, variable-size data, undirected or recursive broadcasts, Moore 
   index of a chart with arrays and fixed point.
 - 2026-12-26 **the user ran the MATLAB script in R2026b: 57 charts, 53 same, 0 different, 4 for information** (their values equal ADIA's,
   tests FP-1 and DS-3). No finding. Details: `docs/state-machine/stateflow-reference-R2026b.md`, "Second run".
+- 2026-12-26 **Engine corrected from the second MATLAB run of the 500-state chart:** fixed-point operations have the 32-bit types of
+  Stateflow (replaces the exact arithmetic of WP-7 and its 64-bit refusal); a tick trigger is not true while a sent event is
+  handled. Details in `docs/state-machine/stateflow-reference-R2026b.md`.
 - **WP-0 to WP-8 are complete; nothing is open in this plan.**
 
 ### Known limits

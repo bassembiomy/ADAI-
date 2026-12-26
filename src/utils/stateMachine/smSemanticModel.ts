@@ -114,6 +114,8 @@ export interface SemanticTransition {
   /** `ge` (default): state time >= threshold (`after`); `eq`: state time == threshold (`at`). */
   /** `lt`: state time < threshold (`before`); `every`: the period counter of the source state has wrapped. */
   temporalComparison?: 'ge' | 'eq' | 'lt' | 'every';
+  /** `after(n, tick)` as the trigger, in a model with events: true in the tick only, not while an event is handled. */
+  onTickOnly?: true;
 }
 
 /** Phase counter of one `every` period of one state. */

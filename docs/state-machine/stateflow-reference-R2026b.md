@@ -94,3 +94,26 @@ avoids the case; the engine is not changed. (The Stateflow side is taken from it
   directly) gave the finer one. The next run measures 300 expressions to settle the rule before the engine is changed.
 - The 3 flow chart modules (5, 18, 35) did not parse. The suspected reason is the transition action on a loop at a junction; the next run
   asks Stateflow and holds the text of the error.
+
+**Second run in MATLAB: 29 modules same, 6 different, 3 not run.** Every difference of the drawing is gone. What was left, and what
+was done:
+
+- **Fixed point (12, 25, 33): the engine now has Stateflow's rule**, in simulation and C. One rule gives all 300 measured expressions
+  (`tests/fixtures/stateflow/fixed-point-R2026b.json`, test FP-7). An operation is 32 bit and saturates; it is signed unless an operand
+  is an unsigned 32-bit value.
+  - `*` and `/` work on the stored integers: the fractions are added or subtracted, a quotient is truncated toward zero.
+  - `+ - min max` and comparisons use the finer fraction of the two, unless the operand with the coarser fraction could then need more
+    than 32 bits. In that case they use the coarser fraction, and the other operand is rounded down.
+  - A whole literal counts as a signed value of 8 bits or as many more as it needs. A store rounds down and saturates.
+  - A zero divisor latches a fault in ADIA, as before. An expression is no longer refused for needing more than 64 bits.
+- **Events (8, 21, 34): the engine now follows Stateflow.** `after(n, tick)` and `before(n, tick)` as the trigger of a transition are true
+  only while the chart handles the tick, not while a sent event is handled
+  ([trigger notation](https://www.mathworks.com/help/stateflow/ug/using-temporal-logic-in-state-actions-and-transitions.html)). As a
+  condition (`[after(n, tick)]`, or with `||`) they are values that count in every wake-up. With this ADIA gives the hashes of Stateflow in
+  the three modules (test EV-7). Open: whether a trigger in `msec` or `sec` behaves the same; the next run measures it, the engine
+  is unchanged there.
+- **Flow charts (5, 18, 35) did not parse.** Stateflow refuses a loop at a junction that has a transition action in it, or that has no
+  unconditional way to a state or to a junction without outgoing arrows. The chart now has such a way out. ADIA accepts both kinds
+  of loop: it limits their number of passes at run time.
+
+The next run has 300 new expressions with the values of ADIA, so the fixed-point rule is tested on values it was not made from.

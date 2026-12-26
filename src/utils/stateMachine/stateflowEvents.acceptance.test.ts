@@ -124,3 +124,24 @@ describe('EV-4 file and export', () => {
     expect(misraFindings(directory)).toEqual([]);
   }, 120_000);
 });
+
+describe('EV-7 a timer trigger while a sent event is handled (measured in Stateflow R2026b with the 500-state chart)', () => {
+  /** Idle sends E in every tick: `o` is 1 when the transition is taken in the send, 2 in the receiver's own turn. */
+  const chart = (transition: object) => parallel({
+    idle: { during: 'n = 1; send(E, R1); n = 2;' }, wait: { eventActions: [on('E', 'x = x + 1;')] },
+    go: { condition: 'x < 0', action: '' }, got_: { trigger: undefined, action: 'o = n;', ...transition },
+  });
+  const taken = (transition: object): number => runBoth(chart(transition), ['tick', 'tick', 'tick', 'tick', 'tick']).at(-1)!.values.o as number;
+  it.each([
+    ['after(3, tick)', { type: 'after', afterTicks: 3 }, 2],
+    ['after(3, tick)[x > 0]', { type: 'and', afterTicks: 3, condition: 'x > 0' }, 2],
+    ['before(3, tick)[x > 0]', { type: 'and', afterTicks: 3, temporalOperator: 'before', condition: 'x > 0' }, 2],
+    ['every(2, tick)', { type: 'after', afterTicks: 2, temporalOperator: 'every' }, 2],
+    // As a condition, or with an event of its own, the timer is a value like any other.
+    ['[after(3, tick)]', { condition: 'after(3, tick)' }, 1],
+    ['[after(3, tick) || x > 100]', { type: 'or', afterTicks: 3, condition: 'x > 100' }, 1],
+    ['E[after(3, tick)]', { ...signal('E'), condition: 'after(3, tick)' }, 1],
+  ] as Array<[string, object, number]>)('%s', (_label, transition, expected) => {
+    expect(taken(transition)).toBe(expected);
+  }, 60_000);
+});

@@ -139,13 +139,15 @@ const flow = (p: number) => {
   m.st('Hi', 'Select'); m.st('Mid', 'Select'); m.st('Lo', 'Select');
   m.tr('J0', 'Hi', { c: 'x > 12' }); m.tr('J0', 'Mid', { c: 'x > 5', ca: '$miss = $miss + 1;' }); m.tr('J0', 'Lo');
   m.tr('Hi', 'Mid', { c: 'x < 12' }); m.tr('Lo', 'Mid', { c: 'x > 5' });
-  m.jn('J1'); m.jn('J2'); m.jn('J3');
+  m.jn('J1'); m.jn('J2'); m.jn('J3'); m.jn('J4');
   m.tr('Select', 'A', { after: 3 + p, unit: 'tick' });
   m.tr('A', 'J1', { c: 'x > 1', ca: '$i = 0; $s = 0;' });
   m.tr('J1', 'J1', { c: `$i < x % ${4 + p}`, ca: '$i = $i + 1; $s = $s + $i;' });
   m.tr('J1', 'B', { c: `$s > ${4 + p}` });
   m.tr('J1', 'J2', { ca: '$miss = $miss + 1;' });
   m.tr('J2', 'C', { c: 'x % 4 == 1' }); m.tr('J2', 'J3', { c: 'x % 4 == 2', ca: '$miss = $miss + 10;' });
+  // Stateflow wants an unconditional way out of a loop at a junction: it ends here.
+  m.tr('J2', 'J4');
   m.tr('J3', 'D', { c: 'x > 9' });
   m.tr('B', 'A', { after: 2, unit: 'tick' }); m.tr('B', 'Select', { c: 'x == 19' }); m.tr('C', 'Select', { c: 'x > 4', ca: '$miss = 0;' }); m.tr('D', 'C', { after: 1, unit: 'tick' });
 };

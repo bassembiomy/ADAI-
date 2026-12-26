@@ -692,6 +692,7 @@ const transitionIsEnabled = (
     transition.changeIndex !== undefined
     && context.runtime.changeEdge[transition.changeIndex] !== true
   ) return false;
+  if (transition.onTickOnly === true && context.runtime.currentEvent !== null) return false;
   const threshold = transition.temporalThresholdMs;
   const temporal = threshold !== null
     && (transition.temporalComparison === 'eq' ? timerMs === threshold

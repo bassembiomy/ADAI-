@@ -1050,6 +1050,16 @@ export const buildSemanticModel = (
     return [...periods].sort((left, right) => left - right).map((ticks) => ({ stateId, ticks }));
   });
 
+  // Stateflow's trigger notation: the transition is taken only while the chart handles the tick (`every` always is).
+  if (events.size > 0) {
+    for (const transition of model.transitions) {
+      const built = transitions[transition.id];
+      if (built !== undefined && built.trigger === undefined && built.eventEnum === undefined && built.temporalThresholdMs !== null
+        && (transition.temporalUnit ?? 'tick') === 'tick' && (built.triggerMode === 'after' || built.triggerMode === 'and')
+        && built.temporalComparison !== 'every') built.onTickOnly = true;
+    }
+  }
+
   const functions = (model.functions?.length ?? 0) === 0 ? undefined : Object.fromEntries(model.functions!
     .map((item) => [item.name, buildFunction(item, symbols, variables, resolveLiteral, signatures)]));
 
