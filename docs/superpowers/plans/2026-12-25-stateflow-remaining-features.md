@@ -146,7 +146,11 @@ atomic subcharts, variable-size data, undirected or recursive broadcasts, Moore 
 - 2026-12-26 **WP-4 done.** Graphical functions and truth tables, tab Functions, one workspace tab per function. A function writes
   only its own output and locals (stricter than Stateflow). Open: function tabs are not restored after reopening a project; SysML v2
   text omits functions; the safety manual text still lists supported features as unsupported (WP-8).
-- Next: WP-5.
+- 2026-12-26 **WP-5 done.** Arrays with 1 or 2 dimensions, at most 1024 elements, checked index, grid of initial values. Random charts
+  now also use arrays, functions, truth tables, ranges and enumerations with faults. IO mappings of arrays are refused.
+- Known before this plan and not caused by it: `smAnalysisEngine.test.ts` "race conditions and timer overflows" fails (also on
+  `6617835a`); CI does not run it.
+- Next: WP-6.
 
 ### Design decisions of WP-0 / WP-1
 - Expression nodes keep their shape: `call.argument` stays and further arguments go to an optional `extraArguments`; the
