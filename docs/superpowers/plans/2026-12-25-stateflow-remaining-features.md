@@ -153,7 +153,11 @@ atomic subcharts, variable-size data, undirected or recursive broadcasts, Moore 
 - 2026-12-26 **WP-6 done.** Event actions of states and `send(Event, State)`. A send runs its receiver at once, also from an exit
   action in the fault reaction. Refused: cycles, receivers that a transition can leave, receivers that do not use the event. AUTOSAR
   refuses both features. An event that is only sent inside the chart still appears as an external input.
-- Next: WP-7.
+- 2026-12-26 **WP-7 done.** Fixed point: `fractionLength` 1..31 on integers of 8, 16 or 32 bit, `int64_t` arithmetic in C, exact
+  arithmetic in the simulation, stores rounded down. Refused: expressions that may need more than 64 bits, `%`, int64 data, mappings
+  to HIL and X-Bridges, AUTOSAR. FP-6 compares random expressions, `smRandomCharts` has two groups with fixed point.
+- Found in review by the random charts and corrected before the push: C stored the result of a function call that had faulted.
+- Next: WP-8.
 
 ### Design decisions of WP-0 / WP-1
 - Expression nodes keep their shape: `call.argument` stays and further arguments go to an optional `extraArguments`; the
