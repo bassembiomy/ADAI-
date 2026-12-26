@@ -76,6 +76,8 @@ import {
 import { dragCopyStates } from './utils/stateMachineDragCopy';
 import { createStateMachineClipboard, pasteStateMachineClipboard, StateMachineClipboardData } from './utils/stateMachineClipboard';
 import { pruneStateHierarchy, pruneMultipleStatesHierarchy, countDescendants } from './utils/stateMachine/smStatePruner';
+import { formatArrayInitial, liveElements, seriesNames } from './utils/stateMachine/smArrays';
+import { withSize, type InitialBase } from './utils/stateMachine/smDataEdits';
 import { generateMISRACCode, getCTimeType, validateInitialValue } from './utils/stateMachineCodeGenerator';
 import { initialNumber, withSetting, withType } from './utils/stateMachine/smDataEdits';
 import { enumLiteralName, isCalibration } from './utils/stateMachine/smData';
@@ -138,7 +140,7 @@ import type { SemanticTraceFrame } from './utils/stateMachine/smTrace';
 import { STATE_MACHINE_RUNTIME_BUNDLE } from './generated/stateMachineRuntimeBundle';
 import { analyzeStateMachine } from './utils/smAnalysisEngine';
 import { HelpModal } from './components/help/HelpModal';
-import { normalizeHmiComponents, parseHmiVariableValue, validateHmiInput, type HmiInputCommand, type HmiInputResult } from './features/hmi/hmiModel';
+import { hmiArrayBindings, normalizeHmiComponents, parseHmiVariableValue, validateHmiInput, type HmiInputCommand, type HmiInputResult } from './features/hmi/hmiModel';
 import { createHmiInputQueue, getPortableHmiInputQueueScript } from './features/hmi/hmiInputQueue';
 import { renderHmiWidgetSvg, renderPortableHmiMarkup, getPortableHmiScript, resolveHmiReportComponents } from './features/hmi/hmiReport';
 import { resolveModuleHelp } from './help/helpNavigation';
@@ -7915,7 +7917,7 @@ const ADIA = () => {
   const updateVariableType = useCallback((id: string, type: VariableType) => {
     setVariables(prev => prev.map(v => {
       if (v.id !== id) return v;
-      const initial = validateInitialValue({ type, initialValue: v.initialValue });
+      const initial = validateInitialValue({ type, initialValue: v.initialValue, size: v.size });
       if (initial === null) {
         addError('error', `Cannot change '${v.name}' to ${type}: initial value is invalid.`, 'Variable Type');
         return v;
@@ -7923,6 +7925,10 @@ const ADIA = () => {
       return { ...v, type, initialValue: initial, currentValue: parseValue(type, initial) };
     }));
   }, [addError]);
+
+  const updateVariableSize = useCallback((id: string, size: number[] | undefined, base: InitialBase) => {
+    setVariables(prev => prev.map(v => v.id === id ? withSize(v, size, base) : v));
+  }, []);
 
   const updateVariableOverflowPolicy = useCallback((id: string, overflowPolicy: VariableOverflowPolicy) => {
     setVariables(prev => prev.map(v => v.id === id ? { ...v, overflowPolicy } : v));
@@ -7953,6 +7959,10 @@ const ADIA = () => {
   const changeVariableType = useCallback((id: string, choice: string) => {
     const target = variables.find(v => v.id === id);
     if (!target) return;
+    if (target.size !== undefined && enumTypes.some(type => type.name === choice)) {
+      addError('error', `Cannot change '${target.name}' to ${choice}: an array of enumeration values is not supported. Clear Size first.`, 'Variable Type');
+      return;
+    }
     if (target.enumType === undefined && !enumTypes.some(type => type.name === choice)) {
       updateVariableType(id, choice as VariableType);
       return;
@@ -7960,7 +7970,7 @@ const ADIA = () => {
     setVariables(prev => prev.map(v => v.id === id ? withType(v, choice, enumTypes, (plain, type) => ({
       ...plain, type, initialValue: validateInitialValue({ type, initialValue: plain.initialValue }) ?? getDefaultValue(type),
     })) : v));
-  }, [variables, enumTypes, updateVariableType]);
+  }, [variables, enumTypes, updateVariableType, addError]);
 
   const updateVariableSetting = useCallback((id: string, key: 'scope' | 'minimum' | 'maximum' | 'unit' | 'description', value: string | number | undefined) => {
     setVariables(prev => prev.map(v => v.id === id ? withSetting(v, key, value as never) : v));
@@ -7972,7 +7982,7 @@ const ADIA = () => {
       addError('warning', 'No data to export. Tip: Run a simulation to generate scope data before exporting.');
       return;
     }
-    const headers = ['time', ...variables.filter(v => v.visibleInScope).map(v => v.name)];
+    const headers = ['time', ...variables.filter(v => v.visibleInScope).flatMap(seriesNames)];
     const rows = scopeData.map(dp => headers.map(h => dp[h] ?? '').join(','));
     const csv = [headers.join(','), ...rows].join('\n');
     const blob = new Blob([csv], { type: 'text/csv' });
@@ -8768,6 +8778,11 @@ const ADIA = () => {
       variables.forEach(variable => {
         if (!variable.visibleInScope) return;
         const value = update.variableValues[variable.id] ?? variable.currentValue;
+        if (variable.size !== undefined) {
+          const elements = liveElements(variable, value);
+          seriesNames(variable).forEach((name, at) => { dataPoint[name] = elements[at] ?? 0; });
+          return;
+        }
         dataPoint[variable.name] = typeof value === 'boolean'
           ? (value ? 1 : 0)
           : Number(value);
@@ -12581,7 +12596,15 @@ const ADIA = () => {
     }
 
     // 6. Interactive System Prototype
-    if (hmiComponents.length > 0) {
+    const arrayBindings = hmiArrayBindings(hmiComponents, variables);
+    if (arrayBindings.length > 0) {
+      extraSections.push({
+        id: 'interactive-prototype',
+        title: 'Interactive System Prototype',
+        html: `<p>The prototype is not exported: an HMI component reads and writes one value.</p><ul>${arrayBindings
+          .map(binding => `<li>${escapeHtml(binding.component)} is bound to the array ${escapeHtml(binding.variable)}.</li>`).join('')}</ul>`,
+      });
+    } else if (hmiComponents.length > 0) {
       let minX = 0, minY = 0, maxX = 0, maxY = 0;
       resolveHmiReportComponents(hmiComponents).forEach(c => {
         minX = Math.min(minX, c.x);
@@ -15751,6 +15774,7 @@ const ADIA = () => {
   }, [errors, states, layers, updateState, addError]);
 
   const visibleVariables = useMemo(() => variables.filter(v => v.visibleInScope), [variables]);
+  const scopeSeries = useMemo(() => visibleVariables.flatMap(v => seriesNames(v).map(name => ({ id: `${v.id}:${name}`, name }))), [visibleVariables]);
   const colors = ['#f97316', '#6c9ac6', '#6cc9a8', '#c96c8a', '#9a6cc9', '#c9c46c'];
 
   /**
@@ -16815,6 +16839,9 @@ const ADIA = () => {
                                 onTypeChange={(choice) => changeVariableType(variable.id, choice)}
                                 onSetting={(key, value) => updateVariableSetting(variable.id, key, value)}
                                 onOverflowChange={(policy) => updateVariableOverflowPolicy(variable.id, policy)}
+                                onSize={(size, base) => updateVariableSize(variable.id, size, base)}
+                                onInitialValue={(value) => updateVariableInitValue(variable.id, value)}
+                                disabled={isRunning}
                               />
                               <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,6.5rem),1fr))] gap-1.5">
                                 {(() => {
@@ -16845,8 +16872,11 @@ const ADIA = () => {
                                             onChange={(value) => updateVariableValue(variable.id, String(enumType.literals.find(literal => `${enumType.name}.${literal.name}` === value)?.value ?? value))} />
                                         ) : (
                                           <Input data-help-feature="app-variable-live" data-help-source="src/App.tsx"
-                                            value={isCalibration(variable) ? variable.initialValue : String(variable.currentValue)}
+                                            value={isCalibration(variable) ? variable.initialValue
+                                              : variable.size !== undefined ? formatArrayInitial(liveElements(variable, variable.currentValue), variable.size)
+                                                : String(variable.currentValue)}
                                             onChange={(e) => updateVariableValue(variable.id, e.target.value)}
+                                            readOnly={variable.size !== undefined}
                                             disabled={isCalibration(variable)}
                                             className="h-6 w-full min-w-0 text-[10px] font-mono bg-[#0d0d0d] border-[#222] text-emerald-400 focus:border-[#f97316]/30 px-1.5"
                                           />
@@ -17979,7 +18009,7 @@ const ADIA = () => {
                   ) : (
                     <div className="w-full h-full overflow-x-auto overflow-y-hidden">
                       <div className="h-full flex pb-2 gap-3 min-w-max">
-                        {visibleVariables.map((variable, index) => {
+                        {scopeSeries.map((variable, index) => {
                           const color = colors[index % colors.length];
                           const values = scopeData.map(dp => dp[variable.name] ?? 0);
                           const maxValue = Math.max(1, ...values);
@@ -19759,8 +19789,10 @@ const ADIA = () => {
                             )}
                           </Label>
                           <Input data-help-feature="app-variable-live" data-help-source="src/App.tsx"
-                            value={enumLiteralName(variable.currentValue, variable.enumType ?? '', enumTypes) ?? String(variable.currentValue)}
+                            value={variable.size !== undefined ? formatArrayInitial(liveElements(variable, variable.currentValue), variable.size)
+                              : enumLiteralName(variable.currentValue, variable.enumType ?? '', enumTypes) ?? String(variable.currentValue)}
                             onChange={(e) => updateVariableValue(variable.id, e.target.value)}
+                            readOnly={variable.size !== undefined}
                             disabled={!isRunning || isCalibration(variable) || variable.enumType !== undefined}
                             className="mt-1 text-xs font-mono"
                           />
@@ -20659,7 +20691,7 @@ const ADIA = () => {
                 </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 h-full">
-                  {visibleVariables.map((variable, index) => {
+                  {scopeSeries.map((variable, index) => {
                     const color = colors[index % colors.length];
                     const values = scopeData.map(dp => dp[variable.name] ?? 0);
                     let minVal = Math.min(...values);

@@ -32,6 +32,8 @@ import {
   type StateResolver,
   toCIdentifier,
 } from './smExpressions';
+import { actionExpressions } from './smArrays';
+import { validateArrays } from './smArrayValidator';
 import { requiredFeaturesOf } from './smFeatures';
 import type {
   AnyStateMachineModel,
@@ -152,6 +154,11 @@ const inferExpressionType = (
   if (expression.kind === 'call') {
     return expressionChildren(expression).every((argument) => inferExpressionType(argument, symbolTypes) === 'number')
       ? 'number'
+      : null;
+  }
+  if (expression.kind === 'element') {
+    return expression.indices.every((index) => inferExpressionType(index, symbolTypes) === 'number')
+      ? symbolTypes.get(expression.name) ?? null
       : null;
   }
   if (expression.kind === 'userCall') {
@@ -1009,7 +1016,8 @@ const validateMappings = (
     }
 
     const data = model.variables.find((item) => item.id === variableId)!;
-    const refusal = data.enumType !== undefined ? 'an enumeration cannot be mapped to a hardware channel'
+    const refusal = data.size !== undefined ? 'an array cannot be mapped to a hardware channel'
+      : data.enumType !== undefined ? 'an enumeration cannot be mapped to a hardware channel'
       : data.scope === 'constant' || data.scope === 'parameter' ? `a ${data.scope} is calibration data and is not mapped to a channel`
         : mapping.direction === 'read' && data.scope === 'output' ? 'an output cannot be written by an input channel'
           : mapping.direction === 'write' && data.scope === 'input' ? 'an input cannot drive an output channel'
@@ -1175,13 +1183,14 @@ const validateExpressions = (
     actions.every((action) => {
       const targetType = symbolTypes.get(action.target);
       return targetType !== undefined
+        && (action.indices ?? []).every((index) => inferExpressionType(index, symbolTypes) === 'number')
         && inferExpressionType(action.value, symbolTypes) === targetType;
     });
 
   const validateAction = (source: string, elementId: string, forbidden: string | null = null): void => {
     try {
       const actions = parseActions(source, symbols, resolveState, resolveLiteral, signatures);
-      for (const action of actions) checkTemporal(action.value, elementId, forbidden);
+      for (const action of actions.flatMap(actionExpressions)) checkTemporal(action, elementId, forbidden);
       checkWrites(actions, 'An action on', elementId);
       if (!actionsHaveValidTypes(actions)) {
         const hint = enumHint(actions.flatMap((action): ExpressionNode[] =>
@@ -1210,7 +1219,7 @@ const validateExpressions = (
       for (const transition of parsed) {
         checkWrites(transition.actions, 'An internal transition on', state.id);
         checkTemporal(transition.guard, state.id, null);
-        for (const action of transition.actions) checkTemporal(action.value, state.id, null);
+        for (const action of transition.actions.flatMap(actionExpressions)) checkTemporal(action, state.id, null);
       }
       if (
         parsed.some((transition) =>
@@ -1306,8 +1315,8 @@ const validateInitialValues = (
   };
   const diagnostics: ModelDiagnostic[] = [];
   for (const variable of model.variables) {
-    // An enumeration's initial value is a literal (validateDataScope).
-    if (variable.enumType !== undefined) continue;
+    // An enumeration's initial value is a literal (validateDataScope), those of an array are a list (validateArrays).
+    if (variable.enumType !== undefined || variable.size !== undefined) continue;
     const source = variable.initialValue.trim();
     const valid = source.length > 0 && (variable.type === 'bool'
       ? ['true', 'false', '0', '1'].includes(source.toLowerCase())
@@ -1549,6 +1558,7 @@ export const validateModelStructure = (
     ...validateExpressions(model),
     ...validateInitialValues(model),
     ...validateDataScope(model),
+    ...validateArrays(model),
     ...validateFunctions(model, inferExpressionType),
     ...validateXBridges(model),
   );

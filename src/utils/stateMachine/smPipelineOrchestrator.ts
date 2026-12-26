@@ -299,7 +299,7 @@ export async function runVerificationPipeline(
         { deltaMs: ir.tickMs, inputs: {}, events: [] },
         // Default stimulus: pulse every boolean variable (guards are driven by them) so transitions are exercised.
         ...Object.values(ir.variables)
-          .filter((variable) => typeof variable.initialValue === 'boolean' && !isCalibration(variable))
+          .filter((variable) => typeof variable.initialValue === 'boolean' && variable.dimensions === undefined && !isCalibration(variable))
           .flatMap((variable) => [
             { deltaMs: ir.tickMs, inputs: { [variable.id]: true }, events: [] as string[] },
             { deltaMs: ir.tickMs, inputs: { [variable.id]: false }, events: [] as string[] },

@@ -1,4 +1,7 @@
 import { isCalibration, isCheckedInput } from './smData';
+import {
+  actionExpressions, checkedReferences, nodeReferences, readData, referencesOf, referenceVariable, targetReferences,
+} from './smArrays';
 import { errorEnumOf, walkOperators } from './smOperatorWalk';
 import { usesNewOperators } from './smNewOperators';
 import { expressionChildren, toCIdentifier } from './smExpressions';
@@ -59,12 +62,17 @@ const extractVariableExpectationsFromActions = (
     if (act.kind === 'assign') {
       const lit = evaluateLiteralExpression(act.value);
       if (lit !== null) {
-        expectations.push({
-          kind: 'variable',
-          variableId: act.target,
-          // What the variable holds after the store (saturated, truncated).
-          value: coerceTypedValue(lit, variables[act.target].type).value,
-        });
+        const targets = targetReferences(variables, act);
+        // An element stored through a computed index is not known here.
+        if (act.indices !== undefined && targets.length !== 1) continue;
+        for (const variableId of targets.slice(0, 16)) {
+          expectations.push({
+            kind: 'variable',
+            variableId,
+            // What the variable holds after the store (saturated, truncated).
+            value: coerceTypedValue(lit, variables[act.target].type).value,
+          });
+        }
       }
     }
   }
@@ -97,8 +105,8 @@ const firstContradiction = (
   for (const exp of expectations) {
     if (exp.kind === 'active-state' && !oracle.active.has(exp.stateId)) return `${exp.stateId} is not active`;
     if (exp.kind === 'inactive-state' && oracle.active.has(exp.stateId)) return `${exp.stateId} is active`;
-    if (exp.kind === 'variable' && !sameValue(exp.value, oracle.data[exp.variableId])) {
-      return `${exp.variableId} is ${String(oracle.data[exp.variableId])}, not ${String(exp.value)}`;
+    if (exp.kind === 'variable' && !sameValue(exp.value, readData(oracle.data, exp.variableId))) {
+      return `${exp.variableId} is ${String(readData(oracle.data, exp.variableId))}, not ${String(exp.value)}`;
     }
   }
   return null;
@@ -110,7 +118,7 @@ export interface SMTestPlanOptions {
 }
 
 const collectActionVariables = (node: ExpressionNode, out: Set<string>): void => {
-  if (node.kind === 'variable' || node.kind === 'changed') out.add(node.name);
+  nodeReferences(node).forEach((reference) => out.add(reference));
   expressionChildren(node).forEach((child) => collectActionVariables(child, out));
 };
 
@@ -205,13 +213,13 @@ export const buildSMTestManifest = (ir: SemanticModel, options: SMTestPlanOption
     }
   }
   const pristine = createRuntime(ir).data;
-  for (const v of Object.values(ir.variables)) {
-    const afterInit = initialOracle?.data[v.id];
-    const changedByEntry = afterInit !== undefined && !sameValue(afterInit, pristine[v.id]);
+  for (const variableId of Object.keys(ir.variables).flatMap((id) => referencesOf(ir.variables, id))) {
+    const afterInit = initialOracle === null ? undefined : readData(initialOracle.data, variableId);
+    const changedByEntry = afterInit !== undefined && !sameValue(afterInit, readData(pristine, variableId));
     defaultExpectations.push({
       kind: 'variable',
-      variableId: v.id,
-      value: changedByEntry ? afterInit : v.initialValue,
+      variableId,
+      value: changedByEntry ? afterInit : referenceVariable(ir.variables, variableId)!.initialValue,
     });
   }
   defaultExpectations.push({ kind: 'error', code: null });
@@ -356,9 +364,10 @@ export const buildSMTestManifest = (ir: SemanticModel, options: SMTestPlanOption
       const expected = new Set(
         trueExpectations.flatMap((e) => (e.kind === 'variable' ? [e.variableId] : [])),
       );
-      for (const id of Object.keys(ir.variables).sort()) {
-        if (before !== null && !expected.has(id) && !sameValue(before.data[id], trueOracle.data[id])) {
-          trueExpectations.push({ kind: 'variable', variableId: id, value: trueOracle.data[id] });
+      for (const id of before === null ? [] : checkedReferences(ir.variables, before.data, trueOracle.data)) {
+        const value = readData(trueOracle.data, id);
+        if (!expected.has(id) && !sameValue(readData(before!.data, id), value)) {
+          trueExpectations.push({ kind: 'variable', variableId: id, value });
         }
       }
     }
@@ -441,9 +450,9 @@ export const buildSMTestManifest = (ir: SemanticModel, options: SMTestPlanOption
     }
     expectations.push({ kind: 'fault-latched', latched: after.faulted });
     if (after.faulted) return expectations;
-    for (const id of Object.keys(ir.variables).sort()) {
-      if (sameValue(before.data[id], after.data[id])) continue;
-      const value = after.data[id];
+    for (const id of checkedReferences(ir.variables, before.data, after.data)) {
+      if (sameValue(readData(before.data, id), readData(after.data, id))) continue;
+      const value = readData(after.data, id);
       if (typeof value === 'boolean') expectations.push({ kind: 'variable', variableId: id, value });
       else if (Number.isFinite(value)) expectations.push({ kind: 'number', variableId: id, value });
     }
@@ -474,7 +483,7 @@ export const buildSMTestManifest = (ir: SemanticModel, options: SMTestPlanOption
     ...states.flatMap((s) => [s.entryActions, s.duringActions, s.exitActions]),
     ...sortedTransitions.map((t) => [...t.actions, ...(t.conditionActions ?? [])]),
   ]) {
-    for (const action of actions) collectActionVariables(action.value, actionVariables);
+    for (const action of actions) actionExpressions(action).forEach((value) => collectActionVariables(value, actionVariables));
   }
   const presetValues = createValuePresetter(ir);
   const stateName = (stateId: string): string =>
@@ -506,7 +515,8 @@ export const buildSMTestManifest = (ir: SemanticModel, options: SMTestPlanOption
     if (driven.trueOps === null) continue;
     // Arithmetic faults: the variables the actions read are zero when the trigger arrives.
     if (helpers.length > 0 && actionVariables.size > 0) {
-      const zeroes = [...actionVariables].sort().filter((v) => ir.variables[v]?.type !== 'bool' && !isCalibration(ir.variables[v]))
+      const zeroes = [...actionVariables].sort().filter((v) => referenceVariable(ir.variables, v)?.type !== 'bool'
+        && !isCalibration(referenceVariable(ir.variables, v)))
         .map((variableId): SMTestOperation => ({ kind: 'set-variable', variableId, value: 0 }));
       const operations = [...driven.trueOps.slice(0, -driven.trueTriggerLength), ...zeroes,
         ...driven.trueOps.slice(-driven.trueTriggerLength)];
@@ -556,7 +566,13 @@ export const buildSMTestManifest = (ir: SemanticModel, options: SMTestPlanOption
       arithmeticContract(helpers, usesNewOperators(ir)), 'TEST-ROB-004', helpers);
   }
   // Checked inputs: both ends of the range or every literal pass; anything else latches before the chart runs.
-  for (const input of Object.values(ir.variables).filter(isCheckedInput).sort((a, b) => a.id.localeCompare(b.id))) {
+  const checkedInputs = Object.values(ir.variables).filter(isCheckedInput).sort((a, b) => a.id.localeCompare(b.id))
+    // Of an array the first and the last element stand for all of them (one check for each in the generated code).
+    .flatMap((variable) => {
+      const references = referencesOf(ir.variables, variable.id);
+      return [...new Set([references[0], references[references.length - 1]])].map((id) => referenceVariable(ir.variables, id)!);
+    });
+  for (const input of checkedInputs) {
     inputValues(ir, input).forEach((value, index) => {
       const triggers: SMTestOperation[] = [
         { kind: 'step', deltaMs: ir.tickMs },
@@ -597,6 +613,7 @@ export const buildSMTestManifest = (ir: SemanticModel, options: SMTestPlanOption
     walkCase('SM-TC-ACT-OPERATOR-SEQUENCE', 'Temporal, state and change operators over a sequence of wake-ups', walk.operations, []);
     walk.faults.forEach((operations, index) => walkCase(`SM-TC-ACT-OPERATOR-FAULT-${index + 1}`,
       walk.faultCodes[index] === 'SM_ERR_FLOW_LIMIT' ? 'A loop that does not end latches in the wake-up that runs it'
+        : walk.faultCodes[index] === 'SM_ERR_INDEX' ? 'An index outside its array latches in the wake-up that causes it'
         : walk.faultCodes[index] === 'SM_ERR_RANGE' ? 'A value outside its range latches in the wake-up that causes it'
         : 'An arithmetic fault latches in the wake-up that causes it', operations,
       [{ kind: 'error', code: walk.faultCodes[index] }, { kind: 'fault-latched', latched: true }]));

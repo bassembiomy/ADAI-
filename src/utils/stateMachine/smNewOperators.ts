@@ -3,6 +3,7 @@ import { usesDataFeatures } from './smData';
 import { usesFlowEvaluation } from './smFlow';
 import { calledFunctions } from './smFunctions';
 import type { SemanticModel } from './smSemanticModel';
+import { actionExpressions, usesArrays } from './smArrays';
 
 /**
  * The chart uses an operator or function added after the first release. Only such charts get the newer code and test
@@ -15,12 +16,12 @@ export const usesNewOperators = (ir: SemanticModel): boolean => {
     ...Object.values(ir.transitions).flatMap((transition) => transition.conditionActions ?? []),
   ];
   const expressions = [
-    ...actions.map((action) => action.value),
+    ...actions.flatMap(actionExpressions),
     ...Object.values(ir.transitions).map((transition) => transition.guard),
     ...(ir.changeTriggers ?? []).map((change) => change.expression),
     ...ir.ioMappings.flatMap((mapping) => (mapping.conversionExpression === null ? [] : [mapping.conversionExpression])),
   ];
-  return calledFunctions(ir).length > 0 || usesFlowEvaluation(ir) || usesDataFeatures(ir) || Object.values(ir.transitions).some((transition) => transition.temporalComparison === 'lt'
+  return usesArrays(ir) || calledFunctions(ir).length > 0 || usesFlowEvaluation(ir) || usesDataFeatures(ir) || Object.values(ir.transitions).some((transition) => transition.temporalComparison === 'lt'
       || transition.temporalComparison === 'every')
     || expressions.flatMap((expression) => expressionNodes(expression)).some((node) => node.kind === 'temporal'
       || node.kind === 'stateActive' || node.kind === 'changed'

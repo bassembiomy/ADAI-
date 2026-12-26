@@ -1,4 +1,5 @@
 import type { SemanticModel } from './smSemanticModel';
+import { elementCount, elementSuffix } from './smArrays';
 import { cVariableRef } from './smData';
 
 export const renderHostSmokeHarness = (ir: SemanticModel, vectorCount = 1): string => {
@@ -8,10 +9,18 @@ export const renderHostSmokeHarness = (ir: SemanticModel, vectorCount = 1): stri
 
   const vars = Object.values(ir.variables);
   const varFormatStr = vars
-    .map((v) => `"${v.name}":${v.type === 'bool' ? '%s' : '%.6g'}`)
+    .map((v) => (v.dimensions === undefined
+      ? `"${v.name}":${v.type === 'bool' ? '%s' : '%.6g'}`
+      : `"${v.name}":[${new Array<string>(elementCount(v.dimensions)).fill('%.6g').join(',')}]`))
     .join(',');
   const varArgsStr = vars.length > 0
-    ? ', ' + vars.map((v) => v.type === 'bool' ? `(${cVariableRef(v, 'instance.')} ? "true" : "false")` : `(double)(${cVariableRef(v, 'instance.')})`).join(', ')
+    ? ', ' + vars.flatMap((v) => {
+        const reference = cVariableRef(v, 'instance.');
+        if (v.dimensions !== undefined) {
+          return Array.from({ length: elementCount(v.dimensions) }, (_, at) => `(double)(${reference}${elementSuffix(v.dimensions!, at)})`);
+        }
+        return [v.type === 'bool' ? `(${reference} ? "true" : "false")` : `(double)(${reference})`];
+      }).join(', ')
     : '';
 
   const escapedVarFormat = varFormatStr.replace(/"/g, '\\"');

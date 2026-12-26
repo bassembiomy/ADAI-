@@ -13,6 +13,7 @@ import {
   temporalLimitMs,
   type ExpressionNode,
 } from './smExpressions';
+import { actionExpressions, annotateElements, parseArrayInitial, usesArrays } from './smArrays';
 import { unknownFeaturesOf, unsupportedFeatureMessage } from './smFeatures';
 import { createLiteralResolver, enumLiteralValue, isCalibration, isReadOnlyData } from './smData';
 import { panelTimerMs } from './smTiming';
@@ -820,17 +821,21 @@ export const buildSemanticModel = (
       variableSymbols.set(variable.name, varSymbol);
     }
 
+    const elements = variable.size === undefined ? undefined
+      : parseArrayInitial(variable.initialValue, variable.size, variable.type)
+        ?.map((value) => (variable.type === 'bool' ? value !== 0 : value));
     variables[variable.id] = {
       id: variable.id,
       name: variable.name,
       cName: cIdentifier,
       type: variable.type,
       overflowPolicy: variable.overflowPolicy ?? 'saturate',
-      initialValue: enumLiteralValue(variable.initialValue, model.enumTypes) ?? parseInitialValue(
+      initialValue: elements?.[0] ?? enumLiteralValue(variable.initialValue, model.enumTypes) ?? parseInitialValue(
         variable.type,
         variable.initialValue,
         variable.currentValue,
       ),
+      ...(variable.size === undefined ? {} : { dimensions: [...variable.size], initialElements: elements ?? [] }),
       ...(variable.scope === undefined ? {} : { scope: variable.scope }),
       ...(variable.minimum === undefined ? {} : { minimum: variable.minimum }),
       ...(variable.maximum === undefined ? {} : { maximum: variable.maximum }),
@@ -890,7 +895,8 @@ export const buildSemanticModel = (
     for (const mapping of state.xBridges?.mappings ?? []) {
       const variable = variables[mapping.variableId];
       if (variable === undefined) continue;
-      const refusal = variable.enumType !== undefined ? 'is an enumeration'
+      const refusal = variable.dimensions !== undefined ? 'is an array'
+        : variable.enumType !== undefined ? 'is an enumeration'
         : isCalibration(variable) ? `is a ${variable.scope}`
           : mapping.direction === 'out' && isReadOnlyData(variable) ? `is an ${variable.scope}, which a chart never writes`
             : mapping.direction === 'out' && (variable.minimum !== undefined || variable.maximum !== undefined)
@@ -941,7 +947,7 @@ export const buildSemanticModel = (
     ...Object.values(transitions).map((transition) => transition.actions),
     ...Object.values(transitions).map((transition) => transition.conditionActions ?? []),
   ];
-  for (const action of actionLists.flat()) markIntegerDivision(action.value, isInteger);
+  for (const action of actionLists.flat()) actionExpressions(action).forEach((value) => markIntegerDivision(value, isInteger));
   for (const transition of Object.values(transitions)) markIntegerDivision(transition.guard, isInteger);
   for (const change of changeTriggers) markIntegerDivision(change.expression, isInteger);
   // Conversions: `x` is the variable on an output; on an input it is the channel value, which the MCAL reads as real.
@@ -950,10 +956,15 @@ export const buildSemanticModel = (
     markIntegerDivision(mapping.conversionExpression, () => mapping.direction === 'write' && isInteger(mapping.variableId));
   }
 
+  if (usesArrays({ variables })) {
+    [...actionLists.flat().flatMap(actionExpressions), ...Object.values(transitions).map((transition) => transition.guard),
+      ...changeTriggers.map((change) => change.expression)].forEach((value) => annotateElements(value, variables));
+  }
+
   // Time limits of the temporal operators in milliseconds, then the counters and samples they need.
   const nodesOf = (actions: SemanticState['entryActions'], guard?: ExpressionNode): ExpressionNode[] => [
     ...(guard === undefined ? [] : expressionNodes(guard)),
-    ...actions.flatMap((action) => expressionNodes(action.value)),
+    ...actions.flatMap(actionExpressions).flatMap((value) => expressionNodes(value)),
   ];
   const allNodes = [
     ...Object.values(states).flatMap((state) => nodesOf([...state.entryActions, ...state.duringActions, ...state.exitActions])),

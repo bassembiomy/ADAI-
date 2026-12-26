@@ -4,6 +4,7 @@ import { variableValue } from './smOperatorWalk';
  * compared (configuration, state timers, variables, latched fault and, in SM_TRACE_ENABLED builds, the actions of the
  * last wake-up), so that a lost action, a timer that does not restart or a lost fault reaction fails a test.
  */
+import { checkedReferences, readData, referenceVariable, targetReferences, writeData } from './smArrays';
 import {
   createRuntime,
   dispatchRuntime,
@@ -71,7 +72,7 @@ const replay = (ir: SemanticModel, operations: readonly SMTestOperation[]): SMOb
       else if (op.kind === 'step') actions = stepRuntime(runtime, op.deltaMs ?? ir.tickMs).actions;
       else if (op.kind === 'repeat-step') {
         for (let cycle = 0; cycle < op.cycles; cycle += 1) actions = stepRuntime(runtime, op.deltaMs ?? ir.tickMs).actions;
-      } else if (op.kind === 'set-variable') runtime.data[op.variableId] = variableValue(op.value);
+      } else if (op.kind === 'set-variable') writeData(runtime.data, op.variableId, variableValue(op.value));
       else if (op.kind === 'set-flow-limit') runtime.flowLimit = op.limit;
       else if (op.kind === 'set-timer') {
         const state = ir.states[op.stateId];
@@ -96,8 +97,7 @@ const MAX_REPLAYED_CYCLES = 20000;
 
 export const createCaseStrengthener = (ir: SemanticModel) => {
   const states = Object.values(ir.states).sort((a, b) => a.activityIndex - b.activityIndex);
-  const variableIds = Object.keys(ir.variables).sort();
-  const inputs = new Set(ir.ioMappings.filter((m) => m.direction === 'read').map((m) => m.variableId));
+    const inputs = new Set(ir.ioMappings.filter((m) => m.direction === 'read').map((m) => m.variableId));
   const large = states.length > ALL_STATES_LIMIT;
   const blockOutputs = new Set(states.flatMap((s) => (s.xBridges?.mappings ?? [])
     .flatMap((mapping) => (mapping.direction === 'out' ? [mapping.variableId] : []))));
@@ -135,13 +135,13 @@ export const createCaseStrengthener = (ir: SemanticModel) => {
     if (!faulted) {
       const set = new Set(operations.flatMap((op) => (op.kind === 'set-variable' ? [op.variableId] : [])));
       const forced = operations.some((op) => op.kind === 'set-timer');
-      for (const variableId of variableIds) {
-        const value = runtime.data[variableId];
+      for (const variableId of checkedReferences(ir.variables, observed.previousData, runtime.data)) {
+        const value = readData(runtime.data, variableId);
         // An input the test never drives holds whatever the I/O layer reads, which the interpreter does not model.
         if (inputs.has(variableId) && !set.has(variableId)) continue;
         // Forcing a state timer does not move the clock of an X-Bridges block, so its outputs are not predicted.
         if (forced && blockOutputs.has(variableId)) continue;
-        if (large && !set.has(variableId) && observed.previousData[variableId] === value) continue;
+        if (large && !set.has(variableId) && readData(observed.previousData, variableId) === value) continue;
         if (has((e) => (e.kind === 'variable' || e.kind === 'number') && e.variableId === variableId)) continue;
         if (typeof value === 'boolean') added.push({ kind: 'variable', variableId, value });
         else if (Number.isFinite(value)) added.push({ kind: 'number', variableId, value });
@@ -164,16 +164,16 @@ export const createValuePresetter = (ir: SemanticModel) => {
   const targets = [...new Set([
     ...Object.values(ir.states).flatMap((s) => [...s.entryActions, ...s.duringActions, ...s.exitActions]),
     ...Object.values(ir.transitions).flatMap((t) => [...t.actions, ...(t.conditionActions ?? [])]),
-  ].map((action) => action.target))]
-    .filter((id) => ir.variables[id] !== undefined && !guards.has(id) && !inputs.has(id))
+  ].flatMap((action) => targetReferences(ir.variables, action).slice(0, 16)))]
+    .filter((id) => referenceVariable(ir.variables, id) !== undefined && !guards.has(id) && !inputs.has(id))
     .sort();
 
   return (operations: readonly SMTestOperation[]): readonly SMTestOperation[] | null => {
     const plain = replayOperations(ir, operations);
     if (plain === null || targets.length === 0) return null;
     const sets = targets.map((variableId): SMTestOperation => {
-      const result = plain.runtime.data[variableId];
-      const value = ir.variables[variableId].type === 'bool' ? !result : Number(result) === 1 ? 0 : 1;
+      const result = readData(plain.runtime.data, variableId);
+      const value = referenceVariable(ir.variables, variableId)!.type === 'bool' ? !result : Number(result) === 1 ? 0 : 1;
       return { kind: 'set-variable', variableId, value };
     });
     const candidate = [...operations.slice(0, -1), ...sets, operations[operations.length - 1]];

@@ -26,6 +26,9 @@ export function parseHmiVariableValue(variable: VariableDef, value: number | boo
   if (variable.scope === 'constant' || variable.scope === 'parameter') {
     return { accepted: false, error: `${variable.name} is a ${variable.scope}; it cannot be written.` };
   }
+  if (variable.size !== undefined) {
+    return { accepted: false, error: `${variable.name} is an array; an HMI component reads and writes one value.` };
+  }
   if (variable.type === 'bool') {
     if (text === true || text === 1 || text === 'true' || text === '1') parsed = true;
     else if (text === false || text === 0 || text === 'false' || text === '0') parsed = false;
@@ -49,6 +52,18 @@ export function validateHmiInput(command: HmiInputCommand, variables: readonly V
     if (!release.accepted) return release;
   }
   return parseHmiVariableValue(variable, command.value);
+}
+/** Components that name an array: an HMI component reads and writes one value, so the prototype export refuses them. */
+export function hmiArrayBindings(
+  components: readonly HmiComponent[], variables: readonly Pick<VariableDef, 'id' | 'name' | 'size'>[],
+): { component: string; variable: string }[] {
+  const arrays = new Map(variables.filter((variable) => variable.size !== undefined).map((variable) => [variable.id, variable.name]));
+  return components.flatMap((component) => {
+    const bound = Object.entries(component).flatMap(([key, value]) => (/(Variable|Var)(Ids?)$/i.test(key) || /^variableIds?$/.test(key)
+      ? (Array.isArray(value) ? value : [value]) : []));
+    return [...new Set(bound)].flatMap((id) => (arrays.has(id as string)
+      ? [{ component: component.name, variable: arrays.get(id as string)! }] : []));
+  });
 }
 /** Known legacy fields survive migration; unsupported entries are reported and omitted. */
 export function normalizeHmiComponents(raw: unknown, diagnostics: string[] = []): HmiComponent[] {

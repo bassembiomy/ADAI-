@@ -70,6 +70,7 @@ const DISCRETE_VAR = /^(bool|u?int\d*)$/;
 
 function createSmSession(model: any, request: SimSessionRequest): { session: SimEngineSession | null; diagnostics: SimDiagnostic[] } {
   const varType = new Map<string, string>((model?.variables ?? []).map((v: any) => [v.id, String(v.type)]));
+  const arrayIds = new Set<string>((model?.variables ?? []).filter((v: any) => v.size !== undefined).map((v: any) => v.id));
   const stateIds = new Set<string>((model?.states ?? []).map((s: any) => s.id));
   const diagnostics: SimDiagnostic[] = [];
   const driveIds = new Map<string, string>();
@@ -81,6 +82,8 @@ function createSmSession(model: any, request: SimSessionRequest): { session: Sim
       diagnostics.push({ code: 'UNSUPPORTED_TARGET', message: `stimulus target "${raw}" is not a state machine variable`, target: raw });
     } else if (!varType.has(p.id)) {
       diagnostics.push({ code: 'UNKNOWN_TARGET', message: `variable "${p.id}" is not in the model`, target: raw });
+    } else if (arrayIds.has(p.id)) {
+      diagnostics.push({ code: 'UNSUPPORTED_TARGET', message: `variable "${p.id}" is an array; a stimulus drives one value`, target: raw });
     } else driveIds.set(raw, p.id);
   }
   for (const raw of dedupe(request.observe)) {
@@ -90,6 +93,8 @@ function createSmSession(model: any, request: SimSessionRequest): { session: Sim
         diagnostics.push({ code: 'UNSUPPORTED_TARGET', message: `observe target "${raw}" is not supported`, target: raw });
       } else if (!varType.has(parsed.id)) {
         diagnostics.push({ code: 'UNKNOWN_TARGET', message: `variable "${parsed.id}" is not in the model`, target: raw });
+      } else if (arrayIds.has(parsed.id)) {
+        diagnostics.push({ code: 'UNSUPPORTED_TARGET', message: `variable "${parsed.id}" is an array; an observation reads one value`, target: raw });
       } else observed.set(raw, { kind: 'var', id: parsed.id });
     } else if (raw.startsWith('sim:')) {
       diagnostics.push({ code: 'UNSUPPORTED_TARGET', message: `observe target "${raw}" is not supported`, target: raw });

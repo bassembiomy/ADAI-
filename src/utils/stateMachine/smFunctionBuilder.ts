@@ -8,6 +8,7 @@ import type { LiteralResolver } from './smData';
 import { getTypeBounds } from './smTypedValue';
 import type { SemanticFunction, SemanticTransition, SemanticVariable } from './smSemanticModel';
 import { decisionTerms } from './smTruthTable';
+import { actionExpressions, annotateElements } from './smArrays';
 
 const initialValueOf = (type: SMFunctionData['type'], text: string): number | boolean => {
   if (type === 'bool') return text.trim().toLowerCase() === 'true' || text.trim() === '1';
@@ -43,11 +44,15 @@ export const buildFunction = (
   const condition = (source: string) => {
     const node = parseCondition(source, symbols, undefined, resolveLiteral, signatures);
     markIntegerDivision(node, isInteger);
+    annotateElements(node, chartVariables);
     return node;
   };
   const actions = (source: string): ActionNode[] => {
     const list = parseActions(source, symbols, undefined, resolveLiteral, signatures);
-    list.forEach((action) => markIntegerDivision(action.value, isInteger));
+    list.forEach((action) => actionExpressions(action).forEach((value) => {
+      markIntegerDivision(value, isInteger);
+      annotateElements(value, chartVariables);
+    }));
     return list;
   };
   const result: SemanticFunction = {

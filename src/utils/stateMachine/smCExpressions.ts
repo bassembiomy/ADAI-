@@ -4,6 +4,7 @@ import { cStateEnumName, cStateIndexSymbol, limitCIdentifierLength } from './smC
 import type { SemanticVariable } from './smSemanticModel';
 import { getTypeBounds } from './smTypedValue';
 import { cEnumLiteralName, cVariableRef, isRangeChecked, outOfRange } from './smData';
+import { constantIndex, isProvenIndex } from './smArrays';
 
 const UNSIGNED_TYPES = new Set<VariableType>([
   'uint',
@@ -65,7 +66,7 @@ const variableType = (
   node: ExpressionNode,
   variables: Readonly<Record<string, SemanticVariable>>,
 ): VariableType | undefined => {
-  if (node.kind === 'variable') {
+  if (node.kind === 'variable' || node.kind === 'element') {
     return Object.values(variables).find((variable) =>
       variable.id === node.name
       || variable.name === node.name
@@ -142,7 +143,7 @@ const isBooleanOperand = (node: ExpressionNode, variables: Readonly<Record<strin
   (node.kind === 'literal' && typeof node.value === 'boolean')
   || isBooleanNode(node)
   || (node.kind === 'userCall' && node.type === 'bool')
-  || (node.kind === 'variable' && variableType(node, variables) === 'bool')
+  || ((node.kind === 'variable' || node.kind === 'element') && variableType(node, variables) === 'bool')
   || (node.kind === 'binary' && (COMPARISONS.has(node.operator) || node.operator === '&&' || node.operator === '||'))
   || (node.kind === 'unary' && node.operator === '!');
 
@@ -153,8 +154,10 @@ const comparesNatively = (
   variables: Readonly<Record<string, SemanticVariable>>,
 ): boolean => {
   if (isBooleanOperand(left, variables) && isBooleanOperand(right, variables)) return true;
-  const leftType = left.kind === 'variable' ? variableType(left, variables) : undefined;
-  const rightType = right.kind === 'variable' ? variableType(right, variables) : undefined;
+  const typeOfData = (node: ExpressionNode): VariableType | undefined =>
+    (node.kind === 'variable' || node.kind === 'element' ? variableType(node, variables) : undefined);
+  const leftType = typeOfData(left);
+  const rightType = typeOfData(right);
   if (leftType !== undefined && rightType !== undefined) return canonicalType(leftType) === canonicalType(rightType);
   const leftValue = signedLiteral(left);
   const rightValue = signedLiteral(right);
@@ -162,6 +165,15 @@ const comparesNatively = (
   if (rightType !== undefined && leftValue !== null) return literalFits(leftValue, rightType);
   return leftValue !== null && rightValue !== null && literalFits(leftValue, 'int32') && literalFits(rightValue, 'int32');
 };
+
+const indicesProven = (
+  node: Extract<ExpressionNode, { kind: 'element' }>,
+  variables: Readonly<Record<string, SemanticVariable>>,
+): boolean => node.indices.every((index, at) => isProvenIndex(index, variables[node.name].dimensions![at], variables));
+
+/** An element whose index is checked at run time, anywhere in the expression. */
+const hasCheckedRead = (node: ExpressionNode, variables: Readonly<Record<string, SemanticVariable>>): boolean =>
+  expressionNodes(node).some((item) => item.kind === 'element' && !indicesProven(item, variables));
 
 /**
  * Does this expression need the model's arithmetic (double evaluation)? Arithmetic, function calls and comparisons of
@@ -184,6 +196,8 @@ export const expressionNeedsModelArithmetic = (
       : expressionNeedsModelArithmetic(node.operand, variables);
     case 'call': return true;
     case 'userCall': return true;
+    // A checked index latches, so the store of such a value is guarded.
+    case 'element': return !indicesProven(node, variables);
     case 'temporal': return node.operator === 'count' || node.operator === 'elapsed';
     case 'changed': {
       const watched: ExpressionNode = { kind: 'variable', name: node.name, cName: node.cName };
@@ -210,7 +224,7 @@ export const actionStoreIsTrivial = (
     if (target.type === 'float' || target.type === 'single') return false;
     return target.type === 'double' ? Number.isFinite(literal) : literalFits(literal, target.type);
   }
-  if (value.kind === 'variable') {
+  if (value.kind === 'variable' || (value.kind === 'element' && indicesProven(value, variables))) {
     const source = variableType(value, variables);
     // A float variable may hold NaN or an infinity (broken sensor): storing that is a fault.
     if (source === undefined || source === 'double' || FLOAT_TYPES.has(source)) return false;
@@ -301,6 +315,11 @@ const renderNode = (
     }
     case 'temporal':
       return renderTemporal(node);
+    case 'element': {
+      const variable = variables[node.name];
+      const subscripts = node.indices.map((index, at) => `[${renderIndex(index, variable.dimensions![at], variables, resolveVariable)}]`);
+      return `${cVariableRef(variable)}${subscripts.join('')}`;
+    }
     case 'userCall': {
       const args = node.args.map((argument, index) => renderArgument(argument, node.inputTypes[index], variables,
         resolveVariable));
@@ -320,6 +339,25 @@ const renderNode = (
       return `(${differs} && ${compare})`;
     }
   }
+};
+
+/**
+ * A subscript: a constant or a proven unsigned value as it is, anything else through SM_Index, which hands back 0 and
+ * latches when the value is outside the array, so no read or write ever leaves it.
+ */
+const renderIndex = (
+  index: ExpressionNode,
+  extent: number,
+  variables: Readonly<Record<string, SemanticVariable>>,
+  resolveVariable?: (node: Extract<ExpressionNode, { kind: 'variable' }>) => string | undefined,
+): string => {
+  if (isProvenIndex(index, extent, variables)) {
+    const constant = constantIndex(index);
+    return constant !== null ? `${constant}U`
+      : `(uint32_t)(${renderNode(index, variables, variableType(index, variables), resolveVariable)})`;
+  }
+  const value = renderNode(index, variables, variableType(index, variables), resolveVariable);
+  return `SM_Index(instance, (double)(${doubleOperand(index, value)}), ${extent}U)`;
 };
 
 export const cFunctionName = (name: string): string => limitCIdentifierLength(`SM_Fn_${name}`);
@@ -462,6 +500,7 @@ const magnitudeBound = (
       }
       return ['sin', 'cos', 'atan2'].includes(node.functionName) && Number.isFinite(largest) ? 4 : Infinity;
     }
+    case 'element': return of({ kind: 'variable', name: node.name, cName: node.cName });
     case 'userCall': {
       const bounds = node.type === 'bool' ? { min: 0, max: 1 } : getTypeBounds(node.type);
       return bounds === null ? Infinity : Math.max(Math.abs(bounds.min), Math.abs(bounds.max));
@@ -479,6 +518,7 @@ const isNonNegative = (node: ExpressionNode, variables: Readonly<Record<string, 
   switch (node.kind) {
     case 'literal': return Number(node.value) >= 0;
     case 'userCall': return node.type === 'bool' || UNSIGNED_TYPES.has(node.type);
+    case 'element':
     case 'variable': return variables[node.name]?.type === 'bool' || UNSIGNED_TYPES.has(variables[node.name]?.type as VariableType);
     case 'call': return node.functionName === 'abs' || (['min', 'max', 'floor', 'ceil', 'round'].includes(node.functionName) && all());
     case 'binary': return (node.operator !== '-' && node.operator !== '/' && node.operator !== '%') && all();
@@ -497,6 +537,7 @@ export const storeCannotLatch = (
   // A function that returns a real number may return one that is not finite. What a call itself latches is followed by
   // smCSettledFaultTests from the body of the function.
   if (target === undefined || expressionHasDivision(action.value) || isRangeChecked(target)) return false;
+  if (hasCheckedRead(action.value, variables)) return false;
   if (target.type === 'bool') return Number.isFinite(magnitudeBound(action.value, variables, tickMs));
   const bound = magnitudeBound(action.value, variables, tickMs);
   if (!Number.isFinite(bound)) return false;
@@ -528,7 +569,9 @@ export const renderCAction = (
   if (target === undefined) {
     throw new Error(`action target '${action.target}' is absent from semantic IR`);
   }
-  const trivial = !expressionHasDivision(action.value) && actionStoreIsTrivial(action, variables)
+  if (target.dimensions !== undefined) return renderArrayAction(action, variables, target, scope);
+  const trivial = !expressionHasDivision(action.value) && !hasCheckedRead(action.value, variables)
+    && actionStoreIsTrivial(action, variables)
     && (!storeProof || storeIsPlain(action, variables, scope?.tickMs ?? 1));
   const literal = trivial ? signedLiteral(action.value) : null;
   const value = literal !== null
@@ -561,6 +604,94 @@ export const renderCAction = (
   }
   return renderCoercedStore(store, target.type, target.overflowPolicy, value,
     isRangeChecked(target) ? target : undefined);
+};
+
+/** The element a compound assignment reads (`a[i] += 1`) is the one it stores: its index is evaluated once. */
+const withOwnElement = (node: ExpressionNode): ExpressionNode => {
+  if (node.kind === 'element' && node.self === true) return { kind: 'variable', name: '$element', cName: '' };
+  if (node.kind === 'binary') return { ...node, left: withOwnElement(node.left), right: withOwnElement(node.right) };
+  return node;
+};
+
+/** One element of an array as a scalar variable with the given subscripts. */
+const elementVariable = (array: SemanticVariable, id: string, subscripts: string): SemanticVariable => {
+  const { dimensions: _dimensions, initialElements: _initial, ...scalar } = array;
+  return { ...scalar, id, name: id, cName: `${array.cName}${subscripts}` };
+};
+
+const block = (...rows: string[]): string => ['{', ...rows.flatMap((row) => row.split('\n')).map((row) => `    ${row}`), '}'].join('\n');
+
+const NO_LATCHED_FAULT = 'if (instance->error_status == SM_ERR_NONE) {';
+const FLOAT32_LIMIT = 3.4028234663852886e38;
+
+const renderArrayAction = (
+  action: ActionNode,
+  variables: Readonly<Record<string, SemanticVariable>>,
+  target: SemanticVariable,
+  scope?: CStateScope,
+): string => {
+  const dimensions = target.dimensions!;
+  if (action.indices !== undefined) {
+    const names = dimensions.length === 1 ? ['sm_index'] : ['sm_row', 'sm_column'];
+    const declarations: string[] = [];
+    // The index of the target is evaluated before the value.
+    const subscripts = action.indices.map((index, at) => {
+      const text = withScope(scope, () => renderIndex(index, dimensions[at], variables));
+      if (isProvenIndex(index, dimensions[at], variables)) return `[${text}]`;
+      declarations.push(`const uint32_t ${names[at]} = ${text};`);
+      return `[${names[at]}]`;
+    }).join('');
+    const element = elementVariable(target, '$element', subscripts);
+    const store = renderCAction({ kind: 'assign', target: '$element', value: withOwnElement(action.value) },
+      { ...variables, $element: element }, scope);
+    return declarations.length === 0 ? store : block(...declarations, store);
+  }
+
+  const counters = dimensions.length === 1 ? ['sm_i'] : ['sm_row', 'sm_column'];
+  const subscripts = counters.map((name) => `[${name}]`).join('');
+  const declareCounters = counters.map((name) => `uint32_t ${name};`);
+  const loop = (body: string): string => counters.reduceRight((inner, name, at) =>
+    [`for (${name} = 0U; ${name} < ${dimensions[at]}U; ++${name}) {`,
+      ...inner.split('\n').map((row) => `    ${row}`), '}'].join('\n'), body);
+  const guarded = (body: string): string => [NO_LATCHED_FAULT, ...body.split('\n').map((row) => `    ${row}`), '}'].join('\n');
+  const store = cVariableRef(elementVariable(target, '$element', subscripts));
+  const zero = target.type === 'bool' ? 'false' : `(${cType(target.type)})(0)`;
+  const source = action.value.kind === 'variable' ? variables[action.value.name] : undefined;
+
+  const constant = signedLiteral(action.value);
+  if (source?.dimensions === undefined && constant !== null && !isRangeChecked(target)
+    && (target.type === 'bool' || (!FLOAT_TYPES.has(target.type) && literalFits(constant, target.type)))) {
+    const text = target.type === 'bool' ? (constant === 0 ? 'false' : 'true') : `(${cType(target.type)})(${renderLiteral(constant, target.type)})`;
+    return block(...declareCounters, guarded(loop(`${store} = ${text};`)));
+  }
+
+  if (source?.dimensions === undefined) {
+    // One value for every element: evaluated, coerced and checked once.
+    const fill: SemanticVariable = { ...elementVariable(target, '$fill', ''), cName: 'sm_fill', scope: undefined, local: true };
+    const coerced = renderCAction({ kind: 'assign', target: '$fill', value: action.value }, { ...variables, $fill: fill }, scope);
+    return block(...declareCounters, `${cType(target.type)} sm_fill = ${zero};`, coerced, guarded(loop(`${store} = sm_fill;`)));
+  }
+
+  const from = elementVariable(source, '$source', subscripts);
+  const value = cVariableRef(from);
+  let plain = target.type === 'bool' || canonicalType(target.type) === canonicalType(source.type)
+    ? value : `(${cType(target.type)})(${value})`;
+  const bounds = getTypeBounds(target.type);
+  if (canonicalType(target.type) !== canonicalType(source.type)) {
+    if (bounds !== null && target.type !== 'bool') {
+      plain = `(${cType(target.type)})(SM_Saturate((double)(${value}), ${realText(bounds.min)}, ${realText(bounds.max)}))`;
+    } else if (FLOAT_TYPES.has(target.type) && source.type === 'double') {
+      plain = `(float)(SM_Saturate((double)(${value}), ${realText(-FLOAT32_LIMIT)}, ${realText(FLOAT32_LIMIT)}))`;
+    }
+  }
+  const sink: SemanticVariable = { ...elementVariable(target, '$sink', ''), cName: 'sm_sink', scope: undefined, local: true };
+  const probe: ActionNode = { kind: 'assign', target: '$sink', value: { kind: 'variable', name: '$source', cName: '' } };
+  const probeVariables = { ...variables, $sink: sink, $source: from };
+  const copy = guarded(loop(`${store} = ${plain};`));
+  if (storeCannotLatch(probe, probeVariables, scope?.tickMs ?? 1)) return block(...declareCounters, copy);
+  // Every element is checked before the first one is stored: all of the array is copied, or nothing.
+  return block(...declareCounters, `${cType(target.type)} sm_sink = ${zero};`,
+    loop(renderCAction(probe, probeVariables, scope)), '(void)sm_sink;', copy);
 };
 
 export const renderCType = cType;

@@ -6,7 +6,7 @@
 
 const NO_FAULT = 'instance->error_status == SM_ERR_NONE';
 const FAULT = 'instance->error_status != SM_ERR_NONE';
-const LATCHES = /\bSM_(?:Div|IDiv|Rem|Coerce_Integer|Coerce_Real|Range)\(/;
+const LATCHES = /\bSM_(?:Div|IDiv|Rem|Coerce_Integer|Coerce_Real|Range|Index)\(/;
 /**
  * The path evaluation of a flow chart (sm_search loop): every latch ends the search, so what one segment latches is
  * not present in the others; and a path that completed latched nothing.
@@ -72,8 +72,16 @@ const definitionsOf = (rows: readonly string[]): Definition[] => {
   return found;
 };
 
-/** `casesBreak`: a fault of one `switch` case ending in `break` does not reach the next case. */
-export const dropSettledFaultTests = (sources: readonly string[], casesBreak = false): string[] => {
+/** The dispatch of a layer: of consecutive tests of the one state read once, only one runs. */
+const STATE_DISPATCH = /^\s*if \(active_state == SM_ST_\w+\) \{$/;
+
+/**
+ * `casesBreak`: a fault of one `switch` case ending in `break` does not reach the next case.
+ * `dispatchExclusive`: nor does a fault of one state of a layer reach the dispatch of the next one.
+ */
+export const dropSettledFaultTests = (
+  sources: readonly string[], casesBreak = false, dispatchExclusive = false,
+): string[] => {
   const files = sources.map((source) => source.split('\n'));
   const definitions = files.map(definitionsOf);
   const all = definitions.flat();
@@ -120,9 +128,11 @@ export const dropSettledFaultTests = (sources: readonly string[], casesBreak = f
     let left = false;
     let broke = false;
     let cleanFlow = false;
+    let beforeDispatch: boolean | null = null;
     const rows: string[] = [];
     for (const node of nodes) {
       if ('line' in node) {
+        beforeDispatch = null;
         const label = /^\s*(case\b.*|default):/.test(node.line);
         if (label) dirty = segmentSwitch || broke ? start : dirty || start;
         broke = casesOfSwitch && node.line.trim() === 'break;';
@@ -133,7 +143,10 @@ export const dropSettledFaultTests = (sources: readonly string[], casesBreak = f
         continue;
       }
       const loop = /^\s*(for|while)\b/.test(node.branches[0].header);
-      let pending = dirty;
+      const dispatch = dispatchExclusive && node.branches.length === 1 && STATE_DISPATCH.test(node.branches[0].header);
+      const carried: boolean = dirty;
+      beforeDispatch = dispatch ? beforeDispatch ?? dirty : null;
+      let pending: boolean = beforeDispatch ?? dirty;
       let after = false;
       let exhaustive = false;
       const out: string[] = [];
@@ -164,7 +177,7 @@ export const dropSettledFaultTests = (sources: readonly string[], casesBreak = f
         if (testsFault) pending = false;
         if (isElse) exhaustive = true;
       }
-      dirty = exhaustive ? after : after || pending || (loop && dirty);
+      dirty = exhaustive ? after : after || pending || ((loop || dispatch) && carried);
       rows.push(...(unwrapped ?? [...out, node.close]));
     }
     return { dirty: dirty || left, rows };

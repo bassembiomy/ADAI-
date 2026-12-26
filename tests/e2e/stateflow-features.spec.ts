@@ -248,6 +248,6 @@ test('WP-5 an array: size, initial value grid, generated declaration', async ({ 
   await page.screenshot({ path: info.outputPath('array.png') });
   const saved = await saveAndReopen(page, info.outputPath('array.adia'));
   expect(saved).toMatch(/requiredFeatures[^\]]*arrays/);
-  await generated(page, 'production/sm_core.h');
+  await generated(page, 'production/sm_config.h');
   await expect(page.getByText(/int32_t table\[2U?\]\[3U?\];/).first()).toBeVisible();
 });

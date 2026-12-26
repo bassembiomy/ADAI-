@@ -136,6 +136,15 @@ export const generateAutosarCore = (
   if (frontEnd.ir === undefined || errors.length > 0) return failure(swc, errors, warnings);
   const ir = frontEnd.ir;
 
+  // Every port, initial value and safe value of the component is a scalar.
+  const arrays = Object.values(ir.variables).filter((variable) => variable.dimensions !== undefined);
+  if (arrays.length > 0) {
+    return failure(swc, arrays.map((variable) => makeError(
+      'AUTOSAR_ARRAYS_UNSUPPORTED',
+      `Variable '${variable.name}' is an array: AUTOSAR output of a chart with arrays is not generated.`,
+    )), warnings);
+  }
+
   // AUTOSAR components receive no UML signal / call events: they have no RTE event port for them, so a chart that
   // relies on them cannot be generated faithfully. Time and change triggers are plain tick-driven conditions.
   const eventTriggered = Object.values(ir.transitions).filter(

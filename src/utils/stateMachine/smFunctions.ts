@@ -7,6 +7,7 @@ import type { SMFunctionDef } from '../../types/sm_types';
 import { expressionNodes, type ExpressionNode, type FunctionSignatures } from './smExpressions';
 import { flowLoops, segmentsOfJunction } from './smFlow';
 import type { SemanticFunction, SemanticModel } from './smSemanticModel';
+import { actionExpressions } from './smArrays';
 
 export const functionSignatures = (functions: readonly SMFunctionDef[] | undefined): FunctionSignatures =>
   new Map((functions ?? []).map((item) => [String(item.name), {
@@ -32,9 +33,9 @@ const models = new WeakMap<SemanticFunction, SemanticModel>();
 /** Every expression a function evaluates. */
 export const functionExpressions = (item: SemanticFunction): ExpressionNode[] => [
   ...item.conditions.map((condition) => condition.value),
-  ...item.decisions.flatMap((decision) => decision.actions.map((action) => action.value)),
+  ...item.decisions.flatMap((decision) => decision.actions.flatMap(actionExpressions)),
   ...Object.values(item.transitions).flatMap((transition) =>
-    [transition.guard, ...(transition.conditionActions ?? []).map((action) => action.value)]),
+    [transition.guard, ...(transition.conditionActions ?? []).flatMap(actionExpressions)]),
 ];
 
 /** The names of the functions an expression calls. */
@@ -43,9 +44,9 @@ export const calledIn = (expression: ExpressionNode): string[] =>
 
 const chartExpressionsOf = (ir: SemanticModel): ExpressionNode[] => [
   ...Object.values(ir.states).flatMap((state) => [...state.entryActions, ...state.duringActions, ...state.exitActions]
-    .map((action) => action.value)),
+    .flatMap(actionExpressions)),
   ...Object.values(ir.transitions).flatMap((transition) =>
-    [transition.guard, ...[...transition.actions, ...(transition.conditionActions ?? [])].map((action) => action.value)]),
+    [transition.guard, ...[...transition.actions, ...(transition.conditionActions ?? [])].flatMap(actionExpressions)]),
   ...(ir.changeTriggers ?? []).map((change) => change.expression),
 ];
 

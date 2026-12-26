@@ -38,6 +38,15 @@ export const SM_FEATURES: Readonly<Record<string, SMFeature>> = {
     sysmlv2Text: WRITTEN_AS_DOCUMENTATION,
     scope: 'literal values are recorded and plotted as numbers',
   }),
+  arrays: supportedEverywhere('Arrays', {
+    autosar: 'refused: AUTOSAR output of a chart with arrays is not generated',
+    hil: 'a mapping of an array is refused',
+    hmiRuntime: 'arrays are computed; a component bound to an array is refused at export',
+    trmSim: 'arrays are computed; they are not signals of the interface',
+    sysmlv2Text: WRITTEN_AS_DOCUMENTATION,
+    report: 'the analysis reads the arrays; the report has no list of chart variables',
+    scope: 'every element is recorded and plotted as name[i] or name[r][c]',
+  }),
   'temporal-operators': supportedEverywhere('Temporal operators and time units', {
     sysmlv2Text: 'after is written as accept after in seconds; before, every and counts are documentation text',
   }),
@@ -69,7 +78,7 @@ interface FeatureChart {
   states?: ReadonlyArray<{ entry?: string; during?: string; exit?: string; internalTransitions?: string }>;
   transitions?: ReadonlyArray<Partial<TransitionData>>;
   hilConfig?: { mappings?: ReadonlyArray<{ conversionExpr?: string }> };
-  variables?: ReadonlyArray<{ scope?: string; minimum?: number; maximum?: number; enumType?: string }>;
+  variables?: ReadonlyArray<{ scope?: string; minimum?: number; maximum?: number; enumType?: string; size?: readonly number[] }>;
   enumTypes?: readonly unknown[];
   functions?: ReadonlyArray<{
     kind?: string;
@@ -118,6 +127,7 @@ export const requiredFeaturesOf = (chart: FeatureChart): string[] => {
   for (const variable of chart.variables ?? []) {
     if (variable.scope !== undefined || variable.minimum !== undefined || variable.maximum !== undefined) found.add('data-scope');
     if (variable.enumType !== undefined) found.add('enumerations');
+    if (variable.size !== undefined) found.add('arrays');
   }
   if ((chart.enumTypes?.length ?? 0) > 0) found.add('enumerations');
   for (const item of chart.functions ?? []) {

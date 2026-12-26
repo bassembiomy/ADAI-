@@ -1,3 +1,4 @@
+import { elementCount, elementSuffix } from './smArrays';
 import { cVariableRef, isCalibration } from './smData';
 import { cStateIndexSymbol, limitCIdentifierLength } from './smCIdentifierPolicy';
 import { execFileSync } from 'child_process';
@@ -559,6 +560,9 @@ const renderInputAssignments = (
   if (isCalibration(variable)) {
     throw new Error(`scenario input '${reference}' is a ${variable.scope}; a scenario cannot write it`);
   }
+  if (variable.dimensions !== undefined) {
+    throw new Error(`scenario input '${reference}' is an array; a scenario writes one value`);
+  }
   const coerced = coerceSemanticValue(value, variable.type);
   const literal = typeof coerced === 'boolean'
     ? coerced ? 'true' : 'false'
@@ -733,6 +737,16 @@ const renderFramePrinter = (ir: SemanticModel): string => {
   ]);
   const dataPrints = variables.flatMap((variable, index) => {
     const prefix = index === 0 ? '' : ';';
+    if (variable.dimensions !== undefined) {
+      // Every element of an array, row by row, as one list.
+      return [
+        ...(prefix === '' ? [] : [`    printf(${cString(prefix)});`]),
+        `    print_token(${cString(variable.id)});`,
+        '    printf(":a:");',
+        ...Array.from({ length: elementCount(variable.dimensions) }, (_, at) =>
+          `    printf("${at === 0 ? '' : ','}%.17g", (double)${cVariableRef(variable)}${elementSuffix(variable.dimensions!, at)});`),
+      ];
+    }
     return variable.type === 'bool'
       ? [
           ...(prefix === '' ? [] : [`    printf(${cString(prefix)});`]),
@@ -922,9 +936,9 @@ export const renderDifferentialHarness = (
 
 const parseMap = (
   encoded: string,
-  parseValue: (value: string, kind: string) => number | boolean | string | null,
-): Record<string, number | boolean | string | null> => {
-  const result: Record<string, number | boolean | string | null> = {};
+  parseValue: (value: string, kind: string) => number | boolean | string | null | number[],
+): Record<string, number | boolean | string | null | number[]> => {
+  const result: Record<string, number | boolean | string | null | number[]> = {};
   if (encoded === '') return result;
   for (const item of encoded.split(';')) {
     const [encodedId, kindOrValue, ...tail] = item.split(':');
@@ -1048,7 +1062,7 @@ const parseFrame = (line: string): CTraceFrame => {
       : fields.actions.split(',').map((action) => decodeURIComponent(action)),
     data: parseMap(
       fields.data,
-      (value, kind) => kind === 'b' ? value === '1' : Number(value),
+      (value, kind) => kind === 'a' ? value.split(',').map(Number) : kind === 'b' ? value === '1' : Number(value),
     ) as Record<string, number | boolean>,
     stateTimersMs: parseMap(
       fields.timers,

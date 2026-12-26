@@ -1,4 +1,5 @@
 import { cVariableRef } from './smData';
+import { referenceVariable } from './smArrays';
 import { SM_FLOW_LIMIT } from './smFlow';
 import { functionsCanLoop } from './smFunctions';
 import { toCIdentifier } from './smExpressions';
@@ -44,7 +45,7 @@ const resolveStateEnum = (ir: SemanticModel, stateId: string): string => {
 
 /** The C lvalue of a variable in a test: constants and parameters stand outside the instance. */
 const memberOf = (ir: SemanticModel, variableId: string): string => {
-  const variable = ir.variables[variableId];
+  const variable = referenceVariable(ir.variables, variableId);
   return variable === undefined ? `instance.data.${cDataMemberName(variableId)}` : cVariableRef(variable, 'instance.');
 };
 
@@ -53,7 +54,7 @@ const messageText = (text: string): string => text.replace(/[\\"]/g, '_').replac
 const stateLabel = (ir: SemanticModel, stateId: string): string =>
   messageText(ir.states[stateId]?.name ?? ir.states[stateId]?.enumName ?? toCIdentifier(stateId));
 const variableLabel = (ir: SemanticModel, variableId: string): string =>
-  messageText(ir.variables[variableId]?.name ?? toCIdentifier(variableId));
+  messageText(referenceVariable(ir.variables, variableId)?.name ?? toCIdentifier(variableId));
 
 const resolveStateIndex = (ir: SemanticModel, stateId: string): string => {
   const states = Object.values(ir.states).sort((a, b) => a.activityIndex - b.activityIndex);
@@ -81,7 +82,7 @@ const renderOperation = (
       const nonFinite: Readonly<Record<string, string>> = {
         NaN: '(HUGE_VAL - HUGE_VAL)', Infinity: 'HUGE_VAL', '-Infinity': '(-HUGE_VAL)',
       };
-      const single = ['float', 'single'].includes(ir.variables[op.variableId]?.type ?? '');
+      const single = ['float', 'single'].includes(referenceVariable(ir.variables, op.variableId)?.type ?? '');
       const special = typeof op.value === 'string' ? nonFinite[op.value] : undefined;
       const valStr = special !== undefined
         ? (single ? `(float)${special}` : special)

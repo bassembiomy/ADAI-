@@ -1,4 +1,8 @@
 import { usesDataFeatures, isCalibration, isCheckedInput, isRangeChecked, outOfRange } from './smData';
+import {
+  actionExpressions, checkedReferences, dataReferences, indexReferences, readData, referencesOf, referenceVariable, targetReferences,
+  usesArrays, writeData,
+} from './smArrays';
 import { expressionNodes, type ExpressionNode } from './smExpressions';
 import {
   coerceSemanticValue,
@@ -43,8 +47,8 @@ type Value = number | boolean;
 export const variableValue = (value: unknown): Value => (typeof value === 'string' ? Number(value) : value as Value);
 
 const chartExpressions = (ir: SemanticModel): ExpressionNode[] => [
-  ...Object.values(ir.states).flatMap((s) => [...s.entryActions, ...s.duringActions, ...s.exitActions]).map((a) => a.value),
-  ...Object.values(ir.transitions).flatMap((t) => [t.guard, ...[...t.actions, ...(t.conditionActions ?? [])].map((a) => a.value)]),
+  ...Object.values(ir.states).flatMap((s) => [...s.entryActions, ...s.duringActions, ...s.exitActions]).flatMap(actionExpressions),
+  ...Object.values(ir.transitions).flatMap((t) => [t.guard, ...[...t.actions, ...(t.conditionActions ?? [])].flatMap(actionExpressions)]),
   ...(ir.changeTriggers ?? []).map((c) => c.expression),
   ...calledFunctions(ir).flatMap(functionExpressions),
 ];
@@ -58,20 +62,28 @@ const inputMoves = (ir: SemanticModel): Array<[string, Value | string]> => {
   const written = new Set([
     ...Object.values(ir.states).flatMap((s) => [...s.entryActions, ...s.duringActions, ...s.exitActions]),
     ...Object.values(ir.transitions).flatMap((t) => [...t.actions, ...(t.conditionActions ?? [])]),
-  ].map((a) => a.target));
+  ].flatMap((a) => targetReferences(ir.variables, a)));
   const decides = new Set<string>();
   for (const t of Object.values(ir.transitions)) variablesOf(t.guard, decides);
   for (const c of ir.changeTriggers ?? []) variablesOf(c.expression, decides);
   const read = new Set<string>();
   expressions.forEach((e) => variablesOf(e, read));
-  const literals = [...new Set(expressions.flatMap((e) => expressionNodes(e))
-    .flatMap((n) => (n.kind === 'literal' && typeof n.value === 'number' ? [n.value] : [])))].sort((a, b) => a - b);
-  return [...read].filter((id) => ir.variables[id] !== undefined && !isCalibration(ir.variables[id])
-    && (decides.has(id) || !written.has(id) || ir.variables[id].type === 'float' || ir.variables[id].type === 'double'))
+  // What an index reads decides as a guard does, and the sizes of the arrays are where its values turn.
+  const indices = usesArrays(ir) ? indexReferences(expressions, [
+    ...Object.values(ir.states).flatMap((s) => [...s.entryActions, ...s.duringActions, ...s.exitActions]),
+    ...Object.values(ir.transitions).flatMap((t) => [...t.actions, ...(t.conditionActions ?? [])]),
+  ]) : new Set<string>();
+  indices.forEach((id) => { decides.add(id); read.add(id); });
+  const extents = Object.values(ir.variables).flatMap((variable) => variable.dimensions ?? []);
+  const literals = [...new Set([...expressions.flatMap((e) => expressionNodes(e))
+    .flatMap((n) => (n.kind === 'literal' && typeof n.value === 'number' ? [n.value] : [])), ...extents])].sort((a, b) => a - b);
+  const variableOf = (id: string) => referenceVariable(ir.variables, id)!;
+  return [...read].filter((id) => referenceVariable(ir.variables, id) !== undefined && !isCalibration(variableOf(id))
+    && (decides.has(id) || !written.has(id) || variableOf(id).type === 'float' || variableOf(id).type === 'double'))
     .sort()
     .slice(0, MAX_INPUTS)
     .flatMap((id): Array<[string, Value | string]> => {
-      const variable = ir.variables[id];
+      const variable = variableOf(id);
       if (variable.type === 'bool') return [[id, true], [id, false]];
       if (variable.enumType !== undefined) {
         const literals = (ir.enumTypes?.find((type) => type.name === variable.enumType)?.literals ?? []).map((item) => item.value);
@@ -97,7 +109,7 @@ const inputMoves = (ir: SemanticModel): Array<[string, Value | string]> => {
         ? [variable.minimum === undefined ? undefined : variable.minimum - 1, variable.maximum === undefined ? undefined : variable.maximum + 1]
           .filter((v): v is number => v !== undefined && (real || coerceSemanticValue(v, variable.type, 'saturate') === v))
         : [];
-      const most = calledFunctions(ir).length > 0 ? MAX_FUNCTION_VALUES : MAX_VALUES;
+      const most = calledFunctions(ir).length > 0 || indices.has(id) ? MAX_FUNCTION_VALUES : MAX_VALUES;
       const held = [...new Set([...bounds, ...values.filter((v) => !outOfRange(v, variable))])].slice(0, most + bounds.length);
       return [...[...held, ...outside].map((v): [string, Value] => [id, v]), ...long, ...nonFinite];
     });
@@ -108,13 +120,16 @@ const boundMoves = (ir: SemanticModel): Array<[string, number]> => Object.values
   .sort((a, b) => a.id.localeCompare(b.id))
   .flatMap((variable) => [variable.minimum, variable.maximum]
     .filter((value): value is number => value !== undefined)
-    .map((value): [string, number] => [variable.id, value]));
+    .flatMap((value): Array<[string, number]> => {
+      const references = referencesOf(ir.variables, variable.id);
+      return [...new Set([references[0], references[references.length - 1]])].map((id) => [id, value]);
+    }));
 
 /** What a configuration shows: active states, counter phases, what changed, the actions of the wake-up, value signs. */
 const itemsOf = (ir: SemanticModel, rt: SemanticRuntime, actions: readonly string[]): string[] => {
   const active = Object.values(ir.states).filter((s) => rt.stateActive[s.activityIndex]).map((s) => s.id).join('|');
   const changed = Object.keys(rt.watchedCurrent).map((id) => (rt.watchedCurrent[id] === rt.watchedPrevious[id] ? 0 : 1)).join('');
-  const signs = Object.keys(ir.variables).sort().map((id) => Math.sign(Number(rt.data[id]))).join('');
+  const signs = dataReferences(ir.variables).map((id) => Math.sign(Number(readData(rt.data, id)))).join('');
   return [
     `c:${active}:${changed}`,
     `a:${active}>${actions.join()}`,
@@ -132,8 +147,8 @@ const checksOf = (ir: SemanticModel, rt: SemanticRuntime): SMTestOperation[] => 
       : { kind: 'inactive-state', stateId: s.id });
     expectations.push({ kind: 'timer', stateId: s.id, expectedMs: rt.stateTimersMs[s.activityIndex] });
   }
-  for (const id of Object.keys(ir.variables).sort()) {
-    const value = rt.data[id];
+  for (const id of checkedReferences(ir.variables, rt.data)) {
+    const value = readData(rt.data, id);
     if (inputs.has(id)) continue;
     if (typeof value === 'boolean') expectations.push({ kind: 'variable', variableId: id, value });
     else if (Number.isFinite(value)) expectations.push({ kind: 'number', variableId: id, value });
@@ -143,7 +158,8 @@ const checksOf = (ir: SemanticModel, rt: SemanticRuntime): SMTestOperation[] => 
 
 /** The SM_Error_t enumerator of a fault a chart's own values can latch. */
 export const errorEnumOf = (code: string): string =>
-  (code === 'FLOW_LIMIT' ? 'SM_ERR_FLOW_LIMIT' : code === 'RANGE' ? 'SM_ERR_RANGE' : 'SM_ERR_ARITHMETIC');
+  (code === 'FLOW_LIMIT' ? 'SM_ERR_FLOW_LIMIT' : code === 'RANGE' ? 'SM_ERR_RANGE'
+    : code === 'INDEX' ? 'SM_ERR_INDEX' : 'SM_ERR_ARITHMETIC');
 
 export const walkOperators = (ir: SemanticModel): OperatorWalk => {
   const step: SMTestOperation = { kind: 'step', deltaMs: ir.tickMs };
@@ -159,7 +175,7 @@ export const walkOperators = (ir: SemanticModel): OperatorWalk => {
   const apply = (rt: SemanticRuntime, move: readonly SMTestOperation[]): string[] => {
     let actions: string[] = [];
     for (const op of move) {
-      if (op.kind === 'set-variable') rt.data[op.variableId] = variableValue(op.value);
+      if (op.kind === 'set-variable') writeData(rt.data, op.variableId, variableValue(op.value));
       else if (op.kind === 'step') actions = stepRuntime(rt, ir.tickMs).actions;
       else if (op.kind === 'dispatch-event') actions = dispatchRuntime(rt, op.eventEnum).actions;
       else if (op.kind === 'reset') {

@@ -441,7 +441,8 @@ export const setSessionVariableValue = (
 ): void => {
   const variable = session.ir.variables[variableIdOrName]
     ?? Object.values(session.ir.variables).find((v) => v.name === variableIdOrName);
-  if (!variable) return;
+  // Arrays are written by the chart only; a scalar write has no element to go to.
+  if (!variable || variable.dimensions !== undefined) return;
   session.runtime.data[variable.id] = coerceVariableValue(variable, value);
 };
 
@@ -457,6 +458,7 @@ export const applyMappedInputs = (
       continue;
     }
     const variable = session.ir.variables[mapping.variableId];
+    if (variable?.dimensions !== undefined) continue;
     let converted: AppSimulationValue;
     try {
       converted = evaluateConversion(

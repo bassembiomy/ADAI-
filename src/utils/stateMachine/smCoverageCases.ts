@@ -1,4 +1,5 @@
 import { usesNewOperators } from './smNewOperators';
+import { copyData, writeData } from './smArrays';
 import { counterSetterRows } from './smOperatorWalk';
 /**
  * Unit-test cases that drive what the per-transition cases leave untouched: every condition of a compound guard
@@ -534,6 +535,25 @@ export const arithmeticContract = (helpers: readonly string[], newOperators = fa
   division('SM_Div', '3.5');
   division('SM_IDiv', '3.0');
   division('SM_Rem', '1.0');
+  if (helpers.includes('SM_Index')) {
+    // Both ends of the array, what truncates into it, and everything outside.
+    const indexed = (value: number, call: string, fault: boolean): void => {
+      rows.push(
+        'instance.error_status = SM_ERR_NONE;',
+        `ADIA_AssertU32(${value}U, ${call}, "element index", __FILE__, (unsigned long)__LINE__);`,
+        `ADIA_AssertU32((uint32_t)${fault ? 'SM_ERR_INDEX' : 'SM_ERR_NONE'}, (uint32_t)instance.error_status, "index error", __FILE__, (unsigned long)__LINE__);`,
+      );
+    };
+    for (const [value, result, fault] of [['0.0', 0, false], ['3.0', 3, false], ['3.5', 3, false], ['-0.5', 0, false],
+      ['4.0', 0, true], ['-1.0', 0, true], ['not_a_number', 0, true], ['huge_value', 0, true]] as const) {
+      indexed(result, `SM_Index(&instance, ${value}, 4U)`, fault);
+    }
+    rows.push(
+      'instance.error_status = SM_ERR_TIMING;',
+      '(void)SM_Index(&instance, 4.0, 4U);',
+      'ADIA_AssertU32((uint32_t)SM_ERR_TIMING, (uint32_t)instance.error_status, "first fault kept", __FILE__, (unsigned long)__LINE__);',
+    );
+  }
   if (helpers.includes('SM_Range')) {
     const ranged = (value: string, call: string, fault: boolean): void => {
       rows.push(
@@ -717,11 +737,12 @@ export const independencePairs = (
   const atoms = atomsOf(transition.guard);
   if (atoms.length < 2) return [];
   const runtime = createRuntime(ir);
-  const initial = Object.fromEntries(Object.values(ir.variables).map((v) => [v.id, v.initialValue]));
+  const initial = copyData(createRuntime(ir).data);
   // Temporal operators read the timer of the source state.
   const stateId = ir.states[transition.sourceStateId] === undefined ? undefined : transition.sourceStateId;
   const rows = assignments.flatMap((assignment) => {
-    runtime.data = { ...initial, ...Object.fromEntries(assignment) };
+    runtime.data = { ...initial };
+    assignment.forEach(([reference, value]) => writeData(runtime.data, reference, value));
     try {
       return [{
         assignment,

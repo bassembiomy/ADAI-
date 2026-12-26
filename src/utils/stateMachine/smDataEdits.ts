@@ -1,5 +1,6 @@
 /** Edits of enumeration types and of data settings that keep the chart consistent (names are referenced as text). */
 import type { EnumTypeDef, StateData, TransitionData, VariableDef, VariableScope, VariableType } from '../../types/sm_types';
+import { formatArrayInitial, initialTexts } from './smArrays';
 import { enumLiteralValue } from './smData';
 
 const IDENTIFIER = /^[A-Za-z_]\w*$/;
@@ -134,4 +135,52 @@ export const withType = (
   if (next.type !== 'bool') return next;
   const { minimum: _minimum, maximum: _maximum, ...bool } = next;
   return bool;
+};
+
+/** The initial value an array starts from in an editor: the value a scalar had, or the elements as they were. */
+export interface InitialBase {
+  initialValue: string;
+  size?: number[];
+}
+
+/**
+ * The variable with a new size (undefined = scalar; no `size` is stored then). Elements stay at their row and column
+ * where both sizes have them, new ones are 0; one value for all elements stays one value.
+ */
+export const withSize = (variable: VariableDef, size: number[] | undefined, base: InitialBase = variable): VariableDef => {
+  const { size: _previous, ...plain } = variable;
+  const source = String(base.initialValue ?? '').trim();
+  const list = source.startsWith('[');
+  if (size === undefined) {
+    const initialValue = list ? initialTexts(source, base.size ?? [1])[0] : source;
+    return { ...plain, initialValue, currentValue: scalarCurrent(variable.type, initialValue) };
+  }
+  if (!list) return { ...plain, size, initialValue: source, currentValue: scalarCurrent(variable.type, source) };
+  const from = base.size ?? [1];
+  const texts = initialTexts(source, from);
+  const fill = variable.type === 'bool' ? 'false' : '0';
+  const [rows, columns] = size.length === 1 ? [1, size[0]] : size;
+  const [oldRows, oldColumns] = from.length === 1 ? [1, from[0]] : from;
+  const values = Array.from({ length: rows * columns }, (_, at) => {
+    const row = Math.floor(at / columns);
+    const column = at % columns;
+    return row < oldRows && column < oldColumns ? texts[row * oldColumns + column] : fill;
+  });
+  const initialValue = formatArrayInitial(values, size);
+  return { ...plain, size, initialValue, currentValue: scalarCurrent(variable.type, initialValue) };
+};
+
+/** The stored current value of data that no run has set; an array has none of its own, only its initial value. */
+const scalarCurrent = (type: VariableType, text: string): number | boolean => {
+  if (type === 'bool') return ['1', 'true'].includes(text.trim().toLowerCase());
+  const value = Number(text.trim().replace(/[uUlLfF]+$/, ''));
+  return Number.isFinite(value) ? value : 0;
+};
+
+/** The initial value with one element replaced. */
+export const withElement = (variable: VariableDef, at: number, text: string): string => {
+  const size = variable.size ?? [1];
+  const values = initialTexts(variable.initialValue, size);
+  values[at] = text;
+  return formatArrayInitial(values, size);
 };

@@ -26,7 +26,8 @@ export type ExpressionNode =
    * `enumType` / `enumLiteral`: the value was written Type.Literal.
    */
   | { kind: 'literal'; value: number | boolean; real?: boolean; enumType?: string; enumLiteral?: string }
-  | { kind: 'variable'; name: string; cName: string }
+  /** `elements`: set by the semantic builder when the name is a whole array (the source of a copy). */
+  | { kind: 'variable'; name: string; cName: string; elements?: number }
   | {
     kind: 'binary';
     operator: BinaryOperator;
@@ -39,6 +40,15 @@ export type ExpressionNode =
   /** `extraArguments`: the second argument of min, max, pow and atan2 (absent for one-argument functions). */
   | { kind: 'call'; functionName: string; argument: ExpressionNode; extraArguments?: ExpressionNode[] }
   | TemporalNode
+  /**
+   * An element of an array: a[i], m[r][c]. `self`: it is the element the same action assigns (`a[i] += 1`), so its
+   * index is evaluated once.
+   */
+  | {
+    kind: 'element'; name: string; cName: string; indices: ExpressionNode[]; self?: boolean;
+    /** Set by the semantic builder: the size of the array, and the flat position when every index is a constant. */
+    elements?: number; flat?: number;
+  }
   /** A call of a chart function; the types are those of its signature. */
   | { kind: 'userCall'; name: string; args: ExpressionNode[]; type: VariableType; inputTypes: VariableType[] }
   /** in(State): `stateId` is the written path until a state resolver replaces it by the id. */
@@ -103,6 +113,7 @@ export const expressionChildren = (node: ExpressionNode): ExpressionNode[] => {
     case 'unary': return [node.operand];
     case 'call': return [node.argument, ...(node.extraArguments ?? [])];
     case 'userCall': return node.args;
+    case 'element': return node.indices;
     case 'changed': return [node.from, node.to].filter((item): item is ExpressionNode => item !== undefined);
     default: return [];
   }
@@ -149,6 +160,8 @@ export type ActionNode = {
   kind: 'assign';
   target: string;
   value: ExpressionNode;
+  /** The indices of an element target; absent for a scalar or a whole array. */
+  indices?: ExpressionNode[];
 };
 
 export interface ParsedInternalTransition {
@@ -224,6 +237,10 @@ export const markIntegerDivision = (
       return node.type.startsWith('int') || node.type.startsWith('uint');
     }
     case 'stateActive': return false;
+    case 'element': {
+      for (const child of node.indices) markIntegerDivision(child, isIntegerVariable);
+      return isIntegerVariable(node.name);
+    }
     case 'changed': {
       for (const child of expressionChildren(node)) markIntegerDivision(child, isIntegerVariable);
       return false;
@@ -321,7 +338,8 @@ const tokenize = (source: string): Token[] => {
       continue;
     }
 
-    if (rest[0] === '(' || rest[0] === ')' || rest[0] === ';' || rest[0] === ',' || rest[0] === '.') {
+    if (rest[0] === '(' || rest[0] === ')' || rest[0] === ';' || rest[0] === ',' || rest[0] === '.'
+      || rest[0] === '[' || rest[0] === ']') {
       tokens.push({ kind: 'punctuation', value: rest[0], offset });
       offset += 1;
       continue;
@@ -379,19 +397,26 @@ class Parser {
     const targetToken = this.consume('identifier').value;
     this.assertDeclared(targetToken);
     const target = this.resolveSymbol(targetToken).id;
+    const indices = this.parseIndices();
     const assignment = this.consume('operator');
+    const action = (value: ExpressionNode): ActionNode => (indices.length === 0
+      ? { kind: 'assign', target, value }
+      : { kind: 'assign', target, value, indices });
+    /** What `+=`, `++` and their like read: the variable, or the element that is assigned. */
+    const current = (): ExpressionNode => {
+      const variable = this.variable(targetToken) as { name: string; cName: string };
+      return indices.length === 0
+        ? this.variable(targetToken)
+        : { kind: 'element', name: variable.name, cName: variable.cName, indices, self: true };
+    };
 
     if (assignment.value === '++' || assignment.value === '--') {
-      return {
-        kind: 'assign',
-        target,
-        value: {
-          kind: 'binary',
-          operator: assignment.value === '++' ? '+' : '-',
-          left: this.variable(targetToken),
-          right: { kind: 'literal', value: 1 },
-        },
-      };
+      return action({
+        kind: 'binary',
+        operator: assignment.value === '++' ? '+' : '-',
+        left: current(),
+        right: { kind: 'literal', value: 1 },
+      });
     }
 
     if (!['=', '+=', '-=', '*=', '/=', '%='].includes(assignment.value)) {
@@ -401,15 +426,25 @@ class Parser {
     }
 
     const parsedValue = this.parseExpression();
-    const value = assignment.value === '='
+    return action(assignment.value === '='
       ? parsedValue
       : {
         kind: 'binary' as const,
         operator: assignment.value[0] as BinaryOperator,
-        left: this.variable(targetToken),
+        left: current(),
         right: parsedValue,
-      };
-    return { kind: 'assign', target, value };
+      });
+  }
+
+  /** The `[..]` after a name, one for each dimension. */
+  private parseIndices(): ExpressionNode[] {
+    const indices: ExpressionNode[] = [];
+    while (this.peek().value === '[') {
+      this.index += 1;
+      indices.push(this.parseExpression());
+      this.consumeValue(']');
+    }
+    return indices;
   }
 
   consumeTerminator(): void {
@@ -483,6 +518,10 @@ class Parser {
       }
       if (this.peek()?.value === '.') return this.parseEnumLiteral(token.value);
       this.assertDeclared(token.value);
+      if (this.peek().value === '[') {
+        const variable = this.variable(token.value) as { name: string; cName: string };
+        return { kind: 'element', name: variable.name, cName: variable.cName, indices: this.parseIndices() };
+      }
       return this.variable(token.value);
     }
 

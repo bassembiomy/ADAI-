@@ -11,10 +11,13 @@ import {
   cEnumLiteralName, cEnumTypeName, cVariableRef, isCalibration, isCheckedInput, isRangeChecked, usesRangeErrors,
 } from './smData';
 import {
+  actionExpressions, actionHasCheckedIndex, elementSuffix, hasCheckedElement, usesArrays,
+} from './smArrays';
+import {
   byFlowOrder, completesPath, flowLoops, segmentsOfJunction, SM_FLOW_LIMIT, usesFlowEvaluation, type FlowLoops,
 } from './smFlow';
 import { dropSettledFaultTests } from './smCSettledFaultTests';
-import { calledFunctions, functionModel, functionsCanLoop } from './smFunctions';
+import { calledFunctions, functionExpressions, functionModel, functionsCanLoop } from './smFunctions';
 import type { SemanticFunction } from './smSemanticModel';
 import {
   expressionHasDivision,
@@ -250,8 +253,8 @@ const chartCanFault = (ir: SemanticModel): boolean => isDivisionGuarded()
   || Object.values(ir.layers).some((layer) => layer.defaultEntryKind === 'junction'
     && layer.defaultEntryId !== null && !hasUnconditionalDefaultPath(ir, layer.defaultEntryId));
 
-/** Of the guard helpers only a division can latch a fault. */
-const conditionCanFault = (condition: string): boolean => /\bSM_(?:Div|IDiv|Rem)\(/.test(condition) || callsLatching(condition);
+/** Of the guard helpers a division and an array index can latch a fault. */
+const conditionCanFault = (condition: string): boolean => /\bSM_(?:Div|IDiv|Rem|Index)\(/.test(condition) || callsLatching(condition);
 
 /** The C names of the functions of the chart that can latch a fault. Set for one synchronous generation. */
 let latchingFunctions: readonly string[] = [];
@@ -262,7 +265,7 @@ const hasFlowLimit = (ir: SemanticModel): boolean => usesFlowEvaluation(ir) || f
 
 /** Code that calls a guarded helper can latch SM_ERR_ARITHMETIC. */
 const isLatchingCall = (code: string): boolean =>
-  /\bSM_(?:Div|IDiv|Rem|Coerce_Integer|Coerce_Real|Range)\(/.test(code) || callsLatching(code);
+  /\bSM_(?:Div|IDiv|Rem|Coerce_Integer|Coerce_Real|Range|Index)\(/.test(code) || callsLatching(code);
 
 /**
  * Where a latched fault can be present, so that the generated code tests for one only there: a test that can never fail
@@ -1922,8 +1925,26 @@ const renderErrorTail = (ir: SemanticModel): string[] => {
     ...(isDivisionGuarded() ? ['SM_ERR_ARITHMETIC'] : []),
     ...(hasFlowLimit(ir) ? ['SM_ERR_FLOW_LIMIT'] : []),
     ...(usesRangeErrors(ir) ? ['SM_ERR_RANGE'] : []),
+    ...(usesIndexErrors(ir) ? ['SM_ERR_INDEX'] : []),
   ];
   return names.map((name, at) => `    ${name}${at === names.length - 1 ? '' : ','}`);
+};
+
+/** Some element is read or written with an index checked at run time. */
+const usesIndexErrors = (ir: SemanticModel): boolean => {
+  if (!usesArrays(ir)) return false;
+  const actions = [
+    ...Object.values(ir.states).flatMap((state) => [...state.entryActions, ...state.duringActions, ...state.exitActions]),
+    ...Object.values(ir.transitions).flatMap((transition) => [...transition.actions, ...(transition.conditionActions ?? [])]),
+    ...calledFunctions(ir).flatMap((item) => [...item.decisions.flatMap((decision) => decision.actions),
+      ...Object.values(item.transitions).flatMap((transition) => transition.conditionActions ?? [])]),
+  ];
+  const guards = [
+    ...Object.values(ir.transitions).map((transition) => transition.guard),
+    ...(ir.changeTriggers ?? []).map((change) => change.expression),
+    ...calledFunctions(ir).flatMap(functionExpressions),
+  ];
+  return actions.some((action) => actionHasCheckedIndex(ir, action)) || guards.some((guard) => hasCheckedElement(ir, guard));
 };
 
 const sortedVariables = (ir: SemanticModel): SemanticVariable[] =>
@@ -1942,7 +1963,8 @@ const renderEnumTypes = (ir: SemanticModel): string[] => (ir.enumTypes ?? []).fl
 const dataMember = (variable: SemanticVariable): string => {
   const note = [variable.unit ? `[${variable.unit}]` : '', variable.description ?? ''].join(' ').trim();
   const text = cCommentText(note).replace(/\/(?=[*/])/g, '/ ').replace(/[^\x20-\x7e]/g, '?');
-  return `    ${renderCType(variable.type)} ${variable.cName};${note === '' ? '' : ` /* ${text} */`}`;
+  const extents = (variable.dimensions ?? []).map((extent) => `[${extent}U]`).join('');
+  return `    ${renderCType(variable.type)} ${variable.cName}${extents};${note === '' ? '' : ` /* ${text} */`}`;
 };
 
 /** Constants and parameters stand outside the instance, in const data. */
@@ -1963,11 +1985,47 @@ const renderCalibrationDeclarations = (ir: SemanticModel): string[] => CALIBRATI
   ];
 });
 
+/** The value of one member, or the braces of an array row by row. */
+const initializerOf = (variable: SemanticVariable): string => {
+  const { dimensions, initialElements } = variable;
+  if (dimensions === undefined) return renderCInitialValue(variable);
+  const elements = initialElements!.map((initialValue) => renderCInitialValue({ ...variable, initialValue }));
+  const braces = (items: readonly string[]): string => `{${items.join(', ')}}`;
+  return dimensions.length === 1 ? braces(elements) : braces(Array.from({ length: dimensions[0] }, (_, row) =>
+    braces(elements.slice(row * dimensions[1], (row + 1) * dimensions[1]))));
+};
+
+/** `body` for every element of an array, in a block with its own counters. */
+const forEachElement = (dimensions: readonly number[], body: (subscripts: string) => string[], indent: string): string[] => {
+  const counters = dimensions.length === 1 ? ['sm_i'] : ['sm_row', 'sm_column'];
+  const rows = counters.reduceRight((inner, name, at) => [
+    `for (${name} = 0U; ${name} < ${dimensions[at]}U; ++${name}) {`, ...inner.map((row) => `    ${row}`), '}',
+  ], body(counters.map((name) => `[${name}]`).join('')));
+  return ['{', ...counters.map((name) => `    uint32_t ${name};`), ...rows.map((row) => `    ${row}`), '}']
+    .map((row) => `${indent}${row}`);
+};
+
+/** The statements that give a variable of the instance its initial value. */
+const initialStatements = (variable: SemanticVariable): string[] => {
+  const member = `instance->data.${variable.cName}`;
+  const value = (initialValue: number | boolean): string =>
+    `(${renderCType(variable.type)})(${renderCInitialValue({ ...variable, initialValue })})`;
+  const { dimensions, initialElements } = variable;
+  if (dimensions === undefined) return [`        ${member} = ${value(variable.initialValue)};`];
+  if (initialElements!.every((item) => item === initialElements![0])) {
+    return forEachElement(dimensions, (subscripts) => [`${member}${subscripts} = ${value(initialElements![0])};`], '        ');
+  }
+  return initialElements!.map((item, at) => `        ${member}${elementSuffixU(dimensions, at)} = ${value(item)};`);
+};
+
+const elementSuffixU = (dimensions: readonly number[], at: number): string =>
+  elementSuffix(dimensions, at).replace(/\d+/g, (index) => `${index}U`);
+
 const renderCalibrationDefinitions = (ir: SemanticModel): string[] => CALIBRATION.flatMap((group) => {
   const members = sortedVariables(ir).filter((variable) => variable.scope === group.scope);
   return members.length === 0 ? [] : [
     `const ${group.type} ${group.object} = {`,
-    ...members.map((variable, at) => `    ${renderCInitialValue(variable)}${at === members.length - 1 ? '' : ','}`),
+    ...members.map((variable, at) => `    ${initializerOf(variable)}${at === members.length - 1 ? '' : ','}`),
     '};',
     '',
   ];
@@ -1979,15 +2037,20 @@ const renderInputCheck = (ir: SemanticModel): string[] => {
   if (inputs.length === 0) return [];
   const bound = (value: number): string => (/[.eE]/.test(String(value)) ? String(value) : `${value}.0`);
   const tests = inputs.flatMap((variable) => {
+    const test = (member: string): string[] => {
+      const valid = variable.enumType !== undefined
+        ? (ir.enumTypes ?? []).find((type) => type.name === variable.enumType)!.literals
+          .map((literal) => `(${member} == (int32_t)${cEnumLiteralName(variable.enumType!, literal.name)})`).join(' || ')
+        : [
+          variable.minimum === undefined ? null : `((double)${member} >= ${bound(variable.minimum)})`,
+          variable.maximum === undefined ? null : `((double)${member} <= ${bound(variable.maximum)})`,
+        ].filter((item) => item !== null).join(' && ');
+      return [`if (!(${valid})) {`, '    valid = false;', '}'];
+    };
     const member = `instance->data.${variable.cName}`;
-    const valid = variable.enumType !== undefined
-      ? (ir.enumTypes ?? []).find((type) => type.name === variable.enumType)!.literals
-        .map((literal) => `(${member} == (int32_t)${cEnumLiteralName(variable.enumType!, literal.name)})`).join(' || ')
-      : [
-        variable.minimum === undefined ? null : `((double)${member} >= ${bound(variable.minimum)})`,
-        variable.maximum === undefined ? null : `((double)${member} <= ${bound(variable.maximum)})`,
-      ].filter((test) => test !== null).join(' && ');
-    return [`    if (!(${valid})) {`, '        valid = false;', '    }'];
+    return variable.dimensions === undefined
+      ? test(member).map((row) => `    ${row}`)
+      : forEachElement(variable.dimensions, (subscripts) => test(`${member}${subscripts}`), '    ');
   });
   return [
     '/* Inputs outside their range, or holding no literal of their enumeration (also NaN). */',
@@ -2184,6 +2247,8 @@ export const renderCoreHeader = (
             ? 'double SM_Saturate(double value, double minimum, double maximum);'
           : name === 'SM_Round'
             ? 'double SM_Round(double value);'
+          : name === 'SM_Index'
+            ? 'uint32_t SM_Index(ADIA_Instance_t *instance, double value, uint32_t size);'
           : name === 'SM_Range'
             ? 'double SM_Range(ADIA_Instance_t *instance, double value, double low, double high, double kept);'
             : `double ${name}(ADIA_Instance_t *instance, double dividend, double divisor);`)),
@@ -2229,7 +2294,7 @@ const userActions = (state: SemanticState): Array<{ suffix: 'Entry' | 'During' |
  * once per transition.
  */
 const conditionFunction = (ir: SemanticModel, transition: SemanticTransition, timerStateId: string | undefined): string => {
-  const timed = (transition.conditionActions ?? []).some((action) => expressionNodes(action.value)
+  const timed = (transition.conditionActions ?? []).some((action) => actionExpressions(action).flatMap((value) => expressionNodes(value))
     .some((node) => node.kind === 'temporal'));
   const source = timed && timerStateId !== undefined ? `_${stateNode(ir, timerStateId).replace(/^SM_ST_/, '')}` : '';
   return limitCIdentifierLength(`SM_CA_${toCIdentifier(transition.id).toUpperCase()}${source}`);
@@ -2893,6 +2958,23 @@ const ARITHMETIC_HELPERS: Readonly<Record<string, readonly string[]>> = {
   '}',
   '',
   ],
+  SM_Index: [
+    '/* A subscript outside 0 .. size - 1 (or NaN) latches SM_ERR_INDEX and gives 0, which is inside the array. */',
+    'uint32_t SM_Index(ADIA_Instance_t *instance, double value, uint32_t size)',
+    '{',
+    '    uint32_t result = 0U;',
+    '    if ((value > -1.0) && (value < (double)size)) {',
+    '        /* The cast truncates toward zero. */',
+    '        result = (uint32_t)value;',
+    '    } else if (instance->error_status == SM_ERR_NONE) {',
+    '        instance->error_status = SM_ERR_INDEX;',
+    '    } else {',
+    '        /* The first fault is kept. */',
+    '    }',
+    '    return result;',
+    '}',
+    '',
+  ],
   SM_Range: [
     '/* A value outside its range latches SM_ERR_RANGE. With a latched fault the target keeps what it holds. */',
     'double SM_Range(ADIA_Instance_t *instance, double value, double low, double high, double kept)',
@@ -2957,10 +3039,11 @@ export const modelNeedsGuardedArithmetic = (ir: SemanticModel): boolean => {
     ...Object.values(ir.transitions).flatMap((transition) => [...transition.actions, ...(transition.conditionActions ?? [])]),
   ];
   return modelHasDivision(ir)
+    || usesArrays(ir)
     || calledFunctions(ir).length > 0
     || usesRangeErrors(ir)
     || actions.some((action) => !actionStoreIsTrivial(action, ir.variables)
-      || expressionNeedsModelArithmetic(action.value, ir.variables))
+      || actionExpressions(action).some((value) => expressionNeedsModelArithmetic(value, ir.variables)))
     || Object.values(ir.transitions).some((transition) => expressionNeedsModelArithmetic(transition.guard, ir.variables))
     || (ir.changeTriggers ?? []).some((change) => expressionNeedsModelArithmetic(change.expression, ir.variables))
     || conversions(ir).some((item) => expressionNeedsModelArithmetic(item.expression, item.variables));
@@ -2971,7 +3054,7 @@ export const modelHasDivision = (ir: SemanticModel): boolean => {
     ...Object.values(ir.states).flatMap((state) => [...state.entryActions, ...state.duringActions, ...state.exitActions]),
     ...Object.values(ir.transitions).flatMap((transition) => [...transition.actions, ...(transition.conditionActions ?? [])]),
   ];
-  return actions.some((action) => expressionHasDivision(action.value))
+  return actions.some((action) => actionExpressions(action).some(expressionHasDivision))
     || Object.values(ir.transitions).some((transition) => expressionHasDivision(transition.guard))
     || (ir.changeTriggers ?? []).some((change) => expressionHasDivision(change.expression))
     || conversions(ir).some((item) => expressionHasDivision(item.expression));
@@ -3155,8 +3238,7 @@ export const renderCoreSource = (
   const xbInits = states
     .filter((state) => state.xBridges !== null)
     .map((state) => `        ${xbStateFunction(state, 'Init')}(instance);`);
-  const initialData = variables.filter((variable) => !isCalibration(variable)).map((variable) =>
-    `        instance->data.${variable.cName} = (${renderCType(variable.type)})(${renderCInitialValue(variable)});`);
+  const initialData = variables.filter((variable) => !isCalibration(variable)).flatMap(initialStatements);
   const loopDeclarations = [
     ...(history ? ['    uint32_t layer_index;'] : []),
     ...(ir.activeSlotCount > 0 ? ['    uint32_t slot_index;'] : []),
@@ -3552,7 +3634,7 @@ export const generateCArtifacts = (
     }
   }));
   // ISO C90 only: no <stdint.h>/<stdbool.h>, one width-correct type header, C90 math replacements.
-  const settled = newOperators ? withoutSettledFaultTests(result.files, usesRangeErrors(ir)) : result.files;
+  const settled = newOperators ? withoutSettledFaultTests(result.files, usesRangeErrors(ir) || usesArrays(ir), usesArrays(ir)) : result.files;
   const files = ir.verification.cStandard === 'c90' ? portFilesToC90(settled) : settled;
   const banneredFiles = withBanners(ir, files);
   // Assessment work products of the verification package: rendered last, so their line numbers are those exported.
@@ -3581,9 +3663,9 @@ const withBanners = (ir: SemanticModel, files: readonly GeneratedCFile[]): Gener
   });
 };
 
-const withoutSettledFaultTests = (files: GeneratedCFile[], casesBreak: boolean): GeneratedCFile[] => {
+const withoutSettledFaultTests = (files: GeneratedCFile[], casesBreak: boolean, dispatchExclusive: boolean): GeneratedCFile[] => {
   const sources = files.filter((file) => /(^|\/)sm_(core|user_logic)\.c$/.test(file.name));
-  const settled = dropSettledFaultTests(sources.map((file) => file.content), casesBreak);
+  const settled = dropSettledFaultTests(sources.map((file) => file.content), casesBreak, dispatchExclusive);
   return files.map((file) => (sources.includes(file) ? { ...file, content: settled[sources.indexOf(file)] } : file));
 };
 

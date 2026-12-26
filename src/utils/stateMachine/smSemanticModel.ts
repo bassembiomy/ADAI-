@@ -148,6 +148,10 @@ export interface SemanticVariable {
   unit?: string;
   description?: string;
   enumType?: string;
+  /** An array: [n] or [r, c]; absent for a scalar. Its elements are stored row by row. */
+  dimensions?: number[];
+  /** The initial value of every element of an array (`initialValue` is the first). */
+  initialElements?: Array<number | boolean>;
   /** Data of a function: a parameter or local variable in C. */
   local?: boolean;
 }

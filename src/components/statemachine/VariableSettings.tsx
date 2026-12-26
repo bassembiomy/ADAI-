@@ -5,10 +5,11 @@
 import React, { useState } from 'react';
 import type { EnumTypeDef, VariableDef, VariableOverflowPolicy, VariableScope } from '../../types/sm_types';
 import { isCalibration } from '../../utils/stateMachine/smData';
-import { scopeOptions } from '../../utils/stateMachine/smDataEdits';
+import { scopeOptions, type InitialBase } from '../../utils/stateMachine/smDataEdits';
+import { ArraySettings } from './ArraySettings';
+import { CAPTION, FIELD } from './fieldStyles';
 
-export const FIELD = 'h-6 w-full min-w-0 text-[10px] font-mono bg-[#0d0d0d] border border-[#222] rounded px-1 text-[#e0e0e0] outline-none';
-export const CAPTION = 'block text-[9px] font-bold text-[#888] uppercase tracking-tighter';
+export { CAPTION, FIELD };
 
 /** A number field that keeps what is typed until it reads as a number (or is emptied). */
 export const NumberField = ({ label, value, onCommit, integer = false, placeholder }: {
@@ -42,9 +43,13 @@ interface Props {
   onTypeChange: (choice: string) => void;
   onSetting: (key: 'scope' | 'minimum' | 'maximum' | 'unit' | 'description', value: string | number | undefined) => void;
   onOverflowChange: (policy: VariableOverflowPolicy) => void;
+  onSize: (size: number[] | undefined, base: InitialBase) => void;
+  onInitialValue: (value: string) => void;
+  /** The simulation is running: size and initial values stay as they are. */
+  disabled?: boolean;
 }
 
-export const VariableSettings = ({ variable, enumTypes, builtInTypes, onTypeChange, onSetting, onOverflowChange }: Props) => {
+export const VariableSettings = ({ variable, enumTypes, builtInTypes, onTypeChange, onSetting, onOverflowChange, onSize, onInitialValue, disabled }: Props) => {
   const [open, setOpen] = useState(false);
   const numeric = variable.type !== 'bool' && variable.enumType === undefined;
   return (
@@ -100,6 +105,9 @@ export const VariableSettings = ({ variable, enumTypes, builtInTypes, onTypeChan
             <span className={CAPTION}>Unit</span>
             <input className={FIELD} value={variable.unit ?? ''} onChange={(event) => onSetting('unit', event.target.value)} />
           </label>
+          {variable.enumType === undefined && (
+            <ArraySettings variable={variable} onSize={onSize} onInitialValue={onInitialValue} disabled={disabled} />
+          )}
           <label className="min-w-0 col-span-full">
             <span className={CAPTION}>Description</span>
             <input className={FIELD} value={variable.description ?? ''} onChange={(event) => onSetting('description', event.target.value)} />

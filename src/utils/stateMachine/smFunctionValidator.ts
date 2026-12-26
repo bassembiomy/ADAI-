@@ -11,6 +11,7 @@ import {
 import type { AnyStateMachineModel, ModelDiagnostic } from './smModel';
 import { calledIn, functionSignatures } from './smFunctions';
 import { checkTruthTable, MAX_CONDITIONS } from './smTruthTable';
+import { actionExpressions } from './smArrays';
 
 export type ValueType = 'boolean' | 'number' | `enum:${string}`;
 
@@ -133,7 +134,7 @@ export const validateFunctions = (
         return;
       }
       for (const action of actions) {
-        inspect(action.value, place);
+        actionExpressions(action).forEach((value) => inspect(value, place));
         if (!writable.has(action.target)) {
           fail(`${place} writes '${action.target}': a function writes only its output and local variables.`);
         } else if (inferType(action.value, types) !== types.get(action.target)) {

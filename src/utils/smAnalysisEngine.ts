@@ -11,6 +11,7 @@
  * The module is pure logic — no rendering, no side-effects.
  */
 
+import { formatArrayInitial } from './stateMachine/smArrays';
 import {
   StateData,
   JunctionData,
@@ -1030,7 +1031,9 @@ const projectSemanticModel = (ir: SemanticModel): {
     id: variable.id,
     name: variable.name,
     type: variable.type,
-    initialValue: String(variable.initialValue),
+    ...(variable.dimensions === undefined
+      ? { initialValue: String(variable.initialValue) }
+      : { size: [...variable.dimensions], initialValue: formatArrayInitial((variable.initialElements ?? []).map(Number), variable.dimensions) }),
     currentValue: variable.initialValue,
     visibleInScope: true,
   }));

@@ -1,4 +1,5 @@
 import { portFilesToC90 } from './stateMachine/smC90Portability';
+import { isValidSize, parseArrayInitial } from './stateMachine/smArrays';
 import { withoutEnumLiterals } from './stateMachine/smData';
 import { v4 as uuidv4 } from 'uuid';
 import { 
@@ -40,8 +41,10 @@ export const getCTimeType = (type: VariableType): string => {
 
 /* Validates a user-supplied initial value against its declared variable type.
  * Returns a normalized C literal string, or null when invalid. */
-export const validateInitialValue = (v: { type: VariableType; initialValue?: string }): string | null => {
+export const validateInitialValue = (v: { type: VariableType; initialValue?: string; size?: number[] }): string | null => {
   const raw = (v.initialValue ?? '').trim();
+  // An array: one value for all elements, or the elements in MATLAB notation.
+  if (v.size !== undefined) return isValidSize(v.size) && parseArrayInitial(raw, v.size, v.type) !== null ? raw : null;
   if (v.type === 'bool') {
     if (raw === '' || raw === '0' || raw === 'false') return 'false';
     if (raw === '1' || raw === 'true') return 'true';

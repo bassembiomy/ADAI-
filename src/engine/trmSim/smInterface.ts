@@ -117,7 +117,8 @@ export function extractSmInterface(model: { states?: any[]; transitions?: any[];
   const hilOn = model.hilConfig?.enabled === true;
   const mappings: any[] = hilOn && Array.isArray(model.hilConfig?.mappings) ? model.hilConfig.mappings : [];
 
-  const signals: SmInterfaceSignal[] = variables.map((v: any) => {
+  // An array is computed by the chart but is not a signal: the plant drives and observes single values.
+  const signals: SmInterfaceSignal[] = variables.filter((v: any) => v.size === undefined).map((v: any) => {
     let direction: SmInterfaceSignal['direction'];
     let directionSource: SmInterfaceSignal['directionSource'] = 'scan';
     const r = total.reads.has(v.name);

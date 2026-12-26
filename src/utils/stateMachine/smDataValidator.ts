@@ -101,6 +101,8 @@ const validateVariables = (model: AnyStateMachineModel): ModelDiagnostic[] => {
     if (variable.minimum !== undefined && variable.maximum !== undefined && variable.minimum > variable.maximum) {
       fail('DATA_RANGE_EMPTY', `the minimum ${variable.minimum} is above the maximum ${variable.maximum}.`);
     }
+    // The elements of an array are checked one by one (validateArrays).
+    if (variable.size !== undefined) continue;
     const initial = Number(variable.initialValue.trim().replace(/[uUlLfF]+$/, ''));
     const stored = variable.type === 'float' || variable.type === 'single' ? Math.fround(initial) : initial;
     if ((variable.minimum !== undefined && !(stored >= variable.minimum))

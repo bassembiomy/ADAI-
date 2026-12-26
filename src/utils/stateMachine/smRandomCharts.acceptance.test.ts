@@ -6,7 +6,7 @@
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createGeneratedCodeTestWorkspace, type GeneratedCodeTestWorkspace } from '../generatedCodeTestWorkspace';
-import { J, L, M, S, T, V, comparable, execute, front, simulate, type Op } from './smChartTestKit';
+import { F, J, L, M, S, T, TT, V, comparable, execute, front, simulate, type Op } from './smChartTestKit';
 
 const COUNT = Number(process.env.SM_RANDOM_CHARTS ?? 25);
 const SEED = Number(process.env.SM_RANDOM_SEED ?? 20261225);
@@ -14,10 +14,20 @@ let workspace: GeneratedCodeTestWorkspace;
 beforeAll(() => { workspace = createGeneratedCodeTestWorkspace('sm-random'); });
 afterAll(() => workspace.cleanup());
 
+const START = J('p', 'junction', { autostart: true });
+const DATA = {
+  enumTypes: [{ name: 'Mode', literals: [{ name: 'Off', value: 0 }, { name: 'On', value: 3 }] }],
+  functions: [
+    F('inverse', [['u', 'int32']], ['r', 'int32'], [START, J('q')], [T('1', 'p', 'q', { conditionAction: 'r = 20 / u;' })]),
+    F('total', [['u', 'int32']], ['r', 'int32'], [START, J('q')],
+      [T('0', 'p', 'p', { condition: 'i < u', conditionAction: 'r = r + a[i]; i = i + 1;' }), T('1', 'p', 'q', { order: 2 })], [['i', 'int32', '0']]),
+    TT('pick', [['u', 'int32'], ['k', 'int32']], ['r', 'int32'], ['u > 9', 'k == 1'], [['TT', 'r = 1;'], ['F-', 'r = total(k);'], ['--', 'r = 3;']]),
+  ],
+};
 interface Chart { model: ReturnType<typeof M>; ops: Op[] }
 type Any = Record<string, any>;
 
-const randomChart = (seed: number, temporal: boolean, faulting = false, flow = false): Chart => {
+const randomChart = (seed: number, temporal: boolean, faulting = false, flow = false, data = false): Chart => {
   let state = seed;
   const r = (n: number): number => { state = (Math.imul(state, 1103515245) + 12345) & 0x7fffffff; return (state >> 8) % n; };
   const states: Any[] = []; const layers: Any[] = []; const junctions: Any[] = []; const transitions: Any[] = [];
@@ -48,7 +58,10 @@ const randomChart = (seed: number, temporal: boolean, faulting = false, flow = f
   fill(null, 0);
   // Actions that can latch the arithmetic fault, at a random place: every fault test they need must still be there.
   const risky = (): string => ['w = v + 1;', 'z = min(v, 100);', `z = 12 / (x % ${7 + r(9)});`, 'w = log(v);', 'w = pow(v, 400);',
-    'z = round(v);', 'w = max(v, 0);', 'w = v;'][r(8)];
+    'z = round(v);', 'w = max(v, 0);', 'w = v;',
+    // With arrays, functions, ranges and enumerations.
+    `a[x % ${5 + r(5)}] = z;`, `z = a[(x + 1) % ${5 + r(5)}];`, 'a[v] = x;', 'm[x % 2][y] = z + 1;', 'z = m[1][y % 3];', 'b = a;', 'a = x;',
+    `z = inverse(x % ${6 + r(9)});`, 'z = total(y) + pick(x, y);', 'bounded = x;', 'mode = Mode.On;', 'z = total(a[y % 5]);'][data && r(4) > 0 ? 8 + r(12) : r(8)];
   if (faulting) {
     for (const item of states) {
       for (const field of ['entry', 'during', 'exit']) if (r(5) === 0) item[field] = `${item[field]} ${risky()} x = x + 1;`;
@@ -66,7 +79,8 @@ const randomChart = (seed: number, temporal: boolean, faulting = false, flow = f
   const old = ['x % 3 == 0', 'x % 5 < 2', 'y > 1', 'true', 'x % 7 == y'];
   const fresh = () => [`before(${1 + r(4)}, tick)`, `every(${1 + r(3)}, tick) && x % 2 == 0`, `in(s${r(states.length)})`,
     'hasChanged(y)', `hasChangedTo(y, ${r(4)})`, `max(x, y) % ${2 + r(3)} == 0`, 'temporalCount(msec) == 20'][r(7)];
-  const guard = () => (faulting && r(5) === 0 ? ['v > 2', `x / (x % ${5 + r(9)}) > 1`, 'log(v) > 1', 'min(v, 3) > 1'][r(4)]
+  const guard = () => (faulting && r(5) === 0 ? ['v > 2', `x / (x % ${5 + r(9)}) > 1`, 'log(v) > 1', 'min(v, 3) > 1',
+    `a[x % ${5 + r(4)}] > 3`, 'inverse(x % 9) > 2', 'mode == Mode.On', 'x > 4 && a[y] < 3 || total(y) > 2'][data && r(3) > 0 ? 4 + r(4) : r(4)]
     : temporal && r(2) === 0 ? fresh() : old[r(5)]);
   for (let i = 0, n = 4 + r(6); i < n; i += 1) {
     const a = states[r(states.length)].id as string;
@@ -115,27 +129,30 @@ const randomChart = (seed: number, temporal: boolean, faulting = false, flow = f
   if (faulting) {
     for (const [at, value] of [[1, 3.5], [6 + r(6), [NaN, Infinity, -Infinity, 0, -2, 1e300][r(6)]], [16, 2]]) ops[at] = { v: value };
   }
-  return { model: M(states, transitions, [V('x'), V('y'), V('z'), ...(faulting ? [V('v', 'double', '1'), V('w', 'double')] : [])], layers, junctions), ops };
+  return { model: M(states, transitions, [V('x'), V('y'), V('z'), ...(faulting ? [V('v', 'double', '1'), V('w', 'double')] : []),
+    ...(data ? [V('a', 'int16', '[1 2 3 4 5]', { size: [5] }), V('b', 'uint8', '0', { size: [5] }), V('m', 'int32', '0', { size: [2, 3] }),
+      V('bounded', 'int32', '0', { maximum: 60 }), V('mode', 'int32', 'Mode.Off', { enumType: 'Mode' })] : [])], layers, junctions, data ? DATA : {}), ops };
 };
 
-describe.each([['without new features', false, false, false], ['with temporal operators, queries and functions', true, false, false],
-  ['with new operators, faulting arithmetic and non-finite inputs', true, true, false],
-  ['with condition actions and flow charts', false, false, true],
-  ['with condition actions, new operators and faults', true, true, true]] as const)('random charts %s', (_name, temporal, faulting, flow) => {
+describe.each([['without new features', false, false, false, false], ['with temporal operators, queries and functions', true, false, false, false],
+  ['with new operators, faulting arithmetic and non-finite inputs', true, true, false, false],
+  ['with condition actions and flow charts', false, false, true, false],
+  ['with condition actions, new operators and faults', true, true, true, false],
+  ['with arrays, functions, ranges, enumerations and faults', true, true, true, true]] as const)('random charts %s', (_name, temporal, faulting, flow, data) => {
   it(`${COUNT} accepted charts give the same result in simulation and C`, () => {
     let accepted = 0;
     let refused = 0;
     let faulted = 0;
     for (let k = 0; accepted < COUNT; k += 1) {
-      const { model, ops } = randomChart(SEED + k * 7919, temporal, faulting, flow);
+      const { model, ops } = randomChart(SEED + k * 7919, temporal, faulting, flow, data);
       if (front(model).ir === undefined) {
-        refused += 1;
+        refused += 1; if (process.env.SM_DEBUG) console.log(front(model).errors.slice(0, 2).map((e) => e.message).join(' | '));
         expect(refused, 'too many refused charts: the generator makes invalid ones').toBeLessThan(COUNT + 20);
         continue;
       }
       accepted += 1;
       const label = `seed ${SEED + k * 7919}`;
-      const directory = join(workspace.directory, `${flow ? 'c' : ''}${faulting ? 'f' : temporal ? 't' : 'p'}${k}`);
+      const directory = join(workspace.directory, `${data ? 'd' : ''}${flow ? 'c' : ''}${faulting ? 'f' : temporal ? 't' : 'p'}${k}`);
       const simulated = comparable(simulate(model, ops));
       if (simulated.some((frame) => frame.fault)) faulted += 1;
       expect(comparable(execute(directory, model, ops)), label).toEqual(simulated);

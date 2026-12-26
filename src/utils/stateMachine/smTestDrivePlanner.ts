@@ -1,4 +1,5 @@
 import { isCalibration, outOfRange } from './smData';
+import { nodeReferences, referenceVariable, singleReference, splitReference, writeData } from './smArrays';
 import { expressionChildren, expressionNodes, type ExpressionNode } from './smExpressions';
 import {
   coerceSemanticValue,
@@ -83,11 +84,7 @@ export const cloneRuntime = (rt: SemanticRuntime): SemanticRuntime => ({
 
 export const variablesOf = (node: ExpressionNode | undefined, out = new Set<string>()): Set<string> => {
   if (node === undefined) return out;
-  switch (node.kind) {
-    case 'variable':
-    case 'changed': out.add(node.name); break;
-    default: break;
-  }
+  nodeReferences(node).forEach((reference) => out.add(reference));
   expressionChildren(node).forEach((child) => variablesOf(child, out));
   return out;
 };
@@ -110,11 +107,13 @@ const collectConstants = (node: ExpressionNode, out: Map<string, number[]>, cali
       if (COMPARISONS.has(node.operator)) {
         const rightLiteral = literalOf(node.right, calibrated);
         const leftLiteral = literalOf(node.left, calibrated);
-        if (node.left.kind === 'variable' && rightLiteral !== null) {
-          out.set(node.left.name, [...(out.get(node.left.name) ?? []), rightLiteral]);
+        const left = singleReference(node.left);
+        const right = singleReference(node.right);
+        if (left !== null && rightLiteral !== null) {
+          out.set(left, [...(out.get(left) ?? []), rightLiteral]);
         }
-        if (node.right.kind === 'variable' && leftLiteral !== null) {
-          out.set(node.right.name, [...(out.get(node.right.name) ?? []), leftLiteral]);
+        if (right !== null && leftLiteral !== null) {
+          out.set(right, [...(out.get(right) ?? []), leftLiteral]);
         }
       }
       collectConstants(node.left, out, calibrated);
@@ -122,7 +121,8 @@ const collectConstants = (node: ExpressionNode, out: Map<string, number[]>, cali
       break;
     }
     case 'unary': collectConstants(node.operand, out, calibrated); break;
-    case 'call': expressionChildren(node).forEach((child) => collectConstants(child, out, calibrated)); break;
+    case 'call':
+    case 'element': expressionChildren(node).forEach((child) => collectConstants(child, out, calibrated)); break;
     case 'changed': {
       const values = expressionChildren(node).map((child) => literalOf(child)).filter((value): value is number => value !== null);
       if (values.length > 0) out.set(node.name, [...(out.get(node.name) ?? []), ...values]);
@@ -145,7 +145,8 @@ export const createDrivePlanner = (ir: SemanticModel) => {
   // ---- candidate values -----------------------------------------------------------------------------------------
   // Constants and parameters are thresholds with a known value: no test writes them.
   const calibrated = new Map(Object.values(ir.variables).filter(isCalibration).map((v) => [v.id, Number(v.initialValue)]));
-  const writable = (id: string): boolean => ir.variables[id] !== undefined && !calibrated.has(id);
+  const variableOf = (reference: string) => referenceVariable(ir.variables, reference);
+  const writable = (id: string): boolean => variableOf(id) !== undefined && !calibrated.has(splitReference(id).id);
   const constants = new Map<string, number[]>();
   const driveVariables = new Set<string>();
   for (const t of Object.values(ir.transitions)) {
@@ -160,7 +161,7 @@ export const createDrivePlanner = (ir: SemanticModel) => {
   const candidatesOf = (variableId: string): Value[] => {
     const hit = candidateCache.get(variableId);
     if (hit !== undefined) return hit;
-    const variable = ir.variables[variableId];
+    const variable = variableOf(variableId);
     let list: Value[];
     if (variable === undefined) list = [];
     else if (variable.enumType !== undefined) {
@@ -230,7 +231,7 @@ export const createDrivePlanner = (ir: SemanticModel) => {
       return actions;
     }
     if (op.kind === 'set-variable') {
-      rt.data[op.variableId] = op.value as Value;
+      writeData(rt.data, op.variableId, op.value as Value);
       return null;
     }
     if (op.kind === 'dispatch-event') return dispatchRuntime(rt, op.eventEnum).actions;
@@ -582,7 +583,7 @@ export const createDrivePlanner = (ir: SemanticModel) => {
   /** The values at a threshold: the neighbours the variable's type can tell apart from it, and itself. */
   let boundedTransitions = 0;
   const around = (variableId: string, value: number): number[] => {
-    const type = ir.variables[variableId].type;
+    const type = variableOf(variableId)!.type;
     if (type !== 'float' && type !== 'double') {
       // Only values the type holds: there is nothing below zero of an unsigned variable.
       return [value - 1, value, value + 1].filter((v) => coerceSemanticValue(v, type, 'saturate') === v);
@@ -612,21 +613,24 @@ export const createDrivePlanner = (ir: SemanticModel) => {
     boundedTransitions += 1;
     for (const comparison of comparisonsOf(t.guard).slice(0, BOUNDARY_LIMIT)) {
       const { left, right } = comparison;
-      const variable = left.kind === 'variable' && writable(left.name) ? left : right.kind === 'variable' && writable(right.name) ? right : null;
-      if (variable === null || ir.variables[variable.name] === undefined || ir.variables[variable.name].type === 'bool') continue;
-      const other = variable === left ? right : left;
+      const leftName = singleReference(left);
+      const rightName = singleReference(right);
+      const name = leftName !== null && writable(leftName) ? leftName : rightName !== null && writable(rightName) ? rightName : null;
+      if (name === null || variableOf(name)!.type === 'bool') continue;
+      const other = name === leftName ? right : left;
+      const otherName = singleReference(other);
       for (const base of bases) {
         const head = base.slice(0, base.length - triggerLength);
         const tail = base.slice(base.length - triggerLength);
         let threshold = literalOf(other, calibrated);
         let held: SMTestOperation[] = [];
-        if (threshold === null && other.kind === 'variable' && ir.variables[other.name]?.type !== 'bool') {
+        if (threshold === null && otherName !== null && variableOf(otherName)?.type !== 'bool') {
           threshold = 1;
-          held = [{ kind: 'set-variable', variableId: other.name, value: threshold }];
+          held = [{ kind: 'set-variable', variableId: otherName, value: threshold }];
         }
         if (threshold === null) break;
-        const vectors = around(variable.name, threshold).map((value): SMTestOperation[] =>
-          [...head, ...held, { kind: 'set-variable', variableId: variable.name, value }, ...tail]);
+        const vectors = around(name, threshold).map((value): SMTestOperation[] =>
+          [...head, ...held, { kind: 'set-variable', variableId: name, value }, ...tail]);
         if (new Set(vectors.map(outcome)).size > 1) {
           out.push(...vectors);
           break;

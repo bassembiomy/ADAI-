@@ -24,6 +24,8 @@ export interface VariableDef {
   description?: string;
   /** Name of an enumeration type of the model; `type` is then 'int32'. */
   enumType?: string;
+  /** An array: [n] or [rows, columns]; absent for a scalar. */
+  size?: number[];
 }
 
 export type VariableScope = 'input' | 'output' | 'constant' | 'parameter';

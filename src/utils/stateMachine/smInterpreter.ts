@@ -27,6 +27,7 @@ import { isCheckedInput, isRangeChecked, outOfRange } from './smData';
 export interface SemanticRuntimeError {
   code:
     | 'FLOW_LIMIT'
+    | 'INDEX'
     | 'RANGE'
     | 'INVALID_ELAPSED_MS'
     | 'RUNTIME_EVALUATION_ERROR'
@@ -68,13 +69,20 @@ interface StepContext {
 /** A value outside the range of its variable, or an input that holds no literal of its enumeration. */
 class RangeFaultError extends Error {}
 
+/** An index outside its array, or not finite. */
+class IndexFaultError extends Error {}
+
 /** An input that must not be used: checked at the start of a wake-up, before anything runs. */
 const invalidInput = (runtime: SemanticRuntime): string | undefined =>
   Object.values(runtime.ir.variables).find((variable) => {
     if (!isCheckedInput(variable)) return false;
-    const held = Number(runtime.data[variable.id]);
     // As C holds it: a float input is single precision.
-    const value = variable.type === 'float' || variable.type === 'single' ? Math.fround(held) : held;
+    const asHeld = (held: number): number =>
+      (variable.type === 'float' || variable.type === 'single' ? Math.fround(held) : held);
+    if (variable.dimensions !== undefined) {
+      return (runtime.data[variable.id] as unknown as number[]).some((item) => outOfRange(asHeld(Number(item)), variable));
+    }
+    const value = asHeld(Number(runtime.data[variable.id]));
     if (outOfRange(value, variable)) return true;
     return variable.enumType !== undefined && !(runtime.ir.enumTypes ?? [])
       .find((type) => type.name === variable.enumType)!.literals.some((literal) => literal.value === value);
@@ -154,6 +162,24 @@ const everyElapsed = (runtime: SemanticRuntime, stateId: string, ticks: number):
   return runtime.currentEvent === null && index >= 0 && runtime.everyPhases[index] === ticks;
 };
 
+/** The flat position of an element; each index is evaluated, truncated and checked in the order written. */
+const elementPosition = (
+  runtime: SemanticRuntime,
+  name: string,
+  indices: readonly ExpressionNode[],
+  stateId?: string,
+): number => {
+  const { dimensions, name: title } = runtime.ir.variables[name];
+  return indices.reduce((position, node, at) => {
+    const value = Number(evaluateExpression(runtime, node, stateId));
+    const index = Math.trunc(value);
+    if (!(index >= 0 && index < dimensions![at])) {
+      throw new IndexFaultError(`index ${value} of '${title}' is outside 0 .. ${dimensions![at] - 1}`);
+    }
+    return position * dimensions![at] + index;
+  }, 0);
+};
+
 /** Also used by the unit-test planner to evaluate the conditions of a guard. */
 export const evaluateExpression = (
   runtime: SemanticRuntime,
@@ -166,6 +192,11 @@ export const evaluateExpression = (
       throw new Error(`variable '${expression.name}' is not present in runtime data`);
     }
     return runtime.data[expression.name];
+  }
+  if (expression.kind === 'element') {
+    const at = elementPosition(runtime, expression.name, expression.indices, stateId);
+    const value = (runtime.data[expression.name] as unknown as number[])[at];
+    return runtime.ir.variables[expression.name].type === 'bool' ? Boolean(value) : value;
   }
   if (expression.kind === 'unary') {
     const operand = evaluateExpression(runtime, expression.operand, stateId);
@@ -273,6 +304,48 @@ export const coerceSemanticValue = (
   return result.value;
 };
 
+/** What the target holds after a store of `value`; throws when nothing may be stored. */
+const storedValue = (
+  name: string,
+  target: SemanticModel['variables'][string],
+  value: number | boolean,
+): number | boolean => {
+  if (typeof value === 'number' && !Number.isFinite(value)) {
+    throw new Error(`action '${name}' produced a non-finite value`);
+  }
+  const stored = coerceSemanticValue(value, target.type, target.overflowPolicy);
+  // The target keeps its value and nothing later runs.
+  if (isRangeChecked(target) && outOfRange(Number(stored), target)) {
+    throw new RangeFaultError(`action '${name}' stores a value outside the range of '${target.name}'`);
+  }
+  return stored;
+};
+
+/** One element, or the whole array (a copy, or one value for all). All of it is stored, or nothing. */
+const storeInArray = (
+  runtime: SemanticRuntime,
+  action: ActionNode,
+  target: SemanticModel['variables'][string],
+  stateId?: string,
+): void => {
+  const held = runtime.data[action.target] as unknown as number[];
+  // Never in place: traces and snapshots may hold the list.
+  let next: number[];
+  if (action.indices !== undefined) {
+    const at = elementPosition(runtime, action.target, action.indices, stateId);
+    const value = storedValue(action.target, target, evaluateExpression(runtime, action.value, stateId));
+    next = [...held];
+    next[at] = Number(value);
+  } else if (action.value.kind === 'variable' && runtime.ir.variables[action.value.name]?.dimensions !== undefined) {
+    next = (runtime.data[action.value.name] as unknown as number[])
+      .map((value) => Number(storedValue(action.target, target, value)));
+  } else {
+    const value = Number(storedValue(action.target, target, evaluateExpression(runtime, action.value, stateId)));
+    next = held.map(() => value);
+  }
+  runtime.data[action.target] = next as unknown as number;
+};
+
 const runActions = (
   context: StepContext,
   actions: readonly ActionNode[],
@@ -281,24 +354,16 @@ const runActions = (
 ): void => {
   if (actions.length === 0) return;
   for (const action of actions) {
-    const value = evaluateExpression(context.runtime, action.value, stateId);
-    if (typeof value === 'number' && !Number.isFinite(value)) {
-      throw new Error(`action '${action.target}' produced a non-finite value`);
-    }
     const target = context.runtime.ir.variables[action.target];
     if (target === undefined) {
       throw new Error(`action target '${action.target}' is absent from semantic IR`);
     }
-    const stored = coerceSemanticValue(
-      value,
-      target.type,
-      target.overflowPolicy,
-    );
-    // The target keeps its value and nothing later runs.
-    if (isRangeChecked(target) && outOfRange(Number(stored), target)) {
-      throw new RangeFaultError(`action '${action.target}' stores a value outside the range of '${target.name}'`);
+    if (target.dimensions !== undefined) {
+      storeInArray(context.runtime, action, target, stateId);
+      continue;
     }
-    context.runtime.data[action.target] = stored;
+    const value = evaluateExpression(context.runtime, action.value, stateId);
+    context.runtime.data[action.target] = storedValue(action.target, target, value);
   }
   context.actions.push(traceLabel);
 };
@@ -306,7 +371,8 @@ const runActions = (
 const restoreDataDefaults = (runtime: SemanticRuntime): void => {
   const defaults: Record<string, number | boolean> = {};
   for (const id of variableIdsInOrder(runtime.ir.variables)) {
-    defaults[id] = runtime.ir.variables[id].initialValue;
+    const { initialElements, initialValue } = runtime.ir.variables[id];
+    defaults[id] = initialElements === undefined ? initialValue : initialElements.map(Number) as unknown as number;
   }
   runtime.data = defaults;
 };
@@ -1099,7 +1165,8 @@ const createTraceFrame = (
     .map((state) => state.id);
   const data: Record<string, number | boolean> = {};
   for (const id of variableIdsInOrder(runtime.ir.variables)) {
-    data[id] = runtime.data[id];
+    const value = runtime.data[id];
+    data[id] = Array.isArray(value) ? [...value] as unknown as number : value;
   }
   const stateTimersMs: Record<string, number> = {};
   for (const state of orderedStates(runtime.ir)) {
@@ -1180,7 +1247,8 @@ const latchEvaluationError = (
 ): void => {
   runtime.error = {
     code: error instanceof FlowLimitError ? 'FLOW_LIMIT'
-      : error instanceof RangeFaultError ? 'RANGE' : 'RUNTIME_EVALUATION_ERROR',
+      : error instanceof RangeFaultError ? 'RANGE'
+        : error instanceof IndexFaultError ? 'INDEX' : 'RUNTIME_EVALUATION_ERROR',
     message: error instanceof Error ? error.message : String(error),
   };
 };
