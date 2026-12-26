@@ -76,6 +76,7 @@ import {
 import { renderHostSmokeHarness } from './smHostHarness';
 import { buildSMTestManifest } from './smTestPlanBuilder';
 import { renderSMCTestPackage } from './smCTestSuiteRenderer';
+import { renderIntegrationGuide } from './smIntegrationGuide';
 import { renderWorkProducts } from './smWorkProducts';
 
 /** Version of this code generator, named in the banner of every generated production file. */
@@ -3874,7 +3875,10 @@ export const generateCArtifacts = (
   const banneredFiles = withBanners(ir, files);
   // Assessment work products of the verification package: rendered last, so their line numbers are those exported.
   const workProducts = options.includeVerificationPackage && !options.diagnosticsOnly && options.platform !== 'autosar'
-    ? renderWorkProducts(ir, banneredFiles, { generatorVersion: SM_CODER_VERSION, evidence: options.verificationEvidence })
+    ? renderWorkProducts(ir, banneredFiles, { generatorVersion: SM_CODER_VERSION, evidence: options.verificationEvidence }).concat({
+      name: 'INTEGRATION_GUIDE.md',
+      content: renderIntegrationGuide(ir, banneredFiles.filter((file) => file.name.startsWith('production/'))),
+    })
     : [];
   return { ...result, files: [...banneredFiles, ...workProducts] };
 };

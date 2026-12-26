@@ -4,7 +4,7 @@
 
 الدليل ده بيشرح إزاي تاخد الكود اللي ADIA بيولّده من الـ State Machine وتربطه بدريفراتك انت، من غير HIL module. المثال المستخدم هو `samples/stateflow/fixed-point.adia` (تحكم في سخان: حرارة داخلة و duty خارج)، ونفس الخطوات لأي مخطط.
 
-لو عايز نفس الدليل بأسماء المخطط بتاعك (الحالات والبيانات والأحداث وكود مثال جاهز)، شغّل أمر التحقق في آخر الصفحة: هيكتبلك ملف `INTEGRATION_GUIDE.md`.
+لو عايز نفس الدليل بأسماء المخطط بتاعك (الحالات والبيانات والأحداث وكود مثال جاهز)، افتح ملف `INTEGRATION_GUIDE.md` اللي بيطلع مع Generate C/H.
 
 ## 1. الخطوات باختصار
 
@@ -237,7 +237,7 @@ npm run verify:sm:codegen -- --model my_project.adia --output verify_out
 
 <div dir="rtl">
 
-الأمر بيشغّل الاختبارات والتغطية والـ sanitizers و clang-tidy و MISRA، ويكتب `verify_out/INTEGRATION_GUIDE.md`. محتاج `gcc` و `clang-tidy` و `cppcheck` على الجهاز.
+الأمر بيشغّل الاختبارات والتغطية والـ sanitizers و clang-tidy و MISRA، ويكتب الكود والتقارير في `verify_out`. محتاج `gcc` و `clang-tidy` و `cppcheck` على الجهاز.
 
 | الاختيار | فايدته |
 | --- | --- |

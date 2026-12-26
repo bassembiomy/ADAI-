@@ -304,23 +304,25 @@ describe('smAnalysisEngine', () => {
       }
     ];
 
-    const result = analyzeStateMachine({
+    const analyze = (chosen: TransitionData[]) => analyzeStateMachine({
       tickMs: 10,
       states,
       junctions: [],
-      transitions,
+      transitions: chosen,
       variables: mockVariables,
-      layers: [{ ...mockLayers[0], stateIds: states.map((state) => state.id), transitionIds: transitions.map((transition) => transition.id) }],
+      layers: [{ ...mockLayers[0], stateIds: states.map((state) => state.id), transitionIds: chosen.map((transition) => transition.id) }],
       safetyMode: false
     });
 
+    // A time beyond the 32-bit timer is an error of the chart: no code is generated for it.
+    const refused = analyze(transitions).diagnostics!.filter((item) => item.severity === 'error');
+    expect(refused.map((item) => [item.code, item.elementId])).toEqual([['TEMPORAL_THRESHOLD_TOO_LARGE', 't3']]);
+
+    const result = analyze(transitions.map((item) => (item.id === 't3' ? { ...item, afterTicks: 5 } : item)));
     const races = result.cornerCases.filter(c => c.category === 'race_condition');
     expect(races).toHaveLength(1);
     expect(races[0].elementName).toBe('StateA');
-
-    const overflows = result.cornerCases.filter(c => c.category === 'timer_overflow');
-    expect(overflows).toHaveLength(1);
-    expect(overflows[0].elementName).toBe('StateB');
+    expect(result.cornerCases.filter(c => c.category === 'timer_overflow')).toHaveLength(0);
   });
 
   it('should generate test scenarios for critical paths and corner cases', () => {

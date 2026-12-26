@@ -61,6 +61,15 @@ describe('integration guide', () => {
     expect(fixed).not.toContain('SM_Dispatch');
   });
 
+  it('is in the export of Generate C/H, not in an export without the verification package', () => {
+    const chart = migrateStateMachineModel(JSON.parse(readFileSync('samples/stateflow/fixed-point.adia', 'utf8'))).model;
+    const ir = buildSemanticModel(chart).ir!;
+    const { guide } = guideOf('samples/stateflow/fixed-point.adia');
+    const exported = generateCArtifacts(ir, { includeVerificationPackage: true }).files.filter((file) => file.name.endsWith('INTEGRATION_GUIDE.md'));
+    expect(exported).toEqual([{ name: 'INTEGRATION_GUIDE.md', content: guide }]);
+    expect(generateCArtifacts(ir, {}).files.some((file) => file.name.endsWith('INTEGRATION_GUIDE.md'))).toBe(false);
+  });
+
   it('says when the inputs and outputs are only a guess', () => {
     expect(guideOf('inductance_heater.adia').guide).toContain('declares no inputs and outputs');
     expect(guideOf('samples/stateflow/arrays.adia').guide).not.toContain('declares no inputs and outputs');

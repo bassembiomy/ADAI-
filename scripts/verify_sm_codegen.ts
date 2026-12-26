@@ -17,7 +17,6 @@ import {
   type ProjectJustification,
   type ProjectJustificationFile,
 } from '../src/utils/stateMachine/smCoverageJustifications';
-import { renderIntegrationGuide } from '../src/utils/stateMachine/smIntegrationGuide';
 import type { UncoveredCode } from '../src/utils/stateMachine/smCoverageRunner';
 import { getDefaultTargetRegistry } from '../src/engine/targetPacks/defaultTargetPacks';
 import type { LegacyStateMachineModel } from '../src/utils/stateMachine/smModel';
@@ -270,9 +269,7 @@ export const runVerifySmCodegen = async (
       mkdirSync(dirname(fullPath), { recursive: true });
       writeFileSync(fullPath, file.content, 'utf-8');
     }
-    writeFileSync(join(resolvedOutputDir, 'INTEGRATION_GUIDE.md'),
-      renderIntegrationGuide(ir, artifacts.files.filter((file) => file.name.startsWith('production/'))), 'utf-8');
-    log(`Wrote ${artifacts.files.length} artifacts and INTEGRATION_GUIDE.md to: ${resolvedOutputDir}`);
+    log(`Wrote ${artifacts.files.length} artifacts to: ${resolvedOutputDir}`);
   }
 
   // Run pipeline orchestration

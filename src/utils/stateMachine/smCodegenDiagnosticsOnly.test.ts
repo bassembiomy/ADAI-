@@ -18,7 +18,7 @@ const diagnostics = (result: ReturnType<typeof generateMISRACCode>) => ({
 /** The unit-test package and the work products that are derived from its manifest. */
 const isTestPackageFile = (name: string) => name.startsWith('tests/') || [
   'verification/test_manifest.json', 'verification/misra_compliance_report.md', 'verification/traceability_matrix.csv',
-  'verification/traceability_report.md', 'verification/certification_workproducts.md',
+  'verification/traceability_report.md', 'verification/certification_workproducts.md', 'INTEGRATION_GUIDE.md',
 ].includes(name);
 
 const charts: Array<[string, Chart]> = [

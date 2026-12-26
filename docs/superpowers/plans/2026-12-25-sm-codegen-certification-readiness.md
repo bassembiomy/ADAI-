@@ -70,5 +70,5 @@ Numeric rule: see the header of `stateflowConformance.acceptance.test.ts`.
     (`--justifications`), which is void when the model or the quoted code changes. Justified code never counts as covered.
   - clang-tidy and cppcheck MISRA always run; `--mcdc` and `--target` add the other two. Excluded from clang-tidy, with the
     reason in `smAnalysisRunner.ts`: `bugprone-branch-clone` and the Annex K `memset_s` check.
-  - `INTEGRATION_GUIDE.md` (names, data, example for the drivers) is written by the command. It is not in the export of the app: that
-    changes the approved export goldens. General guide in Arabic: `docs/state-machine/MCU-INTEGRATION-GUIDE.ar.md`.
+  - `INTEGRATION_GUIDE.md` (names, data, example for the drivers) is in the export. The export golden was re-baselined at the request of
+    the user: 102 entries got this file, no other hash changed. General guide in Arabic: `docs/state-machine/MCU-INTEGRATION-GUIDE.ar.md`.
