@@ -22,12 +22,7 @@ async function openModeler(page: import('@playwright/test').Page) {
   await page.goto('/', { waitUntil: 'domcontentloaded' });
   await page.waitForLoadState('domcontentloaded');
 
-  const intro = page.locator('[data-testid="welcome-overlay"]');
-  try {
-    await intro.waitFor({ state: 'visible', timeout: 5000 });
-    await intro.click({ position: { x: 10, y: 10 }, force: true });
-    await intro.waitFor({ state: 'detached', timeout: 10000 });
-  } catch {}
+  await dismissOverlay(page);
 }
 
 async function semanticIdsInTree(page: import('@playwright/test').Page): Promise<string[]> {

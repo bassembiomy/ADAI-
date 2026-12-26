@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { openWorkspace } from './workspaceNavigation';
+import { closeWelcome } from './welcome';
 
 test('debug vlab and xbridges in light and dark mode', async ({ page }) => {
   const consoleLogs: string[] = [];
@@ -16,13 +17,7 @@ test('debug vlab and xbridges in light and dark mode', async ({ page }) => {
   await page.goto('/?projectName=adia');
   await page.waitForLoadState('domcontentloaded');
 
-  const overlay = page.locator('[data-testid="welcome-overlay"], .fixed.inset-0.z-\\[9999\\]');
-  if (await overlay.count() > 0) {
-    await page.keyboard.press('Escape');
-    await overlay.first().click({ position: { x: 10, y: 10 }, force: true, timeout: 2000 }).catch(() => {});
-    await overlay.waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
-    await page.waitForTimeout(400);
-  }
+  await closeWelcome(page);
 
   let currentTheme: string | undefined;
   console.log('--- Initial Dark Mode ---');

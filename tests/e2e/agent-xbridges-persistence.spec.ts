@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { createRequire } from 'module';
 import { openWorkspace } from './workspaceNavigation';
+import { closeWelcome } from './welcome';
 
 const { createProjectFileController } = createRequire(import.meta.url)('../../src/projectFiles/projectFileController.cjs');
 
@@ -32,13 +33,7 @@ test.describe('ADIA Agent Verified X-Bridges Persistence & Restart Flow E2E', ()
     await page.goto('/?projectName=adia', { waitUntil: 'domcontentloaded' });
 
     // Dismiss intro/welcome overlay if present
-    const overlay = page.locator('[data-testid="welcome-overlay"], .fixed.inset-0.z-\\[9999\\]');
-    if ((await overlay.count()) > 0) {
-      await page.keyboard.press('Escape');
-      await overlay.first().click({ position: { x: 10, y: 10 }, force: true, timeout: 2000 }).catch(() => {});
-      await overlay.waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
-      await page.waitForTimeout(400);
-    }
+    await closeWelcome(page);
   });
 
   test('creates two-block model through approvals, saves snapshot, reloads, and undos with fingerprint verification', async ({

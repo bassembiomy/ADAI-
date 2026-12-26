@@ -1,16 +1,13 @@
 import { test, expect } from '@playwright/test';
 import { openDefaultDiagram, createPackageDiagram } from './sysmlNavigation';
+import { closeWelcome } from './welcome';
 
 test.describe('SysML Cameo-style existing element presentation', () => {
   test('displays an existing repository Block and connects it to a Requirement', async ({ page }) => {
     await page.goto('/');
     await page.waitForLoadState('domcontentloaded');
 
-    const intro = page.locator('[data-testid="welcome-overlay"]');
-    if (await intro.count() > 0) {
-      await intro.first().click({ position: { x: 10, y: 10 }, force: true, timeout: 2000 }).catch(() => {});
-      await intro.first().waitFor({ state: 'detached', timeout: 10000 }).catch(() => {});
-    }
+    await closeWelcome(page);
 
     await openDefaultDiagram(page, 'bdd');
     await page.getByRole('button', { name: 'Block', exact: true }).click();

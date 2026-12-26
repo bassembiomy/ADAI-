@@ -1,4 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
+import { closeWelcome } from './welcome';
 
 /**
  * Browser-level coverage for Model Explorer diagram grouping:
@@ -14,13 +15,7 @@ async function openModelExplorer(page: Page): Promise<void> {
   await page.goto('/');
   await page.waitForLoadState('domcontentloaded');
 
-  const intro = page.locator('[data-testid="welcome-overlay"], .fixed.inset-0.z-\\[9999\\]');
-  if (await intro.count() > 0) {
-    await page.keyboard.press('Escape');
-    await intro.first().click({ position: { x: 10, y: 10 }, force: true, timeout: 2000 }).catch(() => {});
-    await intro.waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
-    await page.waitForTimeout(300);
-  }
+  await closeWelcome(page);
 
   await expect(page.locator('.model-explorer-container')).toBeVisible();
   await expect(page.locator('.model-explorer-container [role="tree"]')).toBeVisible();

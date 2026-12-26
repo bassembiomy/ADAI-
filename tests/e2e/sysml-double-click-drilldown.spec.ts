@@ -31,8 +31,7 @@ async function openApp(page: Page) {
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto('/');
   await page.waitForFunction(() => typeof (window as any).__sysmlExecuteCommand === 'function');
-  const intro = page.locator('[data-testid="welcome-overlay"]');
-  if (await intro.count()) { await intro.first().click({ position: { x: 10, y: 10 }, force: true }); await expect(intro).toHaveCount(0); }
+  await dismissOverlay(page);
 }
 
 /** The intro overlay, and the standby overlay that returns after idle time, cover the whole app. */

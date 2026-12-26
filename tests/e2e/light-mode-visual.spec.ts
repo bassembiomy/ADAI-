@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { openWorkspace } from './workspaceNavigation';
+import { closeWelcome } from './welcome';
 
 test.describe('Application-Wide Light Mode Visual & Functional Verification', () => {
   test.beforeEach(async ({ page }) => {
@@ -7,13 +8,7 @@ test.describe('Application-Wide Light Mode Visual & Functional Verification', ()
     await page.waitForLoadState('domcontentloaded');
 
     // Dismiss intro overlay if present
-    const overlay = page.locator('[data-testid="welcome-overlay"], .fixed.inset-0.z-\\[9999\\]');
-    if (await overlay.count() > 0) {
-      await page.keyboard.press('Escape');
-      await overlay.first().click({ position: { x: 10, y: 10 }, force: true, timeout: 2000 }).catch(() => {});
-      await overlay.waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
-      await page.waitForTimeout(400);
-    }
+    await closeWelcome(page);
   });
 
   test('major workspaces render in light mode without dark root surfaces', async ({ page }) => {

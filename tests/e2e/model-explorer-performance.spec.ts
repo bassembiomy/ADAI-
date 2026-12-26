@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { closeWelcome } from './welcome';
 
 /**
  * Deterministic performance gates for Cameo-style Model Explorer.
@@ -11,13 +12,7 @@ test.describe('Model Explorer - 10,000 Element Performance Gates (Task 17)', () 
     await page.waitForLoadState('domcontentloaded');
 
     // Dismiss welcome overlay if present
-    const intro = page.locator('[data-testid="welcome-overlay"], .fixed.inset-0.z-\\[9999\\]');
-    if (await intro.count() > 0) {
-      await page.keyboard.press('Escape');
-      await intro.first().click({ position: { x: 10, y: 10 }, force: true, timeout: 2000 }).catch(() => {});
-      await intro.waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
-      await page.waitForTimeout(300);
-    }
+    await closeWelcome(page);
   });
 
   test('validates 10,000-element virtualization slice and search performance within strict budget', async ({ page }) => {

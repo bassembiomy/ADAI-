@@ -1,15 +1,12 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { openDefaultDiagram, createPackageDiagram } from './sysmlNavigation';
+import { closeWelcome } from './welcome';
 
 async function openModeler(page: Page) {
   await page.goto('/');
   await page.waitForLoadState('domcontentloaded');
 
-  const intro = page.locator('[data-testid="welcome-overlay"]');
-  if (await intro.count() > 0) {
-    await intro.first().click({ position: { x: 10, y: 10 }, force: true, timeout: 2000 }).catch(() => {});
-    await intro.first().waitFor({ state: 'detached', timeout: 10000 }).catch(() => {});
-  }
+  await closeWelcome(page);
 }
 
 async function semanticIdsInTree(page: Page): Promise<string[]> {

@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { closeWelcome } from './welcome';
 
 async function command(page: Page, input: any) {
   const result = await page.evaluate(input => (window as any).__sysmlExecuteCommand(input), input);
@@ -14,8 +15,7 @@ test.beforeEach(async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto('/');
   await page.waitForFunction(() => typeof (window as any).__sysmlExecuteCommand === 'function');
-  const intro = page.locator('[data-testid="welcome-overlay"]');
-  if (await intro.count()) { await intro.first().click({ position: { x: 10, y: 10 }, force: true }); await expect(intro).toHaveCount(0); }
+  await closeWelcome(page);
   await page.locator('[data-diagram-id="adia-default-bdd"], [data-diagram-id="bdd"]').first().click();
   await expect.poll(() => page.evaluate(() => (window as any).__adiaTestHooks.getDiagramMode())).toBe('bdd');
   const diagramId = await page.evaluate(() => (window as any).__adiaTestHooks.getActiveDiagramId());
@@ -142,8 +142,7 @@ test('Part port layout and connector survive save/reopen without changing the si
   await download.saveAs(path);
   await page.reload();
   await page.waitForFunction(() => typeof (window as any).__sysmlExecuteCommand === 'function');
-  const intro = page.locator('[data-testid="welcome-overlay"]');
-  if (await intro.count()) { await intro.click({ position: { x: 10, y: 10 }, force: true }); await expect(intro).toHaveCount(0); }
+  await closeWelcome(page);
   const hydration = () => page.evaluate(() => (window as any).__adiaTestHooks.getRenderedHydrationSequence());
   const hydrationBefore = await hydration();
   await page.locator('input[type="file"][accept=".adia,.json"]').setInputFiles(path);

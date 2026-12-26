@@ -1,12 +1,9 @@
 import { test, expect } from '@playwright/test';
+import { closeWelcome } from './welcome';
 
 async function openModeler(page: import('@playwright/test').Page) {
   await page.goto('/', { waitUntil: 'domcontentloaded' });
-  const intro = page.locator('[data-testid="welcome-overlay"]');
-  if (await intro.count()) {
-    await intro.first().click({ position: { x: 10, y: 10 }, force: true, timeout: 2000 }).catch(() => {});
-    await intro.first().waitFor({ state: 'detached', timeout: 10_000 }).catch(() => {});
-  }
+  await closeWelcome(page);
 }
 
 /**

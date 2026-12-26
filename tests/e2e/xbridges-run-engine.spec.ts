@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { openWorkspace } from './workspaceNavigation';
+import { closeWelcome } from './welcome';
 
 test('X-Bridges learning lab stays running after worker compilation', async ({ page }) => {
   test.setTimeout(180_000);
@@ -12,11 +13,7 @@ test('X-Bridges learning lab stays running after worker compilation', async ({ p
   });
 
   await page.goto('/?projectName=adia', { waitUntil: 'domcontentloaded' });
-  const overlay = page.locator('[data-testid="welcome-overlay"], .fixed.inset-0.z-\\[9999\\]');
-  if (await overlay.count()) {
-    await page.keyboard.press('Escape');
-    await overlay.first().click({ position: { x: 10, y: 10 }, force: true, timeout: 2000 }).catch(() => {});
-  }
+  await closeWelcome(page);
 
   await openWorkspace(page, 'xbridges');
   await page.getByRole('button', { name: 'Labs', exact: true }).click();

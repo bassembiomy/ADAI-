@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { closeWelcome } from './welcome';
 
 /**
  * Task 6: SysML Connection Policy Hardening E2E Scenarios.
@@ -23,12 +24,7 @@ test.describe('SysML Connection Policy & Error Qualification', () => {
     await page.waitForLoadState('domcontentloaded');
 
     // Dismiss welcome overlay if present
-    const intro = page.locator('.fixed.inset-0.z-\\[9999\\], [data-testid="welcome-overlay"]');
-    if (await intro.isVisible()) {
-      await intro.click({ force: true, timeout: 2000 }).catch(() => {});
-      await intro.waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
-      await page.waitForTimeout(400);
-    }
+    await closeWelcome(page);
   });
 
   test('blocks invalid Block-to-ValueType composition on canvas, displays connection error popup, and prevents state mutation', async ({ page }) => {

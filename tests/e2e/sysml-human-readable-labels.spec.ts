@@ -1,11 +1,8 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { closeWelcome } from './welcome';
 
 async function dismissWelcome(page: Page) {
-  const overlay = page.locator('[data-testid="welcome-overlay"]');
-  if (await overlay.count()) {
-    await overlay.first().click({ position: { x: 10, y: 10 }, force: true, timeout: 2000 }).catch(() => {});
-    await overlay.first().waitFor({ state: 'detached', timeout: 10000 }).catch(() => {});
-  }
+  await closeWelcome(page);
 }
 
 async function createCanvasBlock(page: Page): Promise<string> {

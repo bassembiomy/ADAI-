@@ -5,6 +5,7 @@ import { generateScalabilityFixture } from '../../src/engine/sysml/largeModelGen
 import { buildCanonicalSysmlProjectPayload, createSysmlGatewayState } from '../../src/services/sysmlCommandGateway';
 import { evaluateBrowserProfile, type BrowserProfile } from '../../scripts/scalability/assertBrowserProfile';
 import { type WorkflowsMap, type WorkflowSample } from '../../scripts/scalability/workflows';
+import { closeWelcome } from '../e2e/welcome';
 
 test.describe('SysML Scalability & Production Responsiveness Gate', () => {
   test.setTimeout(1_200_000);
@@ -44,11 +45,7 @@ test.describe('SysML Scalability & Production Responsiveness Gate', () => {
     await page.goto(url, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => typeof (window as any).__sysmlExecuteCommand === 'function', { timeout: 30000 });
 
-    const overlay = page.getByTestId('welcome-overlay');
-    if (await overlay.isVisible().catch(() => false)) {
-      await overlay.click({ force: true });
-      await overlay.waitFor({ state: 'hidden' });
-    }
+    await closeWelcome(page);
 
     // Initialize telemetry
     await page.evaluate(() => {

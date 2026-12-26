@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { closeWelcome } from './welcome';
 
 /**
  * Parametric diagram (SysML 1.6 Clause 10) end to end, UI actions only: a Block Car with the value property
@@ -8,12 +9,7 @@ import { test, expect, type Page } from '@playwright/test';
 
 async function openModeler(page: Page) {
   await page.goto('/', { waitUntil: 'domcontentloaded' });
-  const intro = page.locator('[data-testid="welcome-overlay"]');
-  try {
-    await intro.waitFor({ state: 'visible', timeout: 5000 });
-    await intro.click({ position: { x: 10, y: 10 }, force: true });
-    await intro.waitFor({ state: 'detached', timeout: 10000 });
-  } catch {}
+  await closeWelcome(page);
 }
 
 const definitionIds = (page: Page) => page.evaluate(() => Object.keys((window as any).__sysmlRepository.definitions));
@@ -149,11 +145,7 @@ test.describe('Parametric diagram', () => {
     await download.saveAs(savedPath);
     await page.reload();
     await page.waitForLoadState('domcontentloaded');
-    const intro = page.locator('[data-testid="welcome-overlay"]');
-    if (await intro.count() > 0) {
-      await intro.first().click({ position: { x: 10, y: 10 }, force: true, timeout: 2000 }).catch(() => {});
-      await intro.first().waitFor({ state: 'detached', timeout: 10000 }).catch(() => {});
-    }
+    await closeWelcome(page);
     await page.waitForFunction(() => Boolean((window as any).__adiaTestHooks?.getRenderedHydrationSequence), null, { timeout: 30000 });
     const before = await page.evaluate(() => (window as any).__adiaTestHooks.getRenderedHydrationSequence());
     await page.locator('input[type="file"][accept=".adia,.json"]').setInputFiles(savedPath);

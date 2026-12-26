@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { openDefaultDiagram } from './sysmlNavigation';
+import { closeWelcome } from './welcome';
 
 /**
  * Deterministic end-to-end authoring scenarios for Cameo-style Model Explorer in SysML mode.
@@ -11,13 +12,7 @@ test.describe('Model Explorer - SysML Real Authoring (Task 17)', () => {
     await page.waitForLoadState('domcontentloaded');
 
     // Dismiss welcome overlay if present
-    const intro = page.locator('[data-testid="welcome-overlay"], .fixed.inset-0.z-\\[9999\\]');
-    if (await intro.count() > 0) {
-      await page.keyboard.press('Escape');
-      await intro.first().click({ position: { x: 10, y: 10 }, force: true, timeout: 2000 }).catch(() => {});
-      await intro.waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
-      await page.waitForTimeout(300);
-    }
+    await closeWelcome(page);
 
     // Open the SysML BDD (workspace tab; the former "SysML BDD" module button was removed from the shell)
     await openDefaultDiagram(page, 'bdd');
