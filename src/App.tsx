@@ -7547,6 +7547,9 @@ const ADIA = () => {
             setCurrentProjectName(nameWithoutExt);
           }
           addError('info', `Project saved successfully: ${result.filePath}`);
+          if (Array.isArray(result.attachmentProblems) && result.attachmentProblems.length > 0) {
+            addError('warning', `Attachments not copied to the new project folder: ${result.attachmentProblems.map((p: { relPath: string; message: string }) => `${p.relPath} (${p.message})`).join('; ')}`);
+          }
         } else if (result && (result.status === 'cancelled' || result.canceled)) {
           // User canceled save dialog
         } else {

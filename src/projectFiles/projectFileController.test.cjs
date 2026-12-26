@@ -126,6 +126,29 @@ console.log('Running projectFileController tests...');
   assert.strictEqual(saveAsRes.filePath, hostPath('work', 'PumpNew.adia'));
   assert.strictEqual(controller.getActivePath(), hostPath('work', 'PumpNew.adia'));
 
+  // 6b. Save As to another folder takes the attachments along; a problem is reported and the project is saved
+  {
+    const fs = require('fs');
+    const root = fs.mkdtempSync(path.join(require('os').tmpdir(), 'adia-save-as-'));
+    const attachment = path.join(root, 'a', 'attachments', 'R', 'x.pdf');
+    fs.mkdirSync(path.dirname(attachment), { recursive: true }); fs.writeFileSync(attachment, '%PDF-1.4');
+    const own = createProjectFileController({
+      ipcMain: mockIpcMain, dialog: mockDialog, readProjectFile: mockReadProjectFile, writeProjectFile: mockWriteProjectFile,
+    });
+    const data = { requirements: [{ attachments: [{ relPath: 'attachments/R/x.pdf' }] }] };
+    dialogSaveResult = { canceled: false, filePath: path.join(root, 'a', 'm.adia') };
+    assert.strictEqual((await own.save(data, true)).attachmentProblems, undefined);
+    dialogSaveResult = { canceled: false, filePath: path.join(root, 'b', 'm.adia') };
+    assert.strictEqual((await own.save(data, true)).attachmentProblems, undefined);
+    assert.ok(fs.existsSync(path.join(root, 'b', 'attachments', 'R', 'x.pdf')));
+    fs.rmSync(path.join(root, 'b', 'attachments'), { recursive: true });
+    dialogSaveResult = { canceled: false, filePath: path.join(root, 'c', 'm.adia') };
+    const missing = await own.save(data, true);
+    assert.strictEqual(missing.status, 'saved');
+    assert.deepStrictEqual(missing.attachmentProblems.map((p) => p.relPath), ['attachments/R/x.pdf']);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+
   // 7. Save As cancellation preserves active path
   dialogSaveResult = { canceled: true, filePath: '' };
   const saveAsCancelRes = await handlers['project-save-as']({}, { version: '1.0', name: 'Cancel' });

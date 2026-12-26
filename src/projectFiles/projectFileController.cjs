@@ -9,6 +9,7 @@ const {
   normalizeAdiaPath,
 } = require('./projectFileService.cjs');
 
+const { copyAttachmentsToProject } = require('./requirementAttachments.cjs');
 const path = require('path');
 const fs = require('fs');
 
@@ -133,8 +134,10 @@ function createProjectFileController(deps = {}) {
         return { status: 'error', message: `The original project could not be backed up (${backup.backupError}); the file was not changed.` };
       }
       const savedPath = writeProjectFile(targetPath, data);
+      // Attachments are stored relative to the project file, so they follow it to another folder.
+      const attachmentProblems = copyAttachmentsToProject({ fromProjectFile: activeProjectPath, toProjectFile: savedPath, data });
       activeProjectPath = savedPath;
-      return { status: 'saved', filePath: savedPath, ...(backup && backup.backupPath ? { upgradeBackupPath: backup.backupPath } : {}) };
+      return { status: 'saved', filePath: savedPath, ...(attachmentProblems.length > 0 ? { attachmentProblems } : {}), ...(backup && backup.backupPath ? { upgradeBackupPath: backup.backupPath } : {}) };
     } catch (err) {
       return { status: 'error', message: err.message };
     }

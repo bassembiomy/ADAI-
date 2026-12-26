@@ -77,6 +77,54 @@ assert.strictEqual(A.sanitizeFileName('../../a b.pdf'), 'a_b.pdf');
   assert.deepStrictEqual(abs.map(k => k.id), ['1']);
   assert.strictEqual(abs[0].absPath, pdf);
 }
+// a link at attachments/ or attachments/<req> never leads out of the project (junctions need no rights on Windows)
+for (const at of [['attachments'], ['attachments', 'REQ-L']]) {
+  const root = fs.mkdtempSync(path.join(dir, 'link-'));
+  const outside = path.join(root, 'outside'); fs.mkdirSync(path.join(outside, 'REQ-L'), { recursive: true });
+  const linkProject = path.join(root, 'p', 'm.adia');
+  const link = path.join(root, 'p', ...at);
+  fs.mkdirSync(path.dirname(link), { recursive: true });
+  fs.symlinkSync(outside, link, 'junction');
+  assert.throws(() => A.copyIntoProject({ projectFilePath: linkProject, reqId: 'REQ-L', sourcePath: pdf }), /Invalid attachment location/);
+  assert.deepStrictEqual(fs.readdirSync(outside), ['REQ-L']);
+  assert.deepStrictEqual(fs.readdirSync(path.join(outside, 'REQ-L')), []);
+  fs.copyFileSync(pdf, path.join(outside, 'REQ-L', 'spec.pdf')); fs.copyFileSync(pdf, path.join(outside, 'spec.pdf'));
+  assert.strictEqual(A.resolveOpenTarget({ projectFilePath: linkProject, relPath: 'attachments/REQ-L/spec.pdf' }), null);
+}
+// a project folder that is itself reached through a link still works
+{
+  const root = fs.mkdtempSync(path.join(dir, 'linked-project-'));
+  fs.mkdirSync(path.join(root, 'real')); fs.symlinkSync(path.join(root, 'real'), path.join(root, 'alias'), 'junction');
+  const aliasProject = path.join(root, 'alias', 'm.adia');
+  const r = A.copyIntoProject({ projectFilePath: aliasProject, reqId: 'R', sourcePath: pdf });
+  assert.ok(A.resolveOpenTarget({ projectFilePath: aliasProject, relPath: r.relPath }));
+}
+// Save As to another folder takes the referenced attachments along
+{
+  const root = fs.mkdtempSync(path.join(dir, 'save-as-'));
+  const from = path.join(root, 'a', 'm.adia'); const to = path.join(root, 'b', 'n.adia');
+  const kept1 = A.copyIntoProject({ projectFilePath: from, reqId: 'R1', sourcePath: pdf });
+  const kept2 = A.copyIntoProject({ projectFilePath: from, reqId: 'R2', sourcePath: docx });
+  const unused = A.copyIntoProject({ projectFilePath: from, reqId: 'R3', sourcePath: pdf });
+  const data = { repo: [{ attachments: [kept1] }], blocks: [{ attachedFiles: [kept2, { relPath: '../../x.pdf' }] }] };
+  const copy = () => A.copyAttachmentsToProject({ fromProjectFile: from, toProjectFile: to, data });
+  assert.deepStrictEqual(copy(), []);
+  assert.ok(A.resolveOpenTarget({ projectFilePath: to, relPath: kept1.relPath }));
+  assert.ok(fs.existsSync(path.join(root, 'b', kept1.relPath)) && fs.existsSync(path.join(root, 'b', kept2.relPath)));
+  assert.ok(!fs.existsSync(path.join(root, 'b', unused.relPath)));
+  assert.deepStrictEqual(copy(), []);
+  // a different file at the destination stays as it is and is reported
+  fs.writeFileSync(path.join(root, 'b', kept1.relPath), '%PDF other');
+  assert.deepStrictEqual(copy().map(p => p.relPath), [kept1.relPath]);
+  assert.strictEqual(fs.readFileSync(path.join(root, 'b', kept1.relPath), 'utf8'), '%PDF other');
+  // a missing source is reported, the others are still copied
+  fs.rmSync(path.join(root, 'a', kept1.relPath)); fs.rmSync(path.join(root, 'b'), { recursive: true });
+  assert.deepStrictEqual(copy().map(p => p.relPath), [kept1.relPath]);
+  assert.ok(fs.existsSync(path.join(root, 'b', kept2.relPath)));
+  // same folder or first save: nothing to do
+  assert.deepStrictEqual(A.copyAttachmentsToProject({ fromProjectFile: from, toProjectFile: path.join(root, 'a', 'z.adia'), data }), []);
+  assert.deepStrictEqual(A.copyAttachmentsToProject({ fromProjectFile: null, toProjectFile: to, data }), []);
+}
 fs.rmSync(dir, { recursive: true, force: true });
 // network (UNC) paths are never opened or kept
 assert.strictEqual(A.resolveOpenTarget({ absPath: '\\\\evil\\share\\a.pdf' }), null);

@@ -62,6 +62,24 @@ function resolveAttachment(projectFilePath, relPath) {
   return isInside(path.join(projectDir, ATTACHMENTS_DIR), full) ? full : null;
 }
 
+/** Real path of the deepest part of `target` that exists (a dangling link counts as existing and throws). */
+function realExistingPart(target) {
+  let current = path.resolve(target);
+  while (!fs.lstatSync(current, { throwIfNoEntry: false })) {
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return path.join(fs.realpathSync(current), path.relative(current, path.resolve(target)));
+}
+
+/** True when `target` stays under <projectDir>/attachments after symlinks and junctions are followed. */
+function staysInAttachments(projectDir, target) {
+  try {
+    return isInside(path.join(realExistingPart(projectDir), ATTACHMENTS_DIR), realExistingPart(target));
+  } catch { return false; }
+}
+
 /** Absolute on this platform, or a POSIX / Windows drive path stored by another platform. */
 function isAbsoluteAnyPlatform(p) {
   return path.isAbsolute(p) || /^\/(?!\/)/.test(p) || /^[A-Za-z]:[\\/]/.test(p);
@@ -98,10 +116,53 @@ function copyIntoProject({ projectFilePath, reqId, sourcePath }) {
   const folder = path.join(projectDir, ATTACHMENTS_DIR, safeSegment(reqId, 'req'));
   const targetName = fs.existsSync(path.join(folder, cleanName)) ? `${id.slice(0, 8)}_${cleanName}` : cleanName;
   const target = path.join(folder, targetName);
-  if (!isInside(path.join(projectDir, ATTACHMENTS_DIR), target)) throw new Error('Invalid attachment location');
+  if (!isInside(path.join(projectDir, ATTACHMENTS_DIR), target) || !staysInAttachments(projectDir, target)) throw new Error('Invalid attachment location');
   fs.mkdirSync(folder, { recursive: true });
-  fs.copyFileSync(sourcePath, target);
+  fs.copyFileSync(sourcePath, target, fs.constants.COPYFILE_EXCL);
   return { id, name: path.basename(sourcePath), relPath: `${ATTACHMENTS_DIR}/${safeSegment(reqId, 'req')}/${targetName}`, kind, sizeBytes: size };
+}
+
+/** Every well-formed relative attachment path a project payload refers to. */
+function referencedRelPaths(data) {
+  const found = new Set();
+  const pending = [data];
+  while (pending.length > 0) {
+    const value = pending.pop();
+    if (value === null || typeof value !== 'object') continue;
+    if (!Array.isArray(value) && validateRelPath(value.relPath)) found.add(value.relPath.replace(/\\/g, '/'));
+    for (const item of Object.values(value)) if (item !== null && typeof item === 'object') pending.push(item);
+  }
+  return [...found].sort();
+}
+
+/**
+ * Save As to another folder: copies the attachments the project refers to next to the new project file.
+ * A different file that is already there is never overwritten. Returns the attachments that could not be copied.
+ */
+function copyAttachmentsToProject({ fromProjectFile, toProjectFile, data }) {
+  if (!fromProjectFile || !toProjectFile) return [];
+  const fromDir = path.dirname(path.resolve(fromProjectFile));
+  const toDir = path.dirname(path.resolve(toProjectFile));
+  if (fromDir === toDir) return [];
+  const problems = [];
+  for (const relPath of referencedRelPaths(data)) {
+    try {
+      const source = resolveAttachment(fromProjectFile, relPath);
+      const target = resolveAttachment(toProjectFile, relPath);
+      if (!source || !target || !staysInAttachments(fromDir, source) || !staysInAttachments(toDir, target)) throw new Error('invalid attachment location');
+      if (!fs.existsSync(source)) throw new Error('the file was not found');
+      inspectSource(source);
+      if (fs.existsSync(target)) {
+        if (!fs.readFileSync(source).equals(fs.readFileSync(target))) throw new Error('a different file with this name is already there');
+        continue;
+      }
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.copyFileSync(source, target, fs.constants.COPYFILE_EXCL);
+    } catch (error) {
+      problems.push({ relPath, message: error instanceof Error ? error.message : 'could not be copied' });
+    }
+  }
+  return problems;
 }
 
 /** Validates a picked file (extension, regular file, size, magic bytes). Returns { kind, size }. */
@@ -127,7 +188,10 @@ function pickAttachment({ projectFilePath, reqId, sourcePath }) {
 
 /** Absolute path to open for an attachment ({ relPath } inside the project or a validated { absPath }), else null. */
 function resolveOpenTarget({ projectFilePath, relPath, absPath } = {}) {
-  if (typeof relPath === 'string' && relPath) return resolveAttachment(projectFilePath, relPath);
+  if (typeof relPath === 'string' && relPath) {
+    const full = resolveAttachment(projectFilePath, relPath);
+    return full && staysInAttachments(path.dirname(path.resolve(projectFilePath)), full) ? full : null;
+  }
   if (typeof absPath !== 'string' || !absPath || absPath.includes('\0') || !path.isAbsolute(absPath)) return null;
   // UNC / network paths (\\server\share, //server/share) are refused: touching them can leak Windows credentials.
   if (/^[\\/]{2}/.test(absPath)) return null;
@@ -147,5 +211,5 @@ function attachmentFileUrl(projectFilePath, relPath) {
 
 module.exports = {
   MAX_ATTACHMENT_BYTES, ATTACHMENTS_DIR, kindOfName, magicMatches, sanitizeFileName, validateRelPath,
-  resolveAttachment, sanitizeAttachments, copyIntoProject, pickAttachment, resolveOpenTarget, attachmentFileUrl,
+  resolveAttachment, sanitizeAttachments, copyIntoProject, copyAttachmentsToProject, pickAttachment, resolveOpenTarget, attachmentFileUrl,
 };
