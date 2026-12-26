@@ -1,7 +1,7 @@
 import type {
   EnumTypeDef, TransitionTrigger, VariableOverflowPolicy, VariableScope, VariableType,
 } from '../../types/sm_types';
-import type { ActionNode, ExpressionNode } from './smExpressions';
+import type { ActionNode, AssignNode, ExpressionNode } from './smExpressions';
 import type {
   ModelDiagnostic,
   SMCStandard,
@@ -59,6 +59,14 @@ export interface SemanticState {
   duringActions: ActionNode[];
   exitActions: ActionNode[];
   xBridges: XBSemanticModel | null;
+  /** `on Event:` actions in the order written; absent when the state has none (older charts keep their model hash). */
+  eventActions?: SemanticEventAction[];
+}
+
+export interface SemanticEventAction {
+  eventEnum: string;
+  actionSource: string;
+  actions: ActionNode[];
 }
 
 export interface SemanticLayer {
@@ -245,8 +253,8 @@ export interface SemanticFunction {
   transitions: Record<string, SemanticTransition>;
   transitionsBySource: Record<string, string[]>;
   /** Truth table: the conditions some decision tests, each stored in a boolean of `variables`. */
-  conditions: ActionNode[];
-  decisions: Array<{ terms: Array<{ variable: string; value: boolean }>; actions: ActionNode[] }>;
+  conditions: AssignNode[];
+  decisions: Array<{ terms: Array<{ variable: string; value: boolean }>; actions: AssignNode[] }>;
 }
 
 export interface SemanticBuildResult {

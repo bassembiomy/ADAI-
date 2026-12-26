@@ -8,6 +8,7 @@ import {
   EXPRESSION_FUNCTIONS, expressionNodes, parseActions, parseCondition, parseInternalTransitions, temporalOperatorName,
   type ActionNode, type ExpressionNode, type FunctionSignatures,
 } from './smExpressions';
+import { stateActionSources } from './smStateActions';
 import type { AnyStateMachineModel, ModelDiagnostic } from './smModel';
 import { calledIn, functionSignatures } from './smFunctions';
 import { checkTruthTable, MAX_CONDITIONS } from './smTruthTable';
@@ -38,7 +39,7 @@ export const functionTitle = (item: Pick<SMFunctionDef, 'kind' | 'name'>): strin
 
 const chartTexts = (model: AnyStateMachineModel): { actions: string[]; conditions: string[]; internal: string[] } => ({
   actions: [
-    ...model.states.flatMap((state) => [state.entry, state.during, state.exit]),
+    ...model.states.flatMap(stateActionSources),
     ...model.transitions.flatMap((transition) => [transition.action, transition.conditionAction ?? '']),
   ],
   conditions: model.transitions.flatMap((transition) => [transition.condition,
@@ -134,6 +135,10 @@ export const validateFunctions = (
         return;
       }
       for (const action of actions) {
+        if (action.kind === 'send') {
+          fail(`${place} sends an event: a function cannot send.`);
+          continue;
+        }
         actionExpressions(action).forEach((value) => inspect(value, place));
         if (!writable.has(action.target)) {
           fail(`${place} writes '${action.target}': a function writes only its output and local variables.`);

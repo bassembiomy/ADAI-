@@ -22,6 +22,7 @@ import {
   type ActionNode,
   type ExpressionNode,
   parseActions,
+  isAssign,
   parseCondition,
   parseInternalTransitions,
   createStateResolver,
@@ -1123,7 +1124,7 @@ const validateExpressions = (
   const variableByReference = new Map(model.variables.flatMap((variable) => [[variable.name, variable], [variable.id, variable]]));
   /** A chart reads inputs, constants and parameters; it never writes them. */
   const checkWrites = (actions: readonly ActionNode[], place: string, elementId: string): void => {
-    for (const action of actions) {
+    for (const action of actions.filter(isAssign)) {
       const variable = variableByReference.get(action.target);
       if (!isReadOnlyData(variable)) continue;
       diagnostics.push(diagnostic(
@@ -1180,7 +1181,7 @@ const validateExpressions = (
   }
 
   const actionsHaveValidTypes = (actions: readonly ActionNode[]): boolean =>
-    actions.every((action) => {
+    actions.filter(isAssign).every((action) => {
       const targetType = symbolTypes.get(action.target);
       return targetType !== undefined
         && (action.indices ?? []).every((index) => inferExpressionType(index, symbolTypes) === 'number')
@@ -1193,7 +1194,7 @@ const validateExpressions = (
       for (const action of actions.flatMap(actionExpressions)) checkTemporal(action, elementId, forbidden);
       checkWrites(actions, 'An action on', elementId);
       if (!actionsHaveValidTypes(actions)) {
-        const hint = enumHint(actions.flatMap((action): ExpressionNode[] =>
+        const hint = enumHint(actions.filter(isAssign).flatMap((action): ExpressionNode[] =>
           [{ kind: 'variable', name: variableByReference.get(action.target)?.name ?? '', cName: '' }, action.value]), symbolTypes);
         diagnostics.push(diagnostic(
           'ACTION_TYPE_INVALID',
@@ -1214,6 +1215,7 @@ const validateExpressions = (
     validateAction(state.entry, state.id);
     validateAction(state.during, state.id);
     validateAction(state.exit, state.id);
+    for (const item of state.eventActions ?? []) validateAction(item.action, state.id);
     try {
       const parsed = parseInternalTransitions(state.internalTransitions ?? '', symbols, resolveState, resolveLiteral, signatures);
       for (const transition of parsed) {
@@ -1229,7 +1231,7 @@ const validateExpressions = (
         diagnostics.push(diagnostic(
           'INTERNAL_TRANSITION_TYPE_INVALID',
           `Internal transition on '${state.id}' has incompatible expression types.${enumHint(parsed.flatMap((transition) =>
-            [transition.guard, ...transition.actions.map((action) => action.value)]), symbolTypes)}`,
+            [transition.guard, ...transition.actions.filter(isAssign).map((action) => action.value)]), symbolTypes)}`,
           state.id,
         ));
       }

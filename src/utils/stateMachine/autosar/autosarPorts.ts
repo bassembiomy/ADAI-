@@ -1,3 +1,5 @@
+import { isAssign } from '../smExpressions';
+import { allStateActions } from '../smStateActions';
 import type { VariableType } from '../../../types/sm_types';
 import { calledFunctions, functionExpressions } from '../smFunctions';
 import { isCalibration } from '../smData';
@@ -96,7 +98,7 @@ const numericText = (value: number | boolean, platformType: string): string => {
 const assignedVariableIds = (ir: SemanticModel): Set<string> => {
   const assigned = new Set<string>();
   for (const state of Object.values(ir.states)) {
-    for (const action of [...state.entryActions, ...state.duringActions, ...state.exitActions]) {
+    for (const action of allStateActions(state).filter(isAssign)) {
       assigned.add(action.target);
     }
     for (const mapping of state.xBridges?.mappings ?? []) {
@@ -104,7 +106,7 @@ const assignedVariableIds = (ir: SemanticModel): Set<string> => {
     }
   }
   for (const transition of Object.values(ir.transitions)) {
-    for (const action of [...transition.actions, ...(transition.conditionActions ?? [])]) assigned.add(action.target);
+    for (const action of [...transition.actions, ...(transition.conditionActions ?? [])].filter(isAssign)) assigned.add(action.target);
   }
   return assigned;
 };
@@ -138,7 +140,7 @@ const readVariableNames = (ir: SemanticModel): { names: Set<string>; ids: Set<st
   const names = new Set<string>();
   const ids = new Set<string>();
   for (const state of Object.values(ir.states)) {
-    for (const action of [...state.entryActions, ...state.duringActions, ...state.exitActions]) {
+    for (const action of allStateActions(state).filter(isAssign)) {
       collectReads(action.value, names);
     }
     for (const mapping of state.xBridges?.mappings ?? []) {
@@ -147,7 +149,7 @@ const readVariableNames = (ir: SemanticModel): { names: Set<string>; ids: Set<st
   }
   for (const transition of Object.values(ir.transitions)) {
     collectReads(transition.guard, names);
-    for (const action of [...transition.actions, ...(transition.conditionActions ?? [])]) collectReads(action.value, names);
+    for (const action of [...transition.actions, ...(transition.conditionActions ?? [])].filter(isAssign)) collectReads(action.value, names);
   }
   // A function reads chart data on behalf of its caller.
   for (const item of calledFunctions(ir)) functionExpressions(item).forEach((expression) => collectReads(expression, names));

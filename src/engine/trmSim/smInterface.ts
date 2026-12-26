@@ -97,7 +97,8 @@ export function extractSmInterface(model: { states?: any[]; transitions?: any[];
       usedBy.set(n, list);
     });
   };
-  for (const s of states) scanElement(s.id, [s.entry, s.during, s.exit, s.internalTransitions]);
+  for (const s of states) scanElement(s.id, [s.entry, s.during, s.exit, s.internalTransitions,
+    ...(s.eventActions ?? []).map((item: { action?: string }) => item.action)]);
   for (const t of transitions) scanElement(t.id, [t.condition, t.conditionAction ?? '', t.action]);
 
   // A function reads chart data; its own inputs, output and locals are not chart signals.

@@ -1,4 +1,4 @@
-import { applyFunction, divideValues, expressionChildren, type ActionNode, type ExpressionNode, type TemporalNode } from './smExpressions';
+import { applyFunction, divideValues, expressionChildren, type ActionNode, type AssignNode, type ExpressionNode, type SendNode, type TemporalNode } from './smExpressions';
 import type { VariableType } from '../../types/sm_types';
 import type {
   SemanticLayer,
@@ -22,6 +22,7 @@ import {
 } from './smFlow';
 import { coerceTypedValue } from './smTypedValue';
 import { functionModel } from './smFunctions';
+import { sentEventEnum } from './smSends';
 import { isCheckedInput, isRangeChecked, outOfRange } from './smData';
 
 export interface SemanticRuntimeError {
@@ -50,6 +51,8 @@ export interface SemanticRuntime {
   traceSequence: number;
   /** Event of the current event wake-up (enumerator name); null on ticks. */
   currentEvent: string | null;
+  /** Set while the fault reaction runs: its exit and safe-state actions run although an error is latched, sends too. */
+  faultReaction?: boolean;
   changePrev: boolean[];
   changeEdge: boolean[];
   /** Phase of every `every` counter of the model (ir.everyCounters): 0 on entry, wraps at its period. */
@@ -137,6 +140,9 @@ const variableIdsInOrder = memoByRecord((variables: SemanticModel['variables']):
 
 const stateActionLabel = (state: SemanticState): string =>
   state.enumName.replace(/^SM_ST_/, '');
+
+const eventActionLabel = (state: SemanticState, eventEnum: string): string =>
+  `on:${stateActionLabel(state)}:${eventEnum.replace(/^SM_EVT_SIG_/, '')}`;
 
 const UINT32_MAX = 4294967295;
 
@@ -324,7 +330,7 @@ const storedValue = (
 /** One element, or the whole array (a copy, or one value for all). All of it is stored, or nothing. */
 const storeInArray = (
   runtime: SemanticRuntime,
-  action: ActionNode,
+  action: AssignNode,
   target: SemanticModel['variables'][string],
   stateId?: string,
 ): void => {
@@ -354,6 +360,10 @@ const runActions = (
 ): void => {
   if (actions.length === 0) return;
   for (const action of actions) {
+    if (action.kind === 'send') {
+      deliverSend(context, action);
+      continue;
+    }
     const target = context.runtime.ir.variables[action.target];
     if (target === undefined) {
       throw new Error(`action target '${action.target}' is absent from semantic IR`);
@@ -366,6 +376,27 @@ const runActions = (
     context.runtime.data[action.target] = storedValue(action.target, target, value);
   }
   context.actions.push(traceLabel);
+};
+
+/**
+ * The receiver handles the event as an event wake-up handles that state; then the event (or tick) of the sender is back.
+ * An inactive receiver gets nothing. A fault in it is thrown through the sender.
+ */
+const deliverSend = (context: StepContext, send: SendNode): void => {
+  const { runtime } = context;
+  if (!runtime.stateActive[runtime.ir.states[send.stateId].activityIndex]) return;
+  const event = runtime.currentEvent;
+  const latched = runtime.error;
+  // As in C: an error of the step ends it; the fault reaction runs with the error set aside.
+  if (latched !== null && runtime.faultReaction !== true) return;
+  runtime.error = null;
+  runtime.currentEvent = sentEventEnum(send);
+  try {
+    executeState(context, send.stateId);
+  } finally {
+    runtime.currentEvent = event;
+    if (latched !== null) runtime.error = latched;
+  }
 };
 
 const restoreDataDefaults = (runtime: SemanticRuntime): void => {
@@ -1035,6 +1066,10 @@ const executeState = (
     `during:${stateActionLabel(state)}`,
     stateId,
   );
+  for (const item of state.eventActions ?? []) {
+    if (item.eventEnum !== context.runtime.currentEvent) continue;
+    runActions(context, item.actions, eventActionLabel(state, item.eventEnum), stateId);
+  }
 
   const xBridges = context.runtime.xBridgesByStateId[stateId];
   if (xBridges !== undefined && context.runtime.currentEvent === null) {
@@ -1267,6 +1302,15 @@ export const faultOnEvaluationError = (runtime: SemanticRuntime, error: unknown)
   latchAndEnterFault({ runtime, actions: [] }, error);
 
 const enterFaultConfiguration = (context: StepContext): void => {
+  context.runtime.faultReaction = true;
+  try {
+    runFaultReaction(context);
+  } finally {
+    context.runtime.faultReaction = false;
+  }
+};
+
+const runFaultReaction = (context: StepContext): void => {
   exitLayerConfiguration(context, context.runtime.ir.rootLayerId);
   const safeStateId = context.runtime.ir.safeStateId;
   if (context.runtime.ir.safetyMode && safeStateId !== null) {
@@ -1344,6 +1388,7 @@ export const initializeRuntime = (
   runtime.error = null;
   runtime.traceSequence = 0;
   runtime.everyPhases.fill(0);
+  runtime.changeEdge.fill(false);
   initializeWatched(runtime);
   const context: StepContext = { runtime, actions: [] };
   try {
@@ -1456,6 +1501,7 @@ export const resetRuntime = (
     resetXBState(xBridges);
   }
   runtime.error = null;
+  runtime.changeEdge.fill(false);
   initializeWatched(runtime);
   try {
     enterLayerDefault(context, runtime.ir.rootLayerId);

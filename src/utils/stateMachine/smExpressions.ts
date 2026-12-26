@@ -156,13 +156,24 @@ export const createStateResolver = (model: {
   };
 };
 
-export type ActionNode = {
+export type AssignNode = {
   kind: 'assign';
   target: string;
   value: ExpressionNode;
   /** The indices of an element target; absent for a scalar or a whole array. */
   indices?: ExpressionNode[];
 };
+
+/**
+ * `send(Event, State);`: the receiver handles the signal event at once, then the sender goes on. `stateId` is the
+ * written path until a state resolver replaces it by the id.
+ */
+export type SendNode = { kind: 'send'; event: string; path: string; stateId: string; target?: never };
+
+export type ActionNode = AssignNode | SendNode;
+
+export const isAssign = (action: ActionNode): action is AssignNode => action.kind === 'assign';
+export const isSend = (action: ActionNode): action is SendNode => action.kind === 'send';
 
 export interface ParsedInternalTransition {
   guard: ExpressionNode;
@@ -393,7 +404,36 @@ class Parser {
     return left;
   }
 
+  /** `send` is a statement only when '(' follows; as a variable name it keeps its meaning. */
+  private parseSend(): ActionNode {
+    const form = 'send(Event, State) is expected';
+    this.index += 2;
+    const fail = (): never => { throw new SyntaxError(form); };
+    const event = this.peek().kind === 'identifier' ? this.consume('identifier').value : fail();
+    if (this.peek().value !== ',') fail();
+    this.index += 1;
+    const names = [this.peek().kind === 'identifier' ? this.consume('identifier').value : fail()];
+    while (this.peek().value === '.') {
+      this.index += 1;
+      names.push(this.peek().kind === 'identifier' ? this.consume('identifier').value : fail());
+    }
+    if (this.peek().value !== ')') fail();
+    this.index += 1;
+    const path = names.join('.');
+    let stateId = path;
+    if (this.resolveState !== undefined) {
+      try {
+        stateId = this.resolveState(path);
+      } catch (error) {
+        const reason = error instanceof Error ? error.message.replace(/in\(/g, 'send(..., ') : String(error);
+        throw new ReferenceError(`send(${event}, ${path}): ${reason}`);
+      }
+    }
+    return { kind: 'send', event, path, stateId };
+  }
+
   parseStatement(): ActionNode {
+    if (this.peek().value === 'send' && this.tokens[this.index + 1]?.value === '(') return this.parseSend();
     const targetToken = this.consume('identifier').value;
     this.assertDeclared(targetToken);
     const target = this.resolveSymbol(targetToken).id;

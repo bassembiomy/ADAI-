@@ -1,3 +1,5 @@
+import { cSendFunction } from './smSends';
+import type { SendNode } from './smExpressions';
 import { usesNewOperators } from './smNewOperators';
 import { copyData, writeData } from './smArrays';
 import { counterSetterRows } from './smOperatorWalk';
@@ -334,6 +336,29 @@ export const timerSaturationSweep = (): SMTestOperation => code(
 );
 
 /** Configuration after the fault reaction to a timing violation, by the reference interpreter. */
+/**
+ * A send leaves the event of the wake-up as it was, and to an inactive receiver does nothing. What an active receiver
+ * does with the event is compared by the cases that drive the chart.
+ */
+export const sendContract = (ir: SemanticModel, send: SendNode): SMTestOperation => code(
+  [],
+  'ADIA_Instance_t instance;',
+  'ADIA_Instance_t before;',
+  'uint32_t state;',
+  '(void)SM_Init(&instance);',
+  `ADIA_AssertU32((uint32_t)SM_ERR_NONE, (uint32_t)SM_Test_SetStateActive(&instance, ${ir.states[send.stateId].enumName}, true), "setter", __FILE__, (unsigned long)__LINE__);`,
+  'before = instance;',
+  `${cSendFunction(send)}(&instance);`,
+  'ADIA_AssertU32((uint32_t)before.current_event, (uint32_t)instance.current_event, "event after delivery", __FILE__, (unsigned long)__LINE__);',
+  `ADIA_AssertU32((uint32_t)SM_ERR_NONE, (uint32_t)SM_Test_SetStateActive(&instance, ${ir.states[send.stateId].enumName}, false), "setter", __FILE__, (unsigned long)__LINE__);`,
+  'before = instance;',
+  `${cSendFunction(send)}(&instance);`,
+  'ADIA_AssertU32((uint32_t)before.current_event, (uint32_t)instance.current_event, "event after send", __FILE__, (unsigned long)__LINE__);',
+  'for (state = 1U; state <= SM_NUM_STATES; ++state) {',
+  '    ADIA_AssertBool(before.state_active[state], instance.state_active[state], "state after send", __FILE__, (unsigned long)__LINE__);',
+  '}',
+);
+
 const faultConfiguration = (ir: SemanticModel): string[] | null => {
   const runtime = createRuntime(ir);
   try {

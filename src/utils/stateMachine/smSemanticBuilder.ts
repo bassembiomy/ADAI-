@@ -6,6 +6,7 @@ import {
   parseActions,
   parseCondition,
   parseInternalTransitions,
+  isAssign,
   markIntegerDivision,
   toCIdentifier,
   createStateResolver,
@@ -52,6 +53,8 @@ import {
   resolveEventName,
   unwrapChangeExpression,
 } from './smEventTriggers';
+import { sendSites, validateSends } from './smSends';
+import { allStateActions, stateActionLists } from './smStateActions';
 import { adaptXBModel } from './xbModelAdapter';
 import { buildXBSemanticModel } from './xbSemanticBuilder';
 import {
@@ -660,6 +663,33 @@ export const buildSemanticModel = (
     transitionsBySource[transition.sourceId].push(transition.id);
   }
   for (const stateId of hierarchy.orderedStateIds) {
+    const items = hierarchy.stateById.get(stateId)!.eventActions ?? [];
+    if (items.length === 0) continue;
+    states[stateId].eventActions = items.map((item) => {
+      const signalId = (item.signalId ?? '').trim();
+      const sourceName = options?.signalNames?.get(signalId) ?? signalId;
+      const enumName = eventEnumName('signal', sourceName);
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(sourceName)) {
+        diagnostics.push({
+          code: 'EVENT_ACTION_EVENT', elementId: stateId, severity: 'error',
+          message: `An event action of state '${states[stateId].name}' does not name an event (letters, digits and '_').`,
+        });
+      } else if (states[stateId].terminal) {
+        diagnostics.push({
+          code: 'EVENT_ACTION_TERMINAL', elementId: stateId, severity: 'error',
+          message: `State '${states[stateId].name}' is terminal and is never executed: its event action cannot run.`,
+        });
+      } else if (!events.has(enumName)) {
+        events.set(enumName, { enumName, kind: 'signal', sourceName });
+      }
+      return {
+        eventEnum: enumName,
+        actionSource: item.action,
+        actions: parseActions(item.action, symbols, resolveState, resolveLiteral, signatures),
+      };
+    });
+  }
+  for (const stateId of hierarchy.orderedStateIds) {
     const state = hierarchy.stateById.get(stateId)!;
     const internalTransitions = parseInternalTransitions(
       state.internalTransitions ?? '',
@@ -943,7 +973,7 @@ export const buildSemanticModel = (
 
   const isInteger = (name: string): boolean => variables[name] !== undefined && getTypeBounds(variables[name].type) !== null;
   const actionLists = [
-    ...Object.values(states).flatMap((state) => [state.entryActions, state.duringActions, state.exitActions]),
+    ...Object.values(states).flatMap(stateActionLists),
     ...Object.values(transitions).map((transition) => transition.actions),
     ...Object.values(transitions).map((transition) => transition.conditionActions ?? []),
   ];
@@ -967,7 +997,7 @@ export const buildSemanticModel = (
     ...actions.flatMap(actionExpressions).flatMap((value) => expressionNodes(value)),
   ];
   const allNodes = [
-    ...Object.values(states).flatMap((state) => nodesOf([...state.entryActions, ...state.duringActions, ...state.exitActions])),
+    ...Object.values(states).flatMap((state) => nodesOf(allStateActions(state))),
     ...Object.values(transitions).flatMap((transition) => nodesOf(
       [...transition.actions, ...(transition.conditionActions ?? [])], transition.guard)),
     ...changeTriggers.flatMap((change) => expressionNodes(change.expression)),
@@ -985,7 +1015,7 @@ export const buildSemanticModel = (
         if (node.kind === 'temporal' && node.operator === 'every') periods.add(node.limitMs! / model.tickMs);
       }
     };
-    collect(nodesOf([...state.entryActions, ...state.duringActions, ...state.exitActions]));
+    collect(nodesOf(allStateActions(state)));
     const reached = new Set(transitionsBySource[stateId]);
     for (const id of reached) {
       const next = transitions[id];
@@ -1066,6 +1096,10 @@ export const buildSemanticModel = (
     ...(functions === undefined ? {} : { functions }),
     verification: resolveVerificationConfig((model as Partial<StateMachineModelV5>).verification),
   };
+  if (sendSites(ir).length > 0) diagnostics.push(...validateSends(ir));
+  if (diagnostics.some((item) => item.severity === 'error')) {
+    return { diagnostics, variableSymbols, stateSymbols };
+  }
   return {
     diagnostics,
     variableSymbols,

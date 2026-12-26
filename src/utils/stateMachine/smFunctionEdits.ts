@@ -1,3 +1,4 @@
+import { mapStateActionTexts, stateActionSources } from './smStateActions';
 /**
  * Edits of graphical functions and truth tables made in the Variables sidebar and the function editors (WP-4):
  * creating, renaming (calls and uses follow) and finding who still calls a function.
@@ -78,8 +79,7 @@ export const renameFunction = (chart: FunctionChart, id: string, name: string): 
   return {
     ...chart,
     states: chart.states.map((state) => ({
-      ...state,
-      entry: apply(state.entry), during: apply(state.during), exit: apply(state.exit),
+      ...mapStateActionTexts(state, apply),
       ...(state.internalTransitions === undefined ? {} : { internalTransitions: apply(state.internalTransitions) }),
     })),
     transitions: chart.transitions.map((transition) => rewriteTransition(apply, transition)),
@@ -106,7 +106,7 @@ export const renameFunctionData = (item: SMFunctionDef, from: string, to: string
 export const functionUse = (chart: FunctionChart, name: string): string | null => {
   const calls = (texts: ReadonlyArray<string | undefined>): boolean =>
     texts.some((text) => callPattern(name).test(text ?? '') === true);
-  const state = chart.states.find((item) => calls([item.entry, item.during, item.exit, item.internalTransitions]));
+  const state = chart.states.find((item) => calls([...stateActionSources(item), item.internalTransitions]));
   if (state !== undefined) return `state '${state.name}'`;
   const textsOf = (item: TransitionData) => [item.condition, item.action, item.conditionAction, item.trigger?.expression];
   if (chart.transitions.some((item) => calls(textsOf(item)))) return 'a transition';

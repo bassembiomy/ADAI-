@@ -76,6 +76,8 @@ export interface StateData {
   autostart: boolean;
   historyType?: 'none' | 'shallow' | 'deep';
   internalTransitions?: string;
+  /** `on Event: action`; absent when the state has none. `signalId` is a Signal of the repository or an event name. */
+  eventActions?: Array<{ signalId: string; action: string }>;
   isSafeState?: boolean;
   isTerminalState?: boolean;
   isTerminal?: boolean;

@@ -1,10 +1,11 @@
 import type { VariableType } from '../../types/sm_types';
-import { expressionChildren, expressionNodes, type ActionNode, type ExpressionNode, type TemporalNode } from './smExpressions';
+import { expressionChildren, expressionNodes, type ActionNode, type AssignNode, type ExpressionNode, type TemporalNode } from './smExpressions';
 import { cStateEnumName, cStateIndexSymbol, limitCIdentifierLength } from './smCIdentifierPolicy';
 import type { SemanticVariable } from './smSemanticModel';
 import { getTypeBounds } from './smTypedValue';
 import { cEnumLiteralName, cVariableRef, isRangeChecked, outOfRange } from './smData';
 import { constantIndex, isProvenIndex } from './smArrays';
+import { cSendFunction } from './smSends';
 
 const UNSIGNED_TYPES = new Set<VariableType>([
   'uint',
@@ -213,6 +214,8 @@ export const actionStoreIsTrivial = (
   action: ActionNode,
   variables: Readonly<Record<string, SemanticVariable>>,
 ): boolean => {
+  // A send stores nothing.
+  if (action.kind === 'send') return true;
   const target = variables[action.target];
   const value = action.value;
   if (target === undefined) return false;
@@ -533,6 +536,7 @@ export const storeCannotLatch = (
   variables: Readonly<Record<string, SemanticVariable>>,
   tickMs: number,
 ): boolean => {
+  if (action.kind === 'send') return false;
   const target = variables[action.target];
   // A function that returns a real number may return one that is not finite. What a call itself latches is followed by
   // smCSettledFaultTests from the body of the function.
@@ -547,7 +551,7 @@ export const storeCannotLatch = (
 
 /** A plain copy that needs no coercion. With a store proof a value that may not be finite is coerced, so it latches. */
 const storeIsPlain = (
-  action: ActionNode,
+  action: AssignNode,
   variables: Readonly<Record<string, SemanticVariable>>,
   tickMs: number,
 ): boolean => !expressionHasDivision(action.value) && actionStoreIsTrivial(action, variables)
@@ -565,6 +569,11 @@ export const renderCAction = (
   variables: Readonly<Record<string, SemanticVariable>>,
   scope?: CStateScope,
 ): string => {
+  if (action.kind === 'send') {
+    const call = `${cSendFunction(action)}(instance);`;
+    // Once a fault is latched the step is aborted: nothing more is sent.
+    return guardedDivision ? ['if (instance->error_status == SM_ERR_NONE) {', `    ${call}`, '}'].join('\n') : call;
+  }
   const target = variables[action.target];
   if (target === undefined) {
     throw new Error(`action target '${action.target}' is absent from semantic IR`);
@@ -625,7 +634,7 @@ const NO_LATCHED_FAULT = 'if (instance->error_status == SM_ERR_NONE) {';
 const FLOAT32_LIMIT = 3.4028234663852886e38;
 
 const renderArrayAction = (
-  action: ActionNode,
+  action: AssignNode,
   variables: Readonly<Record<string, SemanticVariable>>,
   target: SemanticVariable,
   scope?: CStateScope,

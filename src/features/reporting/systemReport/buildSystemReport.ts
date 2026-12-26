@@ -1119,14 +1119,17 @@ ${groupTable('Requirements not assigned to a block', unassigned)}
     const layerStates = h.states.filter(s => layer.stateIds.includes(s.id));
     if (layerStates.length === 0) html += '<p class="muted">This region has no states.</p>';
     else {
+      // The column exists only where a state has event actions.
+      const onEvent = layerStates.some(s => (s.eventActions?.length ?? 0) > 0);
       html += num.table({
         caption: `States of ${layerLabel(layer)}`,
-        head: ['State', 'Entry', 'During', 'Exit'],
+        head: ['State', 'Entry', 'During', 'Exit', ...(onEvent ? ['On event'] : [])],
         rows: layerStates.map(s => [
           `<strong>${esc(s.name?.trim() || 'Unnamed state')}</strong>${s.autostart ? ' <span class="tag">initial</span>' : ''}`,
           s.entry ? `<code>${esc(s.entry)}</code>` : dash,
           s.during ? `<code>${esc(s.during)}</code>` : dash,
           s.exit ? `<code>${esc(s.exit)}</code>` : dash,
+          ...(onEvent ? [(s.eventActions ?? []).map(item => `<code>on ${esc(item.signalId)}: ${esc(item.action)}</code>`).join('<br>') || dash] : []),
         ]),
       });
     }

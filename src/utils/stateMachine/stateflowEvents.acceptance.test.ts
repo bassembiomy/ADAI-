@@ -115,7 +115,7 @@ describe('EV-4 file and export', () => {
   it('simulation and C agree, also as C90', () => {
     const ops: Op[] = ['tick', { event: 'Coin' }, 'tick', { event: 'Coin' }, { event: 'Push' }, 'tick', 'tick', { event: 'Coin' }, 'tick', { event: 'Push' }, { event: 'Push' }, 'tick', 'tick'];
     const frames = runBoth(eventChart(), ops);
-    expect(new Set(frames.map((f) => f.active)).size).toBeGreaterThan(2);
+    expect(new Set(frames.map((f) => f.active)).size).toBe(2); // the control and the gate always move together
     expect(comparable(execute(join(workspace.directory, 'c90'), { ...eventChart(), verification: { cStandard: 'c90' } }, ops, 'c90'))).toEqual(comparable(frames));
   }, 60_000);
   it('generated unit tests pass, no MISRA finding (no recursion)', () => {

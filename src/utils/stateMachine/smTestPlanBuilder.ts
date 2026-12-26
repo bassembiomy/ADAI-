@@ -1,3 +1,5 @@
+import { cSendFunction, sentPairs } from './smSends';
+import { stateActionLists } from './smStateActions';
 import { isCalibration, isCheckedInput } from './smData';
 import {
   actionExpressions, checkedReferences, nodeReferences, readData, referencesOf, referenceVariable, targetReferences,
@@ -8,6 +10,7 @@ import { expressionChildren, toCIdentifier } from './smExpressions';
 import { coerceTypedValue } from './smTypedValue';
 import { createDrivePlanner } from './smTestDrivePlanner';
 import {
+  sendContract,
   apiContract,
   arithmeticContract,
   configurationSweep,
@@ -480,7 +483,7 @@ export const buildSMTestManifest = (ir: SemanticModel, options: SMTestPlanOption
   };
   const actionVariables = new Set<string>();
   for (const actions of [
-    ...states.flatMap((s) => [s.entryActions, s.duringActions, s.exitActions]),
+    ...states.flatMap(stateActionLists),
     ...sortedTransitions.map((t) => [...t.actions, ...(t.conditionActions ?? [])]),
   ]) {
     for (const action of actions) actionExpressions(action).forEach((value) => collectActionVariables(value, actionVariables));
@@ -596,6 +599,12 @@ export const buildSMTestManifest = (ir: SemanticModel, options: SMTestPlanOption
         });
       });
     });
+  }
+  for (const send of sentPairs(ir)) {
+    const name = cSendFunction(send);
+    contractCase(`SM-TC-ROB-${name.toUpperCase().replace(/_/g, '-')}`, 'robustness',
+      `send(${send.event}, ${ir.states[send.stateId].name}) restores the event; to an inactive receiver does nothing`,
+      sendContract(ir, send), 'TEST-ROB-003', [name]);
   }
   if (usesNewOperators(ir)) {
     const walk = walkOperators(ir);

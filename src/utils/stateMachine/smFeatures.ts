@@ -58,6 +58,14 @@ export const SM_FEATURES: Readonly<Record<string, SMFeature>> = {
     sysmlv2Text: 'the tables are not written; a call is written as documentation text unless the kernel accepts it',
   }),
   'change-detection': supportedEverywhere('Change detection hasChanged', { sysmlv2Text: WRITTEN_AS_DOCUMENTATION }),
+  'state-event-actions': supportedEverywhere('State event actions (on Event:)', {
+    autosar: 'refused: AUTOSAR output of a chart with event actions is not generated (no RTE event port)',
+    sysmlv2Text: WRITTEN_AS_DOCUMENTATION,
+  }),
+  send: supportedEverywhere('Directed event send(Event, State)', {
+    autosar: 'refused: AUTOSAR output of a chart that sends events is not generated',
+    sysmlv2Text: WRITTEN_AS_DOCUMENTATION,
+  }),
   'math-functions': supportedEverywhere('Math functions min, max, floor, ceil, round, pow, atan2, tan, log', {
     sysmlv2Text: WRITTEN_AS_DOCUMENTATION,
   }),
@@ -69,13 +77,17 @@ const TEXT_PATTERNS: ReadonlyArray<[string, RegExp]> = [
   // after(n) without a unit is the old trigger of internal transitions and time events.
   ['temporal-operators', /\b(?:before|every|temporalCount|elapsed)\s*\(|\bafter\s*\(\s*[^(),]*,/],
   ['state-queries', /\bin\s*\(/],
+  ['send', /\bsend\s*\(/],
   ['change-detection', /\bhasChanged(?:From|To)?\s*\(/],
   ['math-functions', new RegExp(`\\b(?:${NEW_FUNCTIONS.join('|')})\\s*\\(`)],
 ];
 
 interface FeatureChart {
   requiredFeatures?: readonly string[];
-  states?: ReadonlyArray<{ entry?: string; during?: string; exit?: string; internalTransitions?: string }>;
+  states?: ReadonlyArray<{
+    entry?: string; during?: string; exit?: string; internalTransitions?: string;
+    eventActions?: ReadonlyArray<{ signalId?: string; action?: string }>;
+  }>;
   transitions?: ReadonlyArray<Partial<TransitionData>>;
   hilConfig?: { mappings?: ReadonlyArray<{ conversionExpr?: string }> };
   variables?: ReadonlyArray<{ scope?: string; minimum?: number; maximum?: number; enumType?: string; size?: readonly number[] }>;
@@ -96,6 +108,7 @@ const withoutComments = (text: string): string => text.replace(/\/\*[\s\S]*?\*\/
  */
 export const withoutNewExpressionWords = (text: string): string => text
   .replace(/\bin\s*\([^()]*\)/g, ' true ')
+  .replace(/\bsend\s*\([^()]*\)/g, ' ')
   .replace(/[^]+/, withoutEnumLiterals)
   .replace(/\b(?:before|after|every|temporalCount|elapsed)\s*\(([^()]*)\)/g,
     (_match, args: string) => `(${args.replace(/\b(?:tick|msec|sec)\b/g, ' ')})`)
@@ -113,6 +126,8 @@ export const requiredFeaturesOf = (chart: FeatureChart): string[] => {
   const found = new Set<string>();
   for (const state of chart.states ?? []) {
     texts.push(state.entry ?? '', state.during ?? '', state.exit ?? '', state.internalTransitions ?? '');
+    texts.push(...(state.eventActions ?? []).map((item) => item.action ?? ''));
+    if ((state.eventActions?.length ?? 0) > 0) found.add('state-event-actions');
   }
   for (const transition of chart.transitions ?? []) {
     texts.push(transition.condition ?? '', transition.action ?? '', transition.conditionAction ?? '');

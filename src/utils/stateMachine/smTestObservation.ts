@@ -1,3 +1,4 @@
+import { allStateActions } from './smStateActions';
 import { variableValue } from './smOperatorWalk';
 /**
  * Full observation of a driven test case: after its last operation everything the reference interpreter knows is
@@ -162,7 +163,7 @@ export const createValuePresetter = (ir: SemanticModel) => {
   for (const c of ir.changeTriggers ?? []) variablesOf(c.expression, guards);
   const inputs = new Set(ir.ioMappings.filter((m) => m.direction === 'read').map((m) => m.variableId));
   const targets = [...new Set([
-    ...Object.values(ir.states).flatMap((s) => [...s.entryActions, ...s.duringActions, ...s.exitActions]),
+    ...Object.values(ir.states).flatMap(allStateActions),
     ...Object.values(ir.transitions).flatMap((t) => [...t.actions, ...(t.conditionActions ?? [])]),
   ].flatMap((action) => targetReferences(ir.variables, action).slice(0, 16)))]
     .filter((id) => referenceVariable(ir.variables, id) !== undefined && !guards.has(id) && !inputs.has(id))

@@ -1,3 +1,4 @@
+import { mapStateActionTexts, stateActionSources } from './smStateActions';
 /** Edits of enumeration types and of data settings that keep the chart consistent (names are referenced as text). */
 import type { EnumTypeDef, StateData, TransitionData, VariableDef, VariableScope, VariableType } from '../../types/sm_types';
 import { formatArrayInitial, initialTexts } from './smArrays';
@@ -27,10 +28,7 @@ const renameReferences = (chart: EnumChart, type: string, literal: string | null
   return {
     ...chart,
     states: chart.states.map((state) => ({
-      ...state,
-      entry: apply(state.entry ?? ''),
-      during: apply(state.during ?? ''),
-      exit: apply(state.exit ?? ''),
+      ...mapStateActionTexts(state, apply),
       ...(state.internalTransitions === undefined ? {} : { internalTransitions: apply(state.internalTransitions) }),
     })),
     transitions: chart.transitions.map((transition) => ({
@@ -76,7 +74,7 @@ export const enumUse = (chart: EnumChart, type: string, literal?: string): strin
   const pattern = new RegExp(`(?<![\\w.])${type}\\s*\\.\\s*${literal ?? '[A-Za-z_]'}${literal === undefined ? '' : '(?!\\w)'}`);
   const variable = chart.variables.find((item) => (literal === undefined ? item.enumType === type : pattern.test(item.initialValue)));
   if (variable !== undefined) return `variable '${variable.name}'`;
-  const state = chart.states.find((item) => [item.entry, item.during, item.exit, item.internalTransitions]
+  const state = chart.states.find((item) => [...stateActionSources(item), item.internalTransitions]
     .some((text) => pattern.test(text ?? '')));
   if (state !== undefined) return `state '${state.name}'`;
   const transition = chart.transitions.find((item) => [item.condition, item.action, item.conditionAction, item.trigger?.expression]

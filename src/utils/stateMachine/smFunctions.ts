@@ -1,3 +1,4 @@
+import { allStateActions } from './smStateActions';
 /**
  * Graphical functions and truth tables (plan 2026-12-25, WP-4): what the parser, the validator, the interpreter, the C
  * generator and the test generation share. A call has no side effect: a function reads chart data and writes only its
@@ -43,8 +44,7 @@ export const calledIn = (expression: ExpressionNode): string[] =>
   expressionNodes(expression).flatMap((node) => (node.kind === 'userCall' ? [node.name] : []));
 
 const chartExpressionsOf = (ir: SemanticModel): ExpressionNode[] => [
-  ...Object.values(ir.states).flatMap((state) => [...state.entryActions, ...state.duringActions, ...state.exitActions]
-    .flatMap(actionExpressions)),
+  ...Object.values(ir.states).flatMap(allStateActions).flatMap(actionExpressions),
   ...Object.values(ir.transitions).flatMap((transition) =>
     [transition.guard, ...[...transition.actions, ...(transition.conditionActions ?? [])].flatMap(actionExpressions)]),
   ...(ir.changeTriggers ?? []).map((change) => change.expression),

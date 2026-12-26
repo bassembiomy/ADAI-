@@ -225,6 +225,9 @@ import { RequirementAssignmentsPanel } from './components/trmSim/RequirementAssi
 import { elementSimTargets } from './engine/trmSim/elementSimTargets';
 import { smRequirementLinks } from './engine/trmSim/smRequirementLinks';
 import { createSimulationEventQueue, listChartSimulationEvents } from './components/statemachine/simulationEventQueue';
+import { EventActionSettings } from './components/statemachine/EventActionSettings';
+import { chartEventNames } from './utils/stateMachine/smStateActions';
+import { renameStateInSends } from './utils/stateMachine/smStateRename';
 import { CallTriggerOperationSelect } from './components/statemachine/CallTriggerOperationSelect';
 import { TransitionTimerFields } from './components/statemachine/TransitionTimerFields';
 import { unknownFeaturesOf, unsupportedFeatureMessage, withoutNewExpressionWords, withRequiredFeatures } from './utils/stateMachine/smFeatures';
@@ -8262,6 +8265,7 @@ const ADIA = () => {
       checkUnsafeArithmetic(s.entry, `State '${s.name}' Entry`, s.id);
       checkUnsafeArithmetic(s.during, `State '${s.name}' During`, s.id);
       checkUnsafeArithmetic(s.exit, `State '${s.name}' Exit`, s.id);
+      s.eventActions?.forEach(item => checkUnsafeArithmetic(item.action, `State '${s.name}' On ${item.signalId}`, s.id));
 
       if (/\s/.test(s.name)) {
         newErrors.push({
@@ -9414,6 +9418,16 @@ const ADIA = () => {
       });
     }
   }, [layers, states]);
+
+  /** The chart as it was before the state name was typed: `send(Event, State)` follows the new name from there. */
+  const sendRenameRef = useRef<{ id: string; states: StateData[]; transitions: TransitionData[]; layers: Layer[] } | null>(null);
+  const renameState = (id: string, name: string) => {
+    if (sendRenameRef.current?.id !== id) sendRenameRef.current = { id, states, transitions, layers };
+    const patches = renameStateInSends(sendRenameRef.current, id, name);
+    if (patches.states.size > 0) setStates(prev => prev.map(s => ({ ...s, ...patches.states.get(s.id) })));
+    if (patches.transitions.size > 0) setTransitions(prev => prev.map(t => ({ ...t, ...patches.transitions.get(t.id) })));
+    updateState(id, { name });
+  };
 
   const applyNonStateTransaction = useCallback((transaction: import('./services/sysmlTransactionAdapter').LegacySysmlDeletionResult, ids: string[]) => {
     const idSet = new Set(ids);
@@ -14022,6 +14036,15 @@ const ADIA = () => {
               exit: {state.exit.slice(0, 20)}{state.exit.length > 20 ? '...' : ''}
             </text>
           )}
+
+          {state.eventActions?.slice(0, 3).map((item, i) => {
+            const line = `on ${item.signalId}: ${item.action}`;
+            return (
+              <text key={i} x={8} y={84 + i * 12} fill="#888" fontSize={9} fontFamily="monospace">
+                {line.slice(0, 28)}{line.length > 28 ? '...' : ''}
+              </text>
+            );
+          })}
         </g>
       );
     });
@@ -18145,7 +18168,8 @@ const ADIA = () => {
                       <Label>State Name</Label>
                       <Input data-help-feature="app-state-name" data-help-source="src/App.tsx"
                         value={selectedState.name}
-                        onChange={(e) => updateState(selectedState.id, { name: e.target.value })}
+                        onFocus={() => { sendRenameRef.current = null; }}
+                        onChange={(e) => renameState(selectedState.id, e.target.value)}
                         className={`mt-1 ${hasNameError ? 'border-red-500 ring-red-500 focus-visible:ring-red-500' : ''}`}
                       />
                     </div>
@@ -18497,6 +18521,12 @@ const ADIA = () => {
                       className={`w-full h-20 min-h-[4rem] bg-[#1a1a1a] border rounded text-sm font-mono text-[#e0e0e0] p-2 mt-1 resize-y focus:outline-none focus:ring-1 ${hasExitError ? 'border-red-500 focus:ring-red-500' : 'border-[#333] focus:ring-[#f97316]'}`}
                     />
                   </div>
+
+                  <EventActionSettings data-help-feature="app-state-eventActions" data-help-source="src/App.tsx"
+                    eventActions={selectedState.eventActions}
+                    events={chartEventNames(states, transitions, signalNames)}
+                    onChange={(next) => updateState(selectedState.id, { eventActions: next })}
+                  />
 
                   <RequirementAssignmentsPanel
                     repository={canonicalSysmlRepository}

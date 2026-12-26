@@ -267,5 +267,5 @@ test('WP-6 an event action of a state', async ({ page }, info) => {
   expect(saved).toMatch(/requiredFeatures[^\]]*state-event-actions/);
   await expect(canvas.getByText(/on Coin/)).toBeVisible();
   await generated(page, 'production/sm_config.h');
-  await expect(page.getByText(/SM_EVT_SIG_Coin/).first()).toBeVisible();
+  await expect(page.getByText(/SM_EVT_SIG_COIN/).first()).toBeVisible();
 });

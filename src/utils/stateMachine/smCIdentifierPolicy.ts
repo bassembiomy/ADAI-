@@ -143,7 +143,7 @@ export function cDataMemberName(variableName: string): string {
 }
 
 /** The one builder of a state action function name: `<enum>_Entry` / `_Exit` / `_During`, limited as a whole to 63 characters. */
-export function cStateActionSymbol(enumName: string, phase: 'Entry' | 'Exit' | 'During'): string {
+export function cStateActionSymbol(enumName: string, phase: 'Entry' | 'Exit' | 'During' | `On_${number}`): string {
   return limitCIdentifierLength(`${enumName}_${phase}`);
 }
 

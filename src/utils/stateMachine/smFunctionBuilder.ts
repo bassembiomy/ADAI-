@@ -2,7 +2,7 @@
 import type { SMFunctionData, SMFunctionDef } from '../../types/sm_types';
 import { cDataMemberName } from './smCIdentifierPolicy';
 import {
-  markIntegerDivision, parseActions, parseCondition, type ActionNode, type FunctionSignatures, type SymbolReference,
+  markIntegerDivision, parseActions, parseCondition, isAssign, type AssignNode, type FunctionSignatures, type SymbolReference,
 } from './smExpressions';
 import type { LiteralResolver } from './smData';
 import { getTypeBounds } from './smTypedValue';
@@ -47,8 +47,9 @@ export const buildFunction = (
     annotateElements(node, chartVariables);
     return node;
   };
-  const actions = (source: string): ActionNode[] => {
-    const list = parseActions(source, symbols, undefined, resolveLiteral, signatures);
+  const actions = (source: string): AssignNode[] => {
+    // A function cannot send (smFunctionValidator).
+    const list = parseActions(source, symbols, undefined, resolveLiteral, signatures).filter(isAssign);
     list.forEach((action) => actionExpressions(action).forEach((value) => {
       markIntegerDivision(value, isInteger);
       annotateElements(value, chartVariables);

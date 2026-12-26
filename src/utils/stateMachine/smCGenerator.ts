@@ -17,6 +17,9 @@ import {
   byFlowOrder, completesPath, flowLoops, segmentsOfJunction, SM_FLOW_LIMIT, usesFlowEvaluation, type FlowLoops,
 } from './smFlow';
 import { dropSettledFaultTests } from './smCSettledFaultTests';
+import type { SendNode } from './smExpressions';
+import { cSendFunction, sentEventEnum, sentPairs } from './smSends';
+import { allStateActions, stateActionLists } from './smStateActions';
 import { calledFunctions, functionExpressions, functionModel, functionsCanLoop } from './smFunctions';
 import type { SemanticFunction } from './smSemanticModel';
 import {
@@ -308,7 +311,8 @@ const analyzeFaultSites = (ir: SemanticModel): FaultSites => {
   const changes = (ir.changeTriggers ?? []).some((change) => divides(change.expression));
   const stateRoots = (stateId: string): SemanticTransition[] => (ir.transitionsBySource[stateId] ?? [])
     .map((id) => ir.transitions[id]);
-  const stepLatches = (state: SemanticState): boolean => state.xBridges !== null || latching(state.duringActions);
+  const stepLatches = (state: SemanticState): boolean => state.xBridges !== null || latching(state.duringActions)
+    || (state.eventActions ?? []).some((item) => latching(item.actions));
   const ownLatches = (state: SemanticState): boolean => stepLatches(state)
     || latching(state.entryActions) || latching(state.exitActions)
     || state.childLayerIds.some((layerId) => defaultLatches(ir.layers[layerId]))
@@ -1812,7 +1816,8 @@ const renderStateStep = (core: CoreFunctions, state: SemanticState): string => {
   const fault = core.faults.any;
   const latches = (actions: SemanticState['entryActions']): boolean =>
     actions.some((action) => isLatchingCall(renderCAction(action, ir.variables)));
-  const duringCanFault = latches(state.duringActions);
+  const eventActions = state.eventActions ?? [];
+  const duringCanFault = latches(state.duringActions) || eventActions.some((item) => latches(item.actions));
 
   const children = joinCode(...state.childLayerIds.map((layerId) => {
     const execute = core.executeLayer(layerId);
@@ -1850,9 +1855,15 @@ const renderStateStep = (core: CoreFunctions, state: SemanticState): string => {
     );
   }
 
-  const during = state.duringActions.length > 0
-    ? `${cStateActionSymbol(stateNode(ir, state.id), 'During')}(instance);`
-    : '';
+  // The during action, then the event actions of the event of this wake-up.
+  const during = joinCode(
+    state.duringActions.length > 0 ? `${cStateActionSymbol(stateNode(ir, state.id), 'During')}(instance);` : null,
+    ...eventActions.map((item, at) => (item.actions.length === 0 ? null : joinCode(
+      `if (instance->current_event == ${item.eventEnum}) {`,
+      `    ${cStateActionSymbol(stateNode(ir, state.id), `On_${at + 1}`)}(instance);`,
+      '}',
+    ))),
+  );
   let rest: string;
   if (state.xBridges === null) {
     rest = joinCode(during, unlessFaulted(duringCanFault && inner.length > 0, afterDuring));
@@ -1881,6 +1892,28 @@ const renderStateStep = (core: CoreFunctions, state: SemanticState): string => {
   if (flowOuter !== null) outerChain = joinCode('{', indentBlock(joinCode(flowOuter.prelude, outerChain), '    '), '}');
   const body = unlessFaulted(fault && core.faults.executed(state.id), outerChain);
   return body.includes('if (sm_stay) {') ? joinCode('bool sm_stay = true;', body) : body;
+};
+
+/**
+ * `send(Event, State)`: the receiver handles the event as an event wake-up handles that state, then the event (or tick)
+ * of the sender is back. An inactive receiver gets nothing. The sends form no cycle (smSends), so nothing recurses.
+ */
+const renderSendFunction = (core: CoreFunctions, send: SendNode): string => {
+  const execute = core.executeState(send.stateId);
+  return lines(
+    `/* send(${cCommentText(send.event)}, ${cCommentText(core.ir.states[send.stateId].name)}) */`,
+    `void ${cSendFunction(send)}(ADIA_Instance_t *instance)`,
+    '{',
+    execute === null ? '    (void)instance;' : lines(
+      `    if (instance->state_active[${stateIndex(core.ir, send.stateId)}]) {`,
+      '        const SM_Event_t sm_previous = instance->current_event;',
+      `        instance->current_event = ${sentEventEnum(send)};`,
+      `        ${execute}(instance);`,
+      '        instance->current_event = sm_previous;',
+      '    }',
+    ).trimEnd(),
+    '}',
+  );
 };
 
 const traceRequirementsSuffix = (ir: SemanticModel, id: string): string => {
@@ -1934,7 +1967,7 @@ const renderErrorTail = (ir: SemanticModel): string[] => {
 const usesIndexErrors = (ir: SemanticModel): boolean => {
   if (!usesArrays(ir)) return false;
   const actions = [
-    ...Object.values(ir.states).flatMap((state) => [...state.entryActions, ...state.duringActions, ...state.exitActions]),
+    ...Object.values(ir.states).flatMap(allStateActions),
     ...Object.values(ir.transitions).flatMap((transition) => [...transition.actions, ...(transition.conditionActions ?? [])]),
     ...calledFunctions(ir).flatMap((item) => [...item.decisions.flatMap((decision) => decision.actions),
       ...Object.values(item.transitions).flatMap((transition) => transition.conditionActions ?? [])]),
@@ -2216,6 +2249,9 @@ export const renderCoreHeader = (
     ...((ir?.events ?? []).length > 0
       ? [documented('Executes one event wake-up.', 'SM_Error_t SM_Dispatch(ADIA_Instance_t *instance, SM_Event_t event);')]
       : []),
+    ...(ir === undefined ? [] : sentPairs(ir).map((send) => documented(
+      'send() of the chart: the receiver handles the event at once. Called by the chart itself.',
+      `void ${cSendFunction(send)}(ADIA_Instance_t *instance);`))),
     documented('Writes the mapped model variables to the output channels.',
       'SM_Error_t SM_WriteOutputs(ADIA_Instance_t *instance);'),
     documented('SM_ReadInputs() followed by SM_WriteOutputs().', 'SM_Error_t SM_Sync_IO(ADIA_Instance_t *instance);'),
@@ -2282,11 +2318,18 @@ export const renderCoreHeader = (
   );
 };
 
-const userActions = (state: SemanticState): Array<{ suffix: 'Entry' | 'During' | 'Exit'; label: string; actions: SemanticState['entryActions'] }> => [
-  { suffix: 'Entry' as const, label: 'entry', actions: state.entryActions },
+const userActions = (state: SemanticState): Array<{
+  suffix: 'Entry' | 'During' | 'Exit' | `On_${number}`; label: string; actions: SemanticState['entryActions'];
+}> => [
+  { suffix: 'Entry' as const, label: `entry:${stateActionLabel(state)}`, actions: state.entryActions },
   // A terminal state is never executed.
-  { suffix: 'During' as const, label: 'during', actions: state.terminal ? [] : state.duringActions },
-  { suffix: 'Exit' as const, label: 'exit', actions: state.exitActions },
+  { suffix: 'During' as const, label: `during:${stateActionLabel(state)}`, actions: state.terminal ? [] : state.duringActions },
+  { suffix: 'Exit' as const, label: `exit:${stateActionLabel(state)}`, actions: state.exitActions },
+  ...(state.eventActions ?? []).map((item, at) => ({
+    suffix: `On_${at + 1}` as const,
+    label: `on:${stateActionLabel(state)}:${item.eventEnum.replace(/^SM_EVT_SIG_/, '')}`,
+    actions: item.actions,
+  })),
 ].filter((item) => item.actions.length > 0);
 
 /**
@@ -2363,7 +2406,7 @@ const renderUserLogicBody = (ir: SemanticModel): string => lines(
     ...userActions(state).map(({ suffix, label, actions }) => lines(
       `void ${cStateActionSymbol(stateNode(ir, state.id), suffix)}(ADIA_Instance_t *instance)`,
       '{',
-      renderActions(ir, actions, `${label}:${stateActionLabel(state)}`, '    ', state.id),
+      renderActions(ir, actions, label, '    ', state.id),
       '}',
     )),
   ])),
@@ -3035,7 +3078,7 @@ const conversions = (ir: SemanticModel): Array<{
  */
 export const modelNeedsGuardedArithmetic = (ir: SemanticModel): boolean => {
   const actions = [
-    ...Object.values(ir.states).flatMap((state) => [...state.entryActions, ...state.duringActions, ...state.exitActions]),
+    ...Object.values(ir.states).flatMap(allStateActions),
     ...Object.values(ir.transitions).flatMap((transition) => [...transition.actions, ...(transition.conditionActions ?? [])]),
   ];
   return modelHasDivision(ir)
@@ -3051,7 +3094,7 @@ export const modelNeedsGuardedArithmetic = (ir: SemanticModel): boolean => {
 
 export const modelHasDivision = (ir: SemanticModel): boolean => {
   const actions = [
-    ...Object.values(ir.states).flatMap((state) => [...state.entryActions, ...state.duringActions, ...state.exitActions]),
+    ...Object.values(ir.states).flatMap(allStateActions),
     ...Object.values(ir.transitions).flatMap((transition) => [...transition.actions, ...(transition.conditionActions ?? [])]),
   ];
   return actions.some((action) => actionExpressions(action).some(expressionHasDivision))
@@ -3136,9 +3179,12 @@ export const renderCoreSource = (
     ).trimEnd();
   const rootEnter = core.enterLayer(rootLayer.id);
   const rootExecute = core.executeLayer(rootLayer.id);
+  const senders = sentPairs(ir).map((send) => renderSendFunction(core, send));
+  core.definitions.push(...senders);
   pruneUnreached(core.definitions, [
     ...[rootExit, rootEnter, rootExecute].map((name) => (name === null ? '' : `${name}(`)),
     faultEntry,
+    ...senders,
   ]);
   const changeTriggers = ir.changeTriggers ?? [];
   const changeHelpers = changeTriggers.length === 0
@@ -3614,18 +3660,55 @@ export const renderTestingReport = (
 ): string =>
   renderSemanticTestingReport(analyzeSemanticModel(ir), evidence, ir);
 
+/** Something a receiver runs while it handles an event can latch a fault. */
+const receiverLatches = (ir: SemanticModel, receiverId: string): boolean => {
+  const states = descendantsOfState(ir, receiverId);
+  const latching = (actions: SemanticState['entryActions']): boolean =>
+    actions.some((action) => isLatchingCall(renderCAction(action, ir.variables)));
+  const transitionLatches = (transition: SemanticTransition): boolean => latching(transition.actions)
+    || latching(transition.conditionActions ?? []) || conditionCanFault(renderCExpression(transition.guard, ir.variables));
+  const segments = (roots: readonly string[]): SemanticTransition[] => {
+    const reached = new Set(roots);
+    for (const id of reached) {
+      const next = ir.transitions[id];
+      if (next.destinationKind === 'junction') (ir.transitionsBySource[next.destinationStateId] ?? []).forEach((item) => reached.add(item));
+    }
+    return [...reached].map((id) => ir.transitions[id]);
+  };
+  return states.some((state) => state.xBridges !== null
+    || latching(allStateActions(state))
+    || segments(ir.transitionsBySource[state.id] ?? []).some(transitionLatches)
+    || (usesFlowEvaluation(ir) && flowGraph(ir, phaseRoots(ir, state.id, 'outer'), state.id).limited)
+    || (usesFlowEvaluation(ir) && flowGraph(ir, phaseRoots(ir, state.id, 'inner'), state.id).limited)
+    || state.childLayerIds.some((layerId) => {
+      const layer = ir.layers[layerId];
+      return layer.defaultEntryKind === 'junction' && layer.defaultEntryId !== null
+        && (!hasUnconditionalDefaultPath(ir, layer.defaultEntryId)
+          || segments(ir.transitionsBySource[layer.defaultEntryId] ?? []).some(transitionLatches)
+          || (usesFlowEvaluation(ir) && flowGraph(ir, segmentsOfJunction(ir, layer.defaultEntryId, true), undefined).limited));
+    }));
+};
+
 export const generateCArtifacts = (
   ir: SemanticModel,
   options: CGeneratorOptions = {},
 ): CGeneratorResult => {
   const newOperators = usesNewOperators(ir);
-  const result = withStoreProof(newOperators, () => withGuardedDivision(modelNeedsGuardedArithmetic(ir), () => {
+  const guarded = modelNeedsGuardedArithmetic(ir);
+  const result = withStoreProof(newOperators, () => withGuardedDivision(guarded, () => {
     // Callees first: a function latches by what it does itself or through one it calls.
     latchingFunctions = [];
     for (const item of calledFunctions(ir)) {
       const { code } = renderFunction(ir, item, true);
       const body = code.slice(code.indexOf('{'));
       if (isLatchingCall(body) || body.includes('SM_ERR_FLOW_LIMIT')) latchingFunctions = [...latchingFunctions, cFunctionName(item.name)];
+    }
+    // A send latches what its receiver can latch; a receiver may send on, so this is repeated until nothing changes.
+    const pairs = sentPairs(ir);
+    for (let found = guarded; found;) {
+      const added = pairs.filter((send) => !latchingFunctions.includes(cSendFunction(send)) && receiverLatches(ir, send.stateId));
+      latchingFunctions = [...latchingFunctions, ...added.map(cSendFunction)];
+      found = added.length > 0;
     }
     try {
       return generateCArtifactsUnguarded(ir, options);

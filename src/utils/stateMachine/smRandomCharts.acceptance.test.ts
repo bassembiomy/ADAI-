@@ -27,7 +27,7 @@ const DATA = {
 interface Chart { model: ReturnType<typeof M>; ops: Op[] }
 type Any = Record<string, any>;
 
-const randomChart = (seed: number, temporal: boolean, faulting = false, flow = false, data = false): Chart => {
+const randomChart = (seed: number, temporal: boolean, faulting = false, flow = false, data = false, sends = false): Chart => {
   let state = seed;
   const r = (n: number): number => { state = (Math.imul(state, 1103515245) + 12345) & 0x7fffffff; return (state >> 8) % n; };
   const states: Any[] = []; const layers: Any[] = []; const junctions: Any[] = []; const transitions: Any[] = [];
@@ -124,6 +124,28 @@ const randomChart = (seed: number, temporal: boolean, faulting = false, flow = f
       if (r(3) > 0) transition.conditionAction = ['x = x + 1;', 'z = z + 1;', 'y = (y + 1) % 4; x = x + 2;', 'z = 0;'][r(4)];
     }
   }
+  if (sends) {
+    // Every branch of a parallel layer may tell a later one; the receiver keeps no way out.
+    for (const layer of layers.filter((item) => item.decomposition === 'AND')) {
+      layer.stateIds.slice(1).forEach((receiver: string, at: number) => {
+        const inside = (id: string): boolean => id !== '' && (id === receiver || ancestors(id).includes(receiver));
+        const home = (id: string): string => (id.startsWith('s') ? id : layers.find((item) => item.junctionIds.includes(id))!.parentStateId ?? '');
+        for (let k = transitions.length - 1; k >= 0; k -= 1) {
+          const { sourceId, targetId, isInternal } = transitions[k];
+          if (inside(home(sourceId)) && (!inside(home(targetId)) || (sourceId === receiver && !isInternal))) transitions.splice(k, 1);
+        }
+        const target = states.find((item) => item.id === receiver)!;
+        target.eventActions = [{ signalId: `E${at % 2}`, action: faulting && r(4) === 0 ? 'z = 9 / (x % 7);' : 'z = z + 1;' }];
+        const from = layer.stateIds[r(at + 1)];
+        const senders = states.filter((item) => item.id === from || ancestors(item.id).includes(from));
+        const sender = senders[r(senders.length)];
+        const field = ['entry', 'during', 'exit'][r(3)];
+        sender[field] = `${sender[field]} send(E${at % 2}, ${receiver}); x = x + 1;`;
+        const taken = transitions.find((item) => senders.some((state) => state.id === item.sourceId));
+        if (taken && r(2)) taken.action = `${taken.action} send(E${at % 2}, ${receiver});`;
+      });
+    }
+  }
   const events = [...new Set(transitions.filter((t) => t.trigger?.kind === 'signal').map((t) => t.trigger.signalId as string))];
   const ops: Op[] = Array.from({ length: 25 }, () => (events.length > 0 && r(3) === 0 ? { event: events[r(events.length)] } : 'tick'));
   if (faulting) {
@@ -134,17 +156,18 @@ const randomChart = (seed: number, temporal: boolean, faulting = false, flow = f
       V('bounded', 'int32', '0', { maximum: 60 }), V('mode', 'int32', 'Mode.Off', { enumType: 'Mode' })] : [])], layers, junctions, data ? DATA : {}), ops };
 };
 
-describe.each([['without new features', false, false, false, false], ['with temporal operators, queries and functions', true, false, false, false],
-  ['with new operators, faulting arithmetic and non-finite inputs', true, true, false, false],
-  ['with condition actions and flow charts', false, false, true, false],
-  ['with condition actions, new operators and faults', true, true, true, false],
-  ['with arrays, functions, ranges, enumerations and faults', true, true, true, true]] as const)('random charts %s', (_name, temporal, faulting, flow, data) => {
+describe.each([['without new features', false, false, false, false, false], ['with temporal operators, queries and functions', true, false, false, false, false],
+  ['with new operators, faulting arithmetic and non-finite inputs', true, true, false, false, false],
+  ['with condition actions and flow charts', false, false, true, false, false],
+  ['with condition actions, new operators and faults', true, true, true, false, false],
+  ['with arrays, functions, ranges, enumerations and faults', true, true, true, true, false],
+  ['with event actions, send and new operators', true, false, false, false, true], ['with everything', true, true, true, true, true]] as const)('random charts %s', (_name, temporal, faulting, flow, data, sends) => {
   it(`${COUNT} accepted charts give the same result in simulation and C`, () => {
     let accepted = 0;
     let refused = 0;
     let faulted = 0;
     for (let k = 0; accepted < COUNT; k += 1) {
-      const { model, ops } = randomChart(SEED + k * 7919, temporal, faulting, flow, data);
+      const { model, ops } = randomChart(SEED + k * 7919, temporal, faulting, flow, data, sends);
       if (front(model).ir === undefined) {
         refused += 1; if (process.env.SM_DEBUG) console.log(front(model).errors.slice(0, 2).map((e) => e.message).join(' | '));
         expect(refused, 'too many refused charts: the generator makes invalid ones').toBeLessThan(COUNT + 20);
@@ -152,7 +175,7 @@ describe.each([['without new features', false, false, false, false], ['with temp
       }
       accepted += 1;
       const label = `seed ${SEED + k * 7919}`;
-      const directory = join(workspace.directory, `${data ? 'd' : ''}${flow ? 'c' : ''}${faulting ? 'f' : temporal ? 't' : 'p'}${k}`);
+      const directory = join(workspace.directory, `${sends ? 's' : ''}${data ? 'd' : ''}${flow ? 'c' : ''}${faulting ? 'f' : temporal ? 't' : 'p'}${k}`);
       const simulated = comparable(simulate(model, ops));
       if (simulated.some((frame) => frame.fault)) faulted += 1;
       expect(comparable(execute(directory, model, ops)), label).toEqual(simulated);

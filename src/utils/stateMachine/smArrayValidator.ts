@@ -7,6 +7,7 @@ import { elementSuffix, isValidSize, MAX_ARRAY_ELEMENTS, constantIndex, parseArr
 import {
   expressionChildren, parseActions, parseCondition, parseInternalTransitions, type ActionNode, type ExpressionNode,
 } from './smExpressions';
+import { stateActionSources } from './smStateActions';
 import { functionSignatures } from './smFunctions';
 import type { AnyStateMachineModel, ModelDiagnostic } from './smModel';
 import { getTypeBounds } from './smTypedValue';
@@ -113,6 +114,7 @@ export const validateArrays = (model: AnyStateMachineModel): ModelDiagnostic[] =
       expressionChildren(node).forEach(expression);
     };
     const action = (item: ActionNode): void => {
+      if (item.kind === 'send') return;
       const dimensions = arrayOf(item.target);
       if (item.indices !== undefined) {
         checkElement(item.target, item.indices);
@@ -141,7 +143,7 @@ export const validateArrays = (model: AnyStateMachineModel): ModelDiagnostic[] =
   const none = new Set<string>();
   for (const state of model.states) {
     const check = checkSource(`State '${state.name}'`, state.id, none);
-    for (const source of [state.entry, state.during, state.exit]) {
+    for (const source of stateActionSources(state)) {
       attempt(() => parseActions(source, symbols, (path) => path, resolveLiteral, signatures).forEach(check.action));
     }
     attempt(() => parseInternalTransitions(state.internalTransitions ?? '', symbols, (path) => path, resolveLiteral, signatures)

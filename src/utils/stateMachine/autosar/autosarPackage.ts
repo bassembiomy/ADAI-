@@ -1,4 +1,6 @@
 import type { ErrorItem } from '../../../types/sm_types';
+import { isSend } from '../smExpressions';
+import { allStateActions } from '../smStateActions';
 import { generateCArtifacts, modelHasDivision } from '../smCGenerator';
 import type { LegacyStateMachineModel } from '../smModel';
 import type { SemanticModel } from '../smSemanticModel';
@@ -142,6 +144,18 @@ export const generateAutosarCore = (
     return failure(swc, arrays.map((variable) => makeError(
       'AUTOSAR_ARRAYS_UNSUPPORTED',
       `Variable '${variable.name}' is an array: AUTOSAR output of a chart with arrays is not generated.`,
+    )), warnings);
+  }
+
+  const eventful = Object.values(ir.states).filter((state) => state.eventActions !== undefined
+    || allStateActions(state).some(isSend));
+  const sending = Object.values(ir.transitions).filter(
+    (transition) => [...transition.actions, ...(transition.conditionActions ?? [])].some(isSend),
+  );
+  if (eventful.length > 0 || sending.length > 0) {
+    return failure(swc, [...eventful.map((state) => state.name), ...sending.map((transition) => transition.id)].map((name) => makeError(
+      'AUTOSAR_EVENT_ACTIONS_UNSUPPORTED',
+      `'${name}' has an event action or sends an event: an AUTOSAR component has no RTE event port, and AUTOSAR output of event actions and send is not generated.`,
     )), warnings);
   }
 

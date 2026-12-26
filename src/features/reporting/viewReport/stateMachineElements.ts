@@ -19,6 +19,7 @@ export function buildStateExternalElements(
     if (state.entry?.trim()) details.push(`Entry: ${state.entry.trim()}`);
     if (state.during?.trim()) details.push(`During: ${state.during.trim()}`);
     if (state.exit?.trim()) details.push(`Exit: ${state.exit.trim()}`);
+    for (const item of state.eventActions ?? []) details.push(`On ${item.signalId}: ${item.action.trim()}`);
     for (const transition of transitions.filter(t => t.sourceId === state.id)) {
       const trigger = transition.trigger
         ? (transition.trigger.expression?.trim() || transition.trigger.signalId || transition.trigger.operationId || transition.trigger.kind)

@@ -637,6 +637,7 @@ function stateLines(state: StateData): string[] {
   if (state.entry) lines.push(`entry / ${state.entry}`);
   if (state.during) lines.push(`during / ${state.during}`);
   if (state.exit) lines.push(`exit / ${state.exit}`);
+  for (const item of state.eventActions ?? []) lines.push(`on ${item.signalId} / ${item.action}`);
   return lines;
 }
 

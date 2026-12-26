@@ -188,7 +188,8 @@ export const usesArrays = (ir: { variables: Arrays }): boolean =>
   Object.values(ir.variables).some((variable) => variable.dimensions !== undefined);
 
 /** Every expression an action evaluates: the indices of its target, then the value. */
-export const actionExpressions = (action: ActionNode): ExpressionNode[] => [...(action.indices ?? []), action.value];
+export const actionExpressions = (action: ActionNode): ExpressionNode[] =>
+  (action.kind === 'send' ? [] : [...(action.indices ?? []), action.value]);
 
 const hasCheckedIndex = (ir: SemanticModel, name: string, indices: readonly ExpressionNode[]): boolean => {
   const dimensions = ir.variables[name]?.dimensions;
@@ -200,7 +201,7 @@ export const hasCheckedElement = (ir: SemanticModel, expression: ExpressionNode)
   .some((node) => node.kind === 'element' && hasCheckedIndex(ir, node.name, node.indices));
 
 export const actionHasCheckedIndex = (ir: SemanticModel, action: ActionNode): boolean =>
-  (action.indices !== undefined && hasCheckedIndex(ir, action.target, action.indices))
+  (action.kind === 'assign' && action.indices !== undefined && hasCheckedIndex(ir, action.target, action.indices))
   || actionExpressions(action).some((expression) => hasCheckedElement(ir, expression));
 
 /** Records on every node that names an array how many elements it has, for the walks of the test generation. */
@@ -239,6 +240,7 @@ export const singleReference = (node: ExpressionNode): string | null => {
 
 /** The references an action writes: its target, or the elements it can store. */
 export const targetReferences = (variables: Arrays, action: ActionNode): string[] => {
+  if (action.kind === 'send') return [];
   const dimensions = variables[action.target]?.dimensions;
   if (dimensions === undefined) return [action.target];
   if (action.indices !== undefined) {
@@ -255,7 +257,7 @@ export const indexReferences = (expressions: readonly ExpressionNode[], actions:
   const indices = [
     ...[...expressions, ...actions.flatMap(actionExpressions)].flatMap((expression) => expressionNodes(expression))
       .flatMap((node) => (node.kind === 'element' ? node.indices : [])),
-    ...actions.flatMap((action) => action.indices ?? []),
+    ...actions.flatMap((action) => (action.kind === 'send' ? [] : action.indices ?? [])),
   ];
   return new Set(indices.flatMap((index) => expressionNodes(index)).flatMap(nodeReferences));
 };

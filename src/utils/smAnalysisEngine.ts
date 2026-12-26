@@ -568,7 +568,7 @@ const detectCornerCases = (
   states.forEach((s) => {
     const hasOutgoing = transitions.some((t) => t.sourceId === s.id);
     const hasIncoming = transitions.some((t) => t.targetId === s.id);
-    if ((hasOutgoing || hasIncoming) && !s.entry && !s.exit && !s.during) {
+    if ((hasOutgoing || hasIncoming) && !s.entry && !s.exit && !s.during && !s.eventActions?.length) {
       cases.push({
         id: nextId(),
         category: 'missing_action',
@@ -974,6 +974,9 @@ const projectSemanticModel = (ir: SemanticModel): {
         entry: state.entrySource,
         during: state.duringSource,
         exit: state.exitSource,
+        ...(state.eventActions === undefined ? {} : { eventActions: state.eventActions.map((item) => ({
+          signalId: item.eventEnum.replace(/^SM_EVT_SIG_/, ''), action: item.actionSource,
+        })) }),
         isActive: false,
         color: '',
         parentId: state.parentStateId,

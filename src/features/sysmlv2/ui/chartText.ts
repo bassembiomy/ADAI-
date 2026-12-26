@@ -159,6 +159,7 @@ export function chartLines(input: Chart, clauses: Clause[] = []): string[] {
                 oneLine(state.entry) && `entry: ${oneLine(state.entry)}`,
                 oneLine(state.during) && `during: ${oneLine(state.during)}`,
                 oneLine(state.exit) && `exit: ${oneLine(state.exit)}`,
+                ...(state.eventActions ?? []).map(item => `on ${oneLine(item.signalId)}: ${oneLine(item.action)}`),
                 ...(internal.get(vertex.id) ?? []),
             ].filter(Boolean) as string[] : [`ADIA pseudostate: ${vertex.junction?.type ?? 'junction'}`];
             const body = [...(notes.length ? [note(notes)] : []), ...level(vertex.id)];

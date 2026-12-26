@@ -1,3 +1,4 @@
+import { allStateActions } from './smStateActions';
 import { usesDataFeatures, isCalibration, isCheckedInput, isRangeChecked, outOfRange } from './smData';
 import {
   actionExpressions, checkedReferences, dataReferences, indexReferences, readData, referencesOf, referenceVariable, targetReferences,
@@ -47,7 +48,7 @@ type Value = number | boolean;
 export const variableValue = (value: unknown): Value => (typeof value === 'string' ? Number(value) : value as Value);
 
 const chartExpressions = (ir: SemanticModel): ExpressionNode[] => [
-  ...Object.values(ir.states).flatMap((s) => [...s.entryActions, ...s.duringActions, ...s.exitActions]).flatMap(actionExpressions),
+  ...Object.values(ir.states).flatMap(allStateActions).flatMap(actionExpressions),
   ...Object.values(ir.transitions).flatMap((t) => [t.guard, ...[...t.actions, ...(t.conditionActions ?? [])].flatMap(actionExpressions)]),
   ...(ir.changeTriggers ?? []).map((c) => c.expression),
   ...calledFunctions(ir).flatMap(functionExpressions),
@@ -60,7 +61,7 @@ const MAX_FUNCTION_VALUES = 40;
 const inputMoves = (ir: SemanticModel): Array<[string, Value | string]> => {
   const expressions = chartExpressions(ir);
   const written = new Set([
-    ...Object.values(ir.states).flatMap((s) => [...s.entryActions, ...s.duringActions, ...s.exitActions]),
+    ...Object.values(ir.states).flatMap(allStateActions),
     ...Object.values(ir.transitions).flatMap((t) => [...t.actions, ...(t.conditionActions ?? [])]),
   ].flatMap((a) => targetReferences(ir.variables, a)));
   const decides = new Set<string>();
@@ -70,7 +71,7 @@ const inputMoves = (ir: SemanticModel): Array<[string, Value | string]> => {
   expressions.forEach((e) => variablesOf(e, read));
   // What an index reads decides as a guard does, and the sizes of the arrays are where its values turn.
   const indices = usesArrays(ir) ? indexReferences(expressions, [
-    ...Object.values(ir.states).flatMap((s) => [...s.entryActions, ...s.duringActions, ...s.exitActions]),
+    ...Object.values(ir.states).flatMap(allStateActions),
     ...Object.values(ir.transitions).flatMap((t) => [...t.actions, ...(t.conditionActions ?? [])]),
   ]) : new Set<string>();
   indices.forEach((id) => { decides.add(id); read.add(id); });

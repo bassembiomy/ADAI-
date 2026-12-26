@@ -148,7 +148,7 @@ export const simulate = (model: unknown, ops: readonly Op[]): Frame[] => {
     if (isSaturate(op)) {
       runtime.stateTimersMs[ir.states[op.saturate].activityIndex] = UINT32_MAX;
     } else if (isEvent(op)) {
-      frames.push(frame(dispatchRuntime(runtime, `SM_EVT_SIG_${op.event}`)));
+      frames.push(frame(dispatchRuntime(runtime, `SM_EVT_SIG_${op.event.toUpperCase()}`)));
     } else {
       if (op !== 'tick') {
         for (const [name, value] of Object.entries(op)) runtime.data[variables.find((entry) => entry.name === name)!.id] = value;
@@ -181,7 +181,7 @@ export const execute = (directory: string, model: unknown, ops: readonly Op[], s
   }
   const steps = ops.flatMap((op) => {
     if (isSaturate(op)) return [`  i.state_timers[${ir!.states[op.saturate].enumName}_IDX] = 4294967295U;`];
-    if (isEvent(op)) return [`  frame(SM_Dispatch(&i, SM_EVT_SIG_${op.event}));`];
+    if (isEvent(op)) return [`  frame(SM_Dispatch(&i, SM_EVT_SIG_${op.event.toUpperCase()}));`];
     return [
       ...(op === 'tick' ? [] : Object.entries(op).map(([name, value]) =>
         `  i.data.${variables.find((entry) => entry.name === name)!.cName} = ${cNumber(value)};`)),
