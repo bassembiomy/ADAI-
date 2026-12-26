@@ -150,7 +150,10 @@ atomic subcharts, variable-size data, undirected or recursive broadcasts, Moore 
   now also use arrays, functions, truth tables, ranges and enumerations with faults. IO mappings of arrays are refused.
 - Known before this plan and not caused by it: `smAnalysisEngine.test.ts` "race conditions and timer overflows" fails (also on
   `6617835a`); CI does not run it.
-- Next: WP-6.
+- 2026-12-26 **WP-6 done.** Event actions of states and `send(Event, State)`. A send runs its receiver at once, also from an exit
+  action in the fault reaction. Refused: cycles, receivers that a transition can leave, receivers that do not use the event. AUTOSAR
+  refuses both features. An event that is only sent inside the chart still appears as an external input.
+- Next: WP-7.
 
 ### Design decisions of WP-0 / WP-1
 - Expression nodes keep their shape: `call.argument` stays and further arguments go to an optional `extraArguments`; the
