@@ -191,6 +191,13 @@ describe('FP-4 refused, file and C', () => {
     expect(code).not.toMatch(/>>/);
     expect(files.map((f) => f.content).join('\n')).toMatch(/fixdt\(1, ?16, ?8\)/);
   });
+  it('a comparison the types decide has a warning', () => {
+    const warned = (condition: string) => front(pair([Q('q', 'uint8', 11), Q('r', 'int8', 4)], '', condition)).warnings.join('\n');
+    expect(warned('q >= 3')).toMatch(/'q >= 3' is always false/);
+    expect(warned('r < 8 && q > 0')).toMatch(/'r < 8' is always true/);
+    expect(warned('q != 1')).toMatch(/is always true/);
+    for (const fine of ['q > 0', 'q == 0', 'r < 7', 'q < r', 'q >= 0.1']) expect(warned(fine), fine).not.toMatch(/always/);
+  });
   it('needs the feature', () => {
     expect(requiredFeaturesOf(fixedChart() as never)).toContain('fixed-point');
     expect(requiredFeaturesOf(pair([V('q', 'int16', '0', { fractionLength: 0 })], '') as never)).toEqual([]);
@@ -245,7 +252,9 @@ describe('FP-6 random expressions: the simulation and the C agree', () => {
         if (generate(pair(variables, line)).errors.length === 0) lines.push(line);
       }
       const condition = `${term(1)} ${['<', '<=', '>', '>=', '==', '!='][next(6)]} ${term(1)}`;
-      const guard = generate(pair(variables, '', condition)).errors.length === 0 ? condition : 'x0 > x1';
+      // A comparison the types decide has a warning in ADIA and in a strict C compiler: left out too.
+      const guard = generate(pair(variables, '', condition)).errors.length === 0
+        && !front(pair(variables, '', condition)).warnings.join().includes('is always') ? condition : 'true';
       compared += lines.length;
       try {
         runBoth(pair(variables, lines.join(' '), guard), ['tick', 'tick', 'tick', 'tick']);

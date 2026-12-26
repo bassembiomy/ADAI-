@@ -298,6 +298,25 @@ export const checkFixedExpression = (expression: ExpressionNode, variables: Vari
   }
 };
 
+/** Comparisons whose result the types and scalings alone decide: 'always true' or 'always false', with their text. */
+export const settledComparisons = (expression: ExpressionNode, variables: Variables): string[] =>
+  [...expressionNodes(expression)].flatMap((node) => {
+    if (node.kind !== 'binary' || !COMPARISONS.has(node.operator)) return [];
+    const [left, right] = [kindOf(node.left, variables), kindOf(node.right, variables)];
+    if (left.kind !== 'fixed' || right.kind !== 'fixed') return [];
+    const text = expressionText(node);
+    if (expressionText(node.left) === expressionText(node.right)) {
+      return [`'${text}' is always ${['==', '<=', '>='].includes(node.operator)}: both sides are the same`];
+    }
+    const { a, b } = aligned(left, right);
+    const at = (x: bigint, y: bigint): boolean => compareExact(node.operator, { s: x, f: 0 }, { s: y, f: 0 });
+    const apart = a[1] < b[0] || b[1] < a[0];
+    const equality = node.operator === '==' || node.operator === '!=';
+    const corners = [at(a[0], b[0]), at(a[0], b[1]), at(a[1], b[0]), at(a[1], b[1])];
+    if (equality ? !apart : corners.some((item) => item !== corners[0])) return [];
+    return [`'${text}' is always ${corners[0]}: the values of its data are never on the other side`];
+  });
+
 /** A value and where it is stored: int64 / uint64 and fixed point do not mix there either. */
 export const checkFixedStore = (value: ExpressionNode, target: Data, variables: Variables): void => {
   checkFixedExpression(value, variables);

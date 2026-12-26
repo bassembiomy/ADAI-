@@ -3,7 +3,7 @@ import type { AnyStateMachineModel, ModelDiagnostic } from './smModel';
 import type { SemanticModel, SemanticTransition, SemanticVariable } from './smSemanticModel';
 import {
   checkFixedAction, checkFixedExpression, checkFixedStore, isValidFraction, canHaveFraction, fractionOf,
-  MAX_FRACTION_LENGTH, usesFixedPoint,
+  MAX_FRACTION_LENGTH, settledComparisons, usesFixedPoint,
 } from './smFixedPoint';
 import { allStateActions } from './smStateActions';
 import { functionModel } from './smFunctions';
@@ -58,7 +58,16 @@ export const validateFixedExpressions = (ir: SemanticModel): ModelDiagnostic[] =
   const actions = (list: readonly ActionNode[], variables: Variables, elementId: string, place: string): void =>
     list.forEach((action) => run(elementId, place, () => checkFixedAction(action, variables)));
   const guard = (node: ExpressionNode, variables: Variables, elementId: string, place: string): void =>
-    run(elementId, place, () => checkFixedExpression(node, variables));
+    run(elementId, place, () => {
+      checkFixedExpression(node, variables);
+      for (const text of settledComparisons(node, variables)) {
+        const message = `${place}: ${text}.`;
+        if (!found.has(message)) {
+          diagnostics.push({ code: 'FIXED_COMPARISON_SETTLED', message, elementId, severity: 'warning' });
+        }
+        found.add(message);
+      }
+    });
   const transition = (item: SemanticTransition, variables: Variables, elementId: string, place: string): void => {
     guard(item.guard, variables, elementId, place);
     actions([...(item.conditionActions ?? []), ...item.actions], variables, elementId, place);
