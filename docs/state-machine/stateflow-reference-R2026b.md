@@ -199,3 +199,19 @@ Stateflow, both when Run is entered later and when it is the first state. Its Ra
 state Stateflow starts with 0.5 (one step of the rate), ADIA with 0, because D12 was still kept for the start of the chart. That exception is
 now removed (item 2), and the values of Stateflow are a test (`xbStateMachineAlignment.test.ts`, 3b). The 500-state script was also run
 again: 40 modules same, 66,800 values; its output does not show which version of the script ran.
+
+## The C of Embedded Coder (2026-12-27, not run in MATLAB yet)
+
+`scripts/matlab/adia_embedded_coder_compare.m` draws the 500-state chart again, generates C from it with Embedded Coder (`ert.tlc`, once
+for the computer and once for an ARM Cortex-M with portable word sizes), compiles it and the C of ADIA with the same compiler, and
+compares 167 outputs in 400 ticks. It also lists lines, data bytes, time per step on that computer and the entry functions, and packs
+the generated C, so that both can be compiled for a Cortex-M and their size compared. The C of ADIA is stored in the script;
+`scripts/build_embedded_coder_compare.ts` makes it, `embeddedCoderCompare.acceptance.test.ts` fails when it is out of date.
+
+Checked here: the C of ADIA in the script gives the stored values (167 of 167), and the script runs to its end in Octave with a stand-in
+for the steps of Simulink and Embedded Coder, where it finds a difference that was put in. Drawing between root ports, the options of
+Embedded Coder and the code it generates can only be checked in MATLAB.
+
+Measured on the way, for the C of ADIA (Cortex-M4, `arm-none-eabi-gcc`): the instance of this chart takes 84,752 bytes of RAM, of which
+80,160 are `deep_history[160][501]`, one byte per layer and state. The array exists only in charts with a deep history junction
+(`BLDC_Fan_Inverter` has none: 5,492 bytes; `SM250_Scenario`: 17,688 bytes, 15,060 of them this array). Not changed.
