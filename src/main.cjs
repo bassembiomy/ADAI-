@@ -10,6 +10,10 @@ const { removeLegacyTestShims } = require('./security/hilWorkspaceCleanup.cjs');
 const { evaluateFlashRequest } = require('./security/hilFlashPolicy.cjs');
 const { inspectElf } = require('./security/elfInspector.cjs');
 const asarGuard = require('./security/asarGuard.cjs');
+const requirementAttachments = require('./projectFiles/requirementAttachments.cjs');
+const { registerSysmlv2Ipc } = require('./sysmlv2Kernel/ipc.cjs');
+const { registerToolLinkIpc } = require('./toolLink/ipc.cjs');
+const { registerLibraryShelfIpc } = require('./libraryShelf/ipc.cjs');
 
 // GPU rasterization and zero-copy texture upload for smoother rendering
 app.commandLine.appendSwitch('enable-gpu-rasterization');
@@ -100,6 +104,75 @@ async function verifyOfflineToolchains() {
 configureToolchainPaths(getToolchainsDir());
 
 
+const appIconPath = (process.platform === 'win32' && fs.existsSync(path.join(__dirname, '../icon.ico')))
+  ? path.join(__dirname, '../icon.ico')
+  : path.join(__dirname, '../icon.png');
+
+// Security rules and local parallel windows for every window. Registered before the first one is created, so
+// that window.open from the main window also gets the preload bridge (and with it the SysML v2 kernel).
+app.on('web-contents-created', (event, contents) => {
+  // Prevent navigation to untrusted URLs
+  contents.on('will-navigate', (event, url) => {
+    if (requirementAttachments.kindOfName(url.split(/[?#]/)[0])) {
+      event.preventDefault();
+      console.warn('Blocked navigation to document:', url);
+      return;
+    }
+    const allowed = ['http://localhost:3000', 'http://127.0.0.1:3000', 'file://'];
+    if (app.isPackaged) {
+      if (!url.startsWith('file://')) {
+        event.preventDefault();
+        console.warn('Blocked navigation to:', url);
+      }
+    } else {
+      if (!allowed.some(prefix => url.startsWith(prefix))) {
+        event.preventDefault();
+        console.warn('Blocked navigation to:', url);
+      }
+    }
+  });
+
+  // Window open handler: allow local project workspace urls, deny/externalize others
+  contents.setWindowOpenHandler(({ url }) => {
+    const { shell } = require('electron');
+    const trustedDomains = ['3dexperience.3ds.com', 'iam.3dexperience.3ds.com'];
+    try {
+      const parsed = new URL(url);
+      // PDF/Word attachments open through requirement-attachment-open, never in a window that has the preload bridge.
+      if (parsed.protocol === 'file:' && requirementAttachments.kindOfName(decodeURIComponent(parsed.pathname))) {
+        return { action: 'deny' };
+      }
+
+      // Allow opening new windows for project workspace (development or production local file)
+      const isLocalDev = parsed.origin.startsWith('http://localhost:') || parsed.origin.startsWith('http://127.0.0.1:');
+      const isLocalFile = parsed.protocol === 'file:';
+      if (isLocalDev || isLocalFile) {
+        return {
+          action: 'allow',
+          overrideBrowserWindowOptions: {
+            width: 1400,
+            height: 900,
+            webPreferences: {
+              nodeIntegration: false,
+              contextIsolation: true,
+              enableRemoteModule: false,
+              sandbox: true,
+              preload: path.join(__dirname, 'preload.cjs'),
+            },
+            backgroundColor: "#181818",
+            icon: appIconPath,
+          }
+        };
+      }
+
+      if (trustedDomains.some(d => parsed.hostname.endsWith(d))) {
+        shell.openExternal(url);
+      }
+    } catch {}
+    return { action: 'deny' };
+  });
+});
+
 function createWindow() {
   // Enforce TLS 1.2+ minimum for all session requests
   if (session && session.defaultSession) {
@@ -143,10 +216,6 @@ function createWindow() {
 
   }
 
-  const appIconPath = (process.platform === 'win32' && fs.existsSync(path.join(__dirname, '../icon.ico')))
-    ? path.join(__dirname, '../icon.ico')
-    : path.join(__dirname, '../icon.png');
-
   const win = new BrowserWindow({
     width: 1400,
     height: 900,
@@ -165,6 +234,14 @@ function createWindow() {
   // Load a dev server only when explicitly requested. The default `npm start`
   // path has just rebuilt dist and must load that exact bundle.
   const devServerUrl = process.env.ADIA_DEV_SERVER_URL;
+  // The page holds back closing only while it has typed text that would be lost.
+  win.webContents.on('will-prevent-unload', event => {
+    const choice = dialog.showMessageBoxSync(win, {
+      type: 'warning', buttons: ['Keep editing', 'Close anyway'], defaultId: 0, cancelId: 0,
+      message: 'Some SysML v2 text has not been applied to the model and will be lost.',
+    });
+    if (choice === 1) event.preventDefault();
+  });
   if (app.isPackaged) {
     win.webContents.on('devtools-opened', () => {
       win.webContents.closeDevTools();
@@ -179,61 +256,6 @@ function createWindow() {
       console.error('[ADIA] Failed to load current dist/index.html:', err);
     });
   }
-
-  // Global web-contents-created handler to apply security rules and allow local parallel windows
-  app.on('web-contents-created', (event, contents) => {
-    // Prevent navigation to untrusted URLs
-    contents.on('will-navigate', (event, url) => {
-      const allowed = ['http://localhost:3000', 'http://127.0.0.1:3000', 'file://'];
-      if (app.isPackaged) {
-        if (!url.startsWith('file://')) {
-          event.preventDefault();
-          console.warn('Blocked navigation to:', url);
-        }
-      } else {
-        if (!allowed.some(prefix => url.startsWith(prefix))) {
-          event.preventDefault();
-          console.warn('Blocked navigation to:', url);
-        }
-      }
-    });
-
-    // Window open handler: allow local project workspace urls, deny/externalize others
-    contents.setWindowOpenHandler(({ url }) => {
-      const { shell } = require('electron');
-      const trustedDomains = ['3dexperience.3ds.com', 'iam.3dexperience.3ds.com'];
-      try {
-        const parsed = new URL(url);
-        
-        // Allow opening new windows for project workspace (development or production local file)
-        const isLocalDev = parsed.origin.startsWith('http://localhost:') || parsed.origin.startsWith('http://127.0.0.1:');
-        const isLocalFile = parsed.protocol === 'file:';
-        if (isLocalDev || isLocalFile) {
-          return {
-            action: 'allow',
-            overrideBrowserWindowOptions: {
-              width: 1400,
-              height: 900,
-              webPreferences: {
-                nodeIntegration: false,
-                contextIsolation: true,
-                enableRemoteModule: false,
-                sandbox: true,
-                preload: path.join(__dirname, 'preload.cjs'),
-              },
-              backgroundColor: "#181818",
-              icon: appIconPath,
-            }
-          };
-        }
-
-        if (trustedDomains.some(d => parsed.hostname.endsWith(d))) {
-          shell.openExternal(url);
-        }
-      } catch {}
-      return { action: 'deny' };
-    });
-  });
 
   // Disable DevTools in production builds — unconditionally to prevent source exposure
   if (app.isPackaged) {
@@ -371,6 +393,30 @@ ipcMain.handle('pattern-store-list', async (_event, filter) => {
     }
   }
   return results.sort((a, b) => a.id.localeCompare(b.id));
+});
+
+// Requirement attachments (PDF / Word copied next to the project)
+ipcMain.handle('requirement-attachment-pick', async (event, { projectPath, reqId } = {}) => {
+  try {
+    const { canceled, filePaths } = await dialog.showOpenDialog({
+      title: 'Attach a PDF or Word file',
+      filters: [{ name: 'PDF / Word', extensions: ['pdf', 'docx', 'doc'] }],
+      properties: ['openFile'],
+    });
+    if (canceled || !filePaths.length) return { ok: false, canceled: true };
+    const attachment = requirementAttachments.pickAttachment({ projectFilePath: typeof projectPath === 'string' ? projectPath : '', reqId: String(reqId ?? ''), sourcePath: filePaths[0] });
+    return { ok: true, attachment };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'Could not attach the file' };
+  }
+});
+
+ipcMain.handle('requirement-attachment-open', async (event, { projectPath, relPath, absPath } = {}) => {
+  const { shell } = require('electron');
+  const full = requirementAttachments.resolveOpenTarget({ projectFilePath: projectPath, relPath, absPath });
+  if (!full || !fs.existsSync(full)) return { ok: false, error: 'The attached file was not found' };
+  const error = await shell.openPath(full);
+  return error ? { ok: false, error } : { ok: true };
 });
 
 // IPC Handlers for Project persistence
@@ -1732,6 +1778,11 @@ ipcMain.handle('local-llm-models', async (_, { baseUrl }) => {
     return { success: false, models: [], error: err.message };
   }
 });
+
+// SysML v2 kernel: one Java process for every window; it and its token live in the main process only.
+registerSysmlv2Ipc({ ipcMain, app, appDir: __dirname });
+registerToolLinkIpc({ ipcMain, app, appDir: __dirname, dialog, BrowserWindow });
+registerLibraryShelfIpc({ ipcMain, app, appDir: __dirname, dialog, BrowserWindow });
 
 ipcMain.handle('sm-verify-generated-c', async (_, payload) => {
   const role = await getCurrentRole();

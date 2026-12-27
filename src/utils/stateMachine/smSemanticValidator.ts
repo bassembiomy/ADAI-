@@ -1,4 +1,19 @@
+import { getTypeBounds } from './smTypedValue';
+import { fractionOf, roundToFraction } from './smFixedPoint';
 import { cDataMemberName } from './smCIdentifierPolicy';
+import { isTrivialGuard } from './smPseudostateRules';
+import {
+  eventEnumName,
+  parseTimeTrigger,
+  resolveEventName,
+  unwrapChangeExpression,
+} from './smEventTriggers';
+import { panelTimerMs } from './smTiming';
+import { createLiteralResolver, isReadOnlyData } from './smData';
+import { validateDataScope } from './smDataValidator';
+import { functionSignatures } from './smFunctions';
+import { validateFunctions } from './smFunctionValidator';
+import { resolveCallTriggerOperation } from './smCallTriggerOperations';
 import type {
   JunctionData,
   StateData,
@@ -8,10 +23,20 @@ import {
   type ActionNode,
   type ExpressionNode,
   parseActions,
+  isAssign,
   parseCondition,
   parseInternalTransitions,
+  createStateResolver,
+  expressionChildren,
+  expressionNodes,
+  temporalLimitMs,
+  temporalOperatorName,
+  type StateResolver,
   toCIdentifier,
 } from './smExpressions';
+import { actionExpressions } from './smArrays';
+import { validateArrays } from './smArrayValidator';
+import { requiredFeaturesOf } from './smFeatures';
 import type {
   AnyStateMachineModel,
   ModelDiagnostic,
@@ -93,13 +118,29 @@ const validateXBridges = (
   return diagnostics;
 };
 
-type SemanticValueType = 'boolean' | 'number';
+type SemanticValueType = 'boolean' | 'number' | `enum:${string}`;
+
+const valueTypeOf = (variable: { type: string; enumType?: string }): SemanticValueType =>
+  (variable.enumType !== undefined ? `enum:${variable.enumType}` : variable.type === 'bool' ? 'boolean' : 'number');
+
+/** What a type refusal adds when an enumeration is involved. */
+const enumHint = (expressions: readonly ExpressionNode[], symbolTypes: ReadonlyMap<string, SemanticValueType>): string => {
+  const names = new Set(expressions.flatMap((expression) => expressionNodes(expression)).flatMap((node) => {
+    if (node.kind === 'literal') return node.enumType === undefined ? [] : [node.enumType];
+    if (node.kind !== 'variable' && node.kind !== 'changed') return [];
+    const type = symbolTypes.get(node.name);
+    return type?.startsWith('enum:') === true ? [type.slice(5)] : [];
+  }));
+  return names.size === 0 ? ''
+    : ` An enumeration (${[...names].join(', ')}) is only assigned, and compared with == or != to a value of the same type.`;
+};
 
 const inferExpressionType = (
   expression: ExpressionNode,
   symbolTypes: ReadonlyMap<string, SemanticValueType>,
 ): SemanticValueType | null => {
   if (expression.kind === 'literal') {
+    if (expression.enumType !== undefined) return `enum:${expression.enumType}`;
     return typeof expression.value === 'boolean' ? 'boolean' : 'number';
   }
   if (expression.kind === 'variable') {
@@ -113,8 +154,30 @@ const inferExpressionType = (
     return operand === 'number' ? 'number' : null;
   }
   if (expression.kind === 'call') {
-    const arg = inferExpressionType(expression.argument, symbolTypes);
-    return arg === 'number' ? 'number' : null;
+    return expressionChildren(expression).every((argument) => inferExpressionType(argument, symbolTypes) === 'number')
+      ? 'number'
+      : null;
+  }
+  if (expression.kind === 'element') {
+    return expression.indices.every((index) => inferExpressionType(index, symbolTypes) === 'number')
+      ? symbolTypes.get(expression.name) ?? null
+      : null;
+  }
+  if (expression.kind === 'userCall') {
+    return expression.args.every((argument, index) => inferExpressionType(argument, symbolTypes)
+      === (expression.inputTypes[index] === 'bool' ? 'boolean' : 'number'))
+      ? (expression.type === 'bool' ? 'boolean' : 'number')
+      : null;
+  }
+  if (expression.kind === 'temporal') {
+    return expression.operator === 'count' || expression.operator === 'elapsed' ? 'number' : 'boolean';
+  }
+  if (expression.kind === 'stateActive') return 'boolean';
+  if (expression.kind === 'changed') {
+    const watched = symbolTypes.get(expression.name) ?? null;
+    return expressionChildren(expression).every((value) => inferExpressionType(value, symbolTypes) === watched)
+      ? 'boolean'
+      : null;
   }
   if (expression.kind === 'binary') {
     const left = inferExpressionType(expression.left, symbolTypes);
@@ -161,6 +224,25 @@ const C_KEYWORDS = new Set([
   '_Complex', '_Generic', '_Imaginary', '_Noreturn', '_Static_assert',
   '_Thread_local',
 ]);
+
+/** C++ keywords and the macros and functions of the C headers the generated code includes. */
+const C_HEADER_NAMES = new Set([
+  'alignas', 'alignof', 'and', 'and_eq', 'asm', 'bitand', 'bitor', 'bool', 'catch', 'char16_t', 'char32_t', 'class',
+  'compl', 'const_cast', 'constexpr', 'decltype', 'delete', 'dynamic_cast', 'explicit', 'export', 'false', 'friend',
+  'mutable', 'namespace', 'new', 'noexcept', 'not', 'not_eq', 'nullptr', 'operator', 'or', 'or_eq', 'private',
+  'protected', 'public', 'reinterpret_cast', 'static_assert', 'static_cast', 'template', 'this', 'thread_local',
+  'throw', 'true', 'try', 'typeid', 'typename', 'using', 'virtual', 'wchar_t', 'xor', 'xor_eq',
+  'NULL', 'offsetof', 'size_t', 'ptrdiff_t', 'memset', 'memcpy', 'float_t', 'double_t',
+  'CHAR_BIT', 'CHAR_MIN', 'CHAR_MAX', 'SCHAR_MIN', 'SCHAR_MAX', 'UCHAR_MAX', 'SHRT_MIN', 'SHRT_MAX', 'USHRT_MAX',
+  'INT_MIN', 'INT_MAX', 'UINT_MAX', 'LONG_MIN', 'LONG_MAX', 'ULONG_MAX', 'LLONG_MIN', 'LLONG_MAX', 'ULLONG_MAX',
+  'MB_LEN_MAX', 'SIZE_MAX', 'DECIMAL_DIG', 'HUGE_VAL', 'HUGE_VALF', 'HUGE_VALL', 'INFINITY', 'NAN',
+  'MATH_ERRNO', 'MATH_ERREXCEPT', 'math_errhandling',
+  'abs', 'fabs', 'fabsf', 'fmod', 'trunc', 'sin', 'cos', 'exp', 'sqrt', 'copysign', 'copysignf',
+  'isnan', 'isinf', 'isfinite', 'signbit',
+]);
+
+/** <float.h>, <math.h> and <stdint.h> macro and type families. */
+const C_HEADER_NAME_PATTERN = /^(?:(?:FLT|DBL|LDBL|FP)_[A-Z0-9_]+|U?INT(?:_LEAST|_FAST)?\d*_(?:MIN|MAX|C)|U?INT(?:MAX|PTR)_(?:MIN|MAX|C)|(?:PTRDIFF|SIG_ATOMIC|WCHAR|WINT)_(?:MIN|MAX)|u?int(?:_least|_fast)?\d+_t|u?int(?:ptr|max)_t)$/;
 
 const validateIdentifierNamespaces = (
   model: StateMachineModelV4,
@@ -221,7 +303,10 @@ const validateIdentifierNamespaces = (
       'state_timer',
       'state_timers',
     ]);
-    if (C_KEYWORDS.has(cName) || runtimeReserved.has(cName)) {
+    if (
+      C_KEYWORDS.has(cName) || runtimeReserved.has(cName)
+      || [cName, variable.name].some((name) => C_HEADER_NAMES.has(name) || C_HEADER_NAME_PATTERN.test(name))
+    ) {
       diagnostics.push(diagnostic(
         'C_IDENTIFIER_RESERVED',
         `Variable '${variable.id}' normalizes to reserved C identifier '${cName}'.`,
@@ -451,6 +536,61 @@ const validateDecomposition = (
   return diagnostics;
 };
 
+const MAX_TIMER_MS = 0xFFFF_FFFF;
+
+const timerTooLong = (ticks: number | null | undefined, tickMs: number): boolean =>
+  typeof ticks === 'number' && ticks * tickMs > MAX_TIMER_MS;
+
+/** Constructs the engine has no semantics for. */
+const validateUnsupported = (model: StateMachineModelV4): ModelDiagnostic[] => {
+  const diagnostics: ModelDiagnostic[] = model.junctions
+    .filter((junction) => ['fork', 'join', 'terminate'].includes(junction.type as string))
+    .map((junction) => diagnostic(
+      'PSEUDOSTATE_UNSUPPORTED',
+      `Pseudostate '${junction.id}' of type '${junction.type}' is not supported.`,
+      junction.id,
+    ));
+  const tooLong = (elementId: string): ModelDiagnostic => diagnostic(
+    'TEMPORAL_THRESHOLD_TOO_LARGE',
+    `The time threshold on '${elementId}' exceeds the 32-bit millisecond timer (${MAX_TIMER_MS} ms).`,
+    elementId,
+  );
+  for (const transition of model.transitions) {
+    const time = transition.trigger?.kind === 'time'
+      ? parseTimeTrigger(transition.trigger.expression ?? '', model.tickMs)
+      : null;
+    const panelMs = typeof transition.afterTicks === 'number'
+      ? panelTimerMs(transition.afterTicks, transition.temporalUnit ?? 'tick', model.tickMs)
+      : 0;
+    if (panelMs > MAX_TIMER_MS || (time?.ok === true && time.thresholdMs > MAX_TIMER_MS)) {
+      diagnostics.push(tooLong(transition.id));
+    }
+  }
+  for (const state of model.states) {
+    const lines = (state.internalTransitions ?? '').match(/after\s*\(\s*\d+\s*\)/g) ?? [];
+    if (lines.some((text) => timerTooLong(Number(text.replace(/\D/g, '')), model.tickMs))) diagnostics.push(tooLong(state.id));
+  }
+  // A default path is taken while its parent is entered: there is no source state whose timer it could read.
+  const visited = new Set<string>();
+  const pending = model.junctions.filter((junction) => junction.autostart === true).map((junction) => junction.id);
+  while (pending.length > 0) {
+    const junctionId = pending.pop()!;
+    if (visited.has(junctionId)) continue;
+    visited.add(junctionId);
+    for (const transition of model.transitions.filter((item) => item.sourceId === junctionId)) {
+      if (transition.type === 'after' || transition.type === 'and' || transition.type === 'or' || transition.afterTicks !== null) {
+        diagnostics.push(diagnostic(
+          'TEMPORAL_ON_DEFAULT_PATH',
+          `Transition '${transition.id}' is on a default path and cannot use after(): no state timer runs there.`,
+          transition.id,
+        ));
+      }
+      pending.push(transition.targetId);
+    }
+  }
+  return diagnostics;
+};
+
 const validateTransitionPaths = (
   model: StateMachineModelV4,
 ): ModelDiagnostic[] => {
@@ -529,6 +669,9 @@ const validateTransitionPaths = (
     return reachable;
   };
 
+  // With condition actions the path is evaluated segment by segment: junction loops are bounded at run time, and a
+  // junction without outgoing transitions ends the evaluation.
+  const flow = requiredFeaturesOf({ transitions: model.transitions }).includes('condition-actions');
   const cycleState = new Map<string, 'visiting' | 'visited'>();
   const cyclicJunctions = new Set<string>();
   const visitJunction = (junctionId: string, path: string[]): void => {
@@ -546,7 +689,7 @@ const validateTransitionPaths = (
     }
     cycleState.set(junctionId, 'visited');
   };
-  for (const junctionId of junctionIds) visitJunction(junctionId, []);
+  if (!flow) for (const junctionId of junctionIds) visitJunction(junctionId, []);
   for (const junctionId of [...cyclicJunctions].sort()) {
     diagnostics.push(diagnostic(
       'JUNCTION_PATH_CYCLE',
@@ -579,23 +722,37 @@ const validateTransitionPaths = (
         transition.id,
       ));
     }
-    if (
-      transition.afterTicks !== null
-      && (
-        !Number.isInteger(transition.afterTicks)
-        || transition.afterTicks <= 0
-      )
-    ) {
+    const operator = transition.temporalOperator ?? 'after';
+    const unit = transition.temporalUnit ?? 'tick';
+    if (!['after', 'before', 'every'].includes(operator) || !['tick', 'msec', 'sec'].includes(unit)) {
       diagnostics.push(diagnostic(
-        'TEMPORAL_THRESHOLD_INVALID',
-        `Transition '${transition.id}' has invalid afterTicks '${transition.afterTicks}'.`,
+        'TEMPORAL_OPERATOR_INVALID',
+        `Transition '${transition.id}' has an unknown timer operator or unit ('${operator}', '${unit}').`,
         transition.id,
       ));
+    } else if (transition.afterTicks !== null) {
+      const ms = panelTimerMs(transition.afterTicks, unit, model.tickMs);
+      // Seconds may be written with decimals; ticks and milliseconds are whole numbers.
+      if (!(transition.afterTicks > 0) || (unit !== 'sec' && !Number.isInteger(transition.afterTicks)) || !Number.isInteger(ms)) {
+        diagnostics.push(diagnostic(
+          'TEMPORAL_THRESHOLD_INVALID',
+          unit === 'tick' && operator === 'after'
+            ? `Transition '${transition.id}' has invalid afterTicks '${transition.afterTicks}'.`
+            : `Transition '${transition.id}' has an invalid time '${transition.afterTicks}' for ${operator} in ${unit}.`,
+          transition.id,
+        ));
+      } else if (unit !== 'tick' && model.tickMs > 0 && ms % model.tickMs !== 0) {
+        diagnostics.push(diagnostic(
+          'TEMPORAL_THRESHOLD_INVALID',
+          `Transition '${transition.id}': ${operator}(${transition.afterTicks}, ${unit}) is not a whole number of ticks (tick = ${model.tickMs} ms).`,
+          transition.id,
+        ));
+      }
     }
     if (
       !knownIds.has(transition.sourceId)
       || !knownIds.has(transition.targetId)
-      || !reachesState(transition.targetId, new Set())
+      || (!flow && !reachesState(transition.targetId, new Set()))
     ) {
       diagnostics.push(diagnostic(
         'TRANSITION_PATH_DANGLING',
@@ -641,7 +798,8 @@ const validateTransitionPaths = (
         validHistoryTarget
         || (
           (
-            reachableInternalDestinations.size > 0
+            flow
+            || reachableInternalDestinations.size > 0
             || reachableInternalHistories.size > 0
           )
           && [...reachableInternalDestinations].every((stateId) =>
@@ -668,6 +826,39 @@ const validateTransitionPaths = (
       diagnostics.push(diagnostic(
         'INNER_DESTINATION_INVALID',
         `Internal transition '${transition.id}' must target its source or a descendant.`,
+        transition.id,
+      ));
+    }
+  }
+  // A transition between two regions of a parallel decomposition would leave one of them without an active state.
+  const layerByStateId = new Map<string, StateMachineLayerV4>();
+  for (const layer of model.layers) {
+    for (const stateId of layer.stateIds) layerByStateId.set(stateId, layer);
+  }
+  const chain = (stateId: string): string[] => {
+    const ids: string[] = [];
+    for (let id: string | null = stateId; id !== null && !ids.includes(id); id = parentByStateId.get(id) ?? null) ids.push(id);
+    return ids;
+  };
+  const crossesParallel = (sourceId: string, targetId: string): boolean => {
+    const source = chain(sourceId).reverse();
+    const target = chain(targetId).reverse();
+    const fork = source.findIndex((id, index) => target[index] !== id);
+    if (fork < 0 || target[fork] === undefined) return false;
+    const left = layerByStateId.get(source[fork]);
+    const right = layerByStateId.get(target[fork]);
+    return left?.decomposition === 'AND' || right?.decomposition === 'AND' || left?.id !== right?.id;
+  };
+  for (const transition of model.transitions) {
+    if (!stateIds.has(transition.sourceId)) continue;
+    const historyOwners = [...reachableHistoryJunctionIds(transition.targetId, new Set())]
+      .map((id) => model.layers.find((layer) => layer.junctionIds.includes(id))?.parentStateId)
+      .filter((id): id is string => typeof id === 'string');
+    const targets = [...reachableStateIds(transition.targetId, new Set()), ...historyOwners];
+    if (targets.some((targetId) => crossesParallel(transition.sourceId, targetId))) {
+      diagnostics.push(diagnostic(
+        'TRANSITION_CROSSES_PARALLEL_STATES',
+        `Transition '${transition.id}' connects different parallel (AND) states; it must stay inside one of them.`,
         transition.id,
       ));
     }
@@ -826,12 +1017,32 @@ const validateMappings = (
       ));
     }
 
+    const data = model.variables.find((item) => item.id === variableId)!;
+    const refusal = data.size !== undefined ? 'an array cannot be mapped to a hardware channel'
+      : data.enumType !== undefined ? 'an enumeration cannot be mapped to a hardware channel'
+      : fractionOf(data) > 0 ? 'a fixed-point variable cannot be mapped to a hardware channel'
+      : data.scope === 'constant' || data.scope === 'parameter' ? `a ${data.scope} is calibration data and is not mapped to a channel`
+        : mapping.direction === 'read' && data.scope === 'output' ? 'an output cannot be written by an input channel'
+          : mapping.direction === 'write' && data.scope === 'input' ? 'an input cannot drive an output channel'
+            : mapping.direction === 'read' && data.scope !== 'input' && (data.minimum !== undefined || data.maximum !== undefined)
+              ? 'a channel that writes ranged data needs the scope Input, so that the range is checked' : null;
+    if (refusal !== null) {
+      diagnostics.push(diagnostic(
+        'IO_MAPPING_SCOPE_INVALID',
+        `Mapping '${mapping.id}' of variable '${data.name}': ${refusal}.`,
+        mapping.id,
+      ));
+    }
+
     if (mapping.conversionExpr?.trim()) {
       try {
         const conversion = parseCondition(
           mapping.conversionExpr,
           new Set(['x']),
         );
+        if (expressionNodes(conversion).some((node) => node.kind === 'temporal' || node.kind === 'stateActive' || node.kind === 'changed')) {
+          throw new SyntaxError('a conversion may use x, constants and functions only');
+        }
         const variable = variablesById.get(variableId);
         const variableType: SemanticValueType =
           variable?.type === 'bool' ? 'boolean' : 'number';
@@ -904,25 +1115,92 @@ const validateExpressions = (
   for (const variable of model.variables) {
     symbols.add(variable.id);
     symbols.add(variable.name);
-    const type = variable.type === 'bool' ? 'boolean' : 'number';
+    const type = valueTypeOf(variable);
     symbolTypes.set(variable.id, type);
     symbolTypes.set(variable.name, type);
   }
 
+  const resolveState: StateResolver = createStateResolver(model);
+  const resolveLiteral = createLiteralResolver(model.enumTypes);
+  const signatures = functionSignatures(model.functions);
+  const variableByReference = new Map(model.variables.flatMap((variable) => [[variable.name, variable], [variable.id, variable]]));
+  /** A chart reads inputs, constants and parameters; it never writes them. */
+  const checkWrites = (actions: readonly ActionNode[], place: string, elementId: string): void => {
+    for (const action of actions.filter(isAssign)) {
+      const variable = variableByReference.get(action.target);
+      if (!isReadOnlyData(variable)) continue;
+      diagnostics.push(diagnostic(
+        'DATA_SCOPE_WRITE',
+        `${place} '${elementId}' writes the ${variable!.scope} '${variable!.name}': a chart never writes an input, a constant or a parameter.`,
+        elementId,
+      ));
+    }
+  };
+
+  /** Time limits must be executable; `forbidden` names a place where no state timer runs. */
+  const checkTemporal = (expression: ExpressionNode, elementId: string, forbidden: string | null): void => {
+    for (const node of expressionNodes(expression)) {
+      if (node.kind !== 'temporal') continue;
+      const name = temporalOperatorName(node);
+      if (forbidden !== null) {
+        diagnostics.push(diagnostic(
+          'TEMPORAL_OPERATOR_CONTEXT',
+          `${name}(...) on '${elementId}' cannot be used in ${forbidden}: no state is active there.`,
+          elementId,
+        ));
+        continue;
+      }
+      if (node.amount === undefined || !(model.tickMs > 0)) continue;
+      const ms = temporalLimitMs(node, model.tickMs);
+      if (ms > MAX_TIMER_MS) {
+        diagnostics.push(diagnostic(
+          'TEMPORAL_THRESHOLD_TOO_LARGE',
+          `The time of ${name}(...) on '${elementId}' exceeds the 32-bit millisecond timer (${MAX_TIMER_MS} ms).`,
+          elementId,
+        ));
+      } else if (ms % model.tickMs !== 0) {
+        diagnostics.push(diagnostic(
+          'TEMPORAL_THRESHOLD_INVALID',
+          `The time of ${name}(...) on '${elementId}' is not a whole number of ticks (tick = ${model.tickMs} ms).`,
+          elementId,
+        ));
+      }
+    }
+  };
+
+  // Segments of default paths: taken while the parent is entered.
+  const defaultPath = new Set<string>();
+  const pending = model.junctions.filter((junction) => junction.autostart === true).map((junction) => junction.id);
+  const visitedJunctions = new Set<string>();
+  while (pending.length > 0) {
+    const junctionId = pending.pop()!;
+    if (visitedJunctions.has(junctionId)) continue;
+    visitedJunctions.add(junctionId);
+    for (const transition of model.transitions.filter((item) => item.sourceId === junctionId)) {
+      defaultPath.add(transition.id);
+      pending.push(transition.targetId);
+    }
+  }
+
   const actionsHaveValidTypes = (actions: readonly ActionNode[]): boolean =>
-    actions.every((action) => {
+    actions.filter(isAssign).every((action) => {
       const targetType = symbolTypes.get(action.target);
       return targetType !== undefined
+        && (action.indices ?? []).every((index) => inferExpressionType(index, symbolTypes) === 'number')
         && inferExpressionType(action.value, symbolTypes) === targetType;
     });
 
-  const validateAction = (source: string, elementId: string): void => {
+  const validateAction = (source: string, elementId: string, forbidden: string | null = null): void => {
     try {
-      const actions = parseActions(source, symbols);
+      const actions = parseActions(source, symbols, resolveState, resolveLiteral, signatures);
+      for (const action of actions.flatMap(actionExpressions)) checkTemporal(action, elementId, forbidden);
+      checkWrites(actions, 'An action on', elementId);
       if (!actionsHaveValidTypes(actions)) {
+        const hint = enumHint(actions.filter(isAssign).flatMap((action): ExpressionNode[] =>
+          [{ kind: 'variable', name: variableByReference.get(action.target)?.name ?? '', cName: '' }, action.value]), symbolTypes);
         diagnostics.push(diagnostic(
           'ACTION_TYPE_INVALID',
-          `Action on '${elementId}' assigns an incompatible expression type.`,
+          `Action on '${elementId}' assigns an incompatible expression type.${hint}`,
           elementId,
         ));
       }
@@ -939,8 +1217,14 @@ const validateExpressions = (
     validateAction(state.entry, state.id);
     validateAction(state.during, state.id);
     validateAction(state.exit, state.id);
+    for (const item of state.eventActions ?? []) validateAction(item.action, state.id);
     try {
-      const parsed = parseInternalTransitions(state.internalTransitions ?? '', symbols);
+      const parsed = parseInternalTransitions(state.internalTransitions ?? '', symbols, resolveState, resolveLiteral, signatures);
+      for (const transition of parsed) {
+        checkWrites(transition.actions, 'An internal transition on', state.id);
+        checkTemporal(transition.guard, state.id, null);
+        for (const action of transition.actions.flatMap(actionExpressions)) checkTemporal(action, state.id, null);
+      }
       if (
         parsed.some((transition) =>
           inferExpressionType(transition.guard, symbolTypes) !== 'boolean'
@@ -948,7 +1232,8 @@ const validateExpressions = (
       ) {
         diagnostics.push(diagnostic(
           'INTERNAL_TRANSITION_TYPE_INVALID',
-          `Internal transition on '${state.id}' has incompatible expression types.`,
+          `Internal transition on '${state.id}' has incompatible expression types.${enumHint(parsed.flatMap((transition) =>
+            [transition.guard, ...transition.actions.filter(isAssign).map((action) => action.value)]), symbolTypes)}`,
           state.id,
         ));
       }
@@ -982,7 +1267,10 @@ const validateExpressions = (
   }
 
   for (const transition of model.transitions) {
-    validateAction(transition.action, transition.id);
+    validateAction(transition.action, transition.id, 'a transition action');
+    // A condition action runs while its source is still active, so it may read that state's timer.
+    validateAction(transition.conditionAction ?? '', transition.id,
+      defaultPath.has(transition.id) ? 'a default path' : null);
     if (transition.condition.trim() !== '' && /(?:^|[^=!<>])=(?![=])/.test(transition.condition)) {
       diagnostics.push(diagnostic(
         'GUARD_ASSIGNMENT_DISALLOWED',
@@ -991,11 +1279,22 @@ const validateExpressions = (
       ));
     }
     try {
-      const guard = parseCondition(transition.condition, symbols);
+      const guard = parseCondition(transition.condition, symbols, resolveState, resolveLiteral, signatures);
+      checkTemporal(guard, transition.id, defaultPath.has(transition.id) ? 'a default path' : null);
+      if (transition.trigger?.kind === 'change') {
+        const inner = unwrapChangeExpression(transition.trigger.expression ?? '');
+        if (inner !== null) {
+          try {
+            checkTemporal(parseCondition(inner, symbols, resolveState, resolveLiteral, signatures), transition.id, 'a change trigger');
+          } catch {
+            // reported as TRIGGER_CHANGE_MALFORMED
+          }
+        }
+      }
       if (inferExpressionType(guard, symbolTypes) !== 'boolean') {
         diagnostics.push(diagnostic(
           'GUARD_TYPE_INVALID',
-          `Guard on '${transition.id}' must be boolean.`,
+          `Guard on '${transition.id}' must be boolean.${enumHint([guard], symbolTypes)}`,
           transition.id,
         ));
       }
@@ -1013,8 +1312,19 @@ const validateExpressions = (
 const validateInitialValues = (
   model: StateMachineModelV4,
 ): ModelDiagnostic[] => {
+  const outOfType = (type: StateMachineModelV4['variables'][number]['type'], value: number, fraction: number): boolean => {
+    const bounds = getTypeBounds(type);
+    if (bounds !== null && fraction > 0) {
+      const stored = roundToFraction(value, fraction) * 2 ** fraction;
+      return stored < bounds.min || stored > bounds.max;
+    }
+    if (bounds !== null) return !Number.isInteger(value) || value < bounds.min || value > bounds.max;
+    return (type === 'float' || type === 'single') && Math.abs(value) > 3.4028234663852886e38;
+  };
   const diagnostics: ModelDiagnostic[] = [];
   for (const variable of model.variables) {
+    // An enumeration's initial value is a literal (validateDataScope), those of an array are a list (validateArrays).
+    if (variable.enumType !== undefined || variable.size !== undefined) continue;
     const source = variable.initialValue.trim();
     const valid = source.length > 0 && (variable.type === 'bool'
       ? ['true', 'false', '0', '1'].includes(source.toLowerCase())
@@ -1023,6 +1333,12 @@ const validateInitialValues = (
       diagnostics.push(diagnostic(
         'VARIABLE_INITIAL_VALUE_INVALID',
         `Invalid initial value '${variable.initialValue}' for variable '${variable.id}'.`,
+        variable.id,
+      ));
+    } else if (variable.type !== 'bool' && outOfType(variable.type, Number(source.replace(/[uUlLfF]+$/, '')), fractionOf(variable))) {
+      diagnostics.push(diagnostic(
+        'VARIABLE_INITIAL_VALUE_OUT_OF_TYPE',
+        `Initial value '${variable.initialValue}' of variable '${variable.id}' is not a ${variable.type} value.`,
         variable.id,
       ));
     }
@@ -1047,6 +1363,185 @@ const validateTickPeriod = (
   )];
 };
 
+const warning = (
+  code: string,
+  message: string,
+  elementId?: string,
+): ModelDiagnostic => ({
+  code,
+  message,
+  elementId,
+  severity: 'warning',
+});
+
+/**
+ * UML 2.5.1 §14.5.6 Pseudostate (initial) and §14.5.4 FinalState well-formedness, and §14.2.3.8 Transition::trigger.
+ *  - an initial pseudostate has no incoming transition, at most one outgoing transition, and that transition has no
+ *    trigger and no guard (§14.5.11 initial_transition);
+ *  - a final state has no outgoing transition (FinalState::no_outgoing_transitions);
+ *  - a trigger names what it reacts to.
+ */
+export const validatePseudostates = (
+  model: StateMachineModelV4,
+  options: { signalNames?: ReadonlyMap<string, string>; operationSignatures?: readonly string[] } = {},
+): ModelDiagnostic[] => {
+  const diagnostics: ModelDiagnostic[] = [];
+  const statesById = new Map(model.states.map((state) => [state.id, state]));
+  for (const junction of model.junctions) {
+    if (junction.type !== 'initial') continue;
+    const incoming = model.transitions.filter((t) => t.targetId === junction.id);
+    const outgoing = model.transitions.filter((t) => t.sourceId === junction.id);
+    for (const transition of incoming) {
+      diagnostics.push(diagnostic(
+        'INITIAL_HAS_INCOMING',
+        `Initial pseudostate '${junction.id}' cannot be the target of transition '${transition.id}'.`,
+        transition.id,
+      ));
+    }
+    if (outgoing.length > 1) {
+      diagnostics.push(diagnostic(
+        'INITIAL_MULTIPLE_OUTGOING',
+        `Initial pseudostate '${junction.id}' can have at most one outgoing transition (has ${outgoing.length}).`,
+        junction.id,
+      ));
+    }
+    for (const transition of outgoing) {
+      if (!isTrivialGuard(transition.condition) || transition.trigger !== undefined) {
+        diagnostics.push(diagnostic(
+          'INITIAL_TRANSITION_GUARDED',
+          `The transition '${transition.id}' out of initial pseudostate '${junction.id}' cannot have a guard or a trigger.`,
+          transition.id,
+        ));
+      }
+    }
+  }
+  for (const state of model.states) {
+    if (state.isTerminalState !== true) continue;
+    for (const transition of model.transitions) {
+      if (transition.sourceId === state.id && transition.isInternal !== true && transition.type !== 'internal') {
+        diagnostics.push(diagnostic(
+          'FINAL_STATE_HAS_OUTGOING',
+          `Final state '${state.name}' cannot have the outgoing transition '${transition.id}'.`,
+          transition.id,
+        ));
+      }
+    }
+  }
+  const triggerSymbols = new Set<string>();
+  const triggerSymbolTypes = new Map<string, SemanticValueType>();
+  for (const variable of model.variables) {
+    triggerSymbols.add(variable.id);
+    triggerSymbols.add(variable.name);
+    const type = valueTypeOf(variable);
+    triggerSymbolTypes.set(variable.id, type);
+    triggerSymbolTypes.set(variable.name, type);
+  }
+  // enumerator -> distinct source keys (signal id / operation id), per kind, for TRIGGER_EVENT_NAME_CLASH
+  const enumSources = new Map<string, Map<string, string>>();
+  for (const transition of model.transitions) {
+    const trigger = transition.trigger;
+    if (trigger === undefined) continue;
+    const missing = trigger.kind === 'signal' ? trigger.signalId
+      : trigger.kind === 'call' ? trigger.operationId
+      : trigger.expression;
+    if (missing === undefined || missing.trim().length === 0) {
+      diagnostics.push(diagnostic(
+        'TRIGGER_INCOMPLETE',
+        `The ${trigger.kind} trigger of transition '${transition.id}' does not name its ${trigger.kind === 'signal' ? 'signal' : trigger.kind === 'call' ? 'operation' : 'expression'}.`,
+        transition.id,
+      ));
+      continue;
+    }
+    const sourceJunction = model.junctions.find((j) => j.id === transition.sourceId);
+    if (!statesById.has(transition.sourceId) && sourceJunction === undefined) continue;
+    if (sourceJunction !== undefined) {
+      // an initial pseudostate already reports INITIAL_TRANSITION_GUARDED
+      if (sourceJunction.type !== 'initial') {
+        diagnostics.push(diagnostic(
+          'TRIGGER_ON_PSEUDOSTATE',
+          `The ${trigger.kind} trigger of transition '${transition.id}' leaves the pseudostate '${sourceJunction.id}'; only the first segment (state to junction) may carry a trigger (UML 2.5.1 §14.5.11).`,
+          transition.id,
+        ));
+      }
+      continue;
+    }
+    if (trigger.kind === 'signal' || trigger.kind === 'call') {
+      const resolved = resolveEventName(trigger, options.signalNames);
+      if (resolved === undefined) continue;
+      if (!resolved.ok) {
+        diagnostics.push(diagnostic(
+          resolved.code,
+          `Transition '${transition.id}': ${resolved.message}`,
+          transition.id,
+        ));
+        continue;
+      }
+      const enumName = eventEnumName(trigger.kind, resolved.name);
+      const key = `${trigger.kind}:${trigger.kind === 'signal' ? (trigger.signalId ?? '').trim() : resolved.name}`;
+      if (trigger.kind === 'call' && options.operationSignatures !== undefined
+        && resolveCallTriggerOperation(trigger.operationId ?? '', options.operationSignatures).status === 'unknown') {
+        diagnostics.push(warning(
+          'TRIGGER_CALL_UNKNOWN_OPERATION',
+          `Transition '${transition.id}': the call trigger names '${(trigger.operationId ?? '').trim()}', which is not an operation of the state machine's context block.`,
+          transition.id,
+        ));
+      }
+      const sources = enumSources.get(enumName) ?? new Map<string, string>();
+      if (!sources.has(key)) sources.set(key, transition.id);
+      enumSources.set(enumName, sources);
+    } else if (trigger.kind === 'change') {
+      const inner = unwrapChangeExpression(trigger.expression ?? '');
+      let failure: string | null = null;
+      if (inner === null) {
+        failure = `'${(trigger.expression ?? '').trim()}' is not a when(<Boolean expression>) trigger.`;
+      } else {
+        try {
+          const parsed = parseCondition(inner, triggerSymbols, createStateResolver(model), createLiteralResolver(model.enumTypes),
+            functionSignatures(model.functions));
+          if (inferExpressionType(parsed, triggerSymbolTypes) !== 'boolean') {
+            failure = `'${inner}' is not a Boolean expression.`;
+          }
+        } catch (error) {
+          failure = `'${inner}' is invalid: ${String(error)}`;
+        }
+      }
+      if (failure !== null) {
+        diagnostics.push(diagnostic(
+          'TRIGGER_CHANGE_MALFORMED',
+          `The change trigger of transition '${transition.id}' is malformed: ${failure}`,
+          transition.id,
+        ));
+      }
+    } else if (trigger.kind === 'time') {
+      if (transition.type === 'after' || transition.type === 'and' || transition.type === 'or' || transition.afterTicks !== null) {
+        diagnostics.push(diagnostic(
+          'TRIGGER_TIME_CONFLICT',
+          `Transition '${transition.id}' has a time trigger and also a legacy after() timer (type '${transition.type}'); use one of them.`,
+          transition.id,
+        ));
+      }
+      const parsed = parseTimeTrigger(trigger.expression ?? '', model.tickMs);
+      if (!parsed.ok) {
+        diagnostics.push(diagnostic(
+          parsed.code,
+          `The time trigger of transition '${transition.id}': ${parsed.message}`,
+          transition.id,
+        ));
+      }
+    }
+  }
+  for (const [enumName, sources] of enumSources) {
+    if (sources.size < 2) continue;
+    const keys = [...sources.keys()].map((key) => key.slice(key.indexOf(':') + 1));
+    diagnostics.push(diagnostic(
+      'TRIGGER_EVENT_NAME_CLASH',
+      `The events ${keys.map((key) => `'${key}'`).join(' and ')} map to the same C enumerator ${enumName}.`,
+      [...sources.values()][1],
+    ));
+  }
+  return diagnostics;
+};
+
 export const validateModelStructure = (
   model: StateMachineModelV4,
 ): ModelDiagnostic[] => {
@@ -1065,10 +1560,14 @@ export const validateModelStructure = (
     ...validateHierarchy(model, stateLayers),
     ...validateDecomposition(model),
     ...validateTransitionPaths(model),
+    ...validateUnsupported(model),
     ...validateHistory(model, junctionLayers),
     ...validateMappings(model),
     ...validateExpressions(model),
     ...validateInitialValues(model),
+    ...validateDataScope(model),
+    ...validateArrays(model),
+    ...validateFunctions(model, inferExpressionType),
     ...validateXBridges(model),
   );
   return diagnostics;

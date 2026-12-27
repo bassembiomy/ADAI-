@@ -61,8 +61,19 @@ export function resolveRequiredOpmCompiler(repoRoot: string): string {
   if (fromEnv && fromEnv.length > 0) {
     return fromEnv;
   }
+  // No ADIA_OPM_CC: fall back to a host C compiler on PATH (cc, gcc, clang), as on Windows.
+  for (const name of ['cc', 'gcc', 'clang']) {
+    for (const dir of (process.env.PATH ?? '').split(path.delimiter)) {
+      if (!dir) continue;
+      const candidate = path.join(dir, name);
+      try {
+        fs.accessSync(candidate, fs.constants.X_OK);
+        if (fs.statSync(candidate).isFile()) return candidate;
+      } catch { /* not in this directory */ }
+    }
+  }
   throw new Error(
-    `${OPM_QUALIFICATION_COMPILER_ERROR}: set ADIA_OPM_CC to a C99 compiler executable`,
+    `${OPM_QUALIFICATION_COMPILER_ERROR}: set ADIA_OPM_CC to a C99 compiler executable or install cc/gcc/clang on PATH`,
   );
 }
 

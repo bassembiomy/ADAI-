@@ -29,9 +29,10 @@ describe('StateMachineCodeGenerator structured backend remediation', () => {
       interpreterFixture('transition-priority'),
       'sm_core.c',
     );
-    const fnStart = core.indexOf('static bool SM_Execute_State_1(ADIA_Instance_t *instance)\n{');
+    const fnStart = core.indexOf('static void SM_Execute_State_1(ADIA_Instance_t *instance)\n{');
     expect(fnStart).toBeGreaterThan(-1);
-    const fnEnd = core.indexOf('\n}\n\nstatic bool SM_Execute_State_2', fnStart);
+    const fnEnd = core.indexOf('\n}\n', fnStart);
+    expect(fnEnd).toBeGreaterThan(fnStart);
     const body = core.slice(fnStart, fnEnd);
     expect(body).toContain('instance->active_states[0U] = SM_ST_C;');
     expect(body).not.toContain('instance->active_states[0U] = SM_ST_B;');
@@ -39,16 +40,16 @@ describe('StateMachineCodeGenerator structured backend remediation', () => {
 
   it('distinguishes external self-transition and internal action-only code', () => {
     const external = generated(interpreterFixture('external-self'), 'sm_core.c');
-    expect(external).toContain('SM_Exit_State(instance, SM_ST_A, true);');
+    expect(external).toContain('SM_Exit_State_1(instance);');
     expect(external).toContain('SM_ST_A_Entry(instance);');
 
     const internal = generated(interpreterFixture('internal-action'), 'sm_core.c');
     expect(internal).toContain(
-      'instance->data.counter = (double)((instance->data.counter + 1.0));',
+      'double sm_value = SM_Coerce_Real(instance, (double)(((double)(instance->data.counter) + (double)(1.0))), false, false);',
     );
     const action = internal.indexOf('instance->data.counter =');
     expect(internal.slice(Math.max(0, action - 300), action)).not.toContain(
-      'SM_Exit_State(instance, SM_ST_A',
+      'SM_Exit_State_1(instance);',
     );
   });
 
@@ -66,16 +67,21 @@ describe('StateMachineCodeGenerator structured backend remediation', () => {
       parallelHistoryFixture('parallel-parent-exit'),
       'sm_core.c',
     );
-    const enterR1 = core.indexOf('SM_ST_R1_Entry(instance);');
-    const enterR2 = core.indexOf('SM_ST_R2_Entry(instance);');
-    const enterR3 = core.indexOf('SM_ST_R3_Entry(instance);');
-    expect(enterR1).toBeLessThan(enterR2);
-    expect(enterR2).toBeLessThan(enterR3);
+    // One exit function per state; the region layer calls them in reverse priority.
+    const index = (name: string): number => Number(
+      new RegExp(`#define SM_ST_${name}_IDX (\\d+)U`).exec(generated(
+        parallelHistoryFixture('parallel-parent-exit'), 'sm_config.h'))![1]);
+    const exitLayer = core.search(
+      new RegExp(`static void SM_Exit_Layer_\\d+\\(ADIA_Instance_t \\*instance\\)\\n\\{\\n(?:    .*\\n)*?    SM_Exit_State_${index('R3')}\\(instance\\);`));
+    expect(exitLayer).toBeGreaterThan(-1);
+    const exitR3 = core.indexOf(`SM_Exit_State_${index('R3')}(instance);`, exitLayer);
+    const exitR2 = core.indexOf(`SM_Exit_State_${index('R2')}(instance);`, exitLayer);
+    const exitR1 = core.indexOf(`SM_Exit_State_${index('R1')}(instance);`, exitLayer);
+    expect(exitR3).toBeGreaterThan(-1);
 
-    const exitLayer = core.indexOf('case SM_LYR_PARALLEL_REGIONS_IDX:');
-    const exitR3 = core.indexOf('SM_Exit_State(instance, SM_ST_R3, false);', exitLayer);
-    const exitR2 = core.indexOf('SM_Exit_State(instance, SM_ST_R2, false);', exitLayer);
-    const exitR1 = core.indexOf('SM_Exit_State(instance, SM_ST_R1, false);', exitLayer);
+    // Entry: one function per region state, called in priority order by the region layer.
+    expect(core).toMatch(new RegExp(['R1', 'R2', 'R3']
+      .map((name) => `    SM_Enter_Deep_${index(name)}\\(instance\\);\\n`).join('')));
     expect(exitR3).toBeLessThan(exitR2);
     expect(exitR2).toBeLessThan(exitR1);
   });

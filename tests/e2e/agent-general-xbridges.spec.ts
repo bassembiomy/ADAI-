@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import * as fs from 'fs';
 import * as path from 'path';
+import { closeWelcome } from './welcome';
 
 test.describe('ADIA General X-Bridges Engineering Agent E2E Flows', () => {
   test.setTimeout(180000);
@@ -68,13 +69,7 @@ test.describe('ADIA General X-Bridges Engineering Agent E2E Flows', () => {
     await page.goto('/?projectName=adia', { waitUntil: 'domcontentloaded' });
 
     // Dismiss intro/welcome overlay if present
-    const overlay = page.locator('[data-testid="welcome-overlay"], .fixed.inset-0.z-\\[9999\\]');
-    if ((await overlay.count()) > 0) {
-      await page.keyboard.press('Escape');
-      await overlay.first().click({ position: { x: 10, y: 10 }, force: true }).catch(() => {});
-      await overlay.waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
-      await page.waitForTimeout(400);
-    }
+    await closeWelcome(page);
   });
 
   test('Flow 1: General creation with isolated plan proof and per-action approvals', async ({ page }) => {

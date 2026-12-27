@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ActivityNodeKind, SysmlRepository } from '../../engine/sysml/model';
 import type { DiagramPresentation } from '../../engine/sysml/presentationState';
-import { findInActivity, validateActivity } from '../../engine/sysml/activity';
+import { SIGNAL_NODE_KINDS, findInActivity, isActionKind, validateActivity } from '../../engine/sysml/activity';
 import type { SysmlCommandResult, SysmlEditorCommand } from '../../services/sysmlCommandGateway';
 import {
   buildAddActivityEdgeCommand,
@@ -63,9 +63,9 @@ const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 3;
 const snap = (value: number) => Math.round(value / GRID) * GRID;
 const isNodeTool = (tool: Tool): tool is ActivityNodeKind => tool !== 'select' && tool !== 'flow';
-const RESIZABLE: ReadonlySet<ActivityNodeKind> = new Set(['action', 'objectNode', 'activityParameterNode', 'fork', 'join']);
+const RESIZABLE: ReadonlySet<ActivityNodeKind> = new Set(['action', 'acceptEventAction', 'sendSignalAction', 'objectNode', 'activityParameterNode', 'fork', 'join']);
 const MIN_SIZE: Partial<Record<ActivityNodeKind, { width: number; height: number }>> = {
-  action: { width: 100, height: 40 }, objectNode: { width: 80, height: 32 }, activityParameterNode: { width: 80, height: 32 },
+  action: { width: 100, height: 40 }, acceptEventAction: { width: 100, height: 40 }, sendSignalAction: { width: 100, height: 40 }, objectNode: { width: 80, height: 32 }, activityParameterNode: { width: 80, height: 32 },
   fork: { width: 40, height: 8 }, join: { width: 40, height: 8 },
 };
 
@@ -185,10 +185,12 @@ function NodeShape({ node, selected, pending }: { node: ActivityNodeView; select
 
 function PinShape({ pin, selected, pending }: { pin: ActivityNodeView['pins'][number]; selected: boolean; pending: boolean }) {
   const { x, y, width, height } = pin.bounds;
-  const label = pin.typeLabel ? `${pin.label}: ${pin.typeLabel}` : pin.label;
+  const typed = pin.typeLabel ? `${pin.label}: ${pin.typeLabel}` : pin.label;
+  const label = pin.isStream ? `${typed} «stream»` : typed;
   return (
     <g data-testid="activity-pin" data-label={pin.label}>
       <rect x={x} y={y} width={width} height={height} fill={FILL} stroke={selected || pending ? SELECTED : STROKE} strokeWidth={selected ? 2 : 1.5} />
+      {pin.isStream && <rect data-testid="activity-pin-stream" x={x + 3} y={y + 3} width={width - 6} height={height - 6} fill={selected || pending ? SELECTED : STROKE} />}
       <text x={x + width / 2} y={pin.direction === 'in' ? y - 4 : y + height + 11} textAnchor="middle" fontSize={9} fill="var(--sysml-block-subtext)">{fit(label, 90, 9)}</text>
     </g>
   );
@@ -519,12 +521,12 @@ export function ActivityWorkspace({
       return;
     }
     if (singlePin) {
-      const result = executePlan(buildRemoveActivityPinCommand(repository, { activityId, pinId: singlePin.id }), 'The pin could not be deleted.');
+      const result = executePlan(buildRemoveActivityPinCommand(repository, { activityId, pinId: singlePin.id, diagramPresentations }), 'The pin could not be deleted.');
       if (result?.committed) setSelected([]);
       return;
     }
     if (singleLane) {
-      const result = executePlan(buildRemovePartitionCommand(repository, { activityId, partitionId: singleLane.id }), 'The swimlane could not be deleted.');
+      const result = executePlan(buildRemovePartitionCommand(repository, { activityId, partitionId: singleLane.id, diagramPresentations }), 'The swimlane could not be deleted.');
       if (result?.committed) setSelected([]);
       return;
     }
@@ -607,6 +609,10 @@ export function ActivityWorkspace({
         .map(property => ({ id: property.id, label: `${sysmlObjectLabel(def, 'Block')}.${sysmlObjectLabel(property, 'Part')}` }))]
       : [])
     .sort((a, b) => a.label.localeCompare(b.label)), [repository.definitions]);
+  const signalOptions = useMemo(() => Object.values(repository.definitions)
+    .filter(def => def.kind === 'signal')
+    .map(def => ({ id: def.id, label: sysmlObjectLabel(def, 'Signal') }))
+    .sort((a, b) => a.label.localeCompare(b.label)), [repository.definitions]);
   const allocatableTargets = blockOptions.filter(option => repository.definitions[option.id]?.kind === 'block');
 
   const storedNode = singleNode ? activityDef?.nodes.find(node => node.id === singleNode.id) : undefined;
@@ -614,7 +620,7 @@ export function ActivityWorkspace({
   const storedPartition = singleLane ? activityDef?.partitions.find(partition => partition.id === singleLane.id) : undefined;
 
   const addPin = (direction: 'in' | 'out') => {
-    if (sourceNode?.kind !== 'action') return;
+    if (!sourceNode || !isActionKind(sourceNode.kind)) return;
     const plan = buildAddActivityPinCommand(repository, { activityId, nodeId: sourceNode.id, direction });
     const result = executePlan(plan, 'The pin could not be added.');
     if (result?.committed && plan.ok) setSelected([plan.createdIds[0]]);
@@ -775,8 +781,8 @@ export function ActivityWorkspace({
           {liveSelection.length === 0 && <span className="text-neutral-500">Nothing selected. Delete removes selected nodes from this diagram only; use “Delete from model” to remove them from the activity.</span>}
           {singleNode && (
             <>
-              <span className="text-neutral-400">{singleNode.kind === 'action' ? 'Action' : singleNode.kind === 'activityParameterNode' ? 'Activity Parameter' : singleNode.kind === 'objectNode' ? 'Object Node' : singleNode.label}</span>
-              {(singleNode.kind === 'action' || singleNode.kind === 'objectNode' || singleNode.kind === 'activityParameterNode') ? (
+              <span className="text-neutral-400">{singleNode.kind === 'action' ? 'Action' : singleNode.kind === 'activityParameterNode' ? 'Activity Parameter' : singleNode.kind === 'objectNode' ? 'Object Node' : singleNode.kind === 'acceptEventAction' ? 'Accept Event' : singleNode.kind === 'sendSignalAction' ? 'Send Signal' : singleNode.label}</span>
+              {(isActionKind(singleNode.kind) || singleNode.kind === 'objectNode' || singleNode.kind === 'activityParameterNode') ? (
                 <input data-help-feature="ui:sysml/ActivityWorkspace:3b517e2bbebb" data-help-source="src/components/sysml/ActivityWorkspace.tsx"
                   aria-label="Name" value={draftValue}
                   onChange={event => setNameDraft({ id: singleNode.id, value: event.target.value })}
@@ -795,6 +801,21 @@ export function ActivityWorkspace({
                       {activityOptions.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
                     </select>
                   </label>
+                </>
+              )}
+              {SIGNAL_NODE_KINDS.has(singleNode.kind) && (
+                <label>{singleNode.kind === 'acceptEventAction' ? 'Trigger signal' : 'Signal'}{' '}
+                  <select data-help-feature="live:components/sysml/ActivityWorkspace:90b97d3e9eb3"
+                    aria-label="Signal" className={selectClass} value={storedNode?.signalId ?? ''}
+                    onChange={event => executePlan(buildUpdateActivityNodeCommand(repository, { activityId, nodeId: singleNode.id, signalId: event.target.value || null }), 'The signal was rejected.')}
+                  >
+                    <option value="">(no signal)</option>
+                    {signalOptions.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
+                  </select>
+                </label>
+              )}
+              {isActionKind(singleNode.kind) && (
+                <>
                   <button data-help-feature="ui:sysml/ActivityWorkspace:516827c41914" data-help-source="src/components/sysml/ActivityWorkspace.tsx" type="button" className={buttonClass} onClick={() => addPin('in')}>Add input pin</button>
                   <button data-help-feature="ui:sysml/ActivityWorkspace:b8d39e42778d" data-help-source="src/components/sysml/ActivityWorkspace.tsx" type="button" className={buttonClass} onClick={() => addPin('out')}>Add output pin</button>
                 </>
@@ -810,7 +831,7 @@ export function ActivityWorkspace({
                   </select>
                 </label>
               )}
-              {singleNode.kind === 'action' && (
+              {isActionKind(singleNode.kind) && (
                 <label>Allocate to{' '}
                   <select data-help-feature="ui:sysml/ActivityWorkspace:41c005d58cfa" data-help-source="src/components/sysml/ActivityWorkspace.tsx" aria-label="Allocate action to" className={selectClass} value="" onChange={event => allocate(event.target.value)}>
                     <option value="">Choose Block…</option>
@@ -839,6 +860,12 @@ export function ActivityWorkspace({
                   <option value="">(untyped)</option>
                   {typeOptions.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
                 </select>
+              </label>
+              <label>
+                <input data-help-feature="live:components/sysml/ActivityWorkspace:a9eb7ebf2964"
+                  type="checkbox" aria-label="Streaming pin" checked={Boolean(storedPin?.isStream)}
+                  onChange={event => executePlan(buildUpdateActivityPinCommand(repository, { activityId, pinId: singlePin.id, isStream: event.target.checked }), 'The streaming setting was rejected.')}
+                />{' '}Streaming
               </label>
             </>
           )}

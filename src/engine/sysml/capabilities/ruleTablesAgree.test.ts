@@ -102,6 +102,7 @@ describe('rule tables agree with the connection policy', () => {
     }
     expect(families).toEqual(expect.arrayContaining(['block', 'part', 'port', 'property', 'useCase', 'activity', 'operation']));
     expect(families).not.toContain('requirement');
-    expect(families).not.toContain('package');
+    // §16.3.2.6 client: NamedElement, and a Package is a NamedElement.
+    expect(families).toContain('package');
   });
 });

@@ -1080,14 +1080,14 @@ describe('buildSemanticModel', () => {
       expect(codes).toContain('SM_VERIFY_INPUT_POLICY_MISSING');
     });
 
-    it('emits SM_VERIFY_MCDC_REQUIRES_SAFETY when MC/DC is requested on a non-safety model', () => {
+    it('accepts an MC/DC requirement on a non-safety model (measured with clang either way)', () => {
       const model = flatOrFixture();
       model.safetyMode = false;
       (model as any).verification = {
         requireMcdc: true,
       };
 
-      expect(diagnosticCodes(model)).toContain('SM_VERIFY_MCDC_REQUIRES_SAFETY');
+      expect(diagnosticCodes(model)).not.toContain('SM_VERIFY_MCDC_REQUIRES_SAFETY');
     });
 
     it('emits SM_VERIFY_TARGET_MISMATCH when verification target does not match HIL target', () => {

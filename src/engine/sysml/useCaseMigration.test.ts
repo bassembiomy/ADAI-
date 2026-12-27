@@ -116,7 +116,7 @@ describe('SysML Use-Case Legacy Migration & Persistence', () => {
     const uc1Id = 'uc-diag-1_node-uc-1';
     expect(repo.useCases[uc1Id]).toBeDefined();
     expect(repo.useCases[uc1Id].name).toBe('Drive Vehicle');
-    expect(repo.useCases[uc1Id].subjectId).toBe(subjectId);
+    expect(repo.useCases[uc1Id].subjectIds).toEqual([subjectId]);
     expect(repo.useCases[uc1Id].extensionPointIds).toHaveLength(1);
 
     const epId = repo.useCases[uc1Id].extensionPointIds[0];

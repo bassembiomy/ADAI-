@@ -1,5 +1,6 @@
 import type { SysmlRepository } from '../../engine/sysml/model';
 import { resolvePartLike } from '../../engine/sysml/partOccurrences';
+import { buildViewContent } from '../../engine/sysml/views';
 import type { ModelTreeNode } from './modelExplorerTypes';
 import type { StateMachineExplorerSnapshot } from './adapters/stateMachineExplorerAdapter';
 
@@ -93,6 +94,10 @@ export function resolveCanvasSymbolDiagramTargets(
         .filter(diagram => scenarioIds.has(diagram.contextElementId ?? '') || scenarioIds.has(diagram.ownerId ?? ''))
         .map(diagram => diagram.id));
     }
+  }
+  // A View opens the diagrams of its content (the exposed elements' diagrams its Viewpoint presents).
+  if (isSysmlSymbol && repository.definitions[semanticId]?.kind === 'view') {
+    owned.push(...buildViewContent(repository, semanticId).diagramIds);
   }
   if (isState && stateMachine) {
     const regions = new Set(stateMachine.layers.filter(layer => layer.parentStateId === semanticId).map(layer => layer.id));

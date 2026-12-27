@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { closeWelcome } from './welcome';
 
 // SolidWorks-style diagram navigation: middle drag pans 1:1 (also over symbols and outside
 // the canvas), the wheel zooms about the cursor, Shift+middle drag zooms, double middle click fits.
@@ -7,8 +8,7 @@ test.beforeEach(async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 900 });
   await page.goto('/');
   await page.waitForFunction(() => typeof (window as any).__sysmlExecuteCommand === 'function');
-  const intro = page.locator('[data-testid="welcome-overlay"]');
-  if (await intro.count()) { await intro.first().click({ position: { x: 10, y: 10 }, force: true }); await expect(intro).toHaveCount(0); }
+  await closeWelcome(page);
   await page.locator('[data-diagram-id="adia-default-bdd"], [data-diagram-id="bdd"]').first().click();
   await expect.poll(() => page.evaluate(() => (window as any).__adiaTestHooks.getDiagramMode())).toBe('bdd');
   const creation = await page.evaluate(() => (window as any).__sysmlExecuteCommand({

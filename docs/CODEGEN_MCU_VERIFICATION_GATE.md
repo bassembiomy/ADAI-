@@ -2,73 +2,57 @@
 
 ## Overview
 
-ADIA enforces a strict, fail-closed verification pipeline for microcontroller unit (MCU) targets: `stm32f103c8t6`, `stm32f407vgt6`, `atmega328p`, `atmega2560`, and `esp32-wroom-32`.
+ADIA runs a fail-closed verification pipeline over the generated C: the gates below report what a tool measured, and a gate that could not measure is never `PASS`. Target cross-compilation recipes exist for `stm32f103c8t6`, `stm32f407vgt6`, `atmega328p`, `atmega2560` and `esp32-wroom-32`.
 
-No release package or evidence certificate is granted without passing every gate sequentially on the exact physical hardware and pinned toolchains. Structural-only analysis cannot produce an `ACCEPTED` verification bundle.
+The pipeline runs on a host computer. It does not execute on physical hardware (the `hardware` activity stays `PENDING`) and it issues no certificate.
 
 ---
 
 ## Operator Workflow & CLI Usage
 
-Verification packages and evidence bundles are generated and evaluated via the command line or CI pipeline:
-
 ```bash
-# Generate artifacts, execute host & target verification gates, and render testing reports
+# Generate the package, run the host and target gates and print the decision
 npm run verify:sm:codegen -- --model <path/to/model.json> --output <output-directory>
 
 # Target selection override
-npm run verify:sm:codegen -- --model <path/to/model.json> --output <output-directory> --target stm32f407
+npm run verify:sm:codegen -- --model <path/to/model.json> --output <output-directory> --target stm32f407vgt6
 ```
 
 ### Command Flags:
-- `--model <file>`: (Required) Path to the verified state machine JSON model.
-- `--output <dir>`: (Required) Directory where the complete verification package, source files, and evidence artifacts are emitted.
-- `--target <targetId>`: (Optional) Override target MCU identifier (e.g. `stm32f407`, `stm32f103`, `atmega328p`).
-- `--clean`: (Optional) Clean output directory prior to generation.
+- `--model <file>`: (Optional) State machine JSON model. Without it the built-in release fixture is used.
+- `--output <dir>`: (Optional) Directory for the package and the reports. Without it a temporary directory is used.
+- `--target <targetId>`: (Optional) Override the target MCU identifier.
 
 ---
 
 ## Verification Package Layout
 
-Every generated verification package emitted to the output directory adheres to this self-contained structure:
-
 ```
 <output-directory>/
-├── production/                         # Pure C99/C11 state machine & MCAL interfaces
-│   ├── sm_types.h                      # Scalar types, enum states, error codes
-│   ├── sm_config.h                     # Model configuration, timing macros, state counts
-│   ├── sm_core.h                       # Public lifecycle API (SM_Init, SM_Step, SM_Reset)
-│   ├── sm_core.c                       # Core state machine execution engine
-│   ├── sm_safety.h                     # Safety monitoring and fault injection bounds
-│   ├── sm_safety.c                     # Safe output clamping, corruption detection
-│   ├── mcal_dio.h                      # Digital I/O abstraction declarations
-│   └── mcal_wdg.h                      # Watchdog refresh & kick declarations
-├── test/                               # Isolated test harness & 9 independent C test suites
-│   ├── test_main.c                     # Test suite orchestrator & exit code aggregator
-│   ├── test_runtime.h                  # In-memory test MCAL and recorder declarations
-│   ├── test_runtime.c                  # Call recording, mock I/O channels, assertion utilities
-│   ├── test_init.c                     # Cold boot, null pointer, and zero-init tests
-│   ├── test_transitions.c              # Guard evaluation, priorities, and boundary conditions
-│   ├── test_actions.c                  # Entry, exit, during, transition action orders
-│   ├── test_timing.c                   # Cycle ticks, boundary timers (449/450/500/550 ms), saturation
-│   ├── test_safety.c                   # Fault clamping, safe-output latching, watchdog refresh
-│   ├── test_io.c                       # MCAL channel mapping conversion, ordering, value checks
-│   ├── test_reset.c                    # Normal, fault, and null reset behaviors
-│   ├── test_robustness.c               # Out-of-bounds inputs, memory corruption, invalid pointers
-│   └── test_hierarchy.c                # Composite state entry, history, and substate nesting
-└── evidence/                           # Canonical evidence logs and audit certificates
-    ├── test_manifest.json              # Machine-readable inventory of all test suites & vectors
-    ├── host_compile.json               # Strict host compilation command, flags, and diagnostics
-    ├── host_runtime.json               # Host execution log, assertion counts, pass/fail counts
-    ├── sanitizers.json                 # AddressSanitizer & UndefinedBehaviorSanitizer logs
-    ├── coverage.json                   # gcov statement & branch coverage metrics & uncovered lines
-    ├── differential.json               # Frame-by-frame cycle trace vs. reference interpreter
-    ├── static_analysis.json            # Static analysis findings, tool metadata, cyclomatic complexity
-    ├── misra_analysis.json             # MISRA C:2012 compliance checks and documented deviations
-    ├── target_compile.json             # Cross-compilation command, ELF artifacts, binary hashes
-    ├── verification_bundle.json        # Unified canonical evidence bundle
-    └── sm_testing_report.md            # Human-readable engineering verification report
+├── production/                  # sm_config.h, sm_core, sm_safety, sm_user_logic, sm_mapping (.c/.h), mcal_dio.h
+├── tests/                       # test_main.c, test_support.c/.h, MCAL stub and the test_sm_*.c suites
+├── verification/
+│   ├── test_manifest.json       # Inventory of the generated test cases
+│   ├── static_metrics_report.md
+│   ├── sm_testing_report.md     # Rewritten by the CLI with the bundle results
+│   └── sm_verification_bundle.json
+├── differential/                # Trace harness built against production/
+└── verification_bundle.json     # Activity statuses, summaries and tool commands of the pipeline run
 ```
+
+The package also repeats the production sources at its root. There are no per-gate JSON files: each gate's evidence is one entry of the bundle.
+
+---
+
+## Gates
+
+| Activity | What it measures |
+|---|---|
+| `statement-coverage`, `branch-coverage` | gcc `--coverage` and gcov, aggregated over the lines of all `production/` files. No measured line is `NOT_RUN`. |
+| `mcdc-coverage` | clang 18+ `-fcoverage-mcdc` with llvm-profdata / llvm-cov, whenever `verification.requireMcdc` is set. `NOT_RUN` without the tools; decisions clang cannot instrument make it `FAIL`. |
+| `differential` | Compiled C against the reference interpreter. The summary states what was and was not compared. |
+| `misra-analysis` | cppcheck MISRA add-on. Unsuppressed Mandatory or Required findings fail; Advisory findings are counted. Deviations come from `smMisraCompliance.ts`. |
+| `static-analysis` | The configured tool (clang-tidy or cppcheck). |
 
 ---
 
@@ -89,8 +73,8 @@ Verification gates report exclusively one of five canonical statuses:
 ## Analyzer Adapters & Target Selection
 
 The pipeline utilizes pluggable adapter interfaces:
-- **`SMAnalysisAdapter`**: Encapsulates external static analysis tools (e.g. `cppcheck`, `clang-tidy`). Normalizes findings, severities, suppressions, and cyclomatic complexity metrics into canonical `AnalysisEvidenceDetails`.
-- **`SMTargetCompileAdapter`**: Encapsulates cross-compilation toolchains (e.g. `arm-none-eabi-gcc` for STM32, `avr-gcc` for ATmega). Enforces strict compilation flags (`-Wall -Wextra -Werror -pedantic-errors`) and hashes emitted firmware binaries (`.elf`, `.bin`).
+- **`SMAnalysisAdapter`**: Encapsulates external static analysis tools (e.g. `cppcheck`, `clang-tidy`). Normalizes findings, severities, suppressions and deviations into canonical `AnalysisEvidenceDetails`.
+- **`SMTargetCompileAdapter`**: Encapsulates cross-compilation toolchains (e.g. `arm-none-eabi-gcc` for STM32, `avr-gcc` for ATmega). Enforces strict compilation flags (`-Wall -Wextra -Werror -pedantic-errors`) and hashes the compiled output.
 
 ---
 
@@ -106,6 +90,6 @@ Before any generated code can be delivered or released for target microcontrolle
 
 ## Disclaimer & Functional Safety Scope
 
-`RELEASE_READY` or `ACCEPTED` indicates that all declared engineering gates, strict compilation checks, unit suites, coverage metrics, and static checks passed cleanly with zero residual stubs.
+`ACCEPTED` indicates that the declared software gates passed for this model, on the tools recorded in the bundle.
 
 This verification pipeline **does not** by itself constitute a formal ISO 26262 (ASIL) or IEC 61508 (SIL) functional safety certification. Official safety certification requires an accredited third-party assessment, complete system-level hazard analysis and risk assessment (HARA), safety manuals, and certified tool qualification kits.

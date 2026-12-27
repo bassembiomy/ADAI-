@@ -1,7 +1,7 @@
 {
   "scope": "Registered semantic features; UI source candidates reported separately.",
-  "total": 2211,
-  "documented": 2211,
+  "total": 2258,
+  "documented": 2258,
   "missing": 0,
   "coverage": 100,
   "duplicateFeatureIds": [],
@@ -383,6 +383,24 @@
       "id": "behavior:element:activity:activityParameterNode",
       "label": "Activity Parameter",
       "topicId": "behavior-element-activity:activityParameterNode",
+      "sectionId": "use",
+      "sourcePath": "src/help/referenceTopics.ts",
+      "kind": "element",
+      "module": "activity"
+    },
+    {
+      "id": "behavior:element:activity:acceptEventAction",
+      "label": "Accept Event Action",
+      "topicId": "behavior-element-activity:acceptEventAction",
+      "sectionId": "use",
+      "sourcePath": "src/help/referenceTopics.ts",
+      "kind": "element",
+      "module": "activity"
+    },
+    {
+      "id": "behavior:element:activity:sendSignalAction",
+      "label": "Send Signal Action",
+      "topicId": "behavior-element-activity:sendSignalAction",
       "sectionId": "use",
       "sourcePath": "src/help/referenceTopics.ts",
       "kind": "element",
@@ -3377,6 +3395,15 @@
       "module": "sysml"
     },
     {
+      "id": "sysml:diagram:parametric",
+      "label": "parametric",
+      "topicId": "parametric-diagrams",
+      "sectionId": "create",
+      "sourcePath": "src/engine/sysml/domain/presentations.ts",
+      "kind": "diagram",
+      "module": "sysml"
+    },
+    {
       "id": "sysml:diagram:stateMachine",
       "label": "stateMachine",
       "topicId": "state-machine-fundamentals",
@@ -3397,15 +3424,6 @@
       "id": "sysml:diagram:activity",
       "label": "activity",
       "topicId": "activity-diagrams",
-      "sectionId": "create",
-      "sourcePath": "src/engine/sysml/domain/presentations.ts",
-      "kind": "diagram",
-      "module": "sysml"
-    },
-    {
-      "id": "sysml:diagram:parametric",
-      "label": "parametric",
-      "topicId": "parametric-diagrams",
       "sectionId": "create",
       "sourcePath": "src/engine/sysml/domain/presentations.ts",
       "kind": "diagram",
@@ -9412,6 +9430,24 @@
       "module": "Application controls"
     },
     {
+      "id": "app-transition-name",
+      "label": "Transition name",
+      "topicId": "app-transition-name",
+      "sectionId": "use",
+      "sourcePath": "src/App.tsx",
+      "kind": "property",
+      "module": "Application controls"
+    },
+    {
+      "id": "app-transition-trigger",
+      "label": "Transition trigger",
+      "topicId": "app-transition-trigger",
+      "sectionId": "use",
+      "sourcePath": "src/App.tsx",
+      "kind": "property",
+      "module": "Application controls"
+    },
+    {
       "id": "app-transition-order",
       "label": "Transition order",
       "topicId": "app-transition-order",
@@ -10933,6 +10969,15 @@
       "module": "Application controls"
     },
     {
+      "id": "app-ibd-binding-connector-tool",
+      "label": "Draw IBD binding connector",
+      "topicId": "app-ibd-binding-connector-tool",
+      "sectionId": "use",
+      "sourcePath": "src/App.tsx",
+      "kind": "action",
+      "module": "Application controls"
+    },
+    {
       "id": "app-ibd-depth",
       "label": "Nested part display depth",
       "topicId": "app-ibd-depth",
@@ -11206,6 +11251,15 @@
       "id": "app-import-reset",
       "label": "Reset pending import",
       "topicId": "app-import-reset",
+      "sectionId": "use",
+      "sourcePath": "src/App.tsx",
+      "kind": "action",
+      "module": "Application controls"
+    },
+    {
+      "id": "app-chooser-create-ibd",
+      "label": "Create IBD from the Open Diagram chooser",
+      "topicId": "app-chooser-create-ibd",
       "sectionId": "use",
       "sourcePath": "src/App.tsx",
       "kind": "action",
@@ -14585,6 +14639,375 @@
       "sourcePath": "src/components/xbridges/XbridgesWorkspace.tsx",
       "kind": "action",
       "module": "system"
+    },
+    {
+      "id": "live:App:cb10a4bb4ad9",
+      "label": "Report preview attachment links",
+      "topicId": "live:App:cb10a4bb4ad9",
+      "sectionId": "use",
+      "sourcePath": "src/App.tsx",
+      "kind": "action",
+      "module": "system"
+    },
+    {
+      "id": "live:App:98eecb0bb1ef",
+      "label": "IBD frame: select, move and context menu",
+      "topicId": "live:App:98eecb0bb1ef",
+      "sectionId": "use",
+      "sourcePath": "src/App.tsx",
+      "kind": "action",
+      "module": "system"
+    },
+    {
+      "id": "live:App:90fd5500433c",
+      "label": "IBD symbol menu",
+      "topicId": "live:App:90fd5500433c",
+      "sectionId": "use",
+      "sourcePath": "src/App.tsx",
+      "kind": "action",
+      "module": "system"
+    },
+    {
+      "id": "live:App:565ae1f77625",
+      "label": "Show value properties",
+      "topicId": "live:App:565ae1f77625",
+      "sectionId": "use",
+      "sourcePath": "src/App.tsx",
+      "kind": "action",
+      "module": "system"
+    },
+    {
+      "id": "live:App:3e2172dd5cd6",
+      "label": "Report preview attachment links",
+      "topicId": "live:App:3e2172dd5cd6",
+      "sectionId": "use",
+      "sourcePath": "src/App.tsx",
+      "kind": "action",
+      "module": "system"
+    },
+    {
+      "id": "live:App:726af064fe04",
+      "label": "Remove a requirement attachment",
+      "topicId": "live:App:726af064fe04",
+      "sectionId": "use",
+      "sourcePath": "src/App.tsx",
+      "kind": "action",
+      "module": "system"
+    },
+    {
+      "id": "app-block-attach-file",
+      "label": "Attach a PDF or Word file to a requirement",
+      "topicId": "app-block-attach-file",
+      "sectionId": "use",
+      "sourcePath": "src/App.tsx",
+      "kind": "action",
+      "module": "system"
+    },
+    {
+      "id": "live:components/reporting/ReportDialog:340fd19299bf",
+      "label": "Report type",
+      "topicId": "live:components/reporting/ReportDialog:340fd19299bf",
+      "sectionId": "use",
+      "sourcePath": "src/components/reporting/ReportDialog.tsx",
+      "kind": "action",
+      "module": "system"
+    },
+    {
+      "id": "live:components/sysml/BlockPropertiesEditor:0534ae36ac06",
+      "label": "Flow property direction (Block property)",
+      "topicId": "live:components/sysml/BlockPropertiesEditor:0534ae36ac06",
+      "sectionId": "use",
+      "sourcePath": "src/components/sysml/BlockPropertiesEditor.tsx",
+      "kind": "action",
+      "module": "system"
+    },
+    {
+      "id": "live:components/sysml/FlowPropertiesEditor:7fe5bc7ce6d7",
+      "label": "Flow property name",
+      "topicId": "live:components/sysml/FlowPropertiesEditor:7fe5bc7ce6d7",
+      "sectionId": "use",
+      "sourcePath": "src/components/sysml/FlowPropertiesEditor.tsx",
+      "kind": "action",
+      "module": "system"
+    },
+    {
+      "id": "live:components/sysml/FlowPropertiesEditor:19d724921cca",
+      "label": "Flow property type",
+      "topicId": "live:components/sysml/FlowPropertiesEditor:19d724921cca",
+      "sectionId": "use",
+      "sourcePath": "src/components/sysml/FlowPropertiesEditor.tsx",
+      "kind": "action",
+      "module": "system"
+    },
+    {
+      "id": "live:components/sysml/FlowPropertiesEditor:8bd97a0cf3e7",
+      "label": "Flow property direction",
+      "topicId": "live:components/sysml/FlowPropertiesEditor:8bd97a0cf3e7",
+      "sectionId": "use",
+      "sourcePath": "src/components/sysml/FlowPropertiesEditor.tsx",
+      "kind": "action",
+      "module": "system"
+    },
+    {
+      "id": "live:components/sysml/FlowPropertiesEditor:0b75308c995a",
+      "label": "Delete a flow property",
+      "topicId": "live:components/sysml/FlowPropertiesEditor:0b75308c995a",
+      "sectionId": "use",
+      "sourcePath": "src/components/sysml/FlowPropertiesEditor.tsx",
+      "kind": "action",
+      "module": "system"
+    },
+    {
+      "id": "live:components/sysml/FlowPropertiesEditor:502e6c3730b6",
+      "label": "Add a flow property",
+      "topicId": "live:components/sysml/FlowPropertiesEditor:502e6c3730b6",
+      "sectionId": "use",
+      "sourcePath": "src/components/sysml/FlowPropertiesEditor.tsx",
+      "kind": "action",
+      "module": "system"
+    },
+    {
+      "id": "live:components/sysml/IbdConnectorEditor:20c8f6eb16f3",
+      "label": "Bound property of a binding connector end",
+      "topicId": "live:components/sysml/IbdConnectorEditor:20c8f6eb16f3",
+      "sectionId": "use",
+      "sourcePath": "src/components/sysml/IbdConnectorEditor.tsx",
+      "kind": "action",
+      "module": "system"
+    },
+    {
+      "id": "live:components/sysml/RequirementReferencePicker:d72885e5edd7",
+      "label": "Insert a reference to a requirement",
+      "topicId": "live:components/sysml/RequirementReferencePicker:d72885e5edd7",
+      "sectionId": "use",
+      "sourcePath": "src/components/sysml/RequirementReferencePicker.tsx",
+      "kind": "action",
+      "module": "system"
+    },
+    {
+      "id": "live:components/sysml/ActivityWorkspace:90b97d3e9eb3",
+      "label": "Signal of an Accept Event or Send Signal action",
+      "topicId": "live:components/sysml/ActivityWorkspace:90b97d3e9eb3",
+      "sectionId": "use",
+      "sourcePath": "src/components/sysml/ActivityWorkspace.tsx",
+      "kind": "action",
+      "module": "system"
+    },
+    {
+      "id": "live:components/sysml/ActivityWorkspace:a9eb7ebf2964",
+      "label": "Streaming pin",
+      "topicId": "live:components/sysml/ActivityWorkspace:a9eb7ebf2964",
+      "sectionId": "use",
+      "sourcePath": "src/components/sysml/ActivityWorkspace.tsx",
+      "kind": "action",
+      "module": "system"
+    },
+    {
+      "id": "ui:sysml/ParametricWorkspace:toolbar",
+      "label": "Parametric diagram toolbar",
+      "topicId": "ui:sysml/ParametricWorkspace:toolbar",
+      "sectionId": "use",
+      "sourcePath": "src/components/sysml/ParametricWorkspace.tsx",
+      "kind": "action",
+      "module": "sysml"
+    },
+    {
+      "id": "ui:sysml/ParametricWorkspace:tool",
+      "label": "Parametric diagram tool",
+      "topicId": "ui:sysml/ParametricWorkspace:tool",
+      "sectionId": "use",
+      "sourcePath": "src/components/sysml/ParametricWorkspace.tsx",
+      "kind": "action",
+      "module": "sysml"
+    },
+    {
+      "id": "ui:sysml/ParametricWorkspace:addConstraintProperty",
+      "label": "Add a constraint property",
+      "topicId": "ui:sysml/ParametricWorkspace:addConstraintProperty",
+      "sectionId": "use",
+      "sourcePath": "src/components/sysml/ParametricWorkspace.tsx",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
+      "id": "ui:sysml/ParametricWorkspace:showConstraintProperty",
+      "label": "Show an existing constraint property",
+      "topicId": "ui:sysml/ParametricWorkspace:showConstraintProperty",
+      "sectionId": "use",
+      "sourcePath": "src/components/sysml/ParametricWorkspace.tsx",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
+      "id": "ui:sysml/ParametricWorkspace:showValueProperty",
+      "label": "Show a value property",
+      "topicId": "ui:sysml/ParametricWorkspace:showValueProperty",
+      "sectionId": "use",
+      "sourcePath": "src/components/sysml/ParametricWorkspace.tsx",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
+      "id": "ui:sysml/ParametricWorkspace:zoom",
+      "label": "Parametric diagram zoom and fit",
+      "topicId": "ui:sysml/ParametricWorkspace:zoom",
+      "sectionId": "use",
+      "sourcePath": "src/components/sysml/ParametricWorkspace.tsx",
+      "kind": "action",
+      "module": "sysml"
+    },
+    {
+      "id": "ui:sysml/ParametricWorkspace:snapToggle",
+      "label": "Parametric diagram grid snap",
+      "topicId": "ui:sysml/ParametricWorkspace:snapToggle",
+      "sectionId": "use",
+      "sourcePath": "src/components/sysml/ParametricWorkspace.tsx",
+      "kind": "action",
+      "module": "sysml"
+    },
+    {
+      "id": "ui:sysml/ParametricWorkspace:canvas",
+      "label": "Parametric diagram canvas keyboard",
+      "topicId": "ui:sysml/ParametricWorkspace:canvas",
+      "sectionId": "use",
+      "sourcePath": "src/components/sysml/ParametricWorkspace.tsx",
+      "kind": "action",
+      "module": "sysml"
+    },
+    {
+      "id": "ui:sysml/ParametricWorkspace:canvasGesture",
+      "label": "Parametric diagram background gesture",
+      "topicId": "ui:sysml/ParametricWorkspace:canvasGesture",
+      "sectionId": "use",
+      "sourcePath": "src/components/sysml/ParametricWorkspace.tsx",
+      "kind": "action",
+      "module": "sysml"
+    },
+    {
+      "id": "ui:sysml/ParametricWorkspace:constraintSymbol",
+      "label": "Constraint property symbol",
+      "topicId": "ui:sysml/ParametricWorkspace:constraintSymbol",
+      "sectionId": "use",
+      "sourcePath": "src/components/sysml/ParametricWorkspace.tsx",
+      "kind": "action",
+      "module": "sysml"
+    },
+    {
+      "id": "ui:sysml/ParametricWorkspace:valueSymbol",
+      "label": "Value property symbol",
+      "topicId": "ui:sysml/ParametricWorkspace:valueSymbol",
+      "sectionId": "use",
+      "sourcePath": "src/components/sysml/ParametricWorkspace.tsx",
+      "kind": "action",
+      "module": "sysml"
+    },
+    {
+      "id": "ui:sysml/ParametricWorkspace:parameterEnd",
+      "label": "Constraint parameter",
+      "topicId": "ui:sysml/ParametricWorkspace:parameterEnd",
+      "sectionId": "use",
+      "sourcePath": "src/components/sysml/ParametricWorkspace.tsx",
+      "kind": "action",
+      "module": "sysml"
+    },
+    {
+      "id": "ui:sysml/ParametricWorkspace:bindingLine",
+      "label": "Binding connector line",
+      "topicId": "ui:sysml/ParametricWorkspace:bindingLine",
+      "sectionId": "use",
+      "sourcePath": "src/components/sysml/ParametricWorkspace.tsx",
+      "kind": "action",
+      "module": "sysml"
+    },
+    {
+      "id": "ui:sysml/ParametricWorkspace:removeFromDiagram",
+      "label": "Remove from the parametric diagram",
+      "topicId": "ui:sysml/ParametricWorkspace:removeFromDiagram",
+      "sectionId": "use",
+      "sourcePath": "src/components/sysml/ParametricWorkspace.tsx",
+      "kind": "action",
+      "module": "sysml"
+    },
+    {
+      "id": "ui:sysml/ParametricWorkspace:deleteFromModel",
+      "label": "Delete from the model (parametric diagram)",
+      "topicId": "ui:sysml/ParametricWorkspace:deleteFromModel",
+      "sectionId": "use",
+      "sourcePath": "src/components/sysml/ParametricWorkspace.tsx",
+      "kind": "action",
+      "module": "sysml"
+    },
+    {
+      "id": "ui:sysml/ParametricWorkspace:confirmDelete",
+      "label": "Confirm deletion (parametric diagram)",
+      "topicId": "ui:sysml/ParametricWorkspace:confirmDelete",
+      "sectionId": "use",
+      "sourcePath": "src/components/sysml/ParametricWorkspace.tsx",
+      "kind": "action",
+      "module": "sysml"
+    },
+    {
+      "id": "ui:sysml/ParametricWorkspace:cancelDelete",
+      "label": "Cancel deletion (parametric diagram)",
+      "topicId": "ui:sysml/ParametricWorkspace:cancelDelete",
+      "sectionId": "use",
+      "sourcePath": "src/components/sysml/ParametricWorkspace.tsx",
+      "kind": "action",
+      "module": "sysml"
+    },
+    {
+      "id": "ui:sysml/ParametricWorkspace:removeStale",
+      "label": "Remove stale parametric symbols",
+      "topicId": "ui:sysml/ParametricWorkspace:removeStale",
+      "sectionId": "use",
+      "sourcePath": "src/components/sysml/ParametricWorkspace.tsx",
+      "kind": "action",
+      "module": "sysml"
+    },
+    {
+      "id": "ui:sysml/ConstraintBlockEditor:expression",
+      "label": "Constraint expression",
+      "topicId": "ui:sysml/ConstraintBlockEditor:expression",
+      "sectionId": "use",
+      "sourcePath": "src/components/sysml/ConstraintBlockEditor.tsx",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
+      "id": "ui:sysml/ConstraintBlockEditor:parameterName",
+      "label": "Constraint parameter name",
+      "topicId": "ui:sysml/ConstraintBlockEditor:parameterName",
+      "sectionId": "use",
+      "sourcePath": "src/components/sysml/ConstraintBlockEditor.tsx",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
+      "id": "ui:sysml/ConstraintBlockEditor:parameterType",
+      "label": "Constraint parameter type",
+      "topicId": "ui:sysml/ConstraintBlockEditor:parameterType",
+      "sectionId": "use",
+      "sourcePath": "src/components/sysml/ConstraintBlockEditor.tsx",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
+      "id": "ui:sysml/ConstraintBlockEditor:removeParameter",
+      "label": "Delete a constraint parameter",
+      "topicId": "ui:sysml/ConstraintBlockEditor:removeParameter",
+      "sectionId": "use",
+      "sourcePath": "src/components/sysml/ConstraintBlockEditor.tsx",
+      "kind": "action",
+      "module": "sysml"
+    },
+    {
+      "id": "ui:sysml/ConstraintBlockEditor:addParameter",
+      "label": "Add a constraint parameter",
+      "topicId": "ui:sysml/ConstraintBlockEditor:addParameter",
+      "sectionId": "use",
+      "sourcePath": "src/components/sysml/ConstraintBlockEditor.tsx",
+      "kind": "action",
+      "module": "sysml"
     },
     {
       "id": "hmi:component:toggle",

@@ -11,6 +11,7 @@
  * The module is pure logic — no rendering, no side-effects.
  */
 
+import { formatArrayInitial } from './stateMachine/smArrays';
 import {
   StateData,
   JunctionData,
@@ -298,7 +299,7 @@ const enumeratePaths = (
       if (transition.afterTicks !== null && transition.afterTicks !== undefined) {
         const msVal = transition.afterTicks * tickMs;
         const sVal = msVal / 1000;
-        const timerText = `after(${transition.afterTicks} ticks / ${sVal} s)`;
+        const timerText = `${transition.temporalOperator ?? 'after'}(${transition.afterTicks} ticks / ${sVal} s)`;
         if (transition.type === 'after') {
           condStr = timerText;
         } else if (transition.type === 'and') {
@@ -567,7 +568,7 @@ const detectCornerCases = (
   states.forEach((s) => {
     const hasOutgoing = transitions.some((t) => t.sourceId === s.id);
     const hasIncoming = transitions.some((t) => t.targetId === s.id);
-    if ((hasOutgoing || hasIncoming) && !s.entry && !s.exit && !s.during) {
+    if ((hasOutgoing || hasIncoming) && !s.entry && !s.exit && !s.during && !s.eventActions?.length) {
       cases.push({
         id: nextId(),
         category: 'missing_action',
@@ -973,6 +974,9 @@ const projectSemanticModel = (ir: SemanticModel): {
         entry: state.entrySource,
         during: state.duringSource,
         exit: state.exitSource,
+        ...(state.eventActions === undefined ? {} : { eventActions: state.eventActions.map((item) => ({
+          signalId: item.eventEnum.replace(/^SM_EVT_SIG_/, ''), action: item.actionSource,
+        })) }),
         isActive: false,
         color: '',
         parentId: state.parentStateId,
@@ -1015,7 +1019,11 @@ const projectSemanticModel = (ir: SemanticModel): {
       targetId: transition.destinationStateId,
       condition: transition.guardSource,
       action: transition.actionSource,
+      ...(transition.conditionActionSource !== undefined ? { conditionAction: transition.conditionActionSource } : {}),
       afterTicks: transition.afterTicks,
+      // Ticks here; before and every keep their operator.
+      ...(transition.temporalComparison === 'lt' ? { temporalOperator: 'before' as const }
+        : transition.temporalComparison === 'every' ? { temporalOperator: 'every' as const } : {}),
       type: transition.triggerMode,
       hasControlPoint: false,
       order: transition.priority,
@@ -1026,7 +1034,9 @@ const projectSemanticModel = (ir: SemanticModel): {
     id: variable.id,
     name: variable.name,
     type: variable.type,
-    initialValue: String(variable.initialValue),
+    ...(variable.dimensions === undefined
+      ? { initialValue: String(variable.initialValue) }
+      : { size: [...variable.dimensions], initialValue: formatArrayInitial((variable.initialElements ?? []).map(Number), variable.dimensions) }),
     currentValue: variable.initialValue,
     visibleInScope: true,
   }));

@@ -11,6 +11,7 @@ import {
   useCaseMinHeight,
   USE_CASE_SIZE,
   withBoundsOverrides,
+  subjectIdsForNewUseCase,
 } from './useCaseDiagramView';
 
 function fixture(): { repo: SysmlRepository; presentation: DiagramPresentation } {
@@ -103,7 +104,7 @@ describe('buildUseCaseDiagramView edge notation', () => {
 
   it('extend runs extension -> base, names the extension point and shows the condition', () => {
     const { repo, presentation } = fixture();
-    addRel(repo, 'e1', 'extend', 'land', 'fly', { extensionPointId: 'ep1', name: 'strong wind' });
+    addRel(repo, 'e1', 'extend', 'land', 'fly', { extensionPointId: 'ep1', condition: 'strong wind' });
     const edge = buildUseCaseDiagramView(repo, presentation).edges[0];
     expect(edge).toMatchObject({ lineStyle: 'dashed', head: 'openArrow', keyword: '«extend»', sourceId: 'land', targetId: 'fly' });
     expect(edge.noteLines).toEqual(['extension point: turbulence', '[strong wind]']);
@@ -211,21 +212,21 @@ describe('subject nesting', () => {
 
   it('proposes nothing once the stored subject already matches the geometry', () => {
     const { repo, presentation } = fixture();
-    repo.useCases.fly.subjectId = 'plane';
-    repo.useCases.land.subjectId = 'plane';
+    repo.useCases.fly.subjectIds = ['plane'];
+    repo.useCases.land.subjectIds = ['plane'];
     expect(proposeSubjectAssignments(buildUseCaseDiagramView(repo, presentation))).toEqual([]);
   });
 
   it('proposes removing a use case dragged out of its (shown) subject', () => {
     const { repo, presentation } = fixture();
-    repo.useCases.checks.subjectId = 'plane'; // stored member, but drawn at x=700 (outside)
+    repo.useCases.checks.subjectIds = ['plane']; // stored member, but drawn at x=700 (outside)
     const proposals = proposeSubjectAssignments(buildUseCaseDiagramView(repo, presentation), { useCaseIds: ['checks'] });
     expect(proposals).toEqual([{ useCaseId: 'checks', fromSubjectId: 'plane' }]);
   });
 
   it('leaves a use case alone when its subject is not shown on this diagram', () => {
     const { repo, presentation } = fixture();
-    repo.useCases.checks.subjectId = 'plane';
+    repo.useCases.checks.subjectIds = ['plane'];
     const withoutSubject = { ...presentation, elementIds: presentation.elementIds.filter(id => id !== 'plane') };
     expect(proposeSubjectAssignments(buildUseCaseDiagramView(repo, withoutSubject))).toEqual([]);
   });
@@ -238,8 +239,8 @@ describe('subject nesting', () => {
 
   it('moves members with their subject: only stored members drawn inside', () => {
     const { repo, presentation } = fixture();
-    repo.useCases.fly.subjectId = 'plane';
-    repo.useCases.checks.subjectId = 'plane'; // member by data, but drawn outside
+    repo.useCases.fly.subjectIds = ['plane'];
+    repo.useCases.checks.subjectIds = ['plane']; // member by data, but drawn outside
     const view = buildUseCaseDiagramView(repo, presentation);
     expect(subjectMemberIds(view, 'plane')).toEqual(['fly']);
   });
@@ -254,7 +255,7 @@ describe('withBoundsOverrides', () => {
     const land = buildUseCaseDiagramView(repo, preview).nodes.find(n => n.id === 'land')!;
     expect(land.bounds).toMatchObject({ x: 900, y: 900 });
     // Dropping `land` outside the subject while it is a stored member proposes removal.
-    repo.useCases.land.subjectId = 'plane';
+    repo.useCases.land.subjectIds = ['plane'];
     expect(proposeSubjectAssignments(buildUseCaseDiagramView(repo, preview), { useCaseIds: ['land'] }))
       .toEqual([{ useCaseId: 'land', fromSubjectId: 'plane' }]);
   });
@@ -286,5 +287,20 @@ describe('checkUseCaseConnection', () => {
     const { repo } = fixture();
     addRel(repo, 'a1', 'useCaseAssociation', 'pilot', 'fly');
     expect(checkUseCaseConnection(repo, 'useCaseAssociation', 'pilot', 'fly').diagnostics[0].code).toBe('DUPLICATE_RELATIONSHIP');
+  });
+});
+
+describe('subjectIdsForNewUseCase', () => {
+  const subjects = [
+    { id: 's-big', kind: 'subject' as const, bounds: { x: 0, y: 0, width: 600, height: 600 } },
+    { id: 's-small', kind: 'subject' as const, bounds: { x: 100, y: 100, width: 200, height: 200 } },
+    { id: 'uc', kind: 'useCase' as const, bounds: { x: 0, y: 0, width: 1000, height: 1000 } },
+  ];
+  it('returns the innermost subject containing the new use case, ignoring other node kinds', () => {
+    expect(subjectIdsForNewUseCase({ x: 150, y: 150, width: 60, height: 40 }, subjects)).toEqual(['s-small']);
+    expect(subjectIdsForNewUseCase({ x: 400, y: 400, width: 60, height: 40 }, subjects)).toEqual(['s-big']);
+  });
+  it('returns nothing outside every subject', () => {
+    expect(subjectIdsForNewUseCase({ x: 700, y: 700, width: 60, height: 40 }, subjects)).toEqual([]);
   });
 });

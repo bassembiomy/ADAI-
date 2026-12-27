@@ -604,7 +604,7 @@ const USE_CASES: Array<[string, string, string, string[], string[]]> = [
   ['uc16', 'Stop engine and after-run', 'KL.15 off: store DTCs / adaptation to EEPROM, release power latch.', ['driver'], ['REQ-AFT-18']],
 ];
 for (const [id, name, description] of USE_CASES) {
-  run({ type: 'createElement', element: { ...createUseCase({ id, name, ownerId: UC }), namespace: ns(UC), subjectId: SUBJECT, description } });
+  run({ type: 'createElement', element: { ...createUseCase({ id, name, ownerId: UC }), namespace: ns(UC), subjectIds: [SUBJECT], description } });
 }
 const ucRel = (kind: 'useCaseAssociation' | 'include' | 'extend' | 'useCaseGeneralization' | 'useCaseRefine', sourceId: string, targetId: string, extra: { newExtensionPointName?: string; extensionPointId?: string; condition?: string } = {}) => {
   const plan = buildCreateUseCaseRelationshipCommand(state.repository, { kind, sourceId, targetId, relationshipId: `${kind}_${sourceId}_${targetId}`, ...extra });

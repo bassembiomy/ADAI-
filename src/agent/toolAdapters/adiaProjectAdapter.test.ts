@@ -103,6 +103,14 @@ describe('createReportDelegate', () => {
           projectId: 'sm-heater',
           projectName: 'Heater Safety SM',
           modelRevision: 1,
+          stateMachine: {
+            reachabilityPercent: 100,
+            stateCount: 2,
+            transitionCount: 1,
+            reachableStates: ['Off', 'Heating'],
+            unreachableStates: [],
+            hasDeadlocks: false,
+          },
         }),
       });
 
@@ -120,6 +128,13 @@ describe('createReportDelegate', () => {
       const zip = await JSZip.loadAsync(fileBuffer);
       const xml = await zip.file('word/document.xml')?.async('string');
       expect(xml).toContain('State Machine Suite');
+    });
+
+    it('refuses the statemachine template without state machine data', async () => {
+      const delegate = createReportDelegate({ outputDir: tempDir, getProjectData: () => ({ projectId: 'sm' }) });
+
+      await expect(delegate.generateReport({ projectId: 'sm', format: 'docx', template: 'statemachine', evidenceIds: [] }))
+        .rejects.toThrow(/stateMachine/);
     });
   });
 

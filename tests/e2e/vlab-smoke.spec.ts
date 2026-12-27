@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
+import { closeWelcome } from './welcome';
 
 /**
  * WP-40 smoke: the RC benchmark model goes through the app's real project-import path, runs in V-Lab, and the scope
@@ -18,12 +19,7 @@ test('V-Lab: import the RC benchmark, run it, the scope ends at 10(1-e^-5) withi
 
   await page.goto('/?projectName=adia');
   await page.waitForLoadState('domcontentloaded');
-  const overlay = page.locator('[data-testid="welcome-overlay"], .fixed.inset-0.z-\\[9999\\]');
-  if (await overlay.count() > 0) {
-    await page.keyboard.press('Escape');
-    await overlay.first().click({ position: { x: 10, y: 10 }, force: true }).catch(() => {});
-    await overlay.waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
-  }
+  await closeWelcome(page);
 
   // the app's own open path: input[type=file] -> parse -> validate -> hydrate
   await page.locator('input[type="file"][accept=".adia,.json"]').setInputFiles({ name: 'rc_charging.adia', mimeType: 'application/json', buffer: project });

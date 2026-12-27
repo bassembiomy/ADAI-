@@ -15,9 +15,10 @@ const warning = (code: string, elementId: string, propertyPath: string, message:
  *  - Unit / QuantityKind (SysML 1.6 §8.3.2.10-11): a Unit has a symbol, and the
  *    Unit / QuantityKind a ValueType or Unit references must exist and agree.
  */
-export function validateDefinitionRules(repo: SysmlRepository): SysmlDiagnostic[] {
+export function validateDefinitionRules(repo: SysmlRepository, only?: ReadonlySet<string>): SysmlDiagnostic[] {
   const diagnostics: SysmlDiagnostic[] = [];
   for (const definition of Object.values(repo.definitions)) {
+    if (only && !only.has(definition.id)) continue;
     if (definition.kind === 'enumeration') {
       const seen = new Set<string>();
       definition.literals.forEach((literal, index) => {
@@ -62,6 +63,12 @@ export function validateDefinitionRules(repo: SysmlRepository): SysmlDiagnostic[
       const conforms = Object.values(repo.relationships).filter(relationship => relationship.kind === 'conform' && relationship.sourceId === definition.id);
       if (conforms.length > 1) {
         diagnostics.push(error('MULTIPLE_VIEWPOINTS', definition.id, 'viewpoint', `View ${definition.name} conforms to ${conforms.length} Viewpoints; it may conform to at most one`));
+      }
+      if (conforms.length === 0) {
+        diagnostics.push(warning('VIEW_WITHOUT_VIEWPOINT', definition.id, 'viewpoint', `View ${definition.name} conforms to no Viewpoint; choose the Viewpoint it follows`));
+      }
+      if (!Object.values(repo.relationships).some(relationship => relationship.kind === 'expose' && relationship.sourceId === definition.id)) {
+        diagnostics.push(warning('VIEW_EXPOSES_NOTHING', definition.id, 'exposes', `View ${definition.name} exposes no element, so it shows nothing`));
       }
     }
     if (definition.kind === 'constraintBlock') {

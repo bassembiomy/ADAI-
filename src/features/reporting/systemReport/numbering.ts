@@ -8,8 +8,8 @@ export interface TableSpec {
   caption: string;
   /** Header cells, already-escaped HTML. */
   head: string[];
-  /** Body rows; every cell is already-escaped HTML. A row may be `{ cells, className }`. */
-  rows: (string[] | { cells: string[]; className?: string })[];
+  /** Body rows; every cell is already-escaped HTML. A row may be `{ cells, className }`; with `span: true` it renders `cells[0]` in one cell across the whole width. */
+  rows: (string[] | { cells: string[]; className?: string; span?: boolean })[];
   className?: string;
 }
 
@@ -81,6 +81,7 @@ export class ReportNumbering {
     const body = spec.rows.map(row => {
       const cells = Array.isArray(row) ? row : row.cells;
       const rowClass = Array.isArray(row) || !row.className ? '' : ` class="${row.className}"`;
+      if (!Array.isArray(row) && row.span) return `<tr${rowClass}><td colspan="${spec.head.length}">${cells[0]}</td></tr>`;
       return `<tr${rowClass}>${cells.map(c => `<td>${c}</td>`).join('')}</tr>`;
     }).join('');
     return `<table class="${cls}" id="${id}"><caption><strong>Table ${number} &#8212;</strong> ${escapeHtml(spec.caption)}</caption>${head}<tbody>${body}</tbody></table>`;

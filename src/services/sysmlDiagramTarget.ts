@@ -2,6 +2,11 @@ export interface ActiveSysmlDiagramTargetInput {
   diagramMode: string;
   activeDiagramId?: string | null;
   currentLayerId?: string | null;
+  /**
+   * Creation commands (createOwnedFeature in an IBD) are owned by the contextual Block and keep the
+   * Block id as their IBD target. Presentation commands (addToDiagram, removeFromDiagram) do not set this.
+   */
+  blockScopedCreation?: boolean;
 }
 
 /**
@@ -15,10 +20,11 @@ export function resolveActiveSysmlDiagramTarget({
   diagramMode,
   activeDiagramId,
   currentLayerId,
+  blockScopedCreation = false,
 }: ActiveSysmlDiagramTargetInput): string {
-  // IBD commands are owned by the contextual Block. The Block id is the
-  // gateway's legacy-compatible IBD target even when an owned IBD diagram
-  // presentation exists for that context.
-  if (diagramMode === 'ibd') return currentLayerId || activeDiagramId || diagramMode;
-  return activeDiagramId || diagramMode;
+  // Creation commands in an IBD are owned by the contextual Block (the gateway's legacy-compatible IBD
+  // target). Presentation commands address the open IBD diagram itself (Cameo: the element appears on the
+  // diagram the user is looking at).
+  if (diagramMode === 'ibd' && blockScopedCreation) return currentLayerId || activeDiagramId || diagramMode;
+  return activeDiagramId || (diagramMode === 'ibd' ? currentLayerId : undefined) || diagramMode;
 }

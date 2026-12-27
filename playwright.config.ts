@@ -1,4 +1,20 @@
 import { defineConfig, devices } from '@playwright/test';
+import { createRequire } from 'node:module';
+
+// Chromium 139+ on Windows picks random local ports; now and then one clashes, the connection fails at once with
+// net::ERR_NO_BUFFER_SPACE, and a page that lost one module stays blank (crbug 572515601). Playwright 1.65 turns the
+// feature off itself. Chromium keeps only the last --disable-features, so Playwright 1.63's own list is repeated here.
+const playwrightVersion: string = createRequire(import.meta.url)('@playwright/test/package.json').version;
+const [major, minor] = playwrightVersion.split('.').map(Number);
+const portRandomizationOff = process.platform === 'win32' && major === 1 && minor < 65
+  ? ['--disable-features=' + [
+      'AvoidUnnecessaryBeforeUnloadCheckSync', 'DestroyProfileOnBrowserClose', 'DialMediaRouteProvider',
+      'GlobalMediaControls', 'HttpsUpgrades', 'LensOverlay', 'MediaRouter', 'PaintHolding',
+      'ThirdPartyStoragePartitioning', 'BlockOriginHeaderModificationOnRedirect', 'Translate', 'AutoDeElevate',
+      'OptimizationHints', 'msForceBrowserSignIn', 'msEdgeUpdateLaunchServicesPreferredVersion',
+      'TcpPortRandomizationWin',
+    ].join(',')]
+  : [];
 
 export default defineConfig({
   testDir: './tests',
@@ -14,7 +30,17 @@ export default defineConfig({
   use: {
     baseURL: 'http://127.0.0.1:3000',
     trace: 'on-first-retry',
+    screenshot: 'only-on-failure',
+    launchOptions: { args: portRandomizationOff },
     viewport: { width: 1280, height: 800 },
+    // The modeling-language question is answered "v1" for existing specs; tests/e2e/sysmlv2 clears this.
+    storageState: {
+      cookies: [],
+      origins: ['http://127.0.0.1:3000', 'http://localhost:3000'].map(origin => ({
+        origin,
+        localStorage: [{ name: 'adia.modelingLanguage', value: 'sysml-v1' }],
+      })),
+    },
   },
   projects: [
     {
@@ -33,6 +59,7 @@ export default defineConfig({
         ...devices['Desktop Chrome'],
         launchOptions: {
           args: [
+            ...portRandomizationOff,
             '--disable-background-timer-throttling',
             '--disable-backgrounding-occluded-windows',
             '--disable-renderer-backgrounding',

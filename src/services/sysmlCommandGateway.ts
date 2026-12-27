@@ -1,7 +1,10 @@
+import { allFlowPropertiesOf, valuePropertyOfSymbolId } from '../engine/sysml/connectorEnds';
+import { constraintPropertiesOf } from '../engine/sysml/parametric';
 import type {
   SysmlRepository,
   SysmlDefinition,
   BlockDefinition,
+  PropertyDefinition,
   ValueTypeDefinition,
   InterfaceDefinition,
   PartUsage,
@@ -30,16 +33,20 @@ import type {
   ViewDefinition,
   ViewpointDefinition,
   StakeholderDefinition,
+  StereotypeDefinition,
   ConstraintBlockDefinition,
   ActivityDefinition,
   InteractionDefinition,
+  StateMachineDefinition,
 } from '../engine/sysml/model';
 import { createEmptyRepository, isDefinitionKind } from '../engine/sysml/model';
 import type { MetaclassKind } from '../engine/sysml/domain/base';
 import { evaluateOwnership, resolveSemanticElement } from '../engine/sysml/capabilities/ownershipPolicy';
+import { LEGACY_STEREOTYPES_PROFILE_NAME, migrateLegacyStereotypes, checkStereotypeApplication, elementsWithApplications, EXTENDABLE_METACLASSES, isProfilePackage, appliedStereotypeNames } from '../engine/sysml/stereotypes';
 import { resolvedPropertyUnitSymbol } from '../engine/sysml/units';
 import { allocationNamesByElement } from '../engine/sysml/allocation';
 import { stakeholdersOf, viewpointConcernTexts } from '../engine/sysml/views';
+import { buildSetViewExposesCommand, buildSetViewViewpointCommand } from './sysmlViewCommands';
 import {
   analyzeMutation,
   applyCommand,
@@ -51,14 +58,15 @@ import {
   type MutationHistory,
 } from '../engine/sysml/mutations';
 import { validateSysmlRepository, type SysmlDiagnostic } from '../engine/sysml/validation';
-import { gateRequirementStatusUpdate } from './requirementUpdateRules';
-import { createModelBaseline, cloneProtectedBaselineAsWorkingCopy, clearSuspectLink, synchronizeRequirementCopy } from '../engine/sysml/requirements';
+import { gateRequirementStatusUpdate, toRequirementPatch } from './requirementUpdateRules';
+import { createModelBaseline, cloneProtectedBaselineAsWorkingCopy, clearSuspectLink, synchronizeRequirementCopy, markSuspectLinks } from '../engine/sysml/requirements';
 import { validateScopedSysmlRepository } from '../engine/sysml/validation/dependencyScope';
 import { activityNestedIds, findInActivity } from '../engine/sysml/activity';
 import { interactionNestedIds, planOperationRenames } from '../engine/sysml/interaction';
 import { serializeRepository, loadRepository, rekeyPresentationState, serializeSysmlProjectState, type V5UpgradeReport } from '../engine/sysml/persistence';
-import { isOccurrenceInContext, resolveOccurrenceKey, resolvePartLike } from '../engine/sysml/partOccurrences';
+import { findPropertyOwner, isOccurrenceInContext, resolveOccurrenceKey, resolvePartLike } from '../engine/sysml/partOccurrences';
 import { buildFeatureUpdateCommand } from './sysmlPropertyCommands';
+import { planDefinitionKindConversion } from './sysmlKindConversion';
 import {
   assessLegacyProjectionLoss,
   assessOpmInterchangeLoss,
@@ -104,8 +112,9 @@ export { resolveType, type ResolvedTypeOutcome, type TypeResolutionOptions } fro
 import { isTypeNotFound, type TypeNotFoundResult, type CreateNewTypeAction, type TypeCandidate } from '../engine/sysml/commands/commandResult';
 export { isTypeNotFound, type TypeNotFoundResult, type CreateNewTypeAction, type TypeCandidate } from '../engine/sysml/commands/commandResult';
 export * from '../engine/sysml/commands/presentationCommands';
+import { aggregationEndPropertyId } from '../engine/sysml/bdd';
 import type { OwnedFeatureIntent } from './sysmlOwnedFeatureCommands';
-import { createPortDefinitionFromIntent, createPropertyDefinitionFromIntent } from './sysmlOwnedFeatureCommands';
+import { createPortDefinitionFromIntent, createPropertyDefinitionFromIntent, isValuePropertyTypeKind } from './sysmlOwnedFeatureCommands';
 export type { OwnedFeatureIntent } from './sysmlOwnedFeatureCommands';
 export {
   dispatchSysmlCommand,
@@ -226,8 +235,10 @@ export type SysmlElement =
   | ViewDefinition
   | ViewpointDefinition
   | StakeholderDefinition
+  | StereotypeDefinition
   | ActivityDefinition
   | InteractionDefinition
+  | StateMachineDefinition
   | PartUsage
   | PortUsage
   | ConnectorUsage
@@ -258,6 +269,9 @@ export type SysmlMutationCommand =
   | { type: 'createOwnedFeature'; intent: OwnedFeatureIntent; diagramId?: string; presentation?: PresentationCoordinates; coalesceKey?: string }
   | { type: 'createOwnedPort'; ownerBlockId: string; portKind: any; typeId?: string; name?: string; diagramId?: string; presentation?: PresentationCoordinates }
   | { type: 'updateElement'; elementId: string; patch: Record<string, unknown>; coalesceKey?: string }
+  | { type: 'convertDefinitionKind'; elementId: string; targetKind: 'interface' | 'block' }
+  | { type: 'setViewViewpoint'; viewId: string; viewpointId: string | null }
+  | { type: 'setViewExposes'; viewId: string; elementIds: string[] }
   | { type: 'deleteElements'; elementIds: string[]; confirmedImpactHash?: string; authorizedBaselineIds?: string[] }
   | { type: 'removeFromDiagram'; diagramId: string; elementIds: string[] }
   | { type: 'updatePresentation'; diagramId: string; elementId: string; presentation: PresentationCoordinates; style?: DiagramElementPresentation['style']; portLayouts?: DiagramElementPresentation['portLayouts']; coalesceKey?: string }
@@ -409,12 +423,19 @@ function completeScopedValidation(
 }
 
 /** The staged errors that the repository did not already have before the command. */
+/** An error that blocks a commit; a mandatory part-property cycle is only reported by Validate (see introducedErrors). */
+function isBlockingError(d: SysmlDiagnostic): boolean {
+  return d.severity === 'error' && !(d.code === 'COMPOSITE_CONTAINMENT_CYCLE' && d.propertyPath === 'properties');
+}
+
 function introducedErrors(
   before: SysmlRepository,
   stagedDiagnostics: SysmlDiagnostic[],
   context: Parameters<typeof validateSysmlRepository>[1],
 ): SysmlDiagnostic[] {
-  const errors = stagedDiagnostics.filter(d => d.severity === 'error');
+  // A cycle of mandatory part properties is reported by Validate and does not block the edit that creates or raises
+  // it (Cameo flags it; the gateway refuses it only where it is drawn as a composition, see sysmlCreationRules).
+  const errors = stagedDiagnostics.filter(isBlockingError);
   if (!rejectOnlyIntroducedErrors || errors.length === 0) return errors;
   let known = baselineDiagnostics.get(before)?.context === context ? baselineErrorKeys.get(before) : undefined;
   if (!known) {
@@ -448,6 +469,7 @@ export function computeImpactHash(impact: MutationImpact): string {
     affBase: [...impact.affectedBaselineIds].sort(),
     affPres: [...(impact.affectedPresentationIds ?? [])].sort(),
     affInt: [...(impact.affectedBehaviorElementIds ?? [])].sort(),
+    ...((impact.affectedStereotypeApplicationIds ?? []).length > 0 ? { affSt: [...impact.affectedStereotypeApplicationIds!].sort() } : {}),
     blocked: [...(impact.blockedBaselineIds ?? [])].sort(),
     severity: (impact as { severity?: string }).severity ?? 'review',
   });
@@ -481,10 +503,44 @@ export function collectAffectedPresentationIds(
   return [...affected].sort();
 }
 
+/**
+ * IBD presentation ids of the value properties among `deletedIds` (SysML 1.6 §8.3.2.3 symbols): `propertyId` for a
+ * property of the context, `<part path>/<propertyId>` for one of a part. Only ids some diagram presents are listed.
+ */
+function valuePropertySymbolIds(
+  repo: SysmlRepository,
+  deletedIds: readonly string[],
+  diagramPresentations: Record<string, DiagramPresentationInput> | undefined,
+): string[] {
+  const valueIds = deletedIds.filter(id => findPropertyOwner(repo, id)?.feature.kind === 'value');
+  if (valueIds.length === 0) return [];
+  const symbols = new Set<string>();
+  for (const presentation of Object.values(diagramPresentations ?? {})) {
+    for (const elementId of presentation?.elementIds ?? []) {
+      if (valueIds.some(id => elementId === id || elementId.endsWith(`/${id}`))) symbols.add(elementId);
+    }
+  }
+  return [...symbols];
+}
+
 function formatMultiplicityText(m?: Multiplicity): string {
   if (!m) return '1';
   if (m.lower === m.upper) return String(m.lower);
   return `${m.lower}..${m.upper === Infinity ? '*' : m.upper}`;
+}
+
+/** Flow properties a Block / InterfaceBlock inherits through generalization (SysML 1.6 §9.3.2.7), for the BDD compartment. */
+function inheritedFlowPropertyData(repository: SysmlRepository, ownerId: string): NonNullable<BlockData['inheritedFlowProperties']> {
+  return allFlowPropertiesOf(repository, ownerId).filter(prop => prop.inheritedFromId).map(prop => ({
+    id: prop.id,
+    name: prop.name,
+    kind: 'flow' as const,
+    direction: prop.direction ?? 'inout',
+    type: repository.definitions[prop.typeId]?.name ?? prop.typeId,
+    typeId: prop.typeId,
+    multiplicity: formatMultiplicityText(prop.multiplicity),
+    inheritedFromId: prop.inheritedFromId,
+  }));
 }
 
 export function projectLegacyDiagram(
@@ -570,6 +626,7 @@ export function projectLegacyDiagram(
           kind: prop.kind,
           type: repository.definitions[prop.typeId]?.name ?? prop.typeId,
           typeId: prop.typeId,
+          ...(prop.kind === 'flow' ? { direction: prop.direction ?? 'inout' } : {}),
           multiplicity: formatMultiplicityText(prop.multiplicity),
           unit: resolvedPropertyUnitSymbol(repository, prop.typeId) ?? (prop as any).unit,
           dimension: (prop as any).dimension,
@@ -577,6 +634,7 @@ export function projectLegacyDiagram(
           redefinesId: prop.redefinesId,
           subsetsId: prop.subsetsId,
         })),
+        ...(inheritedFlowPropertyData(repository, b.id).length ? { inheritedFlowProperties: inheritedFlowPropertyData(repository, b.id) } : {}),
         operations: b.operations ?? [],
         constraints: b.constraints ?? [],
         ports: legacyPorts,
@@ -617,10 +675,28 @@ export function projectLegacyDiagram(
         y: coords.y ?? 0,
         width: coords.width ?? 140,
         height: coords.height ?? 80,
-        properties: [],
-        operations: [],
-        constraints: [],
-        ports: [],
+        // An InterfaceBlock's flow properties (SysML 1.6 §9.3.2.7).
+        properties: def.kind === 'interface'
+          ? (def.properties ?? []).map(prop => ({
+              id: prop.id,
+              name: prop.name,
+              kind: prop.kind,
+              direction: prop.direction ?? 'inout',
+              type: repository.definitions[prop.typeId]?.name ?? prop.typeId,
+              typeId: prop.typeId,
+              multiplicity: formatMultiplicityText(prop.multiplicity),
+            }))
+          : [],
+        ...(def.kind === 'interface' && inheritedFlowPropertyData(repository, def.id).length ? { inheritedFlowProperties: inheritedFlowPropertyData(repository, def.id) } : {}),
+        operations: def.kind === 'interface' ? def.operations ?? [] : [],
+        constraints: def.kind === 'interface' ? def.constraints ?? [] : [],
+        // The ProxyPorts of an InterfaceBlock (SysML 1.6 §9.3.2.10).
+        ports: def.kind === 'interface'
+          ? (def.ports ?? []).map(p => ({
+              id: p.id, name: p.name, direction: p.direction, type: p.typeId, kind: p.kind, isConjugated: p.isConjugated,
+              multiplicity: formatMultiplicityText(p.multiplicity),
+            }))
+          : [],
       });
     }
   }
@@ -641,6 +717,7 @@ export function projectLegacyDiagram(
       assignedTo: req.owner,
       source: req.source,
       rationale: req.rationale,
+      attachedFiles: req.attachments,
       version: req.version,
       baselineId: req.baselineId,
       x: coords.x ?? 0,
@@ -797,7 +874,7 @@ export function projectLegacyDiagram(
       sourceId: rel.sourceId,
       targetId: rel.targetId,
       type: legacyType,
-      label: packageRelationshipKeyword(rel) ?? rel.name ?? '',
+      label: [packageRelationshipKeyword(rel) ?? rel.name ?? '', ...(rel.appliedStereotypeIds?.length ? [`«${appliedStereotypeNames(repository, rel.appliedStereotypeIds).join(', ')}»`] : [])].filter(Boolean).join(' '),
       name: rel.name,
       sourceMultiplicity: rel.sourceMultiplicity ? formatMultiplicityText(rel.sourceMultiplicity) : undefined,
       targetMultiplicity: rel.targetMultiplicity ? formatMultiplicityText(rel.targetMultiplicity) : undefined,
@@ -810,6 +887,16 @@ export function projectLegacyDiagram(
       sourceAggregation: rel.sourceAggregation,
       targetAggregation: rel.targetAggregation,
     });
+  }
+
+  // UML 2.5.1 §12.3: applied stereotypes ride along on every classifier-like symbol (names, in application order).
+  for (const block of blocks) {
+    const names = appliedStereotypeNames(repository, (repository.definitions[block.id] ?? repository.requirements[block.id] ?? repository.verificationCases[block.id])?.appliedStereotypeIds);
+    if (names.length) block.appliedStereotypes = names;
+  }
+  for (const pkg of packages) {
+    const names = appliedStereotypeNames(repository, repository.packages[pkg.id]?.appliedStereotypeIds);
+    if (names.length) pkg.appliedStereotypes = names;
   }
 
   return { packages, blocks, relationships, parts, connectors };
@@ -916,6 +1003,7 @@ function repositoryHasSemanticId(repo: SysmlRepository, id: string): boolean {
   if (id.includes('/') && resolveOccurrenceKey(repo, id)) return true;
   return Object.values(repo.definitions).some(definition =>
     (definition.kind === 'block' && [...definition.properties, ...definition.ports].some(feature => feature.id === id))
+    || (definition.kind === 'interface' && [...(definition.properties ?? []), ...(definition.ports ?? [])].some(feature => feature.id === id))
     // Activity nodes and partitions carry diagram positions keyed by their own id.
     || (definition.kind === 'activity' && activityNestedIds(definition).includes(id))
     || (definition.kind === 'interaction' && interactionNestedIds(definition).includes(id)));
@@ -1007,6 +1095,37 @@ function enrichedRelationshipRejection(
   });
 }
 
+/**
+ * The ownership policy that gates moveElements also gates creation: the new element is staged into the
+ * repository and judged by its metaclass against its owner.
+ */
+function gateCreateOwnership(repo: SysmlRepository, element: SysmlElement): SysmlDiagnostic | null {
+  const ownerId = (element as { ownerId?: string }).ownerId;
+  if (!ownerId || ownerId === 'model') return null;
+  const collection = getCollectionFromElement(element);
+  if (!collection) return null;
+  const staged = { ...repo, [collection]: { ...((repo as any)[collection] ?? {}), [element.id]: element } } as SysmlRepository;
+  const targetOwner = resolveSemanticElement(repo, ownerId) ?? null;
+  if (!targetOwner) {
+    return {
+      code: 'OWNER_NOT_FOUND',
+      severity: 'error',
+      elementId: element.id,
+      message: `Owner '${ownerId}' of element '${element.id}' does not exist.`,
+    };
+  }
+  const metaclass = moveSourceMetaclass(staged, element.id);
+  if (!metaclass) return null;
+  const decision = evaluateOwnership(targetOwner, metaclass);
+  if (decision.allowed) return null;
+  return {
+    code: 'DISALLOWED_OWNERSHIP',
+    severity: 'error',
+    elementId: element.id,
+    message: `Target '${ownerId}' cannot contain element '${element.id}'${decision.message ? `: ${decision.message}` : ''}`,
+  };
+}
+
 function gateCreateElement(repo: SysmlRepository, element: SysmlElement, context?: SemanticEndpointContext): SysmlDiagnostic[] | null {
   // Format 5: parts and ports are Block properties/ports; a session never holds PartUsage/PortUsage records.
   if ('kind' in element && (element.kind === 'part' || element.kind === 'port')) {
@@ -1042,12 +1161,51 @@ function gateCreateElement(repo: SysmlRepository, element: SysmlElement, context
     }
     return null;
   }
+  if ('kind' in element && element.kind === 'stereotype' && !isProfilePackage(repo, (element as StereotypeDefinition).ownerId)) {
+    return [{
+      code: 'STEREOTYPE_OWNER_NOT_PROFILE',
+      severity: 'error' as const,
+      elementId: element.id,
+      message: 'A Stereotype can only be owned by a Profile (UML 2.5.1 §12.3.3); create a Profile first.',
+    }];
+  }
+  const ownership = gateCreateOwnership(repo, element);
+  if (ownership) return [ownership];
   if (isBlockElement(element) && element.kind === 'block') {
     const verdict = validateCanonicalBlockDefinition(repo, element);
     if (!verdict.valid) {
       return toGateDiagnostics(element.id, verdict.codes, 'Block');
     }
     return null;
+  }
+  return null;
+}
+
+/** UML 2.5.1 §12.3.3: applied stereotypes must exist and extend the element's metaclass; extended metaclasses must be known. */
+function gateStereotypeUpdate(repo: SysmlRepository, elementId: string, patch: Record<string, unknown>): SysmlDiagnostic[] | null {
+  const applied = patch.appliedStereotypeIds;
+  if (applied !== undefined) {
+    if (!Array.isArray(applied) || applied.some(id => typeof id !== 'string')) {
+      return [{ code: 'STEREOTYPE_NOT_FOUND', severity: 'error', elementId, message: 'appliedStereotypeIds must be a list of Stereotype ids.' }];
+    }
+    const issues = checkStereotypeApplication(repo, elementId, applied as string[]);
+    if (issues.length) return issues.map(issue => ({ code: issue.code, severity: 'error' as const, elementId, message: issue.message }));
+  }
+  const extended = patch.extendedMetaclasses;
+  if (extended !== undefined && repo.definitions[elementId]?.kind === 'stereotype') {
+    const unknown = Array.isArray(extended) ? (extended as unknown[]).filter(name => typeof name !== 'string' || !EXTENDABLE_METACLASSES.includes(name)) : [extended];
+    if (unknown.length) {
+      return [{ code: 'UNKNOWN_EXTENDED_METACLASS', severity: 'error', elementId, message: `A Stereotype can extend ${EXTENDABLE_METACLASSES.join(', ')}; not ${unknown.join(', ')}.` }];
+    }
+    // Shrinking the extension must not leave applications that no longer match.
+    const stereotype = { ...(repo.definitions[elementId] as StereotypeDefinition), extendedMetaclasses: extended as string[] };
+    const staged = { ...repo, definitions: { ...repo.definitions, [elementId]: stereotype } } as SysmlRepository;
+    const broken = elementsWithApplications(staged).flatMap(({ element }) =>
+      (element.appliedStereotypeIds ?? []).includes(elementId)
+        ? checkStereotypeApplication(staged, element.id, [elementId]) : []);
+    if (broken.length) {
+      return broken.map(issue => ({ code: issue.code, severity: 'error' as const, elementId, message: `${issue.message} Remove that application first.` }));
+    }
   }
   return null;
 }
@@ -1066,10 +1224,36 @@ function gateUpdateElement(
       }];
     }
   }
+  const copyRequirement = repo.requirements[elementId];
+  const copyMaster = copyRequirement?.copiedFromId ? repo.requirements[copyRequirement.copiedFromId] : undefined;
+  if (copyMaster && typeof patch.text === 'string' && patch.text !== copyMaster.text) {
+    return [{
+      code: 'COPY_REQUIREMENT_TEXT_READ_ONLY',
+      severity: 'error' as const,
+      elementId,
+      message: `The text of ${elementId} is a read-only copy of ${copyMaster.id} (SysML 1.6 §16.3.2.2); edit the master requirement instead.`,
+    }];
+  }
   const statusRejection = gateRequirementStatusUpdate(repo, elementId, patch);
   if (statusRejection) return statusRejection;
+  const stereotypeRejection = gateStereotypeUpdate(repo, elementId, patch);
+  if (stereotypeRejection) return stereotypeRejection;
   const definition = repo.definitions[elementId];
-  if (definition && definition.kind === 'block') {
+  // UML §13.2.3 BehavioredClassifier: the classifierBehavior "must be an ownedBehavior of the classifier".
+  const classifierBehaviorId = (patch as { classifierBehaviorId?: unknown }).classifierBehaviorId;
+  if (definition && typeof classifierBehaviorId === 'string' && classifierBehaviorId) {
+    const behavior = repo.definitions[classifierBehaviorId];
+    if (!behavior || (behavior.kind !== 'activity' && behavior.kind !== 'interaction') || behavior.ownerId !== elementId) {
+      return [{
+        code: 'CLASSIFIER_BEHAVIOR_NOT_OWNED',
+        severity: 'error' as const,
+        elementId,
+        message: 'The classifier behavior must be a behavior owned by the classifier (UML BehavioredClassifier::ownedBehavior).',
+      }];
+    }
+  }
+  // A Block -> InterfaceBlock conversion is planned by planDefinitionKindConversion; the staged repository is validated below.
+  if (definition && definition.kind === 'block' && patch.kind !== 'interface') {
     const verdict = validateCanonicalBlockUpdate(repo, elementId, patch);
     if (!verdict.valid) {
       return toGateDiagnostics(
@@ -1201,8 +1385,15 @@ function validateDiagramOwner(repo: SysmlRepository, diagramKind: string, ownerI
   const legal: Record<string, readonly string[]> = {
     bdd: ['Model', 'Package', 'Block', 'ConstraintBlock'],
     ibd: ['Block', 'ConstraintBlock'],
+    // SysML 1.6 §10.2: the par frame is a Block or a ConstraintBlock.
+    parametric: ['Block', 'ConstraintBlock'],
     requirements: ['Model', 'Package', 'Requirement'],
     rtm: ['Model', 'Package', 'Requirement'],
+    // UML 2.5.1 §18.1.3: a Classifier owns use cases (Classifier::ownedUseCase); Cameo allows a Use Case diagram under a Block.
+    useCase: ['Model', 'Package', 'Block', 'UseCase'],
+    // SysML 1.6 §13 / UML 2.5.1 §14: a State Machine Diagram presents a StateMachine, which a Package or a Block owns
+    // (classifier behaviour); never a Requirement.
+    stateMachine: ['Model', 'Package', 'Block', 'StateMachine'],
   };
   const owners = legal[diagramKind];
   if (!owners || owners.includes(ownerMeta)) return null;
@@ -1226,6 +1417,87 @@ function ownerNamespace(repo: SysmlRepository, ownerId: string | undefined): str
     current = owner.ownerId;
   }
   return names;
+}
+
+
+function lowerCamelCase(name: string): string {
+  const words = name.trim().split(/[^A-Za-z0-9]+/).filter(Boolean);
+  if (words.length === 0) return 'part';
+  const joined = words.map((word, index) => (index === 0 ? word.charAt(0).toLowerCase() + word.slice(1) : word.charAt(0).toUpperCase() + word.slice(1))).join('');
+  return joined || 'part';
+}
+
+/**
+ * The whole Block with the member-end property of a composition / shared aggregation drawn between two Blocks, or
+ * undefined when no property is needed (not an aggregation between Blocks, or the whole already has a property of
+ * that name typed by the part, which then is the end).
+ */
+function planAggregationEndProperty(
+  repo: SysmlRepository, element: SysmlElement,
+): { before: BlockDefinition; after: BlockDefinition } | undefined {
+  if (!isRelationshipElement(element)) return undefined;
+  const relationship = element as SysmlRelationship;
+  if (relationship.kind !== 'composition' && relationship.kind !== 'sharedAggregation') return undefined;
+  const whole = repo.definitions[relationship.sourceId];
+  const part = repo.definitions[relationship.targetId];
+  if (whole?.kind !== 'block' || part?.kind !== 'block') return undefined;
+  const explicitName = relationship.targetRole?.trim();
+  let name = explicitName || lowerCamelCase(part.name);
+  const taken = (candidate: string) => [...whole.properties, ...whole.ports].some(feature => feature.name === candidate);
+  if (whole.properties.some(property => property.name === name && property.typeId === part.id && (property.kind === 'part' || property.kind === 'reference'))) return undefined;
+  if (!explicitName) {
+    const base = name;
+    for (let index = 2; taken(name); index += 1) name = `${base}${index}`;
+  }
+  const id = aggregationEndPropertyId(relationship.id);
+  const idInUse = Object.values(repo.definitions).some(definition => definition.kind === 'block' && definition.properties.some(property => property.id === id));
+  if (idInUse) return undefined;
+  const multiplicity = relationship.targetMultiplicity ?? { lower: 1, upper: 1, ordered: false, unique: true };
+  const property: PropertyDefinition = {
+    id,
+    name,
+    kind: relationship.kind === 'composition' ? 'part' : 'reference',
+    typeId: part.id,
+    multiplicity: { ...multiplicity },
+  };
+  return { before: whole, after: { ...whole, properties: [...whole.properties, property] } };
+}
+
+/** Removes the member-end property that the given deleted relationships created on a surviving whole. */
+function dropAggregationEndProperties(
+  repo: SysmlRepository, nextRepo: SysmlRepository, deletedIds: readonly string[],
+  forwardOps: import('../engine/sysml/patches').PatchOperation[],
+  inverseOps: import('../engine/sysml/patches').PatchOperation[],
+): BlockDefinition[] {
+  const changed = new Map<string, BlockDefinition>();
+  for (const id of deletedIds) {
+    const relationship = repo.relationships[id];
+    if (!relationship || (relationship.kind !== 'composition' && relationship.kind !== 'sharedAggregation')) continue;
+    const wholeId = relationship.sourceId;
+    const whole = changed.get(wholeId) ?? nextRepo.definitions[wholeId];
+    if (whole?.kind !== 'block') continue;
+    const endId = aggregationEndPropertyId(id);
+    if (!whole.properties.some(property => property.id === endId)) continue;
+    changed.set(wholeId, { ...whole, properties: whole.properties.filter(property => property.id !== endId) });
+  }
+  const result: BlockDefinition[] = [];
+  for (const [wholeId, after] of changed) {
+    const before = nextRepo.definitions[wholeId] as BlockDefinition;
+    nextRepo.definitions = { ...nextRepo.definitions, [wholeId]: after };
+    forwardOps.push({ op: 'replace', collection: 'definitions', id: wholeId, oldValue: before, value: after });
+    inverseOps.unshift({ op: 'replace', collection: 'definitions', id: wholeId, oldValue: after, value: before });
+    result.push(after);
+  }
+  return result;
+}
+
+/** `namespace` is derived from the owner chain (UML §7.8.9 qualifiedName), never taken from the caller. */
+function withDerivedNamespace<T extends SysmlElement>(repo: SysmlRepository, element: T): T {
+  const collection = getCollectionFromElement(element);
+  if (!collection || !(['packages', 'definitions', 'requirements', 'verificationCases', 'useCases'] as string[]).includes(collection)) return element;
+  const namespace = ownerNamespace(repo, (element as { ownerId?: string }).ownerId);
+  if (JSON.stringify((element as { namespace?: string[] }).namespace ?? []) === JSON.stringify(namespace)) return element;
+  return { ...element, namespace } as T;
 }
 
 const NAMESPACED_COLLECTIONS = ['definitions', 'packages', 'diagrams', 'requirements', 'verificationCases', 'useCases', 'actors', 'subjects'] as const;
@@ -1859,7 +2131,12 @@ function executeSysmlCommandCore(
       currentDiagram = diagramPresentations[targetDiagramId];
     }
 
-    if (!targetDiagramId || (!currentDiagram && !state.repository.definitions?.[targetDiagramId])) {
+    // A Sequence Diagram has no membership list: what it presents is the content of its Interaction, so a message
+    // offset (or any other nested element) is stored without being "added" to the diagram first.
+    const sequenceDiagram = state.repository.diagrams?.[targetDiagramId]?.diagramKind === 'sequence' ? state.repository.diagrams[targetDiagramId] : undefined;
+    const sequenceInteraction = sequenceDiagram ? state.repository.definitions?.[sequenceDiagram.contextElementId ?? sequenceDiagram.ownerId ?? ''] : undefined;
+    const isSequenceNestedElement = sequenceInteraction?.kind === 'interaction' && interactionNestedIds(sequenceInteraction).includes(command.elementId);
+    if (!targetDiagramId || (!currentDiagram && !state.repository.definitions?.[targetDiagramId] && !sequenceDiagram)) {
       return {
         repository: state.repository,
         store,
@@ -1884,7 +2161,7 @@ function executeSysmlCommandCore(
       currentDiagram = { elementIds: [targetDiagramId], presentations: {} };
     }
     const isContextBlock = command.elementId === targetDiagramId;
-    if (!currentDiagram.elementIds.includes(command.elementId) && !isContextBlock) {
+    if (!currentDiagram.elementIds.includes(command.elementId) && !isContextBlock && !isSequenceNestedElement) {
       return {
         repository: state.repository,
         store,
@@ -1905,7 +2182,7 @@ function executeSysmlCommandCore(
         redoStack: state.redoStack,
       };
     }
-    if (isContextBlock && !currentDiagram.elementIds.includes(command.elementId)) {
+    if ((isContextBlock || isSequenceNestedElement) && !currentDiagram.elementIds.includes(command.elementId)) {
       currentDiagram = {
         ...currentDiagram,
         elementIds: [...currentDiagram.elementIds, command.elementId],
@@ -2054,8 +2331,19 @@ function executeSysmlCommandCore(
 
   if (command.type === 'createOwnedFeature') {
     const { intent } = command;
+    // An InterfaceBlock owns flow properties (SysML 1.6 §9.3.2.7) and ProxyPorts (§9.3.2.10); it is handled as the owner below.
     const owner = state.repository.definitions[intent.ownerBlockId] as BlockDefinition | undefined;
-    if (!owner || owner.kind !== 'block') {
+    const ownerKind = (owner as unknown as { kind?: string } | undefined)?.kind;
+    const ownerIsInterfaceFlow = ownerKind === 'interface'
+      && intent.featureKind === 'property' && intent.propertyKind === 'flow';
+    const ownerIsInterfacePort = ownerKind === 'interface' && intent.featureKind === 'port';
+    if (intent.featureKind === 'port' && !ownerIsInterfacePort && (!owner || owner.kind !== 'block')) {
+      if (!owner && !elementExistsInRepository(state.repository, intent.ownerBlockId) && intent.ownerBlockId !== 'model') {
+        return reject('ELEMENT_NOT_FOUND', `Owner block "${intent.ownerBlockId}" does not exist.`, intent.ownerBlockId);
+      }
+      return reject('PORT_OWNER_NOT_ALLOWED', `A port can be owned only by a Block or an InterfaceBlock, not by "${owner?.name ?? intent.ownerBlockId}"${owner ? ` (a ${owner.kind})` : ''} (SysML 1.6 Clause 9.3.2).`, intent.ownerBlockId);
+    }
+    if (!owner || (owner.kind !== 'block' && !ownerIsInterfaceFlow && !ownerIsInterfacePort)) {
       return reject('ELEMENT_NOT_FOUND', `Owner block "${intent.ownerBlockId}" does not exist.`, intent.ownerBlockId);
     }
 
@@ -2063,6 +2351,13 @@ function executeSysmlCommandCore(
       const isBlockIbdContext = state.repository.definitions[command.diagramId]?.kind === 'block';
       if (isBlockIbdContext && command.diagramId !== intent.ownerBlockId) {
         return reject('OWNER_CONTEXT_MISMATCH', `Part owner '${intent.ownerBlockId}' does not match active IBD context '${command.diagramId}'.`, intent.ownerBlockId);
+      }
+      const targetIbd = state.repository.diagrams[command.diagramId];
+      if (targetIbd?.diagramKind === 'ibd') {
+        const ibdContext = targetIbd.contextElementId ?? targetIbd.ownerId;
+        if (ibdContext && ibdContext !== intent.ownerBlockId) {
+          return reject('OWNER_CONTEXT_MISMATCH', `Feature owner '${intent.ownerBlockId}' does not match the context Block '${ibdContext}' of IBD '${command.diagramId}'.`, intent.ownerBlockId);
+        }
       }
       const isKnownDiagram =
         ['bdd', 'requirements', 'ibd', 'rtm', 'package'].includes(command.diagramId) ||
@@ -2099,6 +2394,9 @@ function executeSysmlCommandCore(
     const isStructuralFeature =
       intent.featureKind === 'property' && (intent.propertyKind === 'part' || intent.propertyKind === 'reference');
 
+    // A value property made with the IBD's Value Property tool is presented on that IBD under its own id.
+    const isValueFeature = intent.featureKind === 'property' && intent.propertyKind === 'value';
+
     let nextCandidateBlock: BlockDefinition;
 
     // Block created on the fly as the type of an untyped part/reference
@@ -2106,34 +2404,30 @@ function executeSysmlCommandCore(
     let createdTypeBlock: BlockDefinition | undefined;
 
     if (intent.featureKind === 'port') {
-      // Ports of every kind may be created untyped; kind-specific type
-      // constraints apply only once a type is given.
       const typeDef = intent.typeId ? state.repository.definitions[intent.typeId] : undefined;
       if (intent.typeId && !typeDef) {
         return reject('TYPE_NOT_FOUND', `Type "${intent.typeId}" not found in repository.`, intent.ownerBlockId);
       }
-      if (intent.portKind === 'proxyPort' && typeDef) {
-        const isInterfaceBlock =
-          typeDef &&
-          (typeDef.kind === 'interface' ||
-            (typeDef as any).metaclass === 'InterfaceBlock' ||
-            (typeDef as any).stereotype === 'interfaceBlock');
-        if (!isInterfaceBlock) {
-          return reject(
-            'INVALID_PROXY_PORT_TYPE',
-            `ProxyPort must be typed by an InterfaceBlock, but "${typeDef?.name ?? 'unknown'}" is a ${typeDef?.kind ?? 'unknown'}.`,
-            intent.ownerBlockId,
-          );
-        }
+      if (ownerIsInterfacePort && intent.portKind !== 'proxyPort') {
+        return reject(
+          'PORT_KIND_NOT_ALLOWED_ON_INTERFACE_BLOCK',
+          `The InterfaceBlock "${owner.name}" may own only ProxyPorts, not a ${intent.portKind} (SysML 1.6 Clause 9.3.2.10).`,
+          intent.ownerBlockId,
+        );
+      }
+      // An untyped ProxyPort is created at once (Cameo practice) and flagged by validation until typed.
+      if (intent.portKind === 'proxyPort' && typeDef &&typeDef.kind !== 'interface') {
+        return reject(
+          'INVALID_PROXY_PORT_TYPE',
+          `ProxyPort must be typed by an InterfaceBlock, but "${typeDef.name}" is a ${typeDef.kind} (SysML 1.6 Clause 9.3.2.12).`,
+          intent.ownerBlockId,
+        );
       }
       if (intent.portKind === 'fullPort' && typeDef) {
-        const isBlockOrValue =
-          typeDef &&
-          (typeDef.kind === 'block' ||
-            typeDef.kind === 'valueType' ||
-            (typeDef as any).metaclass === 'Block' ||
-            (typeDef as any).metaclass === 'ValueType');
-        if (!isBlockOrValue) {
+        if (typeDef.kind === 'interface') {
+          return reject('INVALID_FULL_PORT_TYPE', `FullPort cannot be typed by the InterfaceBlock "${typeDef.name}"; type it by a Block or ValueType (SysML 1.6 Clause 9.3.2.8).`, intent.ownerBlockId);
+        }
+        if (typeDef.kind !== 'block' && typeDef.kind !== 'valueType') {
           return reject('INVALID_FULL_PORT_TYPE', `FullPort must be typed by a Block or ValueType.`, intent.ownerBlockId);
         }
       }
@@ -2178,10 +2472,24 @@ function executeSysmlCommandCore(
           intent.ownerBlockId,
         );
       }
-      if (typeDef && intent.propertyKind === 'value' && typeDef.kind !== 'valueType') {
+      if (typeDef && intent.propertyKind === 'flow' && !['valueType', 'enumeration', 'signal', 'block', 'interface'].includes(typeDef.kind)) {
         return reject(
           'INVALID_PROPERTY_TYPE',
-          `Value property must be typed by a ValueType, but "${typeDef.name}" is a ${typeDef.kind}.`,
+          `Flow property must be typed by a ValueType, Enumeration, Signal, Block or InterfaceBlock, but "${typeDef.name}" is a ${typeDef.kind}.`,
+          intent.ownerBlockId,
+        );
+      }
+      if (typeDef && intent.propertyKind === 'constraint' && typeDef.kind !== 'constraintBlock') {
+        return reject(
+          'INVALID_PROPERTY_TYPE',
+          `Constraint property must be typed by a ConstraintBlock, but "${typeDef.name}" is a ${typeDef.kind}.`,
+          intent.ownerBlockId,
+        );
+      }
+      if (typeDef && intent.propertyKind === 'value' && !isValuePropertyTypeKind(typeDef)) {
+        return reject(
+          'INVALID_PROPERTY_TYPE',
+          `Value property must be typed by a ValueType or Enumeration, but "${typeDef.name}" is a ${typeDef.kind}.`,
           intent.ownerBlockId,
         );
       }
@@ -2190,7 +2498,7 @@ function executeSysmlCommandCore(
       nextCandidateBlock = {
         ...owner,
         properties: [...(owner.properties ?? []), property],
-      };
+      } as BlockDefinition;
     }
 
     const stagedRepo: SysmlRepository = {
@@ -2261,13 +2569,13 @@ function executeSysmlCommandCore(
           },
         };
         // The IBD presents the part under its property id (the depth-1 path key).
-        const nextElementIds = isStructuralFeature && isIbdBlockContext
+        const nextElementIds = (isStructuralFeature || isValueFeature) && isIbdBlockContext
           ? [...new Set([...diagPres.elementIds, featureId])]
           : diagPres.elementIds;
         const nextPresentations = {
           ...diagPres.presentations,
           [owner.id]: updatedOwnerPres,
-          ...(isStructuralFeature && isIbdBlockContext ? {
+          ...((isStructuralFeature || isValueFeature) && isIbdBlockContext ? {
             [featureId]: {
               id: stableDiagramPresentationId(command.diagramId, featureId),
               diagramId: command.diagramId,
@@ -2311,14 +2619,14 @@ function executeSysmlCommandCore(
     // original revision and state before repository, presentation,
     // persistence, or history is applied.
     const finalValidation = validateSysmlRepository(nextRepo, endpointContext);
-    if (finalValidation.diagnostics.some(d => d.severity === 'error')) {
+    if (finalValidation.diagnostics.some(isBlockingError)) {
       const view = getView(state.repository, coordinates, diagramPresentations);
       return {
         repository: state.repository,
         store,
         patchHistory,
         view,
-        diagnostics: finalValidation.diagnostics.filter(d => d.severity === 'error'),
+        diagnostics: finalValidation.diagnostics.filter(isBlockingError),
         committed: false,
         history: state.history,
         coordinates,
@@ -2339,7 +2647,7 @@ function executeSysmlCommandCore(
       store.coordinates.set(featureId, { ...command.presentation });
       if (command.diagramId) {
         store.diagramPresentations.set(command.diagramId, nextDiagramPresentations[command.diagramId]);
-        if (isStructuralFeature && isIbdBlockContext) {
+        if ((isStructuralFeature || isValueFeature) && isIbdBlockContext) {
           store.indexes.diagramId.set(command.diagramId, new Set(nextDiagramPresentations[command.diagramId].elementIds));
         }
       }
@@ -2421,7 +2729,8 @@ function executeSysmlCommandCore(
   }
 
   if (command.type === 'createElement') {
-    const gateDiagnostics = gateCreateElement(state.repository, command.element, endpointContext);
+    const createdElement = withDerivedNamespace(state.repository, command.element);
+    const gateDiagnostics = gateCreateElement(state.repository, createdElement, endpointContext);
     if (gateDiagnostics) {
       const view = getView(state.repository, coordinates, diagramPresentations);
       return {
@@ -2439,7 +2748,7 @@ function executeSysmlCommandCore(
         redoStack: state.redoStack,
       };
     }
-    const collection = getCollectionFromElement(command.element);
+    const collection = getCollectionFromElement(createdElement);
 
     // Stage-first atomicity (Finding 1 review fix, Task-3 createOwnedFeature
     // pattern): build the staged repository and coordinates as pure values.
@@ -2447,56 +2756,81 @@ function executeSysmlCommandCore(
     // validation passes; any error returns committed: false with the original
     // state.
     const nextCoordinates = command.presentation
-      ? { ...coordinates, [command.element.id]: { ...command.presentation } }
+      ? { ...coordinates, [createdElement.id]: { ...command.presentation } }
       : { ...coordinates };
 
     const nextRepo: SysmlRepository = {
       ...state.repository,
       revision: state.repository.revision + 1,
-      packages: collection === 'packages' ? { ...state.repository.packages, [command.element.id]: command.element as any } : (state.repository.packages || {}),
-      diagrams: collection === 'diagrams' ? { ...state.repository.diagrams, [command.element.id]: command.element as any } : (state.repository.diagrams || {}),
-      definitions: collection === 'definitions' ? { ...state.repository.definitions, [command.element.id]: command.element as any } : state.repository.definitions,
-      usages: collection === 'usages' ? { ...state.repository.usages, [command.element.id]: command.element as any } : state.repository.usages,
-      connectors: collection === 'connectors' ? { ...state.repository.connectors, [command.element.id]: command.element as any } : state.repository.connectors,
-      relationships: collection === 'relationships' ? { ...state.repository.relationships, [command.element.id]: command.element as any } : state.repository.relationships,
-      requirements: collection === 'requirements' ? { ...state.repository.requirements, [command.element.id]: command.element as any } : state.repository.requirements,
-      verificationCases: collection === 'verificationCases' ? { ...state.repository.verificationCases, [command.element.id]: command.element as any } : state.repository.verificationCases,
-      evidence: collection === 'evidence' ? { ...state.repository.evidence, [command.element.id]: command.element as any } : state.repository.evidence,
-      baselines: collection === 'baselines' ? { ...state.repository.baselines, [command.element.id]: command.element as any } : state.repository.baselines,
-      artifacts: collection === 'artifacts' ? { ...state.repository.artifacts, [command.element.id]: command.element as any } : state.repository.artifacts,
-      actors: collection === 'actors' ? { ...(state.repository.actors || {}), [command.element.id]: command.element as any } : (state.repository.actors || {}),
-      subjects: collection === 'subjects' ? { ...(state.repository.subjects || {}), [command.element.id]: command.element as any } : (state.repository.subjects || {}),
-      useCases: collection === 'useCases' ? { ...(state.repository.useCases || {}), [command.element.id]: command.element as any } : (state.repository.useCases || {}),
-      extensionPoints: collection === 'extensionPoints' ? { ...(state.repository.extensionPoints || {}), [command.element.id]: command.element as any } : (state.repository.extensionPoints || {}),
-      diagramReferences: collection === 'diagramReferences' ? { ...(state.repository.diagramReferences || {}), [command.element.id]: command.element as any } : (state.repository.diagramReferences || {}),
+      packages: collection === 'packages' ? { ...state.repository.packages, [createdElement.id]: createdElement as any } : (state.repository.packages || {}),
+      diagrams: collection === 'diagrams' ? { ...state.repository.diagrams, [createdElement.id]: createdElement as any } : (state.repository.diagrams || {}),
+      definitions: collection === 'definitions' ? { ...state.repository.definitions, [createdElement.id]: createdElement as any } : state.repository.definitions,
+      usages: collection === 'usages' ? { ...state.repository.usages, [createdElement.id]: createdElement as any } : state.repository.usages,
+      connectors: collection === 'connectors' ? { ...state.repository.connectors, [createdElement.id]: createdElement as any } : state.repository.connectors,
+      relationships: collection === 'relationships' ? { ...state.repository.relationships, [createdElement.id]: createdElement as any } : state.repository.relationships,
+      requirements: collection === 'requirements' ? { ...state.repository.requirements, [createdElement.id]: createdElement as any } : state.repository.requirements,
+      verificationCases: collection === 'verificationCases' ? { ...state.repository.verificationCases, [createdElement.id]: createdElement as any } : state.repository.verificationCases,
+      evidence: collection === 'evidence' ? { ...state.repository.evidence, [createdElement.id]: createdElement as any } : state.repository.evidence,
+      baselines: collection === 'baselines' ? { ...state.repository.baselines, [createdElement.id]: createdElement as any } : state.repository.baselines,
+      artifacts: collection === 'artifacts' ? { ...state.repository.artifacts, [createdElement.id]: createdElement as any } : state.repository.artifacts,
+      actors: collection === 'actors' ? { ...(state.repository.actors || {}), [createdElement.id]: createdElement as any } : (state.repository.actors || {}),
+      subjects: collection === 'subjects' ? { ...(state.repository.subjects || {}), [createdElement.id]: createdElement as any } : (state.repository.subjects || {}),
+      useCases: collection === 'useCases' ? { ...(state.repository.useCases || {}), [createdElement.id]: createdElement as any } : (state.repository.useCases || {}),
+      extensionPoints: collection === 'extensionPoints' ? { ...(state.repository.extensionPoints || {}), [createdElement.id]: createdElement as any } : (state.repository.extensionPoints || {}),
+      diagramReferences: collection === 'diagramReferences' ? { ...(state.repository.diagramReferences || {}), [createdElement.id]: createdElement as any } : (state.repository.diagramReferences || {}),
       auditTrail: [
         ...state.repository.auditTrail,
         {
-          id: `change-${state.repository.revision + 1}-${command.element.id}`,
+          id: `change-${state.repository.revision + 1}-${createdElement.id}`,
           revision: state.repository.revision + 1,
           timestamp: new Date().toISOString(),
           command: 'createElement',
-          elementIds: [command.element.id],
+          elementIds: [createdElement.id],
         },
       ],
     };
 
     const forwardOps: import('../engine/sysml/patches').PatchOperation[] = [
-      { op: 'add', collection, id: command.element.id, value: command.element },
+      { op: 'add', collection, id: createdElement.id, value: createdElement },
     ];
     const inverseOps: import('../engine/sysml/patches').PatchOperation[] = [
-      { op: 'remove', collection, id: command.element.id, oldValue: command.element },
+      { op: 'remove', collection, id: createdElement.id, oldValue: createdElement },
     ];
+    // SysML 1.6 §16.3.2.2: the client of a «copy» is a read-only copy of the master's text.
+    const copyRelation = createdElement as { kind?: string; sourceId?: string; targetId?: string };
+    let copiedRequirement: { before: RequirementDefinition; after: RequirementDefinition } | undefined;
+    if (copyRelation.kind === 'copy' && copyRelation.sourceId && copyRelation.targetId) {
+      const copyReq = state.repository.requirements[copyRelation.sourceId];
+      const masterReq = state.repository.requirements[copyRelation.targetId];
+      if (copyReq && masterReq) {
+        const after = { ...copyReq, copiedFromId: masterReq.id, text: masterReq.text };
+        nextRepo.requirements = { ...nextRepo.requirements, [after.id]: after };
+        copiedRequirement = { before: copyReq, after };
+        forwardOps.push({ op: 'replace', collection: 'requirements', id: after.id, oldValue: copyReq, value: after });
+        inverseOps.unshift({ op: 'replace', collection: 'requirements', id: after.id, oldValue: after, value: copyReq });
+      }
+    }
+    // UML §11.5.3 / SysML §8.3.2.1: a composition (or shared aggregation) between Blocks gives the whole its
+    // member end: a part (reference) property typed by the part. It is created in this same patch, so one undo
+    // removes both; Cameo does the same when the association is drawn on a BDD.
+    let createdEnd: { before: BlockDefinition; after: BlockDefinition } | undefined;
+    const aggregationEnd = planAggregationEndProperty(state.repository, createdElement);
+    if (aggregationEnd) {
+      createdEnd = aggregationEnd;
+      nextRepo.definitions = { ...nextRepo.definitions, [aggregationEnd.after.id]: aggregationEnd.after };
+      forwardOps.push({ op: 'replace', collection: 'definitions', id: aggregationEnd.after.id, oldValue: aggregationEnd.before, value: aggregationEnd.after });
+      inverseOps.unshift({ op: 'replace', collection: 'definitions', id: aggregationEnd.after.id, oldValue: aggregationEnd.after, value: aggregationEnd.before });
+    }
     if (command.presentation) {
-      forwardOps.push({ op: 'add', collection: 'coordinates', id: command.element.id, value: command.presentation });
-      inverseOps.push({ op: 'remove', collection: 'coordinates', id: command.element.id, oldValue: command.presentation });
+      forwardOps.push({ op: 'add', collection: 'coordinates', id: createdElement.id, value: command.presentation });
+      inverseOps.push({ op: 'remove', collection: 'coordinates', id: createdElement.id, oldValue: command.presentation });
     }
     // Full semantic validation runs on the staged state BEFORE any mutation.
     // Any error aborts with the original repository/history/coordinates and
     // untouched store/patchHistory, so a success never carries errors.
     const scopedVal = validateScopedSysmlRepository(nextRepo, {
       commandType: 'createElement',
-      affectedIds: [command.element.id],
+      affectedIds: [createdElement.id],
     }, store, endpointContext);
     const stagedValidation = completeScopedValidation(state.repository, nextRepo, scopedVal, endpointContext);
     const stagedErrors = introducedErrors(state.repository, stagedValidation.diagnostics, endpointContext);
@@ -2521,9 +2855,11 @@ function executeSysmlCommandCore(
     // Single atomic transaction: store projection, persistence records, and
     // exactly one history entry.
     seedBaselineErrors(nextRepo, stagedValidation.diagnostics, endpointContext);
-    upsertEntity(store, collection, command.element as any);
+    upsertEntity(store, collection, createdElement as any);
+    if (copiedRequirement) upsertEntity(store, 'requirements', copiedRequirement.after as any);
+    if (createdEnd) upsertEntity(store, 'definitions', createdEnd.after as any);
     if (command.presentation) {
-      store.coordinates.set(command.element.id, { ...command.presentation });
+      store.coordinates.set(createdElement.id, { ...command.presentation });
     }
     const patch = createSysmlPatch({
       revision: nextRepo.revision,
@@ -2557,6 +2893,38 @@ function executeSysmlCommandCore(
     };
   }
 
+  if (command.type === 'setViewViewpoint' || command.type === 'setViewExposes') {
+    if (state.repository.definitions[command.viewId]?.kind !== 'view') {
+      return reject('ELEMENT_NOT_FOUND', `View ${command.viewId} not found`, command.viewId);
+    }
+    const viewCommand = command.type === 'setViewViewpoint'
+      ? buildSetViewViewpointCommand(state.repository, command.viewId, command.viewpointId)
+      : buildSetViewExposesCommand(state.repository, command.viewId, command.elementIds);
+    // Removing the View's own «conform» / «expose» is the edit itself: confirm each deletion's impact here.
+    const confirmed: SysmlEditorCommand = {
+      ...viewCommand,
+      commands: viewCommand.commands.map(sub => {
+        if (sub.type !== 'deleteElements') return sub;
+        const probe = executeSysmlCommandCore(state, sub, activeDiagramId, context);
+        return !probe.committed && probe.impact ? { ...sub, confirmedImpactHash: computeImpactHash(probe.impact) } : sub;
+      }),
+    };
+    return executeSysmlCommandCore(state, confirmed, activeDiagramId, context);
+  }
+
+  if (command.type === 'convertDefinitionKind') {
+    const plan = planDefinitionKindConversion(state.repository, command.elementId, command.targetKind);
+    if (!plan.ok || !plan.patch) {
+      const name = state.repository.definitions[command.elementId]?.name ?? command.elementId;
+      return reject(
+        'INVALID_KIND_CONVERSION',
+        `Cannot convert "${name}" to ${command.targetKind === 'interface' ? 'an InterfaceBlock' : 'a Block'}: ${plan.blockers.join('; ')}.`,
+        command.elementId,
+      );
+    }
+    return executeSysmlCommandCore(state, { type: 'updateElement', elementId: command.elementId, patch: plan.patch }, activeDiagramId, context);
+  }
+
   if (command.type === 'updateElement') {
     const existing = getEntityById(store, command.elementId) ?? (
       state.repository.definitions[command.elementId] ||
@@ -2568,6 +2936,15 @@ function executeSysmlCommandCore(
       state.repository.evidence[command.elementId] ||
       state.repository.baselines[command.elementId]
     );
+    // A subject delta (geometry proposals) is resolved against the use case's current subjects: the others stay.
+    const subjectsDelta = (command.patch as { subjectIdsDelta?: { add?: string; remove?: string } }).subjectIdsDelta;
+    if (subjectsDelta && state.repository.useCases?.[command.elementId]) {
+      const current = state.repository.useCases[command.elementId].subjectIds ?? [];
+      let next = subjectsDelta.remove ? current.filter(id => id !== subjectsDelta.remove) : [...current];
+      if (subjectsDelta.add && !next.includes(subjectsDelta.add)) next = [...next, subjectsDelta.add];
+      const { subjectIdsDelta: _delta, ...rest } = command.patch as Record<string, unknown>;
+      return executeSysmlCommandCore(state, { ...command, patch: { ...rest, subjectIds: next } }, activeDiagramId, context);
+    }
     if (!existing) {
       // Format 5: a part is a property of its Block, so updating it updates that Block.
       const featureUpdate = buildFeatureUpdateCommand(state.repository, command.elementId, command.patch);
@@ -2592,7 +2969,11 @@ function executeSysmlCommandCore(
     }
 
     const collection = getCollectionForId(store, command.elementId) ?? getCollectionFromElement(existing);
-    const updateGate = gateUpdateElement(state.repository, command.elementId, command.patch, endpointContext);
+    // A requirement stores only the fields of a RequirementDefinition (no operations, attributes, ...).
+    const updatePatch = state.repository.requirements[command.elementId]
+      ? toRequirementPatch(command.patch as Record<string, unknown>)
+      : command.patch;
+    const updateGate = gateUpdateElement(state.repository, command.elementId, updatePatch, endpointContext);
     if (updateGate) {
       const view = getView(state.repository, coordinates, diagramPresentations);
       return {
@@ -2613,7 +2994,7 @@ function executeSysmlCommandCore(
     // Stage-first atomicity (Finding 1 review fix): the merged element is
     // staged into a pure repository value first; the store stays untouched
     // until staged validation passes.
-    const nextElement = { ...existing, ...command.patch } as SysmlEntity;
+    const nextElement = { ...existing, ...updatePatch } as SysmlEntity;
 
     const nextRepo: SysmlRepository = {
       ...state.repository,
@@ -2633,6 +3014,25 @@ function executeSysmlCommandCore(
         },
       ],
     };
+
+    // Changing a requirement's text marks the relations that reference it suspect (Cameo suspect links).
+    const suspectChanges: Array<{ collection: 'relationships' | 'requirements'; before: SysmlEntity; after: SysmlEntity }> = [];
+    const existingRequirement = state.repository.requirements[command.elementId];
+    if (existingRequirement && typeof (updatePatch as { text?: unknown }).text === 'string'
+      && (updatePatch as { text: string }).text !== existingRequirement.text) {
+      const marked = markSuspectLinks(nextRepo, [command.elementId]);
+      for (const relationship of Object.values(marked.relationships)) {
+        const before = nextRepo.relationships[relationship.id];
+        if (before && relationship.suspect && !before.suspect) suspectChanges.push({ collection: 'relationships', before: before as SysmlEntity, after: relationship as SysmlEntity });
+      }
+      for (const requirement of Object.values(marked.requirements)) {
+        const before = nextRepo.requirements[requirement.id];
+        if (before && requirement.status !== before.status) suspectChanges.push({ collection: 'requirements', before: before as SysmlEntity, after: requirement as SysmlEntity });
+      }
+      for (const change of suspectChanges) {
+        (nextRepo as any)[change.collection] = { ...(nextRepo as any)[change.collection], [(change.after as any).id]: change.after };
+      }
+    }
 
     // Renaming an operation of a Block rewrites the calls that name it, in the
     // same atomic step, so no message is left calling an operation that is gone.
@@ -2691,7 +3091,8 @@ function executeSysmlCommandCore(
     // Single atomic transaction: store projection, persistence records, and
     // exactly one history entry.
     seedBaselineErrors(nextRepo, stagedValidation.diagnostics, endpointContext);
-    upsertEntity(store, collection, nextElement);
+    upsertEntity(store, collection, (nextRepo as any)[collection][command.elementId] ?? nextElement);
+    for (const change of suspectChanges) if (change.collection !== collection || (change.after as any).id !== command.elementId) upsertEntity(store, change.collection, change.after as any);
     for (const { after } of rewrittenInteractions) upsertEntity(store, 'definitions', after);
     for (const id of renamedIds) {
       for (const namespaced of NAMESPACED_COLLECTIONS) {
@@ -2706,8 +3107,10 @@ function executeSysmlCommandCore(
         { op: 'replace', collection, id: command.elementId, oldValue: existing, value: nextElement },
         ...rewrittenInteractions.map(({ before, after }) => ({ op: 'replace' as const, collection: 'definitions' as const, id: before.id, oldValue: before, value: after })),
         ...renameOps,
+        ...suspectChanges.map(c => ({ op: 'replace' as const, collection: c.collection, id: (c.after as any).id, oldValue: c.before, value: c.after })),
       ],
       inverse: [
+        ...suspectChanges.slice().reverse().map(c => ({ op: 'replace' as const, collection: c.collection, id: (c.after as any).id, oldValue: c.after, value: c.before })),
         ...renameInverseOps,
         ...rewrittenInteractions.slice().reverse().map(({ before, after }) => ({ op: 'replace' as const, collection: 'definitions' as const, id: before.id, oldValue: after, value: before })),
         { op: 'replace', collection, id: command.elementId, oldValue: nextElement, value: existing },
@@ -2797,7 +3200,9 @@ function executeSysmlCommandCore(
     // still require impact confirmation (spec §4.5). The engine owns no
     // presentation state, so the gateway enriches the impact here and
     // re-derives severity before gating.
-    const affectedPresentationIds = collectAffectedPresentationIds(analyzed.deletedElementIds, diagramPresentations);
+    // A deleted value property also takes its IBD symbols with it (`speed`, `motor/speed`).
+    const goneDiagramIds = [...analyzed.deletedElementIds, ...valuePropertySymbolIds(state.repository, analyzed.deletedElementIds, diagramPresentations)];
+    const affectedPresentationIds = collectAffectedPresentationIds(goneDiagramIds, diagramPresentations);
     const impact: MutationImpact = {
       ...analyzed,
       affectedPresentationIds,
@@ -2889,6 +3294,10 @@ function executeSysmlCommandCore(
 
     const forwardOps = [...(mutationResult.forwardPatch?.forward ?? [])];
     const inverseOps = [...(mutationResult.forwardPatch?.inverse ?? [])];
+    // Cameo: deleting a composition / shared aggregation deletes the member-end property it created on the whole.
+    for (const droppedEnd of dropAggregationEndProperties(state.repository, nextRepo, impact.deletedElementIds, forwardOps, inverseOps)) {
+      upsertEntity(store, 'definitions', droppedEnd as any);
+    }
 
     for (const delId of impact.deletedElementIds) {
       if (coordinates[delId]) {
@@ -2908,6 +3317,7 @@ function executeSysmlCommandCore(
       }
     }
     const nextDiagramPresentations: Record<string, DiagramPresentation> = {};
+    const goneIds = new Set([...impact.deletedElementIds, ...valuePropertySymbolIds(state.repository, impact.deletedElementIds, diagramPresentations)]);
     for (const [dId, pres] of Object.entries(diagramPresentations)) {
       if (impact.deletedElementIds.includes(dId)) {
         forwardOps.push({ op: 'remove', collection: 'diagramPresentations', id: dId, oldValue: pres });
@@ -2916,9 +3326,9 @@ function executeSysmlCommandCore(
         store.indexes.diagramId.delete(dId);
         continue;
       }
-      const nextIds = pres.elementIds.filter(id => !impact.deletedElementIds.includes(id));
+      const nextIds = pres.elementIds.filter(id => !goneIds.has(id));
       const nextRecord = Object.fromEntries(Object.entries(pres.presentations)
-        .filter(([semanticElementId]) => !impact.deletedElementIds.includes(semanticElementId)));
+        .filter(([semanticElementId]) => !goneIds.has(semanticElementId)));
       nextDiagramPresentations[dId] = { elementIds: nextIds, presentations: nextRecord };
       if (nextIds.length !== pres.elementIds.length) {
         forwardOps.push({ op: 'replace', collection: 'diagramPresentations', id: dId, oldValue: pres, value: nextDiagramPresentations[dId] });
@@ -3251,6 +3661,8 @@ function executeSysmlCommandCore(
     if (diagram.diagramKind === 'activity' && !diagram.contextElementId) diagram.contextElementId = diagram.ownerId;
     // Likewise a Sequence Diagram's context is the Interaction that owns it.
     if (diagram.diagramKind === 'sequence' && !diagram.contextElementId) diagram.contextElementId = diagram.ownerId;
+    // And a State Machine Diagram's context is the StateMachine that owns it.
+    if (diagram.diagramKind === 'stateMachine' && !diagram.contextElementId && state.repository.definitions[diagram.ownerId]?.kind === 'stateMachine') diagram.contextElementId = diagram.ownerId;
     if (!diagram.id?.trim()) return reject('INVALID_DIAGRAM_ID', 'A diagram must have a stable semantic ID.');
     if (repositoryHasSemanticId(state.repository, diagram.id)) {
       return reject('DUPLICATE_ELEMENT_ID', `Diagram ID '${diagram.id}' is already used by a model element.`, diagram.id);
@@ -3262,9 +3674,6 @@ function executeSysmlCommandCore(
     if (diagram.diagramKind === 'package' && !state.repository.packages[ownerId]) {
       return reject('INVALID_DIAGRAM_OWNER', 'A Package Diagram must be owned by the Model or a Package.', ownerId);
     }
-    if (diagram.diagramKind === 'useCase' && !state.repository.packages[ownerId]) {
-      return reject('INVALID_DIAGRAM_OWNER', 'A Use Case Diagram must be owned by the Model or a Package.', ownerId);
-    }
     if (diagram.diagramKind === 'activity' && state.repository.definitions[ownerId]?.kind !== 'activity') {
       return reject('INVALID_DIAGRAM_OWNER', 'An Activity Diagram must be owned by an Activity.', ownerId);
     }
@@ -3273,6 +3682,10 @@ function executeSysmlCommandCore(
     }
     const ownerVerdict = validateDiagramOwner(state.repository, diagram.diagramKind, ownerId);
     if (ownerVerdict) return reject('INVALID_DIAGRAM_OWNER', ownerVerdict.message, ownerId);
+    // SysML 1.6 §8.3.1.2: the context of an IBD is a Block.
+    if (diagram.diagramKind === 'ibd' && diagram.contextElementId && state.repository.definitions[diagram.contextElementId]?.kind !== 'block') {
+      return reject('INVALID_DIAGRAM_CONTEXT', `An Internal Block Diagram's context must be a Block; '${diagram.contextElementId}' is not.`, diagram.contextElementId);
+    }
     // Stage-first atomicity (Finding 1 review fix): stage the diagram and its
     // presentation as pure values. Store and patch history stay untouched
     // until staged validation below passes.
@@ -3414,8 +3827,38 @@ function executeSysmlCommandCore(
         ? command.diagramId
         : isBlockIbdContext ? 'ibd' : undefined);
     const requestedElementIds: string[] = [];
+    // Value property symbols carry their position relative to the symbol that contains them (frame or part);
+    // with no explicit position the width is 0 and the canvas lays the symbol out itself.
+    const valueSymbolIds = new Set<string>();
     const presentedIds = new Set(diagramPresentations[command.diagramId]?.elementIds ?? []);
+    const ibdContextId = diagramKind === 'ibd'
+      ? (isBlockIbdContext ? command.diagramId : (state.repository.diagrams[command.diagramId]?.contextElementId ?? state.repository.diagrams[command.diagramId]?.ownerId))
+      : undefined;
+    const parametricDiagram = state.repository.diagrams[command.diagramId]?.diagramKind === 'parametric'
+      ? state.repository.diagrams[command.diagramId] : undefined;
+    const parametricContextId = parametricDiagram ? (parametricDiagram.contextElementId ?? parametricDiagram.ownerId) : undefined;
     for (const elementId of command.elementIds) {
+      if (parametricContextId) {
+        // SysML 1.6 §10.2: a par diagram shows the constraint properties and value properties (own or nested, as
+        // `part/.../property`) of its context Block, and the binding connectors owned by it.
+        const contextIsBlock = state.repository.definitions[parametricContextId]?.kind === 'block';
+        const isValueSymbol = contextIsBlock && Boolean(valuePropertyOfSymbolId(state.repository, parametricContextId, elementId));
+        const isConstraintProperty = contextIsBlock && constraintPropertiesOf(state.repository, parametricContextId).some(property => property.id === elementId);
+        const binding = state.repository.connectors[elementId];
+        const isBindingOfContext = Boolean(binding && binding.kind === 'binding' && binding.ownerId === parametricContextId);
+        if (!isValueSymbol && !isConstraintProperty && !isBindingOfContext) {
+          return reject('INVALID_DIAGRAM_ELEMENT', `Element '${elementId}' cannot be rendered on this Parametric Diagram: it shows the constraint properties, value properties and bindings of its context.`, elementId);
+        }
+        if (isValueSymbol) valueSymbolIds.add(elementId);
+        if (!requestedElementIds.includes(elementId)) requestedElementIds.push(elementId);
+        continue;
+      }
+      // A value property symbol of the IBD (`sysSpeed`, `motor/speed`) is presented under its presentation id.
+      if (ibdContextId && valuePropertyOfSymbolId(state.repository, ibdContextId, elementId)) {
+        valueSymbolIds.add(elementId);
+        if (!requestedElementIds.includes(elementId)) requestedElementIds.push(elementId);
+        continue;
+      }
       if (!repositoryHasSemanticId(state.repository, elementId)) {
         return reject('ELEMENT_NOT_FOUND', `Element '${elementId}' does not exist and cannot be presented.`, elementId);
       }
@@ -3520,8 +3963,12 @@ function executeSysmlCommandCore(
     const addedIds = requestedElementIds.filter(id => !existingSet.has(id));
     const newRecords = Object.fromEntries(addedIds.map(semanticElementId => {
       const explicit = command.coordinates?.[semanticElementId];
-      const existing = coordinates[semanticElementId] ?? currentPres.presentations[semanticElementId]?.bounds;
-      const bounds = {
+      const existing = valueSymbolIds.has(semanticElementId)
+        ? undefined
+        : coordinates[semanticElementId] ?? currentPres.presentations[semanticElementId]?.bounds;
+      const bounds = valueSymbolIds.has(semanticElementId) && !explicit
+        ? { x: 0, y: 0, width: 0, height: 0 }
+        : {
         x: explicit?.x ?? existing?.x ?? 80,
         y: explicit?.y ?? existing?.y ?? 80,
         width: explicit?.width ?? existing?.width ?? 160,
@@ -3678,7 +4125,35 @@ export function buildCanonicalSysmlProjectPayload(
   };
 }
 
+type CanonicalProjectLoad = ReturnType<typeof loadCanonicalSysmlProjectBase>;
+
+/**
+ * Loads a project payload. A file that still carries the pre-model `customStereotypes` name list gets those names as
+ * Stereotypes of a "Legacy stereotypes" Profile (UML 2.5.1 §12.3), reported as an informational diagnostic.
+ */
 export function loadCanonicalSysmlProject(
+  payload: Record<string, unknown>,
+  context?: SemanticEndpointContext,
+): CanonicalProjectLoad {
+  const loaded = loadCanonicalSysmlProjectBase(payload, context);
+  if (!loaded.valid || !Array.isArray(payload.customStereotypes) || payload.customStereotypes.length === 0) return loaded;
+  const migration = migrateLegacyStereotypes(loaded.repository, payload.customStereotypes);
+  if (migration.migratedNames.length === 0) return loaded;
+  const store = fromRepository(migration.repository, loaded.coordinates, loaded.diagramPresentations);
+  return {
+    ...loaded,
+    repository: migration.repository,
+    store,
+    view: getCachedLegacyView(store),
+    diagnostics: [...loaded.diagnostics, {
+      code: 'LEGACY_STEREOTYPES_MIGRATED',
+      severity: 'info' as const,
+      message: `Stereotypes ${migration.migratedNames.join(', ')} were moved into the "${LEGACY_STEREOTYPES_PROFILE_NAME}" Profile; each extends Element.`,
+    }],
+  };
+}
+
+function loadCanonicalSysmlProjectBase(
   payload: Record<string, unknown>,
   context?: SemanticEndpointContext,
 ): {

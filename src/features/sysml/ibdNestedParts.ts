@@ -1,5 +1,5 @@
 import type { PropertyDefinition, SysmlRepository } from '../../engine/sysml/model';
-import { connectorEndOf } from '../../engine/sysml/connectorEnds';
+import { connectorEndOf, valuePropertyOfSymbolId } from '../../engine/sysml/connectorEnds';
 import { effectiveSupertypeIds } from '../../engine/sysml/services/supertypes';
 import { PATH_SEPARATOR } from '../../engine/sysml/partOccurrences';
 import type { PartData } from '../../types/sysml_types';
@@ -21,6 +21,11 @@ export interface NestedPartOptions {
   enabled: boolean;
   /** Levels of nesting to draw below each top-level part (1 = a part's own parts only). */
   depth?: number;
+  /**
+   * Part paths (property ids below the context, outermost first) that are drawn whatever `enabled` and `depth` say,
+   * with their ancestors: the owners of presented value-property symbols (see `valueSymbolOwnerPaths`).
+   */
+  requiredPaths?: readonly string[][];
 }
 
 const HEADER = 34;
@@ -63,13 +68,17 @@ interface Node {
 }
 
 /** The tree of parts below a Block, `depth` levels deep; a Block that contains itself stops where it repeats. */
-function buildTree(repo: SysmlRepository, blockId: string, depth: number, ancestors: ReadonlySet<string>): Node[] {
-  if (depth <= 0) return [];
+function buildTree(
+  repo: SysmlRepository, blockId: string, depth: number, ancestors: ReadonlySet<string>, required: readonly string[][] = [],
+): Node[] {
+  if (depth <= 0 && required.length === 0) return [];
   const nextAncestors = new Set(ancestors).add(blockId);
   return structuralPropertiesOf(repo, blockId)
     .filter(property => !nextAncestors.has(property.typeId))
+    .filter(property => depth > 0 || required.some(path => path[0] === property.id))
     .map(property => {
-      const children = buildTree(repo, property.typeId, depth - 1, nextAncestors);
+      const below = required.filter(path => path[0] === property.id && path.length > 1).map(path => path.slice(1));
+      const children = buildTree(repo, property.typeId, Math.max(0, depth - 1), nextAncestors, below);
       return { property, children, size: sizeOfNode(children, LEAF_WIDTH, LEAF_HEIGHT) };
     });
 }
@@ -154,6 +163,24 @@ export function connectorNestingDepth(repo: SysmlRepository, contextId: string):
 }
 
 /**
+ * The part paths that own a presented value-property symbol: `motor/rotor/rpm` -> ['motor', 'rotor']. Symbols of the
+ * context itself, of parts that are not drawn as symbols and ids that resolve to no value property contribute nothing.
+ */
+export function valueSymbolOwnerPaths(repo: SysmlRepository, contextId: string, presentedIds: readonly string[]): string[][] {
+  const seen = new Set<string>();
+  const paths: string[][] = [];
+  for (const id of presentedIds) {
+    const symbol = valuePropertyOfSymbolId(repo, contextId, id);
+    if (!symbol || symbol.end.path.length === 0) continue;
+    const key = symbol.end.path.join(PATH_SEPARATOR);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    paths.push([...symbol.end.path]);
+  }
+  return paths;
+}
+
+/**
  * The parts an IBD draws: the top-level parts of the context, grown where needed to hold their own
  * parts, and (when enabled) those nested parts with absolute geometry. Parts the projection derived
  * for nested connector ends (they carry a `parentPartId` and no geometry) are replaced by the laid-out ones.
@@ -167,11 +194,14 @@ export function layoutIbdNestedParts(
   options: NestedPartOptions,
 ): PartData[] {
   const topLevel = parts.filter(part => !part.parentPartId);
-  if (!options.enabled) return topLevel.slice();
-  const depth = Math.min(
-    MAX_NESTED_PART_DEPTH,
-    Math.max(options.depth ?? DEFAULT_NESTED_PART_DEPTH, connectorNestingDepth(repo, contextId)),
-  );
+  const requiredPaths = (options.requiredPaths ?? []).filter(path => path.length > 1);
+  if (!options.enabled && requiredPaths.length === 0) return topLevel.slice();
+  const depth = options.enabled
+    ? Math.min(
+      MAX_NESTED_PART_DEPTH,
+      Math.max(options.depth ?? DEFAULT_NESTED_PART_DEPTH, connectorNestingDepth(repo, contextId)),
+    )
+    : 0;
   const result: PartData[] = [];
   const nested: PartData[] = [];
   for (const part of topLevel) {
@@ -179,7 +209,8 @@ export function layoutIbdNestedParts(
       result.push(part);
       continue;
     }
-    const tree = buildTree(repo, part.typeId, depth, new Set());
+    const required = requiredPaths.filter(path => path[0] === part.id).map(path => path.slice(1));
+    const tree = buildTree(repo, part.typeId, depth, new Set(), required);
     const needed = sizeOfNode(tree, MIN_WIDTH, MIN_HEIGHT);
     const grown = tree.length === 0
       ? part

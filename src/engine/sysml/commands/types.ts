@@ -45,6 +45,27 @@ export interface MoveElementCommand {
   newOwnerId: string | null;
 }
 
+/** Cameo "Convert To": change a Block into an InterfaceBlock or back, keeping id and features. */
+export interface ConvertElementKindCommand {
+  type: 'ConvertElementKind';
+  elementId: string;
+  targetMetaclass: 'Block' | 'InterfaceBlock';
+}
+
+/** A View's Viewpoint is its single «conform»; null removes it. */
+export interface SetViewViewpointCommand {
+  type: 'SetViewViewpoint';
+  viewId: string;
+  viewpointId: string | null;
+}
+
+/** The elements a View exposes («expose» relationships), replaced as a set. */
+export interface SetViewExposesCommand {
+  type: 'SetViewExposes';
+  viewId: string;
+  elementIds: string[];
+}
+
 export interface DeleteElementCommand {
   type: 'DeleteElement';
   elementId: string;
@@ -103,6 +124,9 @@ export type SysmlCommand =
   | UpdateElementCommand
   | RenameElementCommand
   | MoveElementCommand
+  | ConvertElementKindCommand
+  | SetViewViewpointCommand
+  | SetViewExposesCommand
   | DeleteElementCommand
   | CreateRelationshipCommand
   | UpdateRelationshipCommand

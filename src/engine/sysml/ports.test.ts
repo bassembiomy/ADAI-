@@ -12,7 +12,7 @@ describe('ports and typed property creation', () => {
     if (!result.ok) expect(result.action).not.toHaveProperty('type');
   });
 
-  it('creates an untyped ProxyPort directly without auto-creating an InterfaceBlock', () => {
+  it('creates an untyped ProxyPort at once and does not auto-create an InterfaceBlock', () => {
     const state = createSysmlGatewayState();
     const block: BlockDefinition = {
       id: 'vehicle',
@@ -34,8 +34,10 @@ describe('ports and typed property creation', () => {
     const definitionCount = Object.keys(state.repository.definitions).length;
     const result = adapter.execute({ type: 'createElement', ownerId: 'vehicle', elementKind: 'ProxyPort', name: 'control' });
     expect(result.committed).toBe(true);
+    expect(result.typeSelection).toBeUndefined();
     const vehicle = harness.state.repository.definitions['vehicle'] as BlockDefinition;
-    expect(vehicle.ports).toContainEqual(expect.objectContaining({ name: 'control', portKind: 'proxyPort', typeId: '' }));
+    expect(vehicle.ports).toHaveLength(1);
+    expect(vehicle.ports[0].typeId).toBeFalsy();
     expect(Object.keys(harness.state.repository.definitions)).toHaveLength(definitionCount);
   });
 

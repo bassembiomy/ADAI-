@@ -130,6 +130,57 @@ export function fitViewToBounds(
   };
 }
 
+/** Only diagrams that need a scale below this are fitted on open. */
+const OPEN_FIT_MIN_SCALE = 0.75;
+
+/**
+ * The view a diagram opens with (Cameo "Fit in Window" when it does not fit): bounds that fit at 100 % inside the
+ * padded viewport keep the default view; larger ones are fitted like the zoom-to-fit command. Opening never zooms in.
+ */
+export function viewForOpenedDiagram(
+  bounds: { x: number; y: number; width: number; height: number } | null,
+  width: number, height: number, minScale: number, maxScale: number, padding = 40,
+): NavView {
+  const defaultView: NavView = { scale: 1, offsetX: 0, offsetY: 0 };
+  if (!bounds || bounds.width <= 0 || bounds.height <= 0 || width <= 0 || height <= 0) return defaultView;
+  const fitsAtFullSize = bounds.x >= padding && bounds.y >= padding
+    && bounds.x + bounds.width <= width - padding && bounds.y + bounds.height <= height - padding;
+  if (fitsAtFullSize) return defaultView;
+  const fitted = fitViewToBounds(bounds, width, height, minScale, maxScale, padding);
+  if (fitted.scale < OPEN_FIT_MIN_SCALE) return fitted;
+  if (fitted.scale < 1) return defaultView; // slightly too large: Cameo opens at 100 %, the user scrolls
+  // Small but off-screen: centred at 100 %, never magnified.
+  return { scale: 1, offsetX: (width - bounds.width) / 2 - bounds.x, offsetY: (height - bounds.height) / 2 - bounds.y };
+}
+
+/**
+ * Each diagram keeps its own view (Cameo): leaving a diagram stores its zoom and scroll, reopening it restores them.
+ * A diagram opened for the first time starts at the default view; a large IBD is then fitted once (see viewOnDiagramSwitch).
+ */
+export interface DiagramViewMemory {
+  remember(diagramKey: string, view: NavView): void;
+  recall(diagramKey: string): NavView | undefined;
+  clear(): void;
+}
+
+export function createDiagramViewMemory(): DiagramViewMemory {
+  const views = new Map<string, NavView>();
+  return {
+    remember: (key, view) => { views.set(key, { scale: view.scale, offsetX: view.offsetX, offsetY: view.offsetY }); },
+    recall: key => { const v = views.get(key); return v ? { ...v } : undefined; },
+    clear: () => views.clear(),
+  };
+}
+
+/** The view to show when `diagramKey` becomes the active diagram, and whether a first-open fit applies (IBD, first open only). */
+export function viewOnDiagramSwitch(
+  memory: DiagramViewMemory, diagramKey: string, isIbd: boolean,
+): { view: NavView; fitOnOpen: boolean } {
+  const stored = memory.recall(diagramKey);
+  if (stored) return { view: stored, fitOnOpen: false };
+  return { view: { scale: 1, offsetX: 0, offsetY: 0 }, fitOnOpen: isIbd };
+}
+
 /**
  * Detects a double middle click (SolidWorks: zoom to fit). `press` reports
  * whether this press completes a double click; `move` must be fed pointer

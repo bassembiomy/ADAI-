@@ -102,6 +102,11 @@ describe('ResizablePanel', () => {
     spy.mockRestore(); spy2.mockRestore();
   });
 
+  it('keeps the handle below the dialogs (z-50), so it never paints over them', () => {
+    render(<ResizablePanel id="t.z" label="Properties" edge="left" defaultSize={320} minSize={200} maxSize={600}><div /></ResizablePanel>);
+    expect(Number((handle() as HTMLElement).style.zIndex)).toBeLessThan(50);
+  });
+
   it('reports size changes', () => {
     const onSizeChange = vi.fn();
     render(<ResizablePanel id="t.cb" label="Properties" edge="left" defaultSize={320} minSize={200} maxSize={600} onSizeChange={onSizeChange} data-testid="panel"><div /></ResizablePanel>);

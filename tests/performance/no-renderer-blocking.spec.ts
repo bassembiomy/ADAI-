@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import type { FreezeWorkload } from './freeze-workloads';
+import { closeWelcome } from '../e2e/welcome';
 
 test.describe('Freeze Prevention & Non-Blocking Renderer Gate', () => {
   test.beforeEach(async ({ page }) => {
@@ -7,11 +8,7 @@ test.describe('Freeze Prevention & Non-Blocking Renderer Gate', () => {
     await page.waitForLoadState('domcontentloaded');
 
     // Dismiss welcome overlay using stable test ID
-    const intro = page.getByTestId('welcome-overlay');
-    if (await intro.isVisible().catch(() => false)) {
-      await intro.click();
-      await expect(intro).toBeHidden();
-    }
+    await closeWelcome(page);
   });
 
   test('freeze gate suite is loaded from the performance test directory', async ({ page }) => {

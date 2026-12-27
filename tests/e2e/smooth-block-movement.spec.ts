@@ -1,11 +1,11 @@
 import { test, expect } from '@playwright/test';
+import { closeWelcome } from './welcome';
 
 test.beforeEach(async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto('/');
   await page.waitForFunction(() => typeof (window as any).__sysmlExecuteCommand === 'function');
-  const intro = page.locator('[data-testid="welcome-overlay"]');
-  if (await intro.count()) { await intro.first().click({ position: { x: 10, y: 10 }, force: true }); await expect(intro).toHaveCount(0); }
+  await closeWelcome(page);
   await page.locator('[data-diagram-id="adia-default-bdd"], [data-diagram-id="bdd"]').first().click();
   await expect.poll(() => page.evaluate(() => (window as any).__adiaTestHooks.getDiagramMode())).toBe('bdd');
   const creation = await page.evaluate(() => (window as any).__sysmlExecuteCommand({

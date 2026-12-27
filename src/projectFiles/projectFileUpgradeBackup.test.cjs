@@ -31,7 +31,8 @@ assert.strictEqual(detectSysmlRepositoryFormat({ version: '1.0' }), null);
 assert.strictEqual(detectSysmlRepositoryFormat({ sysmlRepository: 'not json' }), null);
 assert.strictEqual(detectSysmlRepositoryFormat(null), null);
 
-assert.strictEqual(path.basename(upgradeBackupPathFor('C:\\work\\Pump.adia')), 'Pump.v3-backup.adia');
+// Host-platform path: path.basename on Linux/macOS does not split a Windows literal such as C:\\work\\Pump.adia.
+assert.strictEqual(path.basename(upgradeBackupPathFor(path.join(os.tmpdir(), 'work', 'Pump.adia'))), 'Pump.v3-backup.adia');
 
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'adia-upgrade-backup-'));
 try {

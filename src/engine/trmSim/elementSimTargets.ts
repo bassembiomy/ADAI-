@@ -12,7 +12,7 @@ export function elementSimTargets(project: any, element: SimElementRef): SimCand
     const transitions = arr(project?.transitions);
     const sm = extractSmInterface({
       states: arr(project?.states), transitions, variables: arr(project?.variables),
-      junctions: arr(project?.junctions), hilConfig: project?.hilConfig,
+      junctions: arr(project?.junctions), hilConfig: project?.hilConfig, functions: arr(project?.functions),
     });
     const state = sm.states.find(s => s.id === element.stateId);
     if (!state) return [];

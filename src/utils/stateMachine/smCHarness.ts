@@ -1,10 +1,13 @@
+import { fractionOf, realScale, storedOf } from './smFixedPoint';
+import { elementCount, elementSuffix } from './smArrays';
+import { cVariableRef, isCalibration } from './smData';
 import { cStateIndexSymbol, limitCIdentifierLength } from './smCIdentifierPolicy';
 import { execFileSync } from 'child_process';
-import { existsSync, readdirSync, statSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'fs';
 import { join, relative, resolve } from 'path';
 import type { SMCStandard } from './smModel';
 import type { SMTestManifest } from './smTestManifest';
-import type { ActivityEvidence } from './smVerificationEvidence';
+import type { ActivityEvidence, CommandEvidence } from './smVerificationEvidence';
 import { getToolExecutionEnv, runTool } from './smToolRunner';
 import { createGeneratedCodeTestWorkspace } from '../generatedCodeTestWorkspace';
 import {
@@ -23,7 +26,8 @@ import type {
   DifferentialScenarioStep,
 } from './smFixtures';
 import { buildSemanticModel } from './smSemanticBuilder';
-import { toCIdentifier, type ExpressionNode } from './smExpressions';
+import { applyFunction, divideValues, expressionChildren, toCIdentifier, type ExpressionNode } from './smExpressions';
+import { hasHistoryJunction } from './smSemanticModel';
 import type {
   SemanticLayer,
   SemanticModel,
@@ -308,15 +312,10 @@ const evaluateConversion = (
     return -Number(operand);
   }
   if (expression.kind === 'call') {
-    const arg = Number(evaluateConversion(expression.argument, input));
-    switch (expression.functionName) {
-      case 'sin': return Math.sin(arg);
-      case 'cos': return Math.cos(arg);
-      case 'exp': return Math.exp(arg);
-      case 'sqrt': return Math.sqrt(arg);
-      case 'abs': return Math.abs(arg);
-      default: throw new Error(`Unsupported function call '${expression.functionName}'`);
-    }
+    return applyFunction(
+      expression.functionName,
+      expressionChildren(expression).map((argument) => Number(evaluateConversion(argument, input))),
+    );
   }
   if (expression.kind === 'binary') {
     if (expression.operator === '&&') {
@@ -333,8 +332,8 @@ const evaluateConversion = (
       case '+': return Number(left) + Number(right);
       case '-': return Number(left) - Number(right);
       case '*': return Number(left) * Number(right);
-      case '/': return Number(left) / Number(right);
-      case '%': return Number(left) % Number(right);
+      case '/':
+      case '%': return divideValues(expression.operator, Number(left), Number(right), expression.integerDivision);
       case '<': return Number(left) < Number(right);
       case '<=': return Number(left) <= Number(right);
       case '>': return Number(left) > Number(right);
@@ -397,8 +396,24 @@ const observeFrame = (
 
 export const runInterpreterTrace = (
   fixture: DifferentialFixture,
+): SemanticTraceFrame[] =>
+  runInterpreterTraceForIr(buildFixtureIr(fixture), fixture.steps);
+
+/**
+ * A trace as the generated C can show it. Without a history junction the recorded history cannot be observed, and
+ * the generated C keeps none.
+ */
+export const toObservableTrace = (
+  ir: SemanticModel,
+  frames: readonly SemanticTraceFrame[],
+): readonly SemanticTraceFrame[] => (hasHistoryJunction(ir)
+  ? frames
+  : frames.map((frame) => Object.freeze({ ...frame, history: Object.freeze({}) })));
+
+export const runInterpreterTraceForIr = (
+  ir: SemanticModel,
+  steps: readonly DifferentialScenarioStep[],
 ): SemanticTraceFrame[] => {
-  const ir = buildFixtureIr(fixture);
   const runtime = createRuntime(ir);
   const observation: TraceObservation = {
     mappedOutputs: {},
@@ -406,15 +421,18 @@ export const runInterpreterTrace = (
     watchdogKicks: 0,
   };
   const initialized = initializeRuntime(runtime);
+  // An X-Bridges diagram steps when its state is entered, so the default entry can already escalate a numeric fault.
+  if (runtime.error?.code === 'XBRIDGES_NUMERIC') commitSafeOutputs(ir, observation);
   const frames = [observeFrame({
     ...initialized,
     actions: [],
   }, observation)];
-  for (const operation of fixture.steps) {
+  for (const operation of steps) {
     resetEffects(observation);
     if (operation.kind === 'reset') {
       const frame = resetRuntime(runtime);
-      commitMappedOutputs(ir, runtime.data, observation);
+      if (runtime.error?.code === 'XBRIDGES_NUMERIC') commitSafeOutputs(ir, observation);
+      else commitMappedOutputs(ir, runtime.data, observation);
       frames.push(observeFrame(frame, observation));
       continue;
     }
@@ -425,15 +443,16 @@ export const runInterpreterTrace = (
       continue;
     }
     applyInputs(runtime, operation.inputs ?? {});
+    const latched = runtime.error !== null;
     const frame = stepRuntime(
       runtime,
       operation.elapsedMs ?? runtime.ir.tickMs,
     );
     if (frame.error === null) commitMappedOutputs(ir, runtime.data, observation);
-    else if (runtime.error?.code === 'XBRIDGES_NUMERIC') commitSafeOutputs(ir, observation);
+    else if (!latched && runtime.error?.code === 'XBRIDGES_NUMERIC') commitSafeOutputs(ir, observation);
     frames.push(observeFrame(frame, observation));
   }
-  return frames;
+  return [...toObservableTrace(ir, frames)];
 };
 
 const cString = (value: string): string =>
@@ -543,7 +562,14 @@ const renderInputAssignments = (
   if (!variable) {
     throw new Error(`scenario input '${reference}' is not a semantic variable`);
   }
-  const coerced = coerceSemanticValue(value, variable.type);
+  if (isCalibration(variable)) {
+    throw new Error(`scenario input '${reference}' is a ${variable.scope}; a scenario cannot write it`);
+  }
+  if (variable.dimensions !== undefined) {
+    throw new Error(`scenario input '${reference}' is an array; a scenario writes one value`);
+  }
+  const held = coerceSemanticValue(value, variable.type, 'saturate', fractionOf(variable));
+  const coerced = typeof held === 'boolean' ? held : storedOf(variable, held);
   const literal = typeof coerced === 'boolean'
     ? coerced ? 'true' : 'false'
     : Number.isFinite(coerced)
@@ -717,16 +743,26 @@ const renderFramePrinter = (ir: SemanticModel): string => {
   ]);
   const dataPrints = variables.flatMap((variable, index) => {
     const prefix = index === 0 ? '' : ';';
+    if (variable.dimensions !== undefined) {
+      // Every element of an array, row by row, as one list.
+      return [
+        ...(prefix === '' ? [] : [`    printf(${cString(prefix)});`]),
+        `    print_token(${cString(variable.id)});`,
+        '    printf(":a:");',
+        ...Array.from({ length: elementCount(variable.dimensions) }, (_, at) =>
+          `    printf("${at === 0 ? '' : ','}%.17g", (double)${cVariableRef(variable)}${elementSuffix(variable.dimensions!, at)}${realScale(variable)});`),
+      ];
+    }
     return variable.type === 'bool'
       ? [
           ...(prefix === '' ? [] : [`    printf(${cString(prefix)});`]),
           `    print_token(${cString(variable.id)});`,
-          `    printf(":b:%d", instance->data.${variable.cName} ? 1 : 0);`,
+          `    printf(":b:%d", ${cVariableRef(variable)} ? 1 : 0);`,
         ]
       : [
           ...(prefix === '' ? [] : [`    printf(${cString(prefix)});`]),
           `    print_token(${cString(variable.id)});`,
-          `    printf(":n:%.17g", (double)instance->data.${variable.cName});`,
+          `    printf(":n:%.17g", (double)${cVariableRef(variable)}${realScale(variable)});`,
         ];
   });
   const timerPrints = states.flatMap((state, index) => [
@@ -734,7 +770,7 @@ const renderFramePrinter = (ir: SemanticModel): string => {
     `    print_token(${cString(state.id)});`,
     `    printf(":%u", (unsigned)instance->state_timers[${stateIndex(state)}]);`,
   ]);
-  const historyPrints = layers.flatMap((layer) => {
+  const historyPrints = (hasHistoryJunction(ir) ? layers : []).flatMap((layer) => {
     const shallow = layer.activeSlot === null
       ? null
       : [
@@ -811,12 +847,7 @@ const renderFramePrinter = (ir: SemanticModel): string => {
     `    print_token(${cString(`${item.stateId}/${item.operationId}`)});`,
     `    printf(":b:%d", instance->${item.member}.${item.field} ? 1 : 0);`,
   ]);
-  return [
-    'static void print_frame(const ADIA_Instance_t *instance, unsigned sequence, unsigned elapsed_ms)',
-    '{',
-    '    unsigned action_index;',
-    '    bool first = true;',
-    '    bool item_first = true;',
+  const frame = [
     '    printf("FRAME|%u|elapsed=%u|active=", sequence, elapsed_ms);',
     ...activePrints,
     '    printf("|actions=");',
@@ -829,8 +860,7 @@ const renderFramePrinter = (ir: SemanticModel): string => {
     '    printf("|timers=");',
     ...timerPrints,
     '    printf("|history=");',
-    '    first = true;',
-    ...historyPrints,
+    ...(historyPrints.length === 0 ? [] : ['    first = true;', ...historyPrints]),
     '    printf("|outputs=");',
     ...outputPrints,
     '    printf("|faults=");',
@@ -839,6 +869,17 @@ const renderFramePrinter = (ir: SemanticModel): string => {
     '    printf("|effects=%u,%u", safe_outputs_applied, watchdog_kicks);',
     '    printf("|error=%u\\n", (unsigned)instance->error_status);',
     '}',
+  ].join('\n');
+  // The list separators are declared only when a section of the frame uses them.
+  const declarations = ['first', 'item_first']
+    .filter((name) => new RegExp(`\\b${name} = `).test(frame))
+    .map((name) => `    bool ${name} = true;`);
+  return [
+    'static void print_frame(const ADIA_Instance_t *instance, unsigned sequence, unsigned elapsed_ms)',
+    '{',
+    '    unsigned action_index;',
+    ...declarations,
+    frame,
   ].join('\n');
 };
 
@@ -901,9 +942,9 @@ export const renderDifferentialHarness = (
 
 const parseMap = (
   encoded: string,
-  parseValue: (value: string, kind: string) => number | boolean | string | null,
-): Record<string, number | boolean | string | null> => {
-  const result: Record<string, number | boolean | string | null> = {};
+  parseValue: (value: string, kind: string) => number | boolean | string | null | number[],
+): Record<string, number | boolean | string | null | number[]> => {
+  const result: Record<string, number | boolean | string | null | number[]> = {};
   if (encoded === '') return result;
   for (const item of encoded.split(';')) {
     const [encodedId, kindOrValue, ...tail] = item.split(':');
@@ -1027,7 +1068,7 @@ const parseFrame = (line: string): CTraceFrame => {
       : fields.actions.split(',').map((action) => decodeURIComponent(action)),
     data: parseMap(
       fields.data,
-      (value, kind) => kind === 'b' ? value === '1' : Number(value),
+      (value, kind) => kind === 'a' ? value.split(',').map(Number) : kind === 'b' ? value === '1' : Number(value),
     ) as Record<string, number | boolean>,
     stateTimersMs: parseMap(
       fields.timers,
@@ -1096,6 +1137,82 @@ export const compileAndRunCTrace = (
   }
 };
 
+export interface PackageTraceResult {
+  readonly status: 'OK' | 'COMPILE_FAIL' | 'RUN_FAIL' | 'NOT_RUN';
+  readonly command: CommandEvidence | null;
+  readonly frames: readonly CTraceFrame[];
+  readonly detail: string;
+}
+
+/**
+ * Builds `sm_trace_harness` against the generated `production/` sources of an on-disk package, runs it over
+ * the scenario steps and parses the frames the compiled C printed. The package's own files are compiled, so a
+ * defect in them is observed here.
+ */
+export const compileAndRunPackageTrace = async (
+  ir: SemanticModel,
+  steps: readonly DifferentialScenarioStep[],
+  packageDirectory: string,
+): Promise<PackageTraceResult> => {
+  const harnessDir = join(packageDirectory, 'differential');
+  mkdirSync(harnessDir, { recursive: true });
+  writeFileSync(join(harnessDir, 'sm_trace_harness.c'), renderDifferentialHarness(ir, steps));
+  const production = join(packageDirectory, 'production');
+  const sources = readdirSync(production).filter((name) => name.endsWith('.c')).sort()
+    .map((name) => `../production/${name}`);
+  const executable = process.platform === 'win32' ? 'sm_trace_harness.exe' : 'sm_trace_harness';
+  const compile = await runTool({
+    executable: 'gcc',
+    args: [
+      '-std=c99', '-pedantic-errors', '-Wall', '-Wextra', '-Werror', '-DSM_TRACE_ENABLED',
+      '-I../production', ...sources, 'sm_trace_harness.c', '-lm', '-o', executable,
+    ],
+    cwd: harnessDir,
+    versionArgs: ['--version'],
+    inputFiles: [...sources, 'sm_trace_harness.c'],
+  });
+  if (!compile.available) {
+    return { status: 'NOT_RUN', command: compile.command, frames: [], detail: 'gcc is not available' };
+  }
+  if (compile.command.exitCode !== 0) {
+    return {
+      status: 'COMPILE_FAIL',
+      command: compile.command,
+      frames: [],
+      detail: `sm_trace_harness failed to compile (exit ${compile.command.exitCode}): ${compile.command.stderr.slice(0, 400)}`,
+    };
+  }
+  const run = await runTool({
+    executable: join(harnessDir, executable),
+    args: [],
+    cwd: harnessDir,
+    timeoutMs: 30_000,
+    // A frame of an X-Bridges model is several KB; the default 1 MB stdout cap truncated the trace mid-line
+    // ("invalid C trace line") after ~110 frames. Size the cap by the number of frames (>= 64 MB floor).
+    maxBufferBytes: Math.max(64 * 1024 * 1024, (steps.length + 1) * 256 * 1024),
+    outputFiles: [],
+  });
+  if (run.command.exitCode !== 0 || run.timedOut) {
+    return {
+      status: 'RUN_FAIL',
+      command: run.command,
+      frames: [],
+      detail: `sm_trace_harness exited with ${run.command.exitCode ?? run.command.signal}`,
+    };
+  }
+  try {
+    const frames = run.command.stdout.trim().split(/\r?\n/).filter(Boolean).map(parseFrame);
+    return { status: 'OK', command: run.command, frames, detail: '' };
+  } catch (error) {
+    return {
+      status: 'RUN_FAIL',
+      command: run.command,
+      frames: [],
+      detail: `unparseable harness output: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+};
+
 export interface HostCompileRequest {
   packageDirectory: string;
   cStandard?: SMCStandard;
@@ -1151,7 +1268,9 @@ export const compileHostPackage = async (
     request.packageDirectory,
     request.executableName ?? 'host_test_runner.exe',
   );
-  const sources = findPackageSourceFiles(request.packageDirectory);
+  const found = findPackageSourceFiles(request.packageDirectory);
+  // An exported package repeats the production sources at its root (legacy flat layout): link them once.
+  const sources = found.filter((file) => !found.includes(`production/${file}`));
 
   const compileArgs: string[] = [
     ...(request.compilerArgs ?? []),
@@ -1174,6 +1293,7 @@ export const compileHostPackage = async (
     ...sources,
     '-o',
     targetExe,
+    ...(process.platform === 'win32' ? [] : ['-lm']),
   ];
 
   const toolResult = await runTool({
@@ -1182,6 +1302,8 @@ export const compileHostPackage = async (
     cwd: request.packageDirectory,
     versionArgs: ['--version'],
     inputFiles: sources,
+    // A chart of some hundred states with all its test cases takes a sanitizer build more than the default.
+    timeoutMs: 300_000,
   });
 
   if (!toolResult.available) {

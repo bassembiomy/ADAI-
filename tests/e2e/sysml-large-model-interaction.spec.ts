@@ -1,14 +1,11 @@
 import { test, expect } from '@playwright/test';
+import { closeWelcome } from './welcome';
 
 test.describe('SysML Large Model Real UI Interaction & Latency Gates', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto('/');
     await page.waitForLoadState('domcontentloaded');
-    const intro = page.getByTestId('welcome-overlay');
-    if (await intro.isVisible()) {
-      await intro.click({ position: { x: 8, y: 8 } });
-      await page.waitForTimeout(600);
-    }
+    await closeWelcome(page);
   });
 
   test('verifies responsive pan, zoom, drag interaction and diagnostics modal', async ({ page }) => {

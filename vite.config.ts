@@ -2,6 +2,9 @@
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import path from 'path';
+import { sysmlv2Kernel } from './vite-plugins/sysmlv2Kernel';
+import { toolLink } from './vite-plugins/toolLink';
+import { libraryShelf } from './vite-plugins/libraryShelf';
 
 const isProfiling = process.env.VITE_PROFILE === 'true';
 
@@ -24,7 +27,7 @@ function getPackageName(id: string): string | null {
 
 export default defineConfig({
   base: './',
-  plugins: [react()],
+  plugins: [react(), sysmlv2Kernel(), toolLink(), libraryShelf()],
   resolve: {
     alias: [
       ...(isProfiling
@@ -62,6 +65,13 @@ export default defineConfig({
     allowedHosts: ['.e2b.app'],
   },
   test: {
-    exclude: ['**/node_modules/**', '**/dist/**', '**/.worktrees/**', '**/.agents/**', '**/tests/e2e/**', '**/.kilo/**'],
+    exclude: [
+      '**/node_modules/**', '**/dist/**', '**/.worktrees/**', '**/.agents/**', '**/.kilo/**',
+      // Playwright specs (playwright.config testDir './tests'): run with `npx playwright test`.
+      '**/tests/e2e/**', '**/tests/performance/**',
+      // Plain Node test scripts (node:assert + process.exit, or node:test): run with `node <file>` /
+      // `node --test <file>` (npm run test:security, test:project-files, ...), never by vitest.
+      '**/*.test.cjs', '**/*.test.mjs',
+    ],
   },
 });

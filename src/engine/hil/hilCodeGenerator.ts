@@ -1,3 +1,4 @@
+import { portHilSourceToC90 } from './hilC90';
 import { HILConfig } from './hilTypes';
 import { cDataMemberName } from '../../utils/stateMachine/smCIdentifierPolicy';
 import { hilDriverTemplates, GENERIC_SIM_HEADER, GENERIC_SIM_INPUTS, GENERIC_SIM_OUTPUTS, GENERIC_PIN_INDEX_HELPER } from './hilDriverTemplates';
@@ -35,7 +36,22 @@ export function generateHALCode(
   config: HILConfig,
   smVariables: Array<{ name: string; type: string }>,
   warnings?: string[],
-  errors?: string[]
+  errors?: string[],
+  cStandard?: 'c90' | 'c99' | 'c11',
+): Array<{ name: string; content: string }> {
+  const files = generateHALCodeFiles(config, smVariables, warnings, errors, cStandard === 'c90');
+  // ISO C90 only: declarations at block start, no trailing enum comma, no `inline`.
+  return cStandard === 'c90'
+    ? files.map((file) => /\.(c|h)$/.test(file.name) ? { ...file, content: portHilSourceToC90(file.content) } : file)
+    : files;
+}
+
+function generateHALCodeFiles(
+  config: HILConfig,
+  smVariables: Array<{ name: string; type: string }>,
+  warnings: string[] | undefined,
+  errors: string[] | undefined,
+  c90: boolean,
 ): Array<{ name: string; content: string }> {
   if (!config || !config.enabled) {
     return [];
@@ -462,6 +478,13 @@ void HIL_SendTelemetry(ADIA_Instance_t* instance);
           valExpr = `(float)HAL_SPI_Read(${pinMacro}, "${ch.name}")`;
         }
       }
+      if (c90) {
+        /* C90 has no snprintf: format into a segment buffer sized for the worst case of %.4f (a double of up to
+         * 309 integer digits) plus the name, then copy it only when it fits (bounded, never overflows buf). */
+        const label = `${ch.name}=%.4f${idx === config.channels.length - 1 ? '' : ';'}`;
+        const segSize = 360 + ch.name.length;
+        return `    {\n        char seg[${segSize}];\n        size_t seg_len;\n        (void)sprintf(seg, "${label}", (double)(${valExpr}));\n        seg_len = strlen(seg);\n        if ((len >= 0) && (seg_len < (sizeof(buf) - 32U - (size_t)len))) {\n            (void)memcpy(buf + len, seg, seg_len + 1U);\n            len += (int)seg_len;\n        }\n    }`;
+      }
       /* snprintf returns the would-be length; clamp the advance so a truncated
        * segment can never push len past the buffer (MISRA 21.18 / bounds safety). */
       return `    if ((len >= 0) && ((size_t)len < (sizeof(buf) - 32U))) {\n        int remaining = (int)(sizeof(buf) - (size_t)len);\n        int written = snprintf(buf + len, (size_t)remaining, "${ch.name}=%.4f${idx === config.channels.length - 1 ? '' : ';'}", (double)(${valExpr}));\n        if (written > 0) { len += (written < remaining) ? written : (remaining - 1); }\n    }`;
@@ -547,9 +570,19 @@ void HIL_SendTelemetry(ADIA_Instance_t* instance) {
     char buf[512];
     int len = 0;
     (void)instance;
-${telemetryCompositions || '    len += snprintf(buf + len, sizeof(buf) - (size_t)len, "info=no_channels");'}
+${telemetryCompositions || (c90 ? '    (void)strcpy(buf, "info=no_channels");\n    len = (int)strlen(buf);' : '    len += snprintf(buf + len, sizeof(buf) - (size_t)len, "info=no_channels");')}
     
-    if (SM_GetError(instance) != SM_ERR_NONE) {
+${c90 ? `    if (SM_GetError(instance) != SM_ERR_NONE) {
+        if ((len >= 0) && ((size_t)len < (sizeof(buf) - 32U))) {
+            /* ";ERROR=" plus an int is at most 18 characters; 32 bytes are reserved above. */
+            len += sprintf(buf + len, ";ERROR=%d", (int)SM_GetError(instance));
+        }
+    }
+
+    if ((len >= 0) && ((size_t)len < (sizeof(buf) - 2U))) {
+        buf[len] = '\\n';
+        buf[len + 1] = '\\0';
+    }` : `    if (SM_GetError(instance) != SM_ERR_NONE) {
         if ((len >= 0) && ((size_t)len < (sizeof(buf) - 32U))) {
             int remaining = (int)(sizeof(buf) - (size_t)len);
             int written = snprintf(buf + len, (size_t)remaining, ";ERROR=%d", (int)SM_GetError(instance));
@@ -559,7 +592,7 @@ ${telemetryCompositions || '    len += snprintf(buf + len, sizeof(buf) - (size_t
 
     if ((len >= 0) && ((size_t)len < (sizeof(buf) - 2U))) {
         (void)snprintf(buf + len, sizeof(buf) - (size_t)len, "\\n");
-    }
+    }`}
     HIL_SendString(buf);
 }
 `;

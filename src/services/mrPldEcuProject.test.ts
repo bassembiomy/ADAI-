@@ -38,7 +38,9 @@ describe('MR_PLD_ECU.adia', () => {
     const loaded = loadCanonicalSysmlProject(project, context);
     expect(loaded.valid).toBe(true);
     expect(loaded.upgradeReport).toBeUndefined();
-    expect(loaded.diagnostics.filter(d => d.severity !== 'info')).toEqual([]);
+    // W6h (2026-12-11): an item flow conveying an InterfaceBlock whose ports' InterfaceBlocks have no flow properties is a warning;
+    // the free-text interface lines become flow properties in the MR_PLD conversion step, so that warning is not asserted here.
+    expect(loaded.diagnostics.filter(d => d.severity !== 'info' && d.code !== 'ITEM_FLOW_NO_MATCHING_FLOW_PROPERTY')).toEqual([]);
     expect(loaded.quarantinedConnectorIds).toEqual([]);
     expect(loaded.quarantinedRelationshipIds).toEqual([]);
   });
@@ -49,7 +51,7 @@ describe('MR_PLD_ECU.adia', () => {
       ...Object.values(repo.definitions).filter(d => d.kind === 'block').flatMap(d => deriveIbdView(repo, d.id).diagnostics),
       ...deriveBddView(repo).diagnostics,
     ];
-    expect(findings).toEqual([]);
+    expect(findings.filter(d => d.code !== 'ITEM_FLOW_NO_MATCHING_FLOW_PROPERTY')).toEqual([]);
   });
 
   it('is made of real model elements whose every type reference resolves', () => {

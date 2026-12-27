@@ -127,6 +127,22 @@ export const flatOrFixture = (): StateMachineModelV5 => ({
   verification: defaultSMVerificationConfig(),
 });
 
+/**
+ * Reviewed release model verified by `npm run verify:sm:codegen`: the flat OR chart (two states, one transition,
+ * guard and assignment typed in the editor) with the verification settings the editor's Verification panel
+ * sets: C99, clang-tidy static analysis, the cppcheck MISRA add-on and the STM32F103C8T6 target pack.
+ */
+export const releaseGateFixture = (): StateMachineModelV5 => ({
+  ...flatOrFixture(),
+  verification: {
+    ...defaultSMVerificationConfig(),
+    cStandard: 'c99',
+    staticAnalysisToolId: 'clang-tidy',
+    misraToolId: 'cppcheck-misra',
+    targetId: 'stm32f103c8t6',
+  },
+});
+
 export const hybridXBridgesFixture = (): StateMachineModelV5 => ({
   schemaVersion: CURRENT_SM_SCHEMA_VERSION,
   tickMs: 10,

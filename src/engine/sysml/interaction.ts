@@ -93,6 +93,7 @@ export function interactionNestedIds(interaction: InteractionDefinition): string
     ...(interaction.uses ?? []).map(use => use.id),
     ...(interaction.stateInvariants ?? []).map(invariant => invariant.id),
     ...(interaction.constraints ?? []).map(constraint => constraint.id),
+    ...(interaction.executionSpecifications ?? []).map(spec => spec.id),
   ];
 }
 
@@ -109,7 +110,7 @@ export function listInteractions(repo: SysmlRepository): InteractionDefinition[]
   return result;
 }
 
-export type InteractionElementKind = 'lifeline' | 'message' | 'fragment' | 'use' | 'stateInvariant' | 'constraint';
+export type InteractionElementKind = 'lifeline' | 'message' | 'fragment' | 'use' | 'stateInvariant' | 'constraint' | 'executionSpecification';
 export interface InteractionElementRef {
   interaction: InteractionDefinition;
   elementKind: InteractionElementKind;
@@ -139,6 +140,8 @@ export function findInInteraction(interaction: InteractionDefinition, id: string
   if (invariant) return { interaction, elementKind: 'stateInvariant', id, name: 'State Invariant' };
   const constraint = (interaction.constraints ?? []).find(candidate => candidate.id === id);
   if (constraint) return { interaction, elementKind: 'constraint', id, name: constraint.kind === 'duration' ? 'Duration Constraint' : 'Time Constraint' };
+  const spec = (interaction.executionSpecifications ?? []).find(candidate => candidate.id === id);
+  if (spec) return { interaction, elementKind: 'executionSpecification', id, name: spec.name?.trim() || 'Execution Specification' };
   return undefined;
 }
 
@@ -631,11 +634,10 @@ export function validateInteraction(repo: SysmlRepository, interaction: Interact
       } else if (repo.definitions[message.signatureId]?.kind !== 'signal') {
         diagnostics.push(error('MISSING_MESSAGE_SIGNAL', message.id, `${path}.signatureId`, `Signal message ${label} in ${name} references a Signal that does not exist`));
       } else if (target) {
-        // Only when the receiving Block declares receptions at all: a Block with
-        // none has not said what it accepts, so old models stay quiet.
+        // A Block that declares no Reception accepts no Signal (UML 10.3.4); a warning keeps old models loadable.
         const receiver = lifelineBlock(repo, target);
         const received = receiver ? blockReceptions(repo, receiver) : [];
-        if (receiver && received.length > 0 && !received.includes(message.signatureId)) {
+        if (receiver && !received.includes(message.signatureId)) {
           diagnostics.push(warning('SIGNAL_NOT_RECEIVED', message.id, `${path}.signatureId`, `${receiver.name} does not receive the Signal sent by ${label} in ${name}`));
         }
       }
@@ -712,8 +714,28 @@ export function validateInteraction(repo: SysmlRepository, interaction: Interact
         }
       }
     });
+    if (fragment.afterMessageId && !messageById.has(fragment.afterMessageId)) {
+      diagnostics.push(error('FRAGMENT_ANCHOR_MISSING', fragment.id, `${path}.afterMessageId`, `A ${fragment.operator} fragment in ${name} follows a message that does not exist`));
+    }
     if (operands.some(operand => messageSetHasGap(interaction, operand.messageIds ?? [], fragment.id)) || messageSetHasGap(interaction, operands.flatMap(operand => operand.messageIds ?? []), fragment.id)) {
       diagnostics.push(error('FRAGMENT_NOT_CONTIGUOUS', fragment.id, `${path}.operands`, `A ${fragment.operator} fragment in ${name} does not enclose a contiguous run of messages; a message between its first and last is not part of it`));
+    }
+  });
+  (interaction.executionSpecifications ?? []).forEach((spec, index) => {
+    const path = `executionSpecifications.${index}`;
+    const start = spec.startMessageId ? messageById.get(spec.startMessageId) : undefined;
+    const finish = spec.finishMessageId ? messageById.get(spec.finishMessageId) : undefined;
+    if (!lifelineById.has(spec.lifelineId)) {
+      diagnostics.push(error('EXECUTION_LIFELINE_MISSING', spec.id, `${path}.lifelineId`, `An execution specification in ${name} is on a lifeline that does not exist`));
+    }
+    if (spec.startMessageId && !start) {
+      diagnostics.push(error('EXECUTION_ANCHOR_MISSING', spec.id, `${path}.startMessageId`, `An execution specification in ${name} starts at a message that does not exist`));
+    }
+    if (spec.finishMessageId && !finish) {
+      diagnostics.push(error('EXECUTION_ANCHOR_MISSING', spec.id, `${path}.finishMessageId`, `An execution specification in ${name} finishes at a message that does not exist`));
+    }
+    if (start && finish && finish.order <= start.order) {
+      diagnostics.push(error('EXECUTION_ORDER', spec.id, `${path}.finishMessageId`, `An execution specification in ${name} finishes before it starts`));
     }
   });
   (interaction.uses ?? []).forEach((use, index) => {

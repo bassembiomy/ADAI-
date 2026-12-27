@@ -8,6 +8,7 @@ import {
 } from '../../engine/sysml/interaction';
 import type { SysmlCommandResult, SysmlEditorCommand } from '../../services/sysmlCommandGateway';
 import {
+  buildAddExecutionSpecificationCommand,
   buildAddFragmentCommand,
   buildAddFragmentOperandCommand,
   buildAddInteractionMessageCommand,
@@ -21,8 +22,11 @@ import {
   buildUpdateStateInvariantCommand,
   buildMoveInteractionMessageCommand,
   buildMoveLifelineCommand,
+  buildRemoveExecutionSpecificationCommand,
   buildRemoveFragmentCommand,
   buildRemoveFragmentOperandCommand,
+  buildSetOperandMessagesCommand,
+  buildUpdateExecutionSpecificationCommand,
   buildRemoveInteractionMessagesCommand,
   buildRemoveInteractionUseCommand,
   buildRemoveLifelineCommand,
@@ -47,7 +51,10 @@ import {
   HEAD_HEIGHT,
   buildSequenceDiagramView,
   insertionIndexForY,
+  operandAtPoint,
+  executionAnchorsAtY,
   nearestMessageIndex,
+  selectFragmentRegion,
   type FragmentView,
   type LifelineView,
   type MessageView,
@@ -64,7 +71,7 @@ import { useCadNavigation } from '../../utils/useCadNavigation';
 export interface SequenceWorkspaceProps {
   repository: SysmlRepository;
   diagramId: string;
-  /** Unused: a Sequence Diagram is laid out from its Interaction. Kept so every workspace has the same props. */
+  /** A Sequence Diagram is laid out from its Interaction; the only presentation it stores is a message's vertical offset (`bounds.y`, by message id). */
   diagramPresentations?: Record<string, DiagramPresentation>;
   /** Runs one gateway command; every user action is exactly one command (one undo step). */
   onExecute: (command: SysmlEditorCommand) => SysmlCommandResult;
@@ -79,7 +86,15 @@ export interface SequenceWorkspaceProps {
   transitions?: readonly TriggerTransition[];
 }
 
-type Tool = 'select' | 'lost' | 'found' | InteractionMessageSort;
+type Tool = 'select' | 'lost' | 'found' | 'fragment' | 'execution' | InteractionMessageSort;
+
+/** A gesture that tracks the pointer on the window: a frame being drawn, or a handle being dragged. */
+type Gesture =
+  | { kind: 'region'; x0: number; y0: number; x1: number; y1: number }
+  | { kind: 'specHandle'; specId: string; which: 'start' | 'finish'; y: number }
+  | { kind: 'fragmentResize'; fragmentId: string; y: number };
+
+const MAX_MESSAGE_OFFSET = 600;
 
 const MIN_ZOOM = 0.4;
 const MAX_ZOOM = 2.5;
@@ -100,7 +115,7 @@ function LifelineShape({ lifeline, selected, pending }: { lifeline: LifelineView
   return (
     <g data-testid="sequence-lifeline" data-label={lifeline.label}>
       <rect x={lifeline.centerX - 20} y={lifeline.lineTop} width={40} height={Math.max(lifeline.lineBottom - lifeline.lineTop, 10)} fill="transparent" />
-      <line x1={lifeline.centerX} y1={lifeline.lineTop} x2={lifeline.centerX} y2={lifeline.lineBottom} stroke={stroke} strokeWidth={selected ? 2 : 1} strokeDasharray="6 5" />
+      <line data-testid="sequence-lifeline-line" data-lifeline-id={lifeline.id} x1={lifeline.centerX} y1={lifeline.lineTop} x2={lifeline.centerX} y2={lifeline.lineBottom} stroke={stroke} strokeWidth={selected ? 2 : 1} strokeDasharray="6 5" />
       <rect x={x} y={y} width={width} height={height} fill={FILL} stroke={stroke} strokeWidth={selected ? 2 : 1.5} />
       {lifeline.isActor && <text x={lifeline.centerX} y={y + 16} textAnchor="middle" fontSize={10} fill={SUBTEXT}>«actor»</text>}
       <text x={lifeline.centerX} y={lifeline.isActor ? y + 35 : lifeline.typeLabel ? y + 19 : y + height / 2 + 4} textAnchor="middle" fontSize={13} fill={TEXT}>{fit(lifeline.label, width - 12, 13)}</text>
@@ -197,6 +212,10 @@ function FragmentShape({ fragment, selected }: { fragment: FragmentView; selecte
       <text x={x + 8} y={y + 14} fontSize={11} fontWeight={600} fill={TEXT}>{fragment.operator}</text>
       {fragment.operands.map(operand => (
         <g key={operand.index}>
+          <rect
+            data-testid="sequence-operand" data-operand-index={operand.index} data-fragment-id={fragment.id}
+            x={x} y={operand.top} width={width} height={Math.max(operand.bottom - operand.top, 1)} fill="transparent" pointerEvents="none"
+          />
           {operand.index > 0 && <line x1={x} y1={operand.top} x2={x + width} y2={operand.top} stroke={stroke} strokeDasharray="6 4" />}
           {operand.guardLabel && <text x={x + tabWidth + 8} y={operand.top + 14} fontSize={11} fill={SUBTEXT}>{fit(operand.guardLabel, width - tabWidth - 16, 11)}</text>}
         </g>
@@ -205,7 +224,7 @@ function FragmentShape({ fragment, selected }: { fragment: FragmentView; selecte
   );
 }
 
-export function SequenceWorkspace({ repository, diagramId, onExecute, onNavigate, onSelect, initialSelection, endpoints, transitions }: SequenceWorkspaceProps) {
+export function SequenceWorkspace({ repository, diagramId, diagramPresentations, onExecute, onNavigate, onSelect, initialSelection, endpoints, transitions }: SequenceWorkspaceProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [tool, setTool] = useState<Tool>('select');
   const [selected, setSelected] = useState<string[]>(() => initialSelection ?? []);
@@ -218,13 +237,24 @@ export function SequenceWorkspace({ repository, diagramId, onExecute, onNavigate
   const [nameDraft, setNameDraft] = useState<{ id: string; value: string } | null>(null);
   const [argsDraft, setArgsDraft] = useState<{ id: string; value: string } | null>(null);
   const [guardDraft, setGuardDraft] = useState<{ key: string; value: string } | null>(null);
+  const [fragmentOperator, setFragmentOperator] = useState<CombinedFragmentOperator>('loop');
+  const [gesture, setGesture] = useState<Gesture | null>(null);
 
   const diagram = repository.diagrams[diagramId];
   const interactionId = diagram?.contextElementId ?? diagram?.ownerId ?? '';
   const interactionDef = repository.definitions[interactionId]?.kind === 'interaction' ? repository.definitions[interactionId] : undefined;
   const interaction = interactionDef?.kind === 'interaction' ? interactionDef : undefined;
 
-  const view = useMemo(() => buildSequenceDiagramView(repository, diagramId, endpoints, { asyncExecutionBars: asyncBars }), [repository, diagramId, endpoints, asyncBars]);
+  // A message the user placed lower than its slot: the offset lives in this diagram's presentation, keyed by message id.
+  const messageOffsets = useMemo(() => {
+    const offsets: Record<string, number> = {};
+    for (const [id, presentation] of Object.entries(diagramPresentations?.[diagramId]?.presentations ?? {})) {
+      const offset = presentation?.bounds?.y;
+      if (typeof offset === 'number' && offset > 0) offsets[id] = offset;
+    }
+    return offsets;
+  }, [diagramPresentations, diagramId]);
+  const view = useMemo(() => buildSequenceDiagramView(repository, diagramId, endpoints, { asyncExecutionBars: asyncBars, messageOffsets }), [repository, diagramId, endpoints, asyncBars, messageOffsets]);
   const frameLabel = diagramFrameLabel(repository, diagramId);
   const nameOf = useCallback((id: string) => resolveSysmlReferenceLabel(repository, id), [repository]);
 
@@ -235,6 +265,7 @@ export function SequenceWorkspace({ repository, diagramId, onExecute, onNavigate
     ...view.uses.map(use => use.id),
     ...view.stateInvariants.map(invariant => invariant.id),
     ...view.constraints.map(constraint => constraint.id),
+    ...view.activations.flatMap(bar => bar.executionSpecificationId ? [bar.executionSpecificationId] : []),
   ]), [view]);
   const liveSelection = useMemo(() => selected.filter(id => selectableIds.has(id)), [selected, selectableIds]);
   useEffect(() => { onSelect?.(liveSelection); }, [liveSelection.join('|')]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -314,6 +345,10 @@ export function SequenceWorkspace({ repository, diagramId, onExecute, onNavigate
     const rect = svgRef.current?.getBoundingClientRect();
     return (clientY - (rect?.top ?? 0)) / zoom;
   }, [zoom]);
+  const toWorldX = useCallback((clientX: number): number => {
+    const rect = svgRef.current?.getBoundingClientRect();
+    return (clientX - (rect?.left ?? 0)) / zoom;
+  }, [zoom]);
 
   // -------------------------------------------------------------------------
   // Creation
@@ -324,13 +359,27 @@ export function SequenceWorkspace({ repository, diagramId, onExecute, onNavigate
     if (result?.committed && plan.ok) setSelected([plan.createdIds[0]]);
   };
 
-  const placeMessage = (sort: InteractionMessageSort, sourceId: string, targetId: string, clientY?: number) => {
+  /** "Execution Specification" tool: a click on any lifeline at any height makes the bar between the messages around it. */
+  const addExecutionSpecification = (lifeline: LifelineView, worldY: number) => {
+    const plan = buildAddExecutionSpecificationCommand(repository, { interactionId, lifelineId: lifeline.id, ...executionAnchorsAtY(view, worldY) });
+    const result = executePlan(plan, 'The execution specification could not be created.');
+    if (result?.committed && plan.ok) {
+      setTool('select');
+      setSelected([plan.createdIds[0]]);
+    }
+  };
+
+  const placeMessage = (sort: InteractionMessageSort, sourceId: string, targetId: string, clientY?: number, clientX?: number) => {
     const count = view.messages.length;
-    // Clicking a lifeline line inserts at that height; clicking a head appends.
-    const atIndex = clientY === undefined ? count : insertionIndexForY(view.messages, toWorldY(clientY));
+    // Clicking a lifeline line inserts at that height; clicking a head appends. A click inside an operand band of a
+    // combined fragment puts the message into that operand (an alt's else branch included).
+    const worldY = clientY === undefined ? undefined : toWorldY(clientY);
+    const operand = worldY !== undefined && clientX !== undefined ? operandAtPoint(view, toWorldX(clientX), worldY) : undefined;
+    const atIndex = worldY === undefined ? count : insertionIndexForY(view.messages, worldY);
     const plan = buildAddInteractionMessageCommand(repository, {
       interactionId, sort, sourceLifelineId: sourceId, targetLifelineId: targetId,
-      atIndex, withReply: withReply && sort === 'synchCall',
+      ...(operand ? { intoFragmentId: operand.fragmentId, intoOperandIndex: operand.operandIndex } : { atIndex }),
+      withReply: withReply && sort === 'synchCall',
     });
     const result = executePlan(plan, 'The message was rejected.');
     if (result?.committed) {
@@ -348,19 +397,24 @@ export function SequenceWorkspace({ repository, diagramId, onExecute, onNavigate
       setSelected(current => additive ? (current.includes(lifeline.id) ? current.filter(id => id !== lifeline.id) : [...current, lifeline.id]) : [lifeline.id]);
       return;
     }
+    if (tool === 'execution') {
+      addExecutionSpecification(lifeline, toWorldY(event.clientY));
+      return;
+    }
     // Lost and found messages need one click: the other end is not a lifeline.
     if (tool === 'lost' || tool === 'found') {
       const atY = onHead ? undefined : event.clientY;
-      if (tool === 'lost') placeMessage('asynchCall', lifeline.id, LOST_ENDPOINT, atY);
-      else placeMessage('asynchCall', FOUND_ENDPOINT, lifeline.id, atY);
+      if (tool === 'lost') placeMessage('asynchCall', lifeline.id, LOST_ENDPOINT, atY, event.clientX);
+      else placeMessage('asynchCall', FOUND_ENDPOINT, lifeline.id, atY, event.clientX);
       return;
     }
+    if (tool === 'fragment') return; // the capture handler of the canvas draws the frame
     if (!pendingSource) {
       setPendingSource(lifeline.id);
       setMessage('Choose the lifeline that receives the message.');
       return;
     }
-    placeMessage(tool, pendingSource, lifeline.id, onHead ? undefined : event.clientY);
+    placeMessage(tool, pendingSource, lifeline.id, onHead ? undefined : event.clientY, event.clientX);
   };
 
   const onMessagePointerDown = (event: React.PointerEvent, entry: MessageView) => {
@@ -399,6 +453,25 @@ export function SequenceWorkspace({ repository, diagramId, onExecute, onNavigate
     setSelected([constraint.id]);
   };
 
+  /**
+   * A field being edited commits on blur, but a pointer-down on the canvas changes the selection (and unmounts the
+   * field) before the browser moves focus, so the typed text would be dropped. Blur it first.
+   */
+  const commitActiveField = () => {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && (active.tagName === 'INPUT' || active.tagName === 'SELECT' || active.tagName === 'TEXTAREA')) active.blur();
+  };
+
+  const onCanvasPointerDownCapture = (event: React.PointerEvent) => {
+    commitActiveField();
+    if (tool !== 'fragment' || event.button !== 0) return;
+    // The Combined Fragment tool draws a frame wherever the pointer goes down; nothing under it reacts.
+    event.stopPropagation();
+    const x = toWorldX(event.clientX);
+    const y = toWorldY(event.clientY);
+    setGesture({ kind: 'region', x0: x, y0: y, x1: x, y1: y });
+  };
+
   const onBackgroundPointerDown = () => {
     if (tool === 'select') setSelected([]);
     else { setPendingSource(null); }
@@ -411,8 +484,18 @@ export function SequenceWorkspace({ repository, diagramId, onExecute, onNavigate
   reorder.current = (id, y) => {
     const toIndex = nearestMessageIndex(view.messages, y);
     const fromIndex = view.messages.findIndex(entry => entry.id === id);
-    if (toIndex === fromIndex) return;
-    executePlan(buildMoveInteractionMessageCommand(repository, { interactionId, messageId: id, toIndex }), 'The message could not be moved.');
+    if (toIndex !== fromIndex) {
+      executePlan(buildMoveInteractionMessageCommand(repository, { interactionId, messageId: id, toIndex }), 'The message could not be moved.');
+      return;
+    }
+    // Dropped nearest to its own row, in the empty space around it: keep the order and store how far lower it now sits
+    // (this message and every later one move down; dragging back up gives the space back). One undo step.
+    const own = view.messages[fromIndex];
+    if (!own) return;
+    const current = messageOffsets[id] ?? 0;
+    const next = Math.min(MAX_MESSAGE_OFFSET, Math.max(0, Math.round(current + (y - own.y))));
+    if (next === current || Math.abs(y - own.y) < 6) return;
+    execute({ type: 'updatePresentation', diagramId, elementId: id, presentation: { y: next } }, 'The message could not be moved.');
   };
   const dragActive = drag !== null;
   useEffect(() => {
@@ -439,6 +522,77 @@ export function SequenceWorkspace({ repository, diagramId, onExecute, onNavigate
     };
   }, [dragActive, toWorldY]);
 
+  // Frames being drawn and handles being dragged: tracked on the window like the message drag.
+  const gestureRef = useRef(gesture);
+  gestureRef.current = gesture;
+  const finishGesture = useRef<(done: Gesture) => void>(() => {});
+  finishGesture.current = done => {
+    if (done.kind === 'region') {
+      const rect = { x: Math.min(done.x0, done.x1), y: Math.min(done.y0, done.y1), width: Math.abs(done.x1 - done.x0), height: Math.abs(done.y1 - done.y0) };
+      if (rect.width < 8 && rect.height < 8) return;
+      const region = selectFragmentRegion(view, rect);
+      const plan = buildAddFragmentCommand(repository, {
+        interactionId, operator: fragmentOperator, messageIds: region.messageIds, coveredLifelineIds: region.coveredLifelineIds,
+        ...(region.afterMessageId ? { afterMessageId: region.afterMessageId } : {}),
+      });
+      const result = executePlan(plan, 'The fragment could not be created.');
+      if (result?.committed && plan.ok) {
+        setTool('select');
+        setSelected([plan.createdIds[0]]);
+      }
+      return;
+    }
+    if (done.kind === 'fragmentResize') {
+      const stored = interaction?.fragments.find(candidate => candidate.id === done.fragmentId);
+      const frame = view.fragments.find(candidate => candidate.id === done.fragmentId);
+      if (!stored || !frame) return;
+      // Operand 0 becomes the run of messages between the frame's top and where its bottom edge was dropped.
+      const others = new Set(stored.operands.slice(1).flatMap(operand => operand.messageIds));
+      const enclosed = view.messages.filter(entry => entry.y >= frame.bounds.y && entry.y <= done.y && !others.has(entry.id)).map(entry => entry.id);
+      const current = stored.operands[0]?.messageIds ?? [];
+      if (enclosed.length === current.length && enclosed.every((id, index) => id === current[index])) return;
+      executePlan(buildSetOperandMessagesCommand(repository, { interactionId, fragmentId: done.fragmentId, operandIndex: 0, messageIds: enclosed }), 'The fragment could not be resized.');
+      return;
+    }
+    const bar = view.activations.find(candidate => candidate.executionSpecificationId === done.specId);
+    const spec = interaction?.executionSpecifications?.find(candidate => candidate.id === done.specId);
+    if (!bar || !spec) return;
+    // The edge snaps to the closest message of the interaction (a time position).
+    const candidates = view.messages;
+    if (candidates.length === 0) return;
+    const snapped = candidates.reduce((best, entry) => Math.abs(entry.y - done.y) < Math.abs(best.y - done.y) ? entry : best);
+    if (done.which === 'start' ? snapped.id === spec.startMessageId : snapped.id === spec.finishMessageId) return;
+    executePlan(buildUpdateExecutionSpecificationCommand(repository, {
+      interactionId, executionSpecificationId: spec.id,
+      ...(done.which === 'start' ? { startMessageId: snapped.id } : { finishMessageId: snapped.id }),
+    }), 'The execution specification could not be changed.');
+  };
+  const gestureActive = gesture !== null;
+  useEffect(() => {
+    if (!gestureActive) return undefined;
+    const move = (event: PointerEvent) => {
+      const current = gestureRef.current;
+      if (!current) return;
+      const x = toWorldX(event.clientX);
+      const y = toWorldY(event.clientY);
+      setGesture(current.kind === 'region' ? { ...current, x1: x, y1: y } : { ...current, y });
+    };
+    const up = () => {
+      const current = gestureRef.current;
+      setGesture(null);
+      if (current) finishGesture.current(current);
+    };
+    const cancel = () => setGesture(null);
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', cancel);
+    return () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', cancel);
+    };
+  }, [gestureActive, toWorldX, toWorldY]);
+
   // -------------------------------------------------------------------------
   // Selection
   // -------------------------------------------------------------------------
@@ -458,11 +612,18 @@ export function SequenceWorkspace({ repository, diagramId, onExecute, onNavigate
     () => [...(endpoints?.externalEndpoints?.values() ?? [])].filter(endpoint => endpoint.family === 'state').map(endpoint => ({ id: endpoint.id, label: endpoint.name?.trim() || 'State' })).sort((a, b) => a.label.localeCompare(b.label)),
     [endpoints],
   );
+  const singleSpecBar = singleId ? view.activations.find(bar => bar.executionSpecificationId === singleId) : undefined;
+  const storedSpec = singleSpecBar ? interaction?.executionSpecifications?.find(spec => spec.id === singleSpecBar.executionSpecificationId) : undefined;
   const storedLifeline = singleLifeline ? interaction?.lifelines.find(lifeline => lifeline.id === singleLifeline.id) : undefined;
   const storedMessage = singleMessage ? interaction?.messages.find(entry => entry.id === singleMessage.id) : undefined;
   const storedFragment = singleFragment ? interaction?.fragments.find(fragment => fragment.id === singleFragment.id) : undefined;
 
   const deleteSelection = () => {
+    if (storedSpec) {
+      const result = executePlan(buildRemoveExecutionSpecificationCommand(repository, { interactionId, executionSpecificationId: storedSpec.id }), 'The execution specification could not be deleted.');
+      if (result?.committed) setSelected([]);
+      return;
+    }
     if (singleConstraint) {
       const result = executePlan(buildRemoveInteractionConstraintCommand(repository, { interactionId, constraintId: singleConstraint.id }), 'The constraint could not be deleted.');
       if (result?.committed) setSelected([]);
@@ -498,7 +659,7 @@ export function SequenceWorkspace({ repository, diagramId, onExecute, onNavigate
     if (event.key === 'Delete' || event.key === 'Backspace') {
       if ((event.target as HTMLElement).tagName === 'INPUT' || (event.target as HTMLElement).tagName === 'SELECT') return;
       event.preventDefault();
-      if (singleFragment || singleUse || singleInvariant || singleConstraint || selectedMessages.length > 0) deleteSelection();
+      if (singleFragment || singleUse || singleInvariant || singleConstraint || storedSpec || selectedMessages.length > 0) deleteSelection();
     } else if (event.key === 'Escape') {
       setTool('select');
       setPendingSource(null);
@@ -509,8 +670,8 @@ export function SequenceWorkspace({ repository, diagramId, onExecute, onNavigate
   // -------------------------------------------------------------------------
   // Inspector
   // -------------------------------------------------------------------------
-  const nameTargetId = singleLifeline?.id ?? singleMessage?.id;
-  const storedName = singleLifeline ? storedLifeline?.name ?? '' : storedMessage?.name ?? '';
+  const nameTargetId = singleLifeline?.id ?? singleMessage?.id ?? storedSpec?.id;
+  const storedName = singleLifeline ? storedLifeline?.name ?? '' : storedSpec ? storedSpec.name ?? '' : storedMessage?.name ?? '';
   const nameValue = nameDraft && nameDraft.id === nameTargetId ? nameDraft.value : storedName;
   const commitName = () => {
     if (!nameTargetId || !nameDraft || nameDraft.id !== nameTargetId) return;
@@ -571,6 +732,9 @@ export function SequenceWorkspace({ repository, diagramId, onExecute, onNavigate
     if (result?.committed && plan.ok) setSelected([plan.createdIds[0]]);
   };
 
+  /** The messages an execution specification on `lifelineId` can start or finish at: the ones that lifeline sends or receives. */
+  const specAnchorOptions = (_lifelineId: string) => view.messages;
+
   const toolButton = (id: Tool, label: string, hint: string) => (
     <button data-help-feature="ui:sysml/SequenceWorkspace:cfdde9898862" data-help-source="src/components/sysml/SequenceWorkspace.tsx"
       key={id} type="button" aria-pressed={tool === id} title={hint}
@@ -583,7 +747,10 @@ export function SequenceWorkspace({ repository, diagramId, onExecute, onNavigate
   const selectClass = 'max-w-[200px] rounded border border-neutral-700 bg-neutral-950 px-1 py-0.5 text-xs';
   const inputClass = 'rounded border border-neutral-700 bg-neutral-950 px-1 py-0.5';
   const buttonClass = 'rounded border border-neutral-600 px-2 py-0.5';
-  const dragSlotY = drag?.moved ? view.messages[nearestMessageIndex(view.messages, drag.y)]?.y : undefined;
+  const dragNearest = drag?.moved ? nearestMessageIndex(view.messages, drag.y) : -1;
+  const dragFrom = drag ? view.messages.findIndex(entry => entry.id === drag.id) : -1;
+  // Over another row the message will be reordered there; over its own row it moves into the empty space.
+  const dragSlotY = drag?.moved ? (dragNearest === dragFrom ? drag.y : view.messages[dragNearest]?.y) : undefined;
   const messageIndex = singleMessage ? view.messages.findIndex(entry => entry.id === singleMessage.id) : -1;
   const endName = (id: string) => id === LOST_ENDPOINT ? 'lost' : id === FOUND_ENDPOINT ? 'found' : nameOf(id);
   const sourceName = singleMessage ? endName(singleMessage.sourceLifelineId) : '';
@@ -603,6 +770,15 @@ export function SequenceWorkspace({ repository, diagramId, onExecute, onNavigate
           {MESSAGE_SORTS.map(sort => toolButton(sort, MESSAGE_SORT_LABELS[sort], `Click the sending lifeline, then the receiving lifeline (${MESSAGE_SORT_LABELS[sort]})`))}
           {toolButton('lost', 'Lost', 'Click the sending lifeline: the message is never received')}
           {toolButton('found', 'Found', 'Click the receiving lifeline: the sender is unknown')}
+          {toolButton('fragment', 'Combined Fragment', 'Drag a rectangle over the messages (or over empty lifeline space) to frame them in a combined fragment')}
+          <select data-help-feature="ui:sysml/SequenceWorkspace:new-fragment-operator" data-help-source="src/components/sysml/SequenceWorkspace.tsx"
+            aria-label="New fragment operator" title="Operator of the next combined fragment" value={fragmentOperator}
+            onChange={event => setFragmentOperator(event.target.value as CombinedFragmentOperator)}
+            className={selectClass}
+          >
+            {FRAGMENT_OPERATORS.map(operator => <option key={operator} value={operator}>{operator}</option>)}
+          </select>
+          {toolButton('execution', 'Execution Specification', 'Click a lifeline between two of its messages to add a named execution bar')}
           <label className="flex items-center gap-1 text-[11px] text-neutral-400">
             <input data-help-feature="ui:sysml/SequenceWorkspace:c15ce424c8ad" data-help-source="src/components/sysml/SequenceWorkspace.tsx" type="checkbox" checked={withReply} onChange={event => setWithReply(event.target.checked)} />
             Add the reply with a synchronous call
@@ -674,7 +850,7 @@ export function SequenceWorkspace({ repository, diagramId, onExecute, onNavigate
       >
         <svg data-help-feature="live:components/sysml/SequenceWorkspace:e5ae7eaf6a04"
           ref={svgRef} width={view.canvasSize.width * zoom} height={view.canvasSize.height * zoom}
-          style={{ cursor, touchAction: 'none', display: 'block' }} onPointerDown={onBackgroundPointerDown}
+          style={{ cursor, touchAction: 'none', display: 'block' }} onPointerDown={onBackgroundPointerDown} onPointerDownCapture={onCanvasPointerDownCapture}
         >
           <defs>
             {[['seq-filled', STROKE, true], ['seq-filled-sel', SELECTED, true], ['seq-open', STROKE, false], ['seq-open-sel', SELECTED, false]].map(([id, color, filled]) => (
@@ -690,6 +866,16 @@ export function SequenceWorkspace({ repository, diagramId, onExecute, onNavigate
             {view.fragments.map(fragment => (
               <g data-help-feature="live:components/sysml/SequenceWorkspace:575187c21f8f" key={fragment.id} onPointerDown={event => onFragmentPointerDown(event, fragment)}>
                 <FragmentShape fragment={fragment} selected={liveSelection.includes(fragment.id)} />
+                {liveSelection.includes(fragment.id) && tool === 'select' && (
+                  <rect data-testid="sequence-fragment-resize" x={fragment.bounds.x} y={fragment.bounds.y + fragment.bounds.height - 4} width={fragment.bounds.width} height={8}
+                    fill="transparent" style={{ cursor: 'ns-resize' }}
+                    onPointerDown={event => {
+                      event.stopPropagation();
+                      if (event.button !== 0) return;
+                      setGesture({ kind: 'fragmentResize', fragmentId: fragment.id, y: fragment.bounds.y + fragment.bounds.height });
+                    }}
+                  />
+                )}
               </g>
             ))}
             {view.lifelines.map(lifeline => (
@@ -725,12 +911,39 @@ export function SequenceWorkspace({ repository, diagramId, onExecute, onNavigate
                 <InvariantShape invariant={invariant} selected={liveSelection.includes(invariant.id)} />
               </g>
             ))}
-            {view.activations.map(bar => (
-              <rect
-                key={bar.callId} data-testid="sequence-activation" x={bar.bounds.x} y={bar.bounds.y} width={ACTIVATION_WIDTH} height={bar.bounds.height}
-                fill={FILL} stroke={STROKE} strokeWidth={1.25} pointerEvents="none"
-              />
-            ))}
+            {view.activations.map(bar => {
+              const specId = bar.executionSpecificationId;
+              const isSelected = Boolean(specId) && liveSelection.includes(specId!);
+              // While a handle is dragged, the bar shows where its edge would land.
+              const dragged = gesture?.kind === 'specHandle' && gesture.specId === specId ? gesture : undefined;
+              const top = dragged?.which === 'start' ? Math.min(dragged.y, bar.bounds.y + bar.bounds.height - 12) : bar.bounds.y;
+              const bottom = dragged?.which === 'finish' ? Math.max(dragged.y, bar.bounds.y + 12) : bar.bounds.y + bar.bounds.height;
+              return (
+                <g key={`${bar.callId}:${specId ?? 'derived'}`}>
+                  <rect
+                    data-testid="sequence-activation" data-label={bar.label ?? ''} x={bar.bounds.x} y={top} width={ACTIVATION_WIDTH} height={Math.max(bottom - top, 12)}
+                    fill={FILL} stroke={isSelected ? SELECTED : STROKE} strokeWidth={isSelected ? 2 : 1.25}
+                    pointerEvents={specId ? 'all' : 'none'}
+                    onPointerDown={specId ? (event => { event.stopPropagation(); if (event.button === 0 && tool === 'select') setSelected([specId]); }) : undefined}
+                  />
+                  {bar.label && (
+                    <text data-testid="sequence-activation-label" x={bar.bounds.x + ACTIVATION_WIDTH + 6} y={top + Math.max(bottom - top, 12) / 2 + 4} fontSize={11} fill={TEXT} pointerEvents="none" stroke="var(--surface-canvas)" strokeWidth={3} paintOrder="stroke">
+                      {fit(bar.label, 120, 11)}
+                    </text>
+                  )}
+                  {isSelected && tool === 'select' && specId && (['start', 'finish'] as const).map(which => (
+                    <rect key={which} data-testid={`sequence-activation-handle-${which}`}
+                      x={bar.bounds.x - 3} y={(which === 'start' ? top : bottom) - 4} width={ACTIVATION_WIDTH + 6} height={8} fill={SELECTED} fillOpacity={0.6} style={{ cursor: 'ns-resize' }}
+                      onPointerDown={event => {
+                        event.stopPropagation();
+                        if (event.button !== 0) return;
+                        setGesture({ kind: 'specHandle', specId, which, y: which === 'start' ? bar.bounds.y : bar.bounds.y + bar.bounds.height });
+                      }}
+                    />
+                  ))}
+                </g>
+              );
+            })}
             {view.messages.map(entry => (
               <g data-help-feature="ui:sysml/SequenceWorkspace:2bea2988fb95" data-help-source="src/components/sysml/SequenceWorkspace.tsx"
                 key={entry.id} data-testid="sequence-message" data-sort={entry.sort} data-text={entry.text}
@@ -748,6 +961,14 @@ export function SequenceWorkspace({ repository, diagramId, onExecute, onNavigate
                 <MessageShape message={entry} selected={liveSelection.includes(entry.id)} />
               </g>
             ))}
+            {gesture?.kind === 'region' && (
+              <rect data-testid="sequence-fragment-draft" x={Math.min(gesture.x0, gesture.x1)} y={Math.min(gesture.y0, gesture.y1)}
+                width={Math.abs(gesture.x1 - gesture.x0)} height={Math.abs(gesture.y1 - gesture.y0)}
+                fill="none" stroke={SELECTED} strokeDasharray="5 4" pointerEvents="none" />
+            )}
+            {gesture?.kind === 'fragmentResize' && (
+              <line data-testid="sequence-drop-indicator" x1={0} x2={view.canvasSize.width} y1={gesture.y} y2={gesture.y} stroke={SELECTED} strokeDasharray="4 4" pointerEvents="none" />
+            )}
             {dragSlotY !== undefined && (
               <line data-testid="sequence-drop-indicator" x1={0} x2={view.canvasSize.width} y1={dragSlotY} y2={dragSlotY} stroke={SELECTED} strokeDasharray="4 4" pointerEvents="none" />
             )}
@@ -952,6 +1173,35 @@ export function SequenceWorkspace({ repository, diagramId, onExecute, onNavigate
               <button data-help-feature="ui:sysml/SequenceWorkspace:0c3b7566260d" data-help-source="src/components/sysml/SequenceWorkspace.tsx" type="button" className={buttonClass} disabled={messageIndex < 0 || messageIndex >= view.messages.length - 1} onClick={() => executePlan(buildMoveInteractionMessageCommand(repository, { interactionId, messageId: singleMessage.id, toIndex: messageIndex + 1 }), 'The message could not be moved.')}>Move down</button>
             </>
           )}
+          {storedSpec && (
+            <>
+              <span className="text-neutral-400">Execution specification on {nameOf(storedSpec.lifelineId)}</span>
+              <input data-help-feature="ui:sysml/SequenceWorkspace:execution-name" data-help-source="src/components/sysml/SequenceWorkspace.tsx"
+                aria-label="Name" value={nameValue}
+                onChange={event => setNameDraft({ id: storedSpec.id, value: event.target.value })}
+                onBlur={commitName} onKeyDown={event => { if (event.key === 'Enter') (event.target as HTMLInputElement).blur(); }}
+                className={inputClass}
+              />
+              <label>Starts at{' '}
+                <select data-help-feature="ui:sysml/SequenceWorkspace:execution-start" data-help-source="src/components/sysml/SequenceWorkspace.tsx"
+                  aria-label="Execution starts at" className={selectClass} value={storedSpec.startMessageId ?? ''}
+                  onChange={event => executePlan(buildUpdateExecutionSpecificationCommand(repository, { interactionId, executionSpecificationId: storedSpec.id, startMessageId: event.target.value || null }), 'The start could not be changed.')}
+                >
+                  <option value="">(start of the lifeline)</option>
+                  {specAnchorOptions(storedSpec.lifelineId).map(entry => <option key={entry.id} value={entry.id}>{entry.text}</option>)}
+                </select>
+              </label>
+              <label>Finishes at{' '}
+                <select data-help-feature="ui:sysml/SequenceWorkspace:execution-finish" data-help-source="src/components/sysml/SequenceWorkspace.tsx"
+                  aria-label="Execution finishes at" className={selectClass} value={storedSpec.finishMessageId ?? ''}
+                  onChange={event => executePlan(buildUpdateExecutionSpecificationCommand(repository, { interactionId, executionSpecificationId: storedSpec.id, finishMessageId: event.target.value || null }), 'The finish could not be changed.')}
+                >
+                  <option value="">(none)</option>
+                  {specAnchorOptions(storedSpec.lifelineId).map(entry => <option key={entry.id} value={entry.id}>{entry.text}</option>)}
+                </select>
+              </label>
+            </>
+          )}
           {singleUse && storedUse && (
             <>
               <span className="text-neutral-400">Ref frame</span>
@@ -1054,7 +1304,7 @@ export function SequenceWorkspace({ repository, diagramId, onExecute, onNavigate
           {liveSelection.length > 1 && <span>{liveSelection.length} items selected</span>}
           {liveSelection.length > 0 && (
             <button data-help-feature="ui:sysml/SequenceWorkspace:938a7bd4ffad" data-help-source="src/components/sysml/SequenceWorkspace.tsx" type="button" className="rounded border border-red-800 px-2 py-0.5 text-red-300 hover:bg-red-950" onClick={deleteSelection}>
-              {singleConstraint ? 'Delete constraint' : singleInvariant ? 'Delete state invariant' : singleUse ? 'Delete ref frame' : singleFragment ? 'Delete fragment' : singleLifeline ? 'Delete lifeline' : 'Delete message'}
+              {storedSpec ? 'Delete execution specification' : singleConstraint ? 'Delete constraint' : singleInvariant ? 'Delete state invariant' : singleUse ? 'Delete ref frame' : singleFragment ? 'Delete fragment' : singleLifeline ? 'Delete lifeline' : 'Delete message'}
             </button>
           )}
         </div>

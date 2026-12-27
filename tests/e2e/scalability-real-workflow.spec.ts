@@ -4,6 +4,7 @@ import {
   createSysmlGatewayState,
   buildCanonicalSysmlProjectPayload,
 } from '../../src/services/sysmlCommandGateway';
+import { closeWelcome } from './welcome';
 
 // This Playwright spec runs against the development server to verify end-to-end functionality.
 // Production performance qualification is measured separately via scripts/scalability/profileBrowser.ts.
@@ -44,11 +45,7 @@ test.describe('Scalability Real-Workflow Functional Verification (Development Se
     await page.goto('/?projectName=scalability-e2e', { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => typeof (window as any).__sysmlExecuteCommand === 'function');
 
-    const overlay = page.getByTestId('welcome-overlay');
-    if (await overlay.isVisible()) {
-      await overlay.click({ force: true });
-      await overlay.waitFor({ state: 'hidden' });
-    }
+    await closeWelcome(page);
 
     // 3. Set up heartbeat timer & Long Tasks performance observer
     await page.evaluate(() => {
@@ -87,6 +84,12 @@ test.describe('Scalability Real-Workflow Functional Verification (Development Se
     const expectedDefsCount = Object.keys(fixture.repository.definitions).length;
     await page.waitForFunction(
       (expected) => Object.keys((window as any).__sysmlRepository?.definitions ?? {}).length === expected,
+      expectedDefsCount
+    );
+
+    // The gateway holds the repository before React has rendered it: wait for the rendered import
+    await page.waitForFunction(
+      (expected) => (window as any).__adiaTestHooks?.getRenderedDefinitionCount() === expected,
       expectedDefsCount
     );
 

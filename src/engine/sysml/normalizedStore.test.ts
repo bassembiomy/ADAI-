@@ -389,7 +389,7 @@ describe('NormalizedSysmlStore', () => {
     const repo = createEmptyRepository();
     repo.actors['act_1'] = { id: 'act_1', name: 'Pilot', kind: 'actor', namespace: [], isExternal: true, generalizationIds: [] };
     repo.subjects['sub_1'] = { id: 'sub_1', name: 'Cockpit', kind: 'subject', namespace: [] };
-    repo.useCases['uc_1'] = { id: 'uc_1', name: 'Fly', kind: 'useCase', namespace: [], subjectId: 'sub_1', extensionPointIds: ['ep_1'], behaviorArtifactIds: [] };
+    repo.useCases['uc_1'] = { id: 'uc_1', name: 'Fly', kind: 'useCase', namespace: [], subjectIds: ['sub_1'], extensionPointIds: ['ep_1'], behaviorArtifactIds: [] };
     repo.extensionPoints['ep_1'] = { id: 'ep_1', name: 'Emergency', kind: 'extensionPoint', namespace: [], useCaseId: 'uc_1' };
     repo.diagramReferences['ref_1'] = { id: 'ref_1', diagramId: 'act_1', diagramKind: 'activity', role: 'elaborates', sourceElementId: 'uc_1' };
 

@@ -46,16 +46,83 @@ function entityToTreeNode(
   const childIds = store.indexes.ownerId.get(id);
   const hasChildren = (childIds?.size ?? 0) > 0;
 
+  const diagramKind = kind === 'diagram' && typeof (entity as any).diagramKind === 'string'
+    ? (entity as any).diagramKind as string
+    : undefined;
+
   return {
     nodeId: `sysml:element:${id}`,
     semanticId: id,
     domain: 'sysml',
     kind,
     label,
+    secondaryLabel: diagramKind ? `[${diagramKind.toUpperCase()}]` : undefined,
+    diagramId: diagramKind ? id : undefined,
     parentNodeId,
     ownerSemanticId: ownerId,
     childNodeIds: [],
     hasChildren,
+  };
+}
+
+
+interface OwnedFeatureEntry {
+  id: string;
+  name: string;
+  ownerId: string;
+  metaclass: string;
+  typeId?: string;
+  direction?: string;
+}
+
+const ownedFeatureCache = new WeakMap<NormalizedSysmlStore, CacheEntry<OwnedFeatureEntry[]>>();
+
+/** Block-owned features live inside their BlockDefinition, not in the entity collections. */
+function ownedFeatureEntries(store: NormalizedSysmlStore): OwnedFeatureEntry[] {
+  const cached = ownedFeatureCache.get(store);
+  if (cached && cached.revision === store.revision) return cached.data;
+  const entries: OwnedFeatureEntry[] = [];
+  for (const def of store.definitions.values()) {
+    if (def.kind !== 'block') continue;
+    for (const port of def.ports ?? []) {
+      entries.push({
+        id: port.id, name: port.name ?? '', ownerId: def.id,
+        metaclass: port.kind === 'standard' ? 'port' : `${port.kind}Port`, typeId: port.typeId, direction: port.direction,
+      });
+    }
+    for (const prop of def.properties ?? []) {
+      const metaclass = prop.kind === 'part' ? 'PartProperty' : prop.kind === 'reference' ? 'ReferenceProperty' : prop.kind === 'flow' ? 'FlowProperty' : 'ValueProperty';
+      entries.push({ id: prop.id, name: prop.name ?? '', ownerId: def.id, metaclass, typeId: prop.typeId });
+    }
+    for (const op of def.operations ?? []) {
+      const opId = typeof op === 'string' ? op : (op as any).id;
+      const opName = typeof op === 'string' ? op : (op as any).name;
+      if (typeof opId === 'string') entries.push({ id: opId, name: opName ?? '', ownerId: def.id, metaclass: 'Operation' });
+    }
+  }
+  ownedFeatureCache.set(store, { revision: store.revision, data: entries });
+  return entries;
+}
+
+function featureToTreeNode(store: NormalizedSysmlStore, feature: OwnedFeatureEntry): ModelTreeNode {
+  let secondaryLabel: string | undefined;
+  if (feature.typeId) {
+    const type = store.entities.get(feature.typeId);
+    secondaryLabel = `: ${type ? sysmlObjectLabel(type, 'Type') : feature.typeId}${feature.direction ? ` · ${feature.direction}` : ''}`;
+  } else if (feature.direction) {
+    secondaryLabel = `· ${feature.direction}`;
+  }
+  return {
+    nodeId: `sysml:element:${feature.id}`,
+    semanticId: feature.id,
+    domain: 'sysml',
+    kind: feature.metaclass,
+    label: feature.name || feature.id,
+    secondaryLabel,
+    parentNodeId: `sysml:element:${feature.ownerId}`,
+    ownerSemanticId: feature.ownerId,
+    childNodeIds: [],
+    hasChildren: false,
   };
 }
 
@@ -182,34 +249,37 @@ export function searchExplorer(
     return emptyResult;
   }
 
-  // Fast indexed search
+  // Cameo quick filter: case-insensitive SUBSTRING match on the displayed name of every named element,
+  // Block-owned features (parts, ports, value properties, operations) included.
+  // Candidates come from the token index: a substring without separators lies inside one token, so the
+  // longest query token narrows the scan; the full name is then verified.
+  const candidateIds = new Set<string>();
+  const queryTokens = trimmed.split(/[^a-z0-9_]+/g).filter(t => t.length > 0).sort((x, y) => y.length - x.length);
+  if (queryTokens.length > 0) {
+    const needle = queryTokens[0];
+    for (const [token, ids] of store.indexes.searchTokens.entries()) {
+      if (!token.includes(needle)) continue;
+      for (const id of ids) candidateIds.add(id);
+    }
+  } else {
+    for (const id of store.indexes.byId.keys()) candidateIds.add(id);
+  }
+
   const matchedIds = new Set<string>();
-
-  // 1. Direct token match
-  const directTokenMatch = store.indexes.searchTokens.get(trimmed);
-  if (directTokenMatch) {
-    for (const id of directTokenMatch) {
-      matchedIds.add(id);
-    }
+  for (const id of candidateIds) {
+    const ent = store.entities.get(id);
+    if (ent && getEntityName(ent).toLowerCase().includes(trimmed)) matchedIds.add(id);
   }
-
-  // 2. Token prefix scan
-  for (const [token, ids] of store.indexes.searchTokens.entries()) {
-    if (token !== trimmed && token.startsWith(trimmed)) {
-      for (const id of ids) {
-        matchedIds.add(id);
-        if (matchedIds.size >= offset + limit * 4) break;
-      }
-    }
-    if (matchedIds.size >= offset + limit * 4) break;
-  }
+  const matchedFeatures = ownedFeatureEntries(store).filter(feature => feature.name.toLowerCase().includes(trimmed));
+  const featureById = new Map(matchedFeatures.map(feature => [feature.id, feature]));
+  for (const feature of matchedFeatures) matchedIds.add(feature.id);
 
   // Fast mapped sort for matched items
   const mapped = new Array<{ id: string; name: string }>(matchedIds.size);
   let idx = 0;
   for (const id of matchedIds) {
     const ent = store.entities.get(id);
-    mapped[idx++] = { id, name: ent ? getEntityName(ent).toLowerCase() : id };
+    mapped[idx++] = { id, name: ent ? getEntityName(ent).toLowerCase() : (featureById.get(id)?.name.toLowerCase() ?? id) };
   }
 
   mapped.sort((a, b) => {
@@ -231,6 +301,11 @@ export function searchExplorer(
 
   const nodes: ModelTreeNode[] = [];
   for (const item of pagedSlice) {
+    const feature = featureById.get(item.id);
+    if (feature) {
+      nodes.push(featureToTreeNode(store, feature));
+      continue;
+    }
     const entity = store.entities.get(item.id);
     if (entity) {
       const ownerId = 'ownerId' in entity && typeof (entity as any).ownerId === 'string'

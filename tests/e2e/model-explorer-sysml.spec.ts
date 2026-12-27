@@ -1,4 +1,6 @@
 import { test, expect } from '@playwright/test';
+import { openDefaultDiagram } from './sysmlNavigation';
+import { closeWelcome } from './welcome';
 
 /**
  * Deterministic end-to-end authoring scenarios for Cameo-style Model Explorer in SysML mode.
@@ -10,19 +12,10 @@ test.describe('Model Explorer - SysML Real Authoring (Task 17)', () => {
     await page.waitForLoadState('domcontentloaded');
 
     // Dismiss welcome overlay if present
-    const intro = page.locator('[data-testid="welcome-overlay"], .fixed.inset-0.z-\\[9999\\]');
-    if (await intro.count() > 0) {
-      await page.keyboard.press('Escape');
-      await intro.first().click({ position: { x: 10, y: 10 }, force: true }).catch(() => {});
-      await intro.waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
-      await page.waitForTimeout(300);
-    }
+    await closeWelcome(page);
 
-    // Switch to SysML BDD mode
-    const sysmlBtn = page.locator('button:has-text("SysML BDD")');
-    await expect(sysmlBtn).toBeVisible();
-    await sysmlBtn.click();
-    await page.waitForTimeout(300);
+    // Open the SysML BDD (workspace tab; the former "SysML BDD" module button was removed from the shell)
+    await openDefaultDiagram(page, 'bdd');
   });
 
   test('creates Block and Part, verifies containment hierarchy, and performs inline rename with F2', async ({ page }) => {
@@ -63,15 +56,25 @@ test.describe('Model Explorer - SysML Real Authoring (Task 17)', () => {
     await vehicleItem.click({ button: 'right' });
     await expect(menu).toBeVisible();
 
-    const createPartOption = menu.locator('[role="menuitem"]:has-text("Part")').first();
+    const createPartOption = menu.getByRole('menuitem', { name: 'Part Property', exact: true });
     await expect(createPartOption).toBeVisible();
     await createPartOption.click();
 
     await expect(menu).not.toBeVisible();
 
-    // 5. Verify containment: Part is visible under Vehicle
-    const partItem = page.locator('[role="treeitem"]:has-text("Part")').last();
+    // 5. Verify containment: the new Part Property row sits one level below Vehicle and the repository records it as
+    // an owned property of Vehicle (its label is "name : Type", so it is found by kind, not by the text "Part").
+    const vehicleRow = page.locator('.model-tree-row[data-kind="block"]', { hasText: 'Vehicle' });
+    const vehicleId = await vehicleRow.getAttribute('data-semantic-id');
+    const partRow = page.locator('.model-tree-row[data-kind="PartProperty"]');
+    await expect(partRow).toHaveCount(1);
+    const partItem = page.locator('[role="treeitem"]', { has: partRow });
     await expect(partItem).toBeVisible();
+    const vehicleLevel = Number(await vehicleItem.getAttribute('aria-level'));
+    await expect(partItem).toHaveAttribute('aria-level', String(vehicleLevel + 1));
+    const partId = await partRow.getAttribute('data-semantic-id');
+    const ownedIds = await page.evaluate(id => ((window as any).__sysmlRepository.definitions[id]?.properties ?? []).map((p: any) => p.id), vehicleId);
+    expect(ownedIds).toContain(partId);
   });
 
   test('switches between Containment and Diagram views and toggles favorites filter deterministically', async ({ page }) => {

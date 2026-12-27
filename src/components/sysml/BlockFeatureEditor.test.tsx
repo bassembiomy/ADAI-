@@ -208,8 +208,22 @@ describe('BlockFeatureEditor', () => {
     expect(onDispatchCommand.mock.calls[0][0].intent.typeId).toBeUndefined();
   });
 
+  it('creates an untyped ProxyPort at once, with no dialog (validation flags it until typed)', () => {
+    const onDispatchCommand = vi.fn();
+    const onChange = vi.fn();
+    render(<BlockFeatureEditor block={currentBlock} definitions={definitions} onDispatchCommand={onDispatchCommand} onChange={onChange} />);
+    fireEvent.click(screen.getByText('+ Add Port'));
+    fireEvent.click(screen.getByRole('button', { name: /^ProxyPort/ }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(onDispatchCommand).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'createOwnedFeature',
+      intent: expect.objectContaining({ featureKind: 'port', ownerBlockId: 'Vehicle', portKind: 'proxyPort' }),
+    }));
+    expect(onDispatchCommand.mock.calls[0][0].intent.typeId).toBeUndefined();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
   it.each([
-    ['ProxyPort', 'proxyPort'],
     ['FullPort', 'fullPort'],
     ['Legacy FlowPort', 'flowPort'],
   ])('creates a %s directly on the block after choosing the port kind', (label, portKind) => {

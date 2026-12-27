@@ -1,5 +1,9 @@
+import { isAssign } from '../smExpressions';
+import { allStateActions } from '../smStateActions';
 import type { VariableType } from '../../../types/sm_types';
-import type { ExpressionNode } from '../smExpressions';
+import { calledFunctions, functionExpressions } from '../smFunctions';
+import { isCalibration } from '../smData';
+import { expressionChildren, type ExpressionNode } from '../smExpressions';
 import type { SemanticModel } from '../smSemanticModel';
 
 /** Invalid-input policy of a required port (`SMInvalidInputPolicy` of the model's verification configuration). */
@@ -94,7 +98,7 @@ const numericText = (value: number | boolean, platformType: string): string => {
 const assignedVariableIds = (ir: SemanticModel): Set<string> => {
   const assigned = new Set<string>();
   for (const state of Object.values(ir.states)) {
-    for (const action of [...state.entryActions, ...state.duringActions, ...state.exitActions]) {
+    for (const action of allStateActions(state).filter(isAssign)) {
       assigned.add(action.target);
     }
     for (const mapping of state.xBridges?.mappings ?? []) {
@@ -102,7 +106,7 @@ const assignedVariableIds = (ir: SemanticModel): Set<string> => {
     }
   }
   for (const transition of Object.values(ir.transitions)) {
-    for (const action of transition.actions) assigned.add(action.target);
+    for (const action of [...transition.actions, ...(transition.conditionActions ?? [])].filter(isAssign)) assigned.add(action.target);
   }
   return assigned;
 };
@@ -121,7 +125,10 @@ const collectReads = (node: ExpressionNode, reads: Set<string>): void => {
       collectReads(node.operand, reads);
       break;
     case 'call':
-      collectReads(node.argument, reads);
+    case 'userCall':
+    case 'changed':
+      if (node.kind === 'changed') reads.add(node.name);
+      expressionChildren(node).forEach((child) => collectReads(child, reads));
       break;
     default:
       break;
@@ -133,7 +140,7 @@ const readVariableNames = (ir: SemanticModel): { names: Set<string>; ids: Set<st
   const names = new Set<string>();
   const ids = new Set<string>();
   for (const state of Object.values(ir.states)) {
-    for (const action of [...state.entryActions, ...state.duringActions, ...state.exitActions]) {
+    for (const action of allStateActions(state).filter(isAssign)) {
       collectReads(action.value, names);
     }
     for (const mapping of state.xBridges?.mappings ?? []) {
@@ -142,8 +149,10 @@ const readVariableNames = (ir: SemanticModel): { names: Set<string>; ids: Set<st
   }
   for (const transition of Object.values(ir.transitions)) {
     collectReads(transition.guard, names);
-    for (const action of transition.actions) collectReads(action.value, names);
+    for (const action of [...transition.actions, ...(transition.conditionActions ?? [])].filter(isAssign)) collectReads(action.value, names);
   }
+  // A function reads chart data on behalf of its caller.
+  for (const item of calledFunctions(ir)) functionExpressions(item).forEach((expression) => collectReads(expression, names));
   return { names, ids };
 };
 
@@ -222,6 +231,11 @@ export const deriveAutosarPorts = (ir: SemanticModel): AutosarPortModel => {
   for (const variable of Object.values(ir.variables)) {
     const isAssigned = assigned.has(variable.id);
     const isRead = isReadByModel(variable);
+    // Constants and parameters are calibration data of the core: never a port.
+    if (isCalibration(variable)) {
+      calibration.push(variable.name);
+      continue;
+    }
     if (mapped) {
       const readMapping = readMappings.get(variable.id);
       const writeMapping = writeMappings.get(variable.id);
@@ -247,6 +261,11 @@ export const deriveAutosarPorts = (ir: SemanticModel): AutosarPortModel => {
       } else {
         internal.push(variable.name);
       }
+      continue;
+    }
+    // A declared direction wins over what the usage suggests.
+    if (variable.scope === 'input' || variable.scope === 'output') {
+      (variable.scope === 'input' ? required : provided).push(makePort(variable, variable.scope === 'input' ? 'RP' : 'PP'));
       continue;
     }
     if (!isAssigned && !isRead) {

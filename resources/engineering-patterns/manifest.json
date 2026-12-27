@@ -1,7 +1,7 @@
 {
   "formatVersion": "1.0.0",
-  "manifestHash": "850ea6aafc8c0b0bfb4ad14606c7d1a6d3a0e37da67a9d7969ad582fbc1d7406",
-  "updatedAt": 1795984064276,
+  "manifestHash": "fb2361305655adf07191dfd0c144e31bf481885eb22a20340b9890abfea3d060",
+  "updatedAt": 1798227877499,
   "patterns": {
     "pat_three_phase_inverter_bridge_61924689c8269959": {
       "id": "pat_three_phase_inverter_bridge_61924689c8269959",

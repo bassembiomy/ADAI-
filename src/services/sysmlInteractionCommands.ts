@@ -1,5 +1,5 @@
 import type {
-  CombinedFragment, CombinedFragmentOperator, InteractionDefinition, InteractionMessage, InteractionMessageSort, InteractionUse, Lifeline, StateInvariant, InteractionConstraint,
+  CombinedFragment, CombinedFragmentOperator, ExecutionSpecification, InteractionDefinition, InteractionMessage, InteractionMessageSort, InteractionUse, Lifeline, StateInvariant, InteractionConstraint,
   SysmlRepository,
 } from '../engine/sysml/model';
 import {
@@ -45,7 +45,7 @@ function introducedErrors(repo: SysmlRepository, current: InteractionDefinition,
     .map(d => ({ code: d.code, message: d.message }));
 }
 
-type InteractionPatch = Partial<Pick<InteractionDefinition, 'lifelines' | 'messages' | 'fragments' | 'uses' | 'stateInvariants' | 'constraints' | 'name'>>;
+type InteractionPatch = Partial<Pick<InteractionDefinition, 'lifelines' | 'messages' | 'fragments' | 'uses' | 'stateInvariants' | 'constraints' | 'executionSpecifications' | 'name'>>;
 
 /**
  * `ref` frames after some messages are removed: a frame anchored to a removed
@@ -74,6 +74,25 @@ function dropConstraints(
 ): InteractionConstraint[] | undefined {
   if (!constraints) return undefined;
   return constraints.filter(constraint => !removedIds.has(constraint.fromMessageId) && !(constraint.toMessageId && removedIds.has(constraint.toMessageId)));
+}
+
+/**
+ * Execution specifications after messages and/or lifelines are removed: one on a removed lifeline or starting at a
+ * removed message goes; one whose finish message is removed keeps its start and loses the finish.
+ */
+function pruneExecutionSpecifications(
+  specs: readonly ExecutionSpecification[] | undefined,
+  removedMessageIds: ReadonlySet<string>,
+  removedLifelineId?: string,
+): ExecutionSpecification[] | undefined {
+  if (!specs) return undefined;
+  return specs
+    .filter(spec => !(spec.startMessageId && removedMessageIds.has(spec.startMessageId)) && spec.lifelineId !== removedLifelineId)
+    .map(spec => {
+      if (!spec.finishMessageId || !removedMessageIds.has(spec.finishMessageId)) return spec;
+      const { finishMessageId: _gone, ...rest } = spec;
+      return rest as ExecutionSpecification;
+    });
 }
 
 function commit(
@@ -240,6 +259,55 @@ export function buildCreateInteractionFromContextCommand(
   };
 }
 
+/**
+ * "Sequence Diagram" on a Use Case (UML 2.5.1 §18.1.3 ownedBehavior, Cameo practice): one batch that creates an
+ * Interaction owned by the use case (a scenario) with a lifeline per associated actor and per subject Block, and
+ * the Sequence Diagram owned by that Interaction. A single undo step.
+ */
+export function buildCreateInteractionFromUseCaseCommand(
+  repo: SysmlRepository,
+  input: { useCaseId: string; name?: string },
+): InteractionCommandPlan {
+  const useCase = repo.useCases?.[input.useCaseId];
+  if (!useCase) return fail('CONTEXT_NOT_A_USE_CASE', 'A scenario sequence diagram is created from a Use Case.');
+  const existingInteractions = Object.values(repo.definitions).filter(definition => definition.kind === 'interaction').map(definition => definition.name);
+  const interaction = createInteraction({
+    id: freshId(repo, 'int'),
+    name: input.name?.trim() || generateUniqueName(`${useCase.name} scenario`, existingInteractions),
+    ownerId: useCase.id,
+    existingNames: existingInteractions,
+  });
+  interaction.namespace = [...(useCase.namespace ?? []), useCase.name];
+  const represented: string[] = [];
+  for (const actor of Object.values(repo.actors ?? {}).sort((a, b) => sysmlObjectLabel(a, 'Actor').localeCompare(sysmlObjectLabel(b, 'Actor')))) {
+    if (actorAssociatedWith(repo, actor.id, useCase.id)) represented.push(actor.id);
+  }
+  for (const subjectId of useCase.subjectIds ?? []) {
+    if (repo.definitions[subjectId]?.kind === 'block' && !represented.includes(subjectId)) represented.push(subjectId);
+  }
+  const usedIds = new Set<string>([interaction.id]);
+  const lifelineId = (index: number) => {
+    let candidate = `${interaction.id}-ll${index + 1}`;
+    while (usedIds.has(candidate) || repo.definitions[candidate]) candidate += '_';
+    usedIds.add(candidate);
+    return candidate;
+  };
+  interaction.lifelines = represented.map((representsId, index) => ({ id: lifelineId(index), name: '', representsId }));
+  const diagram = createDiagramDefinition({
+    id: freshId(repo, 'diag'),
+    name: input.name?.trim() || interaction.name,
+    ownerId: interaction.id,
+    diagramKind: 'sequence',
+    existingNames: Object.values(repo.diagrams).map(candidate => candidate.name),
+    contextElementId: interaction.id,
+  });
+  return {
+    ok: true,
+    command: { type: 'batch', commands: [{ type: 'createElement', element: interaction }, { type: 'createDiagram', diagram }] },
+    createdIds: [interaction.id, diagram.id],
+  };
+}
+
 export function buildAddLifelineCommand(
   repo: SysmlRepository,
   input: { interactionId: string; name?: string; representsId?: string; id?: string },
@@ -280,14 +348,18 @@ export function buildRemoveLifelineCommand(
   const invariants = interaction.stateInvariants === undefined
     ? undefined
     : reanchorUses(interaction.stateInvariants.filter(invariant => invariant.lifelineId !== lifeline.id), orderedMessages(interaction), doomedIds)!;
+  const specs = pruneExecutionSpecifications(interaction.executionSpecifications, doomedIds, lifeline.id);
+  const emptiedByLifeline = emptiedFragmentAnchors(interaction, doomedIds);
   return commit(repo, interaction, {
     lifelines: interaction.lifelines.filter(candidate => candidate.id !== lifeline.id),
     messages: withOrders(interaction.messages.filter(message => !doomedIds.has(message.id)), kept),
-    fragments: (interaction.fragments ?? []).map(fragment => ({
+    fragments: reanchorUses((interaction.fragments ?? []).map(fragment => ({
       ...fragment,
+      ...(emptiedByLifeline.get(fragment.id) ? { afterMessageId: emptiedByLifeline.get(fragment.id) } : {}),
       coveredLifelineIds: fragment.coveredLifelineIds.filter(id => id !== lifeline.id),
       operands: fragment.operands.map(operand => ({ ...operand, messageIds: operand.messageIds.filter(id => !doomedIds.has(id)) })),
-    })),
+    })), orderedMessages(interaction), doomedIds)!,
+    ...(specs ? { executionSpecifications: specs } : {}),
     ...(uses ? { uses } : {}),
     ...(invariants ? { stateInvariants: invariants } : {}),
     ...(constraints ? { constraints } : {}),
@@ -338,6 +410,11 @@ export function buildRenameInteractionElementCommand(
   if (input.elementId === interaction.id) return commit(repo, interaction, { name }, []);
   const found = findInInteraction(interaction, input.elementId);
   if (!found || found.elementKind === 'fragment') return fail('ELEMENT_NOT_FOUND', 'That element cannot be renamed.');
+  if (found.elementKind === 'executionSpecification') {
+    return commit(repo, interaction, {
+      executionSpecifications: (interaction.executionSpecifications ?? []).map(spec => spec.id === input.elementId ? { ...spec, name } : spec),
+    }, []);
+  }
   if (found.elementKind === 'lifeline') {
     return commit(repo, interaction, { lifelines: interaction.lifelines.map(lifeline => lifeline.id === input.elementId ? { ...lifeline, name } : lifeline) }, []);
   }
@@ -366,6 +443,13 @@ export interface AddInteractionMessageInput {
   withReply?: boolean;
   /** Test seam. */
   replyId?: string;
+  /**
+   * Add the message inside this combined fragment: right after the last message of the operand (or after the fragment's
+   * anchor while that operand is empty), joining the operand. Takes precedence over `atIndex`.
+   */
+  intoFragmentId?: string;
+  /** The operand of `intoFragmentId` the message joins (default: the first). */
+  intoOperandIndex?: number;
 }
 
 export function buildAddInteractionMessageCommand(repo: SysmlRepository, input: AddInteractionMessageInput): InteractionCommandPlan {
@@ -373,7 +457,25 @@ export function buildAddInteractionMessageCommand(repo: SysmlRepository, input: 
   if (!interaction) return fail('INTERACTION_NOT_FOUND', 'The interaction does not exist.');
   if (!MESSAGE_SORTS.includes(input.sort)) return fail('INVALID_MESSAGE_SORT', 'That kind of message is not supported.');
   const sequence = orderedMessages(interaction);
-  const index = Math.min(Math.max(input.atIndex ?? sequence.length, 0), sequence.length);
+  let targetFragment: CombinedFragment | undefined;
+  let targetOperand = 0;
+  let intoIndex: number | undefined;
+  if (input.intoFragmentId) {
+    targetFragment = fragmentOf(interaction, input.intoFragmentId);
+    if (!targetFragment) return fail('FRAGMENT_NOT_FOUND', 'The combined fragment does not exist.');
+    targetOperand = input.intoOperandIndex ?? 0;
+    if (!targetFragment.operands[targetOperand]) return fail('OPERAND_NOT_FOUND', 'The operand does not exist.');
+    const positionOf = (id: string) => sequence.findIndex(candidate => candidate.id === id);
+    // After the last message of this operand, else of the closest earlier operand, else after the fragment's anchor.
+    let anchor = -1;
+    for (let operandIndex = targetOperand; operandIndex >= 0 && anchor < 0; operandIndex -= 1) {
+      const positions = targetFragment.operands[operandIndex].messageIds.map(positionOf).filter(position => position >= 0);
+      if (positions.length > 0) anchor = Math.max(...positions);
+    }
+    if (anchor < 0 && targetFragment.afterMessageId) anchor = positionOf(targetFragment.afterMessageId);
+    intoIndex = anchor + 1;
+  }
+  const index = Math.min(Math.max(intoIndex ?? input.atIndex ?? sequence.length, 0), sequence.length);
   const message: InteractionMessage = {
     id: freshId(repo, 'msg', input.id),
     name: input.name?.trim() ?? '',
@@ -413,10 +515,31 @@ export function buildAddInteractionMessageCommand(repo: SysmlRepository, input: 
   const before = sequence[index - 1]?.id;
   const after = sequence[index]?.id;
   const fragments = interaction.fragments ?? [];
-  const joined = before !== undefined && after !== undefined && fragments.some(fragment =>
+  const joined = !targetFragment && before !== undefined && after !== undefined && fragments.some(fragment =>
     fragment.operands.some(operand => operand.messageIds.includes(before) && operand.messageIds.includes(after)));
+  // A synchronous call added with its reply starts an execution specification on the receiver (UML 2.5.1 §17.12.10).
+  const spec: ExecutionSpecification | undefined = created.length > 1 && interaction.lifelines.some(lifeline => lifeline.id === input.targetLifelineId)
+    ? {
+      id: freshId(repo, 'exec', undefined, [message.id, created[1].id]),
+      name: '',
+      lifelineId: input.targetLifelineId,
+      startMessageId: message.id,
+      finishMessageId: created[1].id,
+    }
+    : undefined;
   return commit(repo, interaction, {
     messages: [...withOrders(stored, nextSequence), ...created.map(c => finalOf(c.id))],
+    ...(spec ? { executionSpecifications: [...(interaction.executionSpecifications ?? []), spec] } : {}),
+    ...(targetFragment ? {
+      fragments: fragments.map(fragment => fragment.id === targetFragment!.id
+        ? {
+          ...fragment,
+          operands: fragment.operands.map((operand, operandIndex) => operandIndex === targetOperand
+            ? { ...operand, messageIds: [...operand.messageIds, ...created.map(c => c.id)] } : operand),
+          coveredLifelineIds: [...new Set([...fragment.coveredLifelineIds, ...created.flatMap(c => [c.sourceLifelineId, c.targetLifelineId]).filter(id => !isLostFoundEndpoint(id))])],
+        }
+        : fragment),
+    } : {}),
     ...(joined ? {
       fragments: fragments.map(fragment => fragment.operands.some(operand => operand.messageIds.includes(before!) && operand.messageIds.includes(after!))
         ? {
@@ -590,6 +713,23 @@ export function buildUpdateInteractionMessageCommand(repo: SysmlRepository, inpu
 }
 
 /**
+ * Fragments that lose their last message when `removedIds` go keep their place: they are anchored after the message
+ * that preceded their first one (`undefined` = before the first message). Maps fragment id to that anchor.
+ */
+function emptiedFragmentAnchors(interaction: InteractionDefinition, removedIds: ReadonlySet<string>): Map<string, string | undefined> {
+  const sequence = orderedMessages(interaction);
+  const result = new Map<string, string | undefined>();
+  for (const fragment of interaction.fragments ?? []) {
+    const own = fragment.operands.flatMap(operand => operand.messageIds).filter(id => sequence.some(message => message.id === id));
+    if (own.length === 0 || own.some(id => !removedIds.has(id))) continue;
+    let position = Math.min(...own.map(id => sequence.findIndex(message => message.id === id))) - 1;
+    while (position >= 0 && removedIds.has(sequence[position].id)) position -= 1;
+    result.set(fragment.id, position >= 0 ? sequence[position].id : undefined);
+  }
+  return result;
+}
+
+/**
  * Removes a message. A synchronous call takes the reply that answers it with
  * it (a reply with no call is invalid), and the ids leave every fragment operand.
  */
@@ -610,12 +750,16 @@ export function buildRemoveInteractionMessageCommand(
   const uses = reanchorUses(interaction.uses, orderedMessages(interaction), doomed);
   const invariants = reanchorUses(interaction.stateInvariants, orderedMessages(interaction), doomed);
   const constraints = dropConstraints(interaction.constraints, doomed);
+  const specs = pruneExecutionSpecifications(interaction.executionSpecifications, doomed);
+  const emptied = emptiedFragmentAnchors(interaction, doomed);
   return commit(repo, interaction, {
     messages: withOrders(interaction.messages.filter(candidate => !doomed.has(candidate.id)), kept),
-    fragments: (interaction.fragments ?? []).map(fragment => ({
+    fragments: reanchorUses((interaction.fragments ?? []).map(fragment => ({
       ...fragment,
+      ...(emptied.has(fragment.id) ? (emptied.get(fragment.id) ? { afterMessageId: emptied.get(fragment.id) } : {}) : {}),
       operands: fragment.operands.map(operand => ({ ...operand, messageIds: operand.messageIds.filter(id => !doomed.has(id)) })),
-    })),
+    })), orderedMessages(interaction), doomed)!,
+    ...(specs ? { executionSpecifications: specs } : {}),
     ...(uses ? { uses } : {}),
     ...(invariants ? { stateInvariants: invariants } : {}),
     ...(constraints ? { constraints } : {}),
@@ -894,13 +1038,25 @@ function coverageOf(interaction: InteractionDefinition, messageIds: readonly str
 
 export function buildAddFragmentCommand(
   repo: SysmlRepository,
-  input: { interactionId: string; operator: CombinedFragmentOperator; messageIds: string[]; guard?: string; id?: string },
+  input: {
+    interactionId: string; operator: CombinedFragmentOperator; messageIds: string[]; guard?: string; id?: string;
+    /** Lifelines the frame spans. Required when it encloses no message; otherwise added to the ones the messages touch. */
+    coveredLifelineIds?: string[];
+    /** A frame that encloses no message sits after this message (absent = before the first one). */
+    afterMessageId?: string;
+  },
 ): InteractionCommandPlan {
   const interaction = interactionOf(repo, input.interactionId);
   if (!interaction) return fail('INTERACTION_NOT_FOUND', 'The interaction does not exist.');
   if (!FRAGMENT_OPERATORS.includes(input.operator)) return fail('INVALID_FRAGMENT_OPERATOR', 'That fragment operator is not supported.');
-  if (input.messageIds.length === 0) return fail('FRAGMENT_NEEDS_MESSAGES', 'Select at least one message to enclose in the fragment.');
-  if (messageSetHasGap(interaction, input.messageIds)) return fail('FRAGMENT_NOT_CONTIGUOUS', 'A combined fragment encloses a contiguous run of messages. Select the messages without gaps (a message between the first and last must be selected too).');
+  const extra = input.coveredLifelineIds ?? [];
+  if (extra.some(id => !interaction.lifelines.some(lifeline => lifeline.id === id))) return fail('FRAGMENT_LIFELINE_MISSING', 'A combined fragment can only cover lifelines of this interaction.');
+  const empty = input.messageIds.length === 0;
+  if (empty && extra.length === 0) return fail('FRAGMENT_NEEDS_MESSAGES', 'Select at least one message to enclose in the fragment, or draw the frame over at least one lifeline.');
+  if (!empty && messageSetHasGap(interaction, input.messageIds)) return fail('FRAGMENT_NOT_CONTIGUOUS', 'A combined fragment encloses a contiguous run of messages. Select the messages without gaps (a message between the first and last must be selected too).');
+  if (empty && input.afterMessageId && !interaction.messages.some(message => message.id === input.afterMessageId)) {
+    return fail('FRAGMENT_ANCHOR_MISSING', 'A combined fragment can only follow a message of this interaction.');
+  }
   const guard = input.guard?.trim();
   const operands = [{ ...(guard ? { guard } : {}), messageIds: [...input.messageIds] }];
   if (input.operator === 'alt') operands.push({ guard: 'else', messageIds: [] });
@@ -908,7 +1064,8 @@ export function buildAddFragmentCommand(
     id: freshId(repo, 'frag', input.id),
     operator: input.operator,
     operands,
-    coveredLifelineIds: coverageOf(interaction, input.messageIds),
+    coveredLifelineIds: [...new Set([...coverageOf(interaction, input.messageIds), ...extra])],
+    ...(empty && input.afterMessageId ? { afterMessageId: input.afterMessageId } : {}),
   };
   return commit(repo, interaction, { fragments: [...(interaction.fragments ?? []), fragment] }, [fragment.id]);
 }
@@ -985,12 +1142,25 @@ export function buildSetOperandMessagesCommand(
   if (!interaction || !fragment) return fail('FRAGMENT_NOT_FOUND', 'The combined fragment does not exist.');
   if (!fragment.operands[input.operandIndex]) return fail('OPERAND_NOT_FOUND', 'The operand does not exist.');
   const taken = new Set(input.messageIds);
+  const nextOperands = fragment.operands.map((operand, index) => index === input.operandIndex
+    ? { ...operand, messageIds: [...input.messageIds] }
+    : { ...operand, messageIds: operand.messageIds.filter(id => !taken.has(id)) });
+  // A frame that ends up enclosing nothing stays where it was: after the message before its old first one.
+  let anchor: { afterMessageId?: string } = {};
+  if (nextOperands.every(operand => operand.messageIds.length === 0)) {
+    const sequence = orderedMessages(interaction);
+    const old = fragment.operands.flatMap(operand => operand.messageIds).map(id => sequence.findIndex(message => message.id === id)).filter(position => position >= 0);
+    if (old.length > 0) {
+      const before = sequence[Math.min(...old) - 1];
+      anchor = before ? { afterMessageId: before.id } : {};
+    } else if (fragment.afterMessageId) anchor = { afterMessageId: fragment.afterMessageId };
+  }
+  const { afterMessageId: _previousAnchor, ...fragmentRest } = fragment;
   return commit(repo, interaction, {
     fragments: replaceFragment(interaction, {
-      ...fragment,
-      operands: fragment.operands.map((operand, index) => index === input.operandIndex
-        ? { ...operand, messageIds: [...input.messageIds] }
-        : { ...operand, messageIds: operand.messageIds.filter(id => !taken.has(id)) }),
+      ...fragmentRest,
+      ...anchor,
+      operands: nextOperands,
       coveredLifelineIds: [...new Set([...fragment.coveredLifelineIds, ...coverageOf(interaction, input.messageIds)])],
     }),
   }, []);
@@ -1016,6 +1186,85 @@ export function buildRemoveFragmentCommand(repo: SysmlRepository, input: { inter
   if (!interaction || !fragment) return fail('FRAGMENT_NOT_FOUND', 'The combined fragment does not exist.');
   if (relationshipsTouching(repo, new Set([fragment.id])).length > 0) return blockedByRelationships('The fragment');
   return commit(repo, interaction, { fragments: (interaction.fragments ?? []).filter(candidate => candidate.id !== fragment.id) }, []);
+}
+
+// ---------------------------------------------------------------------------
+// Execution specifications (UML 2.5.1 §17.12.10)
+// ---------------------------------------------------------------------------
+
+/**
+ * The anchors of an execution specification are time positions: any message of the interaction (the start / finish
+ * occurrence on the bar's lifeline happens at that message's time). No start = it begins at the top of the lifeline.
+ * The finish must come after the start.
+ */
+function checkExecutionAnchors(
+  interaction: InteractionDefinition,
+  _lifelineId: string,
+  startMessageId: string | undefined,
+  finishMessageId: string | undefined,
+): InteractionPlanDiagnostic | undefined {
+  const start = startMessageId ? interaction.messages.find(message => message.id === startMessageId) : undefined;
+  if (startMessageId && !start) return { code: 'EXECUTION_ANCHOR_MISSING', message: 'An execution specification starts at a message of this interaction.' };
+  if (!finishMessageId) return undefined;
+  const finish = interaction.messages.find(message => message.id === finishMessageId);
+  if (!finish) return { code: 'EXECUTION_ANCHOR_MISSING', message: 'An execution specification finishes at a message of this interaction.' };
+  if (start && finish.order <= start.order) return { code: 'EXECUTION_ORDER', message: 'An execution specification finishes after it starts.' };
+  return undefined;
+}
+
+export function buildAddExecutionSpecificationCommand(
+  repo: SysmlRepository,
+  input: { interactionId: string; lifelineId: string; startMessageId?: string; finishMessageId?: string; name?: string; id?: string },
+): InteractionCommandPlan {
+  const interaction = interactionOf(repo, input.interactionId);
+  if (!interaction) return fail('INTERACTION_NOT_FOUND', 'The interaction does not exist.');
+  if (!interaction.lifelines.some(lifeline => lifeline.id === input.lifelineId)) return fail('LIFELINE_NOT_FOUND', 'An execution specification sits on a lifeline of this interaction.');
+  const refused = checkExecutionAnchors(interaction, input.lifelineId, input.startMessageId, input.finishMessageId);
+  if (refused) return fail(refused.code, refused.message);
+  const spec: ExecutionSpecification = {
+    id: freshId(repo, 'exec', input.id),
+    name: input.name?.trim() ?? '',
+    lifelineId: input.lifelineId,
+    ...(input.startMessageId ? { startMessageId: input.startMessageId } : {}),
+    ...(input.finishMessageId ? { finishMessageId: input.finishMessageId } : {}),
+  };
+  return commit(repo, interaction, { executionSpecifications: [...(interaction.executionSpecifications ?? []), spec] }, [spec.id]);
+}
+
+export function buildUpdateExecutionSpecificationCommand(
+  repo: SysmlRepository,
+  input: {
+    interactionId: string; executionSpecificationId: string; name?: string; lifelineId?: string;
+    /** `null` clears the start (the bar begins at the top of the lifeline). */
+    startMessageId?: string | null;
+    /** `null` clears the finish (a short bar). */
+    finishMessageId?: string | null;
+  },
+): InteractionCommandPlan {
+  const interaction = interactionOf(repo, input.interactionId);
+  const spec = interaction?.executionSpecifications?.find(candidate => candidate.id === input.executionSpecificationId);
+  if (!interaction || !spec) return fail('EXECUTION_NOT_FOUND', 'The execution specification does not exist.');
+  const next: ExecutionSpecification = { ...spec };
+  if (input.name !== undefined) next.name = input.name.trim();
+  if (input.lifelineId !== undefined) {
+    if (!interaction.lifelines.some(lifeline => lifeline.id === input.lifelineId)) return fail('LIFELINE_NOT_FOUND', 'An execution specification sits on a lifeline of this interaction.');
+    next.lifelineId = input.lifelineId;
+  }
+  if (input.startMessageId !== undefined) { if (input.startMessageId) next.startMessageId = input.startMessageId; else delete next.startMessageId; }
+  if (input.finishMessageId !== undefined) { if (input.finishMessageId) next.finishMessageId = input.finishMessageId; else delete next.finishMessageId; }
+  const refused = checkExecutionAnchors(interaction, next.lifelineId, next.startMessageId, next.finishMessageId);
+  if (refused) return fail(refused.code, refused.message);
+  return commit(repo, interaction, { executionSpecifications: interaction.executionSpecifications!.map(candidate => candidate.id === spec.id ? next : candidate) }, []);
+}
+
+export function buildRemoveExecutionSpecificationCommand(
+  repo: SysmlRepository,
+  input: { interactionId: string; executionSpecificationId: string },
+): InteractionCommandPlan {
+  const interaction = interactionOf(repo, input.interactionId);
+  if (!interaction || !interaction.executionSpecifications?.some(spec => spec.id === input.executionSpecificationId)) return fail('EXECUTION_NOT_FOUND', 'The execution specification does not exist.');
+  if (relationshipsTouching(repo, new Set([input.executionSpecificationId])).length > 0) return blockedByRelationships('The execution specification');
+  return commit(repo, interaction, { executionSpecifications: interaction.executionSpecifications.filter(spec => spec.id !== input.executionSpecificationId) }, []);
 }
 
 /** Lifeline name for messages shown to the user (never an id). */

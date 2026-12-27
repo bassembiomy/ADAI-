@@ -46,5 +46,10 @@ export interface Interaction extends SemanticElement {
   fragmentIds: string[];
 }
 
-export type BehaviorElement = UseCase | Activity | ActivityPartition | Interaction | SemanticElement;
+/** UML 2.5.1 §14 StateMachine (SysML 1.6 Clause 13): the behaviour a Block owns as its classifier behaviour. */
+export interface StateMachine extends SemanticElement {
+  metaclass: 'StateMachine';
+}
+
+export type BehaviorElement = UseCase | Activity | ActivityPartition | Interaction | StateMachine | SemanticElement;
 

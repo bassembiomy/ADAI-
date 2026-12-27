@@ -63,6 +63,17 @@ export function dispatchSysmlCommand(
     case 'DeleteElement':
       result = handleDeleteElement(state, command);
       break;
+    case 'SetViewViewpoint':
+    case 'SetViewExposes':
+    case 'ConvertElementKind':
+      // Converted by the canonical gateway (convertDefinitionKind), which owns the definitions this view is derived from.
+      result = {
+        success: false,
+        code: 'GATEWAY_COMMAND_ONLY',
+        message: `${command.type} is executed by the SysML command gateway.`,
+        nextState: state,
+      };
+      break;
 
     case 'CreateRelationship':
       result = handleCreateRelationship(state, command);

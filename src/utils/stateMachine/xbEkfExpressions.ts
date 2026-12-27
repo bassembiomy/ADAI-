@@ -1,4 +1,4 @@
-import { parseCondition, type ExpressionNode, type SymbolDeclarations } from './smExpressions';
+import { expressionChildren, parseCondition, type ExpressionNode, type SymbolDeclarations } from './smExpressions';
 
 export interface EkfExpressionLimits {
   maxNodes: number;
@@ -29,12 +29,8 @@ const enforcePolicy = (node: ExpressionNode): void => {
   throw new Error(`Unknown expression node kind: ${(node as any).kind}`);
 };
 
-const countNodes = (node: ExpressionNode): number => {
-  if (node.kind === 'literal' || node.kind === 'variable') return 1;
-  if (node.kind === 'unary') return 1 + countNodes(node.operand);
-  if (node.kind === 'call') return 1 + countNodes(node.argument);
-  return 1 + countNodes(node.left) + countNodes(node.right);
-};
+const countNodes = (node: ExpressionNode): number =>
+  expressionChildren(node).reduce((total, child) => total + countNodes(child), 1);
 
 export const compileEkfVectorExpressions = (
   expressions: readonly string[],

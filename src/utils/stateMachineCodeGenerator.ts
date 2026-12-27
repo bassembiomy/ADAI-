@@ -1,3 +1,7 @@
+import { portFilesToC90 } from './stateMachine/smC90Portability';
+import { entryType } from './stateMachine/smFixedPoint';
+import { isValidSize, parseArrayInitial } from './stateMachine/smArrays';
+import { withoutEnumLiterals } from './stateMachine/smData';
 import { v4 as uuidv4 } from 'uuid';
 import { 
   VariableType, VariableDef, StateData, JunctionData, TransitionData, Layer, ErrorItem 
@@ -38,18 +42,23 @@ export const getCTimeType = (type: VariableType): string => {
 
 /* Validates a user-supplied initial value against its declared variable type.
  * Returns a normalized C literal string, or null when invalid. */
-export const validateInitialValue = (v: { type: VariableType; initialValue?: string }): string | null => {
+export const validateInitialValue = (
+  v: { type: VariableType; initialValue?: string; size?: number[]; fractionLength?: number },
+): string | null => {
   const raw = (v.initialValue ?? '').trim();
+  // An array: one value for all elements, or the elements in MATLAB notation.
+  if (v.size !== undefined) return isValidSize(v.size) && parseArrayInitial(raw, v.size, entryType(v)) !== null ? raw : null;
   if (v.type === 'bool') {
     if (raw === '' || raw === '0' || raw === 'false') return 'false';
     if (raw === '1' || raw === 'true') return 'true';
     return null;
   }
   const isUnsigned = ['uint', 'uint8', 'uint16', 'uint32', 'uint64'].includes(v.type);
-  const isFloat = ['float', 'single', 'double'].includes(v.type);
+  const isFloat = ['float', 'single', 'double'].includes(entryType(v));
   if (isFloat) {
     const floatRaw = raw.replace(/[fF]$/, '');
     if (!/^-?(\d+(\.\d+)?|\.\d+)([eE][+-]?\d+)?$/.test(floatRaw)) return null;
+    if (isUnsigned && floatRaw.startsWith('-')) return null;
     return raw;
   }
   /* Integer types: decimal or hex literal */
@@ -708,9 +717,9 @@ const generateLegacyMISRACCode = (
     if (!code) return;
     
     // Remove comments
-    const cleanCode = code
+    const cleanCode = withoutEnumLiterals(code
       .replace(/\/\*[\s\S]*?\*\//g, ' ')
-      .replace(/\/\/.*/g, ' ');
+      .replace(/\/\/.*/g, ' '));
 
     // Remove function calls (e.g. funcName(...) -> replaces function name and opening bracket)
     const withoutFunctions = cleanCode.replace(/\b[A-Za-z_][A-Za-z0-9_]*\s*\(/g, ' ');
@@ -771,6 +780,7 @@ const generateLegacyMISRACCode = (
     const srcName = sortedStates.find(s => s.id === tr.sourceId)?.name || chart.junctions.find(j => j.id === tr.sourceId)?.name || 'unknown';
     validateExpressionVariables(tr.condition, `transition from '${srcName}' condition`, tr.id);
     validateExpressionVariables(tr.action, `transition from '${srcName}' action`, tr.id);
+    validateExpressionVariables(tr.conditionAction, `transition from '${srcName}' condition action`, tr.id);
     if (tr.afterTicks !== null && tr.afterTicks <= 0) {
       errors.push({
         id: uuidv4(),
@@ -791,7 +801,7 @@ const generateLegacyMISRACCode = (
         elementId: tr.id
       });
     }
-    if (/\+\+|--/.test(tr.condition + tr.action)) {
+    if (/\+\+|--/.test(tr.condition + tr.action + (tr.conditionAction ?? ''))) {
       warnings.push(`[TR:${srcName}] Avoid ++/-- for MISRA compliance`);
     }
     if (/(?<![=!<>])=(?!=)/.test(tr.condition)) {
@@ -2907,9 +2917,15 @@ export const generateMISRACCode = (
     includeVerificationPackage?: boolean;
     legacyFlatLayout?: boolean;
     requirementLinks?: ReadonlyMap<string, readonly string[]>;
+    /** SysML Signal id -> name, so signal triggers of transitions become SM_EVT_SIG_<NAME> events. */
+    signalNames?: ReadonlyMap<string, string>;
+    /** Operations of the state machine's context block (call trigger validation). */
+    operationSignatures?: readonly string[];
+    /** Errors and warnings only (live validation): the unit-test package is not planned or rendered. */
+    diagnosticsOnly?: boolean;
   } = {},
 ): { files: { name: string; content: string }[]; errors: ErrorItem[]; warnings: string[] } => {
-  const frontEnd = runSmFrontEnd(chart, { requirementLinks: options.requirementLinks });
+  const frontEnd = runSmFrontEnd(chart, { requirementLinks: options.requirementLinks, signalNames: options.signalNames, operationSignatures: options.operationSignatures });
   const { errors, warnings } = frontEnd;
   const built = { ir: frontEnd.ir };
 
@@ -2920,7 +2936,7 @@ export const generateMISRACCode = (
   const hilWarnings: string[] = [];
   const hilErrors: string[] = [];
   const hilFiles = chart.hilConfig?.enabled === true
-    ? generateHALCode(chart.hilConfig, chart.variables, hilWarnings, options.includeTestShims === true ? undefined : hilErrors)
+    ? generateHALCode(chart.hilConfig, chart.variables, hilWarnings, options.includeTestShims === true ? undefined : hilErrors, built.ir.verification.cStandard)
     : [];
   if (hilErrors.length > 0) {
     return { files: [], errors: hilErrors.map(message => ({ id: uuidv4(), type: 'error' as const, message, timestamp: new Date(), source: 'HIL Production Validator' })), warnings: [...warnings, ...hilWarnings] };
@@ -2943,6 +2959,7 @@ export const generateMISRACCode = (
     reportSourceFiles: [...hilFiles, ...testShimFiles],
     verificationEvidence: options.verificationEvidence,
     includeVerificationPackage,
+    diagnosticsOnly: options.diagnosticsOnly,
   });
   const files = rendered.files.map((file) => {
     if (!file.name.endsWith('sm_testing_report.md') || chart.hilConfig?.enabled !== true) {
@@ -2969,8 +2986,9 @@ export const generateMISRACCode = (
         ...file,
         name: file.name.slice('production/'.length),
       }));
+  const outputFiles = [...combinedFiles, ...flatAliases];
   return {
-    files: [...combinedFiles, ...flatAliases].map((file) => {
+    files: (built.ir.verification.cStandard === 'c90' ? portFilesToC90(outputFiles) : outputFiles).map((file) => {
       if (options.includeTestShims === true && file.name.endsWith('integration_manifest.json')) {
         const manifest = JSON.parse(file.content);
         return { ...file, content: JSON.stringify({ ...manifest, flashBlocked: true, blockReasons: [...new Set([...(manifest.blockReasons ?? []), 'SIMULATION_TEST_SHIMS'])] }, null, 2) + '\n' };

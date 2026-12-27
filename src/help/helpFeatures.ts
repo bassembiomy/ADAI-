@@ -8,6 +8,7 @@ import { UI_HELP_FEATURES, HELP_UI_FEATURE_TOPICS } from './uiFeatureTopics';
 import { APP_HELP_FEATURES, APP_HELP_TOPICS } from './appFeatureTopics';
 import { OPM_HELP_FEATURES, OPM_HELP_TOPICS } from './opmFeatureTopics';
 import { LIVE_UI_FEATURES, LIVE_UI_TOPICS } from './liveUiTopics';
+import { PARAMETRIC_HELP_FEATURES, PARAMETRIC_HELP_TOPICS } from './parametricWorkspaceHelp';
 import { HMI_HELP_TOPICS } from './hmiTopics';
 import { HMI_CATALOG } from '../features/hmi/hmiCatalog';
 import { getBlockHelpReferences, getBlockHelpGaps } from './blockReference';
@@ -206,7 +207,7 @@ for (const [kind, body] of Object.entries(aiActionGuidance)) HELP_FEATURE_TOPICS
   title: `AI action: ${kind}`, category: 'AI Actions', description: body, content: body,
   sections: [{ id: 'review', title: 'Review and execute', body }], related: ['ai-assistant'],
 };
-Object.assign(HELP_FEATURE_TOPICS, HELP_UI_FEATURE_TOPICS, APP_HELP_TOPICS, OPM_HELP_TOPICS, LIVE_UI_TOPICS, HMI_HELP_TOPICS);
+Object.assign(HELP_FEATURE_TOPICS, HELP_UI_FEATURE_TOPICS, APP_HELP_TOPICS, OPM_HELP_TOPICS, LIVE_UI_TOPICS, HMI_HELP_TOPICS, PARAMETRIC_HELP_TOPICS);
 for (const reference of getBlockHelpReferences()) HELP_FEATURE_TOPICS[reference.id] = {
   title: `${reference.source}: ${reference.name}`, category: 'Component References', description: reference.description,
   content: `${reference.description}\n\n${reference.behavior}\n\n${reference.example}`,
@@ -252,7 +253,7 @@ export function getHelpFeatures(): HelpFeature[] {
   }
   for (const kind of VALID_ACTION_KINDS) features.push({ id: `ai:action:${kind}`, label: kind, topicId: `ai-action-${kind}`,
     sourcePath: 'src/agent/actionContracts.ts', kind: 'ai-tool', module: 'ai' });
-  features.push(...UI_HELP_FEATURES, ...APP_HELP_FEATURES, ...OPM_HELP_FEATURES, ...LIVE_UI_FEATURES);
+  features.push(...UI_HELP_FEATURES, ...APP_HELP_FEATURES, ...OPM_HELP_FEATURES, ...LIVE_UI_FEATURES, ...PARAMETRIC_HELP_FEATURES);
   for (const entry of HMI_CATALOG) features.push({ id: `hmi:component:${entry.type}`, label: entry.label, topicId: `hmi-component-${entry.type}`, sectionId: 'use', sourcePath: 'src/features/hmi/hmiCatalog.ts', kind: 'element', module: 'hmi' });
   features.push({ id: 'hmi:dashboard', label: 'HMI dashboard', topicId: 'hmi_dashboard', sectionId: 'ticks', sourcePath: 'src/features/hmi/hmiModel.ts', kind: 'action', module: 'hmi' });
   for (const reference of getBlockHelpReferences()) features.push({ id: `block:${reference.id}`, label: reference.name, topicId: reference.id,

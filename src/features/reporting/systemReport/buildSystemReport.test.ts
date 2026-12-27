@@ -22,6 +22,14 @@ function figureHtml(html: string, n: number): string {
   return m![0];
 }
 
+/** A drawn figure found by the start of its caption (figure numbers shift when figures are added earlier). */
+function figureByCaption(html: string, caption: string): string {
+  const figures = html.match(/<figure class="report-figure[^"]*" id="fig-\d+"[\s\S]*?<\/figure>/g) ?? [];
+  const found = figures.find(f => (/aria-label="([^"]*)"/.exec(f)?.[1] ?? '').startsWith(caption));
+  expect(found, `figure "${caption}"`).toBeDefined();
+  return found!;
+}
+
 /** Html of the section whose heading carries `id`, up to the next heading of the same or a higher level. */
 function sectionBody(html: string, id: string): string {
   const open = new RegExp(`<h([2-6]) id="${id}"`).exec(html);
@@ -166,16 +174,16 @@ describe('buildSystemReport: layers', () => {
   });
 
   it('links BDD, IBD and state machine nodes to their subsections and needs no script to navigate', () => {
-    const bdd = figureHtml(rich, 4);
+    const bdd = figureByCaption(rich, 'Block definition diagram');
     expect(bdd).toMatch(/<a class="diagram-node has-child-layer"[^>]*href="#sec-5-2-1"/);
     expect(bdd).toMatch(/href="#sec-5-2-1-1"/);
-    const ibdVehicle = figureHtml(rich, 5);
+    const ibdVehicle = figureByCaption(rich, 'Internal block diagram · Vehicle');
     expect(ibdVehicle).toMatch(/href="#sec-5-2-1-1"/);
-    const ibdPowertrain = figureHtml(rich, 6);
+    const ibdPowertrain = figureByCaption(rich, 'Internal block diagram · Powertrain');
     expect(ibdPowertrain).toMatch(/href="#sec-5-2-1-1-1"/);
-    const smMain = figureHtml(rich, 11);
+    const smMain = figureByCaption(rich, 'State machine · Main');
     expect(smMain).toMatch(/<a class="diagram-node has-child-layer"[^>]*href="#sec-7-3-1-1"/);
-    expect(figureHtml(rich, 12)).toMatch(/href="#sec-7-3-1-1-1"/);
+    expect(figureByCaption(rich, 'State machine · Running regions')).toMatch(/href="#sec-7-3-1-1-1"/);
     expect(rich).not.toContain('ondblclick');
     expect(rich).not.toContain('ADIA_DIAGRAM_NAV');
   });

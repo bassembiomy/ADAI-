@@ -2,6 +2,7 @@ import type { ModelBaseline, RequirementDefinition, SysmlRelationship, SysmlRepo
 import type { SysmlDiagnostic } from './validation';
 import { deriveEvidenceStatus } from './evidence';
 import { resolveRepositoryEndpoint } from './semanticEndpointIndex';
+import { isRequirementRelationKind, requirementRelationEndsLegal } from './requirementEndpoints';
 
 export type VerificationStatus = 'verified' | 'failed' | 'stale' | 'unverified';
 
@@ -309,18 +310,9 @@ function verificationStatus(repo: SysmlRepository, requirementId: string, relati
 }
 
 function validDirection(repo: SysmlRepository, relationship: SysmlRelationship): boolean {
-  const sourceReq = Boolean(repo.requirements[relationship.sourceId]);
-  const targetReq = Boolean(repo.requirements[relationship.targetId]);
-  switch (relationship.kind) {
-    case 'deriveReqt':
-    case 'copy':
-    case 'requirementContainment': return sourceReq && targetReq;
-    case 'satisfy': return !sourceReq && targetReq;
-    case 'verify': return (Boolean(repo.verificationCases[relationship.sourceId]) || resolveRepositoryEndpoint(repo, relationship.sourceId)?.family === 'interaction') && targetReq;
-    case 'refine': return !sourceReq && targetReq;
-    case 'trace': return sourceReq || targetReq;
-    default: return true;
-  }
+  if (!isRequirementRelationKind(relationship.kind)) return true;
+  const end = (id: string) => ({ isRequirement: Boolean(repo.requirements[id]), known: resolveRepositoryEndpoint(repo, id) !== undefined });
+  return requirementRelationEndsLegal(relationship.kind, end(relationship.sourceId), end(relationship.targetId));
 }
 
 function cycleDiagnostics(repo: SysmlRepository, relationships: SysmlRelationship[], code: string): SysmlDiagnostic[] {

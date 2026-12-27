@@ -1,5 +1,6 @@
 import type { VariableDef } from '../../types/sm_types';
 import type { HmiComponent } from '../../types/sysml_types';
+import { fractionOf } from '../../utils/stateMachine/smFixedPoint';
 import { coerceTypedValue } from '../../utils/stateMachine/smTypedValue';
 import { createHmiComponent, getHmiDefinition } from './hmiCatalog';
 
@@ -23,6 +24,12 @@ export type HmiParsedValue = { accepted: true; value: number | boolean } | { acc
 export function parseHmiVariableValue(variable: VariableDef, value: number | boolean | string): HmiParsedValue {
   const text = typeof value === 'string' ? value.trim().toLowerCase() : value;
   let parsed: number | boolean;
+  if (variable.scope === 'constant' || variable.scope === 'parameter') {
+    return { accepted: false, error: `${variable.name} is a ${variable.scope}; it cannot be written.` };
+  }
+  if (variable.size !== undefined) {
+    return { accepted: false, error: `${variable.name} is an array; an HMI component reads and writes one value.` };
+  }
   if (variable.type === 'bool') {
     if (text === true || text === 1 || text === 'true' || text === '1') parsed = true;
     else if (text === false || text === 0 || text === 'false' || text === '0') parsed = false;
@@ -32,8 +39,11 @@ export function parseHmiVariableValue(variable: VariableDef, value: number | boo
     parsed = Number(text);
     if (!Number.isFinite(parsed)) return { accepted: false, error: 'Input must be a finite number.' };
   }
-  const result = coerceTypedValue(parsed, variable.type, variable.overflowPolicy ?? 'saturate');
-  return result.error ? { accepted: false, error: result.error } : { accepted: true, value: result.value };
+  // Fixed point: the value is stored in steps of 2^-fraction and limited by the range of the stored integer.
+  const scale = variable.type === 'bool' ? 1 : 2 ** fractionOf(variable);
+  const result = coerceTypedValue(scale === 1 ? parsed : Number(parsed) * scale, variable.type, variable.overflowPolicy ?? 'saturate');
+  if (result.error) return { accepted: false, error: result.error };
+  return { accepted: true, value: scale === 1 ? result.value : Number(result.value) / scale };
 }
 export function validateHmiInput(command: HmiInputCommand, variables: readonly VariableDef[], externalOwnedVariableIds: readonly string[]): HmiParsedValue {
   const variable = variables.find(candidate => candidate.id === command.variableId);
@@ -46,6 +56,18 @@ export function validateHmiInput(command: HmiInputCommand, variables: readonly V
     if (!release.accepted) return release;
   }
   return parseHmiVariableValue(variable, command.value);
+}
+/** Components that name an array: an HMI component reads and writes one value, so the prototype export refuses them. */
+export function hmiArrayBindings(
+  components: readonly HmiComponent[], variables: readonly Pick<VariableDef, 'id' | 'name' | 'size'>[],
+): { component: string; variable: string }[] {
+  const arrays = new Map(variables.filter((variable) => variable.size !== undefined).map((variable) => [variable.id, variable.name]));
+  return components.flatMap((component) => {
+    const bound = Object.entries(component).flatMap(([key, value]) => (/(Variable|Var)(Ids?)$/i.test(key) || /^variableIds?$/.test(key)
+      ? (Array.isArray(value) ? value : [value]) : []));
+    return [...new Set(bound)].flatMap((id) => (arrays.has(id as string)
+      ? [{ component: component.name, variable: arrays.get(id as string)! }] : []));
+  });
 }
 /** Known legacy fields survive migration; unsupported entries are reported and omitted. */
 export function normalizeHmiComponents(raw: unknown, diagnostics: string[] = []): HmiComponent[] {

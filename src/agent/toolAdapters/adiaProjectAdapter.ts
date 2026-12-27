@@ -13,7 +13,10 @@
  * - Fails closed when the report delegate is unavailable or artifact verification fails.
  */
 
-import { createStateMachineVerificationReport } from '../../features/reporting/generators/createStateMachineVerificationReport';
+import {
+  createStateMachineVerificationReport,
+  type SMReportOptions,
+} from '../../features/reporting/generators/createStateMachineVerificationReport';
 import { createMotorDriveTestReport } from '../../features/reporting/generators/createMotorDriveTestReport';
 import {
   validateReportDocument,
@@ -173,7 +176,7 @@ function buildDefaultProjectReportDocument(opts: {
   const rev = String(opts.revision ?? 0);
   const evidenceList = opts.evidenceIds && opts.evidenceIds.length > 0
     ? opts.evidenceIds
-    : ['EV-BASELINE-001'];
+    : ['No evidence recorded'];
   const runSub = opts.engineRunId ? ` | Engine Run ${opts.engineRunId}` : '';
   const statusSub = opts.simulationStatus ? ` [${opts.simulationStatus}]` : '';
 
@@ -184,8 +187,8 @@ function buildDefaultProjectReportDocument(opts: {
       subtitle: `Model Revision ${rev}${runSub}${statusSub} Evidence Summary`,
       primaryObjective:
         'Verify architecture conformance, requirements traceability, and execution evidence across all subsystems.',
-      status: 'Approved Draft',
-      safetyClassification: 'SIL-2 / ISO 26262 Applicable',
+      status: 'Draft (not verified)',
+      safetyClassification: 'No safety classification (not assessed)',
       runningHeader: `ADIA — ${projName} (Rev ${rev})`,
     },
     safetyGate: {
@@ -265,6 +268,8 @@ export interface ReportProjectData {
   relationships?: unknown[];
   diagnostics?: unknown;
   reportDoc?: ReportDocument;
+  /** Analysis of the project's state machine; required by the 'statemachine' template. */
+  stateMachine?: Omit<SMReportOptions, 'modelName'>;
 }
 
 export interface ReportDelegateOptions {
@@ -318,14 +323,15 @@ export function createReportDelegate(opts: ReportDelegateOptions = {}): ReportAp
       if (projectData.reportDoc) {
         doc = projectData.reportDoc;
       } else if (snapshot.template === 'statemachine') {
+        if (!projectData.stateMachine) {
+          throw new ReportAdapterError(
+            'State machine report needs the project data field "stateMachine" (state and transition counts, '
+            + 'reachable and unreachable states, deadlock result); none was provided.',
+          );
+        }
         doc = createStateMachineVerificationReport({
+          ...projectData.stateMachine,
           modelName: projectData.projectName || snapshot.projectId,
-          reachabilityPercent: 100,
-          stateCount: 5,
-          transitionCount: 6,
-          reachableStates: ['Init', 'Active', 'Safe', 'Halt'],
-          unreachableStates: [],
-          hasDeadlocks: false,
         });
       } else if (snapshot.template === 'motordrive') {
         doc = createMotorDriveTestReport({

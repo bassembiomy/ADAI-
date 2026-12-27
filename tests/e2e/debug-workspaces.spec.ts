@@ -1,4 +1,6 @@
 import { test, expect } from '@playwright/test';
+import { openWorkspace } from './workspaceNavigation';
+import { closeWelcome } from './welcome';
 
 test('debug vlab and xbridges in light and dark mode', async ({ page }) => {
   const consoleLogs: string[] = [];
@@ -15,13 +17,7 @@ test('debug vlab and xbridges in light and dark mode', async ({ page }) => {
   await page.goto('/?projectName=adia');
   await page.waitForLoadState('domcontentloaded');
 
-  const overlay = page.locator('[data-testid="welcome-overlay"], .fixed.inset-0.z-\\[9999\\]');
-  if (await overlay.count() > 0) {
-    await page.keyboard.press('Escape');
-    await overlay.first().click({ position: { x: 10, y: 10 }, force: true }).catch(() => {});
-    await overlay.waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
-    await page.waitForTimeout(400);
-  }
+  await closeWelcome(page);
 
   let currentTheme: string | undefined;
   console.log('--- Initial Dark Mode ---');
@@ -43,7 +39,7 @@ test('debug vlab and xbridges in light and dark mode', async ({ page }) => {
 
   // Check X-Bridges in Dark Mode
   console.log('--- Switching to X-Bridges (Dark Mode) ---');
-  await page.getByRole('banner').getByRole('button', { name: 'X-Bridges', exact: true }).click();
+  await openWorkspace(page, 'xbridges');
   await page.waitForTimeout(500);
 
   let xbBg = await page.evaluate(() => {
@@ -80,7 +76,7 @@ test('debug vlab and xbridges in light and dark mode', async ({ page }) => {
 
   // Check V-Lab in Dark Mode
   console.log('--- Switching to V-Lab (Dark Mode) ---');
-  await page.getByRole('banner').getByRole('button', { name: 'V-Lab', exact: true }).click();
+  await openWorkspace(page, 'vlab');
   await page.waitForTimeout(500);
 
   let vlabBg = await page.evaluate(() => {
@@ -103,6 +99,7 @@ test('debug vlab and xbridges in light and dark mode', async ({ page }) => {
 
   currentTheme = await page.evaluate(() => document.documentElement.dataset.theme);
   console.log('Document theme after toggle:', currentTheme);
+  expect(currentTheme).toBe('light');
 
   // Check V-Lab in Light Mode
   let vlabBgLight = await page.evaluate(() => {
@@ -119,7 +116,7 @@ test('debug vlab and xbridges in light and dark mode', async ({ page }) => {
 
   // Check X-Bridges in Light Mode
   console.log('--- Switching to X-Bridges (Light Mode) ---');
-  await page.getByRole('banner').getByRole('button', { name: 'X-Bridges', exact: true }).click();
+  await openWorkspace(page, 'xbridges');
   await page.waitForTimeout(500);
 
   let xbBgLight = await page.evaluate(() => {
@@ -141,6 +138,7 @@ test('debug vlab and xbridges in light and dark mode', async ({ page }) => {
 
   currentTheme = await page.evaluate(() => document.documentElement.dataset.theme);
   console.log('Document theme after toggle back to dark:', currentTheme);
+  expect(currentTheme).toBe('dark');
 
   let xbBgDarkAgain = await page.evaluate(() => {
     const el = document.querySelector('#xbridges-workspace-container') || document.querySelector('.xbridges-workspace');
@@ -156,6 +154,7 @@ test('debug vlab and xbridges in light and dark mode', async ({ page }) => {
 
   console.log('--- SUMMARY OF PAGE ERRORS ---');
   console.log(JSON.stringify(pageErrors, null, 2));
+  expect(pageErrors).toEqual([]);
 
   console.log('--- SUMMARY OF ERROR CONSOLE LOGS ---');
   const errorLogs = consoleLogs.filter(l => l.startsWith('[error]') || l.includes('Error') || l.includes('Warning'));

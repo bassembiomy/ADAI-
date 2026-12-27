@@ -1,5 +1,11 @@
 import { parseMultiplicity, type BlockDefinition, type PartUsage, type PortDefinition, type PropertyDefinition, type SysmlRelationship, type SysmlRepository } from '../engine/sysml/model';
-import { PORT_STEREOTYPES } from './sysmlOwnedFeatureCommands';
+import { PORT_STEREOTYPES, portKindFields } from './sysmlOwnedFeatureCommands';
+
+/** Port kind names a property edit may carry, mapped to the stored kind. */
+const PATCH_PORT_KINDS: Record<string, PortDefinition['kind']> = {
+  standard: 'standard', umlPort: 'standard', proxy: 'proxy', proxyPort: 'proxy',
+  full: 'full', fullPort: 'full', flow: 'flow', flowPort: 'flow',
+};
 import { toRequirementPatch } from './requirementUpdateRules';
 import { findPortOwner, findPropertyOwner, isPartProperty, isStructuralProperty, PATH_SEPARATOR, resolveOccurrenceKey, resolvePartLike } from '../engine/sysml/partOccurrences';
 import type { SysmlEditorCommand, SysmlMutationCommand } from './sysmlCommandGateway';
@@ -22,6 +28,10 @@ function normalizePort(port: Record<string, unknown>, previous?: PortDefinition)
     isConjugated: typeof port.isConjugated === 'boolean' ? port.isConjugated : previous?.isConjugated ?? false,
     multiplicity,
   };
+}
+
+function isFlowDirection(value: unknown): value is 'in' | 'out' | 'inout' {
+  return value === 'in' || value === 'out' || value === 'inout';
 }
 
 function normalizeProperty(property: Record<string, unknown>): PropertyDefinition {
@@ -202,9 +212,26 @@ export function buildFeatureUpdateCommand(
       }
       if (typeof patch.multiplicity === 'string') next.multiplicity = parseMultiplicity(patch.multiplicity || '1');
       else if (patch.multiplicity && typeof patch.multiplicity === 'object') next.multiplicity = patch.multiplicity as PropertyDefinition['multiplicity'];
+      if (property.kind === 'flow' && isFlowDirection(patch.direction)) next.direction = patch.direction;
       return next;
     });
     return { type: 'updateElement', elementId: owner.id, patch: { properties } };
+  }
+  // A flow property of an InterfaceBlock (SysML 1.6 §9.3.2.7) is edited through its InterfaceBlock.
+  const flowOwner = Object.values(repository.definitions).find(definition =>
+    definition.kind === 'interface' && (definition.properties ?? []).some(property => property.id === elementId));
+  if (flowOwner?.kind === 'interface') {
+    const properties = (flowOwner.properties ?? []).map(property => {
+      if (property.id !== elementId) return property;
+      const next: PropertyDefinition = { ...property };
+      if (typeof patch.name === 'string') next.name = patch.name;
+      if (typeof patch.typeId === 'string') next.typeId = patch.typeId;
+      if (isFlowDirection(patch.direction)) next.direction = patch.direction;
+      if (typeof patch.multiplicity === 'string') next.multiplicity = parseMultiplicity(patch.multiplicity || '1');
+      else if (patch.multiplicity && typeof patch.multiplicity === 'object') next.multiplicity = patch.multiplicity as PropertyDefinition['multiplicity'];
+      return next;
+    });
+    return { type: 'updateElement', elementId: flowOwner.id, patch: { properties } };
   }
   const portOwner = findPortOwner(repository, elementId);
   if (portOwner) {
@@ -213,6 +240,10 @@ export function buildFeatureUpdateCommand(
       const next = { ...port };
       if (typeof patch.name === 'string') next.name = patch.name;
       if (typeof patch.typeId === 'string') next.typeId = patch.typeId;
+      // Changing the kind of a port keeps kind, portKind and the applied stereotype in step (validated by the gateway).
+      const requestedKind = ((patch.portKind ?? patch.kind) as string | undefined);
+      const requested = requestedKind ? PATCH_PORT_KINDS[requestedKind] : undefined;
+      if (requested) Object.assign(next, portKindFields(requested));
       if (patch.direction === 'in' || patch.direction === 'out' || patch.direction === 'inout') next.direction = patch.direction;
       if (typeof patch.isConjugated === 'boolean') next.isConjugated = patch.isConjugated;
       return next;

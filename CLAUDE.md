@@ -18,6 +18,10 @@ A model is built the way a user builds it in ADIA, never by changing ADIA for th
 - Before delivering: run the app's validators (repository, IBD, BDD), Validate and Generate C/H in the app, open the
   file in the unmodified app and save it with the app's own Save (see `scripts/save_mr_pld_a5414465340_in_app.mjs`).
 
+A project file must never change the app's UI: the toolbar, menus, the set and position of fixed controls, panel
+layout and theme are the same whatever project is open. Controls that list project content (events, signals, states)
+take a fixed size. The project UI-invariance acceptance tests enforce this.
+
 The engine itself is changed only when the user asks for an engine review, and then only to follow SysML v1.6 /
 Cameo semantics, with tests.
 

@@ -89,7 +89,7 @@ export function migrateV3ToV4(
     registerElement({
       id: pkg.id,
       name: pkg.name,
-      metaclass: 'Package',
+      metaclass: pkg.stereotype === 'profile' ? 'Profile' : 'Package',
       namespace: pkg.namespace || [],
       ownerId: canonicalOwnerId(pkg.ownerId),
     });
@@ -164,6 +164,21 @@ export function migrateV3ToV4(
         ownerId: canonicalOwnerId(def.ownerId),
         flowPropertyIds: [],
       } as any);
+      // SysML 1.6 §9.3.2.10: the ports of an InterfaceBlock are ProxyPorts.
+      for (const port of def.ports || []) {
+        registerElement({
+          id: port.id,
+          name: port.name,
+          metaclass: 'Port',
+          portKind: port.kind === 'proxy' ? 'proxyPort' : port.kind === 'full' ? 'fullPort' : port.kind === 'flow' ? 'flowPort' : 'umlPort',
+          namespace: [],
+          ownerId: def.id,
+          typeId: port.typeId,
+          direction: port.direction,
+          isConjugated: port.isConjugated,
+          multiplicity: port.multiplicity,
+        } as any);
+      }
     } else if (def.kind === 'enumeration') {
       registerElement({
         id: def.id, name: def.name, metaclass: 'Enumeration', namespace: def.namespace || [],
@@ -201,6 +216,11 @@ export function migrateV3ToV4(
       registerElement({
         id: def.id, name: def.name, metaclass: 'Stakeholder', namespace: def.namespace || [],
         ownerId: canonicalOwnerId(def.ownerId), concerns: def.concerns,
+      } as SemanticElement);
+    } else if (def.kind === 'stereotype') {
+      registerElement({
+        id: def.id, name: def.name, metaclass: 'Stereotype', namespace: def.namespace || [],
+        ownerId: canonicalOwnerId(def.ownerId), extendedMetaclasses: [...(def.extendedMetaclasses ?? [])],
       } as SemanticElement);
     } else if (def.kind === 'activity') {
       // Nodes and edges stay on the Activity (ids only); partitions and
@@ -345,7 +365,7 @@ export function migrateV3ToV4(
       metaclass: 'UseCase',
       namespace: useCase.namespace || [],
       ownerId: canonicalOwnerId(useCase.ownerId),
-      subjectIds: useCase.subjectId ? [useCase.subjectId] : [],
+      subjectIds: [...(useCase.subjectIds ?? [])],
       extensionPointIds: useCase.extensionPointIds ?? [],
     } as SemanticElement);
   }
@@ -439,6 +459,15 @@ export function migrateV3ToV4(
     };
   }
 
+  // Applied stereotypes (UML 2.5.1 §12.3) ride along on every element they were applied to.
+  for (const collection of [v3.packages, v3.definitions, v3.requirements, v3.verificationCases, v3.actors, v3.useCases, v3.relationships]) {
+    for (const source of Object.values(collection ?? {}) as Array<{ id: string; appliedStereotypeIds?: string[] }>) {
+      if (!source.appliedStereotypeIds?.length) continue;
+      const target = (v4.elements[source.id] ?? v4.relationships[source.id]) as { appliedStereotypeIds?: string[] } | undefined;
+      if (target) target.appliedStereotypeIds = [...source.appliedStereotypeIds];
+    }
+  }
+
   // Rebuild byType index
   for (const el of Object.values(v4.elements)) {
     if (!v4.indexes.byType[el.metaclass]) v4.indexes.byType[el.metaclass] = [];
@@ -490,7 +519,8 @@ export function migrateV3ToV4(
 
 export function serializeRepositoryV4(repo: SysmlRepositoryV4): string {
   // Deterministic sorting of keys
-  const sortRecord = <T extends { id: string }>(rec: Record<string, T>): Record<string, T> => {
+  const sortRecord = <T extends { id: string }>(recIn: Record<string, T> | undefined | null): Record<string, T> => {
+    const rec = recIn ?? {};
     const sortedKeys = Object.keys(rec).sort();
     const result: Record<string, T> = {};
     for (const key of sortedKeys) {
@@ -507,7 +537,7 @@ export function serializeRepositoryV4(repo: SysmlRepositoryV4): string {
     relationships: sortRecord(repo.relationships),
     diagrams: sortRecord(repo.diagrams),
     presentations: sortRecord(repo.presentations),
-    indexes: repo.indexes,
+    indexes: repo.indexes ?? { byType: {}, byDiagram: {}, byOwner: {} },
   };
 
   return JSON.stringify(canonical, null, 2);

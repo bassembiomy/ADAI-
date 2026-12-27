@@ -29,6 +29,8 @@ export type MetaclassKind =
   // Packages & Groups
   | 'Package'
   | 'Model'
+  | 'Profile'
+  | 'Stereotype'
   // Classifiers
   | 'Block'
   | 'InterfaceBlock'
@@ -69,6 +71,7 @@ export type MetaclassKind =
   | 'Activity'
   | 'ActivityPartition'
   | 'Interaction'
+  | 'StateMachine'
   // Diagrams
   | 'Diagram';
 

@@ -157,7 +157,7 @@ describe('structured C99 renderer', { timeout: 60_000 }, () => {
       '[SM_ST_REGION_A_IDX] = -1',
     );
     expect(safety).toContain(
-      'return SM_ERR_CONFIGURATION;',
+      'result = SM_ERR_CONFIGURATION;',
     );
   });
 
@@ -193,7 +193,7 @@ describe('structured C99 renderer', { timeout: 60_000 }, () => {
 
     expect(validation).toBeGreaterThan(-1);
     expect(rootEntry).toBeGreaterThan(validation);
-    expect(init).toContain('return SM_ERR_CONFIGURATION;');
+    expect(init).toContain('result = SM_ERR_CONFIGURATION;');
   });
 
   it('rejects invalid generated mapping metadata during initialization', () => {

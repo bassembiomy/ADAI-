@@ -139,7 +139,9 @@ console.log('Running windowsFileAssociation tests...');
   });
 
   assert.ok(regCallsWithIcon.some(args => args.includes('HKCU\\Software\\Classes\\ADIA.Project\\DefaultIcon') && args.includes('"C:\\Custom\\icon.ico"')));
-  assert.strictEqual(shellNotified, true);
+  // The shell notification (SHChangeNotify through powershell.exe) is sent only on Windows by design
+  // (registerAdiaAssociation checks process.platform === 'win32'); elsewhere it must not be attempted.
+  assert.strictEqual(shellNotified, process.platform === 'win32');
 
   console.log('All windowsFileAssociation tests PASSED successfully.');
 })().catch((err) => {

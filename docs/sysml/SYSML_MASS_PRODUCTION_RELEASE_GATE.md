@@ -9,6 +9,11 @@
 **CI:** `.github/workflows/sysml-mass-production-gate.yml`
 (`git diff --check`, `npm run test:sysml:full-release`,
 `npm run test:e2e:sysml`, `npm run build`).
+The Windows CI job sets `ADIA_TOOL_GATES_IN_LINUX_JOB=1` and hands four
+state-machine code activities to the `mass-production-gate-linux` job:
+`sanitizers`, `static-analysis`, `misra-analysis` and `target-compilation`.
+A local `npm run test:sysml:full-release` without the variable still requires
+them.
 
 `supported` is reserved for capabilities whose entire application lifecycle
 (create/edit/render/persist/delete/trace) is proven by this gate. There are no

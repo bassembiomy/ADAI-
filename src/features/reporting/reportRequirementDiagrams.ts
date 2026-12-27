@@ -1,7 +1,7 @@
 import type { SysmlRepository } from '../../engine/sysml/model';
 import { resolveDiagramPresentation, type DiagramPresentation } from '../../engine/sysml/presentationState';
 import { getRequirementsDiagramScope } from '../../engine/sysml/requirementsDiagramScope';
-import { computeBlockDisplayBounds } from '../../components/sysml/blockLayout';
+import { blockKeyword, computeBlockDisplayBounds } from '../../components/sysml/blockLayout';
 import type { BlockData, RelationshipData } from '../../types/sysml_types';
 import { diagramFrameLabel } from '../sysml/diagramFrame';
 import { requirementStatusColor } from '../sysml/requirementStatus';
@@ -90,7 +90,7 @@ function drawNode(block: BlockData, rect: DiagramRect, href?: string): string {
   const name = sysmlObjectLabel(block, isReq ? 'Requirement' : 'Block');
   const parts = [
     `<rect x="${x}" y="${y}" width="${width}" height="${height}" fill="${isReq ? REQ_FILL : BLOCK_FILL}" stroke="${isReq ? REQ_STROKE : NODE_STROKE}" stroke-width="1.2"/>`,
-    t(x + width / 2, y + 14, `«${block.stereotype || 'block'}»`, { size: 9, fill: META }),
+    t(x + width / 2, y + 14, blockKeyword({ stereotype: block.stereotype || 'block' }), { size: 9, fill: META }),
     ...wrapText(name, width - 12, 2).map((line, i) => t(x + width / 2, y + 28 + i * 13, line, { size: 11, weight: 700 })),
   ];
   const nameLines = Math.min(2, wrapText(name, width - 12, 2).length);

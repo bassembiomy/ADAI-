@@ -11786,6 +11786,8 @@
   "state": {
    "kind": "object",
    "keys": [
+    "clamp_held",
+    "clamp_now",
     "d_state",
     "i_state",
     "last_e",
@@ -11795,6 +11797,8 @@
   "initialState": {
    "kind": "object",
    "value": {
+    "clamp_held": 0,
+    "clamp_now": 0,
     "d_state": 0,
     "i_state": 0,
     "last_e": 0,
@@ -11807,8 +11811,13 @@
    "allowDynamicInputs": false,
    "allowDynamicOutputs": false,
    "evaluateDerivatives": true,
-   "updateDiscrete": false,
-   "discreteStateKeys": null,
+   "updateDiscrete": true,
+   "discreteStateKeys": [
+    "last_e",
+    "last_ed",
+    "clamp_now",
+    "clamp_held"
+   ],
    "zeroCrossing": false
   }
  },

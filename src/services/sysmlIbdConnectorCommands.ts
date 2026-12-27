@@ -2,7 +2,7 @@ import { v4 as uuidv4 } from 'uuid';
 import type { ConnectorUsage, SysmlRepository } from '../engine/sysml/model';
 import type { SysmlDiagnostic } from '../engine/sysml/validation';
 import { createIbdConnector } from '../engine/sysml/ibd';
-import { connectorEndKey, type ConnectorEnd } from '../engine/sysml/connectorEnds';
+import { connectorEndKey, valuePropertyOfSymbolId, type ConnectorEnd } from '../engine/sysml/connectorEnds';
 import { resolveOccurrenceKey } from '../engine/sysml/partOccurrences';
 import type { SysmlEditorCommand } from './sysmlCommandGateway';
 
@@ -27,6 +27,11 @@ export interface IbdEndpointSpec {
   path?: string[];
   /** Port id on the type of the last path property (or on the context Block for an empty path). */
   portId?: string;
+  /**
+   * The end is a value property (SysML 1.6 §8.3.2.3): a value property of the context Block (empty path) or of
+   * the type of the last path part. Mutually exclusive with `portId`.
+   */
+  propertyId?: string;
 }
 
 export interface CreateIbdConnectorIntent {
@@ -55,13 +60,20 @@ function failure(code: string, elementId: string, message: string): PathSpecOutc
 
 export function pathEndOf(spec: IbdEndpointSpec & { path: string[] }): ConnectorEnd {
   const portId = spec.portId ?? spec.portDefinitionId;
-  return { path: [...spec.path], ...(portId ? { portId } : {}) };
+  return { path: [...spec.path], ...(portId ? { portId } : {}), ...(spec.propertyId ? { propertyId: spec.propertyId } : {}) };
 }
 
 /** Turns the part the IBD shows (property id or path string) into the property path of a connector end. */
 export function toPathSpec(repo: SysmlRepository, contextId: string, spec: IbdEndpointSpec): PathSpecOutcome {
   const portId = spec.portId ?? spec.portDefinitionId;
   if (spec.path) return { ok: true, spec: { ...spec, path: [...spec.path] } };
+  if (spec.propertyId && (spec.occurrenceId == null || spec.occurrenceId === contextId)) {
+    const context = repo.definitions[contextId];
+    if (!context || context.kind !== 'block') {
+      return failure('ENDPOINT_OUTSIDE_IBD_CONTEXT', contextId, `Context Block ${contextId} does not exist in repository definitions.`);
+    }
+    return { ok: true, spec: { path: [], ...(portId ? { portId } : {}), propertyId: spec.propertyId } };
+  }
   const occurrenceId = spec.occurrenceId;
   if (occurrenceId == null || occurrenceId === contextId) {
     const context = repo.definitions[contextId];
@@ -74,7 +86,10 @@ export function toPathSpec(repo: SysmlRepository, contextId: string, spec: IbdEn
     return { ok: true, spec: { path: [], portId } };
   }
   const occurrence = resolveOccurrenceKey(repo, occurrenceId, contextId);
-  if (occurrence) return { ok: true, spec: { path: occurrence.path, ...(portId ? { portId } : {}) } };
+  if (occurrence) return { ok: true, spec: { path: occurrence.path, ...(portId ? { portId } : {}), ...(spec.propertyId ? { propertyId: spec.propertyId } : {}) } };
+  // The IBD shows a value property under its own presentation id (`sysSpeed`, `motor/speed`).
+  const valueSymbol = !portId && !spec.propertyId ? valuePropertyOfSymbolId(repo, contextId, occurrenceId) : undefined;
+  if (valueSymbol) return { ok: true, spec: { path: valueSymbol.end.path, propertyId: valueSymbol.end.propertyId } };
   if (resolveOccurrenceKey(repo, occurrenceId)) {
     return failure('ENDPOINT_OUTSIDE_IBD_CONTEXT', occurrenceId, `Part ${occurrenceId} does not belong to the active IBD context ${contextId}.`);
   }
@@ -102,7 +117,8 @@ export function buildCreatePathIbdConnectorCommand(
   if (!targetSpec.ok) return { ok: false, diagnostics: targetSpec.diagnostics };
   const source = pathEndOf(sourceSpec.spec);
   const target = pathEndOf(targetSpec.spec);
-  if (source.path.length === 0 && target.path.length === 0 && (intent.kind ?? 'assembly') === 'assembly') {
+  if (source.path.length === 0 && target.path.length === 0 && (intent.kind ?? 'assembly') === 'assembly'
+    && !(source.portId && target.portId) && !source.propertyId && !target.propertyId) {
     return {
       ok: false,
       diagnostics: [{

@@ -20,7 +20,7 @@ function remapEntity(entity: SysmlEntity, idMap: Map<string, string>): SysmlEnti
     const value = clone[field];
     if (typeof value === 'string' && idMap.has(value)) clone[field] = idMap.get(value);
   }
-  for (const field of ['verifiesRequirementIds', 'generalizationIds', 'extensionPointIds']) {
+  for (const field of ['verifiesRequirementIds', 'generalizationIds', 'extensionPointIds', 'subjectIds']) {
     const values = clone[field];
     if (Array.isArray(values)) clone[field] = values.map(value => typeof value === 'string' ? idMap.get(value) ?? value : value);
   }

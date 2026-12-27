@@ -1,4 +1,7 @@
+import { fractionOf, usesFixedPoint } from '../smFixedPoint';
 import type { ErrorItem } from '../../../types/sm_types';
+import { isSend } from '../smExpressions';
+import { allStateActions } from '../smStateActions';
 import { generateCArtifacts, modelHasDivision } from '../smCGenerator';
 import type { LegacyStateMachineModel } from '../smModel';
 import type { SemanticModel } from '../smSemanticModel';
@@ -135,6 +138,46 @@ export const generateAutosarCore = (
   }
   if (frontEnd.ir === undefined || errors.length > 0) return failure(swc, errors, warnings);
   const ir = frontEnd.ir;
+
+  // Every port, initial value and safe value of the component is a scalar.
+  if (usesFixedPoint(ir)) {
+    const named = Object.values(ir.variables).find((variable) => fractionOf(variable) > 0)?.name;
+    return failure(swc, [makeError(
+      'AUTOSAR_FIXED_POINT_UNSUPPORTED',
+      `${named === undefined ? 'A function' : `Variable '${named}'`} is fixed point: AUTOSAR output of a chart with fixed-point data is not generated.`,
+    )]);
+  }
+  const arrays = Object.values(ir.variables).filter((variable) => variable.dimensions !== undefined);
+  if (arrays.length > 0) {
+    return failure(swc, arrays.map((variable) => makeError(
+      'AUTOSAR_ARRAYS_UNSUPPORTED',
+      `Variable '${variable.name}' is an array: AUTOSAR output of a chart with arrays is not generated.`,
+    )), warnings);
+  }
+
+  const eventful = Object.values(ir.states).filter((state) => state.eventActions !== undefined
+    || allStateActions(state).some(isSend));
+  const sending = Object.values(ir.transitions).filter(
+    (transition) => [...transition.actions, ...(transition.conditionActions ?? [])].some(isSend),
+  );
+  if (eventful.length > 0 || sending.length > 0) {
+    return failure(swc, [...eventful.map((state) => state.name), ...sending.map((transition) => transition.id)].map((name) => makeError(
+      'AUTOSAR_EVENT_ACTIONS_UNSUPPORTED',
+      `'${name}' has an event action or sends an event: an AUTOSAR component has no RTE event port, and AUTOSAR output of event actions and send is not generated.`,
+    )), warnings);
+  }
+
+  // AUTOSAR components receive no UML signal / call events: they have no RTE event port for them, so a chart that
+  // relies on them cannot be generated faithfully. Time and change triggers are plain tick-driven conditions.
+  const eventTriggered = Object.values(ir.transitions).filter(
+    (transition) => transition.trigger?.kind === 'signal' || transition.trigger?.kind === 'call',
+  );
+  if (eventTriggered.length > 0) {
+    return failure(swc, eventTriggered.map((transition) => makeError(
+      'AUTOSAR_EVENT_TRIGGERS_UNSUPPORTED',
+      `Transition '${transition.id}' has a ${transition.trigger?.kind} trigger: AUTOSAR components have no RTE event port for UML signal / call events. Use a guard on an input or a change trigger instead.`,
+    )), warnings);
+  }
 
   const ports = deriveAutosarPorts(ir);
   if (ports.inputsWrittenByModel.length > 0) {

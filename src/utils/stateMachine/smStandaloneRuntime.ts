@@ -21,7 +21,8 @@ export const applyInputs = (
       ?? Object.values(runtime.ir.variables).find(
         (candidate) => candidate.name === reference,
       );
-    if (!variable) continue;
+    // An array is not a scalar input of the chart: nothing is stored.
+    if (!variable || variable.dimensions !== undefined) continue;
     runtime.data[variable.id] = coerceSemanticValue(input, variable.type);
   }
 };

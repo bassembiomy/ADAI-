@@ -221,6 +221,9 @@ function unindexEntity(store: NormalizedSysmlStore, id: string, entity: SysmlEnt
   if ('subjectId' in entity && typeof entity.subjectId === 'string') {
     removeFromIndex(indexes.subjectId, entity.subjectId, id);
   }
+  if ('subjectIds' in entity && Array.isArray(entity.subjectIds)) {
+    for (const subjectId of entity.subjectIds) removeFromIndex(indexes.subjectId, subjectId, id);
+  }
 
   // useCaseId
   if ('useCaseId' in entity && typeof entity.useCaseId === 'string') {
@@ -294,6 +297,9 @@ function indexEntity(
   // subjectId
   if ('subjectId' in entity && typeof entity.subjectId === 'string') {
     addToIndex(indexes.subjectId, entity.subjectId, id);
+  }
+  if ('subjectIds' in entity && Array.isArray(entity.subjectIds)) {
+    for (const subjectId of entity.subjectIds) addToIndex(indexes.subjectId, subjectId, id);
   }
 
   // useCaseId
@@ -774,7 +780,7 @@ export function projectNormalizedDiagram(
   // Helper to project a definition
   const projectDef = (def: SysmlDefinition | ActorDefinition | SubjectDefinition | UseCaseDefinition) => {
     const coords = coordinatesFor(def.id);
-    const dependencyKey = def.kind === 'block'
+    const dependencyKey = def.kind === 'block' || def.kind === 'interface'
       ? `${(def.properties ?? []).map(property => `${property.typeId}:${store.definitions.get(property.typeId)?.name ?? property.typeId}`).join('|')}::satisfies:${(satisfiedReqIdsBySource.get(def.id) ?? []).slice().sort().join('|')}`
       : undefined;
     const cached = entityCache.blocks.get(def.id);
@@ -812,6 +818,7 @@ export function projectNormalizedDiagram(
           kind: prop.kind,
           type: store.definitions.get(prop.typeId)?.name ?? prop.typeId,
           typeId: prop.typeId,
+          ...(prop.kind === 'flow' ? { direction: prop.direction ?? 'inout' } : {}),
           multiplicity: formatMultiplicityText(prop.multiplicity),
           unit: (prop as any).unit,
           dimension: (prop as any).dimension,
@@ -833,10 +840,27 @@ export function projectNormalizedDiagram(
         y: coords?.y ?? 0,
         width: coords?.width ?? 140,
         height: coords?.height ?? 80,
-        properties: [],
-        operations: [],
-        constraints: [],
-        ports: [],
+        // An InterfaceBlock's flow properties (SysML 1.6 §9.3.2.7).
+        properties: def.kind === 'interface'
+          ? (def.properties ?? []).map(prop => ({
+              id: prop.id,
+              name: prop.name,
+              kind: prop.kind,
+              direction: prop.direction ?? 'inout',
+              type: store.definitions.get(prop.typeId)?.name ?? prop.typeId,
+              typeId: prop.typeId,
+              multiplicity: formatMultiplicityText(prop.multiplicity),
+            }))
+          : [],
+        operations: def.kind === 'interface' ? def.operations ?? [] : [],
+        constraints: def.kind === 'interface' ? def.constraints ?? [] : [],
+        // The ProxyPorts of an InterfaceBlock (SysML 1.6 §9.3.2.10).
+        ports: def.kind === 'interface'
+          ? (def.ports ?? []).map(p => ({
+              id: p.id, name: p.name, direction: p.direction, type: p.typeId, kind: p.kind, isConjugated: p.isConjugated,
+              multiplicity: formatMultiplicityText(p.multiplicity),
+            }))
+          : [],
       };
     }
     entityCache.blocks.set(def.id, { entity: def, coords, dependencyKey, result });
@@ -863,6 +887,7 @@ export function projectNormalizedDiagram(
       assignedTo: req.owner,
       source: req.source,
       rationale: req.rationale,
+      attachedFiles: req.attachments,
       version: req.version,
       baselineId: req.baselineId,
       x: coords?.x ?? 0,
@@ -1206,6 +1231,23 @@ export function projectNormalizedDiagram(
         height: coords?.height ?? 100,
       });
     }
+  }
+
+  // UML 2.5.1 §12.3: applied stereotypes ride along on every classifier-like symbol and package (names, in
+  // application order), as in projectLegacyDiagram. Symbols may be cached entity projections, so the field is
+  // set or cleared on every pass.
+  const stereotypeNames = (ids: readonly string[] | undefined): string[] => (ids ?? []).flatMap(id => {
+    const definition = store.definitions.get(id);
+    return definition?.kind === 'stereotype' ? [definition.name] : [];
+  });
+  for (const block of blocks) {
+    const element = (store.definitions.get(block.id) ?? store.requirements.get(block.id) ?? store.verificationCases?.get(block.id)) as { appliedStereotypeIds?: string[] } | undefined;
+    const names = stereotypeNames(element?.appliedStereotypeIds);
+    if (names.length) block.appliedStereotypes = names; else delete block.appliedStereotypes;
+  }
+  for (const pkg of packages) {
+    const names = stereotypeNames((store.packages.get(pkg.id) as { appliedStereotypeIds?: string[] } | undefined)?.appliedStereotypeIds);
+    if (names.length) pkg.appliedStereotypes = names; else delete pkg.appliedStereotypes;
   }
 
   return { packages, blocks, relationships, parts, connectors };

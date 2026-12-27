@@ -1,13 +1,16 @@
 import type { SysmlRepositoryV4, SemanticElement, SemanticRelationship, Diagram, ItemFlow } from '../../engine/sysml/domain';
 import type { SysmlCommand } from '../../engine/sysml/commands/types';
+import { EXTENDABLE_METACLASSES, metaclassAncestry } from '../../engine/sysml/stereotypes';
 import { friendlySysmlKind, resolveSysmlReferenceLabel, sysmlObjectLabel } from './sysmlDisplayLabel';
 
 export interface InspectorField {
   key: string;
   label: string;
   value: unknown;
-  /** `stringList`: an ordered list of free-text entries, edited one per line. */
-  valueType: 'string' | 'number' | 'boolean' | 'select' | 'multiSelect' | 'stringList' | 'expression';
+  /** `stringList`: an ordered list of free-text entries, edited one per line. `exposePicker`: a View's exposed elements, chosen from the whole model in a dialog (value: ids; `options`: the current ones). */
+  valueType: 'string' | 'number' | 'boolean' | 'select' | 'multiSelect' | 'stringList' | 'expression' | 'exposePicker';
+  /** Hint shown in an empty free-text / list field. */
+  placeholder?: string;
   mode: 'editable' | 'readOnly';
   readOnlyReason?: string;
   referenceWarning?: string;
@@ -47,9 +50,9 @@ export interface InspectorSelection {
  * dropdown choices invalid, so the gateway rejected them and the selection
  * appeared not to work.
  */
-type ReferencePurpose = 'owner' | 'type' | 'endpoint' | 'unit' | 'quantityKind' | 'stakeholder' | 'requirement' | 'any';
+type ReferencePurpose = 'owner' | 'type' | 'endpoint' | 'unit' | 'quantityKind' | 'stakeholder' | 'requirement' | 'viewpoint' | 'any';
 
-const OWNER_METACLASSES = new Set(['Model', 'Package', 'Block']);
+const OWNER_METACLASSES = new Set(['Model', 'Package', 'Profile', 'Block']);
 const TYPE_METACLASSES = new Set([
   'Block', 'InterfaceBlock', 'ConstraintBlock', 'AssociationBlock', 'FlowSpecification',
   'DataType', 'ValueType', 'Enumeration', 'Signal',
@@ -87,6 +90,8 @@ function referenceOptions(repository: SysmlRepositoryV4, purpose: ReferencePurpo
       if (purpose === 'quantityKind') return element.metaclass === 'QuantityKind';
       if (purpose === 'stakeholder') return element.metaclass === 'Stakeholder';
       if (purpose === 'requirement') return element.metaclass === 'Requirement';
+      if (purpose === 'viewpoint') return element.metaclass === 'Viewpoint';
+      if (selfId && element.id === selfId) return false;
       return element.metaclass !== 'Diagram';
     })
     .map(value => ({ label: sysmlObjectLabel(value), value: value.id }));
@@ -112,6 +117,40 @@ function referenceFieldMetadata(
   return {
     options,
     referenceWarning: hasMissingReference ? 'Referenced element is unavailable' : undefined,
+  };
+}
+
+/** Metaclasses whose elements carry applied stereotypes (the gateway can store them on these). */
+const STEREOTYPE_HOST_METACLASSES = new Set(EXTENDABLE_METACLASSES.filter(name => !['Element', 'Classifier', 'Class', 'Relationship'].includes(name)));
+
+/**
+ * UML 2.5.1 §12.3 "Applied stereotypes": a checkbox list of the Stereotypes whose extended metaclasses cover the element's
+ * metaclass (plus any already applied, so a stale one can be unchecked). Offered only on elements that can carry them.
+ */
+function appliedStereotypesField(
+  repository: SysmlRepositoryV4,
+  host: { id: string; metaclass: string; appliedStereotypeIds?: string[] },
+  toCommand: (ids: string[]) => SysmlCommand,
+): InspectorField | null {
+  if (!STEREOTYPE_HOST_METACLASSES.has(host.metaclass) && !(host as { sourceId?: string }).sourceId) return null;
+  const ancestry = new Set(metaclassAncestry(host.metaclass));
+  const applied = host.appliedStereotypeIds ?? [];
+  const options = Object.values(repository.elements)
+    .filter(element => element.metaclass === 'Stereotype')
+    .filter(element => applied.includes(element.id)
+      || ((element as { extendedMetaclasses?: string[] }).extendedMetaclasses ?? []).some(name => ancestry.has(name)))
+    .map(element => ({ label: sysmlObjectLabel(element), value: element.id }));
+  for (const id of applied) {
+    if (!options.some(option => option.value === id)) options.push({ label: resolveSysmlReferenceLabel(repository, id, 'Stereotype'), value: id });
+  }
+  return {
+    key: 'appliedStereotypeIds',
+    label: 'Applied stereotypes',
+    value: applied,
+    valueType: 'multiSelect',
+    mode: 'editable',
+    options,
+    toCommand: (val) => toCommand(Array.isArray(val) ? val.map(String) : []),
   };
 }
 
@@ -162,15 +201,30 @@ function buildElementSchema(element: SemanticElement, repository: SysmlRepositor
   const fields: InspectorField[] = [];
   const actions: InspectorAction[] = [];
 
-  // Metaclass (Read-only)
-  fields.push({
-    key: 'metaclass',
-    label: 'Metaclass',
-    value: element.metaclass,
-    valueType: 'string',
-    mode: 'readOnly',
-    readOnlyReason: 'Metaclass cannot be mutated in place.',
-  });
+  // Metaclass: a Block and an InterfaceBlock convert into each other (Cameo "Convert To"); every other metaclass is read-only.
+  const convertible = element.metaclass === 'Block' || element.metaclass === 'InterfaceBlock';
+  fields.push(convertible
+    ? {
+        key: 'metaclass',
+        label: 'Metaclass',
+        value: element.metaclass,
+        valueType: 'select',
+        mode: 'editable',
+        options: [{ label: 'Block', value: 'Block' }, { label: 'InterfaceBlock', value: 'InterfaceBlock' }],
+        toCommand: (val) => ({
+          type: 'ConvertElementKind',
+          elementId: element.id,
+          targetMetaclass: String(val) === 'InterfaceBlock' ? 'InterfaceBlock' : 'Block',
+        }),
+      }
+    : {
+        key: 'metaclass',
+        label: 'Metaclass',
+        value: element.metaclass,
+        valueType: 'string',
+        mode: 'readOnly',
+        readOnlyReason: 'Metaclass cannot be mutated in place.',
+      });
 
   // Name (Editable)
   fields.push({
@@ -220,11 +274,12 @@ function buildElementSchema(element: SemanticElement, repository: SysmlRepositor
       value: el.typeId,
       valueType: 'select',
       mode: 'editable',
-      ...referenceFieldMetadata(repository, [el.typeId], 'Type', false, 'type'),
+      // A part or reference property may be left untyped (a warning, not an error): None clears the type.
+      ...referenceFieldMetadata(repository, el.typeId ? [el.typeId] : [], 'Type', element.metaclass === 'PartProperty' || element.metaclass === 'ReferenceProperty', 'type'),
       toCommand: (val) => ({
         type: 'UpdateElement',
         elementId: element.id,
-        patch: { typeId: String(val) },
+        patch: { typeId: val ? String(val) : '' },
       }),
     });
   }
@@ -310,7 +365,7 @@ function buildElementSchema(element: SemanticElement, repository: SysmlRepositor
     fields.push(multiPicker('concernIds', 'Concern Requirements', 'requirement', 'Requirement'));
     fields.push(stringListField('concerns', 'Concerns (free text)', el.concerns, trimmedLines));
     fields.push(stringListField('languages', 'Languages', el.languages, trimmedLines));
-    fields.push(stringListField('presentation', 'Presentation', el.presentation, trimmedLines));
+    fields.push({ ...stringListField('presentation', 'Presentation', el.presentation, trimmedLines), placeholder: 'One per line: bdd, ibd, requirements, useCase, sequence, activity, stateMachine, package' });
     fields.push({
       key: 'methodText', label: 'Method', value: el.methodText ?? '', valueType: 'string', mode: 'editable',
       toCommand: (val) => ({ type: 'UpdateElement', elementId: element.id, patch: { methodText: String(val) || undefined } as any }),
@@ -319,21 +374,30 @@ function buildElementSchema(element: SemanticElement, repository: SysmlRepositor
   if (element.metaclass === 'Stakeholder') {
     fields.push(stringListField('concerns', 'Concerns', el.concerns, trimmedLines));
   }
+  if (element.metaclass === 'Stereotype') {
+    // UML 2.5.1 §12.3.3: the metaclasses this Stereotype extends decide which elements may apply it.
+    const extended: string[] = Array.isArray(el.extendedMetaclasses) ? el.extendedMetaclasses : [];
+    fields.push({
+      key: 'extendedMetaclasses', label: 'Extended metaclasses', value: extended, valueType: 'multiSelect', mode: 'editable',
+      options: [...EXTENDABLE_METACLASSES, ...extended.filter(name => !EXTENDABLE_METACLASSES.includes(name))].map(name => ({ label: name, value: name })),
+      toCommand: (val) => ({ type: 'UpdateElement', elementId: element.id, patch: { extendedMetaclasses: Array.isArray(val) ? val.map(String) : [] } as any }),
+    });
+  }
   if (element.metaclass === 'View') {
-    // The Viewpoint is derived from «conform» (single source of truth); it is changed by drawing/deleting that relationship.
+    // The Viewpoint and the exposed elements are the View's «conform» / «expose» relationships; the panel edits them as one step each.
     const relationshipsOf = (kind: string) => Object.values(repository.relationships)
       .filter(rel => (rel.customProperties as { sourceKind?: string } | undefined)?.sourceKind === kind && rel.sourceId === element.id);
     const conformTargets = relationshipsOf('conform').map(rel => rel.targetId);
     fields.push({
-      key: 'viewpoint', label: 'Viewpoint', value: conformTargets[0] ?? '', valueType: 'select', mode: 'readOnly',
-      readOnlyReason: 'Derived from the «conform» relationship.',
-      ...referenceFieldMetadata(repository, conformTargets, 'Viewpoint', true),
+      key: 'viewpoint', label: 'Viewpoint', value: conformTargets[0] ?? '', valueType: 'select', mode: 'editable',
+      ...referenceFieldMetadata(repository, conformTargets, 'Viewpoint', true, 'viewpoint'),
+      toCommand: (val) => ({ type: 'SetViewViewpoint', viewId: element.id, viewpointId: val ? String(val) : null }),
     });
     const exposed = relationshipsOf('expose').map(rel => rel.targetId);
     fields.push({
-      key: 'exposes', label: 'Exposes', value: exposed, valueType: 'multiSelect', mode: 'readOnly',
-      readOnlyReason: 'Derived from «expose» relationships.',
-      ...referenceFieldMetadata(repository, exposed, 'Element'),
+      key: 'exposes', label: 'Exposes', value: exposed, valueType: 'exposePicker', mode: 'editable',
+      options: exposed.map(id => ({ value: id, label: sysmlObjectLabel(repository.elements[id] ?? repository.diagrams?.[id] ?? { id } as any, id) })),
+      toCommand: (val) => ({ type: 'SetViewExposes', viewId: element.id, elementIds: Array.isArray(val) ? val.map(String) : [] }),
     });
   }
 
@@ -431,6 +495,9 @@ function buildElementSchema(element: SemanticElement, repository: SysmlRepositor
       }),
     });
   }
+
+  const stereotypesField = appliedStereotypesField(repository, el, ids => ({ type: 'UpdateElement', elementId: element.id, patch: { appliedStereotypeIds: ids } as any }));
+  if (stereotypesField) fields.push(stereotypesField);
 
   // Delete Action
   actions.push({
@@ -551,6 +618,22 @@ function buildRelationshipSchema(relationship: SemanticRelationship, repository:
   }
 
   // Connector ends
+  // An association end names its role (V3 `sourceRole`); a connector end references a role element.
+  if (relationship.sourceEnd && 'role' in relationship.sourceEnd && !('roleId' in relationship.sourceEnd)) {
+    fields.push({
+      key: 'sourceEndRole',
+      label: 'Source End Role',
+      value: relationship.sourceEnd.role ?? '',
+      valueType: 'string',
+      mode: 'editable',
+      toCommand: (val) => ({
+        type: 'UpdateRelationship',
+        relationshipId: relationship.id,
+        patch: { sourceRole: String(val) || undefined } as any,
+      }),
+    });
+  }
+
   if (relationship.sourceEnd && 'roleId' in relationship.sourceEnd) {
     const end = relationship.sourceEnd;
     fields.push({
@@ -564,6 +647,22 @@ function buildRelationshipSchema(relationship: SemanticRelationship, repository:
         type: 'UpdateRelationship',
         relationshipId: relationship.id,
         patch: { sourceEnd: { ...end, roleId: String(val) } },
+      }),
+    });
+  }
+
+  // An association end names its role (V3 `targetRole`); a connector end references a role element.
+  if (relationship.targetEnd && 'role' in relationship.targetEnd && !('roleId' in relationship.targetEnd)) {
+    fields.push({
+      key: 'targetEndRole',
+      label: 'Target End Role',
+      value: relationship.targetEnd.role ?? '',
+      valueType: 'string',
+      mode: 'editable',
+      toCommand: (val) => ({
+        type: 'UpdateRelationship',
+        relationshipId: relationship.id,
+        patch: { targetRole: String(val) || undefined } as any,
       }),
     });
   }
@@ -583,6 +682,11 @@ function buildRelationshipSchema(relationship: SemanticRelationship, repository:
         patch: { targetEnd: { ...end, roleId: String(val) } },
       }),
     });
+  }
+
+  if (!isConnector) {
+    const stereotypesField = appliedStereotypesField(repository, relationship as any, ids => ({ type: 'UpdateRelationship', relationshipId: relationship.id, patch: { appliedStereotypeIds: ids } as any }));
+    if (stereotypesField) fields.push(stereotypesField);
   }
 
   // Delete Action

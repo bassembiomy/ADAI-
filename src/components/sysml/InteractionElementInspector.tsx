@@ -4,6 +4,7 @@ import { FRAGMENT_OPERATORS, MESSAGE_SORTS, MESSAGE_SORT_LABELS, blockOperations
 import type { SysmlCommandResult, SysmlEditorCommand } from '../../services/sysmlCommandGateway';
 import {
   LIFELINE_CANDIDATE_GROUP_LABELS,
+  buildRemoveExecutionSpecificationCommand,
   buildRemoveFragmentCommand,
   buildRemoveInteractionConstraintCommand,
   buildUpdateInteractionConstraintCommand,
@@ -15,6 +16,7 @@ import {
   buildSetFragmentOperatorCommand,
   buildSetLifelineRepresentsCommand,
   buildSetOperandGuardCommand,
+  buildUpdateExecutionSpecificationCommand,
   buildUpdateInteractionMessageCommand,
   buildUpdateInteractionUseCommand,
   listLifelineCandidates,
@@ -230,6 +232,39 @@ export function InteractionElementInspector({ repository, elementId, onExecute }
         </div>
         {text('arguments', use.arguments ?? '', value => run(buildUpdateInteractionUseCommand(repository, { interactionId, useId: elementId, arguments: value }), 'The arguments could not be changed.'), 'Arguments')}
         {deleteButton(buildRemoveInteractionUseCommand(repository, { interactionId, useId: elementId }), 'Delete Ref Frame')}
+      </>
+    );
+  } else if (found.elementKind === 'executionSpecification') {
+    const spec = (interaction.executionSpecifications ?? []).find(candidate => candidate.id === elementId)!;
+    title = 'Execution Specification';
+    // Any message of the interaction is a time position, in diagram order.
+    const touching = sequence;
+    const lifeline = interaction.lifelines.find(candidate => candidate.id === spec.lifelineId);
+    body = (
+      <>
+        <p className="text-xs text-[#aaa]">On {lifeline?.name?.trim() || 'a lifeline'}.</p>
+        {text('name', spec.name ?? '', value => run(buildRenameInteractionElementCommand(repository, { interactionId, elementId, name: value }), 'The name could not be changed.'), 'Name')}
+        <div>
+          <label className={labelClass}>Starts at</label>
+          <select data-help-feature="ui:sysml/InteractionElementInspector:execution-start" data-help-source="src/components/sysml/InteractionElementInspector.tsx"
+            aria-label="Execution starts at" className={fieldClass} value={spec.startMessageId ?? ''}
+            onChange={event => run(buildUpdateExecutionSpecificationCommand(repository, { interactionId, executionSpecificationId: elementId, startMessageId: event.target.value || null }), 'The start could not be changed.')}
+          >
+            <option value="">(start of the lifeline)</option>
+            {touching.map(entry => <option key={entry.id} value={entry.id}>{messageSentence(repository, interactionId, entry.id)}</option>)}
+          </select>
+        </div>
+        <div>
+          <label className={labelClass}>Finishes at</label>
+          <select data-help-feature="ui:sysml/InteractionElementInspector:execution-finish" data-help-source="src/components/sysml/InteractionElementInspector.tsx"
+            aria-label="Execution finishes at" className={fieldClass} value={spec.finishMessageId ?? ''}
+            onChange={event => run(buildUpdateExecutionSpecificationCommand(repository, { interactionId, executionSpecificationId: elementId, finishMessageId: event.target.value || null }), 'The finish could not be changed.')}
+          >
+            <option value="">(none)</option>
+            {touching.map(entry => <option key={entry.id} value={entry.id}>{messageSentence(repository, interactionId, entry.id)}</option>)}
+          </select>
+        </div>
+        {deleteButton(buildRemoveExecutionSpecificationCommand(repository, { interactionId, executionSpecificationId: elementId }), 'Delete Execution Specification')}
       </>
     );
   } else if (found.elementKind === 'constraint') {

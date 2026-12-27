@@ -4,7 +4,7 @@ import { buildScenarioEntries, renderScenariosSection } from './scenariosSection
 
 function model(): SysmlRepository {
   const repo = createEmptyRepository();
-  repo.useCases = { uc1: { id: 'uc1', kind: 'useCase', name: 'Drive', namespace: [], ownerId: 'model', subjectId: undefined } } as any;
+  repo.useCases = { uc1: { id: 'uc1', kind: 'useCase', name: 'Drive', namespace: [], ownerId: 'model', subjectIds: [] } } as any;
   repo.requirements.req1 = { id: 'req1', name: 'Starts', kind: 'requirement', namespace: [], requirementId: 'REQ-1', text: 't', status: 'approved', version: '1', priority: 'high', risk: 'low' } as any;
   repo.definitions.main = {
     id: 'main', kind: 'interaction', name: 'Start <Engine>', namespace: [], ownerId: 'uc1',

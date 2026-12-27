@@ -14,6 +14,8 @@ import type { DiagramPresentationInput } from '../../engine/sysml/presentationSt
 import type { StateMachineExplorerSnapshot } from './adapters/stateMachineExplorerAdapter';
 import { getElementKindLabel } from './modelExplorerCapabilities';
 import { diagramMemberIds } from './diagramTreeContext';
+import { MAIN_STATE_MACHINE_ID } from '../../utils/stateMachine/smRootRegion';
+import { appliedStereotypeNames } from '../../engine/sysml/stereotypes';
 import { friendlySysmlKind, hasSysmlReference, resolveSysmlReferenceLabel, sysmlObjectLabel } from '../sysml/sysmlDisplayLabel';
 import type {
   ModelPillar,
@@ -163,6 +165,15 @@ const pillarOrder: Array<[ModelPillar, string]> = [
   ['parametric', 'Parametric'],
   ['requirements', 'Requirements'],
 ];
+
+/** «Hardware» (Cameo comma form for several) for the stereotypes an element applies; undefined when none. */
+const appliedStereotypeLabel = (repo: SysmlRepository, element: { appliedStereotypeIds?: string[]; kind?: string; stereotype?: string } | undefined): string | undefined => {
+  const names = [
+    ...(element?.kind === 'package' && element.stereotype === 'profile' ? ['profile'] : []),
+    ...appliedStereotypeNames(repo, element?.appliedStereotypeIds),
+  ];
+  return names.length ? `«${names.join(', ')}»` : undefined;
+};
 
 const pillarForSysmlKind = (kind: string): ModelPillar => {
   if (kind === 'requirement' || kind === 'verificationCase') return 'requirements';
@@ -370,6 +381,14 @@ function registerInteractionContent(
       leaf(parent, constraint.id, 'interactionConstraint', constraint.kind === 'duration' ? 'Duration constraint' : 'Time constraint', constraint.expression.trim() ? `{${constraint.expression.trim()}}` : undefined);
     }
   }
+  const executionSpecifications = def.executionSpecifications ?? [];
+  if (executionSpecifications.length > 0) {
+    const parent = group('executionSpecifications', 'Execution specifications');
+    for (const spec of executionSpecifications) {
+      const lifeline = lifelines.find((candidate: any) => candidate.id === spec.lifelineId);
+      leaf(parent, spec.id, 'executionSpecification', spec.name?.trim() || 'Execution specification', lifeline ? `on ${lifeline.name?.trim() || 'lifeline'}` : undefined);
+    }
+  }
   const invariants = def.stateInvariants ?? [];
   if (invariants.length > 0) {
     const parent = group('invariants', 'State invariants');
@@ -415,6 +434,41 @@ function sourcelessUnownedRelationships(input: UnifiedExplorerInput, store: Norm
   }
   sourcelessRelationshipCache.set(store, { revision: store.revision, relationships });
   return relationships;
+}
+
+/**
+ * State-machine diagrams are owned views: the root diagram hangs directly below Behavior, while nested diagrams stay
+ * under their Region. A lazy tree (`expanded` given) registers only those whose parent row is open.
+ */
+function registerStateMachineDiagrams(
+  nodes: Record<string, ModelTreeNode>,
+  input: UnifiedExplorerInput,
+  expanded?: ReadonlySet<string>,
+) {
+  const behaviorId = 'project:pillar:behavior';
+  for (const diagram of input.stateMachine.diagrams ?? []) {
+    const isRootDiagram = diagram.ownerId === 'root' || diagram.contextRegionId === 'root';
+    const regionNodeId = `sm:region:${diagram.contextRegionId}`;
+    if (expanded && !isRootDiagram && !nodes[regionNodeId]) continue;
+    const parentNodeId = !isRootDiagram && nodes[regionNodeId] ? regionNodeId : behaviorId;
+    if (expanded && !expanded.has(parentNodeId)) {
+      if (nodes[parentNodeId]) nodes[parentNodeId].hasChildren = true;
+      continue;
+    }
+    register(nodes, {
+      nodeId: `sm:diagram:${diagram.id}`,
+      semanticId: diagram.id,
+      domain: 'stateMachine',
+      kind: 'diagram',
+      label: diagram.name,
+      secondaryLabel: '[State Machine]',
+      diagramId: diagram.id,
+      parentNodeId,
+      ownerSemanticId: diagram.ownerId || 'root',
+      childNodeIds: [],
+      hasChildren: false,
+    });
+  }
 }
 
 function buildLazyStoreProjection(
@@ -499,6 +553,8 @@ function buildLazyStoreProjection(
       }
     }
 
+    const appliedLabel = appliedStereotypeLabel(input.sysml, entity);
+    if (appliedLabel) secondaryLabel = secondaryLabel ? `${appliedLabel} ${secondaryLabel}` : appliedLabel;
     register(nodes, {
       nodeId: sysmlNodeId(id),
       semanticId: id,
@@ -696,7 +752,7 @@ function buildLazyStoreProjection(
   // 3. State machine handling
   const rootLayer = input.stateMachine.layers.find(layer => layer.id === 'root') ?? input.stateMachine.layers[0];
   const behaviorId = 'project:pillar:behavior';
-  const machineId = 'sm:machine:main';
+  const machineId = MAIN_STATE_MACHINE_ID;
   if (rootLayer) {
     if (expanded.has(behaviorId)) {
       register(nodes, {
@@ -771,6 +827,8 @@ function buildLazyStoreProjection(
       projectLayer(rootLayer.id, machineId);
     }
   }
+
+  registerStateMachineDiagrams(nodes, input, expanded);
 
   registerExternalModels(nodes, input);
 
@@ -905,7 +963,7 @@ export function buildUnifiedModelProjection(input: UnifiedExplorerInput): ModelT
             const typeName = resolveSysmlReferenceLabel(input.sysml, resolvedPort.definition.typeId, 'Type');
             return `: ${typeName} · ${resolvedPort.effectiveDirection}`;
           })()
-        : undefined,
+        : appliedStereotypeLabel(input.sysml, item),
       badges: item.kind === 'port' && resolvedPort && !hasSysmlReference(input.sysml, resolvedPort.definition.typeId)
         ? [{ kind: 'warning', label: 'Unresolved type' }] : undefined,
       parentNodeId: parentNode,
@@ -1090,7 +1148,7 @@ export function buildUnifiedModelProjection(input: UnifiedExplorerInput): ModelT
 
   const rootLayer = input.stateMachine.layers.find(layer => layer.id === 'root') ?? input.stateMachine.layers[0];
   const behaviorId = 'project:pillar:behavior';
-  const machineId = 'sm:machine:main';
+  const machineId = MAIN_STATE_MACHINE_ID;
   if (rootLayer) {
     register(nodes, {
       nodeId: machineId,
@@ -1158,25 +1216,7 @@ export function buildUnifiedModelProjection(input: UnifiedExplorerInput): ModelT
     projectLayer(rootLayer.id, machineId);
   }
 
-  // State-machine diagrams are owned views: the root diagram hangs directly
-  // below Behavior, while nested diagrams stay under their Region.
-  for (const diagram of input.stateMachine.diagrams ?? []) {
-    const isRootDiagram = diagram.ownerId === 'root' || diagram.contextRegionId === 'root';
-    const regionNodeId = `sm:region:${diagram.contextRegionId}`;
-    register(nodes, {
-      nodeId: `sm:diagram:${diagram.id}`,
-      semanticId: diagram.id,
-      domain: 'stateMachine',
-      kind: 'diagram',
-      label: diagram.name,
-      secondaryLabel: '[State Machine]',
-      diagramId: diagram.id,
-      parentNodeId: !isRootDiagram && nodes[regionNodeId] ? regionNodeId : behaviorId,
-      ownerSemanticId: diagram.ownerId || 'root',
-      childNodeIds: [],
-      hasChildren: false,
-    });
-  }
+  registerStateMachineDiagrams(nodes, input);
 
   registerExternalModels(nodes, input);
 

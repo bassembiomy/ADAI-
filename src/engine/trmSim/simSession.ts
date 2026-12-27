@@ -3,6 +3,7 @@ import { createAppSimulationSession, setSessionVariableValue, stepAppSimulationS
 import type { AppSimulationSession } from '../../utils/stateMachine/smAppAdapter';
 import { XbridgesEngine } from '../xbridges/XbridgesEngine';
 import { Solvers } from '../xbridges/Solvers';
+import { liveStep } from '../xbridges/liveStep';
 import { BLOCK_LIBRARY } from '../xbridges/BlockDefinitions';
 import { VLabPhysicsEngine } from '../vlab/vlabPhysics';
 import { scalarSample } from '../vlab/vlabScopeRead';
@@ -22,7 +23,13 @@ export interface SimEngineSession {
   step(t: number, dt: number): SimDiagnostic | null;
   signalInfo(target: string): SimSignalInfo;
 }
-export interface SimSessionRequest { observe: string[]; drive: string[]; step: number }
+export interface SimSessionRequest {
+  observe: string[]; drive: string[]; step: number;
+  /** X-Bridges: a solver of the live dispatch and its engine options. Without it the session steps with RK4. */
+  solver?: string; solverOptions?: Record<string, unknown>;
+  /** V-Lab: the solver configuration of the canvas. */
+  vlabConfiguration?: ConstructorParameters<typeof VLabPhysicsEngine>[0];
+}
 /** Source of one engine: the state machine model, or a canvas of nodes and edges. */
 export type SimSessionSource = any;
 
@@ -62,7 +69,8 @@ const dedupe = (list: string[]): string[] => [...new Set(list)];
 const DISCRETE_VAR = /^(bool|u?int\d*)$/;
 
 function createSmSession(model: any, request: SimSessionRequest): { session: SimEngineSession | null; diagnostics: SimDiagnostic[] } {
-  const varType = new Map<string, string>((model?.variables ?? []).map((v: any) => [v.id, String(v.type)]));
+  const varType = new Map<string, string>((model?.variables ?? []).map((v: any) => [v.id, v.fractionLength ? 'fixed' : String(v.type)]));
+  const arrayIds = new Set<string>((model?.variables ?? []).filter((v: any) => v.size !== undefined).map((v: any) => v.id));
   const stateIds = new Set<string>((model?.states ?? []).map((s: any) => s.id));
   const diagnostics: SimDiagnostic[] = [];
   const driveIds = new Map<string, string>();
@@ -74,6 +82,8 @@ function createSmSession(model: any, request: SimSessionRequest): { session: Sim
       diagnostics.push({ code: 'UNSUPPORTED_TARGET', message: `stimulus target "${raw}" is not a state machine variable`, target: raw });
     } else if (!varType.has(p.id)) {
       diagnostics.push({ code: 'UNKNOWN_TARGET', message: `variable "${p.id}" is not in the model`, target: raw });
+    } else if (arrayIds.has(p.id)) {
+      diagnostics.push({ code: 'UNSUPPORTED_TARGET', message: `variable "${p.id}" is an array; a stimulus drives one value`, target: raw });
     } else driveIds.set(raw, p.id);
   }
   for (const raw of dedupe(request.observe)) {
@@ -83,6 +93,8 @@ function createSmSession(model: any, request: SimSessionRequest): { session: Sim
         diagnostics.push({ code: 'UNSUPPORTED_TARGET', message: `observe target "${raw}" is not supported`, target: raw });
       } else if (!varType.has(parsed.id)) {
         diagnostics.push({ code: 'UNKNOWN_TARGET', message: `variable "${parsed.id}" is not in the model`, target: raw });
+      } else if (arrayIds.has(parsed.id)) {
+        diagnostics.push({ code: 'UNSUPPORTED_TARGET', message: `variable "${parsed.id}" is an array; an observation reads one value`, target: raw });
       } else observed.set(raw, { kind: 'var', id: parsed.id });
     } else if (raw.startsWith('sim:')) {
       diagnostics.push({ code: 'UNSUPPORTED_TARGET', message: `observe target "${raw}" is not supported`, target: raw });
@@ -234,6 +246,7 @@ function createXbSession(source: { canvas: string; nodes: any[]; edges?: any[] }
   let engine: XbridgesEngine;
   try {
     engine = new XbridgesEngine({ blocks, connections } as any);
+    if (request.solverOptions) engine.options = { ...(engine.options ?? {}), ...request.solverOptions } as typeof engine.options;
   } catch (e) {
     return { session: null, diagnostics: [{ code: 'RUNTIME_ERROR', message: errMsg(e) }] };
   }
@@ -300,7 +313,10 @@ function createXbSession(source: { canvas: string; nodes: any[]; edges?: any[] }
     },
     step(t, dt) {
       try {
-        Solvers.stepRK4(engine, t, dt);
+        if (!request.solver) Solvers.stepRK4(engine, t, dt);
+        else if (!liveStep(engine, request.solver, t, dt)) {
+          return { code: 'RUNTIME_ERROR', message: engine.diagnostics.filter(d => d.severity === 'error').map(d => d.message).join('; ') || `solver ${request.solver} failed` };
+        }
         engine.computeOutputs(t + dt);
       } catch (e) {
         return { code: 'RUNTIME_ERROR', message: errMsg(e) };
@@ -370,7 +386,7 @@ function createVlabSession(source: { canvas: string; nodes: any[]; edges?: any[]
   }
   if (diagnostics.length > 0) return { session: null, diagnostics };
 
-  const engine = new VLabPhysicsEngine();
+  const engine = new VLabPhysicsEngine(request.vlabConfiguration ?? null);
   const probeEdges = probes.map((p, i) => ({
     id: `__trm_probe_e_${i}`, source: p.blockId, sourceHandle: p.portId + '_s', target: p.probeId, targetHandle: 'in1_t',
   }));

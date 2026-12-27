@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { closeWelcome } from './welcome';
 
 async function command(page: Page, input: any) {
   const result = await page.evaluate(input => (window as any).__sysmlExecuteCommand(input), input);
@@ -13,8 +14,7 @@ test.beforeEach(async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto('/');
   await page.waitForFunction(() => typeof (window as any).__sysmlExecuteCommand === 'function');
-  const intro = page.locator('[data-testid="welcome-overlay"]');
-  if (await intro.count()) { await intro.click({ position: { x: 10, y: 10 }, force: true }); await expect(intro).toHaveCount(0); }
+  await closeWelcome(page);
 });
 
 test('Use Case Include connects the selected source and target through its palette', async ({ page }) => {

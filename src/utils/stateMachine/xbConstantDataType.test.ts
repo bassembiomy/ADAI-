@@ -274,7 +274,9 @@ describe('Constant block output data type — generated C', () => {
       parameters: { value: 2, inputs: [], outputs: [{ id: 'out', direction: 'output', shape: 'scalar' }] },
     }]);
     const auto = generate([fromLibrary('k', { value: 2 })]);
-    const core = (files: typeof legacy) => files.find((f) => f.name === 'sm_core.c')!.content;
+    // The banner names the model hash, which covers the block parameters as written; the code itself is compared.
+    const core = (files: typeof legacy) => files.find((f) => f.name === 'sm_core.c')!.content
+      .replace(/^ \* Model hash \(SHA-256\): .*$/m, '');
     expect(core(auto)).toBe(core(legacy));
   });
 });

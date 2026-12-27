@@ -78,6 +78,7 @@ const INSPECTOR_PROPERTY_KIND_LABELS: Record<InspectorPropertyKind, string> = {
   reference: 'Reference Property',
   value: 'Value Property',
   flow: 'Flow Property',
+  constraint: 'Constraint Property',
 };
 const INSPECTOR_PORT_KINDS: Array<{ kind: CanonicalPortKind; label: string; description: string }> = [
   { kind: 'umlPort', label: 'Standard UML Port', description: 'Generic UML Port' },

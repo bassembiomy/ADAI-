@@ -174,13 +174,11 @@ describe('activity command builders', () => {
     expect(activity(ctx).nodes.map(node => node.name)).toEqual(['Action', 'Action2', '']);
   });
 
-  it('refuses a second initial node without touching the repository', () => {
+  it('UML §15.3.3.4: a second initial node is allowed', () => {
     const ctx = setup();
     addNode(ctx, 'initial', 'i1', 0, 0);
-    const revision = ctx.state.repository.revision;
     const plan = buildAddActivityNodeCommand(ctx.state.repository, { activityId: ACTIVITY, kind: 'initial', diagramId: DIAGRAM });
-    expect(plan).toMatchObject({ ok: false, diagnostics: [{ code: 'MULTIPLE_INITIAL_NODES' }] });
-    expect(ctx.state.repository.revision).toBe(revision);
+    expect(plan.ok).toBe(true);
   });
 
   it('the gateway also rejects a colliding nested id', () => {
@@ -393,16 +391,16 @@ describe('swimlanes and allocation', () => {
     expect(reloaded.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
   });
 
-  it('a node or swimlane that is an allocation end cannot be removed until the relationship goes', () => {
+  it('Cameo delete: removing a node or swimlane that is an allocation end deletes the «allocate» in the same command', () => {
     const ctx = setup();
     addNode(ctx, 'action', 'a1', 0, 0);
     apply(ctx, buildAddPartitionCommand(ctx.state.repository, { activityId: ACTIVITY, id: 'l1' }));
     run(ctx, buildCreateAllocationCommand(ctx.state.repository, 'a1', 'Vehicle'));
     run(ctx, buildCreateAllocationCommand(ctx.state.repository, 'l1', 'Vehicle'));
-    expect(buildRemoveActivityNodeCommand(ctx.state.repository, { activityId: ACTIVITY, nodeId: 'a1' }))
-      .toMatchObject({ ok: false, diagnostics: [{ code: 'ACTIVITY_ELEMENT_HAS_RELATIONSHIPS' }] });
-    expect(buildRemovePartitionCommand(ctx.state.repository, { activityId: ACTIVITY, partitionId: 'l1' }))
-      .toMatchObject({ ok: false, diagnostics: [{ code: 'ACTIVITY_ELEMENT_HAS_RELATIONSHIPS' }] });
+    apply(ctx, buildRemoveActivityNodeCommand(ctx.state.repository, { activityId: ACTIVITY, nodeId: 'a1' }));
+    expect(Object.values(ctx.state.repository.relationships).filter(r => r.kind === 'allocation').map(r => r.sourceId)).toEqual(['l1']);
+    apply(ctx, buildRemovePartitionCommand(ctx.state.repository, { activityId: ACTIVITY, partitionId: 'l1' }));
+    expect(Object.values(ctx.state.repository.relationships).some(r => r.kind === 'allocation')).toBe(false);
   });
 
   it('deleting the Activity removes its allocations, its diagrams and its presentations', () => {

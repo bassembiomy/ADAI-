@@ -20,6 +20,7 @@ import {
   copyOwnershipForest,
 } from '../../features/modelExplorer/modelExplorerClipboard';
 import {
+  ROOT_STATE_MACHINE_DIAGRAM_ID,
   createStateMachineExplorerAdapter,
   type StateMachineExplorerSnapshot,
 } from '../../features/modelExplorer/adapters/stateMachineExplorerAdapter';
@@ -52,6 +53,7 @@ import { resolveActiveSysmlDiagramTarget } from '../../services/sysmlDiagramTarg
 import { resolveInteractionContext } from '../../features/sysml/interactionContext';
 import { migrateV3ToV4 } from '../../engine/sysml/persistence/migrateV3ToV4';
 import type { SysmlRepositoryV4 } from '../../engine/sysml/domain';
+import { toGatewayId } from '../sysml/sysmlCommandAdapter';
 
 export interface CapabilityActionContext {
   activeDiagramId?: string;
@@ -147,9 +149,12 @@ export function resolveCreationContext(
     };
   }
 
-  const canonicalRepo: SysmlRepositoryV4 = (sysml as any)?.elements
+  const isV4Input = Boolean((sysml as any)?.elements);
+  const canonicalRepo: SysmlRepositoryV4 = isV4Input
     ? (sysml as unknown as SysmlRepositoryV4)
     : migrateV3ToV4(sysml);
+  // The gateway of a V3 repository names the root package 'model', not V4's 'pkg-root'.
+  const toOwner = (id: string) => (isV4Input ? id : toGatewayId(id));
 
   const resolved = resolveInteractionContext({
     repository: canonicalRepo,
@@ -160,7 +165,7 @@ export function resolveCreationContext(
 
   if (resolved.status === 'resolved') {
     return {
-      ownerId: resolved.ownerId,
+      ownerId: toOwner(resolved.ownerId),
       diagramId: resolved.diagramId,
     };
   }
@@ -188,6 +193,16 @@ export function capabilitiesForExplorerNode(
         enabled: true,
       },
     ];
+  }
+  if (node.domain === 'stateMachine' && node.kind === 'diagram') {
+    // What can be created comes from the region the diagram shows; what is done to the row itself is done to the
+    // diagram. The default diagram is always there.
+    const editable = node.semanticId !== ROOT_STATE_MACHINE_DIAGRAM_ID;
+    return capabilities.map(capability => {
+      if (capability.kind === 'rename' || capability.kind === 'delete') return { ...capability, enabled: editable };
+      if (capability.kind === 'move' || capability.kind === 'copy' || capability.kind === 'duplicate') return { ...capability, enabled: false };
+      return capability;
+    });
   }
   if (node.kind !== 'pillar' || !node.virtualKind) return capabilities;
   const allowedDiagramKinds = PILLAR_DIAGRAM_KINDS[node.virtualKind] ?? [];
@@ -685,13 +700,13 @@ export const AppModelExplorer: React.FC<AppModelExplorerProps> = ({
           type: 'createDiagram',
           ownerId: capabilityOwnerId,
           diagramKind,
-          ...(diagramKind === 'ibd' ? { contextElementId: capabilityOwnerId } : {}),
+          ...(diagramKind === 'ibd' || diagramKind === 'parametric' ? { contextElementId: capabilityOwnerId } : {}),
         });
         acceptResult(res, {
           type: 'createDiagram',
           ownerId: capabilityOwnerId,
           diagramKind,
-          ...(diagramKind === 'ibd' ? { contextElementId: capabilityOwnerId } : {}),
+          ...(diagramKind === 'ibd' || diagramKind === 'parametric' ? { contextElementId: capabilityOwnerId } : {}),
         });
         return;
       }
@@ -866,7 +881,7 @@ export const AppModelExplorer: React.FC<AppModelExplorerProps> = ({
     if (!pendingType) return;
     const diagramId = pendingType.diagramId;
     const metaclass = pendingType.selection.action.payload?.suggestedMetaclass;
-    const elementKind = metaclass === 'InterfaceBlock' ? 'interface' : metaclass === 'ValueType' ? 'valueType' : 'block';
+    const elementKind = metaclass === 'InterfaceBlock' ? 'interface' : metaclass === 'ValueType' ? 'valueType' : metaclass === 'ConstraintBlock' ? 'constraintBlock' : 'block';
     const ownerId = canonicalSysmlRepository?.definitions[pendingType.command.ownerId]?.ownerId || 'model';
     const command: ModelExplorerCommand = { type: 'createElement', ownerId, elementKind };
     const result = createModelExplorerCommandBus(sysmlAdapter).dispatch(command);
@@ -959,6 +974,7 @@ export const AppModelExplorer: React.FC<AppModelExplorerProps> = ({
           isOpen={true}
           impact={pendingImpact.impact}
           impactHash={pendingImpact.impactHash}
+          operationTitle={pendingImpact.command.type === 'delete' ? 'Confirm Delete from Model' : undefined}
           onConfirm={handleConfirmImpact}
           onCancel={() => setPendingImpact(null)}
         />

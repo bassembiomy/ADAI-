@@ -123,7 +123,7 @@ function useCaseRepo(): SysmlRepository {
   const repo = createEmptyRepository();
   (repo.subjects as any).subj1 = { id: 'subj1', kind: 'subject', name: 'Thermostat', namespace: [], ownerId: 'model' };
   const uc = (id: string, name: string, subjectId?: string, extensionPointIds: string[] = []) => {
-    (repo.useCases as any)[id] = { id, kind: 'useCase', name, namespace: [], ownerId: 'model', subjectId, extensionPointIds, behaviorArtifactIds: [] };
+    (repo.useCases as any)[id] = { id, kind: 'useCase', name, namespace: [], ownerId: 'model', subjectIds: subjectId ? [subjectId] : [], extensionPointIds, behaviorArtifactIds: [] };
   };
   uc('ucSet', 'Set Temperature', 'subj1', ['ep1']);
   uc('ucView', 'View Temperature', 'subj1');
@@ -145,7 +145,7 @@ function useCaseRepo(): SysmlRepository {
   rel('a2', 'useCaseAssociation', 'user', 'ucView');
   rel('a3', 'useCaseAssociation', 'tech', 'ucCal');
   rel('inc', 'include', 'ucSet', 'ucView');
-  rel('ext', 'extend', 'ucAlarm', 'ucSet', { extensionPointId: 'ep1', name: 'temp > 90' });
+  rel('ext', 'extend', 'ucAlarm', 'ucSet', { extensionPointId: 'ep1', condition: 'temp > 90' });
   rel('gen', 'useCaseGeneralization', 'ucAlarm', 'ucView');
   rel('agen', 'useCaseGeneralization', 'admin', 'user');
   rel('sat', 'useCaseSatisfy', 'ucSet', 'req1');
@@ -198,7 +198,7 @@ describe('renderUseCaseDiagrams', () => {
   it('paginates a subject with more than the figure limit of use cases', () => {
     const repo = createEmptyRepository();
     (repo.subjects as any).s = { id: 's', kind: 'subject', name: 'Big', namespace: [] };
-    for (let i = 0; i < 25; i++) (repo.useCases as any)[`u${i}`] = { id: `u${i}`, kind: 'useCase', name: `Case ${i}`, namespace: [], subjectId: 's', extensionPointIds: [], behaviorArtifactIds: [] };
+    for (let i = 0; i < 25; i++) (repo.useCases as any)[`u${i}`] = { id: `u${i}`, kind: 'useCase', name: `Case ${i}`, namespace: [], subjectIds: ['s'], extensionPointIds: [], behaviorArtifactIds: [] };
     (repo.relationships as any).x = { id: 'x', kind: 'include', sourceId: 'u0', targetId: 'u24' };
     const pages = renderUseCaseDiagrams(repo);
     expect(pages).toHaveLength(2);

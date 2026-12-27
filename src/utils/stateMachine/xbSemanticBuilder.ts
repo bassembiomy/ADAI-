@@ -1,6 +1,6 @@
 import { cStateIndexSymbol } from './smCIdentifierPolicy';
 import { resolveXBParameterExpressions } from './xbParameterResolution';
-import { getXBBlockCapability, xbNodeDirectFeedthrough } from './xbCapabilities';
+import { getXBBlockCapability, isContinuousPid, xbNodeDirectFeedthrough } from './xbCapabilities';
 import { resolveGraphShapes } from './xbShapeResolver';
 import { validateStateSpaceNode } from './stateSpaceValidation';
 import type { ModelDiagnostic } from './smModel';
@@ -865,7 +865,9 @@ const stateBoundaryForNode = (
   if (node.type === 'PID_CONTROLLER') {
     const control = outputByPort('u') ?? signals[outputSignalIds[0] ?? ''];
     if (control === undefined) return boundary([]);
-    return boundary(['i_state', 'd_state', 'last_e', 'last_ed'].map((role) => ({
+    // The continuous form delays the decision of its anti-windup by one step (clamp_now, clamp_held).
+    const roles = isContinuousPid({ type: node.type, parameters: node.parameters }) ? ['clamp_now', 'clamp_held'] : ['last_ed'];
+    return boundary(['i_state', 'd_state', 'last_e', ...roles].map((role) => ({
       id: `${node.id}:${role}$state`,
       role,
       signalId: null,
@@ -1709,8 +1711,7 @@ export const buildXBSemanticModel = (
         clonedParams.sampleTime = parsedDt;
       } else {
         clonedParams.sampleTime = input.model.solver.stepSeconds;
-        // The raw sample time was inherited/continuous: the first output is the initial condition (D12).
-        clonedParams.sampleTimeInherited = true;
+        // Inherited: a diagram in a state runs at the tick of the chart, so its first step already has a sample period (measured in Simulink).
       }
     }
 

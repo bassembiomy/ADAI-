@@ -167,10 +167,11 @@ export const renderSwcSource = (ctx: SwcRenderContext): string => {
       : []),
     ...(hasFloat
       ? [
+        '/* False for NaN (every comparison with NaN is false) and for the infinities. */',
         `static FUNC(boolean, ${swc}_CODE) ${swc}_IsFinite(float64 value)`,
         '{',
         '    boolean finite = FALSE;',
-        '    if (isfinite(value) != 0) {',
+        '    if (fabs(value) <= DBL_MAX) {',
         '        finite = TRUE;',
         '    }',
         '    return finite;',
@@ -319,7 +320,7 @@ export const renderSwcSource = (ctx: SwcRenderContext): string => {
     ...traceComment(ctx.fingerprint),
     `#include "${swc}.h"`,
     `#include "Rte_${swc}.h"`,
-    ...(hasFloat ? ['#include <math.h>'] : []),
+    ...(hasFloat ? ['#include <float.h>', '#include <math.h>'] : []),
     '#include "sm_core.h"',
     ...(ctx.safetyMode ? ['#include "sm_safety.h"'] : []),
     '',

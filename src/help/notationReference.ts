@@ -210,6 +210,8 @@ export const behaviorNotation: Record<string, NotationSpec> = {
   'activity:join': node('bar', 'Thick bar (same glyph as Fork).', 'Synchronize concurrent incoming branches.'),
   'activity:objectNode': node('rect', 'Square-cornered typed rectangle.', 'Accept/give compatible Object Flow values.'),
   'activity:activityParameterNode': node('rect', 'Square-cornered typed boundary-value rectangle.', 'Connect compatible parameter value paths.'),
+  'activity:acceptEventAction': node('roundedRect', 'Rounded rectangle named for the trigger signal («accept»).', 'Choose the trigger Signal; the outgoing control flow starts when it is received.'),
+  'activity:sendSignalAction': node('roundedRect', 'Rounded rectangle named for the sent signal («send»).', 'Choose the Signal to send; input pins carry its values.'),
   'activity:pin': node('pin', 'Small square attached to Action.', 'Input pin receives compatible Object Flow; output pin sends it.'),
   'sequence:lifeline': diagramNotation['sequence-diagrams'].Lifeline,
   'sequence:message': diagramNotation['sequence-diagrams']['Synchronous / asynchronous / reply message'],

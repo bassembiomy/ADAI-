@@ -1,5 +1,6 @@
 import type { ConnectorUsage, Multiplicity, SysmlRepository } from '../../engine/sysml/model';
 import {
+  connectorEndKey,
   connectorEndOf,
   connectorPathKey,
   findBlockProperty,
@@ -46,6 +47,8 @@ export function pathEndpointOf(
 ): { partId: string; portId: string } | undefined {
   const end = connectorEndOf(connector, side);
   if (!end) return undefined;
+  // A value-property end attaches to the value property symbol, presented under its own id (`sysSpeed`, `motor/speed`).
+  if (end.propertyId) return { partId: connectorEndKey(end), portId: '' };
   return {
     partId: end.path.length === 0 ? connector.ownerId : pathPartId(repo, connector.ownerId, end.path),
     portId: end.portId ?? '',
@@ -77,7 +80,8 @@ function partsAlongPath(repo: SysmlRepository, contextId: string, end: Connector
   for (let depth = 1; depth <= end.path.length; depth += 1) {
     const prefix = end.path.slice(0, depth);
     const property = findBlockProperty(repo, ownerTypeId, prefix[depth - 1]);
-    if (!property) break;
+    // Only part and reference properties are parts: `motor/speed` names a value property symbol, not a part.
+    if (!property || (property.kind !== 'part' && property.kind !== 'reference')) break;
     const id = pathPartId(repo, contextId, prefix);
     parts.push({
       id,

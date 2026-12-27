@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { generateScalabilityFixture } from '../../engine/sysml/largeModelGenerator';
+import { createEmptyRepository } from '../../engine/sysml/model';
 import { fromRepository, targetedUpdateEntity } from '../../engine/sysml/normalizedStore';
 import { queryExplorerChildren, searchExplorer } from './modelExplorerQuery';
 
@@ -74,5 +75,44 @@ describe('Paged Model Explorer Queries (50,000 entities)', () => {
 
     // Restore name
     targetedUpdateEntity(store, firstDefId, { name: oldName });
+  });
+});
+
+describe('Model Explorer quick filter (Cameo: case-insensitive substring, owned features included)', () => {
+  const repo = createEmptyRepository();
+  repo.packages.pkgA = { id: 'pkgA', name: 'RenamedPackage', kind: 'package', namespace: [], ownerId: 'model' } as any;
+  repo.packages.pkgB = { id: 'pkgB', name: 'Test Package', kind: 'package', namespace: [], ownerId: 'model' } as any;
+  repo.diagrams['bdd-a'] = { id: 'bdd-a', name: 'BDD-A', kind: 'diagram', diagramKind: 'bdd', namespace: [], ownerId: 'pkgB' } as any;
+  repo.definitions.vehicle = {
+    id: 'vehicle', name: 'Vehicle', namespace: [], kind: 'block', isAbstract: false, isLeaf: false, ownerId: 'model',
+    properties: [{ id: 'veh-prop1', name: 'prop1', kind: 'part', typeId: 'vehicle' }],
+    ports: [{ id: 'veh-p1', name: 'PowerIn', kind: 'standard', direction: 'in' }],
+    operations: [], constraints: [],
+  } as any;
+  repo.verificationCases.vc = { id: 'vc', name: 'VerificationCase', kind: 'verificationCase', namespace: [], method: 'test', verifiesRequirementIds: [] } as any;
+  const store = fromRepository(repo, {}, {});
+  const ids = (q: string) => searchExplorer(store, q, { limit: 50 }).nodes.map(n => n.semanticId).sort();
+
+  it('matches inside a name, ignoring case', () => {
+    expect(ids('package')).toEqual(['pkgA', 'pkgB']);
+    expect(ids('CASE')).toEqual(['vc']);
+  });
+
+  it('matches names with spaces and hyphens', () => {
+    expect(ids('Test Package')).toEqual(['pkgB']);
+    expect(ids('bdd-a')).toEqual(['bdd-a']);
+  });
+
+  it('finds Block-owned parts and ports and keeps their kind', () => {
+    const [part] = searchExplorer(store, 'prop1').nodes;
+    expect(part.semanticId).toBe('veh-prop1');
+    expect(part.kind).toBe('PartProperty');
+    expect(part.parentNodeId).toBe('sysml:element:vehicle');
+    expect(searchExplorer(store, 'powerin').nodes[0].kind).toBe('port');
+  });
+
+  it('keeps the diagram kind badge on filtered rows', () => {
+    const [diagram] = searchExplorer(store, 'bdd-a').nodes;
+    expect(diagram.secondaryLabel).toBe('[BDD]');
   });
 });

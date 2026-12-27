@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { closeWelcome } from './welcome';
 
 /**
  * End-to-end tests for Model Explorer persistence and state recovery.
@@ -11,13 +12,7 @@ test.describe('Model Explorer - Persistence and State Recovery (Task 17)', () =>
     await page.waitForLoadState('domcontentloaded');
 
     // Dismiss welcome overlay if present
-    const intro = page.locator('[data-testid="welcome-overlay"], .fixed.inset-0.z-\\[9999\\]');
-    if (await intro.count() > 0) {
-      await page.keyboard.press('Escape');
-      await intro.first().click({ position: { x: 10, y: 10 }, force: true }).catch(() => {});
-      await intro.waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
-      await page.waitForTimeout(300);
-    }
+    await closeWelcome(page);
 
     const closeDrawer = page.locator('button.adia-agent-close-btn').first();
     if (await closeDrawer.isVisible()) {
@@ -56,13 +51,7 @@ test.describe('Model Explorer - Persistence and State Recovery (Task 17)', () =>
     await page.reload();
     await page.waitForLoadState('domcontentloaded');
 
-    const introAfter = page.locator('[data-testid="welcome-overlay"], .fixed.inset-0.z-\\[9999\\]');
-    if (await introAfter.count() > 0) {
-      await page.keyboard.press('Escape');
-      await introAfter.first().click({ position: { x: 10, y: 10 }, force: true }).catch(() => {});
-      await introAfter.waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
-      await page.waitForTimeout(300);
-    }
+    await closeWelcome(page);
 
     const closeDrawerAfter = page.locator('button.adia-agent-close-btn').first();
     if (await closeDrawerAfter.isVisible()) {

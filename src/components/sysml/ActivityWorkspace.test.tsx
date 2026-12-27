@@ -113,12 +113,11 @@ describe('ActivityWorkspace', () => {
     expect((undone.repository.definitions[ACTIVITY_ID] as ActivityDefinition).nodes.map(n => n.kind)).toEqual(['action']);
   });
 
-  it('refuses a second initial node with a readable message', () => {
+  it('places a second initial node (UML allows more than one)', () => {
     const { container } = render(<Harness kind="full" />);
     fireEvent.click(screen.getByRole('button', { name: 'Initial Node' }));
     fireEvent.pointerDown(container.querySelector('svg')!, { clientX: 600, clientY: 100, button: 0 });
-    expect(screen.getByTestId('activity-message').textContent).toMatch(/at most one/);
-    expect(activityOf(latest).nodes.filter(n => n.kind === 'initial')).toHaveLength(1);
+    expect(activityOf(latest).nodes.filter(n => n.kind === 'initial')).toHaveLength(2);
   });
 
   it('draws control flows by clicking source then target and rejects illegal ones', () => {

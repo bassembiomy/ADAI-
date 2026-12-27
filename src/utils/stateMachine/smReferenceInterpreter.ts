@@ -36,6 +36,11 @@ export function runReferenceInterpreter(
 
   const variables: Record<string, number | boolean> = {};
   for (const v of Object.values(ir.variables)) {
+    if (v.dimensions !== undefined) {
+      // An array is reported as the list of its elements, as the host harness prints it.
+      variables[v.name] = [...(v.initialElements ?? [])] as unknown as number;
+      continue;
+    }
     const rawVal = v.initialValue as unknown;
     variables[v.name] = rawVal === true || rawVal === 'true'
       ? true

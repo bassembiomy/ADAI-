@@ -27,6 +27,8 @@ const ELEMENT_CATALOG: readonly ElementCapabilityDefinition[] = [
   { metaclass: 'View', label: 'View', authority: 'OMG_SYSML_1_6', category: 'element' },
   { metaclass: 'Viewpoint', label: 'Viewpoint', authority: 'OMG_SYSML_1_6', category: 'element' },
   { metaclass: 'Stakeholder', label: 'Stakeholder', authority: 'OMG_SYSML_1_6', category: 'element' },
+  { metaclass: 'Profile', label: 'Profile', authority: 'UML_FOUNDATION', category: 'element' },
+  { metaclass: 'Stereotype', label: 'Stereotype', authority: 'UML_FOUNDATION', category: 'element' },
   { metaclass: 'Enumeration', label: 'Enumeration', authority: 'UML_FOUNDATION', category: 'element' },
   { metaclass: 'Signal', label: 'Signal', authority: 'UML_FOUNDATION', category: 'element' },
 

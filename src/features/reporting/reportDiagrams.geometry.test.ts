@@ -285,7 +285,7 @@ describe('use case relationships across views', () => {
     const repo = createEmptyRepository() as any;
     repo.subjects.s1 = { id: 's1', kind: 'subject', name: 'Alpha', namespace: [] };
     repo.subjects.s2 = { id: 's2', kind: 'subject', name: 'Beta', namespace: [] };
-    const uc = (id: string, name: string, subjectId: string) => { repo.useCases[id] = { id, kind: 'useCase', name, namespace: [], subjectId, extensionPointIds: [], behaviorArtifactIds: [] }; };
+    const uc = (id: string, name: string, subjectId: string) => { repo.useCases[id] = { id, kind: 'useCase', name, namespace: [], subjectIds: [subjectId], extensionPointIds: [], behaviorArtifactIds: [] }; };
     uc('u1', 'Order', 's1');
     uc('u2', 'Pay', 's2');
     repo.relationships.inc = { id: 'inc', kind: 'include', sourceId: 'u1', targetId: 'u2' };

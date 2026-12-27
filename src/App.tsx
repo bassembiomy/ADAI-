@@ -1,3 +1,5 @@
+import { transitionConflictKey } from './utils/stateMachine/smTransitionConflictKey';
+import { auditGeneratedFiles, filesWithUnbalancedComments } from './utils/stateMachine/smGeneratedCodeAudit';
 import { toLegacyCompatibleResult } from './engine/doe/legacyCompatible';
 import React, { useState, useRef, useEffect, useCallback, useMemo, MouseEvent, KeyboardEvent, ChangeEvent, Profiler, startTransition, lazy, Suspense } from 'react';
 import { recordRenderCommit, resetProjectLoadTelemetry } from './features/sysml/performance/renderTelemetry';
@@ -19,7 +21,7 @@ import { planDOEExportIntoWorkspace } from './engine/doe/workspaceExport';
 import { fitRSM, fitGMDH, fitTaguchi } from './engine/doe/statistics';
 import DOMPurify from 'dompurify';
 import { v4 as uuidv4 } from 'uuid';
-import { buildCreateInteractionFromContextCommand } from './services/sysmlInteractionCommands';
+import { buildCreateInteractionFromContextCommand, buildCreateInteractionFromUseCaseCommand } from './services/sysmlInteractionCommands';
 import { buildSetVerificationBehaviorCommand, listTestProcedures } from './services/sysmlVerificationCommands';
 import { InteractionElementInspector } from './components/sysml/InteractionElementInspector';
 import { whereUsedInInteractions } from './engine/sysml/services/interactionQueries';
@@ -50,8 +52,13 @@ import { executeAiActions } from './utils/aiActionProcessor';
 import { IntroStandbyOverlay } from './components/IntroStandbyOverlay';
 import { LiveFpsMonitor } from './components/LiveFpsMonitor';
 import {
-  VariableType, VariableDef, VariableOverflowPolicy, StateData, JunctionData, TransitionData, Layer, ErrorItem
+  VariableType, VariableDef, VariableOverflowPolicy, EnumTypeDef, SMFunctionDef, StateData, JunctionData, TransitionData, TransitionTrigger, Layer, ErrorItem
 } from './types/sm_types';
+import { emptyHistory, pushSnapshot, undoSnapshot, redoSnapshot, type SnapshotHistory } from './utils/stateMachine/undoHistory';
+import {
+  arrowHead, executionOrderRank, applyAnchors as applyTransitionAnchors, formatTransitionLabel, labelOffsetFromDrop,
+  labelPosition, nearestBorderAnchor, parseTransitionLabel, quadPoint, orderBadgePosition, triggerLabelText,
+} from './utils/stateMachine/transitionView';
 import {
   calculateControlPointFromMidpoint,
   screenToWorld,
@@ -69,15 +76,34 @@ import {
 import { dragCopyStates } from './utils/stateMachineDragCopy';
 import { createStateMachineClipboard, pasteStateMachineClipboard, StateMachineClipboardData } from './utils/stateMachineClipboard';
 import { pruneStateHierarchy, pruneMultipleStatesHierarchy, countDescendants } from './utils/stateMachine/smStatePruner';
+import { formatArrayInitial, liveElements, seriesNames } from './utils/stateMachine/smArrays';
+import { withSize, type InitialBase } from './utils/stateMachine/smDataEdits';
 import { generateMISRACCode, getCTimeType, validateInitialValue } from './utils/stateMachineCodeGenerator';
+import { initialNumber, withSetting, withType } from './utils/stateMachine/smDataEdits';
+import { enumLiteralName, isCalibration } from './utils/stateMachine/smData';
+import { LiteralSelect, VariableSettings } from './components/statemachine/VariableSettings';
+import { EnumTypesPanel } from './components/statemachine/EnumTypesPanel';
+import { FunctionsPanel } from './components/statemachine/FunctionsPanel';
+import { TruthTableEditor } from './components/statemachine/TruthTableEditor';
+import { FunctionCanvas } from './components/statemachine/FunctionCanvas';
+import { generateMISRACCodeOffThread } from './services/smCodegenWorkerClient';
 import { generateAutosarSwc, toAutosarSwcName } from './utils/stateMachine/autosar/autosarSwcGenerator';
 import { buildAutosarReportSection } from './utils/stateMachine/autosar/autosarReport';
 import { applyAutostartEdit, canTransitionBeInternal, findPartiallyParallelRegions, findUnreachableStates, partiallyParallelRegionMessage } from './utils/stateMachine/smOrthogonalRegions';
+import { checkTransitionEndpoints } from './utils/stateMachine/smPseudostateRules';
+import { createRootRegion, ensureRootRegion } from './utils/stateMachine/smRootRegion';
 import { applyStateHistoryChange, getStateHistoryType, type StateHistoryType } from './utils/stateMachine/smHistoryRegion';
 import { findInternalTransitionSyntaxErrors } from './utils/stateMachine/smExpressions';
 import { coerceTypedValue } from './utils/stateMachine/smTypedValue';
+import { fractionOf, roundToFraction, withoutUnusableFraction } from './utils/stateMachine/smFixedPoint';
 import { isInputFocused } from './utils/domUtils';
 import { validateImportedJson, ValidationResult } from './utils/jsonImportValidator';
+import { LanguageDialog } from './features/sysmlv2/LanguageDialog';
+import { createDefaultSysmlV2Project, languagePayloadFields, readProjectLanguage, type ModelingLanguage, type SysmlV2Project } from './features/sysmlv2/project/types';
+import { forgetLanguage, rememberedLanguage, rememberLanguage, startupLanguage } from './features/sysmlv2/project/languagePreference';
+import type { SysmlV2HostProps } from './features/sysmlv2/project/host';
+import { canvasFileId, canvasModels, stateMachineModels } from './features/sysmlv2/project/canvasModels';
+import { unappliedPaths } from './features/sysmlv2/project/drafts';
 import {
   createUnifiedProjectPayload,
   createProjectSnapshot,
@@ -89,6 +115,7 @@ import {
   commitAppOutputRequest,
   createAppSimulationLifecycle,
   createAppSimulationSession,
+  dispatchAppSimulationEvent,
   createFactoryIOMappings,
   createPersistedAppSimulationModel,
   createSimulationModelKey,
@@ -102,7 +129,7 @@ import {
 } from './utils/stateMachine/smAppAdapter';
 import { serializeInlineScriptJson } from './utils/stateMachine/smInlineScriptSerialization';
 import { migrateStateMachineModel } from './utils/stateMachine/smModelMigration';
-import type { XBMappingV1 } from './utils/stateMachine/xbModel';
+import { withXBMemoryPolicy, type XBMappingV1 } from './utils/stateMachine/xbModel';
 import { embeddedSolverKind, type XSimulationSettings } from './engine/xbridges/simulationConfig';
 import {
   createXBBoundaryMapping,
@@ -114,7 +141,7 @@ import type { SemanticTraceFrame } from './utils/stateMachine/smTrace';
 import { STATE_MACHINE_RUNTIME_BUNDLE } from './generated/stateMachineRuntimeBundle';
 import { analyzeStateMachine } from './utils/smAnalysisEngine';
 import { HelpModal } from './components/help/HelpModal';
-import { normalizeHmiComponents, parseHmiVariableValue, validateHmiInput, type HmiInputCommand, type HmiInputResult } from './features/hmi/hmiModel';
+import { hmiArrayBindings, normalizeHmiComponents, parseHmiVariableValue, validateHmiInput, type HmiInputCommand, type HmiInputResult } from './features/hmi/hmiModel';
 import { createHmiInputQueue, getPortableHmiInputQueueScript } from './features/hmi/hmiInputQueue';
 import { renderHmiWidgetSvg, renderPortableHmiMarkup, getPortableHmiScript, resolveHmiReportComponents } from './features/hmi/hmiReport';
 import { resolveModuleHelp } from './help/helpNavigation';
@@ -125,6 +152,9 @@ import type { ActiveDiagramContext, ExplorerCommandResult } from './features/mod
 import { VLAB_LIBRARY } from './utils/vlabLibrary';
 import { BLOCK_LIBRARY as XBRIDGES_LIBRARY } from './engine/xbridges/BlockDefinitions';
 // Workspaces load on first use (prefetched when idle) to keep them out of the startup bundle.
+/** Kinds with no Block features: the right panel shows no ports, operations, properties, constraints or satisfied requirements for them. */
+const BLOCK_FEATURE_FREE_KINDS: ReadonlySet<string> = new Set(['view', 'viewpoint', 'stakeholder', 'valueType', 'enumeration', 'signal', 'unit', 'quantityKind', 'requirement']);
+
 const loadXbridgesWorkspace = () => import('./components/xbridges/XbridgesWorkspace');
 const XbridgesWorkspace = lazy(() => loadXbridgesWorkspace().then(m => ({ default: m.XbridgesWorkspace })));
 const loadVLabWorkspace = () => import('./components/vlab/VLabWorkspace');
@@ -137,16 +167,26 @@ const loadPlantUmlWorkspace = () => import('./components/plantuml/PlantUmlWorksp
 const PlantUmlWorkspace = lazy(() => loadPlantUmlWorkspace().then(m => ({ default: m.PlantUmlWorkspace })));
 const loadUseCaseWorkspace = () => import('./components/sysml/UseCaseWorkspace');
 const UseCaseWorkspace = lazy(() => loadUseCaseWorkspace().then(m => ({ default: m.UseCaseWorkspace })));
+const loadParametricWorkspace = () => import('./components/sysml/ParametricWorkspace');
+const ParametricWorkspace = lazy(() => loadParametricWorkspace().then(m => ({ default: m.ParametricWorkspace })));
 const loadActivityWorkspace = () => import('./components/sysml/ActivityWorkspace');
 const ActivityWorkspace = lazy(() => loadActivityWorkspace().then(m => ({ default: m.ActivityWorkspace })));
 const loadSequenceWorkspace = () => import('./components/sysml/SequenceWorkspace');
 const SequenceWorkspace = lazy(() => loadSequenceWorkspace().then(m => ({ default: m.SequenceWorkspace })));
 const loadHmiWorkspace = () => import('./components/hmi/HmiWorkspace');
+// The intro says "press any key to skip": a key pressed before it is listening must count too.
+let keyPressedBeforeMount = false;
+const noteEarlyKey = () => { keyPressedBeforeMount = true; };
+if (typeof window !== 'undefined') window.addEventListener('keydown', noteEarlyKey);
+const SysmlV2Explorer = lazy(() => import('./features/sysmlv2/ui').then(m => ({ default: m.SysmlV2Explorer })));
+const SysmlV2Workspace = lazy(() => import('./features/sysmlv2/ui').then(m => ({ default: m.SysmlV2Workspace })));
+const SysmlV2Inspector = lazy(() => import('./features/sysmlv2/ui').then(m => ({ default: m.Inspector })));
+const SysmlV2ReportDialog = lazy(() => import('./features/sysmlv2/report/SysmlV2ReportDialog').then(m => ({ default: m.SysmlV2ReportDialog })));
 const HmiWorkspace = lazy(() => loadHmiWorkspace().then(m => ({ default: m.HmiWorkspace })));
 const WorkspaceLoading = () => (
   <div className="absolute inset-0 flex items-center justify-center text-sm text-gray-500">Loading workspace…</div>
 );
-const WORKSPACE_PREFETCH_LOADERS = [loadXbridgesWorkspace, loadVLabWorkspace, loadHILWorkspace, loadEntropyWorkspace, loadPlantUmlWorkspace, loadUseCaseWorkspace, loadActivityWorkspace, loadSequenceWorkspace, loadHmiWorkspace];
+const WORKSPACE_PREFETCH_LOADERS = [loadXbridgesWorkspace, loadVLabWorkspace, loadHILWorkspace, loadEntropyWorkspace, loadPlantUmlWorkspace, loadUseCaseWorkspace, loadActivityWorkspace, loadParametricWorkspace, loadSequenceWorkspace, loadHmiWorkspace];
 // Heavy export libraries are loaded on demand to keep them out of the startup bundle.
 const loadXlsx = () => import('xlsx');
 const loadJsPdf = () => import('jspdf').then(m => m.jsPDF);
@@ -159,14 +199,24 @@ import { buildSystemReport } from './features/reporting/systemReport/buildSystem
 import { renderStateMachineAnalysisHtml } from './features/reporting/systemReport/stateMachineAnalysisSection';
 import { TraceabilityMatrix as CanonicalTraceabilityMatrix } from './components/sysml/TraceabilityMatrix';
 import { BlockPropertiesEditor } from './components/sysml/BlockPropertiesEditor';
+import { ViewContentPanel } from './components/sysml/ViewContentPanel';
+import { buildViewReport } from './features/reporting/viewReport/buildViewReport';
+import { buildStateExternalElements } from './features/reporting/viewReport/stateMachineElements';
+import { buildUnifiedModelProjection } from './features/modelExplorer/unifiedModelExplorerProjection';
+import { buildExposeTreeFromProjection } from './features/modelExplorer/exposeTreeFromProjection';
+import { FlowPropertiesEditor, FLOW_TYPE_STEREOTYPES } from './components/sysml/FlowPropertiesEditor';
 import { SysmlPropertyPanel } from './components/sysml/SysmlPropertyPanel';
+import { ConstraintBlockEditor } from './components/sysml/ConstraintBlockEditor';
+import { RequirementReferencePicker } from './components/sysml/RequirementReferencePicker';
 import { sysmlCommandToEditorCommand } from './components/sysml/sysmlCommandAdapter';
 import { migrateV3ToV4 } from './engine/sysml/persistence/migrateV3ToV4';
 import { createEmptyRepositoryV4 } from './engine/sysml/domain';
 import { BlockFeatureEditor } from './components/sysml/BlockFeatureEditor';
 import { RelationshipEndEditor } from './components/sysml/RelationshipEndEditor';
 import { restoreConnectionErrorFocus, SysmlConnectionErrorDetails } from './components/sysml/SysmlConnectionErrorDetails';
-import { computeBlockDisplayBounds, blockCompartmentLines, blockCompartmentHeight, featureCompartmentHeight } from './components/sysml/blockLayout';
+import { IBD_CONNECTOR_TOOLS, ibdConnectorKindFor, type IbdConnectorToolId } from './features/sysml/ibdConnectorTools';
+import { CommitOnBlurInput } from './components/sysml/CommitOnBlurInput';
+import { computeBlockDisplayBounds, blockKeyword, keywordWithApplied, blockCompartmentLines, blockCompartmentHeight, featureCompartmentHeight, flowPropertyCompartmentLines, flowPropertyCompartmentHeight, listedProperties } from './components/sysml/blockLayout';
 import { AllocationMatrix as CanonicalAllocationMatrix } from './components/sysml/AllocationMatrix';
 import { IbdConnectorEditor } from './components/sysml/IbdConnectorEditor';
 import { buildConnectorUpdateCommand, connectorEditorValue } from './services/sysmlConnectorUpdateCommands';
@@ -174,15 +224,29 @@ import { RequirementGovernancePanel } from './components/sysml/RequirementGovern
 import { resolveSysmlReferenceLabel, sysmlObjectLabel } from './features/sysml/sysmlDisplayLabel';
 import { RequirementAssignmentsPanel } from './components/trmSim/RequirementAssignmentsPanel';
 import { elementSimTargets } from './engine/trmSim/elementSimTargets';
+import { smRequirementLinks } from './engine/trmSim/smRequirementLinks';
+import { createSimulationEventQueue, listChartSimulationEvents } from './components/statemachine/simulationEventQueue';
+import { EventActionSettings } from './components/statemachine/EventActionSettings';
+import { chartEventNames } from './utils/stateMachine/smStateActions';
+import { renameStateInSends } from './utils/stateMachine/smStateRename';
+import { CallTriggerOperationSelect } from './components/statemachine/CallTriggerOperationSelect';
+import { TransitionTimerFields } from './components/statemachine/TransitionTimerFields';
+import { unknownFeaturesOf, unsupportedFeatureMessage, withoutNewExpressionWords, withRequiredFeatures } from './utils/stateMachine/smFeatures';
+import { resolveCallTriggerContext } from './utils/stateMachine/smCallTriggerOperations';
+import { SimulationEventControls, SimulationEventControlsPlaceholder } from './components/statemachine/SimulationEventControls';
 import { StateMachineCanvasContextMenu } from './components/statemachine/StateMachineCanvasContextMenu';
 import { validateAssociationEnds } from './engine/sysml/bdd';
 import { validateRequirementContainment } from './engine/sysml/validation';
 import { validateConnector } from './engine/sysml/ibd';
 import { getRequirementsDiagramScope } from './engine/sysml/requirementsDiagramScope';
 import { resolveBlockDoubleClickAction, resolveExplicitBlockNavigation } from './engine/sysml/requirementsDiagramScope';
+import { placeValuePropertyBoxes } from './features/sysml/ibdValuePlacement';
+import { resolveSymbolDrillDown, planBlockIbd, planShowValueProperties, valuePropertyLabel } from './engine/sysml/diagramDrillDown';
+import { resolveConnectorEnd, valuePropertiesOfBlock, valuePropertyOfSymbolId } from './engine/sysml/connectorEnds';
 import { analyzeMutation } from './engine/sysml/mutations';
 import { loadRepository, serializeRepository, serializeSysmlProjectState, type V5UpgradeReport } from './engine/sysml/persistence';
 import { SysmlUpgradeReportDialog } from './components/sysml/SysmlUpgradeReportDialog';
+import { ReportDialog, type ReportScope } from './components/reporting/ReportDialog';
 import { createEmptyRepository, parseMultiplicity, type SysmlRelationship, type SysmlRepository, type ConnectorUsage, type ModelDiagramDefinition } from './engine/sysml/model';
 import { evaluateSysmlOperationGate } from './engine/sysml/evidence';
 import { buildTraceabilityMatrix, computeCoverageMetrics } from './engine/sysml/rtm';
@@ -210,6 +274,7 @@ import type {
   ProjectApplicationDelegate,
 } from './agent/applicationDelegates';
 import { computeViewportBounds, cullElements } from './components/sysml/VirtualizedDiagram';
+import { ToolbarMenu } from './components/ui/ToolbarMenu';
 import { handleHorizontalToolbarWheel } from './utils/toolbarScroll';
 import { LargeModelDiagnostics, loadStoredPerformanceLimits, saveStoredPerformanceLimits } from './components/sysml/LargeModelDiagnostics';
 import { validateLegacyConnectorCandidate } from './services/sysmlCreationRules';
@@ -221,7 +286,7 @@ import { projectNormalizedDiagram } from './engine/sysml/normalizedStore';
 import { CreateNewTypeActionPrompt } from './components/sysml/CreateNewTypeActionPrompt';
 import { PortKindActions } from './components/sysml/PortKindActions';
 import { TypeSelectionPrompt } from './components/sysml/TypeSelectionPrompt';
-import { buildCreateOwnedPropertyCommand, planOwnedPortCreation, planOwnedPropertyCreation, suggestedMetaclassForPortKind, type CanonicalPortKind, type CreateNewTypeAction as OwnedFeatureNewTypeAction, type TypeCandidate } from './services/sysmlOwnedFeatureCommands';
+import { buildCreateOwnedPropertyCommand, getCompatiblePortCandidates, planOwnedPortCreation, planOwnedPropertyCreation, suggestedMetaclassForPortKind, type CanonicalPortKind, type CreateNewTypeAction as OwnedFeatureNewTypeAction, type TypeCandidate } from './services/sysmlOwnedFeatureCommands';
 import { buildSysmlPastePlan } from './services/sysmlClipboardAdapter';
 import { buildBlockPropertyUpdateCommand, buildCreatePartDefinitionCommand, buildPartUpdateCommand, buildRelationshipUpdateCommand } from './services/sysmlPropertyCommands';
 import { buildDiagramPresentationBatch, buildPortLayoutCommand } from './services/sysmlPresentationCommands';
@@ -235,7 +300,7 @@ import { RELATIONSHIP_DEFINITIONS, type RequirementRelationshipKind } from './en
 import { elementPresentationColor, isValidPresentationColor, portKindToPresentationRole, semanticPresentationToken } from './engine/sysml/semanticPresentationStyles';
 import { buildCreatePathIbdConnectorCommand } from './services/sysmlIbdConnectorCommands';
 import { pathFromKey } from './engine/sysml/partOccurrences';
-import { DEFAULT_NESTED_PART_DEPTH, MAX_NESTED_PART_DEPTH, isDrawnInIbd, layoutIbdNestedParts } from './features/sysml/ibdNestedParts';
+import { DEFAULT_NESTED_PART_DEPTH, MAX_NESTED_PART_DEPTH, isDrawnInIbd, layoutIbdNestedParts, structuralPropertiesOf, valueSymbolOwnerPaths } from './features/sysml/ibdNestedParts';
 import { IbdConnectorEndpoint } from './components/sysml/IbdConnectorEndpoint';
 import { resolvePackageDiagramActivation } from './services/sysmlDiagramActivation';
 import { presentationFromBlockGeometry } from './services/blockGeometryPresentation';
@@ -276,12 +341,14 @@ import {
   openDiagramWorkspaceTab,
   type DiagramWorkspaceTab,
 } from './services/sysmlDiagramWorkspace';
-import { ensureRootStateMachineDiagram } from './features/modelExplorer/adapters/stateMachineExplorerAdapter';
+import { ROOT_STATE_MACHINE_DIAGRAM_ID, ensureRootStateMachineDiagram, projectStateMachineDiagrams } from './features/modelExplorer/adapters/stateMachineExplorerAdapter';
+import { createSimRealTimeScheduler } from './utils/stateMachine/simRealTimeScheduler';
 import { resolveCanvasSymbolDiagramTargets, resolveExactDiagramCanvasContext, resolveTreeOpenTarget } from './features/modelExplorer/diagramTreeContext';
 import type { StateMachineDiagramData } from './types/sm_types';
 import { resolveActiveSysmlDiagramTarget } from './services/sysmlDiagramTarget';
+import { satisfiedRequirementOptions } from './features/sysml/satisfiedRequirementOptions';
 import { planContextualCreation } from './features/sysml/contextualCreation';
-import { beginNavGesture, createFrameBatcher, createMiddleClickTracker, fitViewToBounds, navigationModeForPress, stepNavGesture, switchNavGestureToZoom, wheelZoomFactor, zoomViewAt, type NavGesture } from './utils/canvasNavigation';
+import { beginNavGesture, createDiagramViewMemory, viewOnDiagramSwitch, createFrameBatcher, createMiddleClickTracker, fitViewToBounds, viewForOpenedDiagram, navigationModeForPress, stepNavGesture, switchNavGestureToZoom, wheelZoomFactor, zoomViewAt, type NavGesture } from './utils/canvasNavigation';
 
 // Security Helper: Escapes HTML special characters to prevent XSS / HTML injection attacks
 const escapeHtml = (str: unknown): string => {
@@ -341,6 +408,10 @@ import {
 
 
 
+
+/** Tooltip of the disabled Std/Flow/Full port buttons on an InterfaceBlock. */
+const INTERFACE_BLOCK_PORT_RULE = 'An InterfaceBlock owns ProxyPorts only (SysML 1.6 §9.3.2.10); use +Proxy.';
+
 // =============================================================================
 // TYPES (FULLY TYPED)
 // =============================================================================
@@ -356,7 +427,7 @@ interface Point {
 }
 
 type ManagedWindowId = 'hmi' | 'pid' | 'rtm' | 'allocation' | 'doe';
-type DiagramMode = 'statemachine' | 'bdd' | 'ibd' | 'requirements' | 'package' | 'xbridges' | 'vlab' | 'hil' | 'entropy' | 'plantuml' | 'useCase' | 'activity' | 'sequence';
+type DiagramMode = 'statemachine' | 'bdd' | 'ibd' | 'requirements' | 'package' | 'xbridges' | 'vlab' | 'hil' | 'entropy' | 'plantuml' | 'useCase' | 'activity' | 'sequence' | 'parametric';
 
 type ConnectionErrorItem = ErrorItem & {
   connectionDiagnostic?: ConnectionPolicyDiagnostic;
@@ -420,12 +491,14 @@ const CANVAS_PORT_EXPLORER_KIND: Record<CanonicalPortKind, string> = {
 const canvasPortPromptLabel = (portKind: CanonicalPortKind): string =>
   getElementKindLabel(CANVAS_PORT_EXPLORER_KIND[portKind]);
 
-const parseValue = (type: VariableType, value: string): number | boolean => {
+const parseValue = (type: VariableType, value: string, fraction = 0): number | boolean => {
   const trimmed = value.trim().toLowerCase();
   if (type === 'bool') return ['1', 'true', 't', 'yes', 'y', 'on'].includes(trimmed);
   const parsed = Number(trimmed);
   if (!Number.isFinite(parsed)) return 0;
-  return coerceTypedValue(parsed, type).value;
+  if (fraction === 0) return coerceTypedValue(parsed, type).value;
+  // Fixed point: the nearest value the stored integer can stand for.
+  return Number(coerceTypedValue(roundToFraction(parsed, fraction) * 2 ** fraction, type).value) / 2 ** fraction;
 };
 
 const getDefaultValue = (type: VariableType): string => {
@@ -468,6 +541,45 @@ const getJunctionEdgePoint = (junction: { x: number; y: number }, target: { x: n
   const edgeX = jx + (dx / distance) * radius;
   const edgeY = jy + (dy / distance) * radius;
   return { x: edgeX, y: edgeY };
+};
+
+
+/** Endpoints of a transition: automatic edge points, or the stored border anchors on state ends. */
+const resolveTransitionEndpoints = (
+  transition: TransitionData,
+  states: StateData[],
+  junctions: JunctionData[],
+): { sp: Point; tp: Point; isSelfLoop: boolean; sourceState?: StateData; targetState?: StateData } | null => {
+  const sourceState = states.find(s => s.id === transition.sourceId);
+  const sourceJunction = junctions.find(j => j.id === transition.sourceId);
+  const targetState = states.find(s => s.id === transition.targetId);
+  const targetJunction = junctions.find(j => j.id === transition.targetId);
+  let sp: Point, tp: Point;
+  if (sourceState && targetState) {
+    if (sourceState.id === targetState.id) {
+      sp = { x: sourceState.x + sourceState.width / 2 - 15, y: sourceState.y };
+      tp = { x: sourceState.x + sourceState.width / 2 + 15, y: sourceState.y };
+    } else {
+      sp = getEdgePoint(sourceState, targetState);
+      tp = getEdgePoint(targetState, sourceState);
+    }
+  } else if (sourceState && targetJunction) {
+    sp = getEdgePoint(sourceState, { x: targetJunction.x - 8, y: targetJunction.y - 8, width: 16, height: 16 });
+    tp = getJunctionEdgePoint(targetJunction, { x: sourceState.x, y: sourceState.y });
+  } else if (sourceJunction && targetState) {
+    sp = getJunctionEdgePoint(sourceJunction, { x: targetState.x, y: targetState.y });
+    tp = getEdgePoint(targetState, { x: sourceJunction.x - 8, y: sourceJunction.y - 8, width: 16, height: 16 });
+  } else if (sourceJunction && targetJunction) {
+    sp = getJunctionEdgePoint(sourceJunction, targetJunction);
+    tp = getJunctionEdgePoint(targetJunction, sourceJunction);
+  } else {
+    return null;
+  }
+  const isSelfLoop = !!(sourceState && targetState && sourceState.id === targetState.id);
+  if (!isSelfLoop) {
+    ({ sp, tp } = applyTransitionAnchors(sp, tp, transition, { source: sourceState, target: targetState }));
+  }
+  return { sp, tp, isSelfLoop, sourceState, targetState };
 };
 
 
@@ -1234,7 +1346,7 @@ const CodeGenerationDialog = ({
                     <line x1="12" y1="9" x2="12" y2="13" />
                     <line x1="12" y1="17" x2="12.01" y2="17" />
                   </svg>
-                  MISRA Style Warnings ({codegenWarnings.length})
+                  Warnings ({codegenWarnings.length})
                 </h3>
                 <ul className="text-[11px] text-amber-300 space-y-1 max-h-36 overflow-y-auto">
                   {codegenWarnings.map((warning, i) => (
@@ -3408,38 +3520,6 @@ const EmojiPicker = ({
   );
 };
 
-const ReportDialog = ({
-  onClose,
-  onGenerate
-}: {
-  onClose: () => void;
-  onGenerate: (projectName: string, author: string) => void;
-}) => {
-  const [projectName, setProjectName] = useState('My Project');
-  const [author, setAuthor] = useState('Author');
-
-  return (
-    <div data-help-feature="live:App:345b43c4fed5" className="fixed inset-0 bg-black bg-opacity-60 flex items-center justify-center z-50" onMouseDown={onClose}>
-      <div className="bg-[#1a1a1a] border border-[#f97316] rounded-lg w-[400px] flex flex-col" onMouseDown={e => e.stopPropagation()}>
-        <div className="h-12 flex items-center px-5 border-b border-[#222]">
-          <h2 className="text-lg font-bold text-[#f97316]">Generate Report</h2>
-        </div>
-        <div className="p-5 space-y-4">
-          <div>
-            <Label>Project Name</Label>
-            <Input data-help-feature="app-project-name" data-help-source="src/App.tsx" value={projectName} onChange={e => setProjectName(e.target.value)} className="w-full mt-1" />
-          </div>
-          <div>
-            <Label>Author</Label>
-            <Input data-help-feature="app-report-author" data-help-source="src/App.tsx" value={author} onChange={e => setAuthor(e.target.value)} className="w-full mt-1" />
-          </div>
-          <Button data-help-feature="app-report-generate" data-help-source="src/App.tsx" onClick={() => onGenerate(projectName, author)} className="w-full bg-[#f97316] text-[#0a0a0a] font-bold">Generate Report</Button>
-        </div>
-      </div>
-    </div>
-  );
-};
-
 const NewProjectDialog = ({
   onClose,
   onCreate
@@ -3487,6 +3567,8 @@ const NewProjectDialog = ({
   );
 };
 
+const SYSML_V1_MODULES: ReadonlySet<string> = new Set(['bdd', 'ibd', 'requirements']);
+
 const WorkspaceFileDialog = ({
   onClose,
   onCreateFile,
@@ -3496,22 +3578,30 @@ const WorkspaceFileDialog = ({
   onOpenFile,
   onDeleteFile,
   onImportFile,
-  onValidationError
+  onValidationError,
+  onChangeLanguage,
+  language
 }: {
   onClose: () => void;
   onCreateFile: (name: string, type: string) => void;
-  onCreateProject: (name: string) => void;
+  onCreateProject: (name: string, language: ModelingLanguage) => void;
   existingFiles: WorkspaceFile[];
   openTabIds: string[];
   onOpenFile: (fileId: string) => void;
   onDeleteFile: (fileId: string) => void;
   onImportFile: (name: string, type: string, data: any) => void;
   onValidationError?: (validation: ValidationResult) => void;
+  /** Present only while the current project is still empty and unsaved. */
+  onChangeLanguage?: () => void;
+  /** Language of the open project: a SysML v2 project offers no SysML v1 diagrams. */
+  language: ModelingLanguage;
 }) => {
   const [activeTab, setActiveTab] = useState<'create' | 'manage' | 'import'>('create');
   const [selectedType, setSelectedType] = useState<string>('xbridges');
   const [fileName, setFileName] = useState('');
   const [projectName, setProjectName] = useState('');
+  const [projectLanguage, setProjectLanguage] = useState<ModelingLanguage>(() => rememberedLanguage() ?? 'sysml-v1');
+  const [languageRemembered, setLanguageRemembered] = useState(() => rememberedLanguage() !== null);
 
   // For import
   const [importedJson, setImportedJson] = useState<any>(null);
@@ -3530,12 +3620,12 @@ const WorkspaceFileDialog = ({
     { id: 'requirements', name: 'Requirements', desc: 'SysML Requirements specifications', color: '#e0e0e0', icon: '📋' },
     { id: 'hmi', name: 'HMI Panel', desc: 'Realtime dashboard gauge interface', color: '#f59e0b', icon: '📊' },
     { id: 'doe', name: 'DOE (RSM)', desc: 'Design of Experiments analytical suite', color: '#ef4444', icon: '📈' },
-  ];
+  ].filter(module => language !== 'sysml-v2' || !SYSML_V1_MODULES.has(module.id));
 
   const handleCreate = () => {
     if (selectedType === 'project') {
       if (projectName.trim()) {
-        onCreateProject(projectName.trim());
+        onCreateProject(projectName.trim(), projectLanguage);
       }
     } else {
       const name = fileName.trim() || `Unnamed ${modules.find(m => m.id === selectedType)?.name || selectedType}`;
@@ -3674,6 +3764,40 @@ const WorkspaceFileDialog = ({
                       className="w-full mt-1.5 bg-[#181818] border-[#222] focus:border-[#f97316] text-[#e0e0e0]"
                       onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) => e.key === 'Enter' && handleCreate()}
                     />
+                    <fieldset className="mt-3 flex flex-wrap items-center gap-4 text-xs text-slate-400">
+                      <legend className="font-bold uppercase">Modeling language</legend>
+                      {(['sysml-v1', 'sysml-v2'] as const).map(language => (
+                        <label key={language} className="flex items-center gap-1.5 cursor-pointer">
+                          <input data-help-feature="app-asset-create-tab" data-help-source="src/App.tsx"
+                            type="radio"
+                            name="new-project-language"
+                            data-testid={`new-project-${language}`}
+                            checked={projectLanguage === language}
+                            onChange={() => setProjectLanguage(language)}
+                          />
+                          {language === 'sysml-v1' ? 'SysML v1.6' : 'SysML v2'}
+                        </label>
+                      ))}
+                      {languageRemembered && (
+                        <button data-help-feature="app-asset-create-tab" data-help-source="src/App.tsx"
+                          type="button"
+                          onClick={() => { forgetLanguage(); setLanguageRemembered(false); }}
+                          className="underline text-[#f97316]"
+                        >
+                          Ask me again at startup
+                        </button>
+                      )}
+                    </fieldset>
+                    {onChangeLanguage && (
+                      <button data-help-feature="app-asset-create-tab" data-help-source="src/App.tsx"
+                        type="button"
+                        data-testid="change-project-language"
+                        onClick={onChangeLanguage}
+                        className="mt-2 text-xs underline text-[#f97316]"
+                      >
+                        This project is still empty: choose its modeling language again
+                      </button>
+                    )}
                   </div>
                 ) : (
                   <div>
@@ -3895,15 +4019,17 @@ const WorkspaceTabBar = ({
 
 const SaveSelectionDialog = ({
   onClose,
-  onSave
+  onSave,
+  language
 }: {
   onClose: () => void;
   onSave: (selectedKeys: string[]) => void;
+  language: ModelingLanguage;
 }) => {
   const [selectedKeys, setSelectedKeys] = useState<string[]>([
     'statemachine', 'bdd', 'ibd', 'requirements', 'xbridges',
     'vlab', 'hmi', 'hil', 'doe', 'entropy', 'unified'
-  ]);
+  ].filter(key => language !== 'sysml-v2' || !SYSML_V1_MODULES.has(key)));
 
   const modules = [
     { id: 'unified', name: 'Unified Project File (contains everything in one file)', desc: 'adia_project_unified.adia' },
@@ -3917,7 +4043,7 @@ const SaveSelectionDialog = ({
     { id: 'hil', name: 'HIL Configuration', desc: 'hil.adia' },
     { id: 'doe', name: 'DOE RSM Analysis Data', desc: 'doe.adia' },
     { id: 'entropy', name: 'ENTROPY OPM Module', desc: 'entropy.adia' },
-  ];
+  ].filter(module => language !== 'sysml-v2' || !SYSML_V1_MODULES.has(module.id));
 
   const handleToggle = (id: string) => {
     setSelectedKeys(prev =>
@@ -4344,7 +4470,7 @@ const GlobalReportPreviewModal = ({
 }: {
   isOpen: boolean;
   onClose: () => void;
-  reportData: { html: string, projectName: string } | null
+  reportData: { html: string, projectName: string, projectFilePath?: string | null } | null
 }) => {
   const [layout, setLayout] = useState<'1-col' | '2-col'>('1-col');
 
@@ -4489,7 +4615,7 @@ const GlobalReportPreviewModal = ({
             <Button data-help-feature="app-report-word" data-help-source="src/App.tsx" size="sm" onClick={exportToWord} className="bg-orange-600 hover:bg-orange-700 text-white border-0">
               <Download size={14} className="mr-2" /> Word (.doc)
             </Button>
-            <button data-help-feature="app-dialog-close" data-help-source="src/App.tsx" onClick={onClose} className="p-2 text-gray-400 hover:text-white rounded-full hover:bg-white/10 transition-colors">
+            <button data-testid="report-preview-close" data-help-feature="app-dialog-close" data-help-source="src/App.tsx" onClick={onClose} className="p-2 text-gray-400 hover:text-white rounded-full hover:bg-white/10 transition-colors">
               <X size={20} />
             </button>
           </div>
@@ -4497,10 +4623,21 @@ const GlobalReportPreviewModal = ({
 
         <div className="flex-1 p-4 bg-[#0a0a0a] flex justify-center overflow-hidden">
           <div className={`w-full ${layout === '2-col' ? 'max-w-[280mm]' : 'max-w-[220mm]'} h-full bg-white rounded-sm shadow-2xl overflow-hidden flex flex-col`}>
-            <iframe
+            <iframe data-help-feature="live:App:cb10a4bb4ad9"
               srcDoc={reportData.html}
               title="Report Preview"
               className="w-full flex-1 border-0 h-full bg-white"
+              onLoad={(e) => {
+                // PDF/Word attachment links open through the main process (never in the preview window).
+                const doc = e.currentTarget.contentDocument;
+                if (!doc) return;
+                doc.addEventListener('click', (ev) => {
+                  const link = (ev.target as Element | null)?.closest?.('a.req-attachment[data-rel], a.req-attachment[data-abs]');
+                  if (!link) return;
+                  ev.preventDefault();
+                  void (window as any).electronAPI?.invoke?.('requirement-attachment-open', { projectPath: reportData.projectFilePath, relPath: link.getAttribute('data-rel') ?? undefined, absPath: link.getAttribute('data-abs') ?? undefined });
+                });
+              }}
               sandbox="allow-scripts allow-same-origin allow-popups allow-modals"
             />
           </div>
@@ -4557,12 +4694,30 @@ const ADIA = () => {
     const params = new URLSearchParams(window.location.search);
     return params.get('projectName') || 'Main Project';
   });
+  const [modelingLanguage, setModelingLanguage] = useState<ModelingLanguage>(() => startupLanguage(window.location.search) ?? 'sysml-v1');
+  const [languageKnown, setLanguageKnown] = useState(() => startupLanguage(window.location.search) !== null);
+  const [sysmlV2, setSysmlV2] = useState<SysmlV2Project>(createDefaultSysmlV2Project);
+  // SysML v2: the main area shows the v2 model until the user goes to another ADIA workspace.
+  const [v2ShowModel, setV2ShowModel] = useState(true);
+  const isSysmlV2 = modelingLanguage === 'sysml-v2';
+  const showV2Model = isSysmlV2 && v2ShowModel;
+  const chooseModelingLanguage = useCallback((language: ModelingLanguage, remember: boolean) => {
+    if (remember) rememberLanguage(language);
+    setModelingLanguage(language);
+    setSysmlV2(createDefaultSysmlV2Project());
+    setV2ShowModel(true);
+    setLanguageKnown(true);
+  }, []);
   const [activeProjectPath, setActiveProjectPath] = useState<string | null>(null);
   const lastSavedSnapshotRef = useRef<string | null>(null);
   const [showNewProjectModal, setShowNewProjectModal] = useState(false);
   const [showSaveSelectionModal, setShowSaveSelectionModal] = useState(false);
   const [showWelcome, setShowWelcome] = useState(() => !window.location.search.includes('projectName'));
   const [showStandby, setShowStandby] = useState(false);
+  useEffect(() => {
+    window.removeEventListener('keydown', noteEarlyKey);
+    if (keyPressedBeforeMount) setShowWelcome(false);
+  }, []);
 
   // Standby Timeout Listener (3 minutes of inactivity)
   useEffect(() => {
@@ -4602,6 +4757,17 @@ const ADIA = () => {
   }, [showWelcome, showStandby]);
   // STATE HOOKS
   const [variables, setVariables] = useState<VariableDef[]>([]);
+  const [enumTypes, setEnumTypes] = useState<EnumTypeDef[]>([]);
+  const [functions, setFunctions] = useState<SMFunctionDef[]>([]);
+  // Absent from a chart without enumerations or functions, so that such a file saves as before.
+  const chartDataPart = useMemo(() => ({
+    ...(enumTypes.length > 0 ? { enumTypes } : {}),
+    ...(functions.length > 0 ? { functions } : {}),
+  }), [enumTypes, functions]);
+  const [variablesTab, setVariablesTab] = useState<'data' | 'types' | 'functions'>('data');
+  // Function editors are workspace tabs of their own; they are views and are not saved.
+  const [functionTabs, setFunctionTabs] = useState<string[]>([]);
+  const [activeFunctionId, setActiveFunctionId] = useState<string | null>(null);
 
   // DOE STATE (Lifted)
   const [activeModel, setActiveModel] = useState<'RSM' | 'GMDH' | 'Taguchi'>('RSM');
@@ -4688,7 +4854,18 @@ const ADIA = () => {
   const [showWorkspaceModal, setShowWorkspaceModal] = useState(false);
 
   const [scopeData, setScopeData] = useState<ScopeDataPoint[]>([]);
-  const [simulationTime, setSimulationTime] = useState(0);
+  const [simulationTime, setSimulationTimeState] = useState(0);
+  const [simulationTicks, setSimulationTicks] = useState(0);
+  const [simSlowerThanRealTime, setSimSlowerThanRealTime] = useState(false);
+  // Simulated time / tick count live in refs (time = ticks x tickMs), not in the render closure.
+  const simulationTimeRef = useRef(0);
+  const simulationTicksRef = useRef(0);
+  const setSimulationTime = useCallback((time: number, ticks?: number) => {
+    simulationTimeRef.current = time;
+    simulationTicksRef.current = ticks ?? (time === 0 ? 0 : simulationTicksRef.current);
+    setSimulationTimeState(time);
+    setSimulationTicks(simulationTicksRef.current);
+  }, []);
   const [sourceData, setSourceData] = useState<{ headers: string[]; data: any[][] } | null>(null);
   const [sampleOnTransitionOnly, setSampleOnTransitionOnly] = useState(false);
 
@@ -4702,8 +4879,10 @@ const ADIA = () => {
   const errorDialogTriggerRef = useRef<HTMLElement | null>(null);
   const errorDismissButtonRef = useRef<HTMLButtonElement | null>(null);
   const [showReportDialog, setShowReportDialog] = useState(false);
+  /** The views a SysML v2 report is asked for from the properties of an element. */
+  const [reportViewIds, setReportViewIds] = useState<string[]>();
   const [showGlobalReportPreview, setShowGlobalReportPreview] = useState(false);
-  const [globalReportData, setGlobalReportData] = useState<{ html: string, projectName: string } | null>(null);
+  const [globalReportData, setGlobalReportData] = useState<{ html: string, projectName: string, projectFilePath?: string | null } | null>(null);
 
   // Window Management State
   const [managedWindows, setManagedWindows] = useState<Record<ManagedWindowId, ManagedWindowState>>({
@@ -4876,6 +5055,11 @@ const ADIA = () => {
     worldY: number;
   } | null>(null);
 
+  // IBD context menu on the frame / a part symbol ("Show value properties", Cameo "Display Parts/Ports").
+  // Dragging a value property symbol inside its frame / part symbol; the drop stores its position (relative to the owner).
+  const [valueSymbolDrag, setValueSymbolDrag] = useState<{ id: string; dx: number; dy: number } | null>(null);
+  const [ibdSymbolMenu, setIbdSymbolMenu] = useState<{ x: number; y: number; path: string[] } | null>(null);
+
   // Simulation state
   const [activeStates, setActiveStates] = useState<Record<string, string>>({});
   const [stateTimers, setStateTimers] = useState<Record<string, number>>({});
@@ -4898,8 +5082,9 @@ const ADIA = () => {
   const [isAiValidating, setIsAiValidating] = useState(false);
 
   // History state for Undo/Redo
-  const [history, setHistory] = useState<string[]>([]);
-  const [historyIndex, setHistoryIndex] = useState(-1);
+  // Set on mousedown of a drag/resize; the undo snapshot is taken on the first actual movement.
+  const historySnapshotPendingRef = useRef(false);
+  const [smHistory, setSmHistory] = useState<SnapshotHistory>(emptyHistory);
 
   // REQ-ENGINE-004: Generation log with checksums
   const [generationLog, setGenerationLog] = useState<string[]>([]);
@@ -5049,6 +5234,7 @@ const ADIA = () => {
     setCurrentLayerId(context.layerId);
     setLayerStack(context.layerStack);
     setLayerPath(context.layerPath);
+    setV2ShowModel(false);
     const smDiagram = seededStateMachineDiagrams.find(diagram => diagram.id === diagramId);
     if (smDiagram) {
       const smTab: DiagramWorkspaceTab = { kind: 'stateMachineDiagram', diagramId, contextRegionId: smDiagram.contextRegionId };
@@ -5085,6 +5271,9 @@ const ADIA = () => {
       },
       currentRepo,
       diagramId,
+      undefined,
+      // returnStack above already encodes whether the origin is kept (pushOrigin / preserveReturnStack).
+      { preserveReturnStack: true },
     );
     const workspaceTab: DiagramWorkspaceTab = { kind: 'sysmlDiagram', diagramId };
     if (!options?.workspaceAlreadyUpdated) {
@@ -5120,7 +5309,7 @@ const ADIA = () => {
     // Several SysML diagrams reachable from one Package Diagram symbol: let
     // the user choose. (Elsewhere, e.g. a BDD block, an ambiguous target
     // keeps falling through to the caller's default, such as entering the IBD.)
-    if (diagramMode === 'package' && diagramIds.length > 1 && diagramIds.every(id => canonicalSysmlRepository.diagrams[id])) {
+    if ((diagramMode === 'package' || canonicalSysmlRepository.definitions[semanticId]?.kind === 'view') && diagramIds.length > 1 && diagramIds.every(id => canonicalSysmlRepository.diagrams[id])) {
       setDiagramTargetChooser({ sourceId: semanticId, diagramIds });
       return true;
     }
@@ -5137,6 +5326,7 @@ const ADIA = () => {
   }, [canonicalSysmlRepository, states, layers, transitions, junctions, seededStateMachineDiagrams, openExactDiagramById, diagramMode, activeSysmlDiagramIdState, activeSysmlDiagramId]);
 
   const setDiagramMode = useCallback((mode: DiagramMode) => {
+    setV2ShowModel(false);
     setSelectedIds([]);
     setPackageRelationshipTool(null);
     setPackageRelationshipSourceId(null);
@@ -5196,7 +5386,9 @@ const ADIA = () => {
       presentationDrafts,
     );
     if (diagramMode !== 'ibd') return scoped;
-    return { ...scoped, parts: layoutIbdNestedParts(canonicalSysmlRepository, currentLayerId, scoped.parts, { enabled: showNestedParts, depth: nestedPartDepth }) };
+    // The owner of every presented value-property box is drawn even with "Nested parts" off, so the box has its symbol.
+    const requiredPaths = valueSymbolOwnerPaths(canonicalSysmlRepository, currentLayerId, sysmlDiagramPresentations[activeSysmlDiagramId]?.elementIds ?? []);
+    return { ...scoped, parts: layoutIbdNestedParts(canonicalSysmlRepository, currentLayerId, scoped.parts, { enabled: showNestedParts, depth: nestedPartDepth, requiredPaths }) };
   }, [packages, blocks, relationships, parts, connectors, activeSysmlDiagramId, sysmlDiagramPresentations, diagramMode, currentLayerId, presentationDrafts, canonicalSysmlRepository, showNestedParts, nestedPartDepth]);
   const semanticOwnerOf = useCallback((id: string): string | undefined =>
     canonicalSysmlRepository.packages[id]?.ownerId
@@ -5422,6 +5614,62 @@ const ADIA = () => {
     return map;
   }, [parts, sysmlCanvasView.parts]);
 
+  // Value property symbols of the IBD (SysML 1.6 §8.3.2.3): `name : Type` rectangles inside the frame (value
+  // properties of the context Block) or inside a part symbol (value properties of the part's type), for each
+  // presented value-property id (`sysSpeed`, `motor/speed`). Their geometry follows the symbol that contains them.
+  const ibdValueRects = useMemo(() => {
+    const map = new Map<string, { id: string; ownerKey: string; label: string; x: number; y: number; width: number; height: number; ownerX: number; ownerY: number; ownerW: number; ownerH: number }>();
+    if (diagramMode !== 'ibd') return map;
+    const presented = sysmlDiagramPresentations[activeSysmlDiagramId]?.elementIds ?? [];
+    const groups = new Map<string, Array<{ id: string; label: string }>>();
+    for (const id of presented) {
+      const found = valuePropertyOfSymbolId(canonicalSysmlRepository, currentLayerId, id);
+      if (!found) continue;
+      const ownerKey = found.end.path.join('/');
+      const label = valuePropertyLabel(canonicalSysmlRepository, found.property);
+      groups.set(ownerKey, [...(groups.get(ownerKey) ?? []), { id, label }]);
+    }
+    const H = 24;
+    const stored = (id: string) => {
+      const bounds = sysmlDiagramPresentations[activeSysmlDiagramId]?.presentations?.[id]?.bounds;
+      // A stored position is relative to the owner symbol; width 0 means "not placed yet".
+      return bounds && (bounds.width ?? 0) > 0 ? bounds : undefined;
+    };
+    groups.forEach((items, ownerKey) => {
+      let owner: { x: number; y: number; w: number; h: number };
+      if (ownerKey === '') {
+        const block = blocksById.get(currentLayerId);
+        owner = { x: block?.ibdX ?? 50, y: block?.ibdY ?? 50, w: block?.ibdWidth ?? 1200, h: block?.ibdHeight ?? 800 };
+      } else {
+        const part = partsById.get(ownerKey);
+        if (!part) return;
+        owner = { x: part.x, y: part.y, w: part.width, h: part.height };
+      }
+      const unplaced = items.filter(item => !stored(item.id));
+      const W = ownerKey === '' ? 150 : Math.max(60, Math.min(150, owner.w - 16));
+      const perRow = ownerKey === '' ? Math.max(1, Math.floor((owner.w - 32) / (W + 8))) : 1;
+      const rows = Math.ceil(unplaced.length / perRow);
+      items.forEach(item => {
+        const place = stored(item.id);
+        let x: number; let y: number; let width = W; let height = H;
+        if (place) {
+          x = owner.x + (place.x ?? 0); y = owner.y + (place.y ?? 0); width = place.width ?? W; height = place.height ?? H;
+        } else {
+          const index = unplaced.indexOf(item);
+          if (ownerKey === '') {
+            x = owner.x + 16 + (index % perRow) * (W + 8);
+            y = owner.y + owner.h - 10 - (rows - Math.floor(index / perRow)) * (H + 6) + 6;
+          } else {
+            x = owner.x + 8;
+            y = owner.y + owner.h - (unplaced.length - index) * (H + 4) - 4;
+          }
+        }
+        map.set(item.id, { ...item, ownerKey, x, y, width, height, ownerX: owner.x, ownerY: owner.y, ownerW: owner.w, ownerH: owner.h });
+      });
+    });
+    return map;
+  }, [diagramMode, sysmlDiagramPresentations, activeSysmlDiagramId, canonicalSysmlRepository, currentLayerId, blocksById, partsById]);
+
   const activeDiagramElementIds = useMemo(() => {
     const ids = new Set<string>();
     for (const b of sysmlCanvasView.blocks) {
@@ -5576,10 +5824,10 @@ const ADIA = () => {
     switch (type) {
       case 'statemachine':
         return {
-          ...createPersistedAppSimulationModel({
-            tickMs, states, junctions, transitions, variables, layers,
+          ...withRequiredFeatures(createPersistedAppSimulationModel({
+            tickMs, states, junctions, transitions, variables, ...chartDataPart, layers,
             safetyMode, hilConfig,
-          }),
+          })),
           view,
         };
       case 'bdd':
@@ -5607,7 +5855,7 @@ const ADIA = () => {
         return null;
     }
   }, [
-    states, junctions, transitions, layers, variables, view, tickMs, safetyMode,
+    states, junctions, transitions, layers, variables, chartDataPart, view, tickMs, safetyMode,
     blocks, relationships, customStereotypes, parts, connectors, interfaceRealizations,
     globalXBridgesNodes, globalXBridgesEdges, globalXBridgesSimulation, vlabNodes, vlabEdges, hilConfig,
     entropyNodes, entropyEdges, opmSimulationConfig, hmiComponents, headers, data, activeModel, taguchiConfig, results,
@@ -5630,8 +5878,10 @@ const ADIA = () => {
       setStates(restored.states);
       setJunctions(restored.junctions);
       setTransitions(restored.transitions);
-      setLayers(restored.layers);
+      setLayers(ensureRootRegion(restored));
       setVariables(restored.variables);
+      setEnumTypes(restored.enumTypes ?? []);
+      setFunctions(restored.functions ?? []);
       setTickMs(restored.tickMs);
       setSafetyMode(restored.safetyMode);
       setHilConfig(restored.hilConfig ?? {
@@ -5651,7 +5901,7 @@ const ADIA = () => {
     if (!file.data) {
       switch (file.type) {
         case 'statemachine':
-          setStates([]); setJunctions([]); setTransitions([]); setLayers([]); setVariables([]);
+          setStates([]); setJunctions([]); setTransitions([]); setLayers([createRootRegion()]); setVariables([]); setEnumTypes([]); setFunctions([]);
           break;
         case 'bdd':
         case 'requirements':
@@ -5719,7 +5969,8 @@ const ADIA = () => {
           parts,
           connectors,
         });
-        if (d.customStereotypes) setCustomStereotypes(d.customStereotypes);
+        // customStereotypes are Stereotype elements of the repository now (see loadCanonicalSysmlProject).
+        setCustomStereotypes([]);
         break;
       case 'requirements':
         loadFileSysml({
@@ -5779,6 +6030,7 @@ const ADIA = () => {
   const switchActiveFile = useCallback((newFileId: string, fallbackFile?: WorkspaceFile) => {
     const targetExists = workspaceFiles.some(file => file.id === newFileId);
     if (!targetExists && fallbackFile?.id !== newFileId) return;
+    setV2ShowModel(false);
 
     // Selecting the tab that is already showing must not reload its model
     // state. While an exact-ID diagram view is the rendered one, the workspace
@@ -5823,7 +6075,23 @@ const ADIA = () => {
     workspaceFiles,
   ]);
 
+  const openFunction = useCallback((id: string) => {
+    setSelectedIds([]);
+    setFunctionTabs(previous => (previous.includes(id) ? previous : [...previous, id]));
+    setActiveFunctionId(id);
+  }, []);
+  const closeFunctionTab = useCallback((id: string) => {
+    setFunctionTabs(previous => previous.filter(item => item !== id));
+    setActiveFunctionId(previous => (previous === id ? null : previous));
+  }, []);
+  useEffect(() => { setActiveFunctionId(null); }, [activeWorkspaceTab.key, diagramMode, showV2Model]);
+  const openFunctionViews = functionTabs.flatMap(id => functions.filter(item => item.id === id));
+  const activeFunction = diagramMode === 'statemachine' && !showV2Model
+    ? openFunctionViews.find(item => item.id === activeFunctionId) : undefined;
+  const changeFunction = (next: SMFunctionDef) => setFunctions(previous => previous.map(item => (item.id === next.id ? next : item)));
+
   const activateWorkspaceTarget = useCallback((target: WorkspaceTarget, options?: { workspaceAlreadyUpdated?: boolean; fallbackFile?: WorkspaceFile }) => {
+    setActiveFunctionId(null);
     if (target.kind === 'file') {
       if (!workspaceFiles.some(file => file.id === target.fileId) && options?.fallbackFile?.id !== target.fileId) return;
       switchActiveFile(target.fileId, options?.fallbackFile);
@@ -6092,13 +6360,13 @@ const ADIA = () => {
    * Computed lazily so the upload panel always reflects the current workspace state.
    */
   const adiaExportItems: AdiaExportItem[] = useMemo(() => {
-    const projectPayload = {
+    const projectPayload = withRequiredFeatures({
       ...createPersistedAppSimulationModel({
-        tickMs, states, junctions, transitions, layers, variables,
+        tickMs, states, junctions, transitions, layers, variables, ...chartDataPart,
         safetyMode, hilConfig,
       }),
       blocks, relationships, parts, connectors, interfaceRealizations,
-    };
+    });
     const projectJson = JSON.stringify(projectPayload, null, 2);
     const hasProject = states.length > 0 || blocks.length > 0;
 
@@ -6131,7 +6399,7 @@ const ADIA = () => {
         available: vlabNodes && vlabNodes.length > 0,
       },
     ] as AdiaExportItem[];
-  }, [states, junctions, transitions, layers, variables, tickMs, safetyMode, hilConfig, blocks, relationships, parts, connectors, interfaceRealizations, globalXBridgesNodes, globalXBridgesEdges, vlabNodes, vlabEdges]);
+  }, [states, junctions, transitions, layers, variables, chartDataPart, tickMs, safetyMode, hilConfig, blocks, relationships, parts, connectors, interfaceRealizations, globalXBridgesNodes, globalXBridgesEdges, vlabNodes, vlabEdges]);
 
 
 
@@ -6206,9 +6474,9 @@ const ADIA = () => {
   // TRM simulation verification: the panel edits a repository copy; changes reach the model only as gateway commands.
   const [simVerificationRequirementId, setSimVerificationRequirementId] = useState<string | null>(null);
   const simVerificationProject = useMemo(() => ({
-    states, junctions, transitions, variables, layers, tickMs, hilConfig, safetyMode,
+    states, junctions, transitions, variables, ...chartDataPart, layers, tickMs, hilConfig, safetyMode,
     globalXBridgesNodes, globalXBridgesEdges, vlabNodes, vlabEdges,
-  }), [states, junctions, transitions, variables, layers, tickMs, hilConfig, safetyMode, globalXBridgesNodes, globalXBridgesEdges, vlabNodes, vlabEdges]);
+  }), [states, junctions, transitions, variables, chartDataPart, layers, tickMs, hilConfig, safetyMode, globalXBridgesNodes, globalXBridgesEdges, vlabNodes, vlabEdges]);
   // Stable XbridgesWorkspace inputs: a fresh array per render re-imports the stored model over unsaved edits.
   const xBridgesWorkspaceInputs = useXBridgesWorkspaceInputs(states, xBridgesStateId, globalXBridgesNodes, globalXBridgesEdges);
   // Saved Solver settings for the workspace. A state-embedded model saved before `simulation` existed opens with the
@@ -6284,7 +6552,8 @@ const ADIA = () => {
     }
     // Open the created diagram's exact ID (rejected commands return early
     // above, so no tab is synthesized for a failed command).
-    openExactDiagramById(createdDiagramId);
+    // Cameo Back: the diagram the user came from stays the return target.
+    openExactDiagramById(createdDiagramId, { pushOrigin: true, preserveReturnStack: true });
   }, [handleExplorerCommandResult, openExactDiagramById]);
 
   const handleActivatePackageDiagram = useCallback(() => {
@@ -6328,6 +6597,21 @@ const ADIA = () => {
     const result = handleExecuteSysmlCommand(plan.command);
     if (result.committed) {
       openExactDiagramById(plan.createdIds[1]);
+    } else {
+      result.diagnostics.forEach(d => addError(d.severity, d.message, 'SysML', d.elementId));
+    }
+  }, [canonicalSysmlRepository, handleExecuteSysmlCommand, openExactDiagramById, addError]);
+
+  /** "New Sequence Diagram" on a Use Case: creates its scenario Interaction (lifelines = actors and subject) and opens the diagram. */
+  const createSequenceDiagramForUseCase = useCallback((useCaseId: string) => {
+    const plan = buildCreateInteractionFromUseCaseCommand(sysmlGatewayStateRef.current?.repository ?? canonicalSysmlRepository, { useCaseId });
+    if (!plan.ok) {
+      plan.diagnostics.forEach(d => addError('error', d.message, 'SysML', useCaseId));
+      return;
+    }
+    const result = handleExecuteSysmlCommand(plan.command);
+    if (result.committed) {
+      openExactDiagramById(plan.createdIds[1], { pushOrigin: true, preserveReturnStack: true });
     } else {
       result.diagnostics.forEach(d => addError(d.severity, d.message, 'SysML', d.elementId));
     }
@@ -6608,10 +6892,10 @@ const ADIA = () => {
       if (!ok) return;
     }
     const projectFiles: Record<string, any> = {};
-    const persistedStateMachine = createPersistedAppSimulationModel({
-      tickMs, states, junctions, transitions, layers, variables,
+    const persistedStateMachine = withRequiredFeatures(createPersistedAppSimulationModel({
+      tickMs, states, junctions, transitions, layers, variables, ...chartDataPart,
       safetyMode, hilConfig,
-    });
+    }));
 
     if (selectedKeys.includes('statemachine')) {
       projectFiles['statemachine.adia'] = { ...persistedStateMachine, view };
@@ -6707,7 +6991,7 @@ const ADIA = () => {
     }
     addError('info', 'Selected project modules exported as files.');
   }, [
-    states, junctions, transitions, layers, variables, view, tickMs, safetyMode,
+    states, junctions, transitions, layers, variables, chartDataPart, view, tickMs, safetyMode,
     blocks, relationships, parts, connectors, interfaceRealizations, customStereotypes,
     hmiComponents, vlabNodes, vlabEdges, globalXBridgesNodes, globalXBridgesEdges,
     hilConfig,
@@ -6757,6 +7041,20 @@ const ADIA = () => {
       // remains valid after hydration instead of being quarantined as an
       // unresolved endpoint. No stale State copies are persisted: only live
       // endpoint identities from the incoming model are supplied.
+      // Checked before anything changes: an unknown language or damaged v2 content must not open half-way.
+      const openedLanguage = readProjectLanguage(importedData);
+      // A chart that needs a feature this version does not know must not run without it.
+      const unknownFeatures = [
+        importedData,
+        ...(Array.isArray(importedData.workspaceFiles) ? importedData.workspaceFiles : [])
+          .filter((file: any) => file?.type === 'statemachine').map((file: any) => file.data),
+        ...Object.values(openedLanguage.sysmlV2?.stateMachines ?? {}),
+      ].flatMap(unknownFeaturesOf);
+      if (unknownFeatures.length > 0) {
+        setHydrationCommitSequence(hydrationSequence);
+        addError('error', unsupportedFeatureMessage([...new Set(unknownFeatures)]));
+        return;
+      }
       const hydrationEndpoints = projectExternalEndpoints(importedData);
       const hydratedRepository = applyCanonicalProjectLoad(
         preloadedResult && preloadedResult.valid && preloadedResult.stateEndpointSignature === projectExternalEndpointSignature(importedData)
@@ -6768,6 +7066,10 @@ const ADIA = () => {
               diagramPresentations: importedData.diagramPresentations ?? preloadedResult?.diagramPresentations,
             }, hydrationEndpoints.size > 0 ? { externalEndpoints: hydrationEndpoints } : undefined)
       );
+      setModelingLanguage(openedLanguage.language);
+      setSysmlV2(openedLanguage.sysmlV2);
+      setV2ShowModel(true);
+      setLanguageKnown(true);
       // Logic & Simulation
       if (importedData.projectName) setCurrentProjectName(importedData.projectName);
       if (importedData.openTabs) setOpenTabs(importedData.openTabs);
@@ -6796,8 +7098,11 @@ const ADIA = () => {
       if (importedData.states) setStates(importedData.states);
       if (importedData.junctions) setJunctions(importedData.junctions);
       if (importedData.transitions) setTransitions(importedData.transitions);
-      if (importedData.layers) setLayers(importedData.layers);
+      if (importedData.layers) setLayers(ensureRootRegion(importedData));
+      setSessionStateMachineDiagrams(projectStateMachineDiagrams(importedData.stateMachineDiagrams, importedData.layers ?? []));
       if (importedData.variables) setVariables(importedData.variables);
+      setEnumTypes(importedData.enumTypes ?? []);
+      setFunctions(importedData.functions ?? []);
       if (importedData.view) {
         const v = importedData.view;
         const scale = typeof v.scale === 'number' && Number.isFinite(v.scale) && v.scale > 0 ? v.scale : (typeof v.zoom === 'number' && Number.isFinite(v.zoom) && v.zoom > 0 ? v.zoom : 1);
@@ -6807,13 +7112,17 @@ const ADIA = () => {
       } else {
         setView({ scale: 1, offsetX: 0, offsetY: 0 });
       }
+      // The opened project replaces every diagram: views remembered for the previous project's diagram ids do not apply.
+      diagramViewMemoryRef.current.clear();
+      shownViewKeyRef.current = null;
       // Fields applied only when present would keep the previous project's values: absent means the default.
       setTickMs(importedData.tickMs ? importedData.tickMs : 500);
       setSafetyMode(importedData.safetyMode === true);
 
       // SysML projections were refreshed atomically from the canonical load above.
       setInterfaceRealizations(importedData.interfaceRealizations ?? []);
-      setCustomStereotypes(importedData.customStereotypes ?? []);
+      // The legacy name list became Stereotype elements of a Profile when the repository was loaded.
+      setCustomStereotypes([]);
 
       // HMI Dashboard
       setHmiComponents(importedData.hmiComponents ? normalizeHmiComponents(importedData.hmiComponents) : []);
@@ -6847,7 +7156,7 @@ const ADIA = () => {
       setResults(importedDoe.results ?? null);
 
       // UI State
-      if (importedData.managedWindows) setManagedWindows(importedData.managedWindows);
+      // managedWindows is app chrome: a project file never restores window layout.
 
       // Re-populate workspace files list
       let restoredFiles: WorkspaceFile[] = [];
@@ -6867,6 +7176,8 @@ const ADIA = () => {
               transitions: importedData.transitions || [],
               layers: importedData.layers || [],
               variables: importedData.variables || [],
+              ...(importedData.enumTypes?.length ? { enumTypes: importedData.enumTypes } : {}),
+              ...(importedData.functions?.length ? { functions: importedData.functions } : {}),
               view: importedData.view || { x: 0, y: 0, zoom: 1 },
               tickMs: importedData.tickMs || 100
             }
@@ -7049,8 +7360,7 @@ const ADIA = () => {
         setLayerPath(['Root']);
       }
       setSelectedIds([]);
-      setHistory([]);
-      setHistoryIndex(-1);
+      setSmHistory(emptyHistory());
 
       setHydrationCommitSequence(hydrationSequence);
       addError('info', 'Unified ADIA Project imported successfully');
@@ -7065,7 +7375,7 @@ const ADIA = () => {
     setHilConfig,
     setHeaders, setData, setActiveModel, setTaguchiConfig, setResults, setManagedWindows,
     setIsRunning, setActiveStates, setStateTimers, setTraceHistory, setScopeData, setSimulationTime,
-    setSelectedIds, setHistory, setHistoryIndex, setCurrentLayerId, setLayerStack, setLayerPath, addError,
+    setSelectedIds, setSmHistory, setCurrentLayerId, setLayerStack, setLayerPath, addError,
     setCurrentProjectName, setOpenTabs, setWorkspaceFiles, setOpenTabIds, setActiveFileId, setDiagramModeState
   ]);
 
@@ -7073,25 +7383,33 @@ const ADIA = () => {
     startTransition(() => hydrateProjectImmediate(importedData, preloadedResult));
   }, [hydrateProjectImmediate]);
 
+  const savedStateMachineDiagrams = useMemo(
+    () => projectStateMachineDiagrams(sessionStateMachineDiagrams, layers),
+    [sessionStateMachineDiagrams, layers],
+  );
   const buildUnifiedProjectPayload = useCallback((options?: { deferSysmlPreparation?: boolean }) => {
     // Format 5 file: part usage records are folded into Block properties and the presentations follow.
     const committedState = sysmlGatewayStateRef.current;
     const savedSysml = options?.deferSysmlPreparation
       ? { sysmlRepository: committedState.repository, diagramPresentations: committedState.diagramPresentations, sysmlCoordinates: committedState.coordinates }
       : serializeSysmlProjectState(committedState.repository, committedState.diagramPresentations, committedState.coordinates);
-    return createUnifiedProjectPayload({
+    return withRequiredFeatures(createUnifiedProjectPayload({
       version: VERSION,
       projectName: currentProjectName,
+      ...languagePayloadFields(modelingLanguage, sysmlV2),
       tickMs,
       openTabs,
       diagramWorkspace,
       activeSysmlDiagramId,
       diagramNavigationStack,
+      // absent (not an empty list) without added diagrams, so existing files save as before
+      stateMachineDiagrams: savedStateMachineDiagrams.length > 0 ? savedStateMachineDiagrams : undefined,
       states,
       junctions,
       transitions,
       layers,
       variables,
+      ...chartDataPart,
       safetyMode,
       hilConfig,
       blocks,
@@ -7120,23 +7438,30 @@ const ADIA = () => {
         results,
       },
       managedWindows,
-      workspaceFiles,
+      // A chart kept in a tab names the features it uses, like the one on screen.
+      workspaceFiles: workspaceFiles.map((file) => (file.type === 'statemachine' && file.data
+        ? { ...file, data: withRequiredFeatures(file.data) }
+        : file)),
       openTabIds,
       activeFileId,
       plantUml: { version: 1, diagrams: [plantUmlDiagram] },
-    });
+    }));
   }, [
     currentProjectName,
+    modelingLanguage,
+    sysmlV2,
     tickMs,
     openTabs,
     diagramWorkspace,
     activeSysmlDiagramId,
     diagramNavigationStack,
+    savedStateMachineDiagrams,
     states,
     junctions,
     transitions,
     layers,
     variables,
+    chartDataPart,
     safetyMode,
     hilConfig,
     blocks,
@@ -7170,11 +7495,26 @@ const ADIA = () => {
 
   buildUnifiedProjectPayloadRef.current = buildUnifiedProjectPayload;
 
+  /** Text typed in the SysML v2 editor and not applied is not part of the model, so leaving would drop it. */
+  const confirmUnappliedText = useCallback((action: string): boolean => {
+    const paths = isSysmlV2 ? unappliedPaths() : [];
+    return !paths.length || window.confirm(`The text typed in ${paths.join(', ')} has not been applied to the model and will not be ${action}. Continue?`);
+  }, [isSysmlV2]);
+  useEffect(() => {
+    const warn = (event: BeforeUnloadEvent) => {
+      if (!isSysmlV2 || !unappliedPaths().length) return;
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [isSysmlV2]);
   const saveUnifiedProject = useCallback(async (saveAs: boolean = false) => {
     if (pendingHydrationSequenceRef.current !== committedHydrationSequenceRef.current) {
       addError('info', 'Project is still loading. Save when loading completes.');
       return;
     }
+    if (!confirmUnappliedText('saved')) return;
     try {
       // The X-Bridges canvas reaches the project state through a 300 ms debounce: store it now and wait for the
       // commit, so the file holds the canvas as it is at this moment (the payload builder is re-read after the flush).
@@ -7207,6 +7547,9 @@ const ADIA = () => {
             setCurrentProjectName(nameWithoutExt);
           }
           addError('info', `Project saved successfully: ${result.filePath}`);
+          if (Array.isArray(result.attachmentProblems) && result.attachmentProblems.length > 0) {
+            addError('warning', `Attachments not copied to the new project folder: ${result.attachmentProblems.map((p: { relPath: string; message: string }) => `${p.relPath} (${p.message})`).join('; ')}`);
+          }
         } else if (result && (result.status === 'cancelled' || result.canceled)) {
           // User canceled save dialog
         } else {
@@ -7230,7 +7573,7 @@ const ADIA = () => {
       console.error('Save failed:', err);
       addError('error', `Failed to save project: ${err?.message || String(err)}`);
     }
-  }, [buildUnifiedProjectPayload, currentProjectName, addError]);
+  }, [buildUnifiedProjectPayload, currentProjectName, addError, confirmUnappliedText]);
 
   // X-BRIDGES Application Delegate connected to live React Flow state
   const liveXbridgesState = useMemo(() => createLiveXbridgesStateAccessors(
@@ -7293,16 +7636,21 @@ const ADIA = () => {
       projectId: currentProjectName || 'ADIA_Project',
       workspace: diagramMode,
       revision: canonicalSysmlRepository.revision,
-      nodes: globalXBridgesNodes,
-      edges: globalXBridgesEdges,
     });
-  }, [agentOrchestrator, currentProjectName, diagramMode, canonicalSysmlRepository.revision, globalXBridgesNodes, globalXBridgesEdges]);
+  }, [agentOrchestrator, currentProjectName, diagramMode, canonicalSysmlRepository.revision]);
+
+  // Without the revision: a late X-Bridges render must not take back the revision the agent has just committed, or its
+  // Undo is refused as stale. Undo itself compares the X-Bridges model with the committed one.
+  useEffect(() => {
+    agentOrchestrator.updateProjectContext({ nodes: globalXBridgesNodes, edges: globalXBridgesEdges });
+  }, [agentOrchestrator, globalXBridgesNodes, globalXBridgesEdges]);
 
   const confirmProjectReplacementIfDirty = useCallback((): boolean => {
+    if (!confirmUnappliedText('kept')) return false;
     const currentPayload = buildUnifiedProjectPayload();
     const isDirty = hasUnsavedProjectChanges(currentPayload, lastSavedSnapshotRef.current);
     return shouldConfirmProjectReplacement(isDirty, (msg: string) => window.confirm(msg));
-  }, [buildUnifiedProjectPayload]);
+  }, [buildUnifiedProjectPayload, confirmUnappliedText]);
 
   const handleOpenProjectDialog = useCallback(async () => {
     try {
@@ -7382,7 +7730,7 @@ const ADIA = () => {
       try {
         const currentPayload = buildUnifiedProjectPayload();
         const isDirty = hasUnsavedProjectChanges(currentPayload, lastSavedSnapshotRef.current);
-        const userApproved = shouldConfirmProjectReplacement(isDirty, (msg: string) => window.confirm(msg));
+        const userApproved = confirmUnappliedText('kept') && shouldConfirmProjectReplacement(isDirty, (msg: string) => window.confirm(msg));
 
         if (!userApproved) {
           return;
@@ -7435,7 +7783,7 @@ const ADIA = () => {
         if (typeof unsubscribe === 'function') unsubscribe();
       };
     }
-  }, [buildUnifiedProjectPayload, hydrateProject, addError]);
+  }, [buildUnifiedProjectPayload, hydrateProject, addError, confirmUnappliedText]);
 
   const handleExportProject = useCallback(() => {
     setShowSaveSelectionModal(true);
@@ -7469,6 +7817,15 @@ const ADIA = () => {
   const selectedConnector = useMemo(() => selectedIds.length === 1 ? connectors.find(c => c.id === selectedIds[0]) : null, [selectedIds, connectors]);
   /** The connector inspector edits the stored ConnectorUsage, so editing one field keeps the others. */
   const editedConnector = useMemo(() => selectedConnector ? connectorEditorValue(canonicalSysmlRepository, selectedConnector.id) : undefined, [selectedConnector, canonicalSysmlRepository]);
+  /** The element the property panel shows: a value property symbol (`motor/speed`) stands for the property it names. */
+  const inspectedElementId = useMemo(() => {
+    if (selectedIds.length !== 1) return undefined;
+    if (diagramMode === 'ibd' && ibdValueRects.has(selectedIds[0])) {
+      return valuePropertyOfSymbolId(canonicalSysmlRepository, currentLayerId, selectedIds[0])?.end.propertyId ?? selectedIds[0];
+    }
+    return selectedIds[0];
+  }, [selectedIds, diagramMode, ibdValueRects, canonicalSysmlRepository, currentLayerId]);
+  const selectedValueSymbolId = selectedIds.length === 1 && diagramMode === 'ibd' && ibdValueRects.has(selectedIds[0]) ? selectedIds[0] : undefined;
   const selectedInterfaceRealization = useMemo(() => selectedIds.length === 1 ? interfaceRealizations.find(ir => ir.id === selectedIds[0]) : null, [selectedIds, interfaceRealizations]);
   const emptyInspectorRepoV4 = useMemo(() => createEmptyRepositoryV4(), []);
   const shouldDeriveInspectorV4 = !isPropertiesCollapsed && selectedIds.length > 0;
@@ -7573,14 +7930,19 @@ const ADIA = () => {
   const updateVariableType = useCallback((id: string, type: VariableType) => {
     setVariables(prev => prev.map(v => {
       if (v.id !== id) return v;
-      const initial = validateInitialValue({ type, initialValue: v.initialValue });
+      const retyped = withoutUnusableFraction({ ...v, type });
+      const initial = validateInitialValue(retyped);
       if (initial === null) {
         addError('error', `Cannot change '${v.name}' to ${type}: initial value is invalid.`, 'Variable Type');
         return v;
       }
-      return { ...v, type, initialValue: initial, currentValue: parseValue(type, initial) };
+      return { ...retyped, initialValue: initial, currentValue: parseValue(type, initial, fractionOf(retyped)) };
     }));
   }, [addError]);
+
+  const updateVariableSize = useCallback((id: string, size: number[] | undefined, base: InitialBase) => {
+    setVariables(prev => prev.map(v => v.id === id ? withSize(v, size, base) : v));
+  }, []);
 
   const updateVariableOverflowPolicy = useCallback((id: string, overflowPolicy: VariableOverflowPolicy) => {
     setVariables(prev => prev.map(v => v.id === id ? { ...v, overflowPolicy } : v));
@@ -7601,11 +7963,31 @@ const ADIA = () => {
   const resetVariables = useCallback(() => {
     setVariables(prev => prev.map(v => ({
       ...v,
-      currentValue: parseValue(v.type, v.initialValue)
+      currentValue: initialNumber(v, enumTypes) ?? parseValue(v.type, v.initialValue, fractionOf(v))
     })));
     setStateTimers({});
     setSimulationTime(0);
     setScopeData([]);
+  }, [enumTypes]);
+
+  const changeVariableType = useCallback((id: string, choice: string) => {
+    const target = variables.find(v => v.id === id);
+    if (!target) return;
+    if (target.size !== undefined && enumTypes.some(type => type.name === choice)) {
+      addError('error', `Cannot change '${target.name}' to ${choice}: an array of enumeration values is not supported. Clear Size first.`, 'Variable Type');
+      return;
+    }
+    if (target.enumType === undefined && !enumTypes.some(type => type.name === choice)) {
+      updateVariableType(id, choice as VariableType);
+      return;
+    }
+    setVariables(prev => prev.map(v => v.id === id ? withType(v, choice, enumTypes, (plain, type) => ({
+      ...plain, type, initialValue: validateInitialValue({ type, initialValue: plain.initialValue }) ?? getDefaultValue(type),
+    })) : v));
+  }, [variables, enumTypes, updateVariableType, addError]);
+
+  const updateVariableSetting = useCallback((id: string, key: 'scope' | 'minimum' | 'maximum' | 'unit' | 'description' | 'fractionLength', value: string | number | undefined) => {
+    setVariables(prev => prev.map(v => v.id === id ? withSetting(v, key, value as never) : v));
   }, []);
 
   // SCOPE
@@ -7614,7 +7996,7 @@ const ADIA = () => {
       addError('warning', 'No data to export. Tip: Run a simulation to generate scope data before exporting.');
       return;
     }
-    const headers = ['time', ...variables.filter(v => v.visibleInScope).map(v => v.name)];
+    const headers = ['time', ...variables.filter(v => v.visibleInScope).flatMap(seriesNames)];
     const rows = scopeData.map(dp => headers.map(h => dp[h] ?? '').join(','));
     const csv = [headers.join(','), ...rows].join('\n');
     const blob = new Blob([csv], { type: 'text/csv' });
@@ -7639,19 +8021,14 @@ const ADIA = () => {
   const addToHistory = useCallback(() => {
     const snapshot = JSON.stringify({
       ...createPersistedAppSimulationModel({
-        tickMs, states, junctions, transitions, layers, variables,
+        tickMs, states, junctions, transitions, layers, variables, ...chartDataPart,
         safetyMode, hilConfig,
       }),
       // SysML history is owned by the canonical gateway patch history.
     });
-    setHistory(prev => {
-      const newHistory = prev.slice(0, historyIndex + 1);
-      newHistory.push(snapshot);
-      if (newHistory.length > 50) newHistory.shift(); // Limit history size
-      return newHistory;
-    });
-    setHistoryIndex(prev => Math.min(prev + 1, 49));
-  }, [states, junctions, transitions, layers, variables, tickMs, safetyMode, hilConfig, historyIndex]);
+    // Must be called BEFORE the change it records: the snapshot is the state undo returns to.
+    setSmHistory(prev => pushSnapshot(prev, snapshot));
+  }, [states, junctions, transitions, layers, variables, chartDataPart, tickMs, safetyMode, hilConfig]);
 
   const undo = useCallback(() => {
     if ((sysmlGatewayStateRef.current.patchHistory?.past.length ?? 0) > 0) {
@@ -7661,13 +8038,19 @@ const ADIA = () => {
         return;
       }
     }
-    if (diagramMode === 'statemachine' && historyIndex > 0) {
-      const prevSnapshot = JSON.parse(history[historyIndex - 1]);
+    if (diagramMode === 'statemachine') {
+      const current = JSON.stringify(createPersistedAppSimulationModel({
+        tickMs, states, junctions, transitions, layers, variables, ...chartDataPart, safetyMode, hilConfig,
+      }));
+      const step = undoSnapshot(smHistory, current);
+      if (!step) return;
+      const prevSnapshot = JSON.parse(step.restore);
       applyStateMachineSnapshot(prevSnapshot);
-      setHistoryIndex(prev => prev - 1);
+      setSmHistory(step.history);
       addError('info', 'Undo');
     }
-  }, [diagramMode, handleExecuteSysmlCommand, history, historyIndex, addError, applyStateMachineSnapshot]);
+  }, [diagramMode, handleExecuteSysmlCommand, smHistory, addError, applyStateMachineSnapshot,
+    tickMs, states, junctions, transitions, layers, variables, chartDataPart, safetyMode, hilConfig]);
 
   const redo = useCallback(() => {
     if ((sysmlGatewayStateRef.current.patchHistory?.future.length ?? 0) > 0) {
@@ -7677,13 +8060,26 @@ const ADIA = () => {
         return;
       }
     }
-    if (diagramMode === 'statemachine' && historyIndex < history.length - 1) {
-      const nextSnapshot = JSON.parse(history[historyIndex + 1]);
+    if (diagramMode === 'statemachine') {
+      const step = redoSnapshot(smHistory);
+      if (!step) return;
+      const nextSnapshot = JSON.parse(step.restore);
       applyStateMachineSnapshot(nextSnapshot);
-      setHistoryIndex(prev => prev + 1);
+      setSmHistory(step.history);
       addError('info', 'Redo');
     }
-  }, [diagramMode, handleExecuteSysmlCommand, history, historyIndex, addError, applyStateMachineSnapshot]);
+  }, [diagramMode, handleExecuteSysmlCommand, smHistory, addError, applyStateMachineSnapshot]);
+
+  // The open region can disappear under the canvas (its state deleted in the tree, undo, another machine opened).
+  // Whatever is drawn in a region that is gone would belong to none and never reach the tree: go back to the root.
+  useEffect(() => {
+    if (diagramMode !== 'statemachine' || layers.some(layer => layer.id === currentLayerId)) return;
+    const root = layers.find(layer => layer.id === 'root') ?? layers.find(layer => !layer.parentStateId);
+    if (!root) return;
+    setCurrentLayerId(root.id);
+    setLayerStack([]);
+    setLayerPath(['Root']);
+  }, [diagramMode, layers, currentLayerId]);
 
   const handleCommitStateMachineSnapshot = useCallback((snapshot: any, description: string) => {
     addToHistory();
@@ -7691,14 +8087,40 @@ const ADIA = () => {
     setLayers(snapshot.layers);
     setTransitions(snapshot.transitions);
     setJunctions(snapshot.junctions);
+    if (snapshot.diagrams) {
+      setSessionStateMachineDiagrams(snapshot.diagrams);
+      // the tab of a diagram deleted in the tree closes with it
+      const isOpenable = (tab: DiagramWorkspaceTab) => tab.kind !== 'stateMachineDiagram'
+        || tab.diagramId === ROOT_STATE_MACHINE_DIAGRAM_ID
+        || snapshot.diagrams.some((diagram: StateMachineDiagramData) => diagram.id === tab.diagramId);
+      setDiagramWorkspace(previous => previous.tabs.every(isOpenable) ? previous : {
+        tabs: previous.tabs.filter(isOpenable),
+        activeTab: previous.activeTab && isOpenable(previous.activeTab) ? previous.activeTab : null,
+      });
+    }
     addError('info', description || 'Model update');
   }, [addToHistory, addError]);
 
   // VALIDATION
   // VALIDATION
+  // SysML Signal id -> name: resolves transition signal triggers to SM_EVT_SIG_<NAME> in Generate C/H.
+  const signalNames = useMemo(() => new Map(
+    Object.values(canonicalSysmlRepository.definitions)
+      .filter(d => d.kind === 'signal')
+      .map(d => [d.id, d.name] as [string, string]),
+  ), [canonicalSysmlRepository.definitions]);
+
+  // Context Block of the open state machine: its operations feed the call trigger dropdown and validation.
+  const openStateMachineDiagramId = diagramWorkspace.activeTab?.kind === 'stateMachineDiagram' ? diagramWorkspace.activeTab.diagramId : undefined;
+  const callTriggerContext = useMemo(
+    () => resolveCallTriggerContext(canonicalSysmlRepository, openStateMachineDiagramId),
+    [canonicalSysmlRepository, openStateMachineDiagramId],
+  );
+  const operationSignatures = callTriggerContext?.operations;
+
   const performValidation = useCallback(() => {
     const newErrors: ErrorItem[] = [];
-    const declaredVarNames = new Set(variables.map(v => v.name));
+    const declaredVarNames = new Set([...variables.map(v => v.name), ...functions.map(f => f.name)]);
     const jsKeywords = new Set([
       'Math', 'console', 'true', 'false', 'null', 'undefined', 'NaN', 'Infinity',
       'if', 'else', 'for', 'while', 'do', 'switch', 'case', 'default', 'break', 'continue', 'return',
@@ -7720,8 +8142,9 @@ const ADIA = () => {
       });
     };
 
-    const checkSyntax = (code: string, context: string, id?: string) => {
-      if (!code || !code.trim()) return;
+    const checkSyntax = (source: string, context: string, id?: string) => {
+      if (!source || !source.trim()) return;
+      const code = withoutNewExpressionWords(source);
 
       const statements = code.split(';').map(s => s.trim()).filter(s => s);
       for (const stmt of statements) {
@@ -7783,8 +8206,9 @@ const ADIA = () => {
       }
     };
 
-    const checkConditionSyntax = (code: string, context: string, id?: string) => {
-      if (!code || !code.trim() || code === 'true') return;
+    const checkConditionSyntax = (source: string, context: string, id?: string) => {
+      if (!source || !source.trim() || source === 'true') return;
+      const code = withoutNewExpressionWords(source);
 
       const propertyWords = new Set(Array.from(code.matchAll(/\.\s*([a-zA-Z_]\w*)\b/g)).map(m => m[1]));
       const words = code.match(/\b[a-zA-Z_]\w*\b/g) || [];
@@ -7852,6 +8276,7 @@ const ADIA = () => {
       checkUnsafeArithmetic(s.entry, `State '${s.name}' Entry`, s.id);
       checkUnsafeArithmetic(s.during, `State '${s.name}' During`, s.id);
       checkUnsafeArithmetic(s.exit, `State '${s.name}' Exit`, s.id);
+      s.eventActions?.forEach(item => checkUnsafeArithmetic(item.action, `State '${s.name}' On ${item.signalId}`, s.id));
 
       if (/\s/.test(s.name)) {
         newErrors.push({
@@ -7923,6 +8348,7 @@ const ADIA = () => {
     transitions.forEach(t => {
       const sourceName = states.find(s => s.id === t.sourceId)?.name || junctions.find(j => j.id === t.sourceId)?.name || 'Unknown';
       checkSyntax(t.action, `Transition from '${sourceName}' Action`, t.id);
+      checkSyntax(t.conditionAction ?? '', `Transition from '${sourceName}' Condition action`, t.id);
       checkConditionSyntax(t.condition, `Transition from '${sourceName}' Condition`, t.id);
     });
 
@@ -8049,7 +8475,7 @@ const ADIA = () => {
       const priorities = new Map<number, TransitionData[]>();
 
       transitionsFromSource.forEach(t => {
-        const key = `${t.type}|${t.condition}|${t.afterTicks}`;
+        const key = transitionConflictKey(t);
         if (!conditions.has(key)) conditions.set(key, []);
         conditions.get(key)!.push(t);
 
@@ -8059,7 +8485,7 @@ const ADIA = () => {
         const boolVarsInCondition = (t.condition.match(/\b[a-zA-Z_]\w*\b/g) || []).filter(word => variables.find(v => v.name === word && v.type === 'bool'));
         if (boolVarsInCondition.length > 0) {
           const targetState = states.find(s => s.id === t.targetId);
-          const combinedActions = t.action + (targetState ? targetState.entry : '');
+          const combinedActions = `${t.conditionAction ?? ''} ${t.action}` + (targetState ? targetState.entry : '');
           const resetVars = new Set(
             Array.from(combinedActions.matchAll(/\b([a-zA-Z_]\w*)\s*=\s*(?:false|0)\b/g)).map(m => m[1])
           );
@@ -8107,12 +8533,19 @@ const ADIA = () => {
       junctions,
       transitions,
       variables,
+      ...chartDataPart,
       layers,
       safetyMode,
       hilConfig: { ...hilConfig, enabled: false }
-    });
+    }, { signalNames, operationSignatures, diagnosticsOnly: true });
     if (genRes.errors && genRes.errors.length > 0) {
       newErrors.push(...genRes.errors);
+    }
+    for (const warningText of genRes.warnings ?? []) {
+      const match = /^\[TRIGGER_CALL_UNKNOWN_OPERATION\] Transition '([^']+)'/.exec(warningText);
+      if (match !== null) {
+        newErrors.push({ id: 'TRIGGER_CALL_UNKNOWN_OPERATION', type: 'warning', message: warningText.replace(/^\[[^\]]+\]\s*/, ''), source: 'Validation', elementId: match[1], timestamp: new Date() });
+      }
     }
 
     setErrors(prev => {
@@ -8121,7 +8554,7 @@ const ADIA = () => {
     });
 
     return newErrors;
-  }, [states, transitions, junctions, variables, layers, hilConfig, tickMs, safetyMode]);
+  }, [states, transitions, junctions, variables, chartDataPart, layers, hilConfig, tickMs, safetyMode, signalNames, operationSignatures]);
 
   const validateModel = useCallback(() => {
     const newErrors = performValidation();
@@ -8136,9 +8569,23 @@ const ADIA = () => {
     return true;
   }, [performValidation]);
 
+  // Validation (it runs the full C generator) depends on the model, not on runtime readouts: `isActive` and
+  // `currentValue` change every simulation frame and must not re-run it.
+  const validationModelSignature = useMemo(
+    () => JSON.stringify([
+      states.map(({ isActive: _isActive, ...rest }) => rest),
+      transitions,
+      junctions,
+      variables.map(({ currentValue: _currentValue, ...rest }) => rest),
+      chartDataPart,
+    ]),
+    [states, transitions, junctions, variables, chartDataPart]
+  );
+  const performValidationRef = useRef(performValidation);
+  performValidationRef.current = performValidation;
   useEffect(() => {
-    performValidation();
-  }, [states, transitions, junctions, variables, performValidation]);
+    performValidationRef.current();
+  }, [validationModelSignature, layers, hilConfig, tickMs, safetyMode, signalNames, operationSignatures]);
 
   // MODEL VALIDATION (structural checks via validateModel)
   const validateWithAI = useCallback(async () => {
@@ -8172,25 +8619,35 @@ const ADIA = () => {
     () => factoryIOEnabled ? createFactoryIOMappings(factoryIOMapping) : [],
     [factoryIOEnabled, factoryIOMapping]
   );
+  const simulationEventQueueRef = useRef(createSimulationEventQueue());
   const simulationModelKey = useMemo(() => createSimulationModelKey({
     tickMs,
     states,
     junctions,
     transitions,
     variables,
+    ...chartDataPart,
     layers,
     safetyMode,
     hilConfig
-  }, simulationIOMappings), [
-    tickMs, states, junctions, transitions, variables, layers,
-    safetyMode, hilConfig, simulationIOMappings
+  }, simulationIOMappings) + JSON.stringify([...signalNames.entries()]), [
+    tickMs, states, junctions, transitions, variables, chartDataPart, layers,
+    safetyMode, hilConfig, simulationIOMappings, signalNames
   ]);
+  // Derived from the model only (the key ignores runtime readouts), so it is not rebuilt on every simulation frame.
+  const simulationEvents = useMemo(
+    () => listChartSimulationEvents({ tickMs, states, junctions, transitions, variables, ...chartDataPart, layers, safetyMode, hilConfig }, { signalNames }),
+    // Model only: simulationModelKey ignores runtime readouts, so this is not rebuilt on every simulation frame.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [simulationModelKey]
+  );
   const previousSimulationModelKeyRef = useRef(simulationModelKey);
   useEffect(() => {
     if (previousSimulationModelKeyRef.current === simulationModelKey) return;
     previousSimulationModelKeyRef.current = simulationModelKey;
     simulationLifecycleRef.current.invalidate();
     simulationSessionRef.current = null;
+    simulationEventQueueRef.current.reset();
     hmiInputQueueRef.current.clear();
     setHmiResetVersion(version => version + 1);
     setHmiSamples([]);
@@ -8206,20 +8663,21 @@ const ADIA = () => {
     ));
   }, [simulationModelKey]);
 
-  const createSimulationSession = useCallback((): AppSimulationSession => (
-    createAppSimulationSession({
+  const createSimulationSession = useCallback((): AppSimulationSession => {
+    const session = createAppSimulationSession({
       tickMs,
       states,
       junctions,
       transitions,
-      variables,
+      variables, ...chartDataPart,
       layers,
       safetyMode,
       hilConfig
-    }, simulationIOMappings)
-  ), [
-    tickMs, states, junctions, transitions, variables, layers,
-    safetyMode, hilConfig, simulationIOMappings
+    }, simulationIOMappings, { signalNames });
+    return session;
+  }, [
+    tickMs, states, junctions, transitions, variables, chartDataPart, layers,
+    safetyMode, hilConfig, simulationIOMappings, signalNames
   ]);
 
   const readFactoryInputs = useCallback(async (): Promise<Record<string, AppSimulationValue>> => {
@@ -8278,7 +8736,8 @@ const ADIA = () => {
     session: AppSimulationSession,
     frame: SemanticTraceFrame,
     timeSeconds: number,
-    sampleScope: boolean
+    sampleScope: boolean,
+    partial = false
   ) => {
     const update = traceFrameToAppUpdate(frame, session.ir);
     const activeIds = new Set(Object.values(update.activeStates));
@@ -8286,22 +8745,25 @@ const ADIA = () => {
       time: timeSeconds, values: { ...update.variableValues },
     }].slice(-600));
 
-    setVariables(prev => prev.map(variable => {
-      if (!Object.prototype.hasOwnProperty.call(update.variableValues, variable.id)) {
-        return variable;
-      }
-      const currentValue = update.variableValues[variable.id];
-      return currentValue === variable.currentValue
-        ? variable
-        : { ...variable, currentValue };
-    }));
-    setActiveStates({ ...update.activeStates });
-    setStateTimers({ ...update.stateTimers });
-    setFiredTransitions({ ...update.firedTransitions });
-    setStates(prev => prev.map(state => ({
-      ...state,
-      isActive: activeIds.has(state.id)
-    })));
+    // A non-final tick of a frame only appends its samples / trace; the frame's last tick updates the chart once.
+    if (!partial) {
+      setVariables(prev => prev.map(variable => {
+        if (!Object.prototype.hasOwnProperty.call(update.variableValues, variable.id)) {
+          return variable;
+        }
+        const currentValue = update.variableValues[variable.id];
+        return currentValue === variable.currentValue
+          ? variable
+          : { ...variable, currentValue };
+      }));
+      setActiveStates({ ...update.activeStates });
+      setStateTimers({ ...update.stateTimers });
+      setFiredTransitions({ ...update.firedTransitions });
+      setStates(prev => prev.map(state => ({
+        ...state,
+        isActive: activeIds.has(state.id)
+      })));
+    }
 
     if (update.traceEvents.length > 0) {
       setTraceHistory(prev => [
@@ -8331,6 +8793,11 @@ const ADIA = () => {
       variables.forEach(variable => {
         if (!variable.visibleInScope) return;
         const value = update.variableValues[variable.id] ?? variable.currentValue;
+        if (variable.size !== undefined) {
+          const elements = liveElements(variable, value);
+          seriesNames(variable).forEach((name, at) => { dataPoint[name] = elements[at] ?? 0; });
+          return;
+        }
         dataPoint[variable.name] = typeof value === 'boolean'
           ? (value ? 1 : 0)
           : Number(value);
@@ -8345,7 +8812,7 @@ const ADIA = () => {
   }, [sampleOnTransitionOnly, states, variables]);
 
   // SIMULATION: shared semantic interpreter with explicit read/step/write I/O.
-  const simulationStep = useCallback(async () => {
+  const simulationStep = useCallback(async (tickCount = 1) => {
     const lifecycle = simulationLifecycleRef.current;
     const operation = lifecycle.begin();
     if (!operation) return false;
@@ -8358,36 +8825,65 @@ const ADIA = () => {
         applySimulationFrameToReact(
           session,
           session.initialFrame,
-          simulationTime,
+          simulationTimeRef.current,
           false
         );
       }
 
-      const newTime = simulationTime + tickMs / 1000;
-      const frame = await runAppSimulationTick(session, tickMs, {
-        readInputs: readFactoryInputs,
-        isCurrent: () => lifecycle.isCurrent(operation),
-        beforeStep: () => {
-          for (const [id, value] of Object.entries(hmiInputQueueRef.current.drain())) {
-            const variable = variables.find(v => v.id === id);
-            if (!variable || session.ioMappings.some(m => m.variableId === id && m.direction === 'read')) continue;
-            const parsed = parseHmiVariableValue(variable, value);
-            if (parsed.accepted) setSessionVariableValue(session, id, parsed.value);
-          }
-        },
-        applyFrame: nextFrame => {
-          setSimulationTime(newTime);
-          applySimulationFrameToReact(session, nextFrame, newTime, true);
-        },
-        commitOutputs: writeFactoryOutputs,
-      });
-      if (frame === null) return false;
+      // Frame not yet shown in the chart (non-final tick of a batch).
+      let pending: SemanticTraceFrame | null = null;
+      let pendingTime = 0;
+      const flushPending = () => {
+        if (pending) applySimulationFrameToReact(session!, pending, pendingTime, false);
+        pending = null;
+      };
 
-      if (frame.error) {
-        setIsRunning(false);
-        lifecycle.invalidate();
-        addError('error', frame.error, 'Simulation');
-        return false;
+      for (let tickIndex = 0; tickIndex < tickCount; tickIndex++) {
+        if (tickIndex > 0 && !lifecycle.isCurrent(operation)) { flushPending(); return false; }
+        const isLast = tickIndex === tickCount - 1;
+        // Events raised while running: one wake-up each, in click order, before the tick.
+        const queuedEvents = simulationEventQueueRef.current.takeBeforeTick();
+        for (const enumName of queuedEvents) {
+          const eventFrame = dispatchAppSimulationEvent(session, enumName);
+          pending = null;
+          applySimulationFrameToReact(session, eventFrame, simulationTimeRef.current, false);
+          if (eventFrame.error) {
+            setIsRunning(false);
+            lifecycle.invalidate();
+            addError('error', eventFrame.error, 'Simulation');
+            return false;
+          }
+        }
+
+        const newTime = ((simulationTicksRef.current + 1) * tickMs) / 1000;
+        const frame = await runAppSimulationTick(session, tickMs, {
+          readInputs: readFactoryInputs,
+          isCurrent: () => lifecycle.isCurrent(operation),
+          beforeStep: () => {
+            for (const [id, value] of Object.entries(hmiInputQueueRef.current.drain())) {
+              const variable = variables.find(v => v.id === id);
+              if (!variable || session!.ioMappings.some(m => m.variableId === id && m.direction === 'read')) continue;
+              const parsed = parseHmiVariableValue(variable, value);
+              if (parsed.accepted) setSessionVariableValue(session!, id, parsed.value);
+            }
+          },
+          applyFrame: nextFrame => {
+            setSimulationTime(newTime, simulationTicksRef.current + 1);
+            applySimulationFrameToReact(session!, nextFrame, newTime, true, !isLast);
+            pending = isLast ? null : nextFrame;
+            pendingTime = newTime;
+          },
+          commitOutputs: writeFactoryOutputs,
+        });
+        if (frame === null) { flushPending(); return false; }
+
+        if (frame.error) {
+          flushPending();
+          setIsRunning(false);
+          lifecycle.invalidate();
+          addError('error', frame.error, 'Simulation');
+          return false;
+        }
       }
       return true;
     } catch (error: any) {
@@ -8402,7 +8898,7 @@ const ADIA = () => {
     }
   }, [
     addError, applySimulationFrameToReact, createSimulationSession,
-    readFactoryInputs, simulationTime, tickMs,
+    readFactoryInputs, tickMs, setSimulationTime,
     writeFactoryOutputs, variables
   ]);
 
@@ -8419,6 +8915,7 @@ const ADIA = () => {
     const generation = lifecycle.currentGeneration();
     await lifecycle.whenIdle();
     if (!lifecycle.isGenerationCurrent(generation)) return;
+    simulationEventQueueRef.current.start();
 
     try {
       const session = createSimulationSession();
@@ -8448,11 +8945,24 @@ const ADIA = () => {
   const pauseSimulation = useCallback(() => {
     simulationLifecycleRef.current.invalidate();
     setIsRunning(false);
+    const flushed = simulationEventQueueRef.current.pause();
+    const session = simulationSessionRef.current;
+    if (session) {
+      for (const enumName of flushed) {
+        const eventFrame = dispatchAppSimulationEvent(session, enumName);
+        applySimulationFrameToReact(session, eventFrame, simulationTime, false);
+        if (eventFrame.error) {
+          addError('error', eventFrame.error, 'Simulation');
+          return;
+        }
+      }
+    }
     addError('info', 'Simulation paused');
-  }, [addError]);
+  }, [addError, applySimulationFrameToReact, simulationTime]);
 
   const resetSimulation = useCallback(async () => {
     setIsRunning(false);
+    simulationEventQueueRef.current.reset();
     hmiInputQueueRef.current.clear();
     setHmiResetVersion(version => version + 1);
     setHmiSamples([]);
@@ -8517,22 +9027,61 @@ const ADIA = () => {
     if (completed) addError('info', 'Simulation step');
   }, [isRunning, simulationStep, addError]);
 
+  const raiseSimulationEvent = useCallback(async (enumName: string) => {
+    const toDispatch = simulationEventQueueRef.current.raise(enumName, isRunning);
+    if (toDispatch.length === 0) return;
+    const lifecycle = simulationLifecycleRef.current;
+    await lifecycle.whenIdle();
+    const operation = lifecycle.begin();
+    if (!operation) return;
+    try {
+      let session = simulationSessionRef.current;
+      if (!session) {
+        session = createSimulationSession();
+        simulationSessionRef.current = session;
+        applySimulationFrameToReact(session, session.initialFrame, simulationTime, false);
+      }
+      for (const name of toDispatch) {
+        const frame = dispatchAppSimulationEvent(session, name);
+        if (!lifecycle.isCurrent(operation)) return;
+        applySimulationFrameToReact(session, frame, simulationTime, false);
+        if (frame.error) {
+          lifecycle.invalidate();
+          addError('error', frame.error, 'Simulation');
+          return;
+        }
+        addError('info', `Simulation event ${name}`);
+      }
+    } catch (error: any) {
+      if (shouldReportAppOperationError(lifecycle, operation, error)) {
+        lifecycle.invalidate();
+        addError('error', error.message || String(error), 'Simulation');
+      }
+    } finally {
+      lifecycle.finish(operation);
+    }
+  }, [isRunning, addError, applySimulationFrameToReact, createSimulationSession, simulationTime]);
+
   const simStepRef = useRef(simulationStep);
   useEffect(() => {
     simStepRef.current = simulationStep;
   }, [simulationStep]);
 
+  // Real-time loop: one requestAnimationFrame per frame runs every tick due from elapsed wall time, then renders once.
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | null = null;
+    let raf: number | null = null;
     let cancelled = false;
     const loopGeneration = simulationLifecycleRef.current.currentGeneration();
+    const scheduler = createSimRealTimeScheduler({ tickMs });
+    scheduler.start(performance.now());
 
-    const runLoop = async () => {
-      if (
-        !cancelled
-        && simulationLifecycleRef.current.isGenerationCurrent(loopGeneration)
-      ) {
-        const completed = await simStepRef.current();
+    const onFrame = async () => {
+      raf = null;
+      if (cancelled || !simulationLifecycleRef.current.isGenerationCurrent(loopGeneration)) return;
+      const { ticks, slowerThanRealTime } = scheduler.frame(performance.now());
+      setSimSlowerThanRealTime(previous => (previous === slowerThanRealTime ? previous : slowerThanRealTime));
+      if (ticks > 0) {
+        const completed = await simStepRef.current(ticks);
         if (
           !completed
           || cancelled
@@ -8540,17 +9089,18 @@ const ADIA = () => {
         ) {
           return;
         }
-        timer = setTimeout(runLoop, tickMs);
       }
+      raf = requestAnimationFrame(onFrame);
     };
 
     if (isRunning) {
-      runLoop();
+      raf = requestAnimationFrame(onFrame);
     }
 
     return () => {
       cancelled = true;
-      if (timer) clearTimeout(timer);
+      if (raf !== null) cancelAnimationFrame(raf);
+      setSimSlowerThanRealTime(false);
     };
   }, [isRunning, tickMs, simulationStartVersion]);
 
@@ -8579,8 +9129,18 @@ const ADIA = () => {
     addError('info', `Entered layer: ${state.name}`);
   }, [states, layers, currentLayerId, addError]);
 
-  const enterBlock = useCallback((blockId: string) => {
-    const block = blocks.find(b => b.id === blockId) ?? (canonicalSysmlRepository.definitions[blockId]?.kind === 'block' ? { id: blockId, name: canonicalSysmlRepository.definitions[blockId].name } : null);
+  /** Set when an IBD is opened: the view is fitted to the diagram once the IBD is on the canvas (see the effect below). */
+  const pendingIbdFitRef = useRef<string | null>(null);
+
+  /** Show an IBD that exists in the repository in its own workspace tab (no switch to a module file). */
+  const activateIbdDiagramTab = useCallback((diagramId: string) => {
+    const tab: DiagramWorkspaceTab = { kind: 'sysmlDiagram', diagramId };
+    setDiagramWorkspace(previous => ({ tabs: openDiagramWorkspaceTab(previous.tabs, tab), activeTab: tab }));
+  }, []);
+
+  const enterBlock = useCallback((blockId: string, options?: { diagramId?: string; repository?: typeof canonicalSysmlRepository }) => {
+    const repo = options?.repository ?? canonicalSysmlRepository;
+    const block = blocks.find(b => b.id === blockId) ?? (repo.definitions[blockId]?.kind === 'block' ? { id: blockId, name: repo.definitions[blockId].name } : null);
     if (!block) return;
 
     const nav = enterBlockContext(
@@ -8590,20 +9150,82 @@ const ADIA = () => {
         contextElementId: diagramMode === 'ibd' ? currentLayerId : undefined,
         returnStack: diagramNavigationStack,
       },
-      canonicalSysmlRepository,
+      repo,
       blockId,
     );
     setDiagramNavigationStack(nav.returnStack);
-    setActiveSysmlDiagramIdState(nav.activeDiagramId);
+    // A drill-down names the exact IBD to show; otherwise the first IBD of the Block (or the legacy pseudo-diagram).
+    const openedDiagramId = options?.diagramId && repo.diagrams[options.diagramId] ? options.diagramId : nav.activeDiagramId;
+    setActiveSysmlDiagramIdState(openedDiagramId);
 
     setLayerStack(prev => [...prev, currentLayerId]);
     setLayerPath(prev => [...prev, block.name]);
     setCurrentLayerId(blockId);
-    setDiagramMode('ibd');
+    if (repo.diagrams[openedDiagramId]?.diagramKind === 'ibd') {
+      // As setDiagramMode('ibd'), but the diagram gets its own tab instead of the IBD module file.
+      activateIbdDiagramTab(openedDiagramId);
+      setV2ShowModel(false);
+      setPackageRelationshipTool(null);
+      setPackageRelationshipSourceId(null);
+      setDiagramModeState('ibd');
+      setOpenTabs(prev => (prev.includes('ibd') ? prev : [...prev, 'ibd']));
+    } else {
+      setDiagramMode('ibd');
+    }
     setSelectedIds([]);
     setView({ scale: 1, offsetX: 0, offsetY: 0 });
     addError('info', `Entered block: ${block.name}`);
-  }, [blocks, currentLayerId, addError, activeSysmlDiagramIdState, activeSysmlDiagramId, diagramMode, diagramNavigationStack, canonicalSysmlRepository, setDiagramMode]);
+  }, [blocks, currentLayerId, addError, activeSysmlDiagramIdState, activeSysmlDiagramId, diagramMode, diagramNavigationStack, canonicalSysmlRepository, setDiagramMode, activateIbdDiagramTab]);
+
+  /**
+   * Double-click drill-down (Cameo practice): a Block opens its IBD, an IBD part opens the IBD of its type,
+   * a Package / Requirement opens the diagram it owns. The decision is pure (resolveSymbolDrillDown); this
+   * dispatches it with the fresh gateway repository.
+   */
+  const drillDownSymbol = useCallback((symbolId: string, source: 'canvas' | 'tree' = 'canvas'): boolean => {
+    const freshRepo = sysmlGatewayStateRef.current?.repository ?? canonicalSysmlRepository;
+    // A model-tree row names the element itself, never an IBD part path: resolve it as a symbol off any IBD.
+    const onIbdCanvas = source === 'canvas' && diagramMode === 'ibd';
+    const isUseCase = Boolean(freshRepo.useCases?.[symbolId]);
+    const decision = resolveSymbolDrillDown(freshRepo, {
+      diagramKind: source === 'tree' && (diagramMode === 'ibd' || isUseCase) ? (isUseCase ? 'tree' : 'bdd') : diagramMode,
+      symbolId,
+      contextElementId: onIbdCanvas ? currentLayerId : undefined,
+      // A use case never drills into the diagram it is on; the Use Case diagrams that show it are candidates.
+      currentDiagramId: source === 'canvas' ? (activeSysmlDiagramIdState || activeSysmlDiagramId) : undefined,
+      diagramPresentations: sysmlGatewayStateRef.current?.diagramPresentations ?? sysmlDiagramPresentations,
+    });
+    const enterIbd = (diagramId: string, repository: typeof freshRepo) => {
+      const diagram = repository.diagrams[diagramId];
+      const blockId = diagram?.contextElementId ?? diagram?.ownerId;
+      if (!blockId || repository.definitions[blockId]?.kind !== 'block') return false;
+      enterBlock(blockId, { diagramId, repository });
+      return true;
+    };
+    switch (decision.kind) {
+      case 'open': {
+        const target = freshRepo.diagrams[decision.diagramId];
+        if (target?.diagramKind === 'ibd' && enterIbd(decision.diagramId, freshRepo)) return true;
+        const currentActiveId = activeSysmlDiagramIdState || activeSysmlDiagramId;
+        const pushOrigin = diagramMode !== 'statemachine' && diagramMode !== 'ibd'
+          && Boolean(freshRepo.diagrams[currentActiveId]) && decision.diagramId !== currentActiveId;
+        return openExactDiagramById(decision.diagramId, pushOrigin ? { pushOrigin: true, preserveReturnStack: true } : undefined);
+      }
+      case 'choose':
+        setDiagramTargetChooser({ sourceId: symbolId, diagramIds: decision.diagramIds });
+        return true;
+      case 'openSpecification':
+        // Cameo opens the element's Specification: select it and bring the properties panel into view. No IBD is
+        // created here; "New IBD" and the chooser's "Create IBD" do that explicitly.
+        setSelectedIds([decision.elementId]);
+        setIsPropertiesCollapsed(false);
+        if (isMobile) setMobileTab('properties');
+        return true;
+      default:
+        // Not a Block / part: keep the previous symbol navigation (e.g. a state or other element with its own diagram).
+        return onIbdCanvas ? false : openCanvasSymbolDiagram(symbolId);
+    }
+  }, [canonicalSysmlRepository, diagramMode, currentLayerId, enterBlock, activeSysmlDiagramIdState, activeSysmlDiagramId, openExactDiagramById, openCanvasSymbolDiagram, isMobile, sysmlDiagramPresentations]);
 
   const handleActivateIbdDiagram = useCallback(() => {
     // 1. If a block is currently selected on the canvas, enter its IBD
@@ -8685,7 +9307,8 @@ const ADIA = () => {
       setActiveSysmlDiagramIdState(nav.activeDiagramId);
       if (nav.activeDiagramId && (canonicalSysmlRepository.diagrams[nav.activeDiagramId] || seededStateMachineDiagrams.some(d => d.id === nav.activeDiagramId))) {
         openExactDiagramById(nav.activeDiagramId, { preserveReturnStack: true });
-      } else if (nav.diagramKind !== diagramMode) {
+      } else {
+        // Also for a parent IBD with no diagram of its own: the tab strip must leave the child's tab.
         setDiagramMode(nav.diagramKind as DiagramMode);
       }
     }
@@ -8722,13 +9345,21 @@ const ADIA = () => {
           setDiagramMode(nav.diagramKind as DiagramMode);
         }
       } else {
+        // Back to an intermediate Block layer: show the IBD this layer was entered from.
+        const layerOrigin = diagramNavigationStack[index];
         setDiagramNavigationStack(prev => prev.slice(0, index));
+        if (layerOrigin && canonicalSysmlRepository.diagrams[layerOrigin.diagramId]?.diagramKind === 'ibd') {
+          setActiveSysmlDiagramIdState(layerOrigin.diagramId);
+          activateIbdDiagramTab(layerOrigin.diagramId);
+        } else {
+          setDiagramMode('ibd');
+        }
       }
     }
 
     setSelectedIds([]);
     addError('info', `Navigated to layer: ${layerPath[index]}`);
-  }, [layerStack, layerPath, diagramMode, addError, activeSysmlDiagramIdState, activeSysmlDiagramId, currentLayerId, diagramNavigationStack, canonicalSysmlRepository, seededStateMachineDiagrams, openExactDiagramById, setDiagramMode, syncStateMachineWorkspaceToLayer]);
+  }, [layerStack, layerPath, diagramMode, addError, activeSysmlDiagramIdState, activeSysmlDiagramId, currentLayerId, diagramNavigationStack, canonicalSysmlRepository, seededStateMachineDiagrams, openExactDiagramById, setDiagramMode, syncStateMachineWorkspaceToLayer, activateIbdDiagramTab]);
 
   // STATE MACHINE EDITOR
   const createState = useCallback((x: number, y: number, parentId?: string) => {
@@ -8798,6 +9429,16 @@ const ADIA = () => {
       });
     }
   }, [layers, states]);
+
+  /** The chart as it was before the state name was typed: `send(Event, State)` follows the new name from there. */
+  const sendRenameRef = useRef<{ id: string; states: StateData[]; transitions: TransitionData[]; layers: Layer[] } | null>(null);
+  const renameState = (id: string, name: string) => {
+    if (sendRenameRef.current?.id !== id) sendRenameRef.current = { id, states, transitions, layers };
+    const patches = renameStateInSends(sendRenameRef.current, id, name);
+    if (patches.states.size > 0) setStates(prev => prev.map(s => ({ ...s, ...patches.states.get(s.id) })));
+    if (patches.transitions.size > 0) setTransitions(prev => prev.map(t => ({ ...t, ...patches.transitions.get(t.id) })));
+    updateState(id, { name });
+  };
 
   const applyNonStateTransaction = useCallback((transaction: import('./services/sysmlTransactionAdapter').LegacySysmlDeletionResult, ids: string[]) => {
     const idSet = new Set(ids);
@@ -9110,6 +9751,13 @@ const ADIA = () => {
   }, [junctions, transitions, layers, addError, addToHistory]);
 
   const createTransition = useCallback((sourceId: string, targetId: string) => {
+    // UML 2.5.1 §14.5.6 / §14.5.4: nothing enters an initial pseudostate, it has one outgoing transition, and a
+    // final state has none.
+    const violation = checkTransitionEndpoints(sourceId, targetId, { states, junctions, transitions });
+    if (violation) {
+      addError('error', violation.message);
+      return;
+    }
     addToHistory();
     const outgoingTransitions = transitions.filter(t => t.sourceId === sourceId);
     const order = outgoingTransitions.length > 0 ? Math.max(...outgoingTransitions.map(t => t.order)) + 1 : 0;
@@ -9118,7 +9766,8 @@ const ADIA = () => {
       id: uuidv4(),
       sourceId,
       targetId,
-      condition: 'true',
+      // The transition out of an initial pseudostate carries no guard (UML §14.5.11 initial_transition).
+      condition: junctions.find(j => j.id === sourceId)?.type === 'initial' ? '' : 'true',
       action: '',
       afterTicks: null,
       type: 'condition',
@@ -9136,7 +9785,7 @@ const ADIA = () => {
 
     setSelectedIds([newTransition.id]);
     addError('info', 'Created transition');
-  }, [transitions, currentLayerId, addError, addToHistory]);
+  }, [states, junctions, transitions, currentLayerId, addError, addToHistory]);
 
   const updateTransition = useCallback((id: string, updates: Partial<TransitionData>) => {
     setTransitions(prev => prev.map(t => t.id === id ? { ...t, ...updates } : t));
@@ -9183,6 +9832,7 @@ const ADIA = () => {
       diagramMode,
       activeDiagramId: activeSysmlDiagramId,
       currentLayerId,
+      blockScopedCreation: true,
     });
     const contextElementId = diagramMode === 'ibd' ? currentLayerId : undefined;
     const ownerRes = resolveSysmlCreationOwner(canonicalSysmlRepository, {
@@ -9317,7 +9967,12 @@ const ADIA = () => {
       return;
     }
 
-    const command = buildBlockPropertyUpdateCommand(canonicalSysmlRepository, id, updates as Record<string, unknown>);
+    const builtCommand = buildBlockPropertyUpdateCommand(canonicalSysmlRepository, id, updates as Record<string, unknown>);
+    // Typing in a text field edits one value: its keystrokes merge into a single undo step.
+    const textKeys = Object.entries(updates).filter(([, value]) => typeof value === 'string').map(([key]) => key);
+    const command = builtCommand.type === 'updateElement' && !builtCommand.coalesceKey && textKeys.length > 0 && textKeys.length === Object.keys(updates).length
+      ? { ...builtCommand, coalesceKey: `edit-${id}-${textKeys.sort().join('-')}` }
+      : builtCommand;
     const result = handleExecuteSysmlCommand(command);
     if (!result.committed) {
       if (Array.isArray(updates.satisfiedReqIds) && result.impact && command.type === 'deleteElements') {
@@ -9344,6 +9999,38 @@ const ADIA = () => {
       result.diagnostics.forEach(d => addError(d.severity, d.message, 'SysML', d.elementId));
     }
   }, [canonicalSysmlRepository, handleExecuteSysmlCommand, addError, updatePresentationDraft, activeSysmlDiagramId, authorizedBaselineIds]);
+
+  // Flow properties of an InterfaceBlock (SysML 1.6 §9.3.2.7): the panel dispatches the gateway commands the explorer uses.
+  const addFlowPropertyToSelected = useCallback((interfaceId: string) => {
+    const owner = canonicalSysmlRepository.definitions[interfaceId];
+    if (owner?.kind !== 'interface') return;
+    const defaultType = Object.values(canonicalSysmlRepository.definitions).find(definition => ['valueType', 'enumeration', 'signal', 'block'].includes(definition.kind));
+    const featureId = `flow-${crypto.randomUUID()}`;
+    const result = handleExecuteSysmlCommand({
+      type: 'createOwnedFeature',
+      intent: { featureKind: 'property', ownerBlockId: interfaceId, propertyKind: 'flow', typeId: defaultType?.id, name: `flow${(owner.properties ?? []).length + 1}`, featureId, direction: 'inout' },
+    });
+    if (!result.committed) result.diagnostics.forEach(d => addError(d.severity, d.message, 'SysML', d.elementId));
+  }, [canonicalSysmlRepository, handleExecuteSysmlCommand, addError]);
+
+  const editFlowProperty = useCallback((propertyId: string, patch: { name?: string; typeId?: string; direction?: 'in' | 'out' | 'inout' }) => {
+    const result = handleExecuteSysmlCommand(buildPartUpdateCommand(canonicalSysmlRepository, propertyId, patch));
+    if (!result.committed) result.diagnostics.forEach(d => addError(d.severity, d.message, 'SysML', d.elementId));
+  }, [canonicalSysmlRepository, handleExecuteSysmlCommand, addError]);
+
+  const deleteFlowProperty = useCallback((propertyId: string) => {
+    const impact = previewDeletionImpact(canonicalSysmlRepository, [propertyId], authorizedBaselineIds, sysmlDiagramPresentations);
+    const run = () => {
+      const result = executeConfirmedDeletion([propertyId]);
+      if (!result.committed) result.diagnostics.forEach(d => addError(d.severity, d.message, 'SysML', d.elementId));
+    };
+    if (impact && (impactSeverity(impact, authorizedBaselineIds) === 'blocked' || requiresDeletionConfirmation(impact))) {
+      const severity = impactSeverity(impact, authorizedBaselineIds);
+      setSysmlDeleteConfirm({ impact, elementName: 'flow property', elementKind: 'property', severity, onConfirm: severity === 'blocked' ? () => {} : run });
+      return;
+    }
+    run();
+  }, [canonicalSysmlRepository, authorizedBaselineIds, sysmlDiagramPresentations, executeConfirmedDeletion, addError]);
 
   const applySysmlDeletion = useCallback((transaction: import('./services/sysmlTransactionAdapter').LegacySysmlDeletionResult, msg: string) => {
     const deletedIds = new Set(transaction.impact.deletedElementIds);
@@ -9668,7 +10355,7 @@ const ADIA = () => {
   // straight to the gateway only yields an uncommitted impact preview).
   const dispatchInspectorCommand = useCallback((cmd: Parameters<typeof sysmlCommandToEditorCommand>[0]) => {
     const editorCmd = sysmlCommandToEditorCommand(cmd);
-    if (!editorCmd) return;
+    if (!editorCmd) return { committed: false, message: 'This edit is not supported.' };
     if (editorCmd.type === 'deleteElements') {
       const [first] = editorCmd.elementIds;
       if (editorCmd.elementIds.length === 1 && canonicalSysmlRepository.packages[first]) {
@@ -9680,7 +10367,44 @@ const ADIA = () => {
     }
     const result = handleExecuteSysmlCommand(editorCmd);
     if (!result.committed) result.diagnostics.forEach(d => addError(d.severity, d.message, 'SysML', d.elementId));
+    return result.committed
+      ? { committed: true as const }
+      : { committed: false as const, message: result.diagnostics.find(d => d.severity === 'error')?.message ?? result.diagnostics[0]?.message };
   }, [canonicalSysmlRepository, deleteSemanticPackage, deleteNonStateElements, handleExecuteSysmlCommand, addError]);
+
+  // The state machine's states, as entries a View that exposes them reports (they are not SysML repository elements).
+  const viewExternalElements = useMemo(() => buildStateExternalElements(states, transitions, junctions), [states, transitions, junctions]);
+  // The picker of a View's exposed elements mirrors the Hierarchy panel: the same folders, elements, diagrams and states.
+  const buildViewExposeNodes = useCallback((viewId: string) => buildExposeTreeFromProjection(
+    buildUnifiedModelProjection({
+      sysml: canonicalSysmlRepository,
+      stateMachine: { states, layers, transitions, junctions, diagrams: [], revision: 0 },
+      externalModels: [],
+      revision: 0,
+      diagramPresentations: sysmlDiagramPresentations,
+    }),
+    canonicalSysmlRepository,
+    { excludeId: viewId, stateIds: new Set(states.map(state => state.id)) },
+  ), [canonicalSysmlRepository, states, layers, transitions, junctions, sysmlDiagramPresentations]);
+
+  // SysML 1.6 §7.3.2 / Cameo: the report of a View (or of every View framing a Stakeholder), opened in the report preview.
+  const generateViewReport = useCallback((viewIds: string[], stakeholderId?: string) => {
+    if (viewIds.length === 0) { addError('warning', 'No View to report.', 'SysML'); return; }
+    const subject = stakeholderId
+      ? canonicalSysmlRepository.definitions[stakeholderId]?.name
+      : canonicalSysmlRepository.definitions[viewIds[0]]?.name;
+    const html = buildViewReport({
+      repository: canonicalSysmlRepository,
+      viewIds,
+      projectName: currentProjectName || 'Untitled project',
+      generatedAt: new Date(),
+      stakeholderId,
+      diagramPresentations: sysmlDiagramPresentations,
+      externalElements: viewExternalElements,
+    });
+    setGlobalReportData({ html, projectName: subject || currentProjectName || 'View report', projectFilePath: activeProjectPath });
+    setShowGlobalReportPreview(true);
+  }, [canonicalSysmlRepository, sysmlDiagramPresentations, viewExternalElements, currentProjectName, activeProjectPath, addError]);
 
   // IBD OPERATIONS
   // Task 7 (spec 3.2, 4.1): IBD Part creation offers an explicit Block type
@@ -9742,6 +10466,107 @@ const ADIA = () => {
       setPropertyTypePrompt(prev => prev ? { ...prev, error: result.diagnostics[0]?.message } : null);
     }
   }, [canonicalSysmlRepository, currentLayerId, activeSysmlDiagramId, sysmlCanvasView, snapEnabled, handleExecuteSysmlCommand, addError]);
+
+  /** "Show value properties" on the frame (empty path) or on a part symbol (its property path). */
+  const showValuePropertiesOf = useCallback((symbolPath: string[]) => {
+    const plan = planShowValueProperties(canonicalSysmlRepository, sysmlDiagramPresentations, activeSysmlDiagramId, symbolPath);
+    if (!plan.ok) {
+      addError('info', plan.reason, 'SysML');
+      return;
+    }
+    // New boxes go inside the part of their owner symbol that is on screen (never outside the owner), not at the
+    // owner's bottom edge, which on a large IBD at 100 % is off-screen. Positions are relative to the owner.
+    let command = plan.command as any;
+    const canvasRect = canvasRef.current?.getBoundingClientRect();
+    const ownerKey = symbolPath.join('/');
+    const ownerBlock = blocksById.get(currentLayerId);
+    const ownerPart = ownerKey === '' ? undefined : partsById.get(ownerKey);
+    const owner = ownerKey === ''
+      ? { x: ownerBlock?.ibdX ?? 50, y: ownerBlock?.ibdY ?? 50, width: ownerBlock?.ibdWidth ?? 1200, height: ownerBlock?.ibdHeight ?? 800 }
+      : ownerPart ? { x: ownerPart.x, y: ownerPart.y, width: ownerPart.width, height: ownerPart.height } : undefined;
+    if (canvasRect && canvasRect.width > 0 && canvasRect.height > 0 && owner) {
+      const ratio = uiZoomRef.current || 1;
+      const current = viewRef.current;
+      const visible = {
+        x: -current.offsetX / current.scale, y: -current.offsetY / current.scale,
+        width: canvasRect.width / ratio / current.scale, height: canvasRect.height / ratio / current.scale,
+      };
+      const occupied = [...ibdValueRects.values()].filter(box => box.ownerKey === ownerKey).map(box => ({ x: box.x, y: box.y, width: box.width, height: box.height }));
+      const placed = placeValuePropertyBoxes({ count: plan.command.elementIds.length, owner, ownerIsFrame: ownerKey === '', visible, occupied });
+      if (placed) command = { ...command, coordinates: Object.fromEntries(plan.command.elementIds.map((id, index) => [id, placed[index]])) };
+    }
+    const result = handleExecuteSysmlCommand(command);
+    if (!result.committed) result.diagnostics.forEach(d => addError(d.severity, d.message, 'SysML', d.elementId));
+  }, [canonicalSysmlRepository, sysmlDiagramPresentations, activeSysmlDiagramId, handleExecuteSysmlCommand, addError, blocksById, partsById, currentLayerId, ibdValueRects]);
+
+  /** Delete on a value property symbol deletes the property from the model (with the impact confirmation), as for a part. */
+  const deleteValueSymbols = useCallback((symbolIds: string[]) => {
+    const propertyIds = [...new Set(symbolIds
+      .map(id => valuePropertyOfSymbolId(canonicalSysmlRepository, currentLayerId, id)?.end.propertyId)
+      .filter((id): id is string => Boolean(id)))];
+    if (propertyIds.length === 0) return;
+    const name = propertyIds.length === 1
+      ? (valuePropertyOfSymbolId(canonicalSysmlRepository, currentLayerId, symbolIds[0])?.property.name ?? propertyIds[0])
+      : `${propertyIds.length} value properties`;
+    const command = { type: 'deleteElements' as const, elementIds: propertyIds, authorizedBaselineIds };
+    const done = () => {
+      setSelectedIds(previous => previous.filter(id => !symbolIds.includes(id)));
+      addError('info', `Deleted value property: ${name}`);
+    };
+    const result = handleExecuteSysmlCommand(command);
+    if (result.committed) { done(); return; }
+    if (result.impact) {
+      const severity = impactSeverity(result.impact, authorizedBaselineIds);
+      setSysmlDeleteConfirm({
+        impact: result.impact,
+        elementName: name,
+        elementKind: 'value property',
+        severity,
+        onConfirm: severity === 'blocked' ? () => {} : () => {
+          const confirmed = handleExecuteSysmlCommand({ ...command, confirmedImpactHash: computeImpactHash(result.impact!) });
+          if (confirmed.committed) done();
+          else confirmed.diagnostics.forEach(d => addError(d.severity, d.message, 'SysML', d.elementId));
+        },
+      });
+      return;
+    }
+    result.diagnostics.forEach(d => addError(d.severity, d.message, 'SysML', d.elementId));
+  }, [canonicalSysmlRepository, currentLayerId, authorizedBaselineIds, handleExecuteSysmlCommand, addError]);
+
+  /** The Value Property tool: a value property of the context Block, presented on the IBD. */
+  const createValueProperty = useCallback(() => {
+    const ownerRes = resolveSysmlCreationOwner(canonicalSysmlRepository, {
+      diagramId: activeSysmlDiagramId,
+      diagramKind: 'ibd',
+      contextElementId: currentLayerId,
+    });
+    if (!ownerRes.ok) {
+      addError('error', ownerRes.diagnostic.message, 'SysML');
+      return;
+    }
+    const owner = canonicalSysmlRepository.definitions[ownerRes.ownerId];
+    const existing = owner?.kind === 'block' ? owner.properties.filter(property => property.kind === 'value').length : 0;
+    const contextBlock = sysmlCanvasView.blocks.find(b => b.id === currentLayerId);
+    const frameH = contextBlock?.ibdHeight ?? 800;
+    const plan = buildCreateOwnedPropertyCommand(canonicalSysmlRepository, {
+      ownerBlockId: ownerRes.ownerId,
+      propertyKind: 'value',
+      name: `value${existing + 1}`,
+      diagramId: activeSysmlDiagramId,
+      presentation: { x: 16 + (existing % 6) * 158, y: frameH - 34 - Math.floor(existing / 6) * 30, width: 150, height: 24 },
+    });
+    if (!plan.ok || !plan.command) {
+      plan.diagnostics.forEach(d => addError('error', d.message, 'SysML', d.elementId));
+      return;
+    }
+    const result = handleExecuteSysmlCommand(plan.command);
+    if (result.committed) {
+      setSelectedIds([(plan.command.intent as any).featureId]);
+      addError('info', 'Created value property');
+    } else {
+      result.diagnostics.forEach(d => addError(d.severity, d.message, 'SysML', d.elementId));
+    }
+  }, [canonicalSysmlRepository, activeSysmlDiagramId, currentLayerId, sysmlCanvasView, handleExecuteSysmlCommand, addError]);
 
   const createPart = useCallback((x: number, y: number) => {
     const ownerRes = resolveSysmlCreationOwner(canonicalSysmlRepository, {
@@ -9983,6 +10808,16 @@ const ADIA = () => {
   // passes nothing and re-plans against the live closure repository (correct
   // for a fresh user gesture); any future resume-after-create caller must
   // pass the fresh `res.repository` so the just-created type resolves.
+  // A port typed through the chooser is created on its owner Block. On an IBD whose context is another Block (the
+  // port goes on a part's type), the IBD is not the owner's context: create the port without that diagram, exactly as
+  // the untyped canvas path does; the IBD then shows it on every usage of the part type.
+  const portCreationDiagramId = useCallback((repo: typeof canonicalSysmlRepository, ownerBlockId: string): string | undefined => {
+    const diagram = activeSysmlDiagramId ? repo.diagrams[activeSysmlDiagramId] : undefined;
+    if (diagram?.diagramKind === 'ibd' && (diagram.contextElementId ?? diagram.ownerId) !== ownerBlockId) return undefined;
+    if (!diagram && repo.definitions[activeSysmlDiagramId]?.kind === 'block' && activeSysmlDiagramId !== ownerBlockId) return undefined;
+    return activeSysmlDiagramId;
+  }, [activeSysmlDiagramId]);
+
   const handlePortTypeSelected = useCallback((typeId: string, repository?: typeof canonicalSysmlRepository) => {
     if (!portTypePrompt) return;
     // Same surface-agnostic planner + canonical gateway command as Model
@@ -9994,7 +10829,7 @@ const ADIA = () => {
       ownerBlockId: portTypePrompt.ownerBlockId,
       portKind: portTypePrompt.portKind,
       typeId,
-      diagramId: activeSysmlDiagramId,
+      diagramId: portCreationDiagramId(repo, portTypePrompt.ownerBlockId),
     });
     if (plan.outcome === 'command') {
       const res = handleExecuteSysmlCommand(plan.command as any);
@@ -10017,7 +10852,7 @@ const ADIA = () => {
     } else {
       setPortTypePrompt(prev => prev ? { ...prev, error: plan.diagnostics[0]?.message } : null);
     }
-  }, [portTypePrompt, canonicalSysmlRepository, activeSysmlDiagramId, handleExecuteSysmlCommand, addError, setShowErrorDialog]);
+  }, [portTypePrompt, canonicalSysmlRepository, activeSysmlDiagramId, portCreationDiagramId, handleExecuteSysmlCommand, addError, setShowErrorDialog]);
 
   const handleCreateNewTypeForPort = useCallback(() => {
     if (!portTypePrompt) return;
@@ -10050,7 +10885,7 @@ const ADIA = () => {
       ownerBlockId: portTypePrompt.ownerBlockId,
       portKind: portTypePrompt.portKind,
       typeId: element.id,
-      diagramId: activeSysmlDiagramId,
+      diagramId: portCreationDiagramId(res.repository, portTypePrompt.ownerBlockId),
     });
     if (plan.outcome !== 'command') {
       setPortTypePrompt(prev => prev ? {
@@ -10067,7 +10902,7 @@ const ADIA = () => {
       portRes.diagnostics.forEach(d => addError(d.severity, d.message, 'SysML', d.elementId));
       setPortTypePrompt(prev => prev ? { ...prev, error: portRes.diagnostics[0]?.message } : null);
     }
-  }, [portTypePrompt, canonicalSysmlRepository, activeSysmlDiagramId, handleExecuteSysmlCommand, addError, setShowErrorDialog]);
+  }, [portTypePrompt, canonicalSysmlRepository, activeSysmlDiagramId, portCreationDiagramId, handleExecuteSysmlCommand, addError, setShowErrorDialog]);
 
   // Task 2 canvas/tree parity (spec 3.2, 4.1, 4.2): toolbar and canvas port
   // actions plan through the same surface-agnostic planner as Model
@@ -10106,6 +10941,26 @@ const ADIA = () => {
     addError('error', msg, 'SysML', ownerBlockId);
     return { outcome: 'rejected' };
   }, [canonicalSysmlRepository, activeSysmlDiagramId, handleExecuteSysmlCommand, addError]);
+
+  // Types offered for a port of the given kind: ProxyPort -> InterfaceBlocks, FullPort -> Blocks / ValueTypes,
+  // standard and flow ports -> any type-bearing definition. A stored type that is no longer compatible stays listed.
+  const portTypeOptions = (kind: string, currentTypeId?: string): TypeCandidate[] => {
+    const canonical: CanonicalPortKind = kind === 'proxy' ? 'proxyPort' : kind === 'full' ? 'fullPort' : kind === 'flow' ? 'flowPort' : 'umlPort';
+    const options = getCompatiblePortCandidates(canonicalSysmlRepository, canonical);
+    if (currentTypeId && !options.some(option => option.id === currentTypeId)) {
+      options.push({ id: currentTypeId, name: canonicalSysmlRepository.definitions[currentTypeId]?.name ?? currentTypeId });
+    }
+    return options;
+  };
+
+  // An InterfaceBlock owns ProxyPorts only (SysML 1.6 §9.3.2.10): the other port buttons are disabled on it.
+  const portTargetIsInterfaceBlock = (() => {
+    const openedId = currentLayerId;
+    const id = selectedIds.length === 1 ? selectedIds[0] : selectedIds.length === 0 ? openedId : undefined;
+    const part = id ? partsById.get(id) : undefined;
+    const targetId = part ? part.typeId : id;
+    return Boolean(targetId && canonicalSysmlRepository.definitions[targetId]?.kind === 'interface');
+  })();
 
   const handleAddPortToSelected = useCallback((kind: 'standard' | 'flow' | 'proxy' | 'full') => {
     // Target the selected Block/Part; with nothing selected inside an opened
@@ -10152,6 +11007,8 @@ const ADIA = () => {
   }, [addToHistory, addError]);
 
   const [isCreatingConnector, setIsCreatingConnector] = useState(false);
+  /** The IBD palette tool that started the connector: Connect (assembly / delegation) or Binding Connector. */
+  const [connectorTool, setConnectorTool] = useState<IbdConnectorToolId>('connector');
   const [connectorSource, setConnectorSource] = useState<{ partId: string, portId: string } | null>(null);
   const connectorSourceRef = useRef<{ partId: string, portId: string } | null>(null);
 
@@ -10186,15 +11043,28 @@ const ADIA = () => {
 
     // A connector end is a property path under the context Block ([] = a boundary port); a nested
     // part drawn inside another part is picked by its path key, so a nested end needs no special case.
-    const endOf = (pickedPartId: string, pickedPortId: string) => ({
-      path: pickedPartId === currentLayerId ? [] : pathFromKey(pickedPartId),
-      ...(pickedPortId ? { portId: pickedPortId } : {}),
-    });
+    // A value property symbol (`sysSpeed`, `motor/speed`) is an end whose role is that value property.
+    const endOf = (pickedPartId: string, pickedPortId: string) => {
+      const valueSymbol = !pickedPortId && ibdValueRects.has(pickedPartId)
+        ? valuePropertyOfSymbolId(canonicalSysmlRepository, currentLayerId, pickedPartId)
+        : undefined;
+      if (valueSymbol) return { path: valueSymbol.end.path, propertyId: valueSymbol.end.propertyId };
+      return {
+        path: pickedPartId === currentLayerId ? [] : pathFromKey(pickedPartId),
+        ...(pickedPortId ? { portId: pickedPortId } : {}),
+      };
+    };
+    const sourceEnd = endOf(activeSource.partId, activeSource.portId);
+    const targetEnd = endOf(partId, portId);
+    // The Binding Connector tool always makes a binding; two value properties are equated by one whatever the tool
+    // (SysML 1.6 §8.3.2.3).
+    const toolKind = ibdConnectorKindFor(connectorTool, sourceEnd, targetEnd);
     const plan = buildCreatePathIbdConnectorCommand(canonicalSysmlRepository, {
       contextId: currentLayerId,
       diagramId: activeSysmlDiagramId,
-      source: endOf(activeSource.partId, activeSource.portId),
-      target: endOf(partId, portId),
+      source: sourceEnd,
+      target: targetEnd,
+      ...(toolKind ? { kind: toolKind } : {}),
     });
 
     if (!plan.ok || !plan.command) {
@@ -10210,7 +11080,7 @@ const ADIA = () => {
     setIsCreatingConnector(false);
     setConnectorSource(null);
     connectorSourceRef.current = null;
-  }, [currentLayerId, activeSysmlDiagramId, canonicalSysmlRepository, addError, handleExecuteSysmlCommand]);
+  }, [currentLayerId, activeSysmlDiagramId, canonicalSysmlRepository, addError, handleExecuteSysmlCommand, ibdValueRects, connectorTool]);
 
   const handlePortClick = useCallback((e: MouseEvent<SVGRectElement>, partId: string, portId: string) => {
     e.stopPropagation();
@@ -10268,7 +11138,7 @@ const ADIA = () => {
       setIsResizing(true);
       setResizeHandle(handle);
       setResizeStart({ id, x: packageNode.x, y: packageNode.y, w: packageNode.width, h: packageNode.height, mx: worldX, my: worldY, type: 'package' });
-      addToHistory();
+      historySnapshotPendingRef.current = true;
       return;
     }
 
@@ -10281,7 +11151,7 @@ const ADIA = () => {
       } else {
         setResizeStart({ id: block.id, x: block.x, y: block.y, w: block.width, h: block.height, mx: worldX, my: worldY, type: 'block' });
       }
-      addToHistory();
+      historySnapshotPendingRef.current = true;
       return;
     }
 
@@ -10290,7 +11160,7 @@ const ADIA = () => {
       setIsResizing(true);
       setResizeHandle(handle);
       setResizeStart({ id: part.id, x: part.x, y: part.y, w: part.width, h: part.height, mx: worldX, my: worldY, type: 'part' });
-      addToHistory();
+      historySnapshotPendingRef.current = true;
       return;
     }
 
@@ -10299,9 +11169,9 @@ const ADIA = () => {
       setIsResizing(true);
       setResizeHandle(handle);
       setResizeStart({ id: state.id, x: state.x, y: state.y, w: state.width, h: state.height, mx: worldX, my: worldY, type: 'state' });
-      addToHistory();
+      historySnapshotPendingRef.current = true;
     }
-  }, [sysmlCanvasView, states, view, addToHistory, uiZoom, diagramMode, currentLayerId]);
+  }, [sysmlCanvasView, states, view, uiZoom, diagramMode, currentLayerId]);
 
   // Canvas navigation (pan / zoom / fit) is handled in the capture phase by
   // handleNavigationMouseDownCapture, so it works over symbols too.
@@ -10321,6 +11191,7 @@ const ADIA = () => {
         setConnectorSource(null);
       }
       setSelectedIds([]);
+      historySnapshotPendingRef.current = false; // a stale drag flag must never snapshot on an empty-canvas click
     }
   }, [isCreatingTransition, isCreatingConnector, setIsCreatingTransition, setTransitionSourceId, setIsCreatingConnector, setConnectorSource, setSelectedIds, canvasRef]);
 
@@ -10607,6 +11478,7 @@ const ADIA = () => {
     }
 
     if (isResizing && resizeStart && resizeHandle) {
+      if (historySnapshotPendingRef.current) { historySnapshotPendingRef.current = false; addToHistory(); }
       const dx = worldX - resizeStart.mx;
       const dy = worldY - resizeStart.my;
 
@@ -10731,6 +11603,7 @@ const ADIA = () => {
     }
 
     if (isDragging || pendingBlockGesture?.moved) {
+      if (historySnapshotPendingRef.current) { historySnapshotPendingRef.current = false; addToHistory(); }
       pendingDragPointRef.current = { x: worldX, y: worldY };
       if (dragRafRef.current === null) {
         dragRafRef.current = requestAnimationFrame(() => {
@@ -10863,6 +11736,7 @@ const ADIA = () => {
     }
     pendingDragPointRef.current = null;
     pendingBddBlockGestureRef.current = null;
+    historySnapshotPendingRef.current = false;
     if (isDragging || pendingBlockGesture?.moved) {
       isDraggingRef.current = false;
       setIsDragging(false);
@@ -11035,6 +11909,50 @@ const ADIA = () => {
   const fitDiagramToViewRef = useRef(fitDiagramToView);
   fitDiagramToViewRef.current = fitDiagramToView;
 
+  // Each diagram keeps its own zoom and scroll (Cameo). The view is remembered while a diagram is shown; when another
+  // diagram becomes active its remembered view is restored, a diagram opened for the first time starts at the default
+  // view, and a large IBD is fitted once (the effect below), whichever way it was opened (tree, tab, double-click, back).
+  const diagramViewMemoryRef = useRef(createDiagramViewMemory());
+  const shownViewKeyRef = useRef<string | null>(null);
+  const canvasViewKey = diagramMode === 'statemachine' ? `sm:${currentLayerId}` : activeSysmlDiagramId;
+  useEffect(() => {
+    const previous = shownViewKeyRef.current;
+    shownViewKeyRef.current = canvasViewKey;
+    if (previous === null) return; // first mount or a freshly opened project: keep the view as loaded
+    if (previous === canvasViewKey) {
+      diagramViewMemoryRef.current.remember(canvasViewKey, view);
+      return;
+    }
+    const opened = viewOnDiagramSwitch(diagramViewMemoryRef.current, canvasViewKey, diagramMode === 'ibd');
+    viewBatcherRef.current?.cancel();
+    viewRef.current = opened.view;
+    setView(opened.view);
+    pendingIbdFitRef.current = opened.fitOnOpen ? canvasViewKey : null;
+  }, [canvasViewKey, view, diagramMode]);
+
+  // A large IBD opens fitted to the window (Cameo "Fit in Window"); one that fits keeps the default view.
+  useEffect(() => {
+    const expected = pendingIbdFitRef.current;
+    if (!expected || diagramMode !== 'ibd' || activeSysmlDiagramId !== expected) return;
+    const canvas = canvasRef.current;
+    const rect = canvas?.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return;
+    pendingIbdFitRef.current = null;
+    const context = blocksById.get(currentLayerId);
+    const frame = { x: context?.ibdX ?? 50, y: context?.ibdY ?? 50, width: context?.ibdWidth ?? 1200, height: context?.ibdHeight ?? 800 };
+    let minX = frame.x, minY = frame.y, maxX = frame.x + frame.width, maxY = frame.y + frame.height;
+    for (const part of sysmlCanvasView.parts) {
+      if (!isDrawnInIbd(part, currentLayerId)) continue;
+      minX = Math.min(minX, part.x); minY = Math.min(minY, part.y);
+      maxX = Math.max(maxX, part.x + part.width); maxY = Math.max(maxY, part.y + part.height);
+    }
+    const ratio = uiZoomRef.current || 1;
+    const next = viewForOpenedDiagram({ x: minX, y: minY, width: maxX - minX, height: maxY - minY }, rect.width / ratio, rect.height / ratio, MIN_SCALE, MAX_SCALE);
+    viewBatcherRef.current?.cancel();
+    viewRef.current = next;
+    setView(next);
+  }, [diagramMode, activeSysmlDiagramId, currentLayerId, sysmlCanvasView, blocksById]);
+
   const endCanvasNavigation = useCallback(() => {
     if (!navGestureRef.current) return;
     navGestureRef.current = null;
@@ -11186,7 +12104,7 @@ const ADIA = () => {
       }
     }
 
-    addToHistory(); // Save state before dragging
+    historySnapshotPendingRef.current = true; // snapshot on the first actual movement
     setIsDragging(true);
 
     // For dragging, we track the mouse position relative to world
@@ -11247,7 +12165,7 @@ const ADIA = () => {
       }
     }
 
-    addToHistory(); // Save state before dragging
+    historySnapshotPendingRef.current = true; // snapshot on the first actual movement
     setIsDragging(true);
     setDiagramDragOffset({ x: worldX, y: worldY });
   }, [isCreatingTransition, transitionSourceId, junctions, view, createTransition, selectedIds, addToHistory, uiZoom, currentLayerId]);
@@ -11429,7 +12347,7 @@ const ADIA = () => {
   const startTransitionDrag = useCallback((
     transitionId: string,
     e: MouseEvent<SVGElement>,
-    mode: 'curve' | 'handle'
+    mode: 'curve' | 'handle' | 'label' | 'source-end' | 'target-end'
   ) => {
     e.stopPropagation();
     const transition = transitions.find(t => t.id === transitionId);
@@ -11440,33 +12358,10 @@ const ADIA = () => {
     const ctrlPressed = e.ctrlKey;
     let isDragging = false;
 
-    // Calculate source and target points for curve mode
-    const sourceState = states.find(s => s.id === transition.sourceId);
-    const sourceJunction = junctions.find(j => j.id === transition.sourceId);
-    const targetState = states.find(s => s.id === transition.targetId);
-    const targetJunction = junctions.find(j => j.id === transition.targetId);
-
-    let sp: Point = { x: 0, y: 0 };
-    let tp: Point = { x: 0, y: 0 };
-
-    if (sourceState && targetState) {
-      if (sourceState.id === targetState.id) {
-        sp = { x: sourceState.x + sourceState.width / 2 - 15, y: sourceState.y };
-        tp = { x: sourceState.x + sourceState.width / 2 + 15, y: sourceState.y };
-      } else {
-        sp = getEdgePoint(sourceState, targetState);
-        tp = getEdgePoint(targetState, sourceState);
-      }
-    } else if (sourceState && targetJunction) {
-      sp = getEdgePoint(sourceState, { x: targetJunction.x - 8, y: targetJunction.y - 8, width: 16, height: 16 });
-      tp = getJunctionEdgePoint(targetJunction, { x: sourceState.x, y: sourceState.y });
-    } else if (sourceJunction && targetState) {
-      sp = getJunctionEdgePoint(sourceJunction, { x: targetState.x, y: targetState.y });
-      tp = getEdgePoint(targetState, { x: sourceJunction.x - 8, y: sourceJunction.y - 8, width: 16, height: 16 });
-    } else if (sourceJunction && targetJunction) {
-      sp = getJunctionEdgePoint(sourceJunction, targetJunction);
-      tp = getJunctionEdgePoint(targetJunction, sourceJunction);
-    }
+    const endpoints = resolveTransitionEndpoints(transition, states, junctions);
+    if (!endpoints) return;
+    const { sp, tp, isSelfLoop } = endpoints;
+    const cpNow = transition.controlPoint || getDefaultControlPoint(sp, tp, isSelfLoop);
 
     const handleMouseMove = (moveEvent: any) => {
       const dx = moveEvent.clientX - startClientX;
@@ -11475,6 +12370,7 @@ const ADIA = () => {
       if (!isDragging) {
         if (mode === 'handle' || isDragThresholdExceeded(dx, dy, 3)) {
           isDragging = true;
+          addToHistory(); // snapshot BEFORE the first change, so one Ctrl+Z undoes the whole drag
           setSelectedIds(prev => prev.includes(transitionId) ? prev : [transitionId]);
         } else {
           return;
@@ -11486,12 +12382,20 @@ const ADIA = () => {
 
       const cursorWorld = screenToWorld(moveEvent.clientX, moveEvent.clientY, rect, view, uiZoom);
 
-      let newControlPoint: Point;
-      if (mode === 'handle') {
-        newControlPoint = cursorWorld;
-      } else {
-        newControlPoint = calculateControlPointFromMidpoint(sp, tp, cursorWorld);
+      if (mode === 'label') {
+        updateTransition(transitionId, { labelOffset: labelOffsetFromDrop(sp, cpNow, tp, cursorWorld) });
+        return;
       }
+      if (mode === 'source-end' || mode === 'target-end') {
+        const stateRect = mode === 'source-end' ? endpoints.sourceState : endpoints.targetState;
+        if (!stateRect || isSelfLoop) return;
+        const anchor = nearestBorderAnchor(stateRect, cursorWorld);
+        updateTransition(transitionId, mode === 'source-end' ? { sourceAnchor: anchor } : { targetAnchor: anchor });
+        return;
+      }
+
+      let newControlPoint: Point;
+      newControlPoint = calculateControlPointFromMidpoint(sp, tp, cursorWorld);
 
       updateTransition(transitionId, {
         controlPoint: newControlPoint,
@@ -11504,8 +12408,8 @@ const ADIA = () => {
       document.removeEventListener('mouseup', handleMouseUp);
 
       if (isDragging) {
-        addToHistory();
-      } else if (mode === 'curve') {
+        // history was snapshotted when the drag started
+      } else if (mode === 'curve' || mode === 'label') {
         if (ctrlPressed) {
           setSelectedIds(prev => prev.includes(transitionId) ? prev.filter(id => id !== transitionId) : [...prev, transitionId]);
         } else {
@@ -11518,12 +12422,39 @@ const ADIA = () => {
     document.addEventListener('mouseup', handleMouseUp);
   }, [transitions, states, junctions, view, updateTransition, uiZoom, addToHistory]);
 
+  // Inline label editor (view state only; never saved with the project).
+  const [labelEditor, setLabelEditor] = useState<{ id: string; error: string | null } | null>(null);
+  const labelEditorDone = useRef(false);
+
+  /** Applies the typed label; returns an error message, or null on success. */
+  const commitTransitionLabel = useCallback((transitionId: string, text: string): string | null => {
+    const transition = transitions.find(t => t.id === transitionId);
+    if (!transition) return null;
+    const signals = Object.values(canonicalSysmlRepository.definitions)
+      .filter(d => d.kind === 'signal')
+      .map(d => ({ id: d.id, name: d.name }));
+    const result = parseTransitionLabel(text, {
+      signals,
+      operations: [...(callTriggerContext?.operations ?? [])],
+      currentCondition: transition.condition,
+      currentTrigger: transition.trigger,
+      currentTriggerText: triggerLabelText(transition.trigger, id => canonicalSysmlRepository.definitions[id]?.name),
+    });
+    if (!result.ok) return result.error;
+    addToHistory();
+    updateTransition(transitionId, result.patch);
+    return null;
+  }, [transitions, canonicalSysmlRepository, callTriggerContext, updateTransition, addToHistory]);
+
   const resetTransitionCurve = useCallback((transitionId: string) => {
+    addToHistory();
     updateTransition(transitionId, {
       controlPoint: undefined,
-      hasControlPoint: false
+      hasControlPoint: false,
+      labelOffset: undefined,
+      sourceAnchor: undefined,
+      targetAnchor: undefined
     });
-    addToHistory();
     addError('info', 'Reset transition curve');
   }, [updateTransition, addToHistory, addError]);
 
@@ -11590,7 +12521,7 @@ const ADIA = () => {
     await handleOpenProjectDialog();
   }, [handleOpenProjectDialog]);
 
-  const handleGenerateReport = useCallback((projectName: string = 'My Project', author: string = 'Engineer') => {
+  const handleGenerateReport = useCallback((projectName: string = 'My Project', author: string = 'Engineer', scope: ReportScope = 'full') => {
     const sysmlGate = evaluateSysmlOperationGate(canonicalSysmlRepository, 'report');
     if (!sysmlGate.allowed) {
       sysmlGate.diagnostics.filter(item => item.severity === 'error').forEach(item => addError('error', `${item.code}: ${item.message}`, 'SysML'));
@@ -11647,7 +12578,7 @@ const ADIA = () => {
       try {
         const projectFile = activeProjectPath ? (activeProjectPath.split(/[/\\]/).pop() ?? '') : '';
         const swcName = toAutosarSwcName(projectFile || currentProjectName);
-        const autosarChart = { tickMs, states, junctions, transitions, variables, layers, safetyMode };
+        const autosarChart = { tickMs, states, junctions, transitions, variables, ...chartDataPart, layers, safetyMode };
         extraSections.push(buildAutosarReportSection(autosarChart, swcName));
       } catch (error) {
         extraSections.push({
@@ -11690,7 +12621,15 @@ const ADIA = () => {
     }
 
     // 6. Interactive System Prototype
-    if (hmiComponents.length > 0) {
+    const arrayBindings = hmiArrayBindings(hmiComponents, variables);
+    if (arrayBindings.length > 0) {
+      extraSections.push({
+        id: 'interactive-prototype',
+        title: 'Interactive System Prototype',
+        html: `<p>The prototype is not exported: an HMI component reads and writes one value.</p><ul>${arrayBindings
+          .map(binding => `<li>${escapeHtml(binding.component)} is bound to the array ${escapeHtml(binding.variable)}.</li>`).join('')}</ul>`,
+      });
+    } else if (hmiComponents.length > 0) {
       let minX = 0, minY = 0, maxX = 0, maxY = 0;
       resolveHmiReportComponents(hmiComponents).forEach(c => {
         minX = Math.min(minX, c.x);
@@ -11709,6 +12648,7 @@ const ADIA = () => {
         junctions,
         transitions,
         variables,
+        ...chartDataPart,
         layers,
         safetyMode,
       });
@@ -12478,6 +13418,7 @@ const ADIA = () => {
 
     const html = buildSystemReport({
       projectName,
+      projectFilePath: activeProjectPath,
       author,
       engineVersion: VERSION,
       generatedAt: new Date(),
@@ -12491,18 +13432,37 @@ const ADIA = () => {
         repositoryRevision: traceabilitySnapshot.repositoryRevision,
         diagnostics: traceabilitySnapshot.diagnostics.map(item => ({ code: item.code, message: item.message })),
       },
-      extraSections,
+      extraSections: scope === 'requirements' ? [] : extraSections,
       diagramPresentations: sysmlDiagramPresentations,
+      chartData: { variables, ...chartDataPart },
+      scope,
     });
-    setGlobalReportData({ html, projectName });
+    setGlobalReportData({ html, projectName, projectFilePath: activeProjectPath });
     setShowGlobalReportPreview(true);
     setShowReportDialog(false);
     addError('info', 'Report preview ready');
-  }, [blocks, parts, connectors, relationships, states, transitions, junctions, hmiComponents, variables, activeStates, addError, setShowReportDialog, layers, tickMs, safetyMode, canonicalSysmlRepository, traceabilityExternalElements, simEvidenceCurrency, sysmlDiagramPresentations, activeProjectPath, currentProjectName]);
+  }, [blocks, parts, connectors, relationships, states, transitions, junctions, hmiComponents, variables, activeStates, addError, setShowReportDialog, layers, tickMs, safetyMode, canonicalSysmlRepository, traceabilityExternalElements, simEvidenceCurrency, sysmlDiagramPresentations, activeProjectPath, currentProjectName, chartDataPart]);
 
   // KEYBOARD SHORTCUTS
   useEffect(() => {
     const handleKeyDown = (e: globalThis.KeyboardEvent) => {
+      // The SysML v2 model covers the canvas behind it and has its own keys: only the application-wide ones apply
+      // here, so that nothing is edited, deleted or run on what cannot be seen.
+      if (showV2Model) {
+        const command = e.ctrlKey || e.metaKey;
+        const typing = e.target as HTMLElement;
+        if (command && (e.key === 's' || e.key === 'S')) {
+          e.preventDefault();
+          saveUnifiedProject(e.shiftKey);
+        } else if (typing.tagName !== 'INPUT' && typing.tagName !== 'TEXTAREA' && !typing.isContentEditable) {
+          if (command && ['KeyR', 'KeyP', 'KeyO'].includes(e.code)) e.preventDefault();
+          if (e.ctrlKey && ['=', '+', '-', '0'].includes(e.key)) {
+            e.preventDefault();
+            setUiZoom(prev => e.key === '0' ? 1.0 : e.key === '-' ? Math.max(0.4, prev - 0.1) : Math.min(3.0, prev + 0.1));
+          }
+        }
+        return;
+      }
       if (diagramMode === 'entropy') {
         // Let EntropyWorkspace handle all shortcuts in OPM mode
         return;
@@ -12725,6 +13685,11 @@ const ADIA = () => {
             deleteStates(selectedStateIds, otherSelectedIds);
           } else if (diagramMode === 'requirements' || diagramMode === 'bdd' || diagramMode === 'package') {
             removeFromDiagram(otherSelectedIds);
+          } else if (diagramMode === 'ibd' && otherSelectedIds.some(id => ibdValueRects.has(id))) {
+            // Value property symbols delete their property from the model; any other selected element keeps its own path.
+            deleteValueSymbols(otherSelectedIds.filter(id => ibdValueRects.has(id)));
+            const rest = otherSelectedIds.filter(id => !ibdValueRects.has(id));
+            if (rest.length > 0) deleteNonStateElements(rest);
           } else {
             deleteNonStateElements(otherSelectedIds);
           }
@@ -12759,7 +13724,7 @@ const ADIA = () => {
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
     };
-  }, [selectedIds, view, deleteState, deleteStates, deleteNonStateElements, executeDeleteState, deleteJunction, deleteTransition, deleteBlock, removeFromDiagram, deleteRelationship, deletePart, deleteConnector, deleteInterfaceRealization, states, junctions, transitions, blocks, relationships, parts, connectors, interfaceRealizations, clipboard, currentLayerId, currentStates, currentJunctions, currentTransitions, canonicalSysmlRepository, sysmlDiagramPresentations, handleExecuteSysmlCommand, addToHistory, undo, redo, addError, handleExportProject, diagramMode, activeSysmlDiagramId, startSimulation, pauseSimulation, resetSimulation, isHierarchyCollapsed, isVariablesCollapsed, isPropertiesCollapsed, isScopeCollapsed]);
+  }, [showV2Model, selectedIds, view, deleteState, deleteStates, deleteNonStateElements, executeDeleteState, deleteJunction, deleteTransition, deleteBlock, removeFromDiagram, ibdValueRects, deleteValueSymbols, deleteRelationship, deletePart, deleteConnector, deleteInterfaceRealization, states, junctions, transitions, blocks, relationships, parts, connectors, interfaceRealizations, clipboard, currentLayerId, currentStates, currentJunctions, currentTransitions, canonicalSysmlRepository, sysmlDiagramPresentations, handleExecuteSysmlCommand, addToHistory, undo, redo, addError, handleExportProject, diagramMode, activeSysmlDiagramId, startSimulation, pauseSimulation, resetSimulation, isHierarchyCollapsed, isVariablesCollapsed, isPropertiesCollapsed, isScopeCollapsed]);
 
   // CODE GENERATION (FULLY FUNCTIONAL WITH USER FEEDBACK)
   const generateCode = useCallback(async () => {
@@ -12774,9 +13739,11 @@ const ADIA = () => {
     await validateWithAI();
 
     try {
-      const chart = { tickMs, states, junctions, transitions, variables, layers, safetyMode, hilConfig };
+      const chart = { tickMs, states, junctions, transitions, variables, ...chartDataPart, layers, safetyMode, hilConfig };
       // REQ-ENGINE-003: TS template literals ensure safe string concatenation
-      let { files, errors: validationErrors, warnings } = generateMISRACCode(chart);
+      // In a web worker: planning the generated unit tests takes minutes on large charts.
+      const requirementLinks = smRequirementLinks(canonicalSysmlRepository, { states, transitions });
+      const { files, errors: validationErrors, warnings } = await generateMISRACCodeOffThread(chart, { signalNames, operationSignatures, requirementLinks });
 
       if (validationErrors.length > 0) {
         setCodegenErrors(validationErrors);
@@ -12795,12 +13762,11 @@ const ADIA = () => {
         const auditErrors: string[] = [];
 
         // Check for dangling targets (#error)
-        files.forEach(f => {
-          if (f.content.includes('#error')) {
-            validationPassed = false;
-            auditErrors.push(`Dangling transition target in ${f.name}`);
-          }
-        });
+        const danglingErrors = auditGeneratedFiles(files);
+        if (danglingErrors.length > 0) {
+          validationPassed = false;
+          auditErrors.push(...danglingErrors);
+        }
 
         // Validate model constraints using validateModel
         if (!validateModel()) {
@@ -12809,17 +13775,7 @@ const ADIA = () => {
         }
 
         if (validationPassed) {
-          files = files.map(f => {
-            const timestamp = new Date().toISOString();
-            const message = `[STRUCTURAL-CHECK] Passed generator structural validation (no dangling targets, model syntax OK) | ${timestamp}`;
-            const header = f.name.endsWith('.md')
-              ? `<!-- ${message} -->\n`
-              : `/* ${message} */\n`;
-            return {
-              ...f,
-              content: header + f.content + (f.content.endsWith('\n') ? '' : '\n')
-            };
-          });
+          // Log only: the files stay deterministic and start with their own banner.
           addError('info', 'Generated code passed structural validation checks.', 'Code Generator');
         } else {
           addError('error', `AI Validation failed: ${auditErrors.join('. ')}`, 'AI Assistant');
@@ -12842,11 +13798,8 @@ const ADIA = () => {
       }
 
       // REQ-ENGINE-001: Validate output buffers before "writing"
-      files.forEach(f => {
-        const openComments = (f.content.match(/\/\*/g) || []).length;
-        const closeComments = (f.content.match(/\*\//g) || []).length;
-        if (openComments !== closeComments) throw new Error(`Unbalanced comments in ${f.name}`);
-      });
+      const unbalanced = filesWithUnbalancedComments(files);
+      if (unbalanced.length > 0) throw new Error(`Unbalanced comments in ${unbalanced[0]}`);
 
       // REQ-ENGINE-004: Maintain generation log with checksums
       const checksums = files.map(f => `${f.name}:${calculateChecksum(f.content)}`).join(', ');
@@ -12864,7 +13817,7 @@ const ADIA = () => {
     } finally {
       setIsGenerating(false);
     }
-  }, [tickMs, states, junctions, transitions, variables, layers, safetyMode, hilConfig, addError, validateModel, calculateChecksum, validateWithAI]);
+  }, [tickMs, states, junctions, transitions, variables, chartDataPart, layers, safetyMode, hilConfig, signalNames, operationSignatures, canonicalSysmlRepository, addError, validateModel, calculateChecksum, validateWithAI]);
 
   // AUTOSAR CLASSIC SWC GENERATION (MISRA C, ARXML, RTE stubs, host test)
   const generateAutosarCode = useCallback(async () => {
@@ -12876,7 +13829,7 @@ const ADIA = () => {
     try {
       const projectFile = activeProjectPath ? (activeProjectPath.split(/[/\\]/).pop() ?? '') : '';
       const swcName = toAutosarSwcName(projectFile || currentProjectName);
-      const chart = { tickMs, states, junctions, transitions, variables, layers, safetyMode };
+      const chart = { tickMs, states, junctions, transitions, variables, ...chartDataPart, layers, safetyMode };
       const { files, errors: validationErrors, warnings } = generateAutosarSwc(chart, { swcName });
 
       if (validationErrors.length > 0) {
@@ -12903,7 +13856,7 @@ const ADIA = () => {
     } finally {
       setIsGenerating(false);
     }
-  }, [tickMs, states, junctions, transitions, variables, layers, safetyMode, activeProjectPath, currentProjectName, addError, validateModel, calculateChecksum]);
+  }, [tickMs, states, junctions, transitions, variables, chartDataPart, layers, safetyMode, activeProjectPath, currentProjectName, addError, validateModel, calculateChecksum]);
 
   const renderStates = useCallback((): React.ReactNode => {
     return currentStates.map(state => {
@@ -12974,6 +13927,17 @@ const ADIA = () => {
             stroke={isSelected ? state.color : 'var(--sysml-state-stroke)'}
             strokeWidth={isSelected ? 2 : 1}
           />
+
+          {/* UML 2.5.1 §14.5.4 FinalState: a terminal state is drawn with a second, inner outline. */}
+          {(state.isTerminalState === true || state.isTerminal === true) && (
+            <rect
+              x={4} y={4}
+              width={Math.max(0, state.width - 8)} height={Math.max(0, state.height - 8)}
+              rx={5} fill="none"
+              stroke={isSelected ? state.color : 'var(--sysml-state-stroke)'}
+              strokeWidth={1}
+            />
+          )}
 
           {/* Autostart Indicator */}
           {state.autostart && (
@@ -13084,6 +14048,15 @@ const ADIA = () => {
               exit: {state.exit.slice(0, 20)}{state.exit.length > 20 ? '...' : ''}
             </text>
           )}
+
+          {state.eventActions?.slice(0, 3).map((item, i) => {
+            const line = `on ${item.signalId}: ${item.action}`;
+            return (
+              <text key={i} x={8} y={84 + i * 12} fill="#888" fontSize={9} fontFamily="monospace">
+                {line.slice(0, 28)}{line.length > 28 ? '...' : ''}
+              </text>
+            );
+          })}
         </g>
       );
     });
@@ -13111,15 +14084,26 @@ const ADIA = () => {
             />
           )}
 
-          <circle
-            cx={0}
-            cy={0}
-            r={8}
-            fill={isSelected ? '#ff9900' : '#666'}
-            stroke="#0a0a0a"
-            strokeWidth={1.5}
-            cursor="move"
-          />
+          {junction.type === 'choice' ? (
+            // UML 2.5.1 §14.5.6 choice pseudostate: a diamond.
+            <polygon
+              points="0,-10 10,0 0,10 -10,0"
+              fill={isSelected ? '#ff9900' : '#666'}
+              stroke="#0a0a0a"
+              strokeWidth={1.5}
+              cursor="move"
+            />
+          ) : (
+            <circle
+              cx={0}
+              cy={0}
+              r={junction.type === 'initial' ? 7 : 8}
+              fill={junction.type === 'initial' ? (isSelected ? '#ff9900' : '#e0e0e0') : (isSelected ? '#ff9900' : '#666')}
+              stroke="#0a0a0a"
+              strokeWidth={1.5}
+              cursor="move"
+            />
+          )}
 
           {junction.type === 'history' && <text x={0} y={4} textAnchor="middle" fill="#0a0a0a" fontSize={10} fontWeight="bold">H</text>}
           {junction.type === 'deep-history' && <text x={0} y={4} textAnchor="middle" fill="#0a0a0a" fontSize={10} fontWeight="bold">H*</text>}
@@ -13142,36 +14126,9 @@ const ADIA = () => {
 
   const renderTransitions = useCallback((): React.ReactNode => {
     return currentTransitions.map(transition => {
-      const sourceState = states.find(s => s.id === transition.sourceId);
-      const sourceJunction = junctions.find(j => j.id === transition.sourceId);
-      const targetState = states.find(s => s.id === transition.targetId);
-      const targetJunction = junctions.find(j => j.id === transition.targetId);
-
-      if ((!sourceState && !sourceJunction) || (!targetState && !targetJunction)) return null;
-
-      let sp: Point, tp: Point;
-      if (sourceState && targetState) {
-        if (sourceState.id === targetState.id) {
-          sp = { x: sourceState.x + sourceState.width / 2 - 15, y: sourceState.y };
-          tp = { x: sourceState.x + sourceState.width / 2 + 15, y: sourceState.y };
-        } else {
-          sp = getEdgePoint(sourceState, targetState);
-          tp = getEdgePoint(targetState, sourceState);
-        }
-      } else if (sourceState && targetJunction) {
-        sp = getEdgePoint(sourceState, { x: targetJunction.x - 8, y: targetJunction.y - 8, width: 16, height: 16 });
-        tp = getJunctionEdgePoint(targetJunction, { x: sourceState.x, y: sourceState.y });
-      } else if (sourceJunction && targetState) {
-        sp = getJunctionEdgePoint(sourceJunction, { x: targetState.x, y: targetState.y });
-        tp = getEdgePoint(targetState, { x: sourceJunction.x - 8, y: sourceJunction.y - 8, width: 16, height: 16 });
-      } else if (sourceJunction && targetJunction) {
-        sp = getJunctionEdgePoint(sourceJunction, targetJunction);
-        tp = getJunctionEdgePoint(targetJunction, sourceJunction);
-      } else {
-        return null;
-      }
-
-      const isSelfLoop = !!(sourceState && targetState && sourceState.id === targetState.id);
+      const endpoints = resolveTransitionEndpoints(transition, states, junctions);
+      if (!endpoints) return null;
+      const { sp, tp, isSelfLoop } = endpoints;
       const cp = transition.controlPoint || getDefaultControlPoint(sp, tp, isSelfLoop);
 
       const path = `M ${sp.x} ${sp.y} Q ${cp.x} ${cp.y} ${tp.x} ${tp.y}`;
@@ -13180,22 +14137,37 @@ const ADIA = () => {
       const isFired = !!firedTransitions[transition.id];
 
       // Scale stroke width and hit areas with zoom level
-      const strokeWidth = isSelected ? 3 / view.scale : 2 / view.scale;
+      const strokeWidth = isSelected ? 2 / view.scale : 1.5 / view.scale;
       const hitAreaWidth = Math.max(16, 20 / view.scale);
       const handleRadius = Math.max(6, 8 / view.scale);
       const handleStrokeWidth = Math.max(1.5, 2 / view.scale);
+      const strokeColor = isFired ? '#ffffff' : (isSelected ? '#f97316' : (isHovered ? '#fb923c' : '#666'));
 
-      // Build label
-      const parts: string[] = [];
-      if (transition.isInternal) parts.push(`«local»`);
-      if (transition.type === 'condition') parts.push(`[${transition.condition || 'true'}]`);
-      else if (transition.type === 'after') parts.push(`after(${transition.afterTicks || '?'})`);
-      else if (transition.type === 'and') parts.push(`[${transition.condition}] && after(${transition.afterTicks})`);
-      else if (transition.type === 'or') parts.push(`[${transition.condition}] || after(${transition.afterTicks})`);
-
-      if (transition.action) parts.push(`/${transition.action.substring(0, 15)}${transition.action.length > 15 ? '...' : ''}`);
-      const labelText = parts.length > 0 ? parts.join(' ') : 'default';
-      const priorityText = `(${transition.order})`;
+      // Stateflow-style label: event[guard] then /action, plain text beside the curve.
+      const signalName = (id: string) => canonicalSysmlRepository.definitions[id]?.name;
+      const labelLines = formatTransitionLabel({
+        triggerText: triggerLabelText(transition.trigger, signalName),
+        condition: transition.condition,
+        type: transition.type,
+        afterTicks: transition.afterTicks,
+        temporalOperator: transition.temporalOperator,
+        temporalUnit: transition.temporalUnit,
+        conditionAction: transition.conditionAction,
+        action: transition.action,
+        isInternal: transition.isInternal,
+      });
+      const labelPos = labelPosition(sp, cp, tp, transition.labelOffset, 10 / view.scale);
+      const hasWarning = errors.some(e => e.elementId === transition.id && e.source === 'Validation' && e.type === 'warning');
+      const hasError = errors.some(e => e.elementId === transition.id && e.source === 'Validation' && e.type === 'error');
+      const labelColor = isSelected ? '#f97316' : (hasError ? 'var(--sysml-sem-error, #f87171)' : (hasWarning ? 'var(--sysml-sem-warning, #fbbf24)' : 'var(--text-secondary, #a0a0a0)'));
+      const labelFont = 11 / view.scale;
+      const orderRank = executionOrderRank(transitions, transition.id);
+      const midPt = quadPoint(sp, cp, tp, 0.5);
+      const badgePos = orderBadgePosition(sp, cp, tp, 8 / view.scale);
+      const [arrowTip, arrowLeft, arrowRight] = arrowHead(sp, cp, tp, 10 / view.scale, 4 / view.scale);
+      const isEditingLabel = labelEditor?.id === transition.id;
+      const showEndHandles = isSelected && !isSelfLoop && !isEditingLabel;
+      const endHandleSize = Math.max(6, 8 / view.scale);
 
       return (
         <g key={transition.id}>
@@ -13217,55 +14189,89 @@ const ADIA = () => {
             style={{ cursor: 'grab' }}
           />
 
-          {/* Main path - scaled for zoom with responsive highlight */}
+          {/* Main path: thin smooth curve */}
           <path
             d={path}
             fill="none"
-            stroke={isFired ? '#ffffff' : (isSelected ? '#f97316' : (isHovered ? '#fb923c' : '#666'))}
-            strokeWidth={isFired ? strokeWidth * 2 : (isSelected || isHovered ? strokeWidth * 1.3 : strokeWidth)}
+            stroke={strokeColor}
+            strokeWidth={isFired ? strokeWidth * 2 : strokeWidth}
             strokeDasharray={transition.condition === 'true' && !transition.afterTicks ? '5,3' : undefined}
             style={{ transition: 'stroke 0.1s, stroke-width 0.1s', pointerEvents: 'none' }}
           />
 
-          {/* Arrowhead - scaled with transform */}
-          <path
-            d={`M ${tp.x} ${tp.y} L ${tp.x - 10} ${tp.y - 4} L ${tp.x - 10} ${tp.y + 4} Z`}
-            fill={isSelected ? '#f97316' : (isHovered ? '#fb923c' : '#666')}
-            transform={`rotate(${Math.atan2(tp.y - sp.y, tp.x - sp.x) * 180 / Math.PI}, ${tp.x}, ${tp.y})`}
+          {/* Arrowhead aligned with the curve tangent at the target */}
+          <polygon
+            points={`${arrowTip.x},${arrowTip.y} ${arrowLeft.x},${arrowLeft.y} ${arrowRight.x},${arrowRight.y}`}
+            fill={isFired ? '#ffffff' : (isSelected ? '#f97316' : (isHovered ? '#fb923c' : '#666'))}
             style={{ transition: 'fill 0.1s', pointerEvents: 'none' }}
           />
 
-          {/* Transition label - non-blocking pointer events */}
-          <foreignObject
-            x={cp.x - 75}
-            y={cp.y - 15}
-            width="150"
-            height="30"
-            style={{ pointerEvents: 'none' }}
-          >
-            {(() => {
-              const hasWarning = errors.some(e => e.elementId === transition.id && e.source === 'Validation' && e.type === 'warning');
-              const hasError = errors.some(e => e.elementId === transition.id && e.source === 'Validation' && e.type === 'error');
-              const borderColor = hasError ? 'border-red-500/50 hover:border-red-500' : (hasWarning ? 'border-amber-500/50 hover:border-amber-500' : 'border-[#333]');
-              const textColor = isSelected ? '#f97316' : (hasError ? '#f87171' : (hasWarning ? '#fbbf24' : '#a0a0a0'));
-              return (
-                <div className={`px-2 py-1 bg-[#0a0a0a] border ${borderColor} rounded text-[10px] font-mono text-center flex items-center justify-center gap-1`}
-                  style={{ color: textColor, pointerEvents: 'none' }}>
-                  {hasError && <span title="Error on transition" className="text-red-500 animate-pulse font-sans">🔴</span>}
-                  {!hasError && hasWarning && <span title="Warning: Unguarded & untimed transition" className="text-amber-500 animate-pulse font-sans">⚠️</span>}
-                  <span className="text-amber-400">{priorityText}</span> {labelText}
-                </div>
-              );
-            })()}
-          </foreignObject>
+          {/* Execution order number near the source end (only when the source has several outgoing transitions) */}
+          {orderRank !== null && (
+            <text x={badgePos.x} y={badgePos.y} textAnchor="middle" dominantBaseline="middle"
+              fontSize={10 / view.scale} fontFamily="ui-monospace, monospace" fill="var(--text-secondary, #a0a0a0)"
+              style={{ pointerEvents: 'none', userSelect: 'none' }}>
+              {orderRank}
+            </text>
+          )}
+
+          {/* Plain-text label, independently draggable */}
+          {!isEditingLabel && (labelLines.length > 0 || hasError || hasWarning || isSelected || isHovered) && (
+            <text data-help-feature="app-sm-curve" data-help-source="src/App.tsx"
+              x={labelPos.x}
+              y={transition.labelOffset ? labelPos.y : labelPos.y - (Math.max(labelLines.length, 1) - 1) * labelFont * 1.2}
+              textAnchor="middle"
+              fontSize={labelFont}
+              fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+              fill={labelColor}
+              style={{
+                cursor: 'move', pointerEvents: 'all', userSelect: 'none',
+                stroke: 'var(--bg-main, #181818)', strokeWidth: 3 / view.scale, strokeLinejoin: 'round', paintOrder: 'stroke',
+              }}
+              onMouseDown={(e: MouseEvent<SVGTextElement>) => startTransitionDrag(transition.id, e, 'label')}
+              onDoubleClick={(e: MouseEvent<SVGTextElement>) => {
+                e.stopPropagation();
+                labelEditorDone.current = false;
+                setLabelEditor({ id: transition.id, error: null });
+              }}
+              onMouseEnter={() => setHoveredTransitionId(transition.id)}
+              onMouseLeave={() => setHoveredTransitionId(prev => prev === transition.id ? null : prev)}
+            >
+              {labelLines.map((line, i) => (
+                <tspan key={i} x={labelPos.x} dy={i === 0 ? 0 : labelFont * 1.2}>
+                  {i === 0 && hasError ? '\u25CF ' : (i === 0 && hasWarning ? '\u26A0 ' : '')}{line}
+                </tspan>
+              ))}
+              {labelLines.length === 0 && <tspan x={labelPos.x}>{hasError ? '\u25CF' : (hasWarning ? '\u26A0' : '[ ]')}</tspan>}
+            </text>
+          )}
+
+          {/* Endpoint handles: slide the end along the state border */}
+          {showEndHandles && ([['source-end', sp, endpoints.sourceState], ['target-end', tp, endpoints.targetState]] as const).map(([endMode, pt, st]) => st && (
+            <rect key={endMode}
+              x={pt.x - endHandleSize / 2}
+              y={pt.y - endHandleSize / 2}
+              width={endHandleSize}
+              height={endHandleSize}
+              fill="#f97316"
+              stroke="#0a0a0a"
+              strokeWidth={handleStrokeWidth / 2}
+              cursor="crosshair"
+              onMouseDown={(e: MouseEvent<SVGRectElement>) => startTransitionDrag(transition.id, e, endMode)}
+              onDoubleClick={(e: MouseEvent<SVGRectElement>) => {
+                e.stopPropagation();
+                resetTransitionCurve(transition.id);
+              }}
+            />
+          ))}
 
           {/* Control point handle (when selected or hovered) */}
-          {(isSelected || isHovered) && (
+          {(isSelected || isHovered) && !isEditingLabel && (
             <g>
               <circle
-                cx={cp.x}
-                cy={cp.y}
-                r={handleRadius * 1.6}
+                cx={midPt.x}
+                cy={midPt.y}
+                r={5 / view.scale * 1.6}
                 fill="none"
                 stroke="#f97316"
                 strokeWidth={1 / view.scale}
@@ -13273,9 +14279,9 @@ const ADIA = () => {
                 style={{ pointerEvents: 'none' }}
               />
               <circle data-help-feature="app-sm-curve" data-help-source="src/App.tsx"
-                cx={cp.x}
-                cy={cp.y}
-                r={handleRadius}
+                cx={midPt.x}
+                cy={midPt.y}
+                r={5 / view.scale}
                 fill="#f97316"
                 stroke="#0a0a0a"
                 strokeWidth={handleStrokeWidth}
@@ -13294,7 +14300,89 @@ const ADIA = () => {
         </g>
       );
     });
-  }, [currentTransitions, states, junctions, view, selectedIds, hoveredTransitionId, firedTransitions, startTransitionDrag, resetTransitionCurve, errors]);
+  }, [currentTransitions, states, junctions, view, selectedIds, hoveredTransitionId, firedTransitions, startTransitionDrag, resetTransitionCurve, errors, transitions, labelEditor, commitTransitionLabel]);
+
+  // Label editor overlay: drawn after all states, transitions and junctions so nothing covers it.
+  const renderTransitionLabelEditor = useCallback((): React.ReactNode => {
+    if (!labelEditor) return null;
+    const transition = currentTransitions.find(t => t.id === labelEditor.id);
+    if (!transition) return null;
+    const endpoints = resolveTransitionEndpoints(transition, states, junctions);
+    if (!endpoints) return null;
+    const { sp, tp, isSelfLoop } = endpoints;
+    const cp = transition.controlPoint || getDefaultControlPoint(sp, tp, isSelfLoop);
+    const labelLines = formatTransitionLabel({
+      triggerText: triggerLabelText(transition.trigger, id => canonicalSysmlRepository.definitions[id]?.name),
+      condition: transition.condition,
+      type: transition.type,
+      afterTicks: transition.afterTicks,
+      temporalOperator: transition.temporalOperator,
+      temporalUnit: transition.temporalUnit,
+      conditionAction: transition.conditionAction,
+      action: transition.action,
+      isInternal: transition.isInternal,
+    });
+    const labelPos = labelPosition(sp, cp, tp, transition.labelOffset, 10 / view.scale);
+    const editorText = labelLines.join('\n');
+    const editorWidth = Math.max(140, Math.max(1, ...labelLines.map(l => l.length)) * 7 + 24) / view.scale;
+    const editorHeight = (Math.max(1, labelLines.length) * 16 + 12) / view.scale;
+    const editorError = labelEditor.error;
+    const foWidth = editorError ? Math.max(editorWidth, 260 / view.scale) : editorWidth;
+    const errorLines = editorError ? Math.ceil((editorError.length * 6.2) / (foWidth * view.scale - 8)) : 0;
+    const foHeight = editorHeight + (editorError ? (errorLines * 14 + 4) / view.scale : 0);
+    return (
+      <foreignObject x={labelPos.x - foWidth / 2} y={labelPos.y - editorHeight / 2} width={foWidth} height={foHeight}>
+        <textarea
+          autoFocus
+          defaultValue={editorText}
+          spellCheck={false}
+          ref={el => { if (el && !el.dataset.focused) { el.dataset.focused = '1'; el.focus(); el.select(); } }}
+          onChange={() => { if (labelEditor?.error) setLabelEditor({ id: transition.id, error: null }); }}
+          onMouseDown={e => e.stopPropagation()}
+          onDoubleClick={e => e.stopPropagation()}
+          onKeyDown={e => {
+            e.stopPropagation();
+            if (e.key === 'Escape') {
+              labelEditorDone.current = true;
+              setLabelEditor(null);
+            } else if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault();
+              const error = commitTransitionLabel(transition.id, e.currentTarget.value);
+              if (error === null) {
+                labelEditorDone.current = true;
+                setLabelEditor(null);
+              } else {
+                setLabelEditor({ id: transition.id, error });
+              }
+            }
+          }}
+          onBlur={e => {
+            if (labelEditorDone.current || labelEditor?.error) return;
+            const error = commitTransitionLabel(transition.id, e.currentTarget.value);
+            if (error === null) {
+              labelEditorDone.current = true;
+              setLabelEditor(null);
+            } else {
+              setLabelEditor({ id: transition.id, error });
+            }
+          }}
+          style={{
+            width: foWidth, height: editorHeight, display: 'block', boxSizing: 'border-box', resize: 'none', overflow: 'hidden',
+            font: `${11 / view.scale}px ui-monospace, SFMono-Regular, Menlo, monospace`,
+            lineHeight: 1.3, padding: `${2 / view.scale}px ${4 / view.scale}px`,
+            background: 'var(--bg-panel, #242424)', color: 'var(--text-primary, #e0e0e0)',
+            border: `${1 / view.scale}px solid ${labelEditor?.error ? 'var(--sysml-sem-error, #f87171)' : 'var(--border-med, #424242)'}`,
+            borderRadius: 3 / view.scale, outline: 'none',
+          }}
+        />
+        {labelEditor?.error && (
+          <div style={{ fontSize: 10 / view.scale, lineHeight: '14px', color: 'var(--sysml-sem-error, #f87171)', background: 'var(--bg-panel, #242424)', whiteSpace: 'normal', overflowWrap: 'anywhere', padding: `${1 / view.scale}px ${4 / view.scale}px` }}>
+            {labelEditor.error}
+          </div>
+        )}
+      </foreignObject>
+    );
+  }, [labelEditor, currentTransitions, states, junctions, view, canonicalSysmlRepository, commitTransitionLabel]);
 
   const renderPackages = useCallback((): React.ReactNode => {
     if (diagramMode === 'ibd') return null;
@@ -13305,7 +14393,7 @@ const ADIA = () => {
       : sysmlCanvasView.packages;
     return orderedPackages.map(pkg => {
       const isSelected = selectedIds.includes(pkg.id);
-      const keyword = pkg.stereotype === 'modelLibrary' ? '«modelLibrary»' : '«package»';
+      const keyword = keywordWithApplied(pkg.stereotype === 'modelLibrary' || pkg.stereotype === 'profile' ? pkg.stereotype : 'package', pkg.appliedStereotypes);
       const tabWidth = Math.min(Math.max(72, keyword.length * 5.6 + 20, pkg.name.length * 7 + 20), pkg.width - 16);
       return (
         <g data-help-feature="app-diagram-open" data-help-source="src/App.tsx"
@@ -13471,12 +14559,20 @@ const ADIA = () => {
           return (
             <g key={block.id}>
               {ibdContextLayer !== 'ports' && <>
-              <rect x={frame.x} y={frame.y} width={frame.w} height={frame.h} fill="none" stroke="#444" strokeWidth={2} strokeDasharray="10,5"
+              <rect data-help-feature="live:App:98eecb0bb1ef" x={frame.x} y={frame.y} width={frame.w} height={frame.h} fill="none" stroke="#444" strokeWidth={2} strokeDasharray="10,5"
                 onMouseDown={(e) => handleBlockMouseDown(e, block.id)}
                 onClick={(e) => { e.stopPropagation(); setSelectedIds([block.id]); }}
+                onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setIbdSymbolMenu({ x: e.clientX, y: e.clientY, path: [] }); }}
                 style={{ cursor: 'move', pointerEvents: 'all' }}
               />
               <text x={frame.x + 5} y={frame.y + 15} fill="#666" fontSize={12} fontWeight="bold">{diagramFrameLabel(canonicalSysmlRepository, activeSysmlDiagramId) ?? `ibd [Block] ${block.name}`}</text>
+              {structuralPropertiesOf(canonicalSysmlRepository, block.id).length === 0 && (
+                <g data-testid="ibd-empty-hint" style={{ pointerEvents: 'none' }}>
+                  <text x={frame.x + frame.w / 2} y={frame.y + frame.h / 2} textAnchor="middle" fill="#777" fontSize={13} fontStyle="italic">
+                    {`${block.name} has no parts \u2014 add parts with the Part tool or a composition on a BDD`}
+                  </text>
+                </g>
+              )}
 
               {isSelected && ['nw', 'ne', 'sw', 'se'].map(h => {
                 const hx = h.includes('e') ? frame.x + frame.w : frame.x;
@@ -13562,6 +14658,8 @@ const ADIA = () => {
 
       const { width: displayWidth, height: displayHeight } = computeBlockDisplayBounds(block);
       const allocationLines = blockCompartmentLines(block);
+      const flowLines = flowPropertyCompartmentLines(block);
+      const flowHeight = flowPropertyCompartmentHeight(block);
       const bodyBottom = displayHeight - blockCompartmentHeight(block);
 
       // Review follow-up Finding 6b: a stored style.color override for this
@@ -13590,7 +14688,7 @@ const ADIA = () => {
           }}
           onDoubleClick={(e: MouseEvent<SVGGElement>) => {
             e.stopPropagation();
-            if (openCanvasSymbolDiagram(block.id)) return;
+            if (drillDownSymbol(block.id)) return;
             const decision = resolveBlockDoubleClickAction(diagramMode, block);
             if (decision.action === 'enterBlock' && diagramMode === 'ibd') {
               enterBlock(decision.targetId!);
@@ -13606,7 +14704,7 @@ const ADIA = () => {
 
           {/* Header */}
           <text x={displayWidth / 2} y={15} textAnchor="middle" fill="var(--sysml-block-meta)" fontSize={10} fontFamily="monospace">
-            {`«${block.stereotype}»`}
+            {blockKeyword(block)}
           </text>
           <text x={displayWidth / 2} y={30} textAnchor="middle" fill="var(--sysml-block-text)" fontSize={12} fontWeight="bold" fontStyle={block.isAbstract ? 'italic' : 'normal'}>
             {sysmlObjectLabel(block, block.stereotype || 'Block')}{block.isAbstract ? ' {abstract}' : ''}{block.isLeaf ? ' {leaf}' : ''}
@@ -13630,7 +14728,7 @@ const ADIA = () => {
                   {/* Attached PDFs Indicator */}
                   {block.attachedFiles && block.attachedFiles.length > 0 && (
                     <g transform={`translate(${displayWidth - 35}, -40)`}>
-                      <title>{`${block.attachedFiles.length} PDF(s) attached`}</title>
+                      <title>{`${block.attachedFiles.length} file(s) attached`}</title>
                       <rect x="0" y="0" width="8" height="10" rx="1" fill="none" stroke="#f97316" strokeWidth={1} />
                       <line x1="2" y1="3" x2="6" y2="3" stroke="#f97316" strokeWidth={1} />
                       <line x1="2" y1="5" x2="6" y2="5" stroke="#f97316" strokeWidth={1} />
@@ -13641,7 +14739,7 @@ const ADIA = () => {
                 </g>
               ) : (
                 <g transform="translate(5, 45)">
-                  {block.properties.map((prop, i) => (
+                  {listedProperties(block).map((prop, i) => (
                     <text data-help-feature="live:App:ee2c7e93de56"
                       key={prop.id}
                       data-property-id={prop.id}
@@ -13737,11 +14835,24 @@ const ADIA = () => {
                 </>
               )}
 
+              {/* flow properties compartment (SysML 1.6 §9.3.2.7, Cameo notation), drawn only when non-empty */}
+              {flowLines.length > 0 && (
+                <>
+                  <line x1={0} y1={bodyBottom} x2={displayWidth} y2={bodyBottom} stroke="#444" strokeWidth={1} />
+                  <g transform={`translate(5, ${bodyBottom + 12})`} data-testid={`flow-properties-compartment-${block.id}`}>
+                    <text y={0} fill="#aaa" fontSize={10} fontFamily="monospace" fontStyle="italic">flow properties</text>
+                    {flowLines.map((line, i) => (
+                      <text key={i} y={(i + 1) * 12} fill="#aaa" fontSize={10} fontFamily="monospace">{line}</text>
+                    ))}
+                  </g>
+                </>
+              )}
+
               {/* Allocation compartments («allocatedFrom» / «allocatedTo»), drawn only when non-empty */}
               {allocationLines.length > 0 && (
                 <>
-                  <line x1={0} y1={bodyBottom} x2={displayWidth} y2={bodyBottom} stroke="#444" strokeWidth={1} />
-                  <g transform={`translate(5, ${bodyBottom + 12})`} data-testid={`allocation-compartment-${block.id}`}>
+                  <line x1={0} y1={bodyBottom + flowHeight} x2={displayWidth} y2={bodyBottom + flowHeight} stroke="#444" strokeWidth={1} />
+                  <g transform={`translate(5, ${bodyBottom + flowHeight + 12})`} data-testid={`allocation-compartment-${block.id}`}>
                     {allocationLines.map((line, i) => (
                       <text key={i} y={i * 12} fill="#aaa" fontSize={10} fontFamily="monospace" fontStyle={line.startsWith('«') ? 'italic' : undefined}>{line}</text>
                     ))}
@@ -13807,7 +14918,7 @@ const ADIA = () => {
         </g>
       );
     });
-  }, [blocks, culledDiagram, sysmlCanvasView, view.scale, parts, selectedIds, pendingBddBlockId, isCreatingTransition, handleBlockMouseDown, diagramMode, currentLayerId, activeSysmlDiagramId, canonicalSysmlRepository, sysmlDiagramPresentations, connectorSource, handlePortClick, handlePortMouseDown, enterBlock, handleResizeMouseDown, interfaceRealizations, transitionSourceId, requirementsDiagramScope, bddFeatureDrag, dropBddFeatureOnBlock, startBddFeatureDrag, openCanvasSymbolDiagram]);
+  }, [blocks, culledDiagram, sysmlCanvasView, view.scale, parts, selectedIds, pendingBddBlockId, isCreatingTransition, handleBlockMouseDown, diagramMode, currentLayerId, activeSysmlDiagramId, canonicalSysmlRepository, sysmlDiagramPresentations, connectorSource, handlePortClick, handlePortMouseDown, enterBlock, handleResizeMouseDown, interfaceRealizations, transitionSourceId, requirementsDiagramScope, bddFeatureDrag, dropBddFeatureOnBlock, startBddFeatureDrag, openCanvasSymbolDiagram, drillDownSymbol]);
 
   const renderRelationships = useCallback((): React.ReactNode => {
     const targetRelationships = diagramMode !== 'package' && culledDiagram ? culledDiagram.visibleRelationships : sysmlCanvasView.relationships;
@@ -14120,7 +15231,12 @@ const ADIA = () => {
           onMouseDown={(e) => (isNested ? handleNestedPartMouseDown(e, part.id) : handlePartMouseDown(e, part.id))}
           onDoubleClick={(event) => {
             event.stopPropagation();
-            if (!isNested) openCanvasSymbolDiagram(part.id);
+            drillDownSymbol(part.id);
+          }}
+          onContextMenu={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            setIbdSymbolMenu({ x: event.clientX, y: event.clientY, path: pathFromKey(part.id) });
           }}
           style={{ cursor: isCreatingConnector ? 'default' : 'move' }}
         >
@@ -14198,7 +15314,86 @@ const ADIA = () => {
         </g>
       );
     });
-  }, [parts, sysmlCanvasView, blocksById, culledDiagram, selectedIds, isCreatingConnector, connectorSource, handlePortClick, handlePartMouseDown, handleNestedPartMouseDown, handlePortMouseDown, diagramMode, currentLayerId, activeSysmlDiagramId, sysmlDiagramPresentations, openCanvasSymbolDiagram]);
+  }, [parts, sysmlCanvasView, blocksById, culledDiagram, selectedIds, isCreatingConnector, connectorSource, handlePortClick, handlePartMouseDown, handleNestedPartMouseDown, handlePortMouseDown, diagramMode, currentLayerId, activeSysmlDiagramId, sysmlDiagramPresentations, openCanvasSymbolDiagram, drillDownSymbol]);
+
+  // The value property symbols as drawn right now: the one being dragged moves, so its connectors follow it.
+  const liveValueRects = useMemo(() => {
+    if (!valueSymbolDrag) return ibdValueRects;
+    const symbol = ibdValueRects.get(valueSymbolDrag.id);
+    if (!symbol) return ibdValueRects;
+    const next = new Map(ibdValueRects);
+    next.set(symbol.id, { ...symbol, x: symbol.x + valueSymbolDrag.dx, y: symbol.y + valueSymbolDrag.dy });
+    return next;
+  }, [ibdValueRects, valueSymbolDrag]);
+
+  const startValueSymbolDrag = useCallback((e: MouseEvent<SVGGElement>, symbolId: string) => {
+    const symbol = ibdValueRects.get(symbolId);
+    if (!symbol) return;
+    const zoom = uiZoom * view.scale;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let last = { dx: 0, dy: 0 };
+    let moved = false;
+    const clamp = (dx: number, dy: number) => ({
+      dx: Math.max(symbol.ownerX - symbol.x, Math.min(dx, symbol.ownerX + symbol.ownerW - symbol.width - symbol.x)),
+      dy: Math.max(symbol.ownerY - symbol.y, Math.min(dy, symbol.ownerY + symbol.ownerH - symbol.height - symbol.y)),
+    });
+    const onMove = (event: globalThis.MouseEvent) => {
+      const rawX = (event.clientX - startX) / zoom;
+      const rawY = (event.clientY - startY) / zoom;
+      if (!moved && Math.abs(rawX) + Math.abs(rawY) < 3) return;
+      moved = true;
+      last = clamp(rawX, rawY);
+      setValueSymbolDrag({ id: symbolId, ...last });
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      setValueSymbolDrag(null);
+      if (!moved) return;
+      const result = handleExecuteSysmlCommand({
+        type: 'updatePresentation',
+        diagramId: activeSysmlDiagramId,
+        elementId: symbolId,
+        presentation: {
+          x: Math.round(symbol.x + last.dx - symbol.ownerX),
+          y: Math.round(symbol.y + last.dy - symbol.ownerY),
+          width: symbol.width,
+          height: symbol.height,
+        },
+      });
+      if (!result.committed) result.diagnostics.forEach(d => addError(d.severity, d.message, 'SysML', d.elementId));
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  }, [ibdValueRects, uiZoom, view.scale, handleExecuteSysmlCommand, activeSysmlDiagramId, addError]);
+
+  const renderValueProperties = useCallback((): React.ReactNode => {
+    if (diagramMode !== 'ibd' || ibdValueRects.size === 0) return null;
+    return [...ibdValueRects.values()].map(symbol => {
+      const isSelected = selectedIds.includes(symbol.id);
+      const isSource = connectorSource?.partId === symbol.id;
+      return (
+        <g data-help-feature="app-diagram-open" data-help-source="src/App.tsx"
+          key={`value-property:${symbol.id}`}
+          data-semantic-id={symbol.id}
+          data-value-property-path={symbol.id}
+          transform={`translate(${symbol.x + (valueSymbolDrag?.id === symbol.id ? valueSymbolDrag.dx : 0)}, ${symbol.y + (valueSymbolDrag?.id === symbol.id ? valueSymbolDrag.dy : 0)})`}
+          onMouseDown={(e) => {
+            e.stopPropagation();
+            if (isCreatingConnector) { selectConnectorEnd(symbol.id, ''); return; }
+            if (e.button !== 0) return;
+            setSelectedIds([symbol.id]);
+            startValueSymbolDrag(e, symbol.id);
+          }}
+          style={{ cursor: isCreatingConnector ? 'crosshair' : 'move' }}
+        >
+          <rect width={symbol.width} height={symbol.height} fill="var(--sysml-part-fill)" stroke={isSelected || isSource ? '#f97316' : 'var(--sysml-part-stroke)'} strokeWidth={isSelected || isSource ? 2 : 1} />
+          <text x={6} y={symbol.height / 2 + 4} fill="var(--sysml-block-text)" fontSize={11} pointerEvents="none">{symbol.label}</text>
+        </g>
+      );
+    });
+  }, [diagramMode, ibdValueRects, selectedIds, connectorSource, isCreatingConnector, selectConnectorEnd, valueSymbolDrag, startValueSymbolDrag]);
 
   const renderConnectors = useCallback((): React.ReactNode => {
     // Only render connectors in IBD mode
@@ -14207,6 +15402,7 @@ const ADIA = () => {
     const targetConnectors = culledDiagram ? culledDiagram.visibleConnectors : sysmlCanvasView.connectors;
     const currentPartIds = new Set(sysmlCanvasView.parts.filter(p => isDrawnInIbd(p, currentLayerId)).map(p => p.id));
     currentPartIds.add(currentLayerId); // Add the context block itself
+    for (const id of liveValueRects.keys()) currentPartIds.add(id); // value property symbols are ends too
     const isInteracting = isDragging || isPanning;
 
     const visibleConnectors = targetConnectors.filter(c => currentPartIds.has(c.sourcePartId) && currentPartIds.has(c.targetPartId));
@@ -14215,6 +15411,8 @@ const ADIA = () => {
       // Centre of a connector end's part (or of the context frame), used to
       // aim a part-to-part connector at the facing edge.
       const centerOf = (partId: string) => {
+        const valueSymbol = liveValueRects.get(partId);
+        if (valueSymbol) return { x: valueSymbol.x + valueSymbol.width / 2, y: valueSymbol.y + valueSymbol.height / 2 };
         if (partId === currentLayerId) {
           const ctx = blocksById.get(partId);
           return { x: (ctx?.ibdX ?? 50) + (ctx?.ibdWidth ?? 1200) / 2, y: (ctx?.ibdY ?? 50) + (ctx?.ibdHeight ?? 800) / 2 };
@@ -14223,6 +15421,21 @@ const ADIA = () => {
         return p ? { x: p.x + p.width / 2, y: p.y + p.height / 2 } : { x: 0, y: 0 };
       };
       const getPortPos = (partId: string, portId: string, towardPartId?: string) => {
+        const valueSymbol = liveValueRects.get(partId);
+        if (valueSymbol) {
+          // The end is a value property symbol: attach to the middle of the edge that faces the other end.
+          const from = { x: valueSymbol.x + valueSymbol.width / 2, y: valueSymbol.y + valueSymbol.height / 2 };
+          const to = centerOf(towardPartId ?? partId);
+          const dx = to.x - from.x, dy = to.y - from.y;
+          if (Math.abs(dx) * valueSymbol.height >= Math.abs(dy) * valueSymbol.width) {
+            return dx >= 0
+              ? { x: valueSymbol.x + valueSymbol.width, y: from.y, side: 'right' as const }
+              : { x: valueSymbol.x, y: from.y, side: 'left' as const };
+          }
+          return dy >= 0
+            ? { x: from.x, y: valueSymbol.y + valueSymbol.height, side: 'bottom' as const }
+            : { x: from.x, y: valueSymbol.y, side: 'top' as const };
+        }
         if (!portId && partId !== currentLayerId) {
           // The end is the part itself: attach to the middle of the edge that faces the other end.
           const part = partsById.get(partId);
@@ -14306,7 +15519,7 @@ const ADIA = () => {
         </g>
       );
     });
-  }, [connectors, parts, sysmlCanvasView, partsById, blocksById, culledDiagram, selectedIds, currentLayerId, diagramMode, isDragging, isPanning, canonicalSysmlRepository]);
+  }, [connectors, parts, sysmlCanvasView, partsById, blocksById, culledDiagram, selectedIds, currentLayerId, diagramMode, isDragging, isPanning, canonicalSysmlRepository, liveValueRects]);
 
   const renderInterfaceRealizations = useCallback((): React.ReactNode => {
     if (diagramMode !== 'ibd') return null;
@@ -14357,6 +15570,12 @@ const ADIA = () => {
 
   const handleJumpToError = useCallback((error: ErrorItem) => {
     if (!error.elementId) return;
+
+    if (functions.some(item => item.id === error.elementId)) {
+      openFunction(error.elementId);
+      dismissErrorDialog();
+      return;
+    }
 
     const state = states.find(s => s.id === error.elementId);
     const junction = junctions.find(j => j.id === error.elementId);
@@ -14424,7 +15643,7 @@ const ADIA = () => {
       setView({ scale: 1, offsetX: rect.width / 2 - targetX, offsetY: rect.height / 2 - targetY });
     }
     dismissErrorDialog();
-  }, [states, junctions, transitions, layers, currentLayerId]);
+  }, [states, junctions, transitions, layers, currentLayerId, functions, openFunction]);
 
   const handleAutoFix = useCallback((error: ErrorItem) => {
     if (!error.elementId) return;
@@ -14590,6 +15809,7 @@ const ADIA = () => {
   }, [errors, states, layers, updateState, addError]);
 
   const visibleVariables = useMemo(() => variables.filter(v => v.visibleInScope), [variables]);
+  const scopeSeries = useMemo(() => visibleVariables.flatMap(v => seriesNames(v).map(name => ({ id: `${v.id}:${name}`, name }))), [visibleVariables]);
   const colors = ['#f97316', '#6c9ac6', '#6cc9a8', '#c96c8a', '#9a6cc9', '#c9c46c'];
 
   /**
@@ -14659,8 +15879,8 @@ const ADIA = () => {
       } else {
         openExactDiagramById(id);
       }
-    } else if (kind === 'block' || canonicalSysmlRepository.definitions[id]?.kind === 'block') {
-      enterBlock(id);
+    } else if (kind === 'block' || canonicalSysmlRepository.definitions[id]?.kind === 'block' || canonicalSysmlRepository.useCases?.[id]) {
+      drillDownSymbol(id, 'tree');
     } else {
       // a state with inner states opens its region, as a double-click on the canvas does
       const innerRegion = layers.find(layer => layer.parentStateId === id);
@@ -14676,8 +15896,93 @@ const ADIA = () => {
     Boolean(canonicalSysmlRepository.diagrams[id])
     || seededStateMachineDiagrams.some(diagram => diagram.id === id);
 
+  // A state def is a native ADIA state machine, held in its own workspace file (`v2sm:<id>`).
+  const openV2StateMachine = (chartId: string, name: string) => {
+    if (isRunning) {
+      addError('warning', 'Stop the simulation before opening another state machine.');
+      return;
+    }
+    let files = activeFileId ? saveCurrentFileState(workspaceFiles, activeFileId) : workspaceFiles;
+    // The chart on screen may not belong to a file yet; it must survive the switch.
+    if (!files.some(file => file.type === 'statemachine')) {
+      files = [...files, { id: 'default_sm', name: 'Main State Machine', type: 'statemachine', data: getActiveStateData('statemachine') }];
+    }
+    const fileId = `v2sm:${chartId}`;
+    const existing = files.find(file => file.id === fileId);
+    const target: WorkspaceFile = {
+      id: fileId,
+      name,
+      type: 'statemachine',
+      // The snapshot in the project is the current one; a restored version replaces what the tab held.
+      data: sysmlV2.stateMachines[chartId] ?? existing?.data,
+    };
+    setWorkspaceFiles(existing ? files.map(file => file.id === fileId ? target : file) : [...files, target]);
+    setOpenTabIds(previous => [...new Set([...previous, ...(activeFileId ? [] : ['default_sm']), fileId])]);
+    loadStateForFile(target);
+    setActiveFileId(fileId);
+    setDiagramModeState('statemachine');
+    setDiagramWorkspace(previous => ({ ...previous, activeTab: null }));
+    setCurrentLayerId('root');
+    setLayerStack([]);
+    setLayerPath(['Root']);
+    setSelectedIds([]);
+    setSmHistory(emptyHistory());
+    setV2ShowModel(false);
+  };
+
+  // Keep the snapshot of the open state def current, so it is saved and the v2 workspace can read it.
+  useEffect(() => {
+    if (!isSysmlV2 || !activeFileId.startsWith('v2sm:')) return;
+    const chartId = activeFileId.slice('v2sm:'.length);
+    const snapshot = getActiveStateData('statemachine');
+    setSysmlV2(previous => JSON.stringify(previous.stateMachines[chartId]) === JSON.stringify(snapshot)
+      ? previous
+      : { ...previous, stateMachines: { ...previous.stateMachines, [chartId]: snapshot } });
+  }, [isSysmlV2, activeFileId, getActiveStateData]);
+
+  // A version restored while the model is shown also replaces the chart that is loaded behind it.
+  useEffect(() => {
+    if (!showV2Model || !activeFileId.startsWith('v2sm:')) return;
+    const restored = sysmlV2.stateMachines[activeFileId.slice('v2sm:'.length)];
+    if (restored && JSON.stringify(restored) !== JSON.stringify(getActiveStateData('statemachine'))) applyStateMachineSnapshot(restored);
+  }, [sysmlV2.stateMachines]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const sysmlV2HostProps: SysmlV2HostProps = {
+    project: sysmlV2,
+    onProjectChange: setSysmlV2,
+    openStateMachine: openV2StateMachine,
+    openReport: viewIds => { setReportViewIds(viewIds); setShowReportDialog(true); },
+    runtime: {
+      tickMs,
+      // Each file keeps its own id; only the file on screen is taken from the live canvas.
+      xbridgesModels: () => canvasModels('xbridges', workspaceFiles, activeFileId, { globalXBridgesNodes, globalXBridgesEdges, globalXBridgesSimulation }),
+      vlabModels: () => canvasModels('vlab', workspaceFiles, activeFileId, { vlabNodes, vlabEdges }),
+      stateMachineModels: () => stateMachineModels(workspaceFiles, activeFileId, getActiveStateData('statemachine')),
+      openWorkspace: (kind, id) => {
+        const fileId = id && canvasFileId(kind, id);
+        if (fileId && workspaceFiles.some(file => file.id === fileId)) openFileInTab(fileId);
+        else setDiagramMode(kind);
+      },
+    },
+  };
+
+  /** Nothing opened, saved or modelled yet, so another language loses nothing. */
+  const isProjectEmptyAndUnsaved = (): boolean => !activeProjectPath
+    && lastSavedSnapshotRef.current === null
+    && [states, transitions, variables, enumTypes, functions, blocks, relationships, parts, connectors, vlabNodes, globalXBridgesNodes,
+      entropyNodes, hmiComponents, data].every(list => list.length === 0)
+    && [canonicalSysmlRepository.definitions, canonicalSysmlRepository.usages, canonicalSysmlRepository.relationships,
+      canonicalSysmlRepository.requirements].every(record => Object.keys(record).length === 0)
+    && JSON.stringify(sysmlV2) === JSON.stringify(createDefaultSysmlV2Project());
+
+  const languageDialogFirstAsk = useRef(true);
+  if (languageKnown) languageDialogFirstAsk.current = false;
+
   return (
     <>
+      {!languageKnown && !showWelcome && (
+        <LanguageDialog onChoose={chooseModelingLanguage} fallback={languageDialogFirstAsk.current ? 'sysml-v1' : modelingLanguage} />
+      )}
       {showWelcome && (
         <IntroStandbyOverlay mode="intro" onClose={() => setShowWelcome(false)} />
       )}
@@ -14803,8 +16108,9 @@ const ADIA = () => {
         <input data-help-feature="app-open" data-help-source="src/App.tsx" type="file" ref={projectImportRef} onChange={handleProjectFileChange} className="hidden" accept=".adia,.json" />
 
         {/* Top Toolbar - Modernized & Unified Semantic Header */}
-        <header data-help-feature="live:App:34ecff87bb82" onWheel={handleHorizontalToolbarWheel} className="h-14 ui-surface bg-[var(--surface-panel)] border-b border-[var(--border-default)] flex items-center px-4 gap-3 shrink-0 overflow-x-auto overflow-y-hidden adia-toolbar-scrollbar">
-          {/* Brand & Project Identity Group */}
+        <header data-help-feature="live:App:34ecff87bb82" className="ui-surface bg-[var(--surface-panel)] border-b border-[var(--border-default)] flex flex-col shrink-0 overflow-hidden">
+          {/* ROW 1: identity, simulation controls, status readouts */}
+          <div className="h-8 flex items-center px-4 gap-3 min-w-0">
           <div className="flex items-center gap-2.5 shrink-0">
             <button data-help-feature="app-asset-manager" data-help-source="src/App.tsx"
               onClick={() => setShowWorkspaceFileDialog(true)}
@@ -14816,7 +16122,7 @@ const ADIA = () => {
               </svg>
             </button>
             <div>
-              <div className="font-bold text-lg tracking-tight text-[var(--text-primary)] flex items-center gap-2">
+              <div className="font-bold text-base leading-tight tracking-tight text-[var(--text-primary)] flex items-center gap-2">
                 <span>ADIA</span>
                 <input data-help-feature="app-project-name" data-help-source="src/App.tsx"
                   type="text"
@@ -14826,13 +16132,12 @@ const ADIA = () => {
                   title="Click to rename project"
                 />
               </div>
-              <div className="text-[10px] text-[var(--text-muted)] font-mono mt-[-2px]">{VERSION}</div>
+              <div className="text-[10px] leading-none text-[var(--text-muted)] font-mono mt-[1px]">{VERSION}</div>
             </div>
           </div>
 
           <Separator orientation="vertical" className="h-6" />
 
-          {/* SIMULATION & VALIDATION GROUP */}
           <div className="flex items-center gap-1.5 ui-card bg-[var(--surface-raised)] border border-[var(--border-default)] rounded-lg p-1 shrink-0">
             {/* Sim tick rate control */}
             <div className="flex items-center gap-1 px-1.5 text-xs text-[var(--text-secondary)]">
@@ -14841,7 +16146,9 @@ const ADIA = () => {
               <span className="text-[10px] text-[var(--text-muted)]">ms</span>
             </div>
 
-            {(diagramMode as DiagramMode) !== 'xbridges' && (diagramMode as DiagramMode) !== 'hil' && (
+            
+            
+            {(showV2Model || ((diagramMode as DiagramMode) !== 'xbridges' && (diagramMode as DiagramMode) !== 'hil')) && (
               <>
                 <Separator orientation="vertical" className="h-4" />
 
@@ -14900,6 +16207,10 @@ const ADIA = () => {
                   Reset
                 </Button>
 
+                {simulationEvents.length > 0
+                  ? <SimulationEventControls data-help-feature="app-simulation-events" data-help-source="src/App.tsx" events={simulationEvents} onRaise={raiseSimulationEvent} />
+                  : <SimulationEventControlsPlaceholder />}
+
                 <Separator orientation="vertical" className="h-4" />
 
                 <Button data-help-feature="app-validate" data-help-source="src/App.tsx"
@@ -14916,7 +16227,134 @@ const ADIA = () => {
                   Validate
                 </Button>
 
-                <Button data-help-feature="app-validate-ai" data-help-source="src/App.tsx"
+                
+              </>
+            )}
+          </div>
+
+          <div className="flex-1 min-w-4" />
+
+          {/* Status indicators */}
+            <div className="flex items-center gap-3 ui-card bg-[var(--surface-raised)] border border-[var(--border-default)] rounded-lg px-2.5 py-1 text-xs">
+              <div className="flex items-center gap-1.5">
+                <div className={`w-2 h-2 rounded-full ${isRunning ? 'bg-emerald-400 animate-pulse' : 'bg-zinc-500'}`} />
+                <span className={`font-mono text-[11px] font-semibold ${isRunning ? 'text-emerald-500' : 'text-[var(--text-muted)]'}`}>
+                  {isRunning ? 'RUN' : 'STOP'}
+                </span>
+              </div>
+              <Separator orientation="vertical" className="h-3.5" />
+              <LiveFpsMonitor />
+              <Separator orientation="vertical" className="h-3.5" />
+              <div
+                className="relative text-[var(--text-muted)] font-mono text-[11px] tabular-nums inline-block w-[9ch] whitespace-nowrap"
+                data-testid="sim-time"
+                data-sim-ticks={simulationTicks}
+              >
+                T: <span className="text-[var(--text-primary)] font-semibold">{simulationTime.toFixed(1)}s</span>
+                {isRunning && simSlowerThanRealTime && (
+                  <span
+                    data-testid="sim-slower-than-real-time"
+                    title="Simulation is slower than real time"
+                    className="absolute left-0 top-full mt-0.5 z-50 whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] font-semibold bg-amber-500 text-black pointer-events-none"
+                  >
+                    slower than real time
+                  </span>
+                )}
+              </div>
+              <div className="text-[var(--text-muted)] font-mono text-[11px] tabular-nums inline-block w-[6ch] whitespace-nowrap">
+                S: <span className="text-[var(--text-primary)] font-semibold">{currentStates.length}</span>
+              </div>
+              <div className="text-[var(--text-muted)] font-mono text-[11px] tabular-nums inline-block w-[6ch] whitespace-nowrap">
+                V: <span className="text-[var(--text-primary)] font-semibold">{variables.length}</span>
+              </div>
+            </div>
+          
+          </div>
+
+          {/* ROW 2: actions and menus */}
+          <div className="h-8 flex items-center px-4 gap-2 min-w-0 border-t border-[var(--border-default)]">
+            <Button data-help-feature="app-generate-code" data-help-source="src/App.tsx"
+              variant="outline"
+              size="sm"
+              onClick={generateCode}
+              disabled={isGenerating}
+              className="h-7 px-2.5 text-xs font-semibold whitespace-nowrap bg-orange-500/10 border-orange-500/30 text-orange-500 hover:bg-orange-500/20 hover:text-orange-600 disabled:opacity-50 disabled:cursor-wait"
+              title="Generate C/H Embedded Code"
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="mr-1">
+                <polyline points="16 18 22 12 16 6" />
+                <polyline points="8 6 2 12 8 18" />
+              </svg>
+              {isGenerating ? 'Generating...' : 'Generate C/H'}
+            </Button>
+            <Button data-help-feature="app-save" data-help-source="src/App.tsx"
+              variant="ghost"
+              size="sm"
+              onClick={() => saveUnifiedProject(false)}
+              disabled={pendingHydrationSequenceRef.current !== hydrationCommitSequence}
+              className="h-7 px-2 text-xs text-[var(--text-secondary)] hover:text-[#f97316] hover:bg-[var(--surface-panel)] whitespace-nowrap transition-colors"
+              title="Save ADIA project (.adia)"
+            >
+              <Save size={13} className="mr-1 text-[var(--text-muted)]" />
+              Save
+            </Button>
+            <Button data-help-feature="app-open" data-help-source="src/App.tsx"
+              variant="ghost"
+              size="sm"
+              onClick={handleOpenProjectDialog}
+              className="h-7 px-2 text-xs text-[var(--text-secondary)] hover:text-[#f97316] hover:bg-[var(--surface-panel)] whitespace-nowrap transition-colors"
+              title="Open ADIA project (.adia)"
+            >
+              <FolderOpen size={13} className="mr-1 text-[var(--text-muted)]" />
+              Open
+            </Button>
+            <Separator orientation="vertical" className="h-4" />
+            <ToolbarMenu label="File">
+              <Button data-help-feature="app-save" data-help-source="src/App.tsx"
+              variant="ghost"
+              size="sm"
+              onClick={() => saveUnifiedProject(true)}
+              disabled={pendingHydrationSequenceRef.current !== hydrationCommitSequence}
+              className="h-7 px-2 text-xs text-[var(--text-secondary)] hover:text-[#f97316] hover:bg-[var(--surface-panel)] whitespace-nowrap transition-colors"
+              title="Save ADIA project as new file (.adia)"
+            >
+              Save As
+            </Button>
+              <Button data-help-feature="app-module-export" data-help-source="src/App.tsx"
+              variant="ghost"
+              size="sm"
+              onClick={handleExportProject}
+              className="h-7 px-2 text-xs text-[var(--text-secondary)] hover:text-[#f97316] hover:bg-[var(--surface-panel)] whitespace-nowrap transition-colors"
+              title="Choose which modules/files to save (.adia)"
+            >
+              Save Selected…
+            </Button>
+              <Button data-help-feature="app-report-generate" data-help-source="src/App.tsx"
+              variant="ghost"
+              size="sm"
+              onClick={() => setShowReportDialog(true)}
+              className="h-7 px-2 text-xs text-[var(--text-secondary)] hover:text-[#f97316] hover:bg-[var(--surface-panel)] whitespace-nowrap transition-colors"
+              title="Generate Engineering Report"
+            >
+              Report
+            </Button>
+            </ToolbarMenu>
+            <ToolbarMenu label="Code">
+              <Button data-help-feature="app-generate-autosar" data-help-source="src/App.tsx"
+              variant="outline"
+              size="sm"
+              onClick={generateAutosarCode}
+              disabled={isGenerating}
+              className="h-7 px-2.5 text-xs font-semibold whitespace-nowrap bg-orange-500/10 border-orange-500/30 text-orange-500 hover:bg-orange-500/20 hover:text-orange-600 disabled:opacity-50 disabled:cursor-wait"
+              title="Generate AUTOSAR Classic SWC (MISRA C, ARXML, RTE)"
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="mr-1">
+                <rect x="3" y="3" width="18" height="18" rx="2" />
+                <path d="M3 9h18M9 21V9" />
+              </svg>
+              Generate AUTOSAR
+            </Button>
+              <Button data-help-feature="app-validate-ai" data-help-source="src/App.tsx"
                   variant="ghost"
                   size="sm"
                   onClick={validateWithAI}
@@ -14938,12 +16376,7 @@ const ADIA = () => {
                   )}
                   {isAiValidating ? 'Analyzing...' : 'AI Check'}
                 </Button>
-              </>
-            )}
-
-            <Separator orientation="vertical" className="h-4" />
-
-            <div className="flex items-center gap-1.5 px-1.5 py-0.5">
+              <div className="flex items-center gap-1.5 px-1.5 py-0.5">
               <Checkbox data-help-feature="app-safety-mode" data-help-source="src/App.tsx"
                 checked={safetyMode}
                 onCheckedChange={(c) => setSafetyMode(c as boolean)}
@@ -14953,106 +16386,10 @@ const ADIA = () => {
               <Label htmlFor="safety-mode" className={`text-xs cursor-pointer select-none whitespace-nowrap ${safetyMode ? "text-red-500 font-semibold" : "text-[var(--text-secondary)]"}`}>
                 Safety
               </Label>
-            </div>
-          </div>
-
-          <Separator orientation="vertical" className="h-6" />
-
-          {/* CODE GENERATION & PROJECT I/O GROUP */}
-          <div className="flex items-center gap-1 ui-card bg-[var(--surface-raised)] border border-[var(--border-default)] rounded-lg p-1 shrink-0">
-            {/* Generate C/H Button - Primary Accent */}
-            <Button data-help-feature="app-generate-code" data-help-source="src/App.tsx"
-              variant="outline"
-              size="sm"
-              onClick={generateCode}
-              disabled={isGenerating}
-              className="h-7 px-2.5 text-xs font-semibold whitespace-nowrap bg-orange-500/10 border-orange-500/30 text-orange-500 hover:bg-orange-500/20 hover:text-orange-600 disabled:opacity-50 disabled:cursor-wait"
-              title="Generate C/H Embedded Code"
-            >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="mr-1">
-                <polyline points="16 18 22 12 16 6" />
-                <polyline points="8 6 2 12 8 18" />
-              </svg>
-              {isGenerating ? 'Generating...' : 'Generate C/H'}
-            </Button>
-
-            <Button data-help-feature="app-generate-autosar" data-help-source="src/App.tsx"
-              variant="outline"
-              size="sm"
-              onClick={generateAutosarCode}
-              disabled={isGenerating}
-              className="h-7 px-2.5 text-xs font-semibold whitespace-nowrap bg-orange-500/10 border-orange-500/30 text-orange-500 hover:bg-orange-500/20 hover:text-orange-600 disabled:opacity-50 disabled:cursor-wait"
-              title="Generate AUTOSAR Classic SWC (MISRA C, ARXML, RTE)"
-            >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="mr-1">
-                <rect x="3" y="3" width="18" height="18" rx="2" />
-                <path d="M3 9h18M9 21V9" />
-              </svg>
-              Generate AUTOSAR
-            </Button>
-
-            <Separator orientation="vertical" className="h-4" />
-
-            <Button data-help-feature="app-save" data-help-source="src/App.tsx"
-              variant="ghost"
-              size="sm"
-              onClick={() => saveUnifiedProject(false)}
-              disabled={pendingHydrationSequenceRef.current !== hydrationCommitSequence}
-              className="h-7 px-2 text-xs text-[var(--text-secondary)] hover:text-[#f97316] hover:bg-[var(--surface-panel)] whitespace-nowrap transition-colors"
-              title="Save ADIA project (.adia)"
-            >
-              <Save size={13} className="mr-1 text-[var(--text-muted)]" />
-              Save
-            </Button>
-
-            <Button data-help-feature="app-save" data-help-source="src/App.tsx"
-              variant="ghost"
-              size="sm"
-              onClick={() => saveUnifiedProject(true)}
-              disabled={pendingHydrationSequenceRef.current !== hydrationCommitSequence}
-              className="h-7 px-2 text-xs text-[var(--text-secondary)] hover:text-[#f97316] hover:bg-[var(--surface-panel)] whitespace-nowrap transition-colors"
-              title="Save ADIA project as new file (.adia)"
-            >
-              Save As
-            </Button>
-
-            <Button data-help-feature="app-open" data-help-source="src/App.tsx"
-              variant="ghost"
-              size="sm"
-              onClick={handleOpenProjectDialog}
-              className="h-7 px-2 text-xs text-[var(--text-secondary)] hover:text-[#f97316] hover:bg-[var(--surface-panel)] whitespace-nowrap transition-colors"
-              title="Open ADIA project (.adia)"
-            >
-              <FolderOpen size={13} className="mr-1 text-[var(--text-muted)]" />
-              Open
-            </Button>
-
-            <Button data-help-feature="app-module-export" data-help-source="src/App.tsx"
-              variant="ghost"
-              size="sm"
-              onClick={handleExportProject}
-              className="h-7 px-2 text-xs text-[var(--text-secondary)] hover:text-[#f97316] hover:bg-[var(--surface-panel)] whitespace-nowrap transition-colors"
-              title="Choose which modules/files to save (.adia)"
-            >
-              Save Selected…
-            </Button>
-
-            <Button data-help-feature="app-report-generate" data-help-source="src/App.tsx"
-              variant="ghost"
-              size="sm"
-              onClick={() => setShowReportDialog(true)}
-              className="h-7 px-2 text-xs text-[var(--text-secondary)] hover:text-[#f97316] hover:bg-[var(--surface-panel)] whitespace-nowrap transition-colors"
-              title="Generate Engineering Report"
-            >
-              Report
-            </Button>
-          </div>
-
-          <Separator orientation="vertical" className="h-6" />
-
-          {/* ENGINEERING TOOLS & GATEWAYS GROUP */}
-          <div className="flex items-center gap-1 ui-card bg-[var(--surface-raised)] border border-[var(--border-default)] rounded-lg p-1 shrink-0">
-            <Button data-help-feature="app-panel-toggle" data-help-source="src/App.tsx"
+              </div>
+            </ToolbarMenu>
+            <ToolbarMenu label="Tools">
+              <Button data-help-feature="app-panel-toggle" data-help-source="src/App.tsx"
               variant="ghost"
               size="sm"
               onClick={() => toggleWindow('hmi')}
@@ -15066,8 +16403,7 @@ const ADIA = () => {
               </svg>
               HMI Panel
             </Button>
-
-            <Button data-help-feature="app-panel-toggle" data-help-source="src/App.tsx"
+<Button data-help-feature="app-panel-toggle" data-help-source="src/App.tsx"
               variant="ghost"
               size="sm"
               onClick={() => toggleWindow('pid')}
@@ -15081,8 +16417,7 @@ const ADIA = () => {
               </svg>
               PID Tuner
             </Button>
-
-            <Button data-help-feature="app-panel-toggle" data-help-source="src/App.tsx"
+<Button data-help-feature="app-panel-toggle" data-help-source="src/App.tsx"
               variant="ghost"
               size="sm"
               onClick={() => toggleWindow('doe')}
@@ -15091,10 +16426,7 @@ const ADIA = () => {
             >
               DOE (RSM)
             </Button>
-
-            <Separator orientation="vertical" className="h-4" />
-
-            <Button data-help-feature="app-gateway-factory" data-help-source="src/App.tsx"
+<Button data-help-feature="app-gateway-factory" data-help-source="src/App.tsx"
               variant="ghost"
               size="sm"
               onClick={() => setShowFactoryIOGateway(true)}
@@ -15111,8 +16443,7 @@ const ADIA = () => {
               Factory I/O
               {factoryIOEnabled && <span className="w-1.5 h-1.5 rounded-full bg-indigo-400 ml-1"></span>}
             </Button>
-
-            <Button data-help-feature="app-gateway-3dx" data-help-source="src/App.tsx"
+<Button data-help-feature="app-gateway-3dx" data-help-source="src/App.tsx"
               id="3dx-toolbar-btn"
               variant="ghost"
               size="sm"
@@ -15123,8 +16454,7 @@ const ADIA = () => {
               <Cloud size={13} className="mr-1 text-cyan-400" />
               3DEXPERIENCE
             </Button>
-
-            <Button data-help-feature="app-sysml-diagnostics" data-help-source="src/App.tsx"
+<Button data-help-feature="app-sysml-diagnostics" data-help-source="src/App.tsx"
               id="sysml-diagnostics-toolbar-btn"
               variant="ghost"
               size="sm"
@@ -15135,12 +16465,8 @@ const ADIA = () => {
               <Gauge size={13} className="mr-1 text-orange-400" />
               Diagnostics
             </Button>
-          </div>
-
-          <div className="flex-1 min-w-4" />
-
-          {/* HELP & STATUS GROUP */}
-          <div className="flex items-center gap-2 shrink-0">
+            </ToolbarMenu>
+            <div className="flex-1 min-w-4" />
             <Button data-help-feature="app-help-open" data-help-source="src/App.tsx"
               variant="ghost"
               size="sm"
@@ -15155,7 +16481,6 @@ const ADIA = () => {
               </svg>
               Help
             </Button>
-
             {/* Theme Switcher Button */}
             <button data-help-feature="app-theme" data-help-source="src/App.tsx"
               id="adia-theme-toggle-btn"
@@ -15180,41 +16505,37 @@ const ADIA = () => {
               )}
             </button>
 
-            {/* Status indicators */}
-            <div className="flex items-center gap-3 ui-card bg-[var(--surface-raised)] border border-[var(--border-default)] rounded-lg px-2.5 py-1 text-xs">
-              <div className="flex items-center gap-1.5">
-                <div className={`w-2 h-2 rounded-full ${isRunning ? 'bg-emerald-400 animate-pulse' : 'bg-zinc-500'}`} />
-                <span className={`font-mono text-[11px] font-semibold ${isRunning ? 'text-emerald-500' : 'text-[var(--text-muted)]'}`}>
-                  {isRunning ? 'RUN' : 'STOP'}
-                </span>
-              </div>
-              <Separator orientation="vertical" className="h-3.5" />
-              <LiveFpsMonitor />
-              <Separator orientation="vertical" className="h-3.5" />
-              <div className="text-[var(--text-muted)] font-mono text-[11px]">
-                T: <span className="text-[var(--text-primary)] font-semibold">{simulationTime.toFixed(1)}s</span>
-              </div>
-              <div className="text-[var(--text-muted)] font-mono text-[11px]">
-                S: <span className="text-[var(--text-primary)] font-semibold">{currentStates.length}</span>
-              </div>
-              <div className="text-[var(--text-muted)] font-mono text-[11px]">
-                V: <span className="text-[var(--text-primary)] font-semibold">{variables.length}</span>
-              </div>
-            </div>
+            
+          
           </div>
         </header>
 
 
         {/* Unified workspace tabs: module files and exact-ID diagram views share
             one navigation strip. Closing a diagram removes only its view. */}
-        {(moduleWorkspaceFiles.length > 0 || diagramWorkspace.tabs.length > 0) && (
+        {(isSysmlV2 || moduleWorkspaceFiles.length > 0 || diagramWorkspace.tabs.length > 0 || openFunctionViews.length > 0) && (
           <div
             data-testid="diagram-workspace-tabs"
             className="ui-surface bg-[var(--surface-canvas)] border-b border-[var(--border-default)] flex items-center px-4 shrink-0 select-none"
           >
             <div data-help-feature="live:App:2baeda448e81" onWheel={handleHorizontalToolbarWheel} className="flex items-center gap-1 overflow-x-auto overflow-y-hidden adia-toolbar-scrollbar min-w-0 flex-1 h-9 pt-1">
+              {isSysmlV2 && (
+                <div data-help-feature="app-asset-open" data-help-source="src/App.tsx"
+                  role="tab"
+                  data-testid="v2-model-tab"
+                  aria-selected={showV2Model}
+                  onClick={() => setV2ShowModel(true)}
+                  className={`flex items-center px-3 h-full rounded-t-lg text-xs font-bold cursor-pointer border-t-2 shrink-0 ${
+                    showV2Model
+                      ? 'workspace-tab-active ui-card bg-[var(--surface-panel)] text-[var(--text-primary)] border-t-[#f97316]'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-raised)] border-t-transparent'
+                  }`}
+                >
+                  SysML v2 Model
+                </div>
+              )}
               {moduleWorkspaceFiles.map(file => {
-                const isActive = activeWorkspaceTab.key === moduleWorkspaceTabKey(file.id);
+                const isActive = !showV2Model && !activeFunction && activeWorkspaceTab.key === moduleWorkspaceTabKey(file.id);
                 return (
                   <div data-help-feature="app-asset-open" data-help-source="src/App.tsx"
                     key={`module:${file.id}`}
@@ -15242,14 +16563,14 @@ const ADIA = () => {
                   </div>
                 );
               })}
-              {diagramWorkspace.tabs.map(tab => {
+              {diagramWorkspace.tabs.filter(tab => !isSysmlV2 || tab.kind !== 'sysmlDiagram').map(tab => {
                 const diagramId = 'diagramId' in tab ? tab.diagramId : tab.mode;
                 const name = tab.kind === 'stateMachineDiagram'
                   ? sysmlObjectLabel(seededStateMachineDiagrams.find(diagram => diagram.id === diagramId), 'Diagram')
                   : tab.kind === 'sysmlDiagram'
                   ? sysmlObjectLabel(canonicalSysmlRepository.diagrams[diagramId], 'Diagram')
                   : tab.mode;
-                const isActive = activeWorkspaceTab.key === diagramWorkspaceTabKey(tab);
+                const isActive = !showV2Model && !activeFunction && activeWorkspaceTab.key === diagramWorkspaceTabKey(tab);
                 return (
                   <div data-help-feature="app-asset-open" data-help-source="src/App.tsx"
                     key={`${tab.kind}:${diagramId}`}
@@ -15277,6 +16598,34 @@ const ADIA = () => {
                   </div>
                 );
               })}
+              {openFunctionViews.map(item => {
+                const isActive = activeFunction?.id === item.id;
+                return (
+                  <div data-help-feature="app-asset-open" data-help-source="src/App.tsx"
+                    key={`function:${item.id}`}
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => { if (diagramMode !== 'statemachine') setDiagramMode('statemachine'); openFunction(item.id); }}
+                    className={`flex items-center gap-2 px-3 h-full rounded-t-lg text-xs font-bold transition-all duration-200 cursor-pointer border-t-2 shrink-0 ${
+                      isActive
+                        ? 'workspace-tab-active ui-card bg-[var(--surface-panel)] text-[var(--text-primary)] border-t-[#f97316]'
+                        : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-raised)] border-t-transparent'
+                    }`}
+                  >
+                    <span className="truncate max-w-[160px]">{item.name}</span>
+                    <button data-help-feature="app-asset-close" data-help-source="src/App.tsx"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        closeFunctionTab(item.id);
+                      }}
+                      className="ml-1 w-4 h-4 rounded-full hover:bg-[var(--surface-raised)] hover:text-red-400 flex items-center justify-center text-[8px] text-[var(--text-muted)] font-normal transition-colors"
+                      title="Close Tab"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                );
+              })}
             </div>
             <button data-help-feature="app-asset-manager" data-help-source="src/App.tsx"
               onClick={() => setShowWorkspaceFileDialog(true)}
@@ -15291,7 +16640,7 @@ const ADIA = () => {
         {/* Main Content Area */}
         <div data-help-feature="live:App:eca48c76262c" className="flex flex-1 overflow-hidden">
           {/* Left Sidebar - Hierarchy */}
-          {![ 'hil', 'entropy'].includes(diagramMode) && (
+          {(showV2Model || ![ 'hil', 'entropy'].includes(diagramMode)) && (
 <ResizablePanel id="shell.hierarchy" label="Hierarchy" edge="right" defaultSize={256} minSize={180} maxSize={640} onSizeChange={notifyShellPanelResize} style={{ display: isMobile && mobileTab !== 'hierarchy' ? 'none' : 'flex' }} className={isMobile ? `!w-full ${HIDE_PANEL_HANDLE}` : isHierarchyCollapsed ? `!w-12 ${HIDE_PANEL_HANDLE}` : ''}>
 <aside className="ui-surface bg-[var(--surface-panel)] border-r border-[var(--border-default)] flex flex-col shrink-0 transition-all duration-300 overflow-hidden w-full h-full">
               <div className="h-10 flex items-center justify-between px-4 border-b border-[var(--border-default)]">
@@ -15314,6 +16663,11 @@ const ADIA = () => {
               </div>
               {!isHierarchyCollapsed && (
                 <Profiler id="explorer" onRender={(_, phase, actualDuration) => recordRenderCommit('explorer', phase, actualDuration)}>
+                  {isSysmlV2 ? (
+                    <Suspense fallback={<WorkspaceLoading />}>
+                      <SysmlV2Explorer {...sysmlV2HostProps} />
+                    </Suspense>
+                  ) : (
                   <HierarchyTree data-help-feature="ui:modelExplorer/ModelTreeRow:d6ca5f847c12"
                     states={states}
                     layers={layers}
@@ -15372,6 +16726,7 @@ const ADIA = () => {
                       } as ActiveDiagramContext;
                     })()}
                   />
+                  )}
                 </Profiler>
               )}
             </aside>
@@ -15380,7 +16735,7 @@ const ADIA = () => {
 
 
           {/* Left Sidebar - Variables */}
-          {!['xbridges', 'vlab', 'hil', 'entropy'].includes(diagramMode) && (
+          {!showV2Model && !['xbridges', 'vlab', 'hil', 'entropy'].includes(diagramMode) && (
 <ResizablePanel id="shell.variables" label="Variables" edge="right" defaultSize={288} minSize={180} maxSize={640} onSizeChange={notifyShellPanelResize} style={{ display: isMobile && mobileTab !== 'variables' ? 'none' : 'flex' }} className={isMobile ? `!w-full ${HIDE_PANEL_HANDLE}` : isVariablesCollapsed ? `!w-12 ${HIDE_PANEL_HANDLE}` : ''}>
 <aside className="bg-[#1a1a1a] flex flex-col shrink-0 transition-all duration-300 overflow-hidden w-full h-full">
               <div className="h-10 flex items-center justify-between px-4 border-b border-[#222]">
@@ -15403,19 +16758,55 @@ const ADIA = () => {
               </div>
 
               {!isVariablesCollapsed && (
-                <div className="flex-1 flex flex-col overflow-hidden">
-                  <div className="flex-1 overflow-y-auto no-scrollbar">
+                <div data-testid="statemachine-variables" className="flex-1 min-w-0 flex flex-col overflow-hidden">
+                  <div role="tablist" aria-label="Variables" className="flex border-b border-[#222] shrink-0">
+                    {(['data', 'types', 'functions'] as const).map(tab => (
+                      <button key={tab} type="button" role="tab" aria-selected={variablesTab === tab}
+                        onClick={() => setVariablesTab(tab)}
+                        className={`flex-1 min-w-0 h-7 text-[10px] font-bold uppercase tracking-wider border-b-2 ${variablesTab === tab ? 'border-[#f97316] text-[#f97316]' : 'border-transparent text-[#666] hover:text-[#e0e0e0]'}`}
+                      >
+                        {tab === 'data' ? 'Data' : tab === 'types' ? 'Types' : 'Functions'}
+                      </button>
+                    ))}
+                  </div>
+                  <div role="tabpanel" className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden no-scrollbar">
+                    {variablesTab === 'functions' ? (
+                      <FunctionsPanel
+                        chart={{ functions, variables, states, transitions }}
+                        onBeforeChange={addToHistory}
+                        onRefuse={(message) => addError('error', message, 'Workspace')}
+                        onOpen={openFunction}
+                        onChange={(chart) => {
+                          setFunctions(chart.functions);
+                          setStates(chart.states);
+                          setTransitions(chart.transitions);
+                        }}
+                      />
+                    ) : variablesTab === 'types' ? (
+                      <EnumTypesPanel
+                        chart={{ enumTypes, variables, states, transitions }}
+                        onBeforeChange={addToHistory}
+                        onRefuse={(message) => addError('error', message, 'Workspace')}
+                        onChange={(chart) => {
+                          setEnumTypes(chart.enumTypes);
+                          setVariables(chart.variables);
+                          setStates(chart.states);
+                          setTransitions(chart.transitions);
+                        }}
+                      />
+                    ) : (
+                    <>
                     {/* Compact Create Section */}
-                    <div className="p-3 border-b border-[#222] bg-[#1a1a1a]/50">
+                    <div className="p-3 border-b border-[#222] bg-[#1a1a1a]/50 min-w-0">
                       <div className="flex items-center justify-between mb-2">
                         <span className="text-[10px] font-bold text-[#f97316] uppercase tracking-wider">New Variable</span>
                       </div>
-                      <div className="flex gap-1.5 mb-1.5">
+                      <div className="flex flex-wrap gap-1.5 mb-1.5">
                         <Input data-help-feature="app-variable-name" data-help-source="src/App.tsx"
                           placeholder="Name"
                           value={newVarName}
                           onChange={(e) => setNewVarName(e.target.value)}
-                          className="h-7 text-[11px] bg-[#0d0d0d] border-[#333] focus:border-[#f97316]/50"
+                          className="h-7 flex-[1_1_6rem] w-auto min-w-0 text-[11px] bg-[#0d0d0d] border-[#333] focus:border-[#f97316]/50"
                         />
                         <select data-help-feature="app-variable-new-type" data-help-source="src/App.tsx"
                           value={newVarType}
@@ -15424,17 +16815,17 @@ const ADIA = () => {
                             setNewVarType(t);
                             setNewVarValue(getDefaultValue(t));
                           }}
-                          className="h-7 w-24 bg-[#0d0d0d] border border-[#333] rounded text-[10px] px-1 text-[#e0e0e0] outline-none"
+                          className="h-7 flex-[1_1_5rem] min-w-0 bg-[#0d0d0d] border border-[#333] rounded text-[10px] px-1 text-[#e0e0e0] outline-none"
                         >
                           {ALLOWED_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
                         </select>
                       </div>
-                      <div className="flex gap-1.5">
+                      <div className="flex flex-wrap gap-1.5">
                         <Input data-help-feature="app-variable-new-initial" data-help-source="src/App.tsx"
                           placeholder="Init Value"
                           value={newVarValue}
                           onChange={(e) => setNewVarValue(e.target.value)}
-                          className="h-7 text-[11px] bg-[#0d0d0d] border-[#333] focus:border-[#f97316]/50"
+                          className="h-7 flex-[1_1_5rem] w-auto min-w-0 text-[11px] bg-[#0d0d0d] border-[#333] focus:border-[#f97316]/50"
                         />
                         <Button data-help-feature="app-variable-add" data-help-source="src/App.tsx" size="sm" onClick={addVariable} className="h-7 px-3 bg-[#f97316] text-[#0a0a0a] text-[10px] font-bold hover:bg-[#ea580c]">ADD</Button>
                       </div>
@@ -15462,7 +16853,7 @@ const ADIA = () => {
                                 <div className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: color }} />
                                 <span className="text-xs font-mono text-[#e0e0e0] truncate flex-1" title={variable.name}>{variable.name}</span>
                                 <span className={`text-[9px] font-bold uppercase shrink-0 w-8 text-center ${typeColors[variable.type.toLowerCase()] || 'text-gray-500'}`}>
-                                  {variable.type.substring(0, 3)}
+                                  {(variable.enumType === undefined ? variable.type : 'enum').substring(0, 3)}
                                 </span>
                               </div>
                               <button data-help-feature="app-variable-delete" data-help-source="src/App.tsx"
@@ -15475,38 +16866,60 @@ const ADIA = () => {
                               </button>
                             </div>
 
-                            <div className="px-4 pb-2 pt-0.5 grid grid-cols-2 gap-3 group-hover:bg-[#1a1a1a]/30 transition-colors">
-                              <select data-help-feature="app-variable-type" data-help-source="src/App.tsx"
-                                value={variable.type}
-                                onChange={(e) => updateVariableType(variable.id, e.target.value as VariableType)}
-                                className="h-6 text-[10px] font-mono bg-[#0d0d0d] border border-[#222] rounded px-1"
-                              >
-                                {ALLOWED_TYPES.map(type => <option key={type} value={type}>{type}</option>)}
-                              </select>
-                              <select data-help-feature="app-variable-overflow" data-help-source="src/App.tsx"
-                                value={variable.overflowPolicy ?? 'saturate'}
-                                onChange={(e) => updateVariableOverflowPolicy(variable.id, e.target.value as VariableOverflowPolicy)}
-                                className="h-6 text-[10px] font-mono bg-[#0d0d0d] border border-[#222] rounded px-1"
-                              >
-                                <option value="saturate">saturate</option>
-                                <option value="error">error</option>
-                              </select>
-                              <div className="space-y-0.5">
-                                <span className="text-[8px] font-bold text-[#444] uppercase tracking-tighter">Initial</span>
-                                <Input data-help-feature="app-variable-initial" data-help-source="src/App.tsx"
-                                  value={variable.initialValue}
-                                  onChange={(e) => updateVariableInitValue(variable.id, e.target.value)}
-                                  disabled={isRunning}
-                                  className="h-6 text-[10px] font-mono bg-[#0d0d0d] border-[#222] focus:border-[#f97316]/30 px-1.5"
-                                />
-                              </div>
-                              <div className="space-y-0.5">
-                                <span className="text-[8px] font-bold text-[#444] uppercase tracking-tighter">Current</span>
-                                <Input data-help-feature="app-variable-live" data-help-source="src/App.tsx"
-                                  value={String(variable.currentValue)}
-                                  onChange={(e) => updateVariableValue(variable.id, e.target.value)}
-                                  className="h-6 text-[10px] font-mono bg-[#0d0d0d] border-[#222] text-emerald-400 focus:border-[#f97316]/30 px-1.5"
-                                />
+                            <div className="px-4 pb-2 pt-0.5 space-y-1.5 min-w-0 group-hover:bg-[#1a1a1a]/30 transition-colors">
+                              <VariableSettings
+                                variable={variable}
+                                enumTypes={enumTypes}
+                                builtInTypes={ALLOWED_TYPES}
+                                onTypeChange={(choice) => changeVariableType(variable.id, choice)}
+                                onSetting={(key, value) => updateVariableSetting(variable.id, key, value)}
+                                onOverflowChange={(policy) => updateVariableOverflowPolicy(variable.id, policy)}
+                                onSize={(size, base) => updateVariableSize(variable.id, size, base)}
+                                onInitialValue={(value) => updateVariableInitValue(variable.id, value)}
+                                disabled={isRunning}
+                              />
+                              <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,6.5rem),1fr))] gap-1.5">
+                                {(() => {
+                                  const enumType = enumTypes.find(type => type.name === variable.enumType);
+                                  const current = enumType?.literals.find(literal => literal.value === Number(variable.currentValue));
+                                  return (
+                                    <>
+                                      <div className="space-y-0.5 min-w-0">
+                                        <span className="text-[9px] font-bold text-[#888] uppercase tracking-tighter">Initial</span>
+                                        {enumType ? (
+                                          <LiteralSelect type={enumType} helpFeature="app-variable-initial" value={variable.initialValue}
+                                            disabled={isRunning} onChange={(value) => updateVariableInitValue(variable.id, value)} />
+                                        ) : (
+                                          <Input data-help-feature="app-variable-initial" data-help-source="src/App.tsx"
+                                            value={variable.initialValue}
+                                            onChange={(e) => updateVariableInitValue(variable.id, e.target.value)}
+                                            disabled={isRunning}
+                                            className="h-6 w-full min-w-0 text-[10px] font-mono bg-[#0d0d0d] border-[#222] focus:border-[#f97316]/30 px-1.5"
+                                          />
+                                        )}
+                                      </div>
+                                      <div className="space-y-0.5 min-w-0">
+                                        <span className="text-[9px] font-bold text-[#888] uppercase tracking-tighter">Current</span>
+                                        {enumType ? (
+                                          <LiteralSelect type={enumType} helpFeature="app-variable-live" className="text-emerald-400"
+                                            disabled={isCalibration(variable)}
+                                            value={current ? `${enumType.name}.${current.name}` : String(variable.currentValue)}
+                                            onChange={(value) => updateVariableValue(variable.id, String(enumType.literals.find(literal => `${enumType.name}.${literal.name}` === value)?.value ?? value))} />
+                                        ) : (
+                                          <Input data-help-feature="app-variable-live" data-help-source="src/App.tsx"
+                                            value={isCalibration(variable) ? variable.initialValue
+                                              : variable.size !== undefined ? formatArrayInitial(liveElements(variable, variable.currentValue), variable.size)
+                                                : String(variable.currentValue)}
+                                            onChange={(e) => updateVariableValue(variable.id, e.target.value)}
+                                            readOnly={variable.size !== undefined}
+                                            disabled={isCalibration(variable)}
+                                            className="h-6 w-full min-w-0 text-[10px] font-mono bg-[#0d0d0d] border-[#222] text-emerald-400 focus:border-[#f97316]/30 px-1.5"
+                                          />
+                                        )}
+                                      </div>
+                                    </>
+                                  );
+                                })()}
                               </div>
                             </div>
                           </div>
@@ -15519,6 +16932,8 @@ const ADIA = () => {
                         </div>
                       )}
                     </div>
+                    </>
+                    )}
                   </div>
                 </div>
               )}
@@ -15530,6 +16945,13 @@ const ADIA = () => {
           {/* Canvas Area */}
           <div style={{ display: isMobile && mobileTab !== 'canvas' ? 'none' : 'flex' }} className="flex-1 flex flex-col min-w-0">
             <main className="flex-1 relative overflow-hidden bg-[#0a0a0a]">
+            {showV2Model && (
+              <Suspense fallback={<WorkspaceLoading />}>
+                <SysmlV2Workspace {...sysmlV2HostProps} externalInspector />
+              </Suspense>
+            )}
+            {!showV2Model && (
+              <>
             {(xBridgesStateId || diagramMode === 'xbridges') && (
                 <Suspense fallback={<WorkspaceLoading />}>
                 <XbridgesWorkspace
@@ -15594,7 +17016,12 @@ const ADIA = () => {
                   diagramId={activeSysmlDiagramId}
                   diagramPresentations={sysmlDiagramPresentations}
                   onExecute={handleExecuteSysmlCommand}
-                  onNavigate={(elementId) => { if (!openCanvasSymbolDiagram(elementId)) setSelectedIds([elementId]); }}
+                  onNavigate={(elementId) => {
+                    // A use case opens its scenario / diagram, a chooser, or its Specification (Cameo).
+                    if (canonicalSysmlRepository.useCases?.[elementId]) { drillDownSymbol(elementId); return; }
+                    if (!openCanvasSymbolDiagram(elementId)) setSelectedIds([elementId]);
+                  }}
+                  onCreateScenario={createSequenceDiagramForUseCase}
                   onSelect={setSelectedIds}
                   authorizedBaselineIds={authorizedBaselineIds}
                 />
@@ -15610,6 +17037,20 @@ const ADIA = () => {
                   diagramPresentations={sysmlDiagramPresentations}
                   onExecute={handleExecuteSysmlCommand}
                   onNavigate={(elementId) => { if (!openCanvasSymbolDiagram(elementId)) setSelectedIds([elementId]); }}
+                  onSelect={setSelectedIds}
+                  authorizedBaselineIds={authorizedBaselineIds}
+                />
+                </Suspense>
+              )}
+
+              {diagramMode === 'parametric' && (
+                <Suspense fallback={<WorkspaceLoading />}>
+                <ParametricWorkspace
+                  key={activeSysmlDiagramId}
+                  repository={canonicalSysmlRepository}
+                  diagramId={activeSysmlDiagramId}
+                  diagramPresentations={sysmlDiagramPresentations}
+                  onExecute={handleExecuteSysmlCommand}
                   onSelect={setSelectedIds}
                   authorizedBaselineIds={authorizedBaselineIds}
                 />
@@ -15751,7 +17192,7 @@ const ADIA = () => {
                 </Suspense>
               )}
 
-              {!xBridgesStateId && !['xbridges', 'vlab', 'hil', 'entropy', 'useCase', 'activity', 'sequence'].includes(diagramMode) && (
+              {!xBridgesStateId && !['xbridges', 'vlab', 'hil', 'entropy', 'useCase', 'activity', 'sequence', 'parametric'].includes(diagramMode) && (
                 <>
 
               {/* Canvas Toolbar */}
@@ -16021,28 +17462,61 @@ const ADIA = () => {
                     >
                       Part
                     </Button>
-                    <div className="flex gap-0.5">
-                      <Button data-help-feature="app-port-add" data-help-source="src/App.tsx" size="sm" onClick={() => handleAddPortToSelected('standard')} className="h-6 px-1 text-[10px] border" style={{ borderColor: semanticPresentationToken('standardPort'), color: semanticPresentationToken('standardPort'), backgroundColor: 'transparent' }} title="Add Standard Port">+Std</Button>
-                      <Button data-help-feature="app-port-add" data-help-source="src/App.tsx" size="sm" onClick={() => handleAddPortToSelected('flow')} className="h-6 px-1 text-[10px] border" style={{ borderColor: semanticPresentationToken('flowPort'), color: semanticPresentationToken('flowPort'), backgroundColor: 'transparent' }} title="Add Flow Port">+Flow</Button>
-                      <Button data-help-feature="app-port-add" data-help-source="src/App.tsx" size="sm" onClick={() => handleAddPortToSelected('proxy')} className="h-6 px-1 text-[10px] border" style={{ borderColor: semanticPresentationToken('proxyPort'), color: semanticPresentationToken('proxyPort'), backgroundColor: 'transparent' }} title="Add Proxy Port">+Prx</Button>
-                      <Button data-help-feature="app-port-add" data-help-source="src/App.tsx" size="sm" onClick={() => handleAddPortToSelected('full')} className="h-6 px-1 text-[10px] border" style={{ borderColor: semanticPresentationToken('fullPort'), color: semanticPresentationToken('fullPort'), backgroundColor: 'transparent' }} title="Add Full Port">+Full</Button>
-                    </div>
-                    <Button data-help-feature="app-ibd-connector-tool" data-help-source="src/App.tsx"
+                    <Button data-help-feature="app-ibd-add-part" data-help-source="src/App.tsx"
                       variant="secondary"
                       size="sm"
-                      onClick={() => {
-                        if (isCreatingConnector) {
-                          setIsCreatingConnector(false);
-                          setConnectorSource(null);
-                          connectorSourceRef.current = null;
-                        } else {
-                          setIsCreatingConnector(true);
-                        }
-                      }}
-                      className={`h-6 px-2 ${isCreatingConnector ? 'bg-[#f97316] text-[#0a0a0a]' : 'text-[#e0e0e0] hover:bg-[#222]'}`}
+                      title="Add a value property to the context Block and show it on this IBD"
+                      onClick={createValueProperty}
+                      className="h-6 px-2 text-[#e0e0e0] hover:bg-[#222]"
                     >
-                      {isCreatingConnector ? 'Cancel' : 'Connect'}
+                      Value Property
                     </Button>
+                    <Button data-help-feature="app-ibd-add-part" data-help-source="src/App.tsx"
+                      variant="secondary"
+                      size="sm"
+                      title="Show the value properties of the selected part (or of the context Block) on this IBD"
+                      onClick={() => {
+                        const selected = selectedIds.length === 1 ? selectedIds[0] : undefined;
+                        const selectedPart = selected ? partsById.get(selected) : undefined;
+                        showValuePropertiesOf(selectedPart ? pathFromKey(selectedPart.id) : []);
+                      }}
+                      className="h-6 px-2 text-[#e0e0e0] hover:bg-[#222]"
+                    >
+                      Show value properties
+                    </Button>
+                    <div className="flex gap-0.5">
+                      <Button data-help-feature="app-port-add" data-help-source="src/App.tsx" size="sm" onClick={() => handleAddPortToSelected('standard')} disabled={portTargetIsInterfaceBlock} className="h-6 px-1 text-[10px] border" style={{ borderColor: semanticPresentationToken('standardPort'), color: semanticPresentationToken('standardPort'), backgroundColor: 'transparent' }} title={portTargetIsInterfaceBlock ? INTERFACE_BLOCK_PORT_RULE : "Add Standard Port"}>+Std</Button>
+                      <Button data-help-feature="app-port-add" data-help-source="src/App.tsx" size="sm" onClick={() => handleAddPortToSelected('flow')} disabled={portTargetIsInterfaceBlock} className="h-6 px-1 text-[10px] border" style={{ borderColor: semanticPresentationToken('flowPort'), color: semanticPresentationToken('flowPort'), backgroundColor: 'transparent' }} title={portTargetIsInterfaceBlock ? INTERFACE_BLOCK_PORT_RULE : "Add Flow Port"}>+Flow</Button>
+                      <Button data-help-feature="app-port-add" data-help-source="src/App.tsx" size="sm" onClick={() => handleAddPortToSelected('proxy')} className="h-6 px-1 text-[10px] border" style={{ borderColor: semanticPresentationToken('proxyPort'), color: semanticPresentationToken('proxyPort'), backgroundColor: 'transparent' }} title="Add Proxy Port">+Prx</Button>
+                      <Button data-help-feature="app-port-add" data-help-source="src/App.tsx" size="sm" onClick={() => handleAddPortToSelected('full')} disabled={portTargetIsInterfaceBlock} className="h-6 px-1 text-[10px] border" style={{ borderColor: semanticPresentationToken('fullPort'), color: semanticPresentationToken('fullPort'), backgroundColor: 'transparent' }} title={portTargetIsInterfaceBlock ? INTERFACE_BLOCK_PORT_RULE : "Add Full Port"}>+Full</Button>
+                    </div>
+                    {IBD_CONNECTOR_TOOLS.map(tool => {
+                      const active = isCreatingConnector && connectorTool === tool.id;
+                      return (
+                        <Button data-help-feature="app-ibd-connector-tool" data-help-source="src/App.tsx"
+                          {...(tool.kind === 'binding' ? ({ 'data-help-feature': 'app-ibd-binding-connector-tool' } as Record<string, string>) : {})}
+                          key={tool.id}
+                          variant="secondary"
+                          size="sm"
+                          title={tool.kind === 'binding' ? 'Equate two value properties, parts or ports of the same type with a binding connector' : undefined}
+                          onClick={() => {
+                            if (active) {
+                              setIsCreatingConnector(false);
+                              setConnectorSource(null);
+                              connectorSourceRef.current = null;
+                            } else {
+                              setConnectorTool(tool.id);
+                              setConnectorSource(null);
+                              connectorSourceRef.current = null;
+                              setIsCreatingConnector(true);
+                            }
+                          }}
+                          className={`h-6 px-2 ${active ? 'bg-[#f97316] text-[#0a0a0a]' : 'text-[#e0e0e0] hover:bg-[#222]'}`}
+                        >
+                          {active ? 'Cancel' : tool.label}
+                        </Button>
+                      );
+                    })}
                     <Button data-help-feature="app-ibd-depth" data-help-source="src/App.tsx"
                       variant="secondary"
                       size="sm"
@@ -16188,10 +17662,22 @@ const ADIA = () => {
               )}
 
 
+              {activeFunction && (
+                <div className="absolute inset-0 z-[60]"
+                  onKeyDown={(event) => {
+                    // Chart shortcuts must not act on the chart behind the editor; undo, redo and save still work.
+                    if (!(event.ctrlKey || event.metaKey) || !['z', 'y', 's'].includes(event.key.toLowerCase())) event.stopPropagation();
+                  }}>
+                  {activeFunction.kind === 'truthTable'
+                    ? <TruthTableEditor key={activeFunction.id} table={activeFunction} onChange={changeFunction} onBeforeChange={addToHistory} />
+                    : <FunctionCanvas key={activeFunction.id} item={activeFunction} onChange={changeFunction} onBeforeChange={addToHistory} />}
+                </div>
+              )}
               <Profiler id="canvas" onRender={(_, phase, actualDuration) => recordRenderCommit('canvas', phase, actualDuration)}>
                 <div data-help-feature="live:App:2fb96905afb4"
                   ref={canvasRef}
                   id="adia-diagram-canvas"
+                  data-testid={diagramMode === 'statemachine' ? 'statemachine-canvas' : undefined}
                 className="absolute inset-0"
                 onMouseDown={handleMouseDown}
                 onMouseMove={handleMouseMove}
@@ -16301,6 +17787,7 @@ const ADIA = () => {
                         <g style={{ pointerEvents: 'all' }}>
                           {renderJunctions()}
                         </g>
+                        {renderTransitionLabelEditor()}
                       </>
                     ) : (diagramMode === 'bdd' || diagramMode === 'requirements' || diagramMode === 'package') ? (
                       <>
@@ -16373,6 +17860,9 @@ const ADIA = () => {
                             {renderParts()}
                           </g>
                           <g style={{ pointerEvents: 'all' }}>
+                            {renderValueProperties()}
+                          </g>
+                          <g style={{ pointerEvents: 'all' }}>
                             {renderBlocks('ports')}
                           </g>
                         </>
@@ -16413,9 +17903,11 @@ const ADIA = () => {
 
                 </>
               )}
+              </>
+            )}
             </main>
 
-            {!['xbridges', 'vlab', 'hil', 'entropy'].includes(diagramMode) && (
+            {!showV2Model && !['xbridges', 'vlab', 'hil', 'entropy'].includes(diagramMode) && (
               <>
                 {/* Bottom Panel */}
 
@@ -16552,7 +18044,7 @@ const ADIA = () => {
                   ) : (
                     <div className="w-full h-full overflow-x-auto overflow-y-hidden">
                       <div className="h-full flex pb-2 gap-3 min-w-max">
-                        {visibleVariables.map((variable, index) => {
+                        {scopeSeries.map((variable, index) => {
                           const color = colors[index % colors.length];
                           const values = scopeData.map(dp => dp[variable.name] ?? 0);
                           const maxValue = Math.max(1, ...values);
@@ -16607,6 +18099,24 @@ const ADIA = () => {
                   )}
                 </div>
               )}
+              {ibdSymbolMenu && diagramMode === 'ibd' && (
+                <div data-help-feature="live:App:90fd5500433c"
+                  role="menu"
+                  data-testid="ibd-symbol-menu"
+                  className="fixed z-50 min-w-[180px] rounded border border-[#333] bg-[#1a1a1a] py-1 text-xs text-[#e0e0e0] shadow-lg"
+                  style={{ left: ibdSymbolMenu.x, top: ibdSymbolMenu.y }}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onMouseLeave={() => setIbdSymbolMenu(null)}
+                >
+                  <button data-help-feature="live:App:565ae1f77625"
+                    role="menuitem"
+                    className="block w-full px-3 py-1.5 text-left hover:bg-[#2a2a2a]"
+                    onClick={() => { const path = ibdSymbolMenu.path; setIbdSymbolMenu(null); showValuePropertiesOf(path); }}
+                  >
+                    Show value properties
+                  </button>
+                </div>
+              )}
               {smCanvasContextMenu && (
                 <StateMachineCanvasContextMenu
                   x={smCanvasContextMenu.x}
@@ -16626,11 +18136,11 @@ const ADIA = () => {
             )}          </div>
 
 
-          {!['xbridges', 'vlab', 'hil', 'entropy'].includes(diagramMode) && (
+          {(showV2Model || !['xbridges', 'vlab', 'hil', 'entropy'].includes(diagramMode)) && (
             <>
             {/* Right Dock: Properties */}
             <Profiler id="inspector" onRender={(_, phase, actualDuration) => recordRenderCommit('inspector', phase, actualDuration)}>
-<ResizablePanel id="shell.properties" label="Properties panel" edge="left" defaultSize={352} minSize={220} maxSize={720} onSizeChange={notifyShellPanelResize} style={{ display: isMobile && mobileTab !== 'properties' ? 'none' : 'flex' }} className={isMobile ? `!w-full ${HIDE_PANEL_HANDLE}` : isPropertiesCollapsed ? `!w-12 ${HIDE_PANEL_HANDLE}` : ''}>
+<ResizablePanel key={showV2Model ? 'v2' : 'v1'} id="shell.properties" label="Properties panel" edge="left" defaultSize={showV2Model ? 288 : 352} minSize={220} maxSize={720} onSizeChange={notifyShellPanelResize} style={{ display: isMobile && mobileTab !== 'properties' ? 'none' : 'flex' }} className={isMobile ? `!w-full ${HIDE_PANEL_HANDLE}` : isPropertiesCollapsed ? `!w-12 ${HIDE_PANEL_HANDLE}` : ''}>
 <aside className="bg-[#1a1a1a] border-l border-[#222] flex flex-col shrink-0 transition-all duration-300 overflow-hidden w-full h-full">
             <div className="h-10 flex items-center justify-between px-4 border-b border-[#222]">
               {!isPropertiesCollapsed && (
@@ -16650,7 +18160,12 @@ const ADIA = () => {
               </button>
             </div>
 
-            <div className={`flex-1 overflow-y-auto p-4 space-y-4 ${isPropertiesCollapsed ? 'hidden' : 'block'}`}>
+            {showV2Model && (
+              <div className={`v2-dock flex-1 min-h-0 overflow-y-auto ${isPropertiesCollapsed ? 'hidden' : 'block'}`}>
+                <Suspense fallback={<WorkspaceLoading />}><SysmlV2Inspector {...sysmlV2HostProps} /></Suspense>
+              </div>
+            )}
+            <div className={`flex-1 overflow-y-auto p-4 space-y-4 ${isPropertiesCollapsed || showV2Model ? 'hidden' : 'block'}`}>
               {selectedState ? (() => {
                 const stateErrors = errors.filter(e => e.elementId === selectedState.id && e.source === 'Validation');
                 const hasEntryError = stateErrors.some(e => e.message.includes('Entry'));
@@ -16665,7 +18180,8 @@ const ADIA = () => {
                       <Label>State Name</Label>
                       <Input data-help-feature="app-state-name" data-help-source="src/App.tsx"
                         value={selectedState.name}
-                        onChange={(e) => updateState(selectedState.id, { name: e.target.value })}
+                        onFocus={() => { sendRenameRef.current = null; }}
+                        onChange={(e) => renameState(selectedState.id, e.target.value)}
                         className={`mt-1 ${hasNameError ? 'border-red-500 ring-red-500 focus-visible:ring-red-500' : ''}`}
                       />
                     </div>
@@ -16764,6 +18280,20 @@ const ADIA = () => {
 
                   {selectedState.isXBridges && (
                     <div className="space-y-3 p-3 bg-[#1a1a1a] rounded border border-[#f97316]/30">
+                      <div className="space-y-1">
+                        <Label htmlFor="xbMemoryPolicy" className="text-amber-400 font-bold">Block states on entry</Label>
+                        <select id="xbMemoryPolicy" data-help-feature="app-xb-memory-policy" data-help-source="src/App.tsx"
+                          title="What the integrators, delays and controllers of the diagram do when the state is entered again"
+                          value={selectedState.xBridgesModel?.policy?.memory ?? 'reset'}
+                          onChange={(e) => updateState(selectedState.id, {
+                            xBridgesModel: withXBMemoryPolicy(selectedState.xBridgesModel, e.target.value === 'retain' ? 'retain' : 'reset'),
+                          })}
+                          className="w-full h-7 bg-[#1a1a1a] border border-[#333] rounded text-[10px] px-1 text-amber-200"
+                        >
+                          <option value="reset">Reset: start from the initial values</option>
+                          <option value="retain">Held: continue from the last values (as Stateflow)</option>
+                        </select>
+                      </div>
                       <div className="flex justify-between items-center">
                         <Label className="text-amber-400 font-bold">Variable Mappings</Label>
                         <div className="flex gap-1">
@@ -16910,10 +18440,12 @@ const ADIA = () => {
                         const action = parts.length > 1 ? parts.slice(1).join('/') : '';
                         const triggerPart = parts[0].trim();
 
+                        // A temporal operator of the expression language is part of the condition, not the timer of this editor.
+                        const timerText = triggerPart.replace(/\b(?:after\s*\([^()]*,|(?:before|every|temporalCount|elapsed)\s*\()[^()]*\)/g, 'x');
                         let type = 'condition';
-                        if (triggerPart.includes('&&')) type = 'and';
-                        else if (triggerPart.includes('||')) type = 'or';
-                        else if (triggerPart.includes('after')) type = 'after';
+                        if (timerText.includes('&&')) type = 'and';
+                        else if (timerText.includes('||')) type = 'or';
+                        else if (timerText.includes('after')) type = 'after';
 
                         const afterMatch = triggerPart.match(/after\((\d+)\)/);
                         const condMatch = triggerPart.match(/\[(.*?)\]/);
@@ -17016,6 +18548,12 @@ const ADIA = () => {
                     />
                   </div>
 
+                  <EventActionSettings data-help-feature="app-state-eventActions" data-help-source="src/App.tsx"
+                    eventActions={selectedState.eventActions}
+                    events={chartEventNames(states, transitions, signalNames)}
+                    onChange={(next) => updateState(selectedState.id, { eventActions: next })}
+                  />
+
                   <RequirementAssignmentsPanel
                     repository={canonicalSysmlRepository}
                     elementName={selectedState.name}
@@ -17115,33 +18653,27 @@ const ADIA = () => {
                       elementId: selectedBlock.id,
                     }}
                     onExecuteCommand={dispatchInspectorCommand}
+                    canonicalRepository={canonicalSysmlRepository}
+                    onGenerateReport={generateViewReport}
+                    buildExposeNodes={buildViewExposeNodes}
                   />
-                  <div>
-                    <Label>Stereotype</Label>
-                    {selectedBlock.stereotype === 'requirement' || ['view', 'viewpoint', 'stakeholder'].includes(selectedBlock.stereotype) ? (
+                  {(selectedBlock.stereotype === 'requirement' || ['view', 'viewpoint', 'stakeholder'].includes(selectedBlock.stereotype)) && (
+                    <div>
+                      <Label>Stereotype</Label>
                       <div className="w-full h-8 bg-[#0a0a0a] border border-[#333] rounded px-2 py-1 text-sm text-[#e0e0e0]" role="status">
                         {selectedBlock.stereotype === 'requirement' ? 'Requirement' : `«${selectedBlock.stereotype}»`} <span className="text-[10px] text-[#888]">(fixed by SysML {selectedBlock.stereotype === 'requirement' ? 'Requirements' : 'View/Viewpoint'} semantics)</span>
                       </div>
-                    ) : (
-                      <select data-help-feature="app-block-stereotype" data-help-source="src/App.tsx"
-                        value={selectedBlock.stereotype}
-                        onChange={(e) => updateBlock(selectedBlock.id, { stereotype: e.target.value })}
-                        className="w-full h-8 bg-[#0a0a0a] border border-[#333] rounded px-2 text-sm text-[#e0e0e0] mt-1"
-                      >
-                        <option value="block">Block</option>
-                        <option value="interface">Interface</option>
-                        <option value="interfaceBlock">Interface Block</option>
-                        <option value="valueType">ValueType</option>
-                        <option value="enumeration">Enumeration</option>
-                        <option value="verificationCase">Verification Case</option>
-                        {customStereotypes
-                          ?.filter(s => s !== 'requirement' && !['block', 'interface', 'interfaceBlock', 'valueType', 'enumeration'].includes(s))
-                          .map(s => (
-                            <option key={s} value={s}>{s}</option>
-                          ))}
-                      </select>
-                    )}
-                  </div>
+                    </div>
+                  )}
+                  {selectedBlock.stereotype === 'view' && (
+                    <ViewContentPanel
+                      repository={canonicalSysmlRepository}
+                      viewId={selectedBlock.id}
+                      diagramPresentations={sysmlDiagramPresentations}
+                      externalElements={viewExternalElements}
+                      onOpenDiagram={(diagramId) => { openExactDiagramById(diagramId); }}
+                    />
+                  )}
                   {selectedBlock.stereotype === 'requirement' && (
                     <>
                       {/* Tabs Header */}
@@ -17180,18 +18712,7 @@ const ADIA = () => {
 
                       {activePropTab === 'general' && (
                         <>
-                          <div><Label>Req ID</Label><Input data-help-feature="app-block-reqId" data-help-source="src/App.tsx" value={selectedBlock.reqId || ''} onChange={(e) => updateBlock(selectedBlock.id, { reqId: e.target.value })} className="mt-1" /></div>
-                          <div><Label>Status</Label>
-                            <select data-help-feature="app-requirement-status" data-help-source="src/App.tsx" value={selectedBlock.status || 'draft'} onChange={(e) => updateBlock(selectedBlock.id, { status: e.target.value })} className="w-full h-8 bg-[#0a0a0a] border border-[#333] rounded px-2 text-sm text-[#e0e0e0] mt-1">
-                              <option value="draft">Draft</option>
-                              <option value="approved">Approved</option>
-                              <option value="implemented">Implemented</option>
-                              <option value="verified">Verified</option>
-                              <option value="failed">Failed</option>
-                              <option value="stale">Stale</option>
-                              <option value="retired">Retired</option>
-                            </select>
-                          </div>
+                          <div><Label>Req ID</Label><CommitOnBlurInput as={Input} resetKey={selectedBlock.id} data-help-feature="app-block-reqId" data-help-source="src/App.tsx" value={selectedBlock.reqId || ''} onCommit={(next) => updateBlock(selectedBlock.id, { reqId: next })} className="mt-1" /></div>
                           <div><Label>Priority</Label>
                             <select data-help-feature="app-block-priority" data-help-source="src/App.tsx" value={selectedBlock.priority || ''} onChange={(e) => updateBlock(selectedBlock.id, { priority: e.target.value })} className="w-full h-8 bg-[#0a0a0a] border border-[#333] rounded px-2 text-sm text-[#e0e0e0] mt-1">
                               <option value="" disabled>Not set</option>
@@ -17201,7 +18722,12 @@ const ADIA = () => {
                               <option value="critical">Critical</option>
                             </select>
                           </div>
-                          <div><Label>Description</Label><textarea data-help-feature="app-block-description" data-help-source="src/App.tsx" value={selectedBlock.description || ''} onChange={(e) => updateBlock(selectedBlock.id, { description: e.target.value })} className="w-full h-20 min-h-[4rem] bg-[#1a1a1a] border border-[#333] rounded text-sm font-mono text-[#e0e0e0] p-2 mt-1 resize-y focus:outline-none focus:ring-1 focus:ring-[#f97316]" /></div>
+                          <RequirementReferencePicker
+                            requirements={blocks.filter(b => b.stereotype === 'requirement').map(b => ({ id: b.id, requirementId: b.reqId || '', name: b.name }))}
+                            currentId={selectedBlock.id}
+                            text={selectedBlock.description || ''}
+                            onChange={(text) => updateBlock(selectedBlock.id, { description: text })}
+                          />
                           <div>
                             <Label>Risk</Label>
                             <select data-help-feature="app-block-risk" data-help-source="src/App.tsx" value={selectedBlock.risk || ''} onChange={(e) => updateBlock(selectedBlock.id, { risk: e.target.value })} className="w-full h-8 bg-[#0a0a0a] border border-[#333] rounded px-2 text-sm text-[#e0e0e0] mt-1">
@@ -17212,19 +18738,45 @@ const ADIA = () => {
                               <option value="critical">Critical</option>
                             </select>
                           </div>
-                          <div><Label>Source</Label><Input data-help-feature="app-block-source" data-help-source="src/App.tsx" value={selectedBlock.source || ''} onChange={(e) => updateBlock(selectedBlock.id, { source: e.target.value })} className="mt-1" /></div>
-                          <div><Label>Version</Label><Input data-help-feature="app-block-version" data-help-source="src/App.tsx" value={selectedBlock.version || '1.0'} onChange={(e) => updateBlock(selectedBlock.id, { version: e.target.value })} className="mt-1" /></div>
-                          <div><Label>Rationale</Label><textarea data-help-feature="app-block-rationale" data-help-source="src/App.tsx" value={selectedBlock.rationale || ''} onChange={(e) => updateBlock(selectedBlock.id, { rationale: e.target.value })} className="w-full h-16 bg-[#1a1a1a] border border-[#333] rounded text-sm text-[#e0e0e0] p-2 mt-1" /></div>
-                          <div><Label>Baseline ID</Label><Input data-help-feature="app-block-baselineId" data-help-source="src/App.tsx" value={selectedBlock.baselineId || ''} onChange={(e) => updateBlock(selectedBlock.id, { baselineId: e.target.value || undefined })} className="mt-1" /></div>
+                          <div><Label>Source</Label><CommitOnBlurInput as={Input} resetKey={selectedBlock.id} data-help-feature="app-block-source" data-help-source="src/App.tsx" value={selectedBlock.source || ''} onCommit={(next) => updateBlock(selectedBlock.id, { source: next })} className="mt-1" /></div>
+                          <div><Label>Version</Label><CommitOnBlurInput as={Input} resetKey={selectedBlock.id} data-help-feature="app-block-version" data-help-source="src/App.tsx" value={selectedBlock.version || '1.0'} onCommit={(next) => updateBlock(selectedBlock.id, { version: next })} className="mt-1" /></div>
+                          <div><Label>Rationale</Label><CommitOnBlurInput as="textarea" resetKey={selectedBlock.id} data-help-feature="app-block-rationale" data-help-source="src/App.tsx" value={selectedBlock.rationale || ''} onCommit={(next) => updateBlock(selectedBlock.id, { rationale: next })} className="w-full h-16 bg-[#1a1a1a] border border-[#333] rounded text-sm text-[#e0e0e0] p-2 mt-1" /></div>
+                          <div data-testid="requirement-attachments">
+                            <Label>Attachments (PDF / Word)</Label>
+                            <div className="mt-1 space-y-1">
+                              {(selectedBlock.attachedFiles ?? []).map((file) => (
+                                <div key={file.id} className="flex items-center gap-2 bg-[#1a1a1a] border border-[#333] rounded px-2 py-1 text-xs text-[#e0e0e0]">
+                                  <span className="flex-1 truncate" title={file.relPath ?? file.absPath}>{file.name}</span>
+                                  <button data-help-feature="live:App:3e2172dd5cd6" type="button" className="text-[#f97316] hover:underline" onClick={async () => {
+                                    const api = (window as any).electronAPI;
+                                    const res = await api?.invoke?.('requirement-attachment-open', { projectPath: activeProjectPath, relPath: file.relPath, absPath: file.absPath });
+                                    if (res && !res.ok) addError('error', res.error || 'Could not open the attachment', 'requirement attachment');
+                                  }}>Open</button>
+                                  <button data-help-feature="live:App:726af064fe04" type="button" className="text-red-400 hover:underline" onClick={() => updateBlock(selectedBlock.id, { attachedFiles: (selectedBlock.attachedFiles ?? []).filter(f => f.id !== file.id) })}>Remove</button>
+                                </div>
+                              ))}
+                              <button type="button" data-help-feature="app-block-attach-file" data-help-source="src/App.tsx"
+                                title={activeProjectPath ? 'Copy a PDF or Word file next to the project and link it to this requirement' : 'Link a PDF or Word file to this requirement'}
+                                className="w-full h-8 bg-[#1a1a1a] border border-[#333] rounded text-xs text-[#e0e0e0] hover:bg-[#252525]"
+                                onClick={async () => {
+                                  const api = (window as any).electronAPI;
+                                  if (!api?.invoke) { addError('warning', 'Attaching files needs the desktop app', 'requirement attachment'); return; }
+                                  const res = await api.invoke('requirement-attachment-pick', { projectPath: activeProjectPath ?? null, reqId: selectedBlock.reqId || selectedBlock.id });
+                                  if (res?.ok) updateBlock(selectedBlock.id, { attachedFiles: [...(selectedBlock.attachedFiles ?? []), res.attachment] });
+                                  else if (res && !res.canceled) addError('error', res.error || 'Could not attach the file', 'requirement attachment');
+                                }}>Attach PDF / Word…</button>
+                            </div>
+                          </div>
+                          <div><Label>Baseline ID</Label><CommitOnBlurInput as={Input} resetKey={selectedBlock.id} data-help-feature="app-block-baselineId" data-help-source="src/App.tsx" value={selectedBlock.baselineId || ''} onCommit={(next) => updateBlock(selectedBlock.id, { baselineId: next || undefined })} className="mt-1" /></div>
                         </>
                       )}
                       {activePropTab === 'assign' && (
                         <div className="space-y-4">
                           <div>
                             <Label>Assigned To</Label>
-                            <Input data-help-feature="app-block-assignedTo" data-help-source="src/App.tsx"
+                            <CommitOnBlurInput as={Input} resetKey={selectedBlock.id} data-help-feature="app-block-assignedTo" data-help-source="src/App.tsx"
                               value={selectedBlock.assignedTo || ''}
-                              onChange={(e) => updateBlock(selectedBlock.id, { assignedTo: e.target.value })}
+                              onCommit={(next) => updateBlock(selectedBlock.id, { assignedTo: next })}
                               className="mt-1"
                               placeholder="e.g. John Doe, Control Team, Subsystem A"
                             />
@@ -17321,7 +18873,7 @@ const ADIA = () => {
                   )}
                   {selectedBlock.stereotype === 'verificationCase' && (
                     <div className="space-y-3 border-t border-[#333] pt-3">
-                      <div><Label>Verification Method</Label><Input data-help-feature="app-block-verificationMethod" data-help-source="src/App.tsx" value={selectedBlock.verificationMethod || 'Test'} onChange={(e) => updateBlock(selectedBlock.id, { verificationMethod: e.target.value })} className="mt-1" /></div>
+                      <div><Label>Verification Method</Label><CommitOnBlurInput as={Input} resetKey={selectedBlock.id} data-help-feature="app-block-verificationMethod" data-help-source="src/App.tsx" value={selectedBlock.verificationMethod || 'Test'} onCommit={(next) => updateBlock(selectedBlock.id, { verificationMethod: next })} className="mt-1" /></div>
                       <div><Label>Result</Label>
                         <select data-help-feature="app-verification-result" data-help-source="src/App.tsx" value={selectedBlock.verificationResult || ''} onChange={(e) => updateBlock(selectedBlock.id, { verificationResult: e.target.value ? e.target.value as 'passed' | 'failed' : undefined, executedAt: e.target.value ? new Date().toISOString() : undefined })} className="w-full h-8 bg-[#0a0a0a] border border-[#333] rounded px-2 text-sm text-[#e0e0e0] mt-1">
                           <option value="">Not Executed</option><option value="passed">Passed</option><option value="failed">Failed</option>
@@ -17354,32 +18906,36 @@ const ADIA = () => {
                       <label className="flex items-center gap-2 text-xs text-[#aaa]"><input data-help-feature="app-block-isLeaf" data-help-source="src/App.tsx" type="checkbox" checked={Boolean(selectedBlock.isLeaf)} onChange={(e) => updateBlock(selectedBlock.id, { isLeaf: e.target.checked })} /> Leaf</label>
                     </div>
                   )}
+                  {!BLOCK_FEATURE_FREE_KINDS.has(selectedBlock.stereotype) && (<>
                   <div>
                     <Label>Ports</Label>
                     <div className="space-y-1 mt-1 max-h-40 overflow-y-auto">
                       {selectedBlock.ports.map((port, i) => (
                         <div key={port.id} className="flex items-center gap-1 bg-[#0a0a0a] p-1 rounded border border-[#333]">
-                          <Input data-help-feature="app-port-name" data-help-source="src/App.tsx"
+                          <CommitOnBlurInput as={Input} resetKey={port.id} data-help-feature="app-port-name" data-help-source="src/App.tsx"
                             value={port.name}
-                            onChange={(e) => {
+                            onCommit={(next) => {
                               const newPorts = [...selectedBlock.ports];
-                              newPorts[i] = { ...port, name: e.target.value };
+                              newPorts[i] = { ...port, name: next };
                               updateBlock(selectedBlock.id, { ports: newPorts });
                             }}
                             className="w-16 h-6 text-[10px] px-1"
                             placeholder="Name"
                           />
                           <span className="text-[#666] text-[10px]">:</span>
-                          <Input data-help-feature="app-port-type" data-help-source="src/App.tsx"
+                          <select data-help-feature="app-port-type" data-help-source="src/App.tsx"
                             value={port.type}
+                            title="Type: only the types compatible with the port kind are offered"
                             onChange={(e) => {
                               const newPorts = [...selectedBlock.ports];
                               newPorts[i] = { ...port, type: e.target.value };
                               updateBlock(selectedBlock.id, { ports: newPorts });
                             }}
-                            className="w-16 h-6 text-[10px] px-1"
-                            placeholder="Type"
-                          />
+                            className="w-16 h-6 text-[10px] px-1 bg-[#1a1a1a] border border-[#333] rounded text-[#e0e0e0]"
+                          >
+                            <option value="">(none)</option>
+                            {portTypeOptions(port.kind || 'standard', port.type).map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
+                          </select>
                           <select data-help-feature="app-port-kind" data-help-source="src/App.tsx"
                             value={port.kind || 'standard'}
                             onChange={(e) => {
@@ -17431,10 +18987,10 @@ const ADIA = () => {
                       ))}
                     </div>
                     <div className="flex gap-1 mt-2">
-                      <Button data-help-feature="app-port-add" data-help-source="src/App.tsx" size="sm" onClick={() => handleAddPortToSelected('standard')} className="h-6 text-[10px] px-2 border" style={{ borderColor: semanticPresentationToken('standardPort'), color: semanticPresentationToken('standardPort'), backgroundColor: 'transparent' }}>+ Std</Button>
-                      <Button data-help-feature="app-port-add" data-help-source="src/App.tsx" size="sm" onClick={() => handleAddPortToSelected('flow')} className="h-6 text-[10px] px-2 border" style={{ borderColor: semanticPresentationToken('flowPort'), color: semanticPresentationToken('flowPort'), backgroundColor: 'transparent' }}>+ Flow</Button>
+                      <Button data-help-feature="app-port-add" data-help-source="src/App.tsx" size="sm" onClick={() => handleAddPortToSelected('standard')} disabled={portTargetIsInterfaceBlock} title={portTargetIsInterfaceBlock ? INTERFACE_BLOCK_PORT_RULE : undefined} className="h-6 text-[10px] px-2 border" style={{ borderColor: semanticPresentationToken('standardPort'), color: semanticPresentationToken('standardPort'), backgroundColor: 'transparent' }}>+ Std</Button>
+                      <Button data-help-feature="app-port-add" data-help-source="src/App.tsx" size="sm" onClick={() => handleAddPortToSelected('flow')} disabled={portTargetIsInterfaceBlock} title={portTargetIsInterfaceBlock ? INTERFACE_BLOCK_PORT_RULE : undefined} className="h-6 text-[10px] px-2 border" style={{ borderColor: semanticPresentationToken('flowPort'), color: semanticPresentationToken('flowPort'), backgroundColor: 'transparent' }}>+ Flow</Button>
                       <Button data-help-feature="app-port-add" data-help-source="src/App.tsx" size="sm" onClick={() => handleAddPortToSelected('proxy')} className="h-6 text-[10px] px-2 border" style={{ borderColor: semanticPresentationToken('proxyPort'), color: semanticPresentationToken('proxyPort'), backgroundColor: 'transparent' }}>+ Proxy</Button>
-                      <Button data-help-feature="app-port-add" data-help-source="src/App.tsx" size="sm" onClick={() => handleAddPortToSelected('full')} className="h-6 text-[10px] px-2 border" style={{ borderColor: semanticPresentationToken('fullPort'), color: semanticPresentationToken('fullPort'), backgroundColor: 'transparent' }}>+ Full</Button>
+                      <Button data-help-feature="app-port-add" data-help-source="src/App.tsx" size="sm" onClick={() => handleAddPortToSelected('full')} disabled={portTargetIsInterfaceBlock} title={portTargetIsInterfaceBlock ? INTERFACE_BLOCK_PORT_RULE : undefined} className="h-6 text-[10px] px-2 border" style={{ borderColor: semanticPresentationToken('fullPort'), color: semanticPresentationToken('fullPort'), backgroundColor: 'transparent' }}>+ Full</Button>
                     </div>
                   </div>
                   <div>
@@ -17483,17 +19039,33 @@ const ADIA = () => {
                     />
                   </div>
                   <div>
-                    <Label>Properties</Label>
-                    <BlockPropertiesEditor
-                      properties={selectedBlock.properties}
-                      typeOptions={blocks.filter(block => block.stereotype !== 'requirement')}
-                      inheritedProperties={inheritedProperties(blocks, relationships, selectedBlock.id)}
-                      onChange={(properties) => updateBlock(selectedBlock.id, { properties })}
-                    />
-                    {(() => {
-                      const result = validateLegacyBlockProperties(blocks, relationships, selectedBlock.id);
-                      return !result.valid && <div role="alert" className="mt-2 text-xs text-red-400">{result.messages.join('; ')}</div>;
-                    })()}
+                    {canonicalSysmlRepository.definitions[selectedBlock.id]?.kind === 'interface' ? (
+                      <>
+                        <Label>Flow properties</Label>
+                        <FlowPropertiesEditor
+                          flowProperties={selectedBlock.properties.filter(property => property.kind === 'flow')}
+                          typeOptions={blocks.filter(block => FLOW_TYPE_STEREOTYPES.includes(block.stereotype))}
+                          features={(canonicalSysmlRepository.definitions[selectedBlock.id] as { features?: string[] }).features}
+                          onAdd={() => addFlowPropertyToSelected(selectedBlock.id)}
+                          onEdit={editFlowProperty}
+                          onDelete={deleteFlowProperty}
+                        />
+                      </>
+                    ) : (
+                      <>
+                        <Label>Properties</Label>
+                        <BlockPropertiesEditor
+                          properties={selectedBlock.properties}
+                          typeOptions={blocks.filter(block => block.stereotype !== 'requirement')}
+                          inheritedProperties={inheritedProperties(blocks, relationships, selectedBlock.id)}
+                          onChange={(properties) => updateBlock(selectedBlock.id, { properties })}
+                        />
+                        {(() => {
+                          const result = validateLegacyBlockProperties(blocks, relationships, selectedBlock.id);
+                          return !result.valid && <div role="alert" className="mt-2 text-xs text-red-400">{result.messages.join('; ')}</div>;
+                        })()}
+                      </>
+                    )}
                   </div>
                   <div>
                     <Label>Satisfied Requirements</Label>
@@ -17506,12 +19078,13 @@ const ADIA = () => {
                       }}
                       className="w-full h-20 bg-[#0a0a0a] border border-[#333] rounded px-2 text-sm text-[#e0e0e0] mt-1"
                     >
-                      {blocks.filter(b => b.stereotype === 'requirement').map(req => (
-                        <option key={req.id} value={req.id}>{req.reqId}: {req.name}</option>
+                      {satisfiedRequirementOptions(canonicalSysmlRepository, blocks).map(req => (
+                        <option key={req.id} value={req.id}>{req.label}</option>
                       ))}
                     </select>
                     <div className="text-[10px] text-[#666] mt-1">Hold Ctrl to select multiple</div>
                   </div>
+                  </>)}
                   <div className="flex flex-col gap-2 mt-4">
                     {canonicalSysmlRepository.definitions[selectedBlock.id]?.kind === 'block' && (
                       <Button data-help-feature="app-sequence-create" data-help-source="src/App.tsx"
@@ -17632,7 +19205,7 @@ const ADIA = () => {
                   />
                   <div>
                     <Label>Multiplicity</Label>
-                    <Input data-help-feature="app-part-multiplicity" data-help-source="src/App.tsx" value={selectedPart.multiplicity || ''} onChange={(e) => updatePart(selectedPart.id, { multiplicity: e.target.value })} className="mt-1" placeholder="1" />
+                    <CommitOnBlurInput as={Input} resetKey={selectedPart.id} data-help-feature="app-part-multiplicity" data-help-source="src/App.tsx" value={selectedPart.multiplicity || ''} onCommit={(next) => updatePart(selectedPart.id, { multiplicity: next })} className="mt-1" placeholder="1" />
                   </div>
                   <div>
                     <div className="flex items-center justify-between">
@@ -17689,25 +19262,29 @@ const ADIA = () => {
                           <div className="space-y-1 mt-1 max-h-40 overflow-y-auto">
                             {block.ports.map((port, i) => (
                               <div key={port.id} className="flex items-center gap-1 bg-[#0a0a0a] p-1 rounded border border-[#333]">
-                                <Input data-help-feature="app-port-name" data-help-source="src/App.tsx"
+                                <CommitOnBlurInput as={Input} resetKey={port.id} data-help-feature="app-port-name" data-help-source="src/App.tsx"
                                   value={port.name}
-                                  onChange={(e) => {
+                                  onCommit={(next) => {
                                     const newPorts = [...block.ports];
-                                    newPorts[i] = { ...port, name: e.target.value };
+                                    newPorts[i] = { ...port, name: next };
                                     updateBlock(block.id, { ports: newPorts });
                                   }}
                                   className="w-16 h-6 text-[10px] px-1"
                                 />
                                 <span className="text-[#666] text-[10px]">:</span>
-                                <Input data-help-feature="app-port-type" data-help-source="src/App.tsx"
+                                <select data-help-feature="app-port-type" data-help-source="src/App.tsx"
                                   value={port.type}
+                                  title="Type: only the types compatible with the port kind are offered"
                                   onChange={(e) => {
                                     const newPorts = [...block.ports];
                                     newPorts[i] = { ...port, type: e.target.value };
                                     updateBlock(block.id, { ports: newPorts });
                                   }}
-                                  className="w-16 h-6 text-[10px] px-1"
-                                />
+                                  className="w-16 h-6 text-[10px] px-0 bg-[#1a1a1a] border border-[#333] rounded text-[#e0e0e0]"
+                                >
+                                  <option value="">(none)</option>
+                                  {portTypeOptions(port.kind || 'standard', port.type).map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
+                                </select>
                                 <select data-help-feature="app-port-kind" data-help-source="src/App.tsx"
                                   value={port.kind || 'standard'}
                                   onChange={(e) => {
@@ -17749,10 +19326,10 @@ const ADIA = () => {
                             ))}
                           </div>
                           <div className="flex gap-1 mt-2">
-                            <Button data-help-feature="app-port-add" data-help-source="src/App.tsx" size="sm" onClick={() => handleAddPortToSelected('standard')} className="h-6 text-[10px] px-2 border" style={{ borderColor: semanticPresentationToken('standardPort'), color: semanticPresentationToken('standardPort'), backgroundColor: 'transparent' }}>+ Std</Button>
-                            <Button data-help-feature="app-port-add" data-help-source="src/App.tsx" size="sm" onClick={() => handleAddPortToSelected('flow')} className="h-6 text-[10px] px-2 border" style={{ borderColor: semanticPresentationToken('flowPort'), color: semanticPresentationToken('flowPort'), backgroundColor: 'transparent' }}>+ Flow</Button>
+                            <Button data-help-feature="app-port-add" data-help-source="src/App.tsx" size="sm" onClick={() => handleAddPortToSelected('standard')} disabled={portTargetIsInterfaceBlock} title={portTargetIsInterfaceBlock ? INTERFACE_BLOCK_PORT_RULE : undefined} className="h-6 text-[10px] px-2 border" style={{ borderColor: semanticPresentationToken('standardPort'), color: semanticPresentationToken('standardPort'), backgroundColor: 'transparent' }}>+ Std</Button>
+                            <Button data-help-feature="app-port-add" data-help-source="src/App.tsx" size="sm" onClick={() => handleAddPortToSelected('flow')} disabled={portTargetIsInterfaceBlock} title={portTargetIsInterfaceBlock ? INTERFACE_BLOCK_PORT_RULE : undefined} className="h-6 text-[10px] px-2 border" style={{ borderColor: semanticPresentationToken('flowPort'), color: semanticPresentationToken('flowPort'), backgroundColor: 'transparent' }}>+ Flow</Button>
                             <Button data-help-feature="app-port-add" data-help-source="src/App.tsx" size="sm" onClick={() => handleAddPortToSelected('proxy')} className="h-6 text-[10px] px-2 border" style={{ borderColor: semanticPresentationToken('proxyPort'), color: semanticPresentationToken('proxyPort'), backgroundColor: 'transparent' }}>+ Proxy</Button>
-                            <Button data-help-feature="app-port-add" data-help-source="src/App.tsx" size="sm" onClick={() => handleAddPortToSelected('full')} className="h-6 text-[10px] px-2 border" style={{ borderColor: semanticPresentationToken('fullPort'), color: semanticPresentationToken('fullPort'), backgroundColor: 'transparent' }}>+ Full</Button>
+                            <Button data-help-feature="app-port-add" data-help-source="src/App.tsx" size="sm" onClick={() => handleAddPortToSelected('full')} disabled={portTargetIsInterfaceBlock} title={portTargetIsInterfaceBlock ? INTERFACE_BLOCK_PORT_RULE : undefined} className="h-6 text-[10px] px-2 border" style={{ borderColor: semanticPresentationToken('fullPort'), color: semanticPresentationToken('fullPort'), backgroundColor: 'transparent' }}>+ Full</Button>
                           </div>
                         </div>
                       );
@@ -17771,8 +19348,8 @@ const ADIA = () => {
                       }}
                       className="w-full h-20 bg-[#0a0a0a] border border-[#333] rounded px-2 text-sm text-[#e0e0e0] mt-1"
                     >
-                      {blocks.filter(b => b.stereotype === 'requirement').map(req => (
-                        <option key={req.id} value={req.id}>{req.reqId}: {req.name}</option>
+                      {satisfiedRequirementOptions(canonicalSysmlRepository, blocks).map(req => (
+                        <option key={req.id} value={req.id}>{req.label}</option>
                       ))}
                     </select>
                     <div className="text-[10px] text-[#666] mt-1">Hold Ctrl to select multiple</div>
@@ -17799,6 +19376,21 @@ const ADIA = () => {
                       }),
                     ]}
                     definitions={canonicalSysmlRepository.definitions}
+                    valueProperties={editedConnector.kind === 'binding' ? (() => {
+                      // The value properties each bound end can name: those of the context Block or of the part's type.
+                      const propertiesAt = (end: unknown) => {
+                        const path = end && typeof end === 'object' && Array.isArray((end as { path?: unknown }).path) ? (end as { path: string[] }).path : undefined;
+                        if (!path || (end as { portId?: string }).portId) return [];
+                        const typeId = path.length === 0 ? editedConnector.ownerId : resolveConnectorEnd(canonicalSysmlRepository, editedConnector.ownerId, { path }).resolved?.ownerTypeId;
+                        if (!typeId) return [];
+                        return valuePropertiesOfBlock(canonicalSysmlRepository, typeId).map(property => ({
+                          id: property.id,
+                          name: property.name,
+                          typeName: canonicalSysmlRepository.definitions[property.typeId]?.name ?? property.typeId,
+                        }));
+                      };
+                      return { source: propertiesAt(editedConnector.sourceEnd), target: propertiesAt(editedConnector.targetEnd) };
+                    })() : undefined}
                     diagnostics={canonicalSysmlRepository.connectors[selectedConnector.id] ? validateConnector(canonicalSysmlRepository, selectedConnector.id) : []}
                     onChange={(updatedConn) => {
                       const plan = buildConnectorUpdateCommand(canonicalSysmlRepository, selectedConnector.id, updatedConn);
@@ -17887,6 +19479,60 @@ const ADIA = () => {
                   ))}
 
                   <div>
+                    <Label>Name</Label>
+                    <Input data-help-feature="app-transition-name" data-help-source="src/App.tsx"
+                      value={selectedTransition.name ?? ''}
+                      onChange={(e) => updateTransition(selectedTransition.id, { name: e.target.value })}
+                      placeholder="Optional transition name"
+                      className="mt-1"
+                    />
+                  </div>
+
+                  <div className="space-y-2 p-3 bg-[#1a1a1a] rounded-lg border border-[#222]">
+                    <Label className="text-[#f97316]">Event Trigger (UML Transition::trigger)</Label>
+                    <select data-help-feature="app-transition-trigger" data-help-source="src/App.tsx"
+                      value={selectedTransition.trigger?.kind ?? ''}
+                      onChange={(e) => updateTransition(selectedTransition.id, { trigger: e.target.value ? { kind: e.target.value as TransitionTrigger['kind'] } : undefined })}
+                      className="w-full h-8 bg-[#0a0a0a] border border-[#333] rounded px-2 text-sm text-[#e0e0e0]"
+                    >
+                      <option value="">None (completion / guard only)</option>
+                      <option value="signal">Signal event</option>
+                      <option value="call">Call event</option>
+                      <option value="change">Change event</option>
+                      <option value="time">Time event</option>
+                    </select>
+                    {selectedTransition.trigger?.kind === 'signal' && (
+                      <select data-help-feature="app-transition-trigger" data-help-source="src/App.tsx"
+                        value={selectedTransition.trigger.signalId ?? ''}
+                        onChange={(e) => updateTransition(selectedTransition.id, { trigger: { kind: 'signal', signalId: e.target.value } })}
+                        className="w-full h-8 bg-[#0a0a0a] border border-[#333] rounded px-2 text-sm text-[#e0e0e0]"
+                      >
+                        <option value="">Choose a signal</option>
+                        {Object.values(canonicalSysmlRepository.definitions).filter(d => d.kind === 'signal').map(d => (
+                          <option key={d.id} value={d.id}>{d.name}</option>
+                        ))}
+                      </select>
+                    )}
+                    {selectedTransition.trigger?.kind === 'call' && (
+                      <CallTriggerOperationSelect
+                        data-help-feature="app-transition-trigger"
+                        data-help-source="src/App.tsx"
+                        value={selectedTransition.trigger.operationId ?? ''}
+                        context={callTriggerContext}
+                        onChange={(signature) => updateTransition(selectedTransition.id, { trigger: { kind: 'call', operationId: signature } })}
+                      />
+                    )}
+                    {(selectedTransition.trigger?.kind === 'change' || selectedTransition.trigger?.kind === 'time') && (
+                      <Input data-help-feature="app-transition-trigger" data-help-source="src/App.tsx"
+                        value={selectedTransition.trigger.expression ?? ''}
+                        onChange={(e) => updateTransition(selectedTransition.id, { trigger: { kind: selectedTransition.trigger!.kind, expression: e.target.value } })}
+                        placeholder={selectedTransition.trigger.kind === 'change' ? 'when(x > 10)' : 'after(5 s)'}
+                        className="font-mono"
+                      />
+                    )}
+                  </div>
+
+                  <div>
                     <Label>Order (priority for same source)</Label>
                     <Input data-help-feature="app-transition-order" data-help-source="src/App.tsx"
                       type="number"
@@ -17942,19 +19588,25 @@ const ADIA = () => {
                     )}
 
                     {(selectedTransition.type === 'after' || selectedTransition.type === 'and' || selectedTransition.type === 'or') && (
-                      <div>
-                        <Label>After (ticks)</Label>
-                        <Input data-help-feature="app-transition-afterTicks" data-help-source="src/App.tsx"
-                          type="number"
-                          value={selectedTransition.afterTicks ?? ''}
-                          onChange={(e) => updateTransition(selectedTransition.id, {
-                            afterTicks: e.target.value ? parseInt(e.target.value) : null
-                          })}
-                          placeholder="Ticks"
-                          className="mt-1 font-mono"
-                        />
-                      </div>
+                      <TransitionTimerFields data-help-feature="app-transition-afterTicks" data-help-source="src/App.tsx"
+                        transition={selectedTransition}
+                        onChange={(patch) => updateTransition(selectedTransition.id, patch)}
+                      />
                     )}
+                  </div>
+
+                  <div>
+                    <label htmlFor="transition-condition-action" className="block">
+                      <Label>Condition action</Label>
+                    </label>
+                    <textarea data-help-feature="app-transition-conditionAction" data-help-source="src/App.tsx"
+                      id="transition-condition-action"
+                      value={selectedTransition.conditionAction ?? ''}
+                      onChange={(e) => updateTransition(selectedTransition.id, { conditionAction: e.target.value || undefined })}
+                      placeholder="count = count + 1;"
+                      className="w-full h-20 min-h-[4rem] bg-[#1a1a1a] border border-[#333] rounded text-sm font-mono text-[#e0e0e0] p-2 mt-1 resize-y focus:outline-none focus:ring-1 focus:ring-[#f97316]"
+                    />
+                    <p className="text-xs text-[#888] mt-1">Runs as soon as the condition is true, even if the path does not complete.</p>
                   </div>
 
                   <div>
@@ -17965,6 +19617,7 @@ const ADIA = () => {
                       placeholder="/* Action on transition */ counter = 0; flag = false;"
                       className="w-full h-20 min-h-[4rem] bg-[#1a1a1a] border border-[#333] rounded text-sm font-mono text-[#e0e0e0] p-2 mt-1 resize-y focus:outline-none focus:ring-1 focus:ring-[#f97316]"
                     />
+                    <p className="text-xs text-[#888] mt-1">Runs after the exit actions and before the entry actions, when the path is complete.</p>
                   </div>
 
                   <Button data-help-feature="app-transition-delete" data-help-source="src/App.tsx"
@@ -17988,15 +19641,43 @@ const ADIA = () => {
                   onExecute={handleExecuteSysmlCommand}
                 />
               ) : selectedIds.length === 1 && (
-                  inspectorRepoV4.elements[selectedIds[0]] ||
+                  inspectorRepoV4.elements[inspectedElementId ?? selectedIds[0]] ||
                   inspectorRepoV4.relationships[selectedIds[0]] ||
                   inspectorRepoV4.diagrams[selectedIds[0]] ||
                   inspectorRepoV4.itemFlows?.[selectedIds[0]]
                 ) ? (
-                <SysmlPropertyPanel
-                  selection={{ repository: inspectorRepoV4, elementId: selectedIds[0] }}
-                  onExecuteCommand={dispatchInspectorCommand}
-                />
+                <>
+                  {selectedValueSymbolId && (
+                    <Button data-help-feature="app-remove-presentation" data-help-source="src/App.tsx" size="sm" variant="outline" className="w-full mb-3"
+                      onClick={() => removeFromDiagram(selectedValueSymbolId)}>
+                      Remove from diagram
+                    </Button>
+                  )}
+                  <SysmlPropertyPanel
+                    selection={{ repository: inspectorRepoV4, elementId: inspectedElementId ?? selectedIds[0] }}
+                    onExecuteCommand={dispatchInspectorCommand}
+                    canonicalRepository={canonicalSysmlRepository}
+                    onGenerateReport={generateViewReport}
+                    buildExposeNodes={buildViewExposeNodes}
+                  />
+                  {canonicalSysmlRepository.definitions[inspectedElementId ?? selectedIds[0]]?.kind === 'view' && (
+                    <ViewContentPanel
+                      repository={canonicalSysmlRepository}
+                      viewId={inspectedElementId ?? selectedIds[0]}
+                      diagramPresentations={sysmlDiagramPresentations}
+                      externalElements={viewExternalElements}
+                      onOpenDiagram={(diagramId) => { openExactDiagramById(diagramId); }}
+                    />
+                  )}
+                  {canonicalSysmlRepository.definitions[selectedIds[0]]?.kind === 'constraintBlock' && (
+                    <ConstraintBlockEditor
+                      key={selectedIds[0]}
+                      repository={canonicalSysmlRepository}
+                      constraintBlockId={selectedIds[0]}
+                      onExecute={handleExecuteSysmlCommand}
+                    />
+                  )}
+                </>
               ) : (
                 <div className="text-center py-8 text-[#666]">
                   <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="mx-auto mb-3 opacity-50">
@@ -18133,17 +19814,26 @@ const ADIA = () => {
                           />
                           <span className="font-mono text-sm text-[#f97316]">{variable.name}</span>
                         </div>
-                        <Badge>{variable.type}</Badge>
+                        <div className="flex gap-1.5">
+                          {variable.scope && <Badge>{variable.scope}</Badge>}
+                          <Badge>{variable.enumType ?? variable.type}</Badge>
+                        </div>
                       </div>
                       <div className="grid grid-cols-2 gap-3">
                         <div>
                           <Label className="text-[11px]">Initial Value</Label>
+                          {enumTypes.some(type => type.name === variable.enumType) ? (
+                            <LiteralSelect type={enumTypes.find(type => type.name === variable.enumType)!} helpFeature="app-variable-initial"
+                              className="mt-1" value={variable.initialValue} disabled={isRunning}
+                              onChange={(value) => updateVariableInitValue(variable.id, value)} />
+                          ) : (
                           <Input data-help-feature="app-variable-initial" data-help-source="src/App.tsx"
                             value={variable.initialValue}
                             onChange={(e) => updateVariableInitValue(variable.id, e.target.value)}
                             disabled={isRunning}
                             className="mt-1 text-xs font-mono"
                           />
+                          )}
                         </div>
                         <div>
                           <Label className="text-[11px] flex items-center gap-1">
@@ -18155,9 +19845,11 @@ const ADIA = () => {
                             )}
                           </Label>
                           <Input data-help-feature="app-variable-live" data-help-source="src/App.tsx"
-                            value={String(variable.currentValue)}
+                            value={variable.size !== undefined ? formatArrayInitial(liveElements(variable, variable.currentValue), variable.size)
+                              : enumLiteralName(variable.currentValue, variable.enumType ?? '', enumTypes) ?? String(variable.currentValue)}
                             onChange={(e) => updateVariableValue(variable.id, e.target.value)}
-                            disabled={!isRunning}
+                            readOnly={variable.size !== undefined}
+                            disabled={!isRunning || isCalibration(variable) || variable.enumType !== undefined}
                             className="mt-1 text-xs font-mono"
                           />
                         </div>
@@ -18208,7 +19900,23 @@ const ADIA = () => {
         )}
 
         {/* Report Dialog */}
-        {showReportDialog && (
+        {showReportDialog && isSysmlV2 && (
+          <Suspense fallback={null}>
+            <SysmlV2ReportDialog
+              host={sysmlV2HostProps}
+              projectName={currentProjectName || 'SysML v2 model'}
+              initialViewIds={reportViewIds}
+              onClose={() => { setShowReportDialog(false); setReportViewIds(undefined); }}
+              onReport={(html, projectName) => {
+                setReportViewIds(undefined);
+                setGlobalReportData({ html, projectName, projectFilePath: activeProjectPath });
+                setShowGlobalReportPreview(true);
+                setShowReportDialog(false);
+              }}
+            />
+          </Suspense>
+        )}
+        {showReportDialog && !isSysmlV2 && (
           <ReportDialog
             onClose={() => setShowReportDialog(false)}
             onGenerate={handleGenerateReport}
@@ -18218,11 +19926,12 @@ const ADIA = () => {
         {/* Workspace File/Project Dialog */}
         {showWorkspaceFileDialog && (
           <WorkspaceFileDialog
+            language={modelingLanguage}
             onClose={() => setShowWorkspaceFileDialog(false)}
             onCreateFile={createNewFile}
-            onCreateProject={(name) => {
+            onCreateProject={(name, language) => {
               setShowWorkspaceFileDialog(false);
-              const newUrl = `${window.location.origin}${window.location.pathname}?projectName=${encodeURIComponent(name)}`;
+              const newUrl = `${window.location.origin}${window.location.pathname}?projectName=${encodeURIComponent(name)}${language === 'sysml-v2' ? '&lang=sysml-v2' : ''}`;
               window.open(newUrl, '_blank');
             }}
             existingFiles={workspaceFiles}
@@ -18234,6 +19943,10 @@ const ADIA = () => {
             }}
             onImportFile={handleImportFile}
             onValidationError={setImportValidationError}
+            onChangeLanguage={isProjectEmptyAndUnsaved() ? () => {
+              setShowWorkspaceFileDialog(false);
+              setLanguageKnown(false);
+            } : undefined}
           />
         )}
 
@@ -18666,7 +20379,10 @@ const ADIA = () => {
                       key={id}
                       onClick={() => {
                         setDiagramTargetChooser(null);
-                        openExactDiagramById(id, { pushOrigin: true, preserveReturnStack: true });
+                        const chosen = (sysmlGatewayStateRef.current?.repository ?? canonicalSysmlRepository).diagrams[id];
+                        const chosenBlockId = chosen?.contextElementId ?? chosen?.ownerId;
+                        if (chosen?.diagramKind === 'ibd' && chosenBlockId && canonicalSysmlRepository.definitions[chosenBlockId]?.kind === 'block') enterBlock(chosenBlockId, { diagramId: id });
+                        else openExactDiagramById(id, { pushOrigin: true, preserveReturnStack: true });
                       }}
                       className="w-full justify-start text-left bg-[#1f1f1f] hover:bg-[#2a2a2a] text-white border border-[#333] p-3 h-auto flex flex-col items-start gap-0.5"
                     >
@@ -18676,7 +20392,24 @@ const ADIA = () => {
                   );
                 })}
               </div>
-              <div className="flex justify-end pt-2 border-t border-[#333]">
+              <div className="flex justify-end gap-2 pt-2 border-t border-[#333]">
+                {(() => {
+                  // Explicit creation (Cameo): the chooser of a Block's diagrams offers a new IBD of that Block.
+                  const sample = canonicalSysmlRepository.diagrams[diagramTargetChooser.diagramIds[0]];
+                  const ibdBlockId = sample?.diagramKind === 'ibd' ? (sample.contextElementId ?? sample.ownerId) : undefined;
+                  if (!ibdBlockId || canonicalSysmlRepository.definitions[ibdBlockId]?.kind !== 'block') return null;
+                  return (
+                    <Button data-help-feature="app-chooser-create-ibd" data-help-source="src/App.tsx" size="sm" variant="secondary" title="Create a new Internal Block Diagram of this Block and open it" onClick={() => {
+                      setDiagramTargetChooser(null);
+                      const freshRepo = sysmlGatewayStateRef.current?.repository ?? canonicalSysmlRepository;
+                      const plan = planBlockIbd(freshRepo, (sysmlGatewayStateRef.current?.diagramPresentations ?? sysmlDiagramPresentations) as Parameters<typeof planBlockIbd>[1], ibdBlockId);
+                      if (!plan.ok) { addError('error', plan.reason, 'SysML', ibdBlockId); return; }
+                      const result = handleExecuteSysmlCommand(plan.command as unknown as SysmlEditorCommand);
+                      if (!result.committed) { result.diagnostics.forEach(d => addError(d.severity, d.message, 'SysML', d.elementId)); return; }
+                      enterBlock(ibdBlockId, { diagramId: plan.diagramId, repository: result.repository });
+                    }}>Create IBD</Button>
+                  );
+                })()}
                 <Button data-help-feature="app-dialog-cancel" data-help-source="src/App.tsx" size="sm" variant="ghost" onClick={() => setDiagramTargetChooser(null)}>Cancel</Button>
               </div>
             </div>
@@ -18686,6 +20419,7 @@ const ADIA = () => {
         {/* Save Selection Dialog */}
         {showSaveSelectionModal && (
           <SaveSelectionDialog
+            language={modelingLanguage}
             onClose={() => setShowSaveSelectionModal(false)}
             onSave={(selectedKeys) => {
               setShowSaveSelectionModal(false);
@@ -19013,7 +20747,7 @@ const ADIA = () => {
                 </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 h-full">
-                  {visibleVariables.map((variable, index) => {
+                  {scopeSeries.map((variable, index) => {
                     const color = colors[index % colors.length];
                     const values = scopeData.map(dp => dp[variable.name] ?? 0);
                     let minVal = Math.min(...values);

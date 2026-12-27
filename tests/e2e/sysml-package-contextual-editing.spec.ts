@@ -1,17 +1,11 @@
 import { test, expect } from '@playwright/test';
+import { closeWelcome } from './welcome';
 
 async function openModeler(page: import('@playwright/test').Page) {
   await page.goto('/');
   await page.waitForLoadState('domcontentloaded');
 
-  const intro = page.locator('[data-testid="welcome-overlay"], .fixed.inset-0.z-\\[9999\\]').first();
-  await intro.waitFor({ state: 'visible', timeout: 3000 }).catch(() => {});
-  if (await intro.isVisible()) {
-    await page.keyboard.press('Escape').catch(() => {});
-    await intro.click({ position: { x: 10, y: 10 }, force: true }).catch(() => {});
-    await intro.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {});
-    await page.waitForTimeout(600);
-  }
+  await closeWelcome(page);
 
   const closeDrawer = page.locator('button.adia-agent-close-btn').first();
   if (await closeDrawer.isVisible()) {

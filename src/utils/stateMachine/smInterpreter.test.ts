@@ -319,23 +319,22 @@ describe('X-Bridges during order and memory policy', () => {
       const runtime = createRuntime(built.ir!);
       initializeRuntime(runtime);
       runtime.data.u = 7;
-      const expectedRetainedIntegratorState = 3
-        + built.ir!.states.controller.xBridges!.solver.substepsPerTick * 7;
+      const oneStep = built.ir!.states.controller.xBridges!.solver.substepsPerTick * 7;
       stepRuntime(runtime, 10);
       runtime.data.reenter = true;
 
       stepRuntime(runtime, 10);
 
       const xb = runtime.xBridgesByStateId.controller;
-      expect(xb.stateSlots['delay:y$state']).toEqual(
-        memory === 'reset' ? [2] : [7],
-      );
+      // The re-entry itself makes one step with u = 7: from the initial value 3, or on from the retained value.
+      expect(xb.stateSlots['delay:y$state']).toEqual([7]);
       expect(xb.stateSlots['integrator:y$state']).toEqual(
-        memory === 'reset' ? [3] : [expectedRetainedIntegratorState],
+        [3 + (memory === 'reset' ? 1 : 2) * oneStep],
       );
 
+      // The reset puts u back to 0 and enters the state again, with one step.
       resetRuntime(runtime);
-      expect(xb.stateSlots['delay:y$state']).toEqual([2]);
+      expect(xb.stateSlots['delay:y$state']).toEqual([0]);
       expect(xb.stateSlots['integrator:y$state']).toEqual([3]);
     },
   );
@@ -357,8 +356,7 @@ describe('X-Bridges during order and memory policy', () => {
       expect(built.diagnostics).toEqual([]);
       const runtime = createRuntime(built.ir!);
       initializeRuntime(runtime);
-      const expectedRetainedIntegratorState = 3
-        + built.ir!.states.parent_a.xBridges!.solver.substepsPerTick * 7;
+      const oneStep = built.ir!.states.parent_a.xBridges!.solver.substepsPerTick * 7;
       runtime.data.select_a = true;
       stepRuntime(runtime, 10);
       runtime.data.select_a = false;
@@ -403,11 +401,10 @@ describe('X-Bridges during order and memory policy', () => {
         expect(active('parallel_right_previous')).toBe(true);
       }
       const xb = runtime.xBridgesByStateId.parent_a;
-      expect(xb.stateSlots['delay:y$state']).toEqual(
-        memory === 'reset' ? [2] : [7],
-      );
+      // The re-entry makes one step with u = 7: from the initial value 3, or on from the retained value.
+      expect(xb.stateSlots['delay:y$state']).toEqual([7]);
       expect(xb.stateSlots['integrator:y$state']).toEqual(
-        memory === 'reset' ? [3] : [expectedRetainedIntegratorState],
+        [3 + (memory === 'reset' ? 1 : 2) * oneStep],
       );
     },
   );

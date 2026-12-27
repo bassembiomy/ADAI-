@@ -236,7 +236,22 @@ describe('sysmlCommandGateway', () => {
     expect((undone.repository.definitions['ibd-vehicle'] as BlockDefinition).properties).toHaveLength(0);
   });
 
-  it.each(['proxyPort', 'fullPort', 'flowPort', 'umlPort'] as const)('creates an untyped %s directly on the owner Block', portKind => {
+  it('creates an untyped proxyPort at once, without a refusal (validation flags it until typed)', () => {
+    const repository = createEmptyRepository();
+    repository.definitions['blk-vehicle'] = {
+      id: 'blk-vehicle', name: 'Vehicle', kind: 'block', namespace: [], ownerId: 'model',
+      isAbstract: false, isLeaf: false, properties: [], ports: [], operations: [], constraints: [],
+    };
+    const result = executeSysmlCommand(createSysmlGatewayState(repository), {
+      type: 'createOwnedFeature',
+      intent: { featureKind: 'port', ownerBlockId: 'blk-vehicle', portKind: 'proxyPort', featureId: 'port-new' },
+    });
+    expect(result.committed).toBe(true);
+    // Validation flags it as a warning only, never an error.
+    expect(result.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
+  });
+
+  it.each(['fullPort', 'flowPort', 'umlPort'] as const)('creates an untyped %s directly on the owner Block', portKind => {
     const repository = createEmptyRepository();
     repository.definitions['blk-vehicle'] = {
       id: 'blk-vehicle', name: 'Vehicle', kind: 'block', namespace: [], ownerId: 'model',
@@ -2862,7 +2877,7 @@ describe('sysmlCommandGateway Task 1 red phase: BDD/package semantic contracts',
     expect(result.repository.relationships['rel-role'].sourceRole).toBe('safeRole');
   });
 
-  it('rejects relationships with both ends non-navigable atomically', () => {
+  it('warns (UML §11.5.3 allows it) when both association ends are non-navigable', () => {
     const repository = createEmptyRepository();
     const block = (id: string): BlockDefinition => ({
       id, name: id, kind: 'block', namespace: ['model'], ownerId: 'model',
@@ -2881,8 +2896,8 @@ describe('sysmlCommandGateway Task 1 red phase: BDD/package semantic contracts',
       patch: { sourceNavigable: false, targetNavigable: false },
     });
 
-    expect(result.committed).toBe(false);
-    expect(result.diagnostics.some(d => d.code === 'NON_NAVIGABLE_ENDS')).toBe(true);
-    expect(result.repository.relationships['rel-nav']).toMatchObject({ sourceNavigable: true, targetNavigable: true });
+    expect(result.committed).toBe(true);
+    expect(result.diagnostics.some(d => d.code === 'NON_NAVIGABLE_ENDS' && d.severity === 'warning')).toBe(true);
+    expect(result.repository.relationships['rel-nav']).toMatchObject({ sourceNavigable: false, targetNavigable: false });
   });
 });

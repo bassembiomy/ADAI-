@@ -57,11 +57,11 @@ export const renderMisraCompliance = (ctx: DocsContext): string => {
     '| Id | Guideline | Where | Rationale |',
     '|---|---|---|---|',
     '| DEV-1 | Dir 4.9 / Rule 20.7 (macros) | `stubs/Compiler.h` | Compiler abstraction macros (FUNC, P2VAR, ...) are mandated by AUTOSAR; they replace types and storage classes. |',
-    '| DEV-2 | Rule 21.2 / Dir 4.6 | `core/sm_core.c` | The core uses `<math.h>`, `<string.h>` (memset) and the plain `double` type for model variables of floating-point type. Floating-point semantics are specified by the model. |',
+    '| DEV-2 | Rule 21.2 / Dir 4.6 / Dir 4.9 | `core/sm_core.c` | The core uses `<math.h>`, `<string.h>` (memset) and the plain `double` type for model variables of floating-point type. Floating-point semantics are specified by the model. NaN and infinity are tested with the comparison macros `SM_isfinite` / `SM_isnan` (double and float variants) instead of the type-generic `<math.h>` macros. |',
     '| DEV-3 | Rule 8.9 (memory sections) | `core/*.c` | Constant tables are placed in the code section (`' + ctx.swc + '_START_SEC_CODE`); move them to a CONST section in the integrator MemMap if the target requires it. |',
     '| DEV-4 | Rule 20.9 / Rule 8.4 (test hook) | `swc/' + ctx.swc + '.c` | `' + ctx.swc + '_Test_GetInstance` and the core `SM_Test_*` functions exist only when `ADIA_TESTING` is defined (host unit test). A production build does not define it and contains no `_Test_` symbol. |',
     ctx.ports.required.some((port) => port.platformType.startsWith('float'))
-      ? '| DEV-5 | Rule 21.11 / Dir 4.11 | `swc/' + ctx.swc + '.c` | `isfinite()` from `<math.h>` rejects NaN/Inf read from the bus; it is the portable C99 test, no value of the input is used before it passes. |'
+      ? '| DEV-5 | Dir 4.11 | `swc/' + ctx.swc + '.c` | `fabs(value) <= DBL_MAX` rejects NaN/Inf read from the bus (a NaN compares false); no value of the input is used before it passes. |'
       : null,
     ctx.hasXBridges ? '| DEV-6 | Dir 4.12 / Rule 21.x | `core/sm_xbridges.c` | The X-Bridges numeric blocks use `<math.h>` functions (isnan, floor, fabs, ...); no dynamic memory is used. |' : null,
     '',

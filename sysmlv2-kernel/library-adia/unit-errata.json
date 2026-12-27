@@ -1,0 +1,23 @@
+[
+  {
+    "element": "SI::tonne",
+    "published": 0.001,
+    "corrected": 1000,
+    "reason": "The published factor is inverted: one tonne is 1000 kg.",
+    "source": "SI Brochure, 9th edition, table 8 (1 t = 10^3 kg); NIST SP 811 Appendix B.8"
+  },
+  {
+    "element": "SI::'astronomical unit'",
+    "published": 1.49597870691e22,
+    "corrected": 149597870700,
+    "reason": "The published factor 149597870691e11 is too large by 10^11 and uses the superseded value.",
+    "source": "IAU 2012 Resolution B2 (1 au = 149597870700 m, exact)"
+  },
+  {
+    "element": "SI::electronvolt",
+    "published": 1.602176487e-19,
+    "corrected": 1.602176634e-19,
+    "reason": "The published factor is the CODATA 2006 value; the elementary charge is exact since 2019.",
+    "source": "SI Brochure, 9th edition (e = 1.602176634e-19 C, exact)"
+  }
+]
