@@ -112,11 +112,11 @@ The branch holds acceptance tests that fail **on purpose** until the fix lands. 
 | XBV-419 / 420 tangent touch | WP-C1 script, WP-C3 harness | done | `c96efcfa`: `tangent_touch.m`, `xbGoldenTangent.test.ts` (24 named skips) |
 | | WP-C2 MATLAB run | **waiting for the user's machine** | — |
 | | WP-C4 decide and close | to do after WP-C2 | — |
-| Accuracy against Simulink (double) | `scripts/matlab/adia_xb_accuracy.m`, 42 cases, 80 block types | first MATLAB run 2026-12-27 (34 cases): 30 same; second (40 cases): 36 same; every cause corrected (rows below); **third run waiting for the user** | `xbSimulinkAccuracy.acceptance.test.ts` |
+| Accuracy against Simulink (double) | `scripts/matlab/adia_xb_accuracy.m`, 43 cases, 80 block types | first MATLAB run 2026-12-27 (34 cases): 30 same; second (40 cases): 36 same; third (42 cases): 41 same; every cause corrected (rows below); one new case, VanDerPol_newton2, not run in MATLAB yet | `xbSimulinkAccuracy.acceptance.test.ts` |
 | Step during the solver stages | Simulink evaluates the Step block (sample time 0) at every solver stage; ADIA held the value of the major step (XBV-067, XBV-164) | done 2026-12-27: canvas engine, interpreter and generated C | `xbSimulinkAccuracy.acceptance.test.ts` (values printed by Simulink), `xbStepStages.acceptance.test.ts` |
 | AC_INDUCTION_MOTOR phase currents | outputs `ib` and `ic` held i_beta and -i_alpha - i_beta, not the currents of the phases b and c | done 2026-12-27 | `xbSimulinkAccuracy.acceptance.test.ts` |
 | SATURATION, DEADZONE, SWITCH during the solver stages | Simulink evaluates them at every ode4 stage; ADIA held the region or side of the major step. RELAY is held in both | done 2026-12-27: canvas engine, interpreter and generated C | `xbSimulinkAccuracy.acceptance.test.ts`, `xbStepStages.acceptance.test.ts` |
-| ode14x substeps | Simulink: 4, 6, 8 and 12 substeps, inputs at the start of each substep; ADIA had 1, 2, 3 and 4, inputs at the end | done 2026-12-27 for order 4 with one Newton iteration; other settings wait for the third run | `xbSimulinkAccuracy.acceptance.test.ts` |
+| ode14x substeps | Simulink: 4, 6, 8 and 12 substeps, inputs at the start of each substep; ADIA had 1, 2, 3 and 4, inputs at the end | done 2026-12-27; orders 4 and 2 and two Newton iterations measured | `xbSimulinkAccuracy.acceptance.test.ts` |
 
 ### Commands for the user (MATLAB R2024b)
 
@@ -331,3 +331,7 @@ Follow its "Order" table. Each step's brief, its files and its acceptance are in
   ode14x: 4, 6, 8 and 12 substeps; the first Newton iteration of a substep takes the inputs at its start. Assumed, not measured: order n uses the n largest of these counts, and further Newton iterations take the inputs at the end of the substep. The new cases StepInside_order2 and StepInside_newton2 ask Simulink (script now 42 cases).
   Expectations changed because Simulink contradicts them: D15 in `xbEngineB.test.ts` and `xbWp21Round5.test.ts` (derived by hand from the stage weights), order 1 in `stiffSolvers.test.ts`; the steps of the ode14x order test in `xbSolvers.test.ts` are larger because the errors are now at round-off.
   Next step: the user runs the script a third time; expected: the 40 earlier cases are the same.
+- 2026-12-27: third MATLAB run of `adia_xb_accuracy.m` (R2026b Update 2, sent by the user): 41 same, 1 different, 0 not run, 9480 values. The four corrections of the second run are confirmed: SATURATION, DEADZONE and SWITCH have no error at all, StepInside_ode14x 1e-12, and VanDerPol_ode14x went from 7e-7 to 2.4e-12. StepInside_order2 confirms that order n uses the n largest substep counts.
+  StepInside_newton2 was different: Simulink takes the inputs of every Newton iteration at the start of the substep; the end of the substep for the second one was an assumption here. Corrected in `StiffSolver.ts`; the engine gives the printed values. Default settings (one iteration) are unchanged.
+  New case VanDerPol_newton2 (order 3, two iterations, nonlinear), because the linear case cannot show whether the second iteration itself is the same. VanDerPol_ode14x is now accepted at 1e-9 instead of 1e-5. The script has 43 cases.
+  Next step, optional: the user runs the script again for the new case.

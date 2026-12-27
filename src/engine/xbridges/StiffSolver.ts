@@ -4,7 +4,6 @@
 // Jacobian is global (it couples blocks), as in Simulink.
 import { ConsecutiveCrossings, crossedOrTouched, scheduledEvent, crossBracket, type ScheduleCache, MAX_INTERNAL_STEPS_BATCH, MAX_INTERNAL_STEPS_LIVE, chatterMessage, crossingBlock, reportStepBudget } from './zeroCrossingGuard';
 import { XbridgesEngine } from './XbridgesEngine';
-import { stepEndTime } from './stepEndTime';
 import { SolverOptions } from './types';
 import { VectorUtils } from './VectorUtils';
 import { stepLimitProblem } from './AdaptiveSolver';
@@ -302,7 +301,7 @@ export class StiffSolver {
 
   /**
    * One ode14x macro step (implicit Euler extrapolation, Simulink defaults: order 4, 1 Newton iteration).
-   * As in Simulink R2026b (adia_xb_accuracy.m, order 4 and 1 iteration): 12, 8, 6 and 4 substeps, and the first Newton
+   * As in Simulink R2026b (adia_xb_accuracy.m): the first `order` of 12, 8, 6 and 4 substeps, and every Newton
    * iteration of a substep takes the inputs at its start.
    * Returns false (state not committed, diagnostic pushed) on failure.
    */
@@ -338,9 +337,8 @@ export class StiffSolver {
         for (let s = 1; s <= N[j]; s++) {
           const yPrev = y;
           let yk = Float64Array.from(yPrev);
-          const end = s === N[j] ? stepEndTime(engine, t, h) : t + s * hs;
           for (let it = 0; it < newton; it++) {
-            const fk = s === 1 && it === 0 ? f0 : StiffSolver.f(engine, layout, it === 0 ? t + (s - 1) * hs : end, yk);
+            const fk = s === 1 && it === 0 ? f0 : StiffSolver.f(engine, layout, t + (s - 1) * hs, yk);
             const r = new Float64Array(n);
             for (let i = 0; i < n; i++) r[i] = -(yk[i] - yPrev[i] - hs * fk[i]);
             const dx = StiffSolver.solve(F, n, r);

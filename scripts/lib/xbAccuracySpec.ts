@@ -329,7 +329,8 @@ for (const [solver, name] of [['euler', 'ode1'], ['ode2', 'ode2'], ['ode3', 'ode
 }
 const vanDerPol = (mu: number): XbBlock[] => [integrator('X', 2), integrator('V', 0), times('XX'), constant('One', 1), sum('Damp', '+-'), times('DV'), gain('Mu', mu), sum('Force', '+-')];
 const vanDerPolWires = 'V.out>X.in, X.out>XX.in1, X.out>XX.in2, One.out>Damp.in1, XX.y>Damp.in2, Damp.out>DV.in1, V.out>DV.in2, DV.y>Mu.u, Mu.y>Force.in1, X.out>Force.in2, Force.out>V.in, X.out>x, V.out>v';
-add('Solvers', 'VanDerPol_ode14x', 'native', 'Solver ode14x (extrapolation order 4, one Newton iteration): Van der Pol, mu = 5', at('ode14x', 0.01, 8, 20, 1e-5), vanDerPol(5), vanDerPolWires);
+add('Solvers', 'VanDerPol_ode14x', 'native', 'Solver ode14x (extrapolation order 4, one Newton iteration): Van der Pol, mu = 5', at('ode14x', 0.01, 8, 20, 1e-9), vanDerPol(5), vanDerPolWires);
+add('Solvers', 'VanDerPol_newton2', 'native', 'Solver ode14x with extrapolation order 3 and two Newton iterations: Van der Pol, mu = 5', { ...at('ode14x', 0.01, 8, 20, 1e-9), implicit: [3, 2] }, vanDerPol(5), vanDerPolWires);
 add('Solvers', 'VanDerPol_ode45', 'native', 'Solver ode45, relative tolerance 1e-10: Van der Pol, mu = 5', { ...at('ode45', 0.05, 8, 4, 1e-7), relTol: 1e-10 }, vanDerPol(5), vanDerPolWires);
 add('Solvers', 'VanDerPol_ode23tb', 'native', 'Solver ode23tb, relative tolerance 1e-8: stiff Van der Pol, mu = 100', { ...at('ode23tb', 0.5, 60, 3, 1e-5), relTol: 1e-8 }, vanDerPol(100), vanDerPolWires);
 // Where in a step a discontinuous block changes: the time or the threshold lies inside a step, and an Integrator adds it up.
