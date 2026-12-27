@@ -658,17 +658,7 @@ const fixedContract = (
 
 /** Contract of the guarded arithmetic: both bounds, non-finite values, zero divisor, first fault kept. */
 export const arithmeticContract = (helpers: readonly string[], newOperators = false): SMTestOperation => {
-  // SM_Saturate takes finite values only.
-  const nonFinite = helpers.some((helper) => helper !== 'SM_Saturate' && !helper.startsWith('SM_Fx_'));
-  const rows: string[] = [
-    'ADIA_Instance_t instance;',
-    ...(nonFinite ? [
-      'volatile double huge_value = HUGE_VAL;',
-      'double not_a_number;',
-      'not_a_number = huge_value - huge_value;',
-    ] : []),
-    '(void)memset(&instance, 0, sizeof(instance));',
-  ];
+  const rows: string[] = ['(void)memset(&instance, 0, sizeof(instance));'];
   const expect = (value: string, call: string, fault: boolean): void => {
     rows.push(
       'instance.error_status = SM_ERR_NONE;',
@@ -783,7 +773,13 @@ export const arithmeticContract = (helpers: readonly string[], newOperators = fa
       'ADIA_AssertU32((uint32_t)SM_ERR_TIMING, (uint32_t)instance.error_status, "first fault kept", __FILE__, (unsigned long)__LINE__);',
     );
   }
-  return code([], ...rows);
+  // Only a helper that is tested with non-finite values needs them (a division is not).
+  const nonFinite = rows.some((row) => row.includes('not_a_number')) ? [
+    'volatile double huge_value = HUGE_VAL;',
+    'double not_a_number;',
+    'not_a_number = huge_value - huge_value;',
+  ] : [];
+  return code([], 'ADIA_Instance_t instance;', ...nonFinite, ...rows);
 };
 
 /** I/O mapping: raw inputs reach their variables, variables reach their channels, a fault writes the safe values. */

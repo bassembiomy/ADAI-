@@ -235,11 +235,15 @@ export const comparable = (frames: readonly Frame[]): Frame[] =>
 export const runGeneratedTests = (directory: string, model: unknown): string => {
   const generated = generate(model);
   if (generated.errors.length > 0) throw new Error(`refused: ${generated.errors.map((e) => e.message).join('; ')}`);
-  for (const file of generated.files) {
+  return runPackageTests(directory, generated.files);
+};
+
+export const runPackageTests = (directory: string, files: ReadonlyArray<{ name: string; content: string }>): string => {
+  for (const file of files) {
     mkdirSync(dirname(join(directory, file.name)), { recursive: true });
     writeFileSync(join(directory, file.name), file.content);
   }
-  const sources = generated.files.map((file) => file.name).filter((name) => /^(production|tests)\/.*\.c$/.test(name));
+  const sources = files.map((file) => file.name).filter((name) => /^(production|tests)\/.*\.c$/.test(name));
   const build = spawnSync('gcc', ['-std=c99', '-pedantic-errors', '-Wall', '-Wextra', '-Werror', '-DADIA_TESTING', '-DSM_TRACE_ENABLED',
     '-Iproduction', '-Itests', ...sources, '-o', 'unit', '-lm'], { cwd: directory, encoding: 'utf8' });
   if (build.status !== 0) throw new Error(build.stderr.slice(0, 2000));
