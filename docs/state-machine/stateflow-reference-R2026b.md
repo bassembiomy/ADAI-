@@ -220,3 +220,8 @@ Measured on the way, for the C of ADIA (Cortex-M4, `arm-none-eabi-gcc`): the ins
 different. Embedded Coder has no license there, so nothing was compared with it. The script now takes the code of Simulink Coder
 (`grt.tlc`) when only Embedded Coder is missing: the same chart code with less optimization, run on the computer and generated for
 the Cortex-M without running it.
+
+**Second run in MATLAB:** Simulink Coder generated C for the whole chart in about two minutes, but it was not run. The script worked in
+MATLAB Drive, where a file that was just written read as empty: `sm_config.h` is missing from the line count of the same C of ADIA
+(51,959 instead of 53,421), and no function was found in the header of the generated code. The line counts of that run are therefore not
+valid. The script now works in a local temporary folder and reads an empty file again.
