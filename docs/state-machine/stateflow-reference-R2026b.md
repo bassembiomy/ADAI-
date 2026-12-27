@@ -225,3 +225,18 @@ the Cortex-M without running it.
 MATLAB Drive, where a file that was just written read as empty: `sm_config.h` is missing from the line count of the same C of ADIA
 (51,959 instead of 53,421), and no function was found in the header of the generated code. The line counts of that run are therefore not
 valid. The script now works in a local temporary folder and reads an empty file again.
+
+**Third run in MATLAB: C against C, the same.** The C of ADIA against the C that Simulink Coder generated from the Stateflow chart
+(`grt.tlc`), both compiled by gcc: 167 same, 0 different, 66,800 values. Embedded Coder itself is still not compared.
+
+| | ADIA | Simulink Coder |
+|---|---|---|
+| Lines of code (all files, no comments) | 53,421 | 16,447 |
+| Data | 85,352 bytes | 1,296 bytes |
+| Time of a step on that computer | 46.0 us | 2.2 us |
+
+Where the difference comes from (profile here, gcc -O2): 84 % of the time is `SM_Validate_State_Consistency`, the check of the active
+states in every step; without it a step takes 10.5 instead of 48.6 us. For every layer the check reads the whole row of
+`deep_history[160][501]`, the array that is also 80,160 bytes of the data. Both exist only in charts with a deep history junction. The
+code of Simulink Coder has no such check, no latched errors and no measured time. `BLDC_Fan_Inverter` (32 states, no deep history) takes
+0.67 us per step, about half of it in the motor simulation of its `Plant` state. Nothing was changed.
