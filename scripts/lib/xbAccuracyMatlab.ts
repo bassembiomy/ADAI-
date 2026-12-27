@@ -16,7 +16,8 @@ export const runCase = (item: Case): Map<string, Values> => {
     wires: item.wires.filter(([, to]) => to.includes('.')).map(([from, to]) => `${from} -> ${to}`),
   });
   const result = runModel(model, { solver: item.solver, dt: item.dt, stopTime: item.stop, probes: [...new Set(toOutput.map(([from]) => from))],
-    ...(item.relTol === undefined ? {} : { relTol: item.relTol, absTol: item.relTol * 1e-3 }) });
+    ...(item.relTol === undefined ? {} : { relTol: item.relTol, absTol: item.relTol * 1e-3 }),
+    ...(item.implicit === undefined ? {} : { extrapolationOrder: item.implicit[0], newtonIterations: item.implicit[1] }) });
   const errors = result.diagnostics.filter((entry) => entry.severity === 'error');
   if (errors.length > 0) throw new Error(`${item.name}: ${errors.map((entry) => entry.message).join('; ')}`);
   const steps = Math.round(item.stop / item.dt);
@@ -50,7 +51,7 @@ export const accuracyScript = (): string => {
   return readFileSync(join(here, 'xb_accuracy_template.m'), 'utf8').replace('%%DATA%%', () => [
     ...functions.flatMap((text) => [text, '']),
     ...table('case_rows', cases.map((item) => [quote(item.name), quote(item.group), quote(item.title), quote(item.reference), quote(SOLVERS[item.solver]), item.dt, item.stop, item.every, item.tol, item.relTol ?? 0,
-      list(item.outs)].join(', '))),
+      ...(item.implicit ?? [4, 1]), list(item.outs)].join(', '))),
     ...table('block_rows', parts.flatMap((part) => part.blocks)), ...table('line_rows', parts.flatMap((part) => part.lines)), ...table('value_rows', data),
   ].join('\n'));
 };

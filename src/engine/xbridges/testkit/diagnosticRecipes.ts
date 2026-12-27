@@ -415,8 +415,8 @@ export const DIAGNOSTIC_RECIPES: Record<string, DiagnosticRecipe> = {
     clean: () => batch(integratorChain(), STIFF14, STIFF14),
   },
   STIFF_SOLVER_SINGULAR: {
-    note: 'Batch ode14x, step 1, on x\' = x (Integrator fed back through Gain 1) so that I - h*J is singular: StiffSolver.ts:172; clean gain -1',
-    provoke: () => batch(feedback(1), { ...STIFF14, fixedStep: 1, stopTime: 2 }, { ...STIFF14, fixedStep: 1, stopTime: 2 }, feedback(-1)),
+    note: 'Batch ode14x, step 1, on x\' = 4 x (Integrator fed back through Gain 4) so that I - (h / 4) J is singular (4 substeps): StiffSolver.ts:172; clean gain -1',
+    provoke: () => batch(feedback(4), { ...STIFF14, fixedStep: 1, stopTime: 2 }, { ...STIFF14, fixedStep: 1, stopTime: 2 }, feedback(-1)),
     clean: () => batch(feedback(-1), { ...STIFF14, fixedStep: 1, stopTime: 2 }, { ...STIFF14, fixedStep: 1, stopTime: 2 }),
   },
   STIFF_SOLVER_STEP_TOO_SMALL: {

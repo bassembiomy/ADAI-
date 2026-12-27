@@ -43,8 +43,12 @@ describe('X-Bridges accuracy script for Simulink', () => {
     expect(signal('IntegerConversion', 'limit').includes(5)).toBe(true);
   });
 
-  // Printed by Simulink R2026b Update 2 in the first run of the script (2026-12-27), 12 digits.
+  // Printed by Simulink R2026b Update 2 in the first two runs of the script (2026-12-27), 12 digits.
   it.each([
+    ['SaturationInside', 'sum', [0.08, 0.1, 0.12, 0.34], [0.0584157916535, 0.0844157916535, 0.110415791654, 0.388329496661]],
+    ['DeadzoneInside', 'sum', [0.02, 0.04, 0.06, 0.8], [0.000125457217316, 0.00481863962271, 0.0156868966375, 0.177521748603]],
+    ['SwitchInside', 'sum', [0.04, 0.06, 0.08, 0.8], [-0.025, -0.005, 0.015, -0.555]],
+    ['StepInside_ode14x', 'state', [0.02, 0.04, 0.06, 0.12], [0.417635106082, 0.348838163664, 0.291374126975, 0.228342494294]],
     ['LightlyDamped', 'resonance', [0.12, 0.16, 0.2, 0.88], [0.0598642782824, 0.155019569858, 0.199563887031, 0.195857676715]],
     ['LightlyDamped', 'poles', [0.12, 0.16, 0.2], [0.2582640288, 0.38816779916, 0.476539096972]],
     ['PidContinuousLoop', 'plant', [0.24, 0.32, 0.4, 3.44], [0.000193914719816, 0.00456132965311, 0.0190323564522, 1.0817364331]],

@@ -593,30 +593,30 @@ describe('3. D2 blocks drive an Integrator: the integral is exact in closed form
     }, 120_000);
   }
 
-  describe('D15: fixed-step solvers do not locate the crossing; the mode changes at the next major step', () => {
-    // SATURATION upper 0.55 (lower -10) of the ramp t, step h = 0.1, stop 1. The region is decided at the major step (start of each step) and held in the
-    // minor stages. Steps starting at t_k = 0 ... 0.5 are linear (y = t), steps starting at 0.6 ... 0.9 are saturated (y = 0.55).
-    //   rk4 integrates y = t exactly on [0, 0.6]: 0.6^2 / 2 = 0.18; plus 0.4 * 0.55 = 0.22   -> 0.40  (the crossing 0.55 is not located: exact would be 0.55^2/2 + 0.45 * 0.55 = 0.399)
+  describe('D15: fixed-step solvers do not locate the crossing; the mode follows the solver stages', () => {
+    // SATURATION upper 0.55 (lower -10) of the ramp t, step h = 0.1, stop 1. The region is decided at every stage (Simulink R2026b, adia_xb_accuracy.m;
+    // this test expected the mode of the major step before that run). Steps from t_k = 0.6 on are saturated (y = 0.55).
+    //   rk4: 0.5^2 / 2 = 0.125; the step from 0.5: 0.1 * (0.5 + 2 * 0.55 + 2 * 0.55 + 0.55) / 6 = 0.325 / 6; plus 0.4 * 0.55 = 0.22  (exact: 0.55^2/2 + 0.45 * 0.55 = 0.39875)
     //   euler: left Riemann sum of t_k over k = 0..5: 0.1 * (0 + 0.1 + 0.2 + 0.3 + 0.4 + 0.5) = 0.15; plus 0.22 -> 0.37.
     const spec: ModelSpec = {
       blocks: [{ id: 'clk', type: 'Clock' }, { id: 'b', type: 'SATURATION', params: { lowerLimit: -10, upperLimit: 0.55 } }, x],
       wires: ['clk.clk -> b.u', 'b.y -> x.in'],
     };
-    for (const [solver, expected] of [['rk4', 0.4], ['euler', 0.37]] as const) for (const mode of ['batch', 'live'] as const) {
-      it(`SATURATION of a ramp, ${solver} ${mode}, h = 0.1: ${expected} (major-step mode), not the located-crossing value`, () => {
+    for (const [solver, expected] of [['rk4', 0.125 + 0.325 / 6 + 0.22], ['euler', 0.37]] as const) for (const mode of ['batch', 'live'] as const) {
+      it(`SATURATION of a ramp, ${solver} ${mode}, h = 0.1: ${expected} (mode of each stage), not the located-crossing value`, () => {
         const v = integral(spec, solver, 1, mode, 0.1);
         expect(Math.abs(v - expected)).toBeLessThanOrEqual(1e-12);
       });
     }
-    // SWITCH on the same ramp (u1 = 1 when t >= 0.55 else 0): mode flips at t = 0.6; integral over [0, 1] = 0.4 for rk4 and for euler.
+    // SWITCH on the same ramp (u1 = 1 when t >= 0.55 else 0): euler 0.4; the rk4 stages at 0.55, 0.55 and 0.6 add 0.1 * 5 / 6.
     const sw: ModelSpec = {
       blocks: [{ id: 'clk', type: 'Clock' }, { id: 'u1', type: 'Constant', params: { value: 1 } }, { id: 'u2', type: 'Constant', params: { value: 0 } },
         { id: 'b', type: 'SWITCH', params: { threshold: 0.55, criteria: '>=' } }, x],
       wires: ['u1.out -> b.u1', 'u2.out -> b.u2', 'clk.clk -> b.ctrl', 'b.y -> x.in'],
     };
-    for (const solver of ['rk4', 'euler']) for (const mode of ['batch', 'live'] as const) {
-      it(`SWITCH threshold 0.55 on a ramp, ${solver} ${mode}, h = 0.1: 0.4`, () => {
-        expect(Math.abs(integral(sw, solver, 1, mode, 0.1) - 0.4)).toBeLessThanOrEqual(1e-12);
+    for (const [solver, expected] of [['rk4', 0.4 + 0.5 / 6], ['euler', 0.4]] as const) for (const mode of ['batch', 'live'] as const) {
+      it(`SWITCH threshold 0.55 on a ramp, ${solver} ${mode}, h = 0.1: ${expected}`, () => {
+        expect(Math.abs(integral(sw, solver, 1, mode, 0.1) - expected)).toBeLessThanOrEqual(1e-12);
       });
     }
   });

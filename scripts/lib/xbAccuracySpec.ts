@@ -18,6 +18,8 @@ export interface Case {
   tol: number;
   /** Relative tolerance of a variable-step solver; the absolute one is 1e-3 of it. */
   relTol?: number;
+  /** ode14x: extrapolation order and Newton iterations; [4, 1] without it. */
+  implicit?: [number, number];
   blocks: XbBlock[];
   /** 'block.port' to 'block.port', or to the name of an output. */
   wires: Line[]; outs: string[];
@@ -81,7 +83,7 @@ const law = (id: string, type: string, params: Params, ins: string[], outs: stri
 };
 
 const wire = (text: string): Line[] => text.split(',').map((part) => { const [from, to] = part.trim().split('>'); return [from.trim(), to.trim()] as const; });
-type Setting = Pick<Case, 'solver' | 'dt' | 'stop' | 'every' | 'tol'> & Partial<Pick<Case, 'relTol'>>;
+type Setting = Pick<Case, 'solver' | 'dt' | 'stop' | 'every' | 'tol'> & Partial<Pick<Case, 'relTol' | 'implicit'>>;
 const cases: Case[] = [];
 const add = (group: string, name: string, reference: Case['reference'], title: string, setting: Setting, blocks: XbBlock[], wires: string) => {
   const lines = wire(wires);
@@ -334,6 +336,8 @@ add('Solvers', 'VanDerPol_ode23tb', 'native', 'Solver ode23tb, relative toleranc
 const jump = (): XbBlock[] => [step('Jump', 0.1037, 0, 2), sum('Error', '+-'), integrator('State', 0.5), gain('Rate', 9)];
 const jumpWires = 'Jump.out>Error.in1, State.out>Error.in2, Error.out>Rate.u, Rate.y>State.in, State.out>state';
 add('Solvers', 'StepInside_ode14x', 'native', 'Step inside a step of the solver ode14x', at('ode14x', 0.01, 0.6, 2, 1e-9), jump(), jumpWires);
+add('Solvers', 'StepInside_order2', 'native', 'Step inside a step of the solver ode14x with extrapolation order 2', { ...at('ode14x', 0.01, 0.6, 2, 1e-9), implicit: [2, 1] }, jump(), jumpWires);
+add('Solvers', 'StepInside_newton2', 'native', 'Step inside a step of the solver ode14x with two Newton iterations', { ...at('ode14x', 0.01, 0.6, 2, 1e-9), implicit: [4, 2] }, jump(), jumpWires);
 add('Solvers', 'StepInside_ode45', 'native', 'Step inside a step of the solver ode45 (the step time is located), relative tolerance 1e-10', { ...at('ode45', 0.01, 0.6, 2, 1e-8), relTol: 1e-10 }, jump(), jumpWires);
 const threshold = (name: string, title: string, block: XbBlock) => add('Solvers', name, 'native', title, at('rk4', 0.01, 1, 2, 1e-9), [sine('Wave', 2, 1.3, 0.1), block, integrator('Sum', 0)],
   `Wave.out>${block.id}.${block.ins[0]}, ${block.id}.y>Sum.in, Sum.out>sum`);

@@ -1,6 +1,6 @@
 /**
- * A Step under the solver ode4: as in Simulink R2026b (scripts/matlab/adia_xb_accuracy.m) it is evaluated at the time of
- * every solver stage. Canvas engine, reference simulation of the chart and compiled C agree with an ode4 written here.
+ * Step, SATURATION, DEADZONE and SWITCH under the solver ode4: as in Simulink R2026b (scripts/matlab/adia_xb_accuracy.m) they
+ * are evaluated at every solver stage. Canvas engine, reference simulation of the chart and compiled C agree with an ode4 written here.
  */
 import { afterAll, describe, expect, it } from 'vitest';
 import { buildModel, runModel } from '../../engine/xbridges/testkit/model';
@@ -45,6 +45,45 @@ describe('Step at the stages of ode4', () => {
     // The output of a tick is the state at the start of its last solver step; X-Bridges states compute in single precision.
     const perTick = Math.round(TICK / h);
     const offset = simulated.findIndex((frame) => frame.values.x !== 0);
+    simulated.slice(offset).forEach((frame, k) => expect(Math.abs(frame.values.x - wanted[(k + 1) * perTick - 1]), `tick ${k}`).toBeLessThan(1e-6));
+    compiled.forEach((frame, k) => expect(Math.abs(frame.values.x - simulated[k].values.x), `C, tick ${k}`).toBeLessThan(1e-12));
+  });
+});
+
+/** x' = 9 (u(x) - x) + 4, x(0) = -0.2: x rises through the limits and the threshold, which lie inside a step. */
+const BLOCKS = {
+  SATURATION: { params: { lowerLimit: -0.1, upperLimit: 0.237 }, port: 'u', law: (x: number) => Math.min(Math.max(x, -0.1), 0.237) },
+  DEADZONE: { params: { lowerLimit: -0.1, upperLimit: 0.237 }, port: 'u', law: (x: number) => (x > 0.237 ? x - 0.237 : x < -0.1 ? x + 0.1 : 0) },
+  SWITCH: { params: { threshold: 0.237, criteria: '>=' }, port: 'ctrl', law: (x: number) => (x >= 0.237 ? 1 : -0.5) },
+} as const;
+describe('blocks with a limit or a threshold at the stages of ode4', () => {
+  it.each((['SATURATION', 'DEADZONE', 'SWITCH'] as const).flatMap((type) => [0.01, 0.005].map((h) => [type, h] as const)))('%s, solver step %s s', (type, h) => {
+    const { params, port, law } = BLOCKS[type]; const isSwitch = type === 'SWITCH';
+    const rate = (x: number) => 9 * (law(x) - x + 4 / 9); let x = -0.2; const wanted = [x];
+    for (let k = 0; k < Math.round(TICKS * TICK / h); k += 1) {
+      const k1 = rate(x); const k2 = rate(x + h / 2 * k1); const k3 = rate(x + h / 2 * k2); const k4 = rate(x + h * k3);
+      x += h / 6 * (k1 + 2 * k2 + 2 * k3 + k4); wanted.push(x);
+    }
+    const constants = [['Push', 4 / 9], ...(isSwitch ? [['One', 1], ['Two', -0.5]] : [])] as Array<[string, number]>;
+    const canvas = runModel(buildModel({
+      blocks: [...constants.map(([id, value]) => ({ id, type: 'Constant', params: { value } })), { id: 'Law', type, params }, { id: 'Error', type: 'Sum', params: { signs: '+-+' } },
+        { id: 'Rate', type: 'GAIN', params: { gain: 9 } }, { id: 'State', type: 'Integrator', params: { initialCondition: -0.2 } }],
+      wires: [`State.out -> Law.${port}`, ...(isSwitch ? ['One.out -> Law.u1', 'Two.out -> Law.u2'] : []), 'Law.y -> Error.in1', 'State.out -> Error.in2', 'Push.out -> Error.in3', 'Error.out -> Rate.u', 'Rate.y -> State.in'],
+    }), { solver: 'rk4', dt: h, stopTime: TICKS * TICK, probes: ['State.out'] });
+    canvas.signals['State.out'].forEach((value, k) => expect(Math.abs(Number(value) - wanted[k]), `canvas ${k}`).toBeLessThan(1e-12));
+
+    const model = M([S('Run', { autostart: true, isXBridges: true, xBridgesModel: {
+      nodes: [...constants.map(([id, value]) => node(id, 'Constant', { value }, [], ['out'])), node('Law', type, params, isSwitch ? ['u1', 'ctrl', 'u2'] : ['u'], ['y']),
+        node('Error', 'Sum', { signs: '+-+', numInputs: 3 }, ['in1', 'in2', 'in3'], ['out']), node('Rate', 'GAIN', { gain: 9 }, ['u'], ['y']),
+        node('State', 'Integrator', { initialCondition: -0.2 }, ['in'], ['out']), node('Out', 'Outport', { name: 'x' }, ['in'], ['out'])],
+      edges: [edge('State', 'out', 'Law', port), ...(isSwitch ? [edge('One', 'out', 'Law', 'u1'), edge('Two', 'out', 'Law', 'u2')] : []), edge('Law', 'y', 'Error', 'in1'), edge('State', 'out', 'Error', 'in2'),
+        edge('Push', 'out', 'Error', 'in3'), edge('Error', 'out', 'Rate', 'u'), edge('Rate', 'y', 'State', 'in'), edge('State', 'out', 'Out', 'in')],
+      mappings: [{ smVarId: 'x', blockId: 'Out', portId: 'out', direction: 'out' }],
+      solver: { kind: 'rk4', stepSeconds: h }, policy: { memory: 'reset', numericFault: 'escalate' } } })], [], [V('x', 'double', '0')], [L('root', null, 'OR', ['Run'])]);
+    const ops = Array<'tick'>(TICKS - 1).fill('tick');
+    const simulated = simulate(model, ops); const compiled = execute(workspace.directory, model, ops);
+    const perTick = Math.round(TICK / h); const offset = simulated.findIndex((frame) => frame.values.x !== 0);
+    expect(simulated.length - offset).toBeGreaterThan(9);
     simulated.slice(offset).forEach((frame, k) => expect(Math.abs(frame.values.x - wanted[(k + 1) * perTick - 1]), `tick ${k}`).toBeLessThan(1e-6));
     compiled.forEach((frame, k) => expect(Math.abs(frame.values.x - simulated[k].values.x), `C, tick ${k}`).toBeLessThan(1e-12));
   });

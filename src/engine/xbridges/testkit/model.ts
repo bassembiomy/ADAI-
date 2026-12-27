@@ -24,6 +24,9 @@ export interface RunOptions {
   /** Variable-step tolerances passed to the engine like the canvas solver settings (Simulink RelTol / AbsTol). */
   relTol?: number;
   absTol?: number;
+  /** ode14x only. */
+  extrapolationOrder?: number;
+  newtonIterations?: number;
 }
 
 export interface RunResult {
@@ -82,6 +85,8 @@ export function runModel(model: XModel, options: RunOptions): RunResult {
     solver: solver as SolverOptions['solver'], fixedStep: dt, startTime, stopTime,
     ...(options.relTol !== undefined ? { relTol: options.relTol } : {}),
     ...(options.absTol !== undefined ? { absTol: options.absTol } : {}),
+    ...(options.extrapolationOrder !== undefined ? { extrapolationOrder: options.extrapolationOrder } : {}),
+    ...(options.newtonIterations !== undefined ? { newtonIterations: options.newtonIterations } : {}),
   };
   const diagnostics = engine.compile(startTime);
   const signals: Record<string, unknown[]> = {};

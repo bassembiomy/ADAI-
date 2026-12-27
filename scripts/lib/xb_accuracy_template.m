@@ -52,7 +52,7 @@ function adia_xb_accuracy(only)
 end
 
 function r = run_case(row, keep)
-    [name, ~, ~, ~, solver, dt, stop, every, tol, relative, outs] = row{:};
+    [name, ~, ~, ~, solver, dt, stop, every, tol, relative, order, newton, outs] = row{:};
     mdl = ['adia_acc_' name];
     r = struct('status', 'SAME', 'values', 0, 'error', NaN, 'lines', {{}});
     actual = cell(1, numel(outs));
@@ -66,7 +66,7 @@ function r = run_case(row, keep)
             set_param(mdl, 'SolverType', 'Fixed-step', 'Solver', solver, 'FixedStep', num2str(dt, 17));
         end
         if strcmp(solver, 'ode14x')
-            set_param(mdl, 'ExtrapolationOrder', '4', 'NumberNewtonIterations', '1');
+            set_param(mdl, 'ExtrapolationOrder', num2str(order), 'NumberNewtonIterations', num2str(newton));
         end
         add_block('built-in/Subsystem', [mdl '/' name], 'Position', [100 40 260 80 + 50 * numel(outs)]);
         build_diagram([mdl '/' name], name, {}, outs);

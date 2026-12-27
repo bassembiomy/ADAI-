@@ -51,14 +51,15 @@ const NONLINEAR: Spec = {
 };
 /** x' = sin t - x, x(0) = 1: f depends on both t and x (kills c_i defects with b_i = 0, e.g. the DP c2).
  *  Exact: x(t) = (sin t - cos t)/2 + 1.5 e^-t. */
-const MIXED: Spec = {
+const mixed = (w: number): Spec => ({
   blocks: [
-    { id: 'w', type: 'WaveformGen', params: { type: 'Sine', amp: 1, freq: 1 / (2 * Math.PI), offset: 0, phase: 0 } },
+    { id: 'w', type: 'WaveformGen', params: { type: 'Sine', amp: 1, freq: w / (2 * Math.PI), offset: 0, phase: 0 } },
     { id: 's', type: 'Sum', params: { signs: '+-' } },
     { id: 'x', type: 'Integrator', params: { initialCondition: 1 } },
   ],
   wires: ['w.out -> s.in1', 'x.out -> s.in2', 's.out -> x.in'],
-};
+});
+const MIXED = mixed(1);
 /** Integrator chain driven by 1: x_k(t) = t^k / k!, k = 1..7. */
 const CHAIN: Spec = {
   blocks: [
@@ -86,12 +87,15 @@ describe('order of convergence of the canvas fixed-step solvers', () => {
     nonlinear: { spec: NONLINEAR, probe: 'x.out', exact: 0.5 },
     mixed: { spec: MIXED, probe: 'x.out', exact: (Math.sin(1) - Math.cos(1)) / 2 + 1.5 * Math.exp(-1) },
   } as const;
+  // ode14x has errors near round-off on `mixed` with sin t (1e-10 at a step of 0.2): there it runs x' = sin 12 t - x,
+  // exact x(t) = (sin 12 t - 12 cos 12 t) / 145 + (1 + 12 / 145) e^-t. A 40-digit computation gives the orders 4.04, 4.02, 4.01.
+  const FAST_MIXED = { spec: mixed(12), probe: 'x.out', exact: (Math.sin(12) - 12 * Math.cos(12)) / 145 + (157 / 145) * Math.exp(-1) } as const;
   // Step sequences in the asymptotic range and clear of round-off (errors stay above about 1e-13 at the finest step),
   // chosen from measured error tables of the current solvers (controller, WP-12 part A rework).
   const DEFAULT_STEPS = [0.1, 0.05, 0.025, 0.0125];
   const STEPS: Record<string, Partial<Record<keyof typeof PROBLEMS, number[]>>> = {
     ode5: { decay: [0.1, 0.05, 0.025], oscillator: [0.1, 0.05, 0.025], forced: [0.2, 0.1, 0.05], nonlinear: [0.1, 0.05, 0.025], mixed: [0.1, 0.05, 0.025] },
-    ode14x: { decay: [0.025, 0.0125, 0.00625, 0.003125], oscillator: [0.025, 0.0125, 0.00625, 0.003125], nonlinear: [0.025, 0.0125, 0.00625, 0.003125], mixed: [0.025, 0.0125, 0.00625, 0.003125] },
+    ode14x: { forced: [0.2, 0.1, 0.05, 0.025] },
   };
   for (const [solver, p] of Object.entries(ORDER)) {
     it(`${solver}: order ${p} on linear, forced and nonlinear problems`, () => {
@@ -99,7 +103,8 @@ describe('order of convergence of the canvas fixed-step solvers', () => {
       // tableau). The finest pair stays below p + 1: convergence from above (ode5 nonlinear reads 5.56 at 0.05 -> 0.025)
       // is harmless, the bound only catches a broken measurement.
       for (const [name, prob] of Object.entries(PROBLEMS) as [keyof typeof PROBLEMS, (typeof PROBLEMS)[keyof typeof PROBLEMS]][]) {
-        const qs = observedOrder(solver, prob.spec, prob.probe, prob.exact, STEPS[solver]?.[name] ?? DEFAULT_STEPS);
+        const { spec, probe, exact } = solver === 'ode14x' && name === 'mixed' ? FAST_MIXED : prob;
+        const qs = observedOrder(solver, spec, probe, exact, STEPS[solver]?.[name] ?? DEFAULT_STEPS);
         for (const q of qs) expect(q, `${solver} ${name} orders ${qs.join(', ')}`).toBeGreaterThan(p - 0.15);
         expect(qs[qs.length - 1], `${solver} ${name} orders ${qs.join(', ')}`).toBeLessThan(p + 1);
       }
