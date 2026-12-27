@@ -4,7 +4,8 @@ Status and next steps: `PROGRESS.md`. This file is the contract executors work a
 
 ## Decisions
 1. Language is chosen per project (`modelingLanguage: 'sysml-v1' | 'sysml-v2'`) at startup and in New Project. A file
-   without the field is v1. v1 is untouched.
+   without the field is v1. v1 is untouched. Since 2026-12-27 the toolbar switch (`LanguageSwitch.tsx`) shows either
+   interface of a project: the file holds both models, `modelingLanguage` is the one shown, nothing is converted.
 2. A v2 model IS standard textual notation (`files: [{path, text}]`). The Java kernel parses it, resolves names,
    validates, evaluates. Every GUI action is a kernel edit: applied to the text, re-parsed, and refused (422, nothing
    changed) if it introduces a syntax error. The UI keeps no second model.

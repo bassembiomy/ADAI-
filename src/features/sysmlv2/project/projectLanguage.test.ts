@@ -21,6 +21,14 @@ describe('modeling language in a project file', () => {
     expect(readProjectLanguage({ projectName: 'old' }).language).toBe('sysml-v1');
   });
 
+  it('keeps the v2 model of a project shown in v1, and the interface it was saved in', () => {
+    const project = { ...createDefaultSysmlV2Project(), files: [{ path: 'model.sysml', text: 'package P { part def Pump; }' }] };
+    const file = save('sysml-v1', project);
+    expect(validateImportedJson(file).isValid).toBe(true);
+    expect(readProjectLanguage(file)).toEqual({ language: 'sysml-v1', sysmlV2: project });
+    expect(validateImportedJson({ ...file, sysmlV2: { ...project, files: [] } }).isValid).toBe(false);
+  });
+
   it.each([
     ['unknown language', { modelingLanguage: 'sysml-v3' }],
     ['v2 without content', { modelingLanguage: 'sysml-v2' }],
@@ -28,7 +36,7 @@ describe('modeling language in a project file', () => {
     ['repeated path', { modelingLanguage: 'sysml-v2', sysmlV2: { files: [{ path: 'a', text: '' }, { path: 'a', text: '' }], layouts: {}, stateMachines: {}, runs: [] } }],
     ['bad layout', { modelingLanguage: 'sysml-v2', sysmlV2: { ...createDefaultSysmlV2Project(), layouts: { v: { e: { x: 'a' } } } } }],
     ['bad line', { modelingLanguage: 'sysml-v2', sysmlV2: { ...createDefaultSysmlV2Project(), layouts: { v: { 'line:e': { x: 0, y: 0, line: { style: 'oblique', points: [{ x: 1 }] } } } } } }],
-    ['v2 content in a v1 file', { sysmlV2: createDefaultSysmlV2Project() }],
+    ['v2 content in a file without a language', { sysmlV2: createDefaultSysmlV2Project() }],
   ])('rejects %s', (_label, fields) => {
     const file = { projectName: 'P', ...fields };
     const result = validateImportedJson(file);

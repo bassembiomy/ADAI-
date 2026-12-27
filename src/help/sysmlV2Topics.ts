@@ -13,6 +13,11 @@ export const SYSML_V2_HELP_TOPICS: Record<string, HelpTopic> = {
         sources: ['src/features/sysmlv2/LanguageDialog.tsx'],
       },
       {
+        id: 'switch', title: 'Changing between SysML v1.6 and SysML v2',
+        body: 'The SysML switch in the toolbar (v1.6 | v2) shows the other interface at any time, also in a saved project. One project holds a SysML v1.6 model and a SysML v2 model side by side: each keeps its elements, diagrams and state machines, and Save writes both into the same file. The file opens in the interface it was saved in. Switching does not convert anything: a block of the v1.6 model does not appear in the v2 model, or the other way round. State Machine, X-Bridges, V-Lab, HMI and the other ADIA modules are shared.',
+        sources: ['src/features/sysmlv2/LanguageSwitch.tsx', 'src/App.tsx'],
+      },
+      {
         id: 'tree', title: 'The model tree',
         body: 'A SysML v2 project opens in the SysML v2 Model tab. The tree groups elements into Structure, Behavior, Requirements, Analysis, Verification, Views & Viewpoints and Digital Thread, plus Containment and Libraries. The workspace has the tabs Diagrams, Text, Problems, Parameters, Libraries, Verification Matrix, Digital Thread and Configuration.',
         sources: ['src/features/sysmlv2/ui/SysmlV2Explorer.tsx', 'src/features/sysmlv2/ui/SysmlV2Workspace.tsx'],

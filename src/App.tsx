@@ -99,11 +99,12 @@ import { fractionOf, roundToFraction, withoutUnusableFraction } from './utils/st
 import { isInputFocused } from './utils/domUtils';
 import { validateImportedJson, ValidationResult } from './utils/jsonImportValidator';
 import { LanguageDialog } from './features/sysmlv2/LanguageDialog';
-import { createDefaultSysmlV2Project, languagePayloadFields, readProjectLanguage, type ModelingLanguage, type SysmlV2Project } from './features/sysmlv2/project/types';
+import { createDefaultSysmlV2Project, hasSysmlV2Content, languagePayloadFields, readProjectLanguage, type ModelingLanguage, type SysmlV2Project } from './features/sysmlv2/project/types';
 import { forgetLanguage, rememberedLanguage, rememberLanguage, startupLanguage } from './features/sysmlv2/project/languagePreference';
 import type { SysmlV2HostProps } from './features/sysmlv2/project/host';
 import { canvasFileId, canvasModels, stateMachineModels } from './features/sysmlv2/project/canvasModels';
-import { unappliedPaths } from './features/sysmlv2/project/drafts';
+import { reportUnapplied, unappliedPaths } from './features/sysmlv2/project/drafts';
+import { LanguageSwitch } from './features/sysmlv2/LanguageSwitch';
 import {
   createUnifiedProjectPayload,
   createProjectSnapshot,
@@ -7071,6 +7072,8 @@ const ADIA = () => {
       );
       setModelingLanguage(openedLanguage.language);
       setSysmlV2(openedLanguage.sysmlV2);
+      // The editor drops its drafts when it is shown again; the project opened here has none.
+      reportUnapplied([]);
       setV2ShowModel(true);
       setLanguageKnown(true);
       // Logic & Simulation
@@ -7500,18 +7503,18 @@ const ADIA = () => {
 
   /** Text typed in the SysML v2 editor and not applied is not part of the model, so leaving would drop it. */
   const confirmUnappliedText = useCallback((action: string): boolean => {
-    const paths = isSysmlV2 ? unappliedPaths() : [];
+    const paths = unappliedPaths();
     return !paths.length || window.confirm(`The text typed in ${paths.join(', ')} has not been applied to the model and will not be ${action}. Continue?`);
-  }, [isSysmlV2]);
+  }, []);
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
-      if (!isSysmlV2 || !unappliedPaths().length) return;
+      if (!unappliedPaths().length) return;
       event.preventDefault();
       event.returnValue = '';
     };
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [isSysmlV2]);
+  }, []);
   const saveUnifiedProject = useCallback(async (saveAs: boolean = false) => {
     if (pendingHydrationSequenceRef.current !== committedHydrationSequenceRef.current) {
       addError('info', 'Project is still loading. Save when loading completes.');
@@ -15982,6 +15985,43 @@ const ADIA = () => {
     },
   };
 
+  /**
+   * Shows the other SysML interface. The project keeps both models as they are: nothing is converted or removed.
+   * Charts of v2 state defs belong to the v2 model, so their tabs close with it (they reopen from its tree).
+   */
+  const switchModelingLanguage = (language: ModelingLanguage) => {
+    if (language === modelingLanguage) return;
+    if (language === 'sysml-v2') {
+      setModelingLanguage(language);
+      setV2ShowModel(true);
+      return;
+    }
+    const ofV2 = (id: string) => id.startsWith('v2sm:');
+    if (ofV2(activeFileId)) {
+      if (isRunning) {
+        addError('warning', 'Stop the simulation before changing to SysML v1.6: it runs a chart of the SysML v2 model.');
+        return;
+      }
+      const files = saveCurrentFileState(workspaceFiles, activeFileId);
+      const existing = files.find(file => file.type === 'statemachine' && !ofV2(file.id));
+      const main: WorkspaceFile = existing ?? { id: 'default_sm', name: 'Main State Machine', type: 'statemachine', data: null };
+      setWorkspaceFiles(existing ? files : [...files, main]);
+      setOpenTabIds(previous => [...new Set([...previous.filter(id => !ofV2(id)), main.id])]);
+      loadStateForFile(main);
+      setActiveFileId(main.id);
+      setDiagramModeState('statemachine');
+      setDiagramWorkspace(previous => ({ ...previous, activeTab: null }));
+      setCurrentLayerId('root');
+      setLayerStack([]);
+      setLayerPath(['Root']);
+      setSmHistory(emptyHistory());
+    } else {
+      setOpenTabIds(previous => previous.filter(id => !ofV2(id)));
+    }
+    setSelectedIds([]);
+    setModelingLanguage(language);
+  };
+
   /** Nothing opened, saved or modelled yet, so another language loses nothing. */
   const isProjectEmptyAndUnsaved = (): boolean => !activeProjectPath
     && lastSavedSnapshotRef.current === null
@@ -15989,7 +16029,7 @@ const ADIA = () => {
       entropyNodes, hmiComponents, data].every(list => list.length === 0)
     && [canonicalSysmlRepository.definitions, canonicalSysmlRepository.usages, canonicalSysmlRepository.relationships,
       canonicalSysmlRepository.requirements].every(record => Object.keys(record).length === 0)
-    && JSON.stringify(sysmlV2) === JSON.stringify(createDefaultSysmlV2Project());
+    && !hasSysmlV2Content(sysmlV2);
 
   const languageDialogFirstAsk = useRef(true);
   if (languageKnown) languageDialogFirstAsk.current = false;
@@ -16497,6 +16537,7 @@ const ADIA = () => {
             </Button>
             </ToolbarMenu>
             <div className="flex-1 min-w-4" />
+            <LanguageSwitch language={modelingLanguage} onSwitch={switchModelingLanguage} />
             <Button data-help-feature="app-help-open" data-help-source="src/App.tsx"
               variant="ghost"
               size="sm"
@@ -19964,7 +20005,7 @@ const ADIA = () => {
               const newUrl = `${window.location.origin}${window.location.pathname}?projectName=${encodeURIComponent(name)}${language === 'sysml-v2' ? '&lang=sysml-v2' : ''}`;
               window.open(newUrl, '_blank');
             }}
-            existingFiles={workspaceFiles}
+            existingFiles={isSysmlV2 ? workspaceFiles : workspaceFiles.filter(file => !file.id.startsWith('v2sm:'))}
             openTabIds={openTabIds}
             onOpenFile={openFileInTab}
             onDeleteFile={(id) => {
