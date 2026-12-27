@@ -60,6 +60,8 @@ describe('generateMISRACCode diagnosticsOnly (live validation)', () => {
     const validation = app.slice(app.indexOf('const performValidation = useCallback'), app.indexOf('const validateModel = useCallback'));
     expect(validation).toMatch(/generateMISRACCode\([\s\S]{0,400}?\{ signalNames, operationSignatures, diagnosticsOnly: true \}\)/);
     const generate = app.slice(app.indexOf('const generateCode = useCallback'));
-    expect(generate).toMatch(/generateMISRACCodeOffThread\(chart, \{ signalNames, operationSignatures, requirementLinks \}\)/);
+    // The button asks for everything; only the menu entry "code only" leaves the unit tests and documents out.
+    expect(generate).toContain('generateMISRACCodeOffThread(chart, { signalNames, operationSignatures, requirementLinks, ...(withTests ? {} : { includeVerificationPackage: false }) },');
+    expect(app.match(/generateCode\((?:true|false)\)/g)).toEqual(['generateCode(true)', 'generateCode(false)']);
   });
 });

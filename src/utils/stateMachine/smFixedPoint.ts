@@ -116,10 +116,14 @@ const least = (...values: bigint[]): bigint => values.reduce((a, b) => (b < a ? 
 const fixed = (f: number, signed: boolean, width: number, min: bigint, max: bigint, involved: boolean): FixedKind =>
   ({ kind: 'fixed', f, signed, width, min, max, involved: involved || f !== 0 });
 
-/** The limits of a stored integer. */
-export const typeLimits = (signed: boolean, width = 32): [bigint, bigint] => (signed
+const limitsOf = (signed: boolean, width: number): readonly [bigint, bigint] => (signed
   ? [-(1n << BigInt(width - 1)), (1n << BigInt(width - 1)) - 1n]
   : [0n, (1n << BigInt(width)) - 1n]);
+const limitsByWidth = [false, true].map((signed) => Array.from({ length: 65 }, (_, width) => (width === 0 ? undefined : limitsOf(signed, width))));
+
+/** The limits of a stored integer. */
+export const typeLimits = (signed: boolean, width = 32): readonly [bigint, bigint] =>
+  limitsByWidth[Number(signed)][width] ?? limitsOf(signed, width);
 
 export const saturate = (value: bigint, signed: boolean, width = 32): bigint => {
   const [low, high] = typeLimits(signed, width);

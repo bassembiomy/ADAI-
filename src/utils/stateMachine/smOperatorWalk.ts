@@ -10,17 +10,16 @@ import { expressionNodes, type ExpressionNode } from './smExpressions';
 import {
   coerceSemanticValue,
   createRuntime,
-  dispatchRuntime,
   forceStateTimer,
   initializeRuntime,
-  stepRuntime,
   type SemanticRuntime,
 } from './smInterpreter';
 import { SM_FLOW_LIMIT, usesFlowEvaluation } from './smFlow';
 import type { SemanticModel } from './smSemanticModel';
 import { calledFunctions, functionExpressions, functionsCanLoop } from './smFunctions';
 import type { SMTestExpectation, SMTestOperation } from './smTestManifest';
-import { cloneRuntime, variablesOf } from './smTestDrivePlanner';
+import { cloneRuntime, planDispatch, planMeterOf, planRuntime, planStep } from './smPlanSimulation';
+import { variablesOf } from './smTestDrivePlanner';
 
 /**
  * Test sequences for charts with the newer operators: what they depend on is history (how long a state has been
@@ -31,6 +30,8 @@ import { cloneRuntime, variablesOf } from './smTestDrivePlanner';
 
 const MAX_STEPS = 400;
 const MAX_IDLE_STEPS = 80;
+/** Share of the work of a plan (PLAN_WORK_LIMIT). */
+const WALK_SHARE = 0.2;
 const MAX_INPUTS = 16;
 const MAX_VALUES = 6;
 const MAX_FAULT_CASES = 12;
@@ -180,20 +181,20 @@ export const walkOperators = (ir: SemanticModel): OperatorWalk => {
     // Data can lead into a state nothing leaves (a supervision that trips): a restart reaches the rest of the chart.
     ...(usesDataFeatures(ir) ? [[{ kind: 'reset' }] satisfies SMTestOperation[]] : []),
   ];
-  const apply = (rt: SemanticRuntime, move: readonly SMTestOperation[]): string[] => {
-    let actions: string[] = [];
+  const apply = (rt: SemanticRuntime, move: readonly SMTestOperation[]): readonly string[] => {
+    let actions: readonly string[] = [];
     for (const op of move) {
       if (op.kind === 'set-variable') writeData(rt.data, op.variableId, variableValue(op.value));
-      else if (op.kind === 'step') actions = stepRuntime(rt, ir.tickMs).actions;
-      else if (op.kind === 'dispatch-event') actions = dispatchRuntime(rt, op.eventEnum).actions;
+      else if (op.kind === 'step') actions = planStep(rt, ir.tickMs);
+      else if (op.kind === 'dispatch-event') actions = planDispatch(rt, op.eventEnum);
       else if (op.kind === 'reset') {
-        Object.assign(rt, createRuntime(ir));
+        Object.assign(rt, planRuntime(ir));
         actions = initializeRuntime(rt).actions;
       }
     }
     return actions;
   };
-  let runtime = createRuntime(ir);
+  let runtime = planRuntime(ir);
   initializeRuntime(runtime);
   const path: SMTestOperation[] = [{ kind: 'init' }];
   const operations: SMTestOperation[] = [{ kind: 'init' }, ...checksOf(ir, runtime)];
@@ -228,12 +229,16 @@ export const walkOperators = (ir: SemanticModel): OperatorWalk => {
       }
     }
   };
+  // In a chart with diagrams the walk ends when its share of the work is spent; what it has shown until then is kept.
+  const meter = planMeterOf(ir);
+  const allowance = meter.spent + meter.limit * WALK_SHARE;
   let kept = operations.length;
   let idle = 0;
   for (let count = 0; count < MAX_STEPS && idle < MAX_IDLE_STEPS; count += 1) {
+    if (meter.spent > allowance) break;
     const trials = moves.flatMap((move) => {
       const rt = cloneRuntime(runtime);
-      let actions: string[];
+      let actions: readonly string[];
       try {
         actions = apply(rt, move);
       } catch {

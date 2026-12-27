@@ -71,7 +71,7 @@ const mappedOutputFixture = () => {
   return model;
 };
 
-const compileAndRun = (ir: SemanticModel, harness: string): string => {
+const compileAndRun = (ir: SemanticModel, harness: string, defines: readonly string[] = []): string => {
   const workspace = createGeneratedCodeTestWorkspace('structured-behavior');
   try {
     for (const file of generateCArtifacts(ir).files) {
@@ -89,6 +89,7 @@ const compileAndRun = (ir: SemanticModel, harness: string): string => {
         '-Wall',
         '-Wextra',
         '-Werror',
+        ...defines,
         '-I.',
         'sm_mapping.c',
         'sm_core.c',
@@ -338,7 +339,7 @@ int main(void) {
     expect(output.trim()).toBe('1 1 0');
   });
 
-  it('rejects shallow and deep history outside the owning layer', () => {
+  it('rejects shallow history outside the owning layer, and has no place for such deep history', () => {
     const ir = build(historyFixture('deep'));
     const historySlot = ir.layers.workspace_children.activeSlot!;
     const output = compileAndRun(
@@ -354,12 +355,13 @@ int main(void) {
     inst.history_states[${historySlot}U] = SM_ST_OUTSIDE;
     shallow_invalid = SM_Validate_State_Consistency(&inst) == SM_ERR_CONFIGURATION ? 1U : 0U;
     (void)SM_Init(&inst);
-    inst.deep_history[SM_LYR_WORKSPACE_CHILDREN_IDX][SM_ST_OUTSIDE_IDX] = true;
-    deep_invalid = SM_Validate_State_Consistency(&inst) == SM_ERR_CONFIGURATION ? 1U : 0U;
+    deep_invalid = SM_Test_SetDeepHistory(&inst, SM_LYR_WORKSPACE_CHILDREN_IDX, SM_ST_OUTSIDE, true)
+        == SM_ERR_INVALID_ARGUMENT ? 1U : 0U;
     printf("%u %u\\n", shallow_invalid, deep_invalid);
     return 0;
 }
 `,
+      ['-DADIA_TESTING'],
     );
     expect(output.trim()).toBe('1 1');
   });

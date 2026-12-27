@@ -27,7 +27,7 @@ import type {
 } from './smFixtures';
 import { buildSemanticModel } from './smSemanticBuilder';
 import { applyFunction, divideValues, expressionChildren, toCIdentifier, type ExpressionNode } from './smExpressions';
-import { hasHistoryJunction } from './smSemanticModel';
+import { deepHistoryEntries, hasHistoryJunction } from './smSemanticModel';
 import type {
   SemanticLayer,
   SemanticModel,
@@ -401,14 +401,22 @@ export const runInterpreterTrace = (
 
 /**
  * A trace as the generated C can show it. Without a history junction the recorded history cannot be observed, and
- * the generated C keeps none.
+ * the generated C keeps none; deep history is kept only for the layers with a deep history junction.
  */
 export const toObservableTrace = (
   ir: SemanticModel,
   frames: readonly SemanticTraceFrame[],
-): readonly SemanticTraceFrame[] => (hasHistoryJunction(ir)
-  ? frames
-  : frames.map((frame) => Object.freeze({ ...frame, history: Object.freeze({}) })));
+): readonly SemanticTraceFrame[] => {
+  const history = hasHistoryJunction(ir);
+  const hidden = new Set(Object.keys(ir.layers).map((layerId) => `${layerId}:deep`));
+  deepHistoryEntries(ir).forEach(({ layerId }) => hidden.delete(`${layerId}:deep`));
+  return frames.map((frame) => Object.freeze({
+    ...frame,
+    history: Object.freeze(Object.fromEntries(
+      Object.entries(frame.history).filter(([key]) => history && !hidden.has(key)),
+    )),
+  }));
+};
 
 export const runInterpreterTraceForIr = (
   ir: SemanticModel,
@@ -770,6 +778,7 @@ const renderFramePrinter = (ir: SemanticModel): string => {
     `    print_token(${cString(state.id)});`,
     `    printf(":%u", (unsigned)instance->state_timers[${stateIndex(state)}]);`,
   ]);
+  const deepEntries = deepHistoryEntries(ir);
   const historyPrints = (hasHistoryJunction(ir) ? layers : []).flatMap((layer) => {
     const shallow = layer.activeSlot === null
       ? null
@@ -784,29 +793,23 @@ const renderFramePrinter = (ir: SemanticModel): string => {
           `        print_token(node_id(instance->history_states[${layer.activeSlot}U]));`,
           '    }',
         ].join('\n');
-    const descendants = states.filter((state) => {
-      let current: SemanticLayer | undefined = ir.layers[state.layerId];
-      while (current) {
-        if (current.id === layer.id) return true;
-        if (current.parentStateId === null) return false;
-        current = ir.layers[ir.states[current.parentStateId].layerId];
-      }
-      return false;
-    });
-    const hasDeep = descendants.map((state) =>
-      `instance->deep_history[${layerMacro(layer)}][${stateIndex(state)}]`)
-      .join(' || ') || 'false';
-    const deep = [
+    // Printed in the order of the states, as the simulation records them.
+    const remembered = deepEntries
+      .map((entry, place) => ({ ...entry, place }))
+      .filter((entry) => entry.layerId === layer.id)
+      .sort((a, b) => ir.states[a.stateId].activityIndex - ir.states[b.stateId].activityIndex);
+    const hasDeep = remembered.map(({ place }) => `instance->deep_history[${place}U]`).join(' || ');
+    const deep = remembered.length === 0 ? null : [
       `    if (${hasDeep}) {`,
       '        printf("%s", first ? "" : ";");',
       `        print_token(${cString(layer.id)});`,
       '        printf(":deep:[");',
       '        first = false;',
       '        item_first = true;',
-      ...descendants.flatMap((state) => [
-        `        if (instance->deep_history[${layerMacro(layer)}][${stateIndex(state)}]) {`,
+      ...remembered.flatMap(({ stateId, place }) => [
+        `        if (instance->deep_history[${place}U]) {`,
         '            printf("%s", item_first ? "" : ",");',
-        `            print_token(${cString(state.id)});`,
+        `            print_token(${cString(stateId)});`,
         '            item_first = false;',
         '        }',
       ]),

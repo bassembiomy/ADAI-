@@ -13,6 +13,16 @@ For the names of your own chart (states, data, events and a ready example), open
 5. Call `App_Tick` every tick (`SM_TICK_MS`; here 10 ms).
 6. Test without a real load first. Check that a late tick brings the outputs into their safe state.
 
+How long step 1 takes: the C code is ready in seconds; almost all of the time goes into planning the unit tests, about
+half a minute for a chart with X-Bridges states and a little over a minute for one with 500 states.
+
+- The Generate C/H button shows the finished percent. Click it again to cancel.
+- **Code > Generate C/H (code only)** leaves out the unit tests and the verification documents. The C files are the same, but stand in
+  the top folder of the export instead of `production`.
+- In a chart with X-Bridges states the planning stops at a fixed amount of work, so that it ends, and so that every
+  computer gives the same files. A warning says how many transitions then have no test;
+  `verification/test_manifest.json` names them with the reason. The C code is always complete.
+
 ## 2. Files
 
 ### `production`: goes on the MCU
@@ -210,6 +220,14 @@ Without a HIL mapping and with Safety mode off, the code calls none of them and 
 If the linker reports `undefined reference to MCAL_...`, the chart needs that function: write it with the prototype in `mcal_dio.h`. `INTEGRATION_GUIDE.md` names the ones your chart needs.
 
 ## 7. Verify before you load the board
+
+**In ADIA:** after Generate C/H, press **Run tests** in the dialog of the generated code. It compiles the code with its unit tests on
+your computer, runs them and shows how many passed, or which failed and why. The result is added to the package as
+`verification/unit_test_results.md`. It needs the ADIA desktop application or the local development server, and a C compiler (on
+Windows the one that comes with ADIA, otherwise gcc or clang). The expected values come from the simulation, so a pass shows that the
+code behaves like the simulated chart, not that the chart is right.
+
+**The full check** with coverage, sanitizers, static analysis and the compiler of the MCU:
 
 From the ADIA folder:
 

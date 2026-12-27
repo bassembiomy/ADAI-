@@ -14,6 +14,7 @@ const requirementAttachments = require('./projectFiles/requirementAttachments.cj
 const { registerSysmlv2Ipc } = require('./sysmlv2Kernel/ipc.cjs');
 const { registerToolLinkIpc } = require('./toolLink/ipc.cjs');
 const { registerLibraryShelfIpc } = require('./libraryShelf/ipc.cjs');
+const { registerGeneratedTestsIpc } = require('./generatedTests/ipc.cjs');
 
 // GPU rasterization and zero-copy texture upload for smoother rendering
 app.commandLine.appendSwitch('enable-gpu-rasterization');
@@ -1783,6 +1784,13 @@ ipcMain.handle('local-llm-models', async (_, { baseUrl }) => {
 registerSysmlv2Ipc({ ipcMain, app, appDir: __dirname });
 registerToolLinkIpc({ ipcMain, app, appDir: __dirname, dialog, BrowserWindow });
 registerLibraryShelfIpc({ ipcMain, app, appDir: __dirname, dialog, BrowserWindow });
+registerGeneratedTestsIpc({
+  ipcMain, app, appDir: __dirname,
+  authorize: async () => {
+    const permission = checkPermission(await getCurrentRole(), 'codegen', 'verify');
+    return permission.allowed ? null : `Your role may not run generated code: ${permission.reason}`;
+  },
+});
 
 ipcMain.handle('sm-verify-generated-c', async (_, payload) => {
   const role = await getCurrentRole();

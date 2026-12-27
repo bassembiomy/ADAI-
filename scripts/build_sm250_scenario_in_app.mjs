@@ -7,7 +7,7 @@
  *
  * 1. npx tsx scripts/build_sm250_scenario_adia.ts  -> SM250_Scenario.draft.adia (editor operations)
  * 2. the app opens the draft, the State Machine tab is shown, Validate and Generate C/H are clicked (an error dialog,
- *    an "error" log entry or "Code generation blocked" fails the run), then the app's own Save writes SM250_Scenario.adia.
+ *    an "error" log entry or "Code generation blocked" fails the run; the generated files are waited for), then the app's own Save writes SM250_Scenario.adia.
  * Chromium comes from Playwright (PLAYWRIGHT_BROWSERS_PATH / CHROMIUM_PATH).
  */
 import { chromium } from '@playwright/test';
@@ -15,6 +15,7 @@ import { execFileSync } from 'node:child_process';
 import { rmSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { generateInApp } from './lib/generateInApp.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const DRAFT = resolve(ROOT, 'SM250_Scenario.draft.adia');
@@ -57,8 +58,7 @@ if (await page.locator('[role="alertdialog"]').count() > 0) {
 }
 
 // Generate C/H
-await page.locator('[title="Generate C/H Embedded Code"]').first().click();
-await page.waitForTimeout(30000);
+await generateInApp(page).catch((error) => fail(error.message));
 const body = await page.locator('body').innerText();
 if (/Code generation blocked/i.test(body)) await fail('Generate C/H: "Code generation blocked"');
 if (await page.locator('[role="alertdialog"]').count() > 0) {

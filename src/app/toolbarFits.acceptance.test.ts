@@ -53,6 +53,8 @@ const PRIMARY: Ctl[] = [
   { id: 'Save', selector: 'button[data-help-feature="app-save"][title="Save ADIA project (.adia)"]' },
   { id: 'Open', selector: 'button[data-help-feature="app-open"][title="Open ADIA project (.adia)"]' },
   { id: 'Help', selector: 'button[data-help-feature="app-help-open"][title="Help for this workspace (F1)"]' },
+  { id: 'SysML v1.6', selector: 'button[data-help-feature="app-language-switch"][title="Show the SysML v1.6 interface"]' },
+  { id: 'SysML v2', selector: 'button[data-help-feature="app-language-switch"][title="Show the SysML v2 interface"]' },
   { id: 'Theme', selector: 'button#adia-theme-toggle-btn[data-help-feature="app-theme"]' },
   { id: 'FPS', selector: '[data-testid="live-fps-monitor"]' },
   { id: 'T:', selector: '[data-testid="sim-time"]' },

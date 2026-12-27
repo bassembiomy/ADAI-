@@ -2,6 +2,7 @@ import { generateMISRACCode } from '../utils/stateMachineCodeGenerator';
 import type {
   SmCodegenChart,
   SmCodegenOptions,
+  SmCodegenProgress,
   SmCodegenResult,
   SmCodegenWorkerResponse,
 } from '../utils/stateMachine/smCodegenWorker';
@@ -33,6 +34,21 @@ const defaultWorkerFactory = (): Worker | null =>
 
 let nextRequestId = 1;
 
+/** The user stopped the generation; nothing was produced. */
+export class SmCodegenCancelledError extends Error {
+  constructor() {
+    super('Code generation was cancelled.');
+    this.name = 'SmCodegenCancelledError';
+  }
+}
+
+export interface SmCodegenControl {
+  /** Whole percent of the work, rising; not called when the generator runs on the main thread. */
+  onProgress?: (percent: number) => void;
+  /** Aborting ends the worker; the promise then rejects with SmCodegenCancelledError. */
+  signal?: AbortSignal;
+}
+
 /**
  * generateMISRACCode for Generate C/H, run in a web worker so the editor stays responsive. The result is that of the
  * same call on the main thread. Where no worker can be started (no Worker support, the worker script fails to load)
@@ -42,8 +58,10 @@ export const generateMISRACCodeOffThread = (
   chart: SmCodegenChart,
   options: SmCodegenOptions = {},
   workerFactory: () => Worker | null = defaultWorkerFactory,
+  { onProgress, signal }: SmCodegenControl = {},
 ): Promise<SmCodegenResult> => {
   const onMainThread = () => generateMISRACCode(chart, options);
+  if (signal?.aborted) return Promise.reject(new SmCodegenCancelledError());
   let worker: Worker | null = null;
   try {
     worker = workerFactory();
@@ -59,12 +77,19 @@ export const generateMISRACCodeOffThread = (
     const settle = (action: () => void) => {
       if (settled) return;
       settled = true;
+      signal?.removeEventListener('abort', cancel);
       active.terminate();
       action();
     };
-    active.onmessage = (event: MessageEvent<SmCodegenWorkerResponse>) => {
+    const cancel = () => settle(() => reject(new SmCodegenCancelledError()));
+    signal?.addEventListener('abort', cancel);
+    active.onmessage = (event: MessageEvent<SmCodegenWorkerResponse | SmCodegenProgress>) => {
       const response = event.data;
-      if (!response || response.requestId !== requestId) return;
+      if (settled || !response || response.requestId !== requestId) return;
+      if ('percent' in response) {
+        onProgress?.(response.percent);
+        return;
+      }
       if (response.ok) {
         settle(() => resolve(response.result));
       } else {

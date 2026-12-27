@@ -170,3 +170,11 @@
   figures from `ui/diagrams/viewContent.ts`, shared with the diagrams. Code in `src/features/sysmlv2/report/`. Acceptance: report.acceptance.test.ts,
   tests/e2e/sysmlv2/report.acceptance.spec.ts. Limits: view filters are not applied to figures; Geometry, Grid and Browser views are tables. Windows not tried.
 - 2026-12-25: report navigation as in v1 (shared `reportNavigation.ts`, v1 output byte-identical), linked figure symbols and path lines; requirements report with the v1 sections, of all requirements or of chosen views; "Generate … report" in the properties of views, viewpoints and stakeholders.
+- 2026-12-27, user request: move between the v1.6 and v2 interfaces inside the program. A switch in the toolbar (SysML v1.6 | v2), the same in every
+  project. A project holds both models; switching converts and removes nothing, Save writes both, the file opens in the interface it was saved in. Tabs of
+  state def charts close with v2 (their charts stay in the v2 model); while such a chart is simulated the change is refused. Text typed in v2 and not applied
+  is announced from v1 too. A v1 project without v2 content is saved as before. Acceptance: sysmlv2/languageSwitch.acceptance.spec.ts,
+  projectLanguage.test.ts. Limits: no conversion between the models; an older ADIA version refuses a file saved in v1 that has a v2 model.
+- 2026-12-27: the Windows gate failed on one light-mode screenshot (Requirements, 6 % different, limit 5 %): its reference image still
+  showed the header from before its redesign, and the language switch took the difference over the limit. The reference is now the
+  image of the Windows runner; the limit is unchanged.

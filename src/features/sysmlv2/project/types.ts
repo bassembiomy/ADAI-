@@ -86,10 +86,9 @@ export function modelingLanguageErrors(payload: Record<string, unknown>): string
   if (language !== undefined && language !== 'sysml-v1' && language !== 'sysml-v2') {
     return [`Field 'modelingLanguage' must be 'sysml-v1' or 'sysml-v2' (found ${JSON.stringify(language)}).`];
   }
-  if (language !== 'sysml-v2') {
-    return project === undefined ? [] : ["Field 'sysmlV2' is only allowed when 'modelingLanguage' is 'sysml-v2'."];
-  }
-  if (!isRecord(project)) return ["Field 'sysmlV2' must be an object in a SysML v2 project."];
+  if (project === undefined && language !== 'sysml-v2') return [];
+  if (language === undefined) return ["Field 'sysmlV2' needs the field 'modelingLanguage'."];
+  if (!isRecord(project)) return ["Field 'sysmlV2' must be an object with the SysML v2 model."];
   const errors: string[] = [];
   const files = project.files;
   if (!Array.isArray(files) || files.length === 0) {
@@ -125,16 +124,24 @@ export function modelingLanguageErrors(payload: Record<string, unknown>): string
   return errors;
 }
 
-/** Language and v2 content of a payload that is being opened. A file without the field is v1; bad data throws. */
+/** The language shown and the v2 content of a payload that is being opened. A file without the field is v1; bad data throws. */
 export function readProjectLanguage(payload: Record<string, unknown>): { language: ModelingLanguage; sysmlV2: SysmlV2Project } {
   const errors = modelingLanguageErrors(payload);
   if (errors.length > 0) throw new Error(errors.join(' '));
-  return payload.modelingLanguage === 'sysml-v2'
-    ? { language: 'sysml-v2', sysmlV2: payload.sysmlV2 as SysmlV2Project }
-    : { language: 'sysml-v1', sysmlV2: createDefaultSysmlV2Project() };
+  return {
+    language: payload.modelingLanguage === 'sysml-v2' ? 'sysml-v2' : 'sysml-v1',
+    sysmlV2: payload.sysmlV2 === undefined ? createDefaultSysmlV2Project() : payload.sysmlV2 as SysmlV2Project,
+  };
 }
 
-/** The fields a saved project carries. A v1 project gets only the language. */
+/** Something was modelled in SysML v2. */
+export const hasSysmlV2Content = (sysmlV2: SysmlV2Project): boolean =>
+  JSON.stringify(sysmlV2) !== JSON.stringify(createDefaultSysmlV2Project());
+
+/**
+ * The fields a saved project carries. `modelingLanguage` is the interface shown when the file opens; the v1 model is
+ * always in the file. A project shown in v1 carries its v2 model too, when it has one.
+ */
 export function languagePayloadFields(language: ModelingLanguage, sysmlV2: SysmlV2Project) {
-  return { modelingLanguage: language, sysmlV2: language === 'sysml-v2' ? sysmlV2 : undefined };
+  return { modelingLanguage: language, sysmlV2: language === 'sysml-v2' || hasSysmlV2Content(sysmlV2) ? sysmlV2 : undefined };
 }

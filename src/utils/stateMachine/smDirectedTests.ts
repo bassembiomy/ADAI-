@@ -143,6 +143,8 @@ export const directedCases = (ir: SemanticModel, modelId: string, sources: Direc
   // A chart that cannot latch a fault while it runs has no test for one behind the wake-up.
   const reactsToFaults = /SM_Execute_Layer_\d+\(instance\);\n\s*if \(instance->error_status != SM_ERR_NONE\)/.test(sources.core);
   const traced = sources.core.includes('void SM_SetTraceSink(');
+  // A chart without any action has a trace sink, but nothing that writes to it.
+  const emits = sources.core.includes('void SM_Trace_Emit(');
   const afterFault = faultConfiguration(ir);
   const stores = guardedStores(sources.userLogic);
   const cases: SMTestCase[] = [];
@@ -443,7 +445,8 @@ export const directedCases = (ir: SemanticModel, modelId: string, sources: Direc
       ...(endsAtFault ? { helpers: ['inject' as const] } : {}),
       lines: [
         'ADIA_Instance_t instance;', '(void)SM_Init(&instance);', '#ifdef SM_TRACE_ENABLED', 'SM_SetTraceSink(NULL, NULL);',
-        'SM_SetTraceSink(&instance, NULL);', 'SM_Trace_Emit(NULL, "none");', 'SM_Trace_Emit(&instance, "none");',
+        'SM_SetTraceSink(&instance, NULL);',
+        ...(emits ? ['SM_Trace_Emit(NULL, "none");', 'SM_Trace_Emit(&instance, "none");'] : []),
         'ADIA_AssertU32((uint32_t)SM_ERR_NONE, (uint32_t)SM_GetError(&instance), "error after tracing", __FILE__, (unsigned long)__LINE__);',
         // A latched fault ends the trace: the sink, which would replace the error, is not called.
         ...(endsAtFault ? [
@@ -452,7 +455,7 @@ export const directedCases = (ir: SemanticModel, modelId: string, sources: Direc
         ] : []),
         '#endif',
       ],
-    }], null, 'SM_Trace_Emit');
+    }], null, emits ? 'SM_Trace_Emit' : 'SM_SetTraceSink');
   }
   return cases;
 };

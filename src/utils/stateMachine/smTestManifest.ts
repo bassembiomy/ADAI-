@@ -79,8 +79,8 @@ export type SMTestExpectation =
   | { kind: 'mcal-call'; functionName: string; channel?: number; value?: unknown; order?: number }
   | { kind: 'mcal-call-count'; functionName: string; count: number }
   | { kind: 'watchdog-kicks'; count: number }
-  /** Exact value of a numeric variable (the interpreter's), within a relative tolerance for real types. */
-  | { kind: 'number'; variableId: string; value: number }
+  /** Exact value of a numeric variable (the interpreter's), within a relative tolerance for real types (1e-6 unless given). */
+  | { kind: 'number'; variableId: string; value: number; tolerance?: number }
   /** Actions of the last wake-up, in order (checked in SM_TRACE_ENABLED builds). */
   | { kind: 'trace'; labels: readonly string[] };
 
