@@ -5,6 +5,7 @@ import path from 'path';
 import { sysmlv2Kernel } from './vite-plugins/sysmlv2Kernel';
 import { toolLink } from './vite-plugins/toolLink';
 import { libraryShelf } from './vite-plugins/libraryShelf';
+import { generatedTests } from './vite-plugins/generatedTests';
 
 const isProfiling = process.env.VITE_PROFILE === 'true';
 
@@ -27,7 +28,7 @@ function getPackageName(id: string): string | null {
 
 export default defineConfig({
   base: './',
-  plugins: [react(), sysmlv2Kernel(), toolLink(), libraryShelf()],
+  plugins: [react(), sysmlv2Kernel(), toolLink(), libraryShelf(), generatedTests()],
   resolve: {
     alias: [
       ...(isProfiling

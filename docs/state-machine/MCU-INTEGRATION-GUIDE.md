@@ -221,6 +221,14 @@ If the linker reports `undefined reference to MCAL_...`, the chart needs that fu
 
 ## 7. Verify before you load the board
 
+**In ADIA:** after Generate C/H, press **Run tests** in the dialog of the generated code. It compiles the code with its unit tests on
+your computer, runs them and shows how many passed, or which failed and why. The result is added to the package as
+`verification/unit_test_results.md`. It needs the ADIA desktop application or the local development server, and a C compiler (on
+Windows the one that comes with ADIA, otherwise gcc or clang). The expected values come from the simulation, so a pass shows that the
+code behaves like the simulated chart, not that the chart is right.
+
+**The full check** with coverage, sanitizers, static analysis and the compiler of the MCU:
+
 From the ADIA folder:
 
 ```bash

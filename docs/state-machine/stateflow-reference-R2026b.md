@@ -200,7 +200,7 @@ state Stateflow starts with 0.5 (one step of the rate), ADIA with 0, because D12
 now removed (item 2), and the values of Stateflow are a test (`xbStateMachineAlignment.test.ts`, 3b). The 500-state script was also run
 again: 40 modules same, 66,800 values; its output does not show which version of the script ran.
 
-## The C of Embedded Coder (2026-12-27, not run in MATLAB yet)
+## The C of Embedded Coder (2026-12-27, not compared yet)
 
 `scripts/matlab/adia_embedded_coder_compare.m` draws the 500-state chart again, generates C from it with Embedded Coder (`ert.tlc`, once
 for the computer and once for an ARM Cortex-M with portable word sizes), compiles it and the C of ADIA with the same compiler, and
@@ -215,3 +215,8 @@ Embedded Coder and the code it generates can only be checked in MATLAB.
 Measured on the way, for the C of ADIA (Cortex-M4, `arm-none-eabi-gcc`): the instance of this chart takes 84,752 bytes of RAM, of which
 80,160 are `deep_history[160][501]`, one byte per layer and state. The array exists only in charts with a deep history junction
 (`BLDC_Fan_Inverter` has none: 5,492 bytes; `SM250_Scenario`: 17,688 bytes, 15,060 of them this array). Not changed.
+
+**First run in MATLAB (R2026b Update 2, MATLAB Online):** the C of ADIA, compiled there with gcc, gives the stored values: 167 same, 0
+different. Embedded Coder has no license there, so nothing was compared with it. The script now takes the code of Simulink Coder
+(`grt.tlc`) when only Embedded Coder is missing: the same chart code with less optimization, run on the computer and generated for
+the Cortex-M without running it.

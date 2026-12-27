@@ -87,6 +87,8 @@ import { FunctionsPanel } from './components/statemachine/FunctionsPanel';
 import { TruthTableEditor } from './components/statemachine/TruthTableEditor';
 import { FunctionCanvas } from './components/statemachine/FunctionCanvas';
 import { generateMISRACCodeOffThread, SmCodegenCancelledError } from './services/smCodegenWorkerClient';
+import { hasGeneratedTests, renderTestResults, RESULTS_FILE, runGeneratedTests, type GeneratedTestsReply } from './services/generatedTestsClient';
+import { GeneratedTestsPanel } from './components/GeneratedTestsPanel';
 import { generateAutosarSwc, toAutosarSwcName } from './utils/stateMachine/autosar/autosarSwcGenerator';
 import { buildAutosarReportSection } from './utils/stateMachine/autosar/autosarReport';
 import { applyAutostartEdit, canTransitionBeInternal, findPartiallyParallelRegions, findUnreachableStates, partiallyParallelRegionMessage } from './utils/stateMachine/smOrthogonalRegions';
@@ -1240,6 +1242,7 @@ const CodeGenerationDialog = ({
   codegenWarnings,
   generationLog,
   onClose,
+  onTestResults,
   addError
 }: {
   files: { name: string; content: string }[];
@@ -1247,8 +1250,29 @@ const CodeGenerationDialog = ({
   codegenWarnings: string[];
   generationLog: string[];
   onClose: () => void;
+  onTestResults: (content: string) => void;
   addError: (type: 'error' | 'warning' | 'info', message: string) => void;
 }) => {
+  const [testReply, setTestReply] = useState<GeneratedTestsReply | null>(null);
+  const [testsRunning, setTestsRunning] = useState(false);
+  const testRunRef = useRef<AbortController | null>(null);
+  useEffect(() => () => testRunRef.current?.abort(), []);
+  const canTest = hasGeneratedTests(files);
+  const toggleTests = async () => {
+    if (testRunRef.current) {
+      testRunRef.current.abort();
+      return;
+    }
+    const run = new AbortController();
+    testRunRef.current = run;
+    setTestsRunning(true);
+    setTestReply(null);
+    const reply = await runGeneratedTests(files, run.signal);
+    testRunRef.current = null;
+    setTestsRunning(false);
+    setTestReply(reply);
+    if (reply.compiler && reply.code !== 'CANCELLED') onTestResults(renderTestResults(reply, files, new Date()));
+  };
   const [size, setSize] = useState({ width: 800, height: Math.min(700, window.innerHeight * 0.9) });
   const [isResizingModal, setIsResizingModal] = useState(false);
   const [activeFile, setActiveFile] = useState(files.length > 0 ? files[0].name : '');
@@ -1313,6 +1337,7 @@ const CodeGenerationDialog = ({
         ) : (
           <div className="space-y-5">
             <div>
+              <GeneratedTestsPanel running={testsRunning} reply={testReply} />
               <div className="flex gap-2 mb-2 overflow-x-auto pb-2">
                 {files.map(f => (
                   <button data-help-feature="app-code-file" data-help-source="src/App.tsx" key={f.name} onClick={() => setActiveFile(f.name)} className={`px-3 py-1 text-xs rounded border ${activeFile === f.name ? 'bg-[#f97316] text-black border-[#f97316]' : 'bg-[#1a1a1a] text-[#888] border-[#333]'}`}>
@@ -1378,6 +1403,17 @@ const CodeGenerationDialog = ({
         >
           Close
         </Button>
+        {codegenErrors.length === 0 && files.length > 0 && (
+          <Button data-help-feature="app-code-tests" data-help-source="src/App.tsx"
+            variant="outline"
+            onClick={() => void toggleTests()}
+            disabled={!canTest}
+            title={canTest ? 'Compile the generated C with its unit tests on this computer and run them' : 'This package has no unit tests. Generate C/H creates them.'}
+            className="w-32 border-[#f97316] text-[#f97316] hover:bg-orange-500/10 hover:text-[#f97316] disabled:opacity-50"
+          >
+            {testsRunning ? 'Cancel tests' : 'Run tests'}
+          </Button>
+        )}
         {codegenErrors.length === 0 && files.length > 0 && (
           <Button data-help-feature="app-code-download" data-help-source="src/App.tsx"
             onClick={async () => {
@@ -19965,6 +20001,7 @@ const ADIA = () => {
               codegenWarnings={codegenWarnings}
               generationLog={generationLog}
               onClose={() => setShowCodegenDialog(false)}
+              onTestResults={content => setGeneratedFiles(prev => [...prev.filter(f => f.name !== RESULTS_FILE), { name: RESULTS_FILE, content }])}
               addError={addError}
             />
           </div>

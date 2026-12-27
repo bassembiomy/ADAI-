@@ -1,9 +1,10 @@
 function adia_embedded_coder_compare()
-% The C code of ADIA against the C code of Embedded Coder, back to back, for one chart with 500 states.
+% The C code of ADIA against the C code of Embedded Coder (or Simulink Coder), back to back, for one chart with 500 states.
 %
 % How to run: put this file in a folder you can write to, make it the current folder, type  adia_embedded_coder_compare
 % Needs MATLAB, Simulink, Stateflow, Fixed-Point Designer, MATLAB Coder, Simulink Coder, Embedded Coder and a C compiler
-% that mex can use (check with: mex -setup C). No other file is needed. It takes several minutes.
+% that mex can use (check with: mex -setup C). Without Embedded Coder it takes the code of Simulink Coder (grt.tlc) instead:
+% the same chart code with less optimization. No other file is needed. It takes several minutes.
 %
 % What it does:
 %   1. unpacks the C code that ADIA generated from SM500_Showcase.adia (it is stored in this file),
@@ -41,6 +42,13 @@ function adia_embedded_coder_compare()
     sides{end + 1} = adia;
 
     missing = missing_products();
+    coder = 'Embedded Coder';
+    if isequal(missing, {'Embedded Coder'})
+        coder = 'Simulink Coder';
+        missing = {};
+        text = [text sprintf('Embedded Coder is not installed or has no license: the C is from Simulink Coder (grt.tlc).\n')];
+    end
+    embedded = strcmp(coder, 'Embedded Coder');
     if isempty(missing)
         fprintf('2 of 4: drawing the chart with %d states ...\n', size(state_rows(), 1));
         mdl = 'adia_ec_host';
@@ -58,7 +66,7 @@ function adia_embedded_coder_compare()
         catch err
             drawn = [full_message(err) stop_log(log)];
         end
-        targets = {'adia_ec_host', 'Embedded Coder, this computer'; 'adia_ec_mcu', 'Embedded Coder, ARM Cortex-M'};
+        targets = {'adia_ec_host', [coder ', this computer']; 'adia_ec_mcu', [coder ', ARM Cortex-M']};
         for k = 1:2
             fprintf('%d of 4: %s: generating, compiling and running ...\n', k + 2, targets{k, 2});
             side = empty_side(targets{k, 2});
@@ -70,7 +78,7 @@ function adia_embedded_coder_compare()
                         save_system(mdl, fullfile(work, [targets{k, 1} '.slx']));
                         mdl = targets{k, 1};
                     end
-                    side.notes = configure(mdl, k == 2);
+                    side.notes = configure(mdl, k == 2, embedded);
                     log = start_log();
                     [folder, shared] = generate_code(mdl);
                     stop_log(log);
@@ -81,12 +89,17 @@ function adia_embedded_coder_compare()
                     end
                     header = fileread(fullfile(folder, [mdl '.h']));
                     side.functions = entry_points(header, '^extern void \w+\(');
-                    write_side(mdl, header, folder, fullfile(work, 'adia'));
-                    options = {};
-                    if k == 2
-                        options = {'-DPORTABLE_WORDSIZES'};
+                    [side.files, side.lines] = measure(sources_of(folder, shared));
+                    if k == 2 && ~embedded
+                        side.message = 'generated for its size only, Simulink Coder has no portable word sizes to run it here';
+                    else
+                        write_side(mdl, header, folder, fullfile(work, 'adia'));
+                        options = {};
+                        if k == 2
+                            options = {'-DPORTABLE_WORDSIZES'};
+                        end
+                        side = run_side(side, folder, options, shared);
                     end
-                    side = run_side(side, folder, options, shared);
                 catch err
                     side.message = [full_message(err) stop_log(log)];
                 end
@@ -160,8 +173,12 @@ function draw_model(mdl)
     end
 end
 
-function notes = configure(mdl, mcu)
-    set_param(mdl, 'SystemTargetFile', 'ert.tlc');
+function notes = configure(mdl, mcu, embedded)
+    if embedded
+        set_param(mdl, 'SystemTargetFile', 'ert.tlc');
+    else
+        set_param(mdl, 'SystemTargetFile', 'grt.tlc');
+    end
     if mcu
         devices = {'ARM Compatible->ARM Cortex-M', 'ARM Compatible->ARM Cortex'};
     elseif ispc
@@ -185,10 +202,11 @@ function notes = configure(mdl, mcu)
     end
     notes = {['device: ' get_param(mdl, 'ProdHWDeviceType')]};
     options = {'ProdEqTarget', 'on'; 'GenCodeOnly', 'on'; 'GenerateReport', 'off'; 'LaunchReport', 'off'; ...
-        'CodeInterfacePackaging', 'Nonreusable function'; 'GenerateSampleERTMain', 'off'; 'MatFileLogging', 'off'; ...
-        'IncludeMdlTerminateFcn', 'off'; 'UtilityFuncGeneration', 'Auto'; 'PortableWordSizes', 'off'; 'SaveOutput', 'off'; 'SaveTime', 'off'; 'SaveState', 'off'};
-    if mcu
-        options{strcmp(options(:, 1), 'PortableWordSizes'), 2} = 'on';
+        'CodeInterfacePackaging', 'Nonreusable function'; 'DefaultParameterBehavior', 'Inlined'; 'MatFileLogging', 'off'; ...
+        'UtilityFuncGeneration', 'Auto'; 'SaveOutput', 'off'; 'SaveTime', 'off'; 'SaveState', 'off'};
+    if embedded
+        portable = {'off', 'on'};
+        options = [options; {'GenerateSampleERTMain', 'off'; 'IncludeMdlTerminateFcn', 'off'; 'PortableWordSizes', portable{1 + mcu}}];
     end
     for k = 1:size(options, 1)
         try
@@ -263,21 +281,37 @@ function field = field_of(header, port)
 end
 
 % ---- compiling and running
+function paths = sources_of(folder, shared)
+    paths = {};
+    names = {'ert_main.c', 'grt_main.c', 'rt_main.c'};
+    for place = {folder, shared}
+        if ~isempty(place{1})
+            list = dir(fullfile(place{1}, '*.c'));
+            more = setdiff({list.name}, names);
+            names = [names, more]; %#ok<AGROW>
+            paths = [paths, cellfun(@(name) fullfile(place{1}, name), more, 'UniformOutput', false)]; %#ok<AGROW>
+        end
+    end
+end
+
 function side = run_side(side, folder, options, shared)
-    list = dir(fullfile(folder, '*.c'));
-    names = setdiff({list.name}, {'ert_main.c'});
-    paths = cellfun(@(name) fullfile(folder, name), names, 'UniformOutput', false);
+    paths = sources_of(folder, shared);
+    [side.files, side.lines] = measure(paths);
     include = {['-I' folder]};
     if ~isempty(shared)
-        more = dir(fullfile(shared, '*.c'));
-        more = setdiff({more.name}, names);
-        paths = [paths, cellfun(@(name) fullfile(shared, name), more, 'UniformOutput', false)];
         include{end + 1} = ['-I' shared];
     end
-    if exist(fullfile(matlabroot, 'simulink', 'include'), 'dir')
-        include{end + 1} = ['-I' fullfile(matlabroot, 'simulink', 'include')];
+    own = {fullfile('simulink', 'include'), fullfile('rtw', 'c', 'src'), fullfile('rtw', 'c', 'src', 'ext_mode', 'common')};
+    for k = 1:numel(own)
+        if exist(fullfile(matlabroot, own{k}), 'dir')
+            include{end + 1} = ['-I' fullfile(matlabroot, own{k})]; %#ok<AGROW>
+        end
     end
-    [side.files, side.lines] = measure(paths);
+    logging = fullfile(matlabroot, 'rtw', 'c', 'src', 'rt_logging.c');
+    texts = cellfun(@fileread, paths, 'UniformOutput', false);
+    if any(~cellfun('isempty', strfind(texts, 'rt_StartDataLogging'))) && exist(logging, 'file')
+        paths{end + 1} = logging;
+    end
     [~, name] = fileparts(folder);
     gate = ['gate_' name];
     here = fileparts(folder);
@@ -341,7 +375,7 @@ function text = report(sides)
             text = [text sprintf('RESULT %s: NOT RUN: %s\n', side.name, side.message)]; %#ok<AGROW>
             continue
         end
-        [same, lines] = compare(side.values, adia.values, 'Embedded Coder', 'ADIA');
+        [same, lines] = compare(side.values, adia.values, strtok(side.name, ','), 'ADIA');
         text = [text sprintf('RESULT %s against ADIA C: %d same, %d different; %d values compared\n%s', side.name, same, numel(lines), ...
             numel(side.values), listed(lines))]; %#ok<AGROW>
     end
