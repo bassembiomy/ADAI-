@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { generateMISRACCode } from '../utils/stateMachineCodeGenerator';
 import { flatOrFixture, hybridXBridgesFixture } from '../utils/stateMachine/smFixtures';
 import { handleSmCodegenRequest, type SmCodegenChart } from '../utils/stateMachine/smCodegenWorker';
-import { generateMISRACCodeOffThread } from './smCodegenWorkerClient';
+import { generateMISRACCodeOffThread, SmCodegenCancelledError } from './smCodegenWorkerClient';
 
 /** Stand-in for a module worker: structured-clones the message (as postMessage does) and runs the worker handler. */
 class FakeWorker {
@@ -13,11 +13,13 @@ class FakeWorker {
   postMessage(message: unknown) {
     const copy = structuredClone(message) as Parameters<typeof handleSmCodegenRequest>[0];
     setTimeout(() => {
+      if (this.terminated) return;
       if (this.mode === 'fail-to-load') {
         this.onerror?.(new Event('error'));
         return;
       }
-      this.onmessage?.({ data: structuredClone(handleSmCodegenRequest(copy)) } as MessageEvent);
+      this.onmessage?.({ data: structuredClone(handleSmCodegenRequest(copy,
+        (progress) => this.onmessage?.({ data: structuredClone(progress) } as MessageEvent))) } as MessageEvent);
     }, 0);
   }
   terminate() { this.terminated = true; }
@@ -72,5 +74,27 @@ describe('generateMISRACCodeOffThread (Generate C/H in a web worker)', () => {
     order.push('caller continues');
     await pending;
     expect(order).toEqual(['caller continues', 'generated']);
+  });
+
+  it('reports whole percents, each once and rising, before the result', async () => {
+    const percents: number[] = [];
+    await generateMISRACCodeOffThread(hybridXBridgesFixture() as never, {}, () => new FakeWorker() as never, { onProgress: (percent) => percents.push(percent) });
+    expect(percents.length).toBeGreaterThan(1);
+    percents.forEach((percent, index) => {
+      expect(Number.isInteger(percent)).toBe(true);
+      expect(percent).toBeGreaterThan(percents[index - 1] ?? 0);
+    });
+    expect(percents[percents.length - 1]).toBeLessThan(100);
+  });
+
+  it('cancelling ends the worker, rejects, and does not generate on the main thread', async () => {
+    const abort = new AbortController();
+    let worker: FakeWorker | undefined;
+    const pending = generateMISRACCodeOffThread(flatOrFixture() as never, {}, () => (worker = new FakeWorker()) as never, { signal: abort.signal });
+    abort.abort();
+    await expect(pending).rejects.toBeInstanceOf(SmCodegenCancelledError);
+    expect(worker!.terminated).toBe(true);
+    await expect(generateMISRACCodeOffThread(flatOrFixture() as never, {}, () => { throw new Error('not asked for'); }, { signal: abort.signal }))
+      .rejects.toBeInstanceOf(SmCodegenCancelledError);
   });
 });

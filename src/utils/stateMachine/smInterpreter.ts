@@ -70,7 +70,14 @@ export interface SemanticRuntime {
   flowLimit?: number;
   /** Test support: called where the generated code calls its trace sink after an action. */
   afterAction?: () => void;
+  /** Set by the unit-test planner, which reads only the actions of a frame: the rest of the frame stays empty. */
+  actionsOnly?: boolean;
+  /** Set by the unit-test planner, whose work is limited: every evaluated operation counts. */
+  work?: { spent: number };
 }
+
+/** One evaluated operation in the work of a plan, as a share of one evaluated X-Bridges block. */
+const OPERATION_WORK = 0.125;
 
 interface StepContext {
   runtime: SemanticRuntime;
@@ -219,6 +226,7 @@ export const evaluateExpression = (
   stateId?: string,
 ): number | boolean => {
   if (expression.kind === 'literal') return expression.value;
+  if (runtime.work !== undefined) runtime.work.spent += OPERATION_WORK;
   if (usesFixedPoint(runtime.ir) && (expression.kind === 'binary' || expression.kind === 'unary' || expression.kind === 'call')) {
     const inIntegers = evaluateInIntegers(runtime, expression, stateId);
     if (inIntegers !== undefined) return inIntegers;
@@ -334,6 +342,7 @@ const typedExact = (runtime: SemanticRuntime, node: ExpressionNode, stateId: str
 
 /** The stored integer and fraction of an integer, fixed-point or boolean expression. */
 const evaluateExact = (runtime: SemanticRuntime, node: ExpressionNode, stateId: string | undefined): Exact => {
+  if (runtime.work !== undefined) runtime.work.spent += OPERATION_WORK;
   const kind = kindOf(node, runtime.ir.variables);
   const of = (child: ExpressionNode): TypedExact => typedExact(runtime, child, stateId);
   if (kind.kind === 'fixed') {
@@ -1352,6 +1361,13 @@ const createTraceFrame = (
   elapsedMs: number,
 ): SemanticTraceFrame => {
   const { runtime } = context;
+  if (runtime.actionsOnly === true) {
+    return {
+      sequence: runtime.traceSequence++, elapsedMs, activeStateIds: [], actions: [...context.actions], data: {},
+      stateTimersMs: {}, history: {}, xBridges: {}, error: errorText(runtime.error), mappedOutputs: {},
+      ioEffects: { safeOutputsApplied: 0, watchdogKicks: 0 },
+    };
+  }
   const activeStateIds = orderedStates(runtime.ir)
     .filter((state) => runtime.stateActive[state.activityIndex])
     .map((state) => state.id);

@@ -74,7 +74,7 @@ import {
   type VerificationEvidence,
 } from './smReports';
 import { renderHostSmokeHarness } from './smHostHarness';
-import { buildSMTestManifest } from './smTestPlanBuilder';
+import { buildSMTestManifest, transitionsLeftOut } from './smTestPlanBuilder';
 import { renderSMCTestPackage } from './smCTestSuiteRenderer';
 import { renderIntegrationGuide } from './smIntegrationGuide';
 import { renderWorkProducts } from './smWorkProducts';
@@ -107,6 +107,8 @@ export interface CGeneratorOptions {
    * every other file are those of the same call without this option.
    */
   diagnosticsOnly?: boolean;
+  /** Called with the finished share (0 to 1) of planning the unit tests, which is nearly all of the time. */
+  onProgress?: (share: number) => void;
 }
 
 
@@ -3886,8 +3888,8 @@ const receiverLatches = (ir: SemanticModel, receiverId: string): boolean => {
     }));
 };
 
-const testManifest = (ir: SemanticModel, helpers: readonly string[], directedFor: readonly GeneratedCFile[] | null): SMTestManifest => {
-  const manifest = buildSMTestManifest(ir, { arithmeticHelpers: helpers });
+const testManifest = (ir: SemanticModel, helpers: readonly string[], directedFor: readonly GeneratedCFile[] | null, onProgress?: (share: number) => void): SMTestManifest => {
+  const manifest = buildSMTestManifest(ir, { arithmeticHelpers: helpers, onProgress });
   if (directedFor === null) return manifest;
   const source = (name: string): string => directedFor.find((file) => file.name === name)?.content ?? '';
   const added = directedCases(ir, manifest.modelId, { core: source('sm_core.c'), userLogic: source('sm_user_logic.c') });
@@ -4029,14 +4031,12 @@ const generateCArtifactsUnguarded = (
   ].filter((file) => /\.(?:c|h|cpp|ino)$/i.test(file.name));
 
   if (options.includeVerificationPackage) {
-    const testPackage = options.diagnosticsOnly === true
-      ? []
-      : renderSMCTestPackage(ir, testManifest(ir, helpers, options.directedTests !== true ? null
-        : usesNewOperators(ir)
-          ? withoutSettledFaultTests(implementationFiles, usesRangeErrors(ir) || usesArrays(ir), usesArrays(ir))
-          : implementationFiles), {
-        standard: ir.verification.cStandard,
-      });
+    const manifest = options.diagnosticsOnly === true ? null : testManifest(ir, helpers, options.directedTests !== true ? null
+      : usesNewOperators(ir)
+        ? withoutSettledFaultTests(implementationFiles, usesRangeErrors(ir) || usesArrays(ir), usesArrays(ir))
+        : implementationFiles, options.onProgress);
+    const testPackage = manifest === null ? [] : renderSMCTestPackage(ir, manifest, { standard: ir.verification.cStandard });
+    const leftOut = manifest === null ? [] : transitionsLeftOut(manifest);
 
     const productionFiles: GeneratedCFile[] = implementationFiles.map((file) => ({
       name: `production/${file.name}`,
@@ -4067,7 +4067,9 @@ const generateCArtifactsUnguarded = (
     return {
       files: packageFiles,
       errors: [],
-      warnings: [],
+      warnings: leftOut.length === 0 ? [] : [
+        `[TESTS] The work limit for planning unit tests was reached: ${leftOut.length} of ${Object.keys(ir.transitions).length} transitions have no generated test that fires them. The C code itself is complete; verification/test_manifest.json names them.`,
+      ],
     };
   }
 

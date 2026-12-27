@@ -13,6 +13,16 @@ For the names of your own chart (states, data, events and a ready example), open
 5. Call `App_Tick` every tick (`SM_TICK_MS`; here 10 ms).
 6. Test without a real load first. Check that a late tick brings the outputs into their safe state.
 
+How long step 1 takes: the C code is ready in seconds; almost all of the time goes into planning the unit tests, about
+half a minute for a chart with X-Bridges states and a little over a minute for one with 500 states.
+
+- The Generate C/H button shows the finished percent. Click it again to cancel.
+- **Code > Generate C/H (code only)** leaves out the unit tests and the verification documents. The C files are the same, but stand in
+  the top folder of the export instead of `production`.
+- In a chart with X-Bridges states the planning stops at a fixed amount of work, so that it ends, and so that every
+  computer gives the same files. A warning says how many transitions then have no test;
+  `verification/test_manifest.json` names them with the reason. The C code is always complete.
+
 ## 2. Files
 
 ### `production`: goes on the MCU

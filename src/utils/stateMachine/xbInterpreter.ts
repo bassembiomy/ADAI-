@@ -45,10 +45,11 @@ export interface XBRuntime {
   heldInputs?: ReadonlyMap<string, readonly (readonly XBScalar[])[]>;
 }
 
+/** What an operation held before it was evaluated. The values are never changed in place, so they are not copied. */
 interface XBSnapshot {
-  readonly signals: Record<string, XBScalar[]>;
-  readonly storedIntegers: Record<string, Array<number | null>>;
-  readonly stateSlots: Record<string, XBScalar[]>;
+  readonly signals: ReadonlyArray<XBScalar[] | undefined>;
+  readonly storedIntegers: ReadonlyArray<Array<number | null> | undefined>;
+  readonly stateSlots: ReadonlyArray<XBScalar[] | undefined>;
 }
 
 const defaultValue = (type: XBNumericType): XBScalar =>
@@ -259,6 +260,23 @@ export const createXBRuntime = (ir: XBSemanticModel): XBRuntime => {
   return runtime;
 };
 
+const copyArrays = <T>(record: Readonly<Record<string, T[]>>): Record<string, T[]> => {
+  const out: Record<string, T[]> = {};
+  for (const key of Object.keys(record)) out[key] = [...record[key]];
+  return out;
+};
+
+/** A second runtime in the same state; the model is shared, it is never changed. */
+export const cloneXBRuntime = (runtime: XBRuntime): XBRuntime => ({
+  ...runtime,
+  signals: copyArrays(runtime.signals),
+  storedIntegers: copyArrays(runtime.storedIntegers),
+  stateSlots: copyArrays(runtime.stateSlots),
+  scheduleCounters: { ...runtime.scheduleCounters },
+  operationFaults: Object.fromEntries(Object.entries(runtime.operationFaults).map(([id, fault]) => [id, { ...fault }])),
+  numericFaults: runtime.numericFaults.map((item) => ({ ...item })),
+});
+
 export const enterXBState = (runtime: XBRuntime): void => {
   if (runtime.ir.policy.memory === 'reset') resetStorage(runtime);
 };
@@ -344,30 +362,43 @@ const snapshotOperation = (
   runtime: XBRuntime,
   operation: XBSemanticOperation,
 ): XBSnapshot => ({
-  signals: Object.fromEntries(operation.outputSignalIds.map((signalId) => [
-    signalId, [...(runtime.signals[signalId] ?? [])],
-  ])),
-  storedIntegers: Object.fromEntries(operation.outputSignalIds.map((signalId) => [
-    signalId, [...(runtime.storedIntegers[signalId] ?? [])],
-  ])),
-  stateSlots: Object.fromEntries((operation.state?.slots ?? []).map((slot) => [
-    slot.id, [...(runtime.stateSlots[slot.id] ?? slot.initialValues)],
-  ])),
+  signals: operation.outputSignalIds.map((signalId) => runtime.signals[signalId]),
+  storedIntegers: operation.outputSignalIds.map((signalId) => runtime.storedIntegers[signalId]),
+  stateSlots: (operation.state?.slots ?? []).map((slot) => runtime.stateSlots[slot.id]),
 });
 
+const restoreOperation = (runtime: XBRuntime, operation: XBSemanticOperation, snapshot: XBSnapshot): void => {
+  operation.outputSignalIds.forEach((signalId, index) => {
+    runtime.signals[signalId] = [...(snapshot.signals[index] ?? [])];
+    runtime.storedIntegers[signalId] = [...(snapshot.storedIntegers[index] ?? [])];
+  });
+  (operation.state?.slots ?? []).forEach((slot, index) => {
+    runtime.stateSlots[slot.id] = [...(snapshot.stateSlots[index] ?? slot.initialValues)];
+  });
+};
+
+type FaultContract = NonNullable<XBSemanticOperation['numericFault']>;
+const faultContracts = new WeakMap<XBSemanticOperation, FaultContract>();
 const operationFaultContract = (
   runtime: XBRuntime,
   operation: XBSemanticOperation,
-): NonNullable<XBSemanticOperation['numericFault']> => operation.numericFault ?? {
-  fallback: operation.stateful ? 'previous-value' : 'zero',
-  errorSignalId: operation.outputSignalIds.find((signalId) => {
-    const portId = runtime.ir.signals[signalId]?.portId;
-    return (portId === 'error' && operation.type !== 'PID_CONTROLLER') || (
-      portId === 'e'
-      && operation.type !== 'DATA_TYPE_CONVERSION'
-      && operation.type !== 'NUMERIC_REPRESENTATION'
-    );
-  }) ?? null,
+): FaultContract => {
+  let contract = operation.numericFault ?? faultContracts.get(operation);
+  if (contract === undefined || contract === null) {
+    contract = {
+      fallback: operation.stateful ? 'previous-value' : 'zero',
+      errorSignalId: operation.outputSignalIds.find((signalId) => {
+        const portId = runtime.ir.signals[signalId]?.portId;
+        return (portId === 'error' && operation.type !== 'PID_CONTROLLER') || (
+          portId === 'e'
+          && operation.type !== 'DATA_TYPE_CONVERSION'
+          && operation.type !== 'NUMERIC_REPRESENTATION'
+        );
+      }) ?? null,
+    };
+    faultContracts.set(operation, contract);
+  }
+  return contract;
 };
 
 const recordOperationFault = (
@@ -382,9 +413,7 @@ const recordOperationFault = (
   runtime.numericFaults.push({ operationId: operation.id, fault });
   const contract = operationFaultContract(runtime, operation);
   if (contract.fallback === 'previous-value' && snapshot !== null) {
-    Object.assign(runtime.signals, snapshot.signals);
-    Object.assign(runtime.storedIntegers, snapshot.storedIntegers);
-    Object.assign(runtime.stateSlots, snapshot.stateSlots);
+    restoreOperation(runtime, operation, snapshot);
   }
   for (const signalId of operation.outputSignalIds) {
     const signal = runtime.ir.signals[signalId];

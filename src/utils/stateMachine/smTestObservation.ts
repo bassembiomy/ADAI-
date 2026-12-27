@@ -1,21 +1,12 @@
 import { allStateActions } from './smStateActions';
-import { variableValue } from './smOperatorWalk';
 /**
  * Full observation of a driven test case: after its last operation everything the reference interpreter knows is
  * compared (configuration, state timers, variables, latched fault and, in SM_TRACE_ENABLED builds, the actions of the
  * last wake-up), so that a lost action, a timer that does not restart or a lost fault reaction fails a test.
  */
-import { checkedReferences, readData, referenceVariable, targetReferences, writeData } from './smArrays';
-import {
-  createRuntime,
-  dispatchRuntime,
-  initializeRuntime,
-  stepRuntime,
-  type SemanticRuntime,
-  configureRuntime,
-  forceStateTimer,
-  runStateAction,
-} from './smInterpreter';
+import { checkedReferences, readData, referenceVariable, targetReferences } from './smArrays';
+import type { SemanticRuntime } from './smInterpreter';
+import { hasDiagrams, replaySequence } from './smPlanSimulation';
 import type { SemanticModel } from './smSemanticModel';
 import { variablesOf } from './smTestDrivePlanner';
 import type { SMTestCase, SMTestExpectation, SMTestOperation } from './smTestManifest';
@@ -56,61 +47,45 @@ export const replayOperations = (ir: SemanticModel, operations: readonly SMTestO
 const replayed = new WeakMap<SemanticModel, WeakMap<readonly SMTestOperation[], SMObserved | null>>();
 
 const replay = (ir: SemanticModel, operations: readonly SMTestOperation[]): SMObserved | null => {
-  const runtime = createRuntime(ir);
-  const activeNow = () => new Set(
-    Object.values(ir.states).filter((state) => runtime.stateActive[state.activityIndex]).map((state) => state.id),
+  const result = replaySequence(ir, operations);
+  if (result === null) return null;
+  const { runtime, previousActive, previousData, actions } = result;
+  const idsOf = (active: readonly boolean[]): ReadonlySet<string> => new Set(
+    Object.values(ir.states).filter((state) => active[state.activityIndex]).map((state) => state.id),
   );
-  let previous: ReadonlySet<string> = new Set();
-  let previousData: Record<string, number | boolean> = {};
-  let actions: readonly string[] | null = null;
-  try {
-    for (let index = 0; index < operations.length; index += 1) {
-      const op = operations[index];
-      if (index === operations.length - 1) {
-        previous = activeNow();
-        previousData = { ...runtime.data };
-      }
-      actions = null;
-      if (op.kind === 'init') initializeRuntime(runtime);
-      else if (op.kind === 'step') actions = stepRuntime(runtime, op.deltaMs ?? ir.tickMs).actions;
-      else if (op.kind === 'repeat-step') {
-        for (let cycle = 0; cycle < op.cycles; cycle += 1) actions = stepRuntime(runtime, op.deltaMs ?? ir.tickMs).actions;
-      } else if (op.kind === 'set-variable') writeData(runtime.data, op.variableId, variableValue(op.value));
-      else if (op.kind === 'set-flow-limit') runtime.flowLimit = op.limit;
-      else if (op.kind === 'set-timer') {
-        const state = ir.states[op.stateId];
-        if (state === undefined) return null;
-        forceStateTimer(runtime, state.id, op.valueMs);
-      } else if (op.kind === 'configure') configureRuntime(runtime, op.stateIds);
-      else if (op.kind === 'call-action') actions = runStateAction(runtime, op.stateId, op.suffix);
-      else if (op.kind === 'dispatch-event') actions = dispatchRuntime(runtime, op.eventEnum).actions;
-      else if (op.kind === 'set-history') runtime.historySlots[op.slot] = op.stateId;
-      else if (op.kind === 'set-deep-history') {
-        const remembered = new Set(runtime.deepHistory[op.layerId] ?? []);
-        if (op.active) remembered.add(op.stateId);
-        else remembered.delete(op.stateId);
-        runtime.deepHistory[op.layerId] = [...remembered];
-      } else return null;
-    }
-  } catch {
-    return null;
-  }
-  return { runtime, active: activeNow(), previous, previousData, actions };
+  return { runtime, active: idsOf(runtime.stateActive), previous: idsOf(previousActive), previousData, actions };
 };
 
 const MAX_REPLAYED_CYCLES = 20000;
 
+/** Rounding of one single-precision operation, relative to the value. */
+const SINGLE_EPSILON = 2 ** -23;
+
 export const createCaseStrengthener = (ir: SemanticModel) => {
   const states = Object.values(ir.states).sort((a, b) => a.activityIndex - b.activityIndex);
-    const inputs = new Set(ir.ioMappings.filter((m) => m.direction === 'read').map((m) => m.variableId));
+  const inputs = new Set(ir.ioMappings.filter((m) => m.direction === 'read').map((m) => m.variableId));
   const large = states.length > ALL_STATES_LIMIT;
   const blockOutputs = new Set(states.flatMap((s) => (s.xBridges?.mappings ?? [])
     .flatMap((mapping) => (mapping.direction === 'out' ? [mapping.variableId] : []))));
+
+  const diagrams = hasDiagrams(ir);
+  /**
+   * The integrators and filters of a diagram carry the rounding of every step on, and the C code rounds each
+   * single-precision operation where the interpreter rounds the result: after n steps the two may differ by the n - 1
+   * roundings carried on.
+   */
+  const toleranceOf = (variableId: string, value: number, cycles: number): { tolerance?: number } => {
+    const type = referenceVariable(ir.variables, variableId)?.type;
+    if (!diagrams || (type !== 'float' && type !== 'single' && type !== 'double')) return {};
+    const carried = SINGLE_EPSILON * (cycles - 1) * Math.max(1, Math.abs(value));
+    return carried > Math.max(1e-9, Math.abs(value) * 1e-6) ? { tolerance: Number(carried.toPrecision(2)) } : {};
+  };
 
   return (testCase: SMTestCase): SMTestCase => {
     if (testCase.applicability.status !== 'applicable' || testCase.operations[0]?.kind !== 'init') return testCase;
     // A very long run (timer saturation) keeps its own checks: replaying it would dominate the generation time.
     const cycles = testCase.operations.reduce((n, op) => n + (op.kind === 'repeat-step' ? op.cycles : 0), 0);
+    const wakeUps = cycles + testCase.operations.filter((op) => op.kind === 'step' || op.kind === 'dispatch-event').length;
     if (cycles > MAX_REPLAYED_CYCLES) return testCase;
     let operations = testCase.operations;
     const last = operations[operations.length - 1];
@@ -153,7 +128,8 @@ export const createCaseStrengthener = (ir: SemanticModel) => {
       }
       if (observed.actions !== null) added.push({ kind: 'trace', labels: observed.actions });
     }
-    return { ...testCase, operations, expectations: [...expectations, ...added] };
+    const compared = [...expectations, ...added].map((e) => (e.kind === 'number' ? { ...e, ...toleranceOf(e.variableId, e.value, wakeUps) } : e));
+    return { ...testCase, operations, expectations: compared };
   };
 };
 

@@ -45,6 +45,7 @@ import {
   type SMTestSuite,
   type SMTestTraceability,
 } from './smTestManifest';
+import { startPlan } from './smPlanSimulation';
 import { ALL_STATES_LIMIT, createCaseStrengthener, createValuePresetter, replayOperations } from './smTestObservation';
 
 const evaluateLiteralExpression = (expr: ExpressionNode): number | boolean | null => {
@@ -119,7 +120,23 @@ const firstContradiction = (
 export interface SMTestPlanOptions {
   /** Guarded arithmetic helpers the generated core defines. */
   readonly arithmeticHelpers?: readonly string[];
+  /** Evaluated blocks the plan may cost (tests only; default PLAN_WORK_LIMIT). */
+  readonly workLimit?: number;
+  /** Called with the finished share of the plan, 0 to 1. */
+  readonly onProgress?: (share: number) => void;
 }
+
+/** Finished share of a plan after the driving sequences, the extra vectors and the operator walk (rounded). */
+const DRIVES_DONE = 0.7;
+const EXTRAS_DONE = 0.8;
+const CASES_DONE = 0.9;
+
+const WORK_LIMIT_REASON = 'Not automatically covered: the work limit for planning the tests of this chart was reached';
+
+/** Transitions whose firing no generated test drives because the work limit was reached first. */
+export const transitionsLeftOut = (manifest: SMTestManifest): readonly string[] =>
+  [...new Set(manifest.cases.flatMap((item) => (item.applicability.status === 'not-applicable'
+    && item.applicability.reason.startsWith(WORK_LIMIT_REASON) && item.id.endsWith('-TRUE') ? item.traceability.transitionIds : [])))];
 
 const collectActionVariables = (node: ExpressionNode, out: Set<string>): void => {
   nodeReferences(node).forEach((reference) => out.add(reference));
@@ -144,6 +161,14 @@ const inputValues = (ir: SemanticModel, input: SemanticModel['variables'][string
 
 export const buildSMTestManifest = (ir: SemanticModel, options: SMTestPlanOptions = {}): SMTestManifest => {
   const helpers = options.arithmeticHelpers ?? [];
+  const report = options.onProgress ?? ((): void => undefined);
+  const meter = startPlan(ir, options.workLimit);
+  /** Extra vectors are left out once the work limit is reached. */
+  const spentUp = (): boolean => {
+    if (meter.spent < meter.limit) return false;
+    meter.limited = true;
+    return true;
+  };
   const modelId = (ir as any).id ?? (ir as any).modelId ?? 'state_machine';
   const modelHash = ir.modelHash ?? '0000000000000000';
 
@@ -309,6 +334,7 @@ export const buildSMTestManifest = (ir: SemanticModel, options: SMTestPlanOption
     const label = `Transition from ${src ? src.name : srcName} to ${dst ? dst.name : dstName}`;
     const driven = planner.driveTransition(t);
     drives.set(t.id, driven);
+    report(DRIVES_DONE * drives.size / sortedTransitions.length);
     const trigger = t.eventEnum !== undefined
       ? 'event'
       : t.changeIndex !== undefined ? 'change' : (t.temporalThresholdMs ?? 0) > 0 ? 'time' : 'plain';
@@ -360,7 +386,9 @@ export const buildSMTestManifest = (ir: SemanticModel, options: SMTestPlanOption
       sourceExpectation = { kind: 'inactive-state', stateId: src.id };
     }
     if (sourceExpectation !== null) trueExpectations.splice(sourceExpectationAt, 0, sourceExpectation);
-    const trueApplicability: SMApplicability = driven.trueOps === null
+    const trueApplicability: SMApplicability = driven.limited
+      ? notApplicable(`${WORK_LIMIT_REASON} before a sequence that fires this transition was found.`)
+      : driven.trueOps === null
       ? notApplicable('Not automatically covered: no sequence of operations makes the reference interpreter fire this transition (a higher-priority transition shadows it, or its guard cannot be satisfied).')
       : oracleVerdict(trueOps, trueExpectations);
     if (trueApplicability.status === 'applicable' && trueOracle !== null) {
@@ -411,7 +439,9 @@ export const buildSMTestManifest = (ir: SemanticModel, options: SMTestPlanOption
       });
     }
     let falseOps: SMTestOperation[] = [];
-    let falseApplicability: SMApplicability = notApplicable('Not automatically covered: no sequence of operations keeps this transition from firing while its source stays active.');
+    let falseApplicability: SMApplicability = notApplicable(driven.limited
+      ? `${WORK_LIMIT_REASON} before a sequence that blocks this transition was found.`
+      : 'Not automatically covered: no sequence of operations keeps this transition from firing while its source stays active.');
     for (const candidate of driven.falseCandidates) {
       const verdict = oracleVerdict(candidate, falseExpectations);
       if (verdict.status === 'applicable') {
@@ -491,12 +521,16 @@ export const buildSMTestManifest = (ir: SemanticModel, options: SMTestPlanOption
     for (const action of actions) actionExpressions(action).forEach((value) => collectActionVariables(value, actionVariables));
   }
   const presetValues = createValuePresetter(ir);
+  let extended = 0;
   const stateName = (stateId: string): string =>
     toCIdentifier(ir.states[stateId]?.id ?? stateId).toUpperCase();
   for (const t of sortedTransitions) {
     const driven = drives.get(t.id)!;
     const base = `${stateName(t.sourceStateId)}-${stateName(t.destinationStateId)}-${toCIdentifier(t.id).toUpperCase()}`;
     const watched = [t.sourceStateId, t.destinationStateId];
+    extended += 1;
+    report(DRIVES_DONE + (EXTRAS_DONE - DRIVES_DONE) * extended / sortedTransitions.length);
+    if (spentUp()) continue;
     driven.conditionDrives.forEach((operations, index) => {
       const expectations = observed(operations, watched);
       if (expectations !== null) {
@@ -660,6 +694,7 @@ export const buildSMTestManifest = (ir: SemanticModel, options: SMTestPlanOption
   contractCase('SM-TC-IO-CONTRACT', 'io', 'Input, output and safe output mapping', ioContract(ir), 'TEST-IO-004',
     ['SM_ReadInputs', 'SM_WriteOutputs', 'SM_ApplySafeOutputs']);
 
+  report(CASES_DONE);
   // 3. Actions Suite
   // An entry / exit / during case drives the model so that the LAST operation runs the action (the interpreter reports
   // `entry:` / `exit:` / `during:` labels per frame): into the state for entry, out of it for exit.
@@ -1254,11 +1289,16 @@ export const buildSMTestManifest = (ir: SemanticModel, options: SMTestPlanOption
     }
   }
 
+  const strengthen = createCaseStrengthener(ir);
+  const strengthened = cases.map((testCase, index) => {
+    report(CASES_DONE + (1 - CASES_DONE) * index / cases.length);
+    return strengthen(testCase);
+  });
   return {
     schemaVersion: 1,
     modelId,
     modelHash,
     verification: ir.verification,
-    cases: sortSMTestCases(cases.map(createCaseStrengthener(ir))),
+    cases: sortSMTestCases(strengthened),
   };
 };

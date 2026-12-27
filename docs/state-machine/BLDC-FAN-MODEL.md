@@ -59,7 +59,13 @@ Test run of 18.5 s: start, speed step 400 to 550 rpm, load gust, undervoltage, c
 
 - The ADIA simulation, the compiled C and an independent set of plain equations agree within the tolerances
   (`src/utils/stateMachine/bldcFan.acceptance.test.ts`). All three faults occur.
-- Validate, Generate C/H and Save succeed in the unmodified app.
+- Validate and Save succeed in the unmodified app. Generate C/H did not: an earlier version of this page said so, but
+  the check only waited 30 s and did not look for the files; the button was still working after 26 minutes. Since
+  2026-12-27 it finishes in the built app: 29 s with the unit tests, 1.4 s for the C code only (4-core Linux
+  machine).
+- The generated unit tests compile with gcc and pass. They fire 25 of the 28 transitions; Drive to Fault (T02), Wait to
+  Integrate and Integrate to Blank have no test of their own, because the work limit was reached first
+  ([MCU-INTEGRATION-GUIDE.md](MCU-INTEGRATION-GUIDE.md), section 1).
 - MATLAB R2026b Update 2, run by the user on 2026-12-26: 24 signals same, 0 different. The 17 mode changes, 6 fault
   changes and 456 sector changes come in the same order, at most 1 ms apart. Simulink and the plain equations in double
   agree to the digits printed (speed: 5e-5 rpm). ADIA computes in single; its largest speed difference is 1.75 rpm.

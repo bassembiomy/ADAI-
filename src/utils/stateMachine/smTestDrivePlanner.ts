@@ -4,13 +4,13 @@ import { nodeReferences, referenceVariable, singleReference, splitReference, wri
 import { expressionChildren, expressionNodes, type ExpressionNode } from './smExpressions';
 import {
   coerceSemanticValue,
-  createRuntime,
-  dispatchRuntime,
   forceStateTimer,
   initializeRuntime,
-  stepRuntime,
   type SemanticRuntime,
 } from './smInterpreter';
+import {
+  cloneRuntime, createWaitStore, planDispatch, shareMeter, hasDiagrams, planMeterOf, planRuntime, planStep, replaySequence, sequenceKey, storeSequence, type PlanWait, type WaitFrame,
+} from './smPlanSimulation';
 import type { SemanticModel, SemanticTransition } from './smSemanticModel';
 import type { SMTestOperation } from './smTestManifest';
 import { independencePairs } from './smCoverageCases';
@@ -34,12 +34,14 @@ export interface FireAttempt {
   readonly ops: SMTestOperation[];
   readonly runtime: SemanticRuntime;
   /** Action labels of the frame of the last operation. */
-  readonly actions: string[];
+  readonly actions: readonly string[];
   /** Number of trailing operations that deliver the trigger (the rest is setup, guard values and prefix). */
   readonly triggerLength: number;
 }
 
 export interface TransitionDrive {
+  /** The work limit of the plan ended the search before a sequence was found. */
+  readonly limited: boolean;
   readonly trueOps: SMTestOperation[] | null;
   readonly trueTriggerLength: number;
   /** Candidate FALSE sequences in order of preference; the caller keeps the first the interpreter accepts. */
@@ -50,6 +52,16 @@ export interface TransitionDrive {
   readonly boundaryDrives: SMTestOperation[][];
 }
 
+/** Shares of the work of a plan (PLAN_WORK_LIMIT): the search for configurations; that and the transitions. */
+const QUICK_SHARE = 0.25;
+const EXPLORE_SHARE = 0.45;
+const DRIVE_SHARE = 0.8;
+/** Configurations a chart with diagrams explores once every transition has a sequence. */
+const ENOUGH_NODES = 12;
+const MAX_SIBLING_CHECKS = 20;
+/** How often the search uses the same transition of such a chart to reach further configurations. */
+const FIRINGS_EXPLORED = 3;
+const QUICK_PREFIXES = 4;
 const MAX_DEPTH = 14;
 const MAX_NODES = 400;
 const MAX_MOVE_EVALUATIONS = 30000;
@@ -66,22 +78,7 @@ const PLAIN_TICKS = 3;
 const BLOCK_TICKS = 2500;
 const MAX_FALSE_CANDIDATES = 10;
 
-export const cloneRuntime = (rt: SemanticRuntime): SemanticRuntime => ({
-  ...rt,
-  data: { ...rt.data },
-  activeSlots: [...rt.activeSlots],
-  stateActive: [...rt.stateActive],
-  stateTimersMs: [...rt.stateTimersMs],
-  historySlots: [...rt.historySlots],
-  deepHistory: structuredClone(rt.deepHistory),
-  xBridgesByStateId: structuredClone(rt.xBridgesByStateId),
-  error: rt.error === null ? null : { ...rt.error },
-  changePrev: [...rt.changePrev],
-  changeEdge: [...rt.changeEdge],
-  everyPhases: [...rt.everyPhases],
-  watchedPrevious: { ...rt.watchedPrevious },
-  watchedCurrent: { ...rt.watchedCurrent },
-});
+export { cloneRuntime };
 
 export const variablesOf = (node: ExpressionNode | undefined, out = new Set<string>()): Set<string> => {
   if (node === undefined) return out;
@@ -225,19 +222,19 @@ export const createDrivePlanner = (ir: SemanticModel) => {
 
   // ---- interpreter plumbing -------------------------------------------------------------------------------------
   /** Applies one operation to the runtime; returns the action labels of the frame it produced (null: no frame). */
-  const apply = (rt: SemanticRuntime, op: SMTestOperation): string[] | null => {
+  const apply = (rt: SemanticRuntime, op: SMTestOperation): readonly string[] | null => {
     if (op.kind === 'init') return initializeRuntime(rt).actions;
-    if (op.kind === 'step') return stepRuntime(rt, op.deltaMs ?? tick).actions;
+    if (op.kind === 'step') return planStep(rt, op.deltaMs ?? tick);
     if (op.kind === 'repeat-step') {
-      let actions: string[] = [];
-      for (let i = 0; i < op.cycles; i += 1) actions = stepRuntime(rt, op.deltaMs ?? tick).actions;
+      let actions: readonly string[] = [];
+      for (let i = 0; i < op.cycles; i += 1) actions = planStep(rt, op.deltaMs ?? tick);
       return actions;
     }
     if (op.kind === 'set-variable') {
       writeData(rt.data, op.variableId, op.value as Value);
       return null;
     }
-    if (op.kind === 'dispatch-event') return dispatchRuntime(rt, op.eventEnum).actions;
+    if (op.kind === 'dispatch-event') return planDispatch(rt, op.eventEnum);
     if (op.kind === 'set-timer') {
       const state = ir.states[op.stateId];
       if (state !== undefined) forceStateTimer(rt, state.id, op.valueMs);
@@ -315,15 +312,19 @@ export const createDrivePlanner = (ir: SemanticModel) => {
     return 'plain';
   };
 
-  interface Snapshot { readonly active: ReadonlySet<string>; readonly timers: readonly number[] }
-  const snapshot = (rt: SemanticRuntime): Snapshot => ({ active: activeIds(rt), timers: [...rt.stateTimersMs] });
+  interface Snapshot { readonly active: ReadonlySet<string> }
+  const snapshot = (rt: SemanticRuntime): Snapshot => ({ active: activeIds(rt) });
   type Verdict = 'yes' | 'no' | 'unknown';
   /**
    * Did `t` fire in the frame that took `before` to `rt`? The interpreter labels a transition in the frame only when it
    * has actions; one without actions is recognised by what it does to the configuration (source left, timer reset).
    * A transition that changes nothing observable (internal, no actions) is `unknown`.
    */
-  const judge = (t: SemanticTransition, before: Snapshot, rt: SemanticRuntime, actions: readonly string[]): Verdict => {
+  const judge = (t: SemanticTransition, before: Snapshot, rt: SemanticRuntime, actions: readonly string[]): Verdict =>
+    judgeFrame(t, before, () => activeIds(rt), (index) => rt.stateTimersMs[index] === 0, actions);
+  const judgeFrame = (
+    t: SemanticTransition, before: Snapshot, activeAfter: () => ReadonlySet<string>, restarted: (activityIndex: number) => boolean, actions: readonly string[],
+  ): Verdict => {
     if (actions.includes(firedLabel(t))) return 'yes';
     if (t.sourceKind === 'junction') {
       // A branch the route backtracked from leaves no label; its entry transition having run is all that shows.
@@ -335,7 +336,7 @@ export const createDrivePlanner = (ir: SemanticModel) => {
     const src = ir.states[origin.sourceStateId];
     if (src === undefined) return 'unknown';
     if (!before.active.has(src.id)) return 'no';
-    const after = activeIds(rt);
+    const after = activeAfter();
     if (t.sourceKind === 'junction' || t.destinationKind === 'junction') return after.has(src.id) ? 'no' : 'yes';
     if (t.kind === 'internal-action' || t.kind === 'inner') return 'unknown';
     if (t.destinationStateId !== src.id) {
@@ -343,7 +344,7 @@ export const createDrivePlanner = (ir: SemanticModel) => {
       if (dst === undefined) return after.has(src.id) ? 'no' : 'yes';
       return before.active.has(dst.id) ? (after.has(src.id) ? 'no' : 'yes') : (after.has(dst.id) ? 'yes' : 'no');
     }
-    return rt.stateTimersMs[src.activityIndex] === 0 ? 'yes' : 'no';
+    return restarted(src.activityIndex) ? 'yes' : 'no';
   };
 
   const run = (node: DriveNode, ops: readonly SMTestOperation[]): { rt: SemanticRuntime; ok: boolean } => {
@@ -355,6 +356,112 @@ export const createDrivePlanner = (ir: SemanticModel) => {
       return { rt, ok: false };
     }
     return { rt, ok: rt.error === null };
+  };
+
+  // ---- waiting in a chart with diagrams: every state is simulated once, whatever waits for it ---------------------------
+  const meter = planMeterOf(ir);
+  const costly = hasDiagrams(ir);
+  /** The search stops at a share of the work, so that enough is left for what it found. */
+  let allowance = meter.limit * EXPLORE_SHARE;
+  const spentUp = (): boolean => {
+    if (meter.spent < allowance) return false;
+    meter.limited = true;
+    return true;
+  };
+  const NONE_RESTARTED: ReadonlySet<number> = new Set();
+  const knownSets = new Map<string, ReadonlySet<string>>();
+  const knownFrames = new Map<string, WaitFrame>();
+  const frameOf = (rt: SemanticRuntime, actions: readonly string[]): WaitFrame => {
+    const configuration = rt.stateActive.map((active) => (active ? 1 : 0)).join('');
+    const zero = rt.stateTimersMs.flatMap((ms, index) => (ms === 0 ? [index] : []));
+    const key = `${configuration}|${zero.join()}|${actions.join()}`;
+    let frame = knownFrames.get(key);
+    if (frame === undefined) {
+      const active = knownSets.get(configuration) ?? activeIds(rt);
+      knownSets.set(configuration, active);
+      frame = { active, restarted: zero.length === 0 ? NONE_RESTARTED : new Set(zero), actions };
+      knownFrames.set(key, frame);
+    }
+    return frame;
+  };
+  const waitFrom = createWaitStore(tick, frameOf);
+  interface Waited { readonly k: number; readonly actions: readonly string[]; readonly runtime: SemanticRuntime; readonly beforeLast: SemanticRuntime }
+  /** The sequence a wait belongs to: the state it starts from and the values set there. */
+  interface Origin { readonly node: DriveNode; readonly assignment: ReadonlyArray<[string, Value]> }
+  /**
+   * What happens while the machine is simulated anyway: the shortest sequence seen that fires each transition. In a chart
+   * with parallel states most transitions answer to another one of the same tick, and no value of their own fires them.
+   */
+  interface Seen { readonly attempt: FireAttempt; readonly origin: Origin; readonly length: number }
+  const seenFiring = new Map<string, Seen>();
+  const siblingChecks = new Map<string, number>();
+  const firedIn = new Map<ReadonlySet<string>, Map<WaitFrame, readonly SemanticTransition[]>>();
+  const stateSourced = Object.values(ir.transitions).filter((t) => t.sourceKind === 'state' && ir.states[t.sourceStateId] !== undefined);
+  const lengthOf = (ops: readonly SMTestOperation[]): number => ops.reduce((n, op) => n + (op.kind === 'repeat-step' ? op.cycles : 1), 0);
+  const watch = (origin: Origin, before: Snapshot, frame: WaitFrame, k: number, waitedTo: () => Waited): void => {
+    let known = firedIn.get(before.active);
+    if (known === undefined) firedIn.set(before.active, known = new Map());
+    let fired = known.get(frame);
+    if (fired === undefined) {
+      fired = stateSourced.filter((t) => judgeFrame(t, before, () => frame.active, (index) => frame.restarted.has(index), frame.actions) === 'yes');
+      known.set(frame, fired);
+    }
+    const newLabels = frame.actions.some((label) => (label.startsWith('entry:') || label.startsWith('exit:')) && !labelEdges.has(label));
+    if (fired.length === 0 && !newLabels) return;
+    const length = lengthOf(origin.node.ops) + origin.assignment.length + k;
+    let attempt: FireAttempt | undefined;
+    const current = (): FireAttempt => (attempt ??= waitedAttempt(origin.node, setOps(origin.assignment), waitedTo())!);
+    if (newLabels) recordLabels(current().ops, frame.actions);
+    for (const t of fired) {
+      const earlier = seenFiring.get(t.id);
+      if (earlier !== undefined && earlier.length <= length) continue;
+      if (!frame.actions.includes(firedLabel(t))) {
+        const checks = siblingChecks.get(t.id) ?? 0;
+        if (checks >= MAX_SIBLING_CHECKS) continue;
+        siblingChecks.set(t.id, checks + 1);
+        if (firedBySibling(t, current())) continue;
+      }
+      seenFiring.set(t.id, { attempt: current(), origin, length });
+    }
+  };
+  /** Runs up to `ticks` ticks from `start` (changed by it) until `accepts` takes a frame. */
+  const waitUntil = (
+    origin: Origin, start: SemanticRuntime, ticks: number, accepts: (before: Snapshot, frame: WaitFrame, k: number) => boolean,
+  ): Waited | null => {
+    let before: Snapshot = frameOf(start, []);
+    const untouched = cloneRuntime(start);
+    const first = frameOf(start, planStep(start, tick));
+    if (start.error !== null) return null;
+    watch(origin, before, first, 1, () => ({ k: 1, actions: first.actions, runtime: cloneRuntime(start), beforeLast: untouched }));
+    if (accepts(before, first, 1)) return { k: 1, actions: first.actions, runtime: start, beforeLast: untouched };
+    if (ticks === 1) return null;
+    const wait: PlanWait = waitFrom(start);
+    before = first;
+    for (let k = 2; k <= ticks; k += 1) {
+      if (k % 50 === 0 && spentUp()) return null;
+      const frame = wait.frame(k - 1);
+      if (frame === undefined) return null;
+      const waited = (): Waited => ({ k, actions: frame.actions, runtime: wait.runtime(k - 1), beforeLast: wait.runtime(k - 2) });
+      watch(origin, before, frame, k, waited);
+      if (accepts(before, frame, k)) return waited();
+      before = frame;
+    }
+    return null;
+  };
+  /** The state before the last wake-up of an attempt found by waiting. */
+  const beforeLastOf = new WeakMap<FireAttempt, SemanticRuntime>();
+  const waitedAttempt = (node: DriveNode, sets: readonly SMTestOperation[], waited: Waited | null): FireAttempt | null => {
+    if (waited === null) return null;
+    const { k, actions, runtime } = waited;
+    const head = [...node.ops, ...sets];
+    const ops: SMTestOperation[] = [...head, k === 1 ? { kind: 'step', deltaMs: tick } : { kind: 'repeat-step', cycles: k, deltaMs: tick }];
+    if (k > 1) {
+      storeSequence(ir, sequenceKey([...head, { kind: 'repeat-step', cycles: k - 1, deltaMs: tick }]), waited.beforeLast);
+      storeSequence(ir, sequenceKey(ops), runtime);
+    }
+    const attempt: FireAttempt = { ops, triggerLength: 1, runtime, actions };
+    beforeLastOf.set(attempt, waited.beforeLast);
+    return attempt;
   };
 
   /**
@@ -385,6 +492,12 @@ export const createDrivePlanner = (ir: SemanticModel) => {
       if (shape === 'time') {
         for (const op of sets) apply(rt, op);
         const limit = Math.ceil((root.temporalThresholdMs ?? 0) / tick) + 3;
+        if (costly) {
+          return waitedAttempt(node, sets, waitUntil({ node, assignment }, rt, limit, (before, frame, k) => {
+            const verdict = judgeFrame(t, before, () => frame.active, (index) => frame.restarted.has(index), frame.actions);
+            return verdict === 'yes' || (verdict === 'unknown' && k >= limit - 3);
+          }));
+        }
         for (let k = 1; k <= limit; k += 1) {
           const before = snapshot(rt);
           const actions = apply(rt, step) ?? [];
@@ -413,7 +526,11 @@ export const createDrivePlanner = (ir: SemanticModel) => {
       for (const op of sets) apply(rt, op);
       // A guard on a block output only holds once the block has computed it: allow a few ticks.
       const limitMs = temporalLimitOf(t.guard);
-      const ticks = readsBlockOutput(t) ? BLOCK_TICKS : PLAIN_TICKS + Math.min(BLOCK_TICKS, Math.ceil(limitMs / tick));
+      const ticks = readsBlockOutput(t) && !quickSearch ? BLOCK_TICKS : PLAIN_TICKS + Math.min(BLOCK_TICKS, Math.ceil(limitMs / tick));
+      if (costly) {
+        return waitedAttempt(node, sets, waitUntil({ node, assignment }, rt, ticks,
+          (before, frame) => judgeFrame(t, before, () => frame.active, (index) => frame.restarted.has(index), frame.actions) !== 'no'));
+      }
       for (let k = 1; k <= ticks; k += 1) {
         const before = snapshot(rt);
         const actions = apply(rt, step) ?? [];
@@ -473,44 +590,64 @@ export const createDrivePlanner = (ir: SemanticModel) => {
     return [...vars].sort();
   };
 
+  let quickSearch = false;
+  const seenKeys = new Set<string>();
+  const perActive = new Map<string, number>();
+  const registerNode = (ops: readonly SMTestOperation[], rt: SemanticRuntime): void => {
+    const key = configurationKey(rt);
+    if (seenKeys.has(key)) return;
+    const activeKey = key.split('#')[0];
+    if ((perActive.get(activeKey) ?? 0) >= NODES_PER_CONFIGURATION) return;
+    seenKeys.add(key);
+    perActive.set(activeKey, (perActive.get(activeKey) ?? 0) + 1);
+    nodes.push({ ops, runtime: rt, active: activeIds(rt) });
+    storeSequence(ir, sequenceKey(ops), rt);
+  };
   /** Moves of the reachability search: one transition fired the way a test fires it (guard, trigger), per source. */
   const explore = (): void => {
     if (explored) return;
     explored = true;
-    const root = createRuntime(ir);
+    const root = planRuntime(ir);
     const initActions = initializeRuntime(root).actions;
     const initOps: SMTestOperation[] = [{ kind: 'init' }];
     recordLabels(initOps, initActions);
-    const seen = new Set<string>();
-    const perActive = new Map<string, number>();
-    const register = (ops: readonly SMTestOperation[], rt: SemanticRuntime): void => {
-      const key = configurationKey(rt);
-      if (seen.has(key)) return;
-      const activeKey = key.split('#')[0];
-      if ((perActive.get(activeKey) ?? 0) >= NODES_PER_CONFIGURATION) return;
-      seen.add(key);
-      perActive.set(activeKey, (perActive.get(activeKey) ?? 0) + 1);
-      nodes.push({ ops, runtime: rt, active: activeIds(rt) });
-    };
-    register(initOps, root);
-    const stateTransitions = Object.values(ir.transitions).filter((t) => t.sourceKind === 'state' && ir.states[t.sourceStateId] !== undefined);
+    registerNode(initOps, root);
     const plans = new Map<string, Array<Array<[string, Value]>>>();
+    // A chart with diagrams is searched twice: first what answers at once, then what a block or a timer takes long for.
+    const found = new Map<string, number>();
+    for (const quick of costly ? [true, false] : [false]) {
+      quickSearch = quick;
+      allowance = meter.limit * (quick ? QUICK_SHARE : EXPLORE_SHARE);
+      search(quick, plans, found);
+      quickSearch = false;
+    }
+  };
+  const search = (quick: boolean, plans: Map<string, Array<Array<[string, Value]>>>, found: Map<string, number>): void => {
+    const register = registerNode;
     for (let head = 0; head < nodes.length && nodes.length < MAX_NODES; head += 1) {
       const node = nodes[head];
+      // Every transition has a sequence and there are configurations to choose from: more of them cost more than they show.
+      if (costly && head >= ENOUGH_NODES && stateSourced.every((t) => seenFiring.has(t.id))) return;
       if (node.ops.length >= MAX_DEPTH * 4) continue;
-      const accept = (ops: SMTestOperation[], rt: SemanticRuntime, actions: string[]) => {
+      const accept = (ops: SMTestOperation[], rt: SemanticRuntime, actions: readonly string[]) => {
         recordLabels(ops, actions);
         register(ops, rt);
       };
       // plain ticks and event wake-ups
       const simple: SMTestOperation[][] = [[{ kind: 'step', deltaMs: tick }]];
-      for (const cycles of thresholds) if (cycles > 1) simple.push([{ kind: 'repeat-step', cycles, deltaMs: tick }]);
+      if (!quick) for (const cycles of thresholds) if (cycles > 1) simple.push([{ kind: 'repeat-step', cycles, deltaMs: tick }]);
       for (const e of events) simple.push([{ kind: 'dispatch-event', eventEnum: e }]);
       for (const move of simple) {
-        if (evaluations >= MAX_MOVE_EVALUATIONS) return;
+        if (evaluations >= MAX_MOVE_EVALUATIONS || spentUp()) return;
         evaluations += 1;
         const rt = cloneRuntime(node.runtime);
-        let actions: string[] = [];
+        if (costly && move[0].kind !== 'dispatch-event') {
+          const cycles = move[0].kind === 'repeat-step' ? move[0].cycles : 1;
+          const waited = waitUntil({ node, assignment: [] }, rt, cycles, (_before, _frame, k) => k === cycles);
+          if (waited !== null) accept([...node.ops, ...move], waited.runtime, waited.actions);
+          continue;
+        }
+        let actions: readonly string[] = [];
         try {
           for (const op of move) actions = apply(rt, op) ?? actions;
         } catch {
@@ -519,9 +656,10 @@ export const createDrivePlanner = (ir: SemanticModel) => {
         if (rt.error === null) accept([...node.ops, ...move], rt, actions);
       }
       // each transition out of an active state, fired with the first guard assignment the interpreter accepts
-      for (const t of stateTransitions) {
+      for (const t of stateSourced) {
         if (t.kind === 'internal-action') continue;
         if (!node.active.has(t.sourceStateId)) continue;
+        if (costly && (found.get(t.id) ?? 0) >= FIRINGS_EXPLORED) continue;
         if (evaluations >= MAX_MOVE_EVALUATIONS) return;
         let all = plans.get(t.id);
         if (all === undefined) {
@@ -532,10 +670,11 @@ export const createDrivePlanner = (ir: SemanticModel) => {
         let done = false;
         for (const off of offs) {
           for (const assignment of all) {
-            if (evaluations >= MAX_MOVE_EVALUATIONS) return;
+            if (evaluations >= MAX_MOVE_EVALUATIONS || spentUp()) return;
             const attempt = fire(t, t, node, assignment, off);
             if (attempt !== null) {
               accept(attempt.ops, attempt.runtime, attempt.actions);
+              found.set(t.id, (found.get(t.id) ?? 0) + 1);
               done = true;
               break;
             }
@@ -564,8 +703,21 @@ export const createDrivePlanner = (ir: SemanticModel) => {
       },
     };
     evaluations += 1;
-    const rt = createRuntime(marked);
-    let last: string[] = [];
+    const beforeLast = beforeLastOf.get(attempt);
+    if (beforeLast !== undefined) {
+      // Only the last frame is asked about: the marked model starts right before it.
+      shareMeter(ir, marked);
+      const rt: SemanticRuntime = { ...cloneRuntime(beforeLast), ir: marked };
+      rt.data[MARKER] = false;
+      try {
+        const labels = planStep(rt, tick);
+        return rt.error === null && !labels.includes(firedLabel(t));
+      } catch {
+        return false;
+      }
+    }
+    const rt = planRuntime(marked);
+    let last: readonly string[] = [];
     try {
       for (const op of attempt.ops) last = apply(rt, op) ?? last;
     } catch {
@@ -627,7 +779,11 @@ export const createDrivePlanner = (ir: SemanticModel) => {
 
   /** Active configuration after `ops` from a fresh instance; null when the sequence faults. */
   const outcome = (ops: readonly SMTestOperation[]): string | null => {
-    const rt = createRuntime(ir);
+    if (costly) {
+      const result = replaySequence(ir, ops);
+      return result === null || result.runtime.error !== null ? null : [...activeIds(result.runtime)].join('|');
+    }
+    const rt = planRuntime(ir);
     try {
       for (const op of ops) apply(rt, op);
     } catch {
@@ -678,29 +834,52 @@ export const createDrivePlanner = (ir: SemanticModel) => {
     return out;
   };
 
-  const driveTransition =(t: SemanticTransition): TransitionDrive => {
+  let undriven = Object.keys(ir.transitions).length;
+  const driveTransition = (t: SemanticTransition): TransitionDrive => {
+    explore();
+    // An equal share of the work that is left; what a transition does not use goes to the next ones.
+    allowance = meter.spent + (meter.limit * DRIVE_SHARE - meter.spent) / Math.max(1, undriven);
+    undriven -= 1;
+    let stopped = false;
     const root = rootOf(t);
     const variableIds = chainVariables(t);
     const waitsForBlock = shapeOf(root) === 'plain' && readsBlockOutput(t);
     const all = waitsForBlock ? assignmentsOver(variableIds).slice(0, 1) : assignmentsOver(variableIds);
     const shape = shapeOf(root);
     const step: SMTestOperation = { kind: 'step', deltaMs: tick };
-    let chosen: { attempt: FireAttempt; node: DriveNode; assignment: Array<[string, Value]>; off: Array<[string, Value]> | null } | null = null;
-    for (const node of prefixesFor(root.sourceKind === 'state' ? root.sourceStateId : undefined)) {
-      const offs: Array<Array<[string, Value]> | null> = shape === 'change' ? offAssignments(root, node, all) : [null];
-      for (const off of offs) {
-        for (const assignment of all) {
-          if (evaluations >= MAX_MOVE_EVALUATIONS * 3) break;
-          const attempt = fire(t, root, node, assignment, off);
-          if (attempt !== null && !firedBySibling(t, attempt)) {
-            chosen = { attempt, node, assignment, off };
-            break;
+    type Chosen = { attempt: FireAttempt; node: DriveNode; assignment: Array<[string, Value]>; off: Array<[string, Value]> | null };
+    let chosen = null as Chosen | null;
+    const seen = seenFiring.get(t.id);
+    if (seen !== undefined && seen.attempt.ops.length > 0) {
+      chosen = { attempt: seen.attempt, node: seen.origin.node, assignment: [...seen.origin.assignment], off: null };
+    }
+    const search = (prefixes: readonly DriveNode[], quick: boolean): void => {
+      for (const node of prefixes) {
+        const offs: Array<Array<[string, Value]> | null> = shape === 'change' ? offAssignments(root, node, all) : [null];
+        for (const off of offs) {
+          for (const assignment of quick ? all.slice(0, EXPLORE_ASSIGNMENTS) : all) {
+            if (evaluations >= MAX_MOVE_EVALUATIONS * 3) break;
+            if (!quick && spentUp()) { stopped = true; break; }
+            const attempt = fire(t, root, node, assignment, off);
+            if (attempt !== null && !firedBySibling(t, attempt)) {
+              chosen = { attempt, node, assignment, off };
+              return;
+            }
           }
         }
-        if (chosen !== null) break;
       }
-      if (chosen !== null) break;
+    };
+    const prefixes = prefixesFor(root.sourceKind === 'state' ? root.sourceStateId : undefined);
+    if (chosen === null && costly) {
+      // What answers at once is always tried, whatever is left of the work.
+      const kept = allowance;
+      allowance = Infinity;
+      quickSearch = true;
+      search(prefixes.slice(0, QUICK_PREFIXES), true);
+      quickSearch = false;
+      allowance = kept;
     }
+    if (chosen === null) search(prefixes, false);
 
     const groups: Record<'guard' | 'trigger' | 'late', SMTestOperation[][]> = { guard: [], trigger: [], late: [] };
     /** Keeps `ops` (a node's sequence plus a tail) as a FALSE candidate when `t` fires in none of its frames. */
@@ -724,7 +903,9 @@ export const createDrivePlanner = (ir: SemanticModel) => {
     };
     const stepsOf = (cycles: number): SMTestOperation[] =>
       (cycles <= 0 ? [] : [cycles === 1 ? step : { kind: 'repeat-step', cycles, deltaMs: tick }]);
-    const nodesForFalse = chosen !== null ? [chosen.node] : prefixesFor(root.sourceKind === 'state' ? root.sourceStateId : undefined).slice(0, 4);
+    const nodesForFalse = seen !== undefined && chosen !== null
+      ? [...new Set([chosen.node, ...prefixesFor(root.sourceKind === 'state' ? root.sourceStateId : undefined).slice(0, 3)])]
+      : chosen !== null ? [chosen.node] : prefixesFor(root.sourceKind === 'state' ? root.sourceStateId : undefined).slice(0, 4);
     for (const node of nodesForFalse) {
       const goodAssignment = chosen?.assignment ?? all[0] ?? [];
       const off = chosen?.off ?? (shape === 'change' ? offAssignments(root, node, all)[0] ?? null : null);
@@ -747,6 +928,10 @@ export const createDrivePlanner = (ir: SemanticModel) => {
       if (shape === 'event') consider(node, [...setOps(goodAssignment), step], 'trigger');
       else if (shape === 'time') consider(node, [...setOps(goodAssignment), ...stepsOf(Math.max(0, stepsOfTrue - 1))], 'trigger');
       else if (shape === 'change' && off !== null) consider(node, [...setOps(off), step], 'trigger');
+      else if (shape === 'plain' && seen !== undefined && node === chosen?.node && stepsOfTrue > 1) {
+        // One tick before the shortest sequence that fires it.
+        groups.trigger.push([...node.ops, ...setOps(goodAssignment), ...stepsOf(stepsOfTrue - 1)]);
+      }
       // (c) the guard values are applied but the machine is not evaluated yet: the source must still be active.
       if (variableIds.length > 0) {
         for (const assignment of all.slice(0, 4)) consider(node, setOps(assignment), 'late');
@@ -766,7 +951,7 @@ export const createDrivePlanner = (ir: SemanticModel) => {
       }
     }
     const boundaryDrives: SMTestOperation[][] = [];
-    if (chosen !== null) {
+    if (chosen !== null && !spentUp()) {
       const { ops, triggerLength } = chosen.attempt;
       boundaryDrives.push(...boundariesOf(t, [ops, ...conditionDrives], triggerLength));
       const last = ops[ops.length - 1];
@@ -776,6 +961,7 @@ export const createDrivePlanner = (ir: SemanticModel) => {
       }
     }
     return {
+      limited: chosen === null && (stopped || spentUp()),
       boundaryDrives,
       conditionDrives,
       trueOps: chosen === null ? null : chosen.attempt.ops,

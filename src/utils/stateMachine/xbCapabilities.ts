@@ -540,12 +540,14 @@ export const isDiagBlockType = (type: string): boolean => {
   );
 };
 
+const matrixSolveTypes = new Map<string, boolean>();
 export const isMatrixSolveBlockType = (type: string): boolean => {
-  if (type === 'MatrixSolve') {
-    return true;
+  let known = matrixSolveTypes.get(type);
+  if (known === undefined) {
+    known = type.replace(/^XB\d*[-_]?/i, '').replace(/_/g, '').toLowerCase().includes('matrixsolve');
+    matrixSolveTypes.set(type, known);
   }
-  const clean = type.replace(/^XB\d*[-_]?/i, '').replace(/_/g, '').toLowerCase();
-  return clean === 'matrixsolve' || clean.endsWith('matrixsolve') || clean.includes('matrixsolve');
+  return known;
 };
 
 /** Discrete integrator methods whose output includes the current input (Simulink: direct feedthrough). */

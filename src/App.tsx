@@ -86,7 +86,7 @@ import { EnumTypesPanel } from './components/statemachine/EnumTypesPanel';
 import { FunctionsPanel } from './components/statemachine/FunctionsPanel';
 import { TruthTableEditor } from './components/statemachine/TruthTableEditor';
 import { FunctionCanvas } from './components/statemachine/FunctionCanvas';
-import { generateMISRACCodeOffThread } from './services/smCodegenWorkerClient';
+import { generateMISRACCodeOffThread, SmCodegenCancelledError } from './services/smCodegenWorkerClient';
 import { generateAutosarSwc, toAutosarSwcName } from './utils/stateMachine/autosar/autosarSwcGenerator';
 import { buildAutosarReportSection } from './utils/stateMachine/autosar/autosarReport';
 import { applyAutostartEdit, canTransitionBeInternal, findPartiallyParallelRegions, findUnreachableStates, partiallyParallelRegionMessage } from './utils/stateMachine/smOrthogonalRegions';
@@ -5079,6 +5079,9 @@ const ADIA = () => {
   const [codegenErrors, setCodegenErrors] = useState<ErrorItem[]>([]);
   const [codegenWarnings, setCodegenWarnings] = useState<string[]>([]);
   const [isGenerating, setIsGenerating] = useState(false);
+  /** Finished percent of Generate C/H while it can be cancelled; null otherwise. */
+  const [codegenPercent, setCodegenPercent] = useState<number | null>(null);
+  const codegenAbortRef = useRef<AbortController | null>(null);
   const [isAiValidating, setIsAiValidating] = useState(false);
 
   // History state for Undo/Redo
@@ -13727,7 +13730,7 @@ const ADIA = () => {
   }, [showV2Model, selectedIds, view, deleteState, deleteStates, deleteNonStateElements, executeDeleteState, deleteJunction, deleteTransition, deleteBlock, removeFromDiagram, ibdValueRects, deleteValueSymbols, deleteRelationship, deletePart, deleteConnector, deleteInterfaceRealization, states, junctions, transitions, blocks, relationships, parts, connectors, interfaceRealizations, clipboard, currentLayerId, currentStates, currentJunctions, currentTransitions, canonicalSysmlRepository, sysmlDiagramPresentations, handleExecuteSysmlCommand, addToHistory, undo, redo, addError, handleExportProject, diagramMode, activeSysmlDiagramId, startSimulation, pauseSimulation, resetSimulation, isHierarchyCollapsed, isVariablesCollapsed, isPropertiesCollapsed, isScopeCollapsed]);
 
   // CODE GENERATION (FULLY FUNCTIONAL WITH USER FEEDBACK)
-  const generateCode = useCallback(async () => {
+  const generateCode = useCallback(async (withTests: boolean) => {
     // First validate syntax of actions and conditions
     if (!validateModel()) {
       return;
@@ -13741,9 +13744,18 @@ const ADIA = () => {
     try {
       const chart = { tickMs, states, junctions, transitions, variables, ...chartDataPart, layers, safetyMode, hilConfig };
       // REQ-ENGINE-003: TS template literals ensure safe string concatenation
-      // In a web worker: planning the generated unit tests takes minutes on large charts.
+      // In a web worker: planning the generated unit tests can take a minute; the button then cancels it.
       const requirementLinks = smRequirementLinks(canonicalSysmlRepository, { states, transitions });
-      const { files, errors: validationErrors, warnings } = await generateMISRACCodeOffThread(chart, { signalNames, operationSignatures, requirementLinks });
+      const abort = new AbortController();
+      codegenAbortRef.current = abort;
+      setCodegenPercent(0);
+      const { files, errors: validationErrors, warnings } = await generateMISRACCodeOffThread(chart, { signalNames, operationSignatures, requirementLinks, ...(withTests ? {} : { includeVerificationPackage: false }) },
+        undefined,
+        { onProgress: setCodegenPercent, signal: abort.signal },
+      ).finally(() => {
+        codegenAbortRef.current = null;
+        setCodegenPercent(null);
+      });
 
       if (validationErrors.length > 0) {
         setCodegenErrors(validationErrors);
@@ -13812,6 +13824,10 @@ const ADIA = () => {
       setShowCodegenDialog(true);
       addError('info', `Embedded C99 code generated successfully.`);
     } catch (error) {
+      if (error instanceof SmCodegenCancelledError) {
+        addError('info', 'Code generation cancelled; no files were generated.', 'Code Generator');
+        return;
+      }
       console.error('Code generation failed:', error);
       addError('error', `Code generation failed: ${error instanceof Error ? error.message : 'Unknown error'}. This might be an internal issue.`);
     } finally {
@@ -16276,16 +16292,20 @@ const ADIA = () => {
             <Button data-help-feature="app-generate-code" data-help-source="src/App.tsx"
               variant="outline"
               size="sm"
-              onClick={generateCode}
-              disabled={isGenerating}
-              className="h-7 px-2.5 text-xs font-semibold whitespace-nowrap bg-orange-500/10 border-orange-500/30 text-orange-500 hover:bg-orange-500/20 hover:text-orange-600 disabled:opacity-50 disabled:cursor-wait"
+              onClick={(event) => {
+                if (codegenPercent === null) void generateCode(true);
+                // The second click of a double click must not cancel what the first one started.
+                else if (event.detail < 2) codegenAbortRef.current?.abort();
+              }}
+              disabled={isGenerating && codegenPercent === null}
+              className="h-7 w-[126px] shrink-0 px-2.5 text-xs font-semibold tabular-nums whitespace-nowrap bg-orange-500/10 border-orange-500/30 text-orange-500 hover:bg-orange-500/20 hover:text-orange-600 disabled:opacity-50 disabled:cursor-wait"
               title="Generate C/H Embedded Code"
             >
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="mr-1">
                 <polyline points="16 18 22 12 16 6" />
                 <polyline points="8 6 2 12 8 18" />
               </svg>
-              {isGenerating ? 'Generating...' : 'Generate C/H'}
+              {codegenPercent !== null ? `Cancel (${codegenPercent}%)` : isGenerating ? 'Generating...' : 'Generate C/H'}
             </Button>
             <Button data-help-feature="app-save" data-help-source="src/App.tsx"
               variant="ghost"
@@ -16340,6 +16360,16 @@ const ADIA = () => {
             </Button>
             </ToolbarMenu>
             <ToolbarMenu label="Code">
+              <Button data-help-feature="app-generate-code" data-help-source="src/App.tsx"
+              variant="ghost"
+              size="sm"
+              onClick={() => void generateCode(false)}
+              disabled={isGenerating}
+              className="h-7 px-2 text-xs text-[var(--text-secondary)] hover:text-[#f97316] hover:bg-[var(--surface-panel)] whitespace-nowrap transition-colors"
+              title="Generate only the C/H files, without the unit tests and the verification documents"
+            >
+              Generate C/H (code only)
+            </Button>
               <Button data-help-feature="app-generate-autosar" data-help-source="src/App.tsx"
               variant="outline"
               size="sm"

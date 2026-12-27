@@ -266,7 +266,7 @@ const renderExpectation = (
       const member = memberOf(ir, exp.variableId);
       const expected = storedValueOf(ir, exp.variableId, exp.value);
       const literal = Number.isInteger(expected) && Math.abs(expected) < 1e15 ? `${expected}.0` : String(expected);
-      return `    ADIA_AssertDouble(${literal}, (double)${member}, ${Math.max(1e-9, Math.abs(expected) * 1e-6)}, "${variableLabel(ir, exp.variableId)} value", __FILE__, (unsigned long)__LINE__);`;
+      return `    ADIA_AssertDouble(${literal}, (double)${member}, ${exp.tolerance ?? Math.max(1e-9, Math.abs(expected) * 1e-6)}, "${variableLabel(ir, exp.variableId)} value", __FILE__, (unsigned long)__LINE__);`;
     }
     case 'trace':
       return [
