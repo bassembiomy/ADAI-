@@ -12,10 +12,10 @@ import { counterSetterRows } from './smOperatorWalk';
  * The sweeps are chart independent C (they walk the public mapping tables) and bounded, so they cost the planner
  * nothing on big charts.
  */
-import { cDataMemberName, cMcalChannelMacro } from './smCIdentifierPolicy';
-import type { ExpressionNode } from './smExpressions';
+import { cDataMemberName, cMcalChannelMacro, limitCIdentifierLength } from './smCIdentifierPolicy';
+import { toCIdentifier, type ExpressionNode } from './smExpressions';
 import { createRuntime, evaluateExpression, initializeRuntime, stepRuntime } from './smInterpreter';
-import type { SemanticModel, SemanticTransition } from './smSemanticModel';
+import { deepHistoryEntries, type SemanticModel, type SemanticTransition } from './smSemanticModel';
 import type { createDrivePlanner } from './smTestDrivePlanner';
 import type { SMTestOperation } from './smTestManifest';
 
@@ -188,19 +188,6 @@ static void ADIA_InjectFault(ADIA_Instance_t *instance, uint32_t after)
 #endif
 `,
   },
-  inLayer: {
-    requires: ['hierarchy'],
-    code: `/* Contract of the deep history memory: a layer remembers states of the layer or below it only. */
-static bool ADIA_InLayer(uint32_t layer, uint32_t state)
-{
-    uint32_t current = adia_parent_layer[state];
-    while ((current != layer) && (adia_layer_parent[current] != 0U)) {
-        current = adia_parent_layer[adia_layer_parent[current]];
-    }
-    return current == layer;
-}
-`,
-  },
 };
 
 const code = (helpers: readonly string[], ...rows: Array<string | false | null>): SMTestOperation => ({
@@ -284,7 +271,7 @@ export const configurationSweep = (ir: SemanticModel): SMTestOperation => code(
 );
 
 export const historyMemorySweep = (): SMTestOperation => code(
-  ['bound', 'reject', 'inLayer', 'hierarchy'],
+  ['bound', 'reject', 'hierarchy'],
   'ADIA_Instance_t instance;',
   'ADIA_Instance_t probe;',
   'uint32_t layer;',
@@ -304,12 +291,6 @@ export const historyMemorySweep = (): SMTestOperation => code(
   '        probe = instance;',
   '        probe.history_states[(uint32_t)slot] = (SM_Node_t)(SM_NUM_STATES + 1U);',
   '        ADIA_ExpectConfiguration(&probe, SM_ERR_CONFIGURATION, (unsigned long)__LINE__);',
-  '    }',
-  '    for (state = 1U; state <= ADIA_Bound(SM_NUM_STATES); ++state) {',
-  '        probe = instance;',
-  '        probe.deep_history[layer][state] = true;',
-  '        ADIA_ExpectConfiguration(&probe, ADIA_InLayer(layer, state) ? SM_ERR_NONE : SM_ERR_CONFIGURATION,',
-  '                                 (unsigned long)__LINE__);',
   '    }',
   '}',
 );
@@ -485,6 +466,34 @@ export const faultReactionSweep = (ir: SemanticModel, exact: boolean): SMTestOpe
   );
 };
 
+/** The deep history memory has a place only for the states below a layer with a deep history junction. */
+const deepHistorySetterRows = (
+  ir: SemanticModel,
+  check: (expected: string, call: string, label: string) => string,
+): string[] => {
+  const entries = deepHistoryEntries(ir);
+  if (entries.length === 0) return [];
+  const layer = limitCIdentifierLength(`SM_LYR_${toCIdentifier(entries[0].layerId).toUpperCase()}_IDX`);
+  const state = ir.states[entries[0].stateId].enumName;
+  const remembered = new Set(entries.filter((entry) => entry.layerId === entries[0].layerId).map((entry) => entry.stateId));
+  const outside = Object.values(ir.states).sort((a, b) => a.activityIndex - b.activityIndex)
+    .find((candidate) => !remembered.has(candidate.id));
+  const call = (instance: string, layerIndex: string, node: string, active: boolean): string =>
+    `SM_Test_SetDeepHistory(${instance}, ${layerIndex}, ${node}, ${active})`;
+  return [
+    ...[true, false].flatMap((active) => [
+      check('SM_ERR_NONE', call('&instance', layer, state, active), 'setter'),
+      `ADIA_AssertBool(${active}, instance.deep_history[0U], "remembered state", __FILE__, (unsigned long)__LINE__);`,
+    ]),
+    check('SM_ERR_NULL_INSTANCE', call('NULL', layer, state, false), 'setter'),
+    check('SM_ERR_INVALID_ARGUMENT', call('&instance', 'SM_NUM_LAYERS', state, false), 'setter layer'),
+    check('SM_ERR_INVALID_ARGUMENT', call('&instance', layer, '(SM_Node_t)(SM_NUM_STATES + 1U)', false), 'setter state'),
+    ...(outside === undefined ? [] : [
+      check('SM_ERR_INVALID_ARGUMENT', call('&instance', layer, outside.enumName, true), 'setter state outside the layer'),
+    ]),
+  ];
+};
+
 export const apiContract = (ir: SemanticModel): SMTestOperation => {
   const events = ir.events ?? [];
   const history = hasHistory(ir);
@@ -524,7 +533,7 @@ export const apiContract = (ir: SemanticModel): SMTestOperation => {
     check('SM_ERR_NONE', 'SM_Test_SetStateTimer(&instance, (SM_Node_t)1, 0U)', 'setter'),
     ...counterSetterRows(ir),
     history && check('SM_ERR_NONE', 'SM_Test_SetHistoryState(&instance, 0U, SM_NODE_INVALID)', 'setter'),
-    history && check('SM_ERR_NONE', 'SM_Test_SetDeepHistory(&instance, 0U, (SM_Node_t)1, false)', 'setter'),
+    ...deepHistorySetterRows(ir, check),
     check('SM_ERR_NULL_INSTANCE', 'SM_Test_SetActiveState(NULL, 0U, SM_NODE_INVALID)', 'setter'),
     check('SM_ERR_INVALID_ARGUMENT', 'SM_Test_SetActiveState(&instance, SM_NUM_ACTIVE_SLOTS, SM_NODE_INVALID)', 'setter slot'),
     check('SM_ERR_INVALID_ARGUMENT', 'SM_Test_SetActiveState(&instance, 0U, (SM_Node_t)(SM_NUM_STATES + 1U))', 'setter state'),
@@ -537,9 +546,6 @@ export const apiContract = (ir: SemanticModel): SMTestOperation => {
     history && check('SM_ERR_NULL_INSTANCE', 'SM_Test_SetHistoryState(NULL, 0U, SM_NODE_INVALID)', 'setter'),
     history && check('SM_ERR_INVALID_ARGUMENT', 'SM_Test_SetHistoryState(&instance, SM_NUM_ACTIVE_SLOTS, SM_NODE_INVALID)', 'setter slot'),
     history && check('SM_ERR_INVALID_ARGUMENT', 'SM_Test_SetHistoryState(&instance, 0U, (SM_Node_t)(SM_NUM_STATES + 1U))', 'setter state'),
-    history && check('SM_ERR_NULL_INSTANCE', 'SM_Test_SetDeepHistory(NULL, 0U, SM_NODE_INVALID, false)', 'setter'),
-    history && check('SM_ERR_INVALID_ARGUMENT', 'SM_Test_SetDeepHistory(&instance, SM_NUM_LAYERS, SM_NODE_INVALID, false)', 'setter layer'),
-    history && check('SM_ERR_INVALID_ARGUMENT', 'SM_Test_SetDeepHistory(&instance, 0U, (SM_Node_t)(SM_NUM_STATES + 1U), false)', 'setter state'),
     '#endif',
     '/* A tick outside the window on either side; an error without the latch and a latch without an error. */',
     windowLow > 0 && check('SM_ERR_TIMING', 'SM_Step(&instance, SM_TICK_MIN_MS - 1U)', 'early tick'),

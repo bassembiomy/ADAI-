@@ -371,3 +371,27 @@ export const layersEnteredAgain = (ir: SemanticModel): ReadonlySet<string> => {
 /** History is stored, and observable, only in a chart that has a history junction. */
 export const hasHistoryJunction = (ir: SemanticModel): boolean => Object.values(ir.junctions)
   .some((junction) => junction.kind === 'history' || junction.kind === 'deep-history');
+
+/** One remembered bit: whether a state was active when the layer with the deep history junction was last left. */
+export interface DeepHistoryEntry {
+  readonly layerId: string;
+  readonly stateId: string;
+}
+
+/**
+ * The deep history memory of a chart, in storage order: only layers with a deep history junction remember, and each
+ * remembers the states of the layer and below it. A state is followed by everything below it, so the entries of a
+ * subtree have the same distance to the entry of its top state in every layer that remembers it.
+ */
+export const deepHistoryEntries = (ir: SemanticModel): readonly DeepHistoryEntry[] => {
+  const layerIds = [...new Set(Object.values(ir.junctions)
+    .filter((junction) => junction.kind === 'deep-history').map((junction) => junction.layerId))].sort();
+  return layerIds.flatMap((layerId) => statesBelowLayer(ir, layerId).map((stateId) => ({ layerId, stateId })));
+};
+
+/** The states of a layer and below it, each followed by its own substates. */
+export const statesBelowLayer = (ir: SemanticModel, layerId: string): string[] =>
+  ir.layers[layerId].children.flatMap((stateId) => [stateId, ...statesBelowState(ir, stateId)]);
+
+export const statesBelowState = (ir: SemanticModel, stateId: string): string[] =>
+  ir.states[stateId].childLayerIds.flatMap((layerId) => statesBelowLayer(ir, layerId));

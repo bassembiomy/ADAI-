@@ -47,7 +47,9 @@ import {
   unwrapTopLevelCondition,
   withGuardedDivision,
 } from './smCExpressions';
-import { hasHistoryJunction, historyOfLayer, layersEnteredAgain } from './smSemanticModel';
+import {
+  deepHistoryEntries, hasHistoryJunction, historyOfLayer, layersEnteredAgain, statesBelowState,
+} from './smSemanticModel';
 import { computeSemanticModelHash } from './smSemanticBuilder';
 import type { ExpressionNode } from './smExpressions';
 import type { VariableType } from '../../types/sm_types';
@@ -752,20 +754,25 @@ const renderRestoreLayer = (
   layerId: string,
   deep: boolean,
   indent: string,
-  snapshot: string = layerMacro(core.ir.layers[layerId]),
+  /** The state whose restore function this is; absent: the layer restores from its own memory. */
+  restoredStateId?: string,
 ): string => {
   // Without a stored substate: the default entry; a layer below the one that remembers may have a history of its own.
   const { ir } = core;
   const layer = ir.layers[layerId];
-  const enterDefault = snapshot === 'snapshot_layer' ? core.enterLayer(layerId) : core.enterLayerDefault(layerId);
+  const enterDefault = restoredStateId !== undefined ? core.enterLayer(layerId) : core.enterLayerDefault(layerId);
   const fallback = enterDefault === null ? '' : `${enterDefault}(instance);`;
+  // A restore function serves every layer that remembers the state: it gets the entry of the state itself.
+  const entryOf = (stateId: string): string => (restoredStateId === undefined
+    ? `${core.deepEntry(layerId, stateId)}U`
+    : `first_entry + ${statesBelowState(ir, restoredStateId).indexOf(stateId) + 1}U`);
   if (deep && layer.decomposition === 'AND') {
     return layer.children.map((childId) => {
-      const restore = core.restoreState(childId, snapshot);
+      const restore = core.restoreState(childId, entryOf(childId));
       const enter = `${core.enterState(childId)}(instance);`;
       if (restore === enter) return `${indent}${enter}`;
       return lines(
-        `${indent}if (instance->deep_history[${snapshot}][${stateIndex(ir, childId)}]) {`,
+        `${indent}if (instance->deep_history[${entryOf(childId)}]) {`,
         `${indent}    ${restore}`,
         `${indent}} else {`,
         `${indent}    ${enter}`,
@@ -776,8 +783,8 @@ const renderRestoreLayer = (
   if (!deep && (layer.decomposition !== 'OR' || layer.activeSlot === null)) return `${indent}${fallback}`;
   return renderIfChain(layer.children.map((childId) => (deep
     ? {
-      condition: `instance->deep_history[${snapshot}][${stateIndex(ir, childId)}]`,
-      body: core.restoreState(childId, snapshot),
+      condition: `instance->deep_history[${entryOf(childId)}]`,
+      body: core.restoreState(childId, entryOf(childId)),
     }
     : {
       condition: `instance->history_states[${layer.activeSlot}U] == ${stateNode(ir, childId)}`,
@@ -936,6 +943,46 @@ const renderCommitRoute = (
   return statements.join('\n');
 };
 
+/** Layer -> state -> place in the deep history memory of the instance. */
+const deepHistoryIndex = (ir: SemanticModel): ReadonlyMap<string, ReadonlyMap<string, number>> => {
+  const result = new Map<string, Map<string, number>>();
+  deepHistoryEntries(ir).forEach(({ layerId, stateId }, entry) => {
+    if (!result.has(layerId)) result.set(layerId, new Map());
+    result.get(layerId)!.set(stateId, entry);
+  });
+  return result;
+};
+
+/** Refuses a layer that remembers nothing and a state that is not below the layer: the instance has no place for them. */
+const renderDeepHistoryTestSetter = (ir: SemanticModel): string => {
+  const entries = deepHistoryEntries(ir);
+  return joinCode(
+    'SM_Error_t SM_Test_SetDeepHistory(ADIA_Instance_t *instance, uint32_t layer, SM_Node_t state, bool active)',
+    '{',
+    '    static const uint32_t entry_layer[SM_NUM_DEEP_HISTORY] = {',
+    ...entries.map(({ layerId }) => `        ${layerMacro(ir.layers[layerId])},`),
+    '    };',
+    '    static const SM_Node_t entry_state[SM_NUM_DEEP_HISTORY] = {',
+    ...entries.map(({ stateId }) => `        ${stateNode(ir, stateId)},`),
+    '    };',
+    '    SM_Error_t result = SM_ERR_INVALID_ARGUMENT;',
+    '    uint32_t entry_index;',
+    '    if (instance == NULL) {',
+    '        result = SM_ERR_NULL_INSTANCE;',
+    '    } else {',
+    '        for (entry_index = 0U; entry_index < SM_NUM_DEEP_HISTORY; ++entry_index) {',
+    '            if ((entry_layer[entry_index] == layer) && (entry_state[entry_index] == state)) {',
+    '                instance->deep_history[entry_index] = active;',
+    '                result = SM_ERR_NONE;',
+    '            }',
+    '        }',
+    '    }',
+    '    return result;',
+    '}',
+    '',
+  );
+};
+
 /**
  * The chart's private functions. Each state and layer has its own function (no dispatcher, so the call graph is a tree
  * and Rule 17.2 holds); a function is rendered only when something calls it, callees before callers. A layer function
@@ -955,8 +1002,10 @@ interface CoreFunctions {
   exitState(stateId: string): string;
   exitLayer(layerId: string): string | null;
   recordHistory(layerId: string): string | null;
-  /** The call statement that restores a state from the deep-history snapshot of a layer. */
-  restoreState(stateId: string, snapshot: string): string;
+  /** The place of a state in the deep history memory of a layer; undefined: the layer does not remember it. */
+  deepEntry(layerId: string, stateId: string): number | undefined;
+  /** The call statement that restores a state from the deep history memory, given the place of the state in it. */
+  restoreState(stateId: string, entry: string): string;
   executeState(stateId: string): string | null;
   executeLayer(layerId: string): string | null;
 }
@@ -966,6 +1015,7 @@ const createCoreFunctions = (ir: SemanticModel, index: RenderIndex): CoreFunctio
   const names = new Map<string, string | null>();
   const building = new Set<string>();
   const history = hasHistoryJunction(ir);
+  const deepEntries = deepHistoryIndex(ir);
   const enteredAgain = layersEnteredAgain(ir);
   const faults = analyzeFaultSites(ir);
   const fault = faults.exits;
@@ -991,6 +1041,8 @@ const createCoreFunctions = (ir: SemanticModel, index: RenderIndex): CoreFunctio
     definitions,
     stateNumber: (stateId) => index.stateNumber.get(stateId)!,
     junctionNumber: (junctionId) => Object.keys(ir.junctions).sort().indexOf(junctionId) + 1,
+
+    deepEntry: (layerId, stateId) => deepEntries.get(layerId)?.get(stateId),
 
     enterState: (stateId) => {
       const name = stateFunction(index, 'SM_Enter_Deep', stateId);
@@ -1034,16 +1086,14 @@ const createCoreFunctions = (ir: SemanticModel, index: RenderIndex): CoreFunctio
       if (!history) return null;
       const layer = ir.layers[layerId];
       const name = layerFunction(index, 'SM_Record_History', layerId);
+      const remembered = deepEntries.get(layerId);
+      if (layer.activeSlot === null && remembered === undefined) return null;
       return define(name, () => procedure(instanceOnly(name), joinCode(
-        '    uint32_t state_index;',
-        '    for (state_index = 0U; state_index <= SM_NUM_STATES; ++state_index) {',
-        `        instance->deep_history[${layerMacro(layer)}][state_index] = false;`,
-        '    }',
         layer.activeSlot === null
           ? null
           : `    instance->history_states[${layer.activeSlot}U] = instance->active_states[${layer.activeSlot}U];`,
-        ...descendantsOfLayer(ir, layer.id).map((state) =>
-          `    instance->deep_history[${layerMacro(layer)}][${stateIndex(ir, state.id)}] = instance->state_active[${stateIndex(ir, state.id)}];`),
+        ...[...(remembered ?? [])].map(([stateId, entry]) =>
+          `    instance->deep_history[${entry}U] = instance->state_active[${stateIndex(ir, stateId)}];`),
       )));
     },
 
@@ -1103,22 +1153,22 @@ const createCoreFunctions = (ir: SemanticModel, index: RenderIndex): CoreFunctio
       });
     },
 
-    restoreState: (stateId, snapshot) => {
+    restoreState: (stateId, entry) => {
       const state = ir.states[stateId];
       const enter = (): string => `${core.enterState(stateId)}(instance);`;
       if (state.childLayerIds.length === 0) return enter();
       const name = stateFunction(index, 'SM_Restore_State', stateId);
       const restore = define(name, () => {
         const children = state.childLayerIds
-          .map((layerId) => renderRestoreLayer(core, layerId, true, '    ', 'snapshot_layer'))
+          .map((layerId) => renderRestoreLayer(core, layerId, true, '    ', stateId))
           .join('\n');
-        // Nothing to take from the snapshot: the state is simply entered.
-        return children.includes('snapshot_layer')
-          ? procedure(`${name}(ADIA_Instance_t *instance, uint32_t snapshot_layer)`,
+        // Nothing to take from the memory: the state is simply entered.
+        return children.includes('first_entry')
+          ? procedure(`${name}(ADIA_Instance_t *instance, uint32_t first_entry)`,
             joinCode(renderMarkEntered(core, stateId, '    '), children))
           : null;
       });
-      return restore === null ? enter() : `${restore}(instance, ${snapshot});`;
+      return restore === null ? enter() : `${restore}(instance, ${entry});`;
     },
 
     executeLayer: (layerId) => {
@@ -2156,6 +2206,7 @@ const renderInputCheck = (ir: SemanticModel): string[] => {
 };
 
 export const renderConfigHeader = (ir: SemanticModel): string => {
+  const remembered = deepHistoryEntries(ir);
   const index = buildIndex(ir);
   const states = orderedStates(ir);
   const layers = orderedLayers(ir);
@@ -2185,6 +2236,7 @@ export const renderConfigHeader = (ir: SemanticModel): string => {
     `#define SM_NUM_STATES ${states.length}U`,
     `#define SM_NUM_LAYERS ${layers.length}U`,
     `#define SM_NUM_ACTIVE_SLOTS ${ir.activeSlotCount}U`,
+    ...(remembered.length > 0 ? [`#define SM_NUM_DEEP_HISTORY ${remembered.length}U`] : []),
     ...layers.map((layer) =>
       `#define ${layerMacro(layer)} ${index.layerNumber.get(layer.id)!}U`),
     ...states.flatMap((state) => [
@@ -2260,7 +2312,10 @@ export const renderConfigHeader = (ir: SemanticModel): string => {
       '    SM_Watched_t watched_previous;',
       '    SM_Watched_t watched_current;',
     ]),
-    ...(hasHistoryJunction(ir) ? ['    bool deep_history[SM_NUM_LAYERS][SM_NUM_STATES + 1U];'] : []),
+    ...(deepHistoryEntries(ir).length > 0 ? [
+      '    /* One entry for each state below a layer with a deep history junction: active when the layer was last left. */',
+      '    bool deep_history[SM_NUM_DEEP_HISTORY];',
+    ] : []),
     '    SM_Error_t error_status;',
     '    bool fault_latched;',
     ...((ir.events ?? []).length > 0 ? ['    SM_Event_t current_event;'] : []),
@@ -2365,6 +2420,10 @@ export const renderCoreHeader = (
     ...(history
       ? [
         'SM_Error_t SM_Test_SetHistoryState(ADIA_Instance_t *instance, uint32_t slot, SM_Node_t state);',
+      ]
+      : []),
+    ...(ir === undefined || deepHistoryEntries(ir).length > 0
+      ? [
         'SM_Error_t SM_Test_SetDeepHistory(ADIA_Instance_t *instance, uint32_t layer, SM_Node_t state, bool active);',
       ]
       : []),
@@ -2658,22 +2717,6 @@ export const renderSafetySource = (
       ? '#include "mcal_dio.h"'
       : null,
     '',
-    history ? joinCode(
-      '/* True when `state` lies in the layer or below it; the walk ends at the root of the hierarchy. */',
-      'static bool SM_Is_Layer_Descendant(uint32_t layer_index, SM_Node_t state)',
-      '{',
-      '    uint32_t layer = SM_State_Parent_Layer_Map[(uint32_t)state];',
-      nested ? joinCode(
-        '    SM_Node_t parent = SM_Layer_Parent_State_Map[layer];',
-        '    while ((layer != layer_index) && (parent != SM_NODE_INVALID)) {',
-        '        layer = SM_State_Parent_Layer_Map[(uint32_t)parent];',
-        '        parent = SM_Layer_Parent_State_Map[layer];',
-        '    }',
-      ) : null,
-      '    return layer == layer_index;',
-      '}',
-      '',
-    ) + '\n' : null,
     'SM_Error_t SM_Validate_State_Consistency(const ADIA_Instance_t *instance)',
     '{',
     nested ? joinCode(
@@ -2783,8 +2826,8 @@ export const renderSafetySource = (
           : ['            }']),
       ];
     })(),
-    history ? joinCode(
-      !slotted ? null : joinCode(slotless.length === 0 ? null : '            if (active_slot >= 0) {',
+    history && slotted ? joinCode(
+      slotless.length === 0 ? null : '            if (active_slot >= 0) {',
       indentBlock(joinCode(
         'history_node = instance->history_states[(uint32_t)active_slot];',
         'if ((history_node != SM_NODE_INVALID)',
@@ -2793,13 +2836,7 @@ export const renderSafetySource = (
         `    ${fail}`,
         '}',
       ), slotless.length === 0 ? '            ' : '                '),
-      slotless.length === 0 ? null : '            }'),
-      '            for (state_index = 1U; state_index <= SM_NUM_STATES; ++state_index) {',
-      '                if (instance->deep_history[layer_index][state_index]',
-      '                    && (!SM_Is_Layer_Descendant(layer_index, (SM_Node_t)state_index))) {',
-      `                    ${fail}`,
-      '                }',
-      '            }',
+      slotless.length === 0 ? null : '            }',
     ) : null,
     '        }',
     ir.activeSlotCount > 0
@@ -3298,6 +3335,7 @@ export const renderCoreSource = (
   const states = orderedStates(ir);
   const rootLayer = ir.layers[ir.rootLayerId];
   const history = hasHistoryJunction(ir);
+  const deepHistory = deepHistoryEntries(ir).length > 0;
   const core = createCoreFunctions(ir, index);
   const convert = (mapping: SemanticIOMapping, raw: string, expectedType: VariableType): { value: string; guarded: boolean } => {
     const item = conversions(ir).find((candidate) => candidate.mapping.id === mapping.id);
@@ -3484,7 +3522,7 @@ export const renderCoreSource = (
     .map((state) => `        ${xbStateFunction(state, 'Init')}(instance);`);
   const initialData = variables.filter((variable) => !isCalibration(variable)).flatMap(initialStatements);
   const loopDeclarations = [
-    ...(history ? ['    uint32_t layer_index;'] : []),
+    ...(deepHistory ? ['    uint32_t entry_index;'] : []),
     ...(ir.activeSlotCount > 0 ? ['    uint32_t slot_index;'] : []),
     '    uint32_t state_index;',
   ];
@@ -3497,12 +3535,10 @@ export const renderCoreSource = (
         '        }',
       )
       : null,
-    history
+    deepHistory
       ? joinCode(
-        '        for (layer_index = 0U; layer_index < SM_NUM_LAYERS; ++layer_index) {',
-        '            for (state_index = 0U; state_index <= SM_NUM_STATES; ++state_index) {',
-        '                instance->deep_history[layer_index][state_index] = false;',
-        '            }',
+        '        for (entry_index = 0U; entry_index < SM_NUM_DEEP_HISTORY; ++entry_index) {',
+        '            instance->deep_history[entry_index] = false;',
         '        }',
       )
       : null,
@@ -3845,10 +3881,9 @@ export const renderCoreSource = (
       ? [
         ...testSetter('SM_Error_t SM_Test_SetHistoryState(ADIA_Instance_t *instance, uint32_t slot, SM_Node_t state)',
           '(slot >= SM_NUM_ACTIVE_SLOTS) || ((uint32_t)state > SM_NUM_STATES)', 'instance->history_states[slot] = state;'),
-        ...testSetter('SM_Error_t SM_Test_SetDeepHistory(ADIA_Instance_t *instance, uint32_t layer, SM_Node_t state, bool active)',
-          '(layer >= SM_NUM_LAYERS) || ((uint32_t)state > SM_NUM_STATES)', 'instance->deep_history[layer][(uint32_t)state] = active;'),
       ]
       : []),
+    deepHistory ? renderDeepHistoryTestSetter(ir) : null,
     '#endif',
   ));
 };

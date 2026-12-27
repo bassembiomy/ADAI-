@@ -213,8 +213,9 @@ for the steps of Simulink and Embedded Coder, where it finds a difference that w
 Embedded Coder and the code it generates can only be checked in MATLAB.
 
 Measured on the way, for the C of ADIA (Cortex-M4, `arm-none-eabi-gcc`): the instance of this chart takes 84,752 bytes of RAM, of which
-80,160 are `deep_history[160][501]`, one byte per layer and state. The array exists only in charts with a deep history junction
-(`BLDC_Fan_Inverter` has none: 5,492 bytes; `SM250_Scenario`: 17,688 bytes, 15,060 of them this array). Not changed.
+80,160 are `deep_history[160][501]`, one byte per layer and state. The array existed in every chart with a history junction
+(`BLDC_Fan_Inverter` has none: 5,492 bytes; `SM250_Scenario`: 17,688 bytes, 15,060 of them this array). Corrected, see the end of this
+section.
 
 **First run in MATLAB (R2026b Update 2, MATLAB Online):** the C of ADIA, compiled there with gcc, gives the stored values: 167 same, 0
 different. Embedded Coder has no license there, so nothing was compared with it. The script now takes the code of Simulink Coder
@@ -239,4 +240,19 @@ Where the difference comes from (profile here, gcc -O2): 84 % of the time is `SM
 states in every step; without it a step takes 10.5 instead of 48.6 us. For every layer the check reads the whole row of
 `deep_history[160][501]`, the array that is also 80,160 bytes of the data. Both exist only in charts with a deep history junction. The
 code of Simulink Coder has no such check, no latched errors and no measured time. `BLDC_Fan_Inverter` (32 states, no deep history) takes
-0.67 us per step, about half of it in the motor simulation of its `Plant` state. Nothing was changed.
+0.67 us per step, about half of it in the motor simulation of its `Plant` state.
+
+**Corrected: compact deep history.** The instance now has one entry for each state below a layer with a deep history junction
+(`deep_history[SM_NUM_DEEP_HISTORY]`), because only such a junction ever reads them. A state that is not below the layer has no place in
+the memory, so the check of every step that searched for such entries is gone together with them; the test function
+`SM_Test_SetDeepHistory` refuses such a state. The other checks are unchanged. Charts with shallow history only no longer have the array.
+
+| `arm-none-eabi-gcc -O2`, Cortex-M4 | Deep history before | after | Instance before | after |
+|---|---|---|---|---|
+| `SM500_Showcase` | 80,160 bytes | 30 bytes | 84,752 bytes | 4,624 bytes |
+| `SM250_Scenario` | 15,060 bytes | 24 bytes | 17,688 bytes | 2,656 bytes |
+| `XB_Showcase` (shallow only) | 203 bytes | none | 4,712 bytes | 4,504 bytes |
+
+SM500: code 198,382 -> 176,494 bytes; a step on the computer here takes about 56 -> 15 us (three runs each). Behavior: old and new C give the same active
+states, timers, history slots, data and errors in 36,000 steps with random inputs. Production C of charts without a history junction is
+byte-identical. The table of the third run above shows the C before this correction; the script now holds the new C.

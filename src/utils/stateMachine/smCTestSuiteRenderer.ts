@@ -22,6 +22,7 @@ import {
 import { renderCTestRuntimeFiles } from './smCTestRuntimeRenderer';
 import type { GeneratedCFile } from './smCGenerator';
 import { C_HELPERS, hierarchyHelper } from './smCoverageCases';
+import { deepHistoryEntries } from './smSemanticModel';
 
 /** Decimal milliseconds; `U` above INT32_MAX, where C90 warns about an unsuffixed decimal if `long` has 32 bits. */
 const u32Literal = (value: number): string => (value > 0x7fffffff ? `${value}U` : `${value}`);
@@ -175,7 +176,7 @@ const renderOperation = (
     case 'set-history':
       return `    instance.history_states[${op.slot}U] = ${op.stateId === null ? 'SM_NODE_INVALID' : resolveStateEnum(ir, op.stateId)};`;
     case 'set-deep-history':
-      return `    instance.deep_history[${layerMacroName(op.layerId)}][(uint32_t)${resolveStateEnum(ir, op.stateId)}] = ${op.active ? 'true' : 'false'};`;
+      return `    instance.deep_history[${deepHistoryEntries(ir).findIndex((entry) => entry.layerId === op.layerId && entry.stateId === op.stateId)}U] = ${op.active ? 'true' : 'false'};`;
     default:
       return assertNever(op);
   }
