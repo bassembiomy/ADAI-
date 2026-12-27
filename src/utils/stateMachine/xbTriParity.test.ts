@@ -26,7 +26,7 @@ const PIN_CAUSE: Record<string, string> = {
   'XBV-167': 'embedded KALMAN_FILTER predicts before the first update (P[0|-1] = A P0 A\' + Q); Simulink and the canvas update first from x0, P0; embedded wrong',
   'XBV-168': 'embedded PID_BASIC / PID_CONTROLLER output 0 while reset is active; Simulink (and the canvas since XBV-077) keep the proportional action Kp e; embedded wrong',
   'XBV-163': 'embedded RELAY uses the previous tick input (switches one sample late); canvas (direct feedthrough since WP-21 E2) matches the Simulink relay; embedded wrong',
-  'XBV-164': 'embedded rk4 evaluates Step at the stage times; the canvas holds discontinuous outputs at their major-step value during minor steps (Simulink, WP-21 E2 XBV-067); embedded wrong',
+  'XBV-164': 'Step during the rk4 stages: both paths evaluate it at the stage time (Simulink R2026b, adia_xb_accuracy.m); no pin left',
   'XBV-161': 'embedded ShiftLeft/ShiftRight mask the shift count to 5 bits (& 31); Simulink (and the canvas since XBV-057) gives 0 / sign fill for counts >= 32 and the opposite shift for a negative count; embedded wrong',
   'XBV-154': 'embedded Mean (mean of all elements) and SubMatrix (zero-based indices) follow the pre-WP-21 canvas rules; the canvas now gives MATLAB/Simulink column means and one-based indices (WP-21 batch D), embedded wrong',
   'XBV-018': 'canvas executes stateful blocks whose output depends on the current input before their sources (non-feedthrough default), so they read the previous input; canvas wrong (engine batch E2)',

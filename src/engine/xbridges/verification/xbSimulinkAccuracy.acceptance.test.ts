@@ -43,6 +43,20 @@ describe('X-Bridges accuracy script for Simulink', () => {
     expect(signal('IntegerConversion', 'limit').includes(5)).toBe(true);
   });
 
+  // Printed by Simulink R2026b Update 2 in the first run of the script (2026-12-27), 12 digits.
+  it.each([
+    ['LightlyDamped', 'resonance', [0.12, 0.16, 0.2, 0.88], [0.0598642782824, 0.155019569858, 0.199563887031, 0.195857676715]],
+    ['LightlyDamped', 'poles', [0.12, 0.16, 0.2], [0.2582640288, 0.38816779916, 0.476539096972]],
+    ['PidContinuousLoop', 'plant', [0.24, 0.32, 0.4, 3.44], [0.000193914719816, 0.00456132965311, 0.0190323564522, 1.0817364331]],
+    ['PidContinuousLoop', 'control', [0.96, 1.04, 1.12, 3.52], [2.76119386407, 2.36070821481, 1.86954520502, 2.37184409729]],
+    ['InductionMotor', 'torque', [0.256, 0.264, 0.272], [-15.628211176, 14.0902506592, 40.7741062698]],
+    ['InductionMotorPhases', 'ib', [0.008, 0.016, 0.024], [-64.7842260964, 47.8046570448, -60.0789206021]],
+    ['InductionMotorPhases', 'ic', [0.008, 0.016, 0.024], [-28.350502238, -47.5098529579, 48.6260500975]],
+  ])('%s.%s has the values Simulink printed', (name, output, times, expected) => {
+    const item = cases.find((entry) => entry.name === name)!;
+    times.forEach((t, k) => expect(Math.abs(signal(name, output)[Math.round(t / item.dt / item.every)] / expected[k] - 1)).toBeLessThan(5e-11));
+  });
+
   it('closed forms: algebraic loop, integral of a sine, determinant, power', () => {
     timesOf('AlgebraicLoop').forEach((t, k) => { const y = signal('AlgebraicLoop', 'loop')[k]; expect(Math.abs(y + 3 * Math.tanh(y) - 4 * Math.sin(2 * Math.PI * 1.3 * t) - 0.2)).toBeLessThan(1e-6); }); // the tolerance of the loop solver
     timesOf('StateSpace').forEach((t, k) => { const w = 2 * Math.PI * 3.1; expect(Math.abs(signal('StateSpace', 'area')[k] - (-0.75 + 0.1 * t + 0.5 / w * (1 - Math.cos(w * t))))).toBeLessThan(1e-7); }); // the error of ode5 itself

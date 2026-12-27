@@ -330,6 +330,19 @@ const vanDerPolWires = 'V.out>X.in, X.out>XX.in1, X.out>XX.in2, One.out>Damp.in1
 add('Solvers', 'VanDerPol_ode14x', 'native', 'Solver ode14x (extrapolation order 4, one Newton iteration): Van der Pol, mu = 5', at('ode14x', 0.01, 8, 20, 1e-5), vanDerPol(5), vanDerPolWires);
 add('Solvers', 'VanDerPol_ode45', 'native', 'Solver ode45, relative tolerance 1e-10: Van der Pol, mu = 5', { ...at('ode45', 0.05, 8, 4, 1e-7), relTol: 1e-10 }, vanDerPol(5), vanDerPolWires);
 add('Solvers', 'VanDerPol_ode23tb', 'native', 'Solver ode23tb, relative tolerance 1e-8: stiff Van der Pol, mu = 100', { ...at('ode23tb', 0.5, 60, 3, 1e-5), relTol: 1e-8 }, vanDerPol(100), vanDerPolWires);
+// Where in a step a discontinuous block changes: the time or the threshold lies inside a step, and an Integrator adds it up.
+const jump = (): XbBlock[] => [step('Jump', 0.1037, 0, 2), sum('Error', '+-'), integrator('State', 0.5), gain('Rate', 9)];
+const jumpWires = 'Jump.out>Error.in1, State.out>Error.in2, Error.out>Rate.u, Rate.y>State.in, State.out>state';
+add('Solvers', 'StepInside_ode14x', 'native', 'Step inside a step of the solver ode14x', at('ode14x', 0.01, 0.6, 2, 1e-9), jump(), jumpWires);
+add('Solvers', 'StepInside_ode45', 'native', 'Step inside a step of the solver ode45 (the step time is located), relative tolerance 1e-10', { ...at('ode45', 0.01, 0.6, 2, 1e-8), relTol: 1e-10 }, jump(), jumpWires);
+const threshold = (name: string, title: string, block: XbBlock) => add('Solvers', name, 'native', title, at('rk4', 0.01, 1, 2, 1e-9), [sine('Wave', 2, 1.3, 0.1), block, integrator('Sum', 0)],
+  `Wave.out>${block.id}.${block.ins[0]}, ${block.id}.y>Sum.in, Sum.out>sum`);
+threshold('SaturationInside', 'SATURATION: the limit is reached inside a step, integrated with ode4', B('Limit', 'SATURATION', { lowerLimit: -0.9, upperLimit: 1.3 }, 'Discontinuities/Saturation', { LowerLimit: '-0.9', UpperLimit: '1.3' }));
+threshold('DeadzoneInside', 'DEADZONE: the limit is reached inside a step, integrated with ode4', B('Dead', 'DEADZONE', { lowerLimit: -0.7, upperLimit: 0.35 }, 'Discontinuities/Dead Zone', { LowerValue: '-0.7', UpperValue: '0.35' }));
+add('Solvers', 'SwitchInside', 'native', 'SWITCH: the threshold is reached inside a step, integrated with ode4', at('rk4', 0.01, 1, 2, 1e-9), [sine('Wave', 2, 1.3, 0.1), constant('One', 1), constant('Two', -2),
+  B('Side', 'SWITCH', { threshold: 0.45, criteria: '>=' }, 'Signal Routing/Switch', { Criteria: 'u2 >= Threshold', Threshold: '0.45' }, ['u1', 'ctrl', 'u2']), integrator('Sum', 0)],
+'One.out>Side.u1, Wave.out>Side.ctrl, Two.out>Side.u2, Side.y>Sum.in, Sum.out>sum');
+add('Solvers', 'RelayInside', 'native', 'RELAY: the threshold is reached inside a step, integrated with ode4', at('rk4', 0.01, 1, 2, 1e-9), [sine('Wave', 2, 1.3, 0.1), positive('Relay1'), integrator('Sum', 0)], 'Wave.out>Relay1.u, Relay1.y>Sum.in, Sum.out>sum');
 add('Solvers', 'AlgebraicLoop', 'native', 'Algebraic loop y = u - 3 tanh(y) (repeated substitution does not converge) with SUM_JUNCTION', at('rk4', 0.01, 1, 2, 1e-6), [
   sine('Wave', 4, 1.3, 0.2), { ...sum('Loop', '+-'), type: 'SUM_JUNCTION' }, trigonometry('Tanh1', 'TANH', 'tanh'), gain('Three', 3),
 ], 'Wave.out>Loop.in1, Loop.out>Tanh1.u, Tanh1.y>Three.u, Three.y>Loop.in2, Loop.out>loop');

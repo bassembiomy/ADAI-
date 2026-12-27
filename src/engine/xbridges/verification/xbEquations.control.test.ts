@@ -86,7 +86,7 @@ describe('A. PID_BASIC (continuous, rk4)', () => {
 
   // Oracle (Simulink PID Controller, external enable/reset): enable = 0 gives u = 0 and holds the integrator;
   // it resumes from the held value. Continuous case: enable = Step(0 -> 1 at 0.5), e = 1, Kp 1 Ki 1: the integral
-  // accrues only over [0.5, t], so u(1) = 1 + 0.5 = 1.5 (tolerance 0.02 covers the XBV-067 stage leak of the Step).
+  // accrues only over [0.5, t], so u(1) = 1 + 0.5 = 1.5 (tolerance 0.02 covers the h/6 of the ode4 stage at the step time, XBV-067).
   it('enable = 0 gives u = 0 while disabled', () => {
     const r = pid({ mode: 'PI', Kp: 1, Ki: 1 }, 0.01, 1, [{ id: 'en', type: 'Step', params: { stepTime: 0.5, initialValue: 0, finalValue: 1 } }], ['en.out -> p.enable']);
     near(num(valueAt(r, 'p.u', 0.25)), 0, 1e-12, 'u(0.25)');

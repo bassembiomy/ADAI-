@@ -1147,9 +1147,16 @@ const emitStep: OperationEmitter = (state, operation, operationIndex, layout, me
     const initialFmt = `${initialValue.toFixed(1)}`;
     const finalFmt = `${finalValue.toFixed(1)}`;
     const timerIndexSymbol = timerSource.stateIndexSymbol;
-    const expr = threshold.milliseconds <= 0
-      ? finalFmt
-      : `((instance->state_timers[${timerIndexSymbol}] < ${threshold.milliseconds}U) ? ${initialFmt} : ${finalFmt})`;
+    const until = (milliseconds: number): string => `(instance->state_timers[${timerIndexSymbol}] < ${milliseconds}U)`;
+    let before: string | null = threshold.milliseconds <= 0 ? null : until(threshold.milliseconds);
+    if (lastStage && before !== null) {
+      // Last solver stage, at the end of the substep. The timer counts whole ticks: only the last substep ends at the next one.
+      const { substepsPerTick, stepSeconds } = state.xBridges!.solver;
+      const early = threshold.milliseconds - Math.round(stepSeconds * substepsPerTick * 1000);
+      const conditions = [...(early > 0 ? [until(early)] : []), ...(substepsPerTick > 1 ? [`(${before} && (!xb_last_substep))`] : [])];
+      before = conditions.length === 0 ? null : conditions.length === 1 ? conditions[0] : `(${conditions.join(' || ')})`;
+    }
+    const expr = before === null ? finalFmt : `(${before} ? ${initialFmt} : ${finalFmt})`;
     return renderSignalWrite(
       state,
       operation,
@@ -1327,6 +1334,8 @@ const emitElementwise = (
  * stage input, like the canvas heldMode (Simulink block modes).
  */
 let heldModeStage = false;
+/** The stage at the end of the solver step (k4) is rendered: a Step that begins there has its final value. */
+let lastStage = false;
 const heldSnapshotName = (operationIndex: number): string => `xb_held_${operationIndex}`;
 
 const heldRegionEmitter = (
@@ -3880,8 +3889,9 @@ const renderDirectEvaluation = (
       `X-Bridges execution order references missing operation '${operationId}'`,
     );
   }
-  // Discontinuous blocks decide their mode at major steps and hold it during the solver stages (Simulink, XBV-164).
-  if (minorStage && (operation.type === 'Step' || operation.type === 'RELAY')) return [];
+  // A Relay decides its mode at major steps and holds it during the solver stages. A Step follows the stage time (Simulink
+  // R2026b); its threshold is a whole tick, so it can only change at the stage at the end of the solver step.
+  if (minorStage && (operation.type === 'RELAY' || (operation.type === 'Step' && !lastStage))) return [];
   // STATE_SPACE / DISCRETE_TRANSFER_FUNCTION with D != 0 are direct feedthrough: y = C x + D u uses the input of this tick.
   const stateSpaceFeedthrough = operation.stateful && operation.directFeedthrough
     && (operation.type === 'STATE_SPACE' || operation.type === 'DISCRETE_TRANSFER_FUNCTION');
@@ -4795,7 +4805,11 @@ const renderContinuousStateUpdates = (
     renderStateOutputs(state, entry.operation, entry.operationIndex, layout, member, null),
     layout, member,
   ).map((line) => `    ${line}`));
-  const evaluateStage = (minorStage: boolean): string[] => [
+  const evaluateStage = (minorStage: boolean, atEnd = false): string[] => {
+    lastStage = atEnd;
+    try { return stageLines(minorStage); } finally { lastStage = false; }
+  };
+  const stageLines = (minorStage: boolean): string[] => [
     ...filterOutputs(),
     ...renderDirectEvaluation(state, xb, layout, member, true, minorStage).map((line) => `    ${line}`),
     ...(postDirectOperations.length > 0
@@ -4847,7 +4861,7 @@ const renderContinuousStateUpdates = (
       layout,
       member,
     ).map((line) => `    ${line}`)),
-    ...evaluateStage(true),
+    ...evaluateStage(true, label === 'k4'),
     ...slots.map((entry) =>
       `    ${rkName(`xb_rk_${label}`, entry)} = ${derivative(entry)};`),
     '    }',
@@ -5022,13 +5036,18 @@ const renderSolverSubstep = (
   ];
 };
 
+/** ode4 with several substeps in a tick and a Step: the last stage of the last substep reaches the next tick. */
+const stepNeedsLastSubstep = (xb: XBSemanticModel): boolean => xb.solver.kind === 'rk4' && xb.solver.substepsPerTick > 1
+  && continuousOperationSlots(xb).length > 0
+  && Object.values(xb.operations).some((op) => op.type === 'Step' && (op.stepParameters?.threshold.milliseconds ?? 0) > 0);
+
 const renderSolverSubstepFunction = (
   state: SemanticState,
   xb: XBSemanticModel,
   layout: XBStateLayout,
   member: string,
 ): string => lines(
-  `static void SM_XB_${stateSuffix(state)}_SolverSubstep(ADIA_Instance_t *instance)`,
+  `static void SM_XB_${stateSuffix(state)}_SolverSubstep(ADIA_Instance_t *instance${stepNeedsLastSubstep(xb) ? ', bool xb_last_substep' : ''})`,
   '{',
   ...renderSolverSubstep(state, xb, layout, member),
   '}',
@@ -5113,7 +5132,7 @@ const renderStateLifecycle = (
   stepLines.push(
     ...(ir.verification.cStandard === 'c90' ? [] : ['    uint32_t xb_substep;']),
     `    for (xb_substep = 0U; xb_substep < SM_XB_${stateSuffix(state)}_SUBSTEPS_PER_TICK; ++xb_substep) {`,
-    `        SM_XB_${stateSuffix(state)}_SolverSubstep(instance);`,
+    `        SM_XB_${stateSuffix(state)}_SolverSubstep(instance${stepNeedsLastSubstep(xb) ? `, (xb_substep + 1U) == SM_XB_${stateSuffix(state)}_SUBSTEPS_PER_TICK` : ''});`,
     '    }',
   );
   stepLines.push(...renderOperationFaultSignalSync(state, xb, layout, member));

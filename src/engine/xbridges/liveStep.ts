@@ -93,6 +93,7 @@ export function liveStep(engine: XbridgesEngine, solver: string, t: number, dt: 
   // A faulted or failed step commits nothing (XBV-403 / XBV-404): the step-start states are restored, so the engine is
   // at the reported time. (Deep copy: a block may mutate its state in place.)
   const start = snapshotBlockStates(engine);
+  engine.fixedStages = false; // the fixed-step solvers with stages set it
   const ok = LIVE_STEPPERS[canonical](engine, t, dt, relTol, absTol);
   const good = ok && !engine.hasFatalError();
   if (!good) restoreBlockStates(start);
@@ -115,6 +116,7 @@ export function liveStepAt(
 
 /** Runs the whole interval with the named solver on the batch path; false when the solver name is not implemented. */
 export function runBatchSolver(engine: XbridgesEngine, solver: string, options: Parameters<typeof Solvers.runEuler>[1]): boolean {
+  engine.fixedStages = false; // the fixed-step solvers with stages set it
   switch (canonicalSolver(solver)) {
     case 'ode45': AdaptiveSolver.runODE45(engine, options); return true;
     case 'ode23': AdaptiveSolver.runODE23(engine, options); return true;

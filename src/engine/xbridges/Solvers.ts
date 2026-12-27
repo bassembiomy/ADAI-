@@ -1,5 +1,6 @@
 import { restoreBlockStates, snapshotBlockStates } from './stateSnapshot';
 import { XbridgesEngine } from './XbridgesEngine';
+import { stepEndTime } from './stepEndTime';
 import { SolverOptions } from './types';
 import { VectorUtils } from './VectorUtils';
 import { AdaptiveSolver } from './AdaptiveSolver';
@@ -92,6 +93,8 @@ export class Solvers {
 
   // ODE2: Heun's Method
   static stepODE2(engine: XbridgesEngine, t: number, dt: number) {
+      engine.fixedStages = true;
+      const tEnd = stepEndTime(engine, t, dt);
       engine.computeOutputs(t);
       engine.updateDiscreteStates(t);
       const k1 = engine.computeDerivatives(t);
@@ -104,8 +107,8 @@ export class Solvers {
         }
       });
 
-      engine.computeOutputs(t + dt, state_k2);
-      const k2 = engine.computeDerivatives(t + dt, state_k2);
+      engine.computeOutputs(tEnd, state_k2);
+      const k2 = engine.computeDerivatives(tEnd, state_k2);
 
       const nextStates = new Map<string, any>();
       k1.forEach((deriv1, blockId) => {
@@ -148,6 +151,7 @@ export class Solvers {
 
   // ODE3: Bogacki-Shampine 3rd Order Fixed-Step
   static stepODE3(engine: XbridgesEngine, t: number, dt: number) {
+      engine.fixedStages = true;
       engine.computeOutputs(t);
       engine.updateDiscreteStates(t);
       const k1 = engine.computeDerivatives(t);
@@ -225,6 +229,8 @@ export class Solvers {
 
   // ODE4: Runge-Kutta 4th Order
   static stepRK4(engine: XbridgesEngine, t: number, dt: number) {
+      engine.fixedStages = true;
+      const tEnd = stepEndTime(engine, t, dt);
       const dt2 = dt / 2;
       
       // k1
@@ -262,8 +268,8 @@ export class Solvers {
           state_k4.set(blockId, VectorUtils.integrateState(block.state, deriv, dt));
         }
       });
-      engine.computeOutputs(t + dt, state_k4);
-      const k4 = engine.computeDerivatives(t + dt, state_k4);
+      engine.computeOutputs(tEnd, state_k4);
+      const k4 = engine.computeDerivatives(tEnd, state_k4);
 
       // Final combination
       const nextStates = new Map<string, any>();
@@ -314,6 +320,7 @@ export class Solvers {
 
   // ODE5: Dormand-Prince Fixed-Step
   static stepODE5(engine: XbridgesEngine, t: number, h: number) {
+      engine.fixedStages = true;
       engine.computeOutputs(t);
       engine.updateDiscreteStates(t);
       const k1 = engine.computeDerivatives(t);
@@ -335,8 +342,9 @@ export class Solvers {
           }
         });
 
-        engine.computeOutputs(t + C_DP[s] * h, state_s);
-        const k_s = engine.computeDerivatives(t + C_DP[s] * h, state_s);
+        const stageTime = C_DP[s] === 1 ? stepEndTime(engine, t, h) : t + C_DP[s] * h;
+        engine.computeOutputs(stageTime, state_s);
+        const k_s = engine.computeDerivatives(stageTime, state_s);
         stages.push(k_s);
       }
 

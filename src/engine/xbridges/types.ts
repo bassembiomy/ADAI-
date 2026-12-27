@@ -39,6 +39,8 @@ export interface BlockEvalContext {
   minor: boolean;
   mode: any;
   setMode: (mode: any) => void;
+  /** Fixed-step solver: no event location, a source that depends on time alone is evaluated at the time of every stage. */
+  fixedStages: boolean;
   /** Fixed-step time grid t = start + i*step of the run (absent for variable-step solvers). */
   timeGrid?: { start: number; step: number };
 }

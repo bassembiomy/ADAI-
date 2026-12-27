@@ -4,6 +4,7 @@
 // Jacobian is global (it couples blocks), as in Simulink.
 import { ConsecutiveCrossings, crossedOrTouched, scheduledEvent, crossBracket, type ScheduleCache, MAX_INTERNAL_STEPS_BATCH, MAX_INTERNAL_STEPS_LIVE, chatterMessage, crossingBlock, reportStepBudget } from './zeroCrossingGuard';
 import { XbridgesEngine } from './XbridgesEngine';
+import { stepEndTime } from './stepEndTime';
 import { SolverOptions } from './types';
 import { VectorUtils } from './VectorUtils';
 import { stepLimitProblem } from './AdaptiveSolver';
@@ -306,6 +307,7 @@ export class StiffSolver {
       reportError(engine, 'STIFF_SOLVER_INVALID_OPTION', 'ode14x requires integer extrapolationOrder >= 1 and newtonIterations >= 1.');
       return false;
     }
+    engine.fixedStages = true;
     engine.computeOutputs(t);
     engine.updateDiscreteStates(t);
     try {
@@ -326,7 +328,7 @@ export class StiffSolver {
         for (let s = 1; s <= j; s++) {
           const yPrev = y;
           let yk = Float64Array.from(yPrev);
-          const ts = t + s * hs;
+          const ts = s === j ? stepEndTime(engine, t, h) : t + s * hs;
           for (let it = 0; it < newton; it++) {
             const fk = StiffSolver.f(engine, layout, ts, yk);
             const r = new Float64Array(n);

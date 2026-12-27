@@ -1230,8 +1230,8 @@ const evaluateDirectOperation = (
         ?? Number(parameter(operation, ['final_value', 'finalValue', 'final'], 1));
       const t = runtime.simTime ?? 0;
       const beforeThreshold = operation.stepParameters
-        ? Math.round(t * 1000)
-        < operation.stepParameters.threshold.milliseconds
+        // Not rounded to whole milliseconds: a solver stage lies between two of them. The margin covers the summed time.
+        ? t * 1000 < operation.stepParameters.threshold.milliseconds - 1e-3
         : t < stepTime;
       return [[beforeThreshold ? initial : final]];
     }
@@ -2558,10 +2558,10 @@ const statefulUpdate = (
   return updates;
 };
 
-/** Blocks whose output is a function of a mode decided at the major step: Step (time reached), Relay (on / off). */
 /** Blocks whose region / side is a mode decided from their input at the major step. */
 const XB_MODE_HELD_INPUT_TYPES: ReadonlySet<string> = new Set(['SWITCH', 'SATURATION', 'DEADZONE']);
-const XB_MODE_HELD_TYPES: ReadonlySet<string> = new Set(['Step', 'RELAY']);
+/** Blocks whose output is a function of a mode decided at the major step: Relay (on / off). A Step follows the stage time (Simulink R2026b). */
+const XB_MODE_HELD_TYPES: ReadonlySet<string> = new Set(['RELAY']);
 
 /** True when statefulUpdate advances the block's own state in the discrete update (not the solver stages). */
 const updatesDiscreteState = (runtime: XBRuntime, operation: XBSemanticOperation): boolean => {

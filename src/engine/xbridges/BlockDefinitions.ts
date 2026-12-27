@@ -379,7 +379,7 @@ const ewResult = (ins: any[], f: (vals: any[]) => any, extra?: { diagnostic?: Bl
   }
 };
 /**
- * Mode of a discontinuous block (Step time reached, saturation region, relay state, switch side, sign ...): decided at
+ * Mode of a discontinuous block (Step time reached with a variable-step solver, saturation region, relay state, switch side, sign ...): decided at
  * major steps and kept during the minor steps (solver stages) of the following step (Simulink block modes).
  */
 const heldMode = (ctx: BlockEvalContext | undefined, compute: () => any): any => {
@@ -2726,8 +2726,10 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
       const initVal = VectorUtils.parseMatlabArray(p.initialValue !== undefined ? p.initialValue : 0);
       const finVal = VectorUtils.parseMatlabArray(p.finalValue !== undefined ? p.finalValue : 1);
 
-      // Simulink: the Step mode is decided at major steps; minor steps keep the major step's output.
-      const after = heldMode(ctx, () => !(time < stepTime));
+      // Simulink R2026b (adia_xb_accuracy.m): a fixed-step solver evaluates the Step at the time of every stage. The
+      // variable-step solvers locate the step time and end a step there; the stages before it keep the value.
+      const reached = () => !(time < stepTime);
+      const after = ctx?.fixedStages ? reached() : heldMode(ctx, reached);
       return { outputs: [after ? finVal : initVal] };
     },
     ZeroCrossingFn: (ins, p, state, time) => {
@@ -6336,8 +6338,9 @@ execute: (ins, p, state) => {
                                                     execute: (ins: any[], p: any, state: any) => ({
                                                       outputs: [
                                                         state.ias,
-                                                        state.ibs,
-                                                        -state.ias - state.ibs,
+                                                        // Phase currents of the stator current (ias, ibs) in the alpha-beta frame.
+                                                        -0.5 * state.ias + (Math.sqrt(3) / 2) * state.ibs,
+                                                        -0.5 * state.ias - (Math.sqrt(3) / 2) * state.ibs,
                                                         state.omega,
                                                         state.theta,
                                                         1.5 * p.P * (p.Lm / p.Lr) * (state.psiar * state.ibs - state.psibr * state.ias)
