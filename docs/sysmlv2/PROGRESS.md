@@ -175,3 +175,6 @@
   state def charts close with v2 (their charts stay in the v2 model); while such a chart is simulated the change is refused. Text typed in v2 and not applied
   is announced from v1 too. A v1 project without v2 content is saved as before. Acceptance: sysmlv2/languageSwitch.acceptance.spec.ts,
   projectLanguage.test.ts. Limits: no conversion between the models; an older ADIA version refuses a file saved in v1 that has a v2 model.
+- 2026-12-27: the Windows gate failed on one light-mode screenshot (Requirements, 6 % different, limit 5 %): its reference image still
+  showed the header from before its redesign, and the language switch took the difference over the limit. The reference is now the
+  image of the Windows runner; the limit is unchanged.
