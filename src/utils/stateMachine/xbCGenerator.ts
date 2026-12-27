@@ -1140,7 +1140,10 @@ const emitInport: OperationEmitter = emitBoundaryPort;
 const emitOutport: OperationEmitter = emitBoundaryPort;
 const emitTerminator: OperationEmitter = () => [];
 
-/** The first step of a diagram runs in the wake-up that enters the state, so the state timer is the time of the diagram. */
+/**
+ * With the memory policy `reset` the state timer is the time of the diagram, because its first step runs in the wake-up that
+ * enters the state. With `retain` the time goes on from the last exit, like every other value of the diagram: sim_time.
+ */
 const emitStep: OperationEmitter = (state, operation, operationIndex, layout, member) => {
   if (operation.stepParameters) {
     const { initialValue, finalValue, threshold, timerSource } = operation.stepParameters;
@@ -1148,8 +1151,11 @@ const emitStep: OperationEmitter = (state, operation, operationIndex, layout, me
     const finalFmt = `${finalValue.toFixed(1)}`;
     const timerIndexSymbol = timerSource.stateIndexSymbol;
     const until = (milliseconds: number): string => `(instance->state_timers[${timerIndexSymbol}] < ${milliseconds}U)`;
-    let before: string | null = threshold.milliseconds <= 0 ? null : until(threshold.milliseconds);
-    if (lastStage && before !== null) {
+    const retained = state.xBridges!.policy.memory === 'retain';
+    // sim_time is a sum of solver steps; the margin of 1 us covers its rounding, like the interpreter.
+    let before: string | null = threshold.milliseconds <= 0 ? null : retained
+      ? `(instance->${member}.sim_time < ${cNumber((threshold.milliseconds - 1e-3) / 1000)})` : until(threshold.milliseconds);
+    if (lastStage && !retained && before !== null) {
       // Last solver stage, at the end of the substep. The timer counts whole ticks: only the last substep ends at the next one.
       const { substepsPerTick, stepSeconds } = state.xBridges!.solver;
       const early = threshold.milliseconds - Math.round(stepSeconds * substepsPerTick * 1000);
@@ -1210,7 +1216,8 @@ const SIM_TIME_BLOCK_TYPES: ReadonlySet<string> = new Set(['Clock', 'CLOCK', 'Wa
 
 /** True when any block reads the simulation time (sim_time member, advanced once per solver substep). */
 const usesSimTime = (xb: XBSemanticModel): boolean =>
-  Object.values(xb.operations).some((op) => SIM_TIME_BLOCK_TYPES.has(op.type));
+  Object.values(xb.operations).some((op) => SIM_TIME_BLOCK_TYPES.has(op.type)
+    || (op.type === 'Step' && xb.policy.memory === 'retain' && (op.stepParameters?.threshold.milliseconds ?? 0) > 0));
 
 /** Input element expression: a one-element input broadcasts, otherwise the element index selects. */
 const broadcastElementExpression = (
@@ -4967,7 +4974,7 @@ const renderSolverSubstep = (
 };
 
 /** ode4 with several substeps in a tick and a Step: the last stage of the last substep reaches the next tick. */
-const stepNeedsLastSubstep = (xb: XBSemanticModel): boolean => xb.solver.kind === 'rk4' && xb.solver.substepsPerTick > 1
+const stepNeedsLastSubstep = (xb: XBSemanticModel): boolean => xb.policy.memory === 'reset' && xb.solver.kind === 'rk4' && xb.solver.substepsPerTick > 1
   && continuousOperationSlots(xb).length > 0
   && Object.values(xb.operations).some((op) => op.type === 'Step' && (op.stepParameters?.threshold.milliseconds ?? 0) > 0);
 

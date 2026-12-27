@@ -117,6 +117,7 @@ The branch holds acceptance tests that fail **on purpose** until the fix lands. 
 | AC_INDUCTION_MOTOR phase currents | outputs `ib` and `ic` held i_beta and -i_alpha - i_beta, not the currents of the phases b and c | done 2026-12-27 | `xbSimulinkAccuracy.acceptance.test.ts` |
 | SATURATION, DEADZONE, SWITCH during the solver stages | Simulink evaluates them at every ode4 stage; ADIA held the region or side of the major step. RELAY is held in both | done 2026-12-27: canvas engine, interpreter and generated C | `xbSimulinkAccuracy.acceptance.test.ts`, `xbStepStages.acceptance.test.ts` |
 | ode14x substeps | Simulink: 4, 6, 8 and 12 substeps, inputs at the start of each substep; ADIA had 1, 2, 3 and 4, inputs at the end | done 2026-12-27; orders 4 and 2 and two Newton iterations measured | `xbSimulinkAccuracy.acceptance.test.ts` |
+| Time of a Step in a state with Held block states | simulation: goes on from the last exit, like Clock; generated C: started again at every entry | done 2026-12-27: the C follows the simulation; **which time Stateflow uses waits for the user's run of `adia_xb_held_time.m`** | `xbHeldTime.acceptance.test.ts` |
 
 ### Commands for the user (MATLAB R2024b)
 
@@ -335,3 +336,6 @@ Follow its "Order" table. Each step's brief, its files and its acceptance are in
   StepInside_newton2 was different: Simulink takes the inputs of every Newton iteration at the start of the substep; the end of the substep for the second one was an assumption here. Corrected in `StiffSolver.ts`; the engine gives the printed values. Default settings (one iteration) are unchanged.
   New case VanDerPol_newton2 (order 3, two iterations, nonlinear), because the linear case cannot show whether the second iteration itself is the same. VanDerPol_ode14x is now accepted at 1e-9 instead of 1e-5. The script has 43 cases.
   Next step, optional: the user runs the script again for the new case.
+- 2026-12-27: asked by the user: a Step in an X-Bridges state with the memory policy `retain` ("Held"). The generated C compared the state timer, which starts again at every entry; it now uses `sim_time`, which goes on from the last exit, like the simulation and like Clock and WaveformGen in the same C. Generated C changes only for charts with a Step in a Held state; Reset is unchanged and so are the `.adia` files here. Tests: `xbHeldTime.acceptance.test.ts` (Reset and Held, ode1 and ode4, one and two solver steps in a tick, with and without a Clock; simulation = compiled C = expected time).
+  Not known: whether Stateflow gives such blocks the time since the last exit or the time of the whole simulation. `scripts/matlab/adia_xb_held_time.m` asks for Step, Clock, Digital Clock and Sine Wave. Checked here only for syntax and for its comparison, in Octave; the chart itself needs MATLAB.
+  Next step: the user runs it. If it says "the whole simulation", decide with the user whether Held follows that, in the simulation and in the C together.
