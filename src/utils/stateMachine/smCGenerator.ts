@@ -67,6 +67,7 @@ import {
   renderXBInstanceMembers,
   renderXBLifecycleSource,
   renderXBSource,
+  usesChartTime,
 } from './xbCGenerator';
 import { pruneXBridgesC } from './xbCPruning';
 import {
@@ -2307,6 +2308,7 @@ export const renderConfigHeader = (ir: SemanticModel): string => {
       : []),
     '    bool state_active[SM_NUM_STATES + 1U];',
     '    uint32_t state_timers[SM_NUM_STATES + 1U];',
+    ...(usesChartTime(ir) ? ['    /* Time since SM_Init or SM_Reset, for the diagrams with held block states. */', '    double chart_time_ms;'] : []),
     ...(ir.everyCounters === undefined ? [] : [`    uint32_t every_phase[${ir.everyCounters.length}U];`]),
     ...(ir.watchedVariables === undefined ? [] : [
       '    SM_Watched_t watched_previous;',
@@ -3546,6 +3548,7 @@ export const renderCoreSource = (
     '            instance->state_active[state_index] = false;',
     '            instance->state_timers[state_index] = 0U;',
     '        }',
+    usesChartTime(ir) ? '        instance->chart_time_ms = 0.0;' : null,
     '        instance->error_status = SM_ERR_NONE;',
     '        instance->fault_latched = false;',
   );
@@ -3757,6 +3760,7 @@ export const renderCoreSource = (
           ),
         '                }',
         everyCounters.length > 0 ? '                SM_Advance_Every(instance);' : null,
+        usesChartTime(ir) ? '                instance->chart_time_ms += (double)SM_TICK_MS;' : null,
         execute,
         afterExecute,
       ))),

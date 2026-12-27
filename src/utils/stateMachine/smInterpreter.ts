@@ -50,6 +50,8 @@ export interface SemanticRuntime {
   activeSlots: Array<string | null>;
   stateActive: boolean[];
   stateTimersMs: number[];
+  /** Time since the start of the chart: the time of Step, Clock and WaveformGen in a diagram with held block states. */
+  chartTimeMs: number;
   historySlots: Array<string | null>;
   deepHistory: Record<string, string[]>;
   xBridgesByStateId: Record<string, XBRuntime>;
@@ -607,7 +609,7 @@ const markStateEntered = (
 const stepDiagram = (context: StepContext, state: SemanticState): boolean => {
   const xBridges = context.runtime.xBridgesByStateId[state.id];
   if (xBridges === undefined) return true;
-  const faults = stepXBState(xBridges, context.runtime.data);
+  const faults = stepXBState(xBridges, context.runtime.data, context.runtime.chartTimeMs / 1000);
   if (faults.length > 0 && xBridges.ir.policy.numericFault === 'escalate') {
     context.runtime.error = {
       code: 'XBRIDGES_NUMERIC',
@@ -1310,6 +1312,7 @@ const incrementActiveTimers = (
   runtime: SemanticRuntime,
   elapsedMs: number,
 ): void => {
+  runtime.chartTimeMs += elapsedMs;
   for (const state of orderedStates(runtime.ir)) {
     if (!runtime.stateActive[state.activityIndex]) continue;
     runtime.stateTimersMs[state.activityIndex] = saturatingAdd(
@@ -1536,6 +1539,7 @@ export const createRuntime = (ir: SemanticModel): SemanticRuntime => {
     activeSlots: Array.from({ length: ir.activeSlotCount }, () => null),
     stateActive: Array.from({ length: stateCount }, () => false),
     stateTimersMs: Array.from({ length: stateCount }, () => 0),
+    chartTimeMs: 0,
     historySlots: Array.from({ length: ir.activeSlotCount }, () => null),
     deepHistory: {},
     xBridgesByStateId: Object.fromEntries(
@@ -1586,6 +1590,7 @@ export const initializeRuntime = (
   clearConfiguration(runtime);
   runtime.historySlots.fill(null);
   runtime.deepHistory = {};
+  runtime.chartTimeMs = 0;
   for (const xBridges of Object.values(runtime.xBridgesByStateId)) {
     resetXBState(xBridges);
   }
@@ -1709,6 +1714,7 @@ export const resetRuntime = (
   clearConfiguration(runtime);
   runtime.historySlots.fill(null);
   runtime.deepHistory = {};
+  runtime.chartTimeMs = 0;
   for (const xBridges of Object.values(runtime.xBridgesByStateId)) {
     resetXBState(xBridges);
   }

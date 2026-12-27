@@ -2934,10 +2934,16 @@ const executeSolverSubstep = (
   runtime.simTime = (runtime.simTime ?? 0) + runtime.ir.solver.stepSeconds;
 };
 
+/**
+ * With the memory policy `retain` the time of the diagram is the time of the chart (`chartSeconds`), as in a Simulink based
+ * state of Stateflow (R2026b, adia_xb_held_time.m); with `reset` it starts at 0 at every entry.
+ */
 export const stepXBState = (
   runtime: XBRuntime,
   data: Record<string, number | boolean>,
+  chartSeconds?: number,
 ): XBNumericFault[] => {
+  if (chartSeconds !== undefined && runtime.ir.policy.memory === 'retain') runtime.simTime = chartSeconds;
   const faults: XBNumericFault[] = [];
   runtime.numericFaults = [];
   for (const operationId of runtime.ir.executionOrder) {

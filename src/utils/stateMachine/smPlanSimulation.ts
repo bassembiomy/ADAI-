@@ -12,6 +12,7 @@ import {
 } from './smInterpreter';
 import type { SemanticModel } from './smSemanticModel';
 import type { SMTestOperation } from './smTestManifest';
+import { usesChartTime } from './xbCGenerator';
 import { cloneXBRuntime } from './xbInterpreter';
 
 /**
@@ -126,6 +127,7 @@ export const stateText = (rt: SemanticRuntime): string => {
   record(rt.data);
   parts.push(rt.activeSlots.join(), rt.stateActive.join(), rt.stateTimersMs.join(), rt.historySlots.join(), JSON.stringify(rt.deepHistory),
     rt.changePrev.join(), rt.changeEdge.join(), rt.everyPhases.join(), rt.error?.code ?? '');
+  if (usesChartTime(rt.ir)) parts.push(textOf(rt.chartTimeMs));
   record(rt.watchedPrevious);
   record(rt.watchedCurrent);
   for (const id of Object.keys(rt.xBridgesByStateId)) {

@@ -1142,7 +1142,7 @@ const emitTerminator: OperationEmitter = () => [];
 
 /**
  * With the memory policy `reset` the state timer is the time of the diagram, because its first step runs in the wake-up that
- * enters the state. With `retain` the time goes on from the last exit, like every other value of the diagram: sim_time.
+ * enters the state. With `retain` it is the time of the chart, as in Stateflow (R2026b, adia_xb_held_time.m): sim_time.
  */
 const emitStep: OperationEmitter = (state, operation, operationIndex, layout, member) => {
   if (operation.stepParameters) {
@@ -1218,6 +1218,10 @@ const SIM_TIME_BLOCK_TYPES: ReadonlySet<string> = new Set(['Clock', 'CLOCK', 'Wa
 const usesSimTime = (xb: XBSemanticModel): boolean =>
   Object.values(xb.operations).some((op) => SIM_TIME_BLOCK_TYPES.has(op.type)
     || (op.type === 'Step' && xb.policy.memory === 'retain' && (op.stepParameters?.threshold.milliseconds ?? 0) > 0));
+
+/** True when a diagram with held block states reads the time: it is the time since the start of the chart. */
+export const usesChartTime = (ir: SemanticModel): boolean =>
+  orderedXBStates(ir).some(({ xBridges }) => xBridges!.policy.memory === 'retain' && usesSimTime(xBridges!));
 
 /** Input element expression: a one-element input broadcasts, otherwise the element index selects. */
 const broadcastElementExpression = (
@@ -5032,6 +5036,7 @@ const renderStateLifecycle = (
   const stepLines: string[] = [];
   // ISO C90: the substep counter is declared at the start of the function body.
   if (ir.verification.cStandard === 'c90') stepLines.push('    uint32_t xb_substep;');
+  if (xb.policy.memory === 'retain' && usesSimTime(xb)) stepLines.push(`    instance->${member}.sim_time = instance->chart_time_ms / 1000.0;`);
   stepLines.push(...renderOperationFaultReset(xb, layout, member));
   stepLines.push(...renderOperationFaultSignalSync(state, xb, layout, member));
   let inputMappingIndex = 0;
