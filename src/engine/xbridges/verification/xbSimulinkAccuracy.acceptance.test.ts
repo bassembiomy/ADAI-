@@ -17,7 +17,7 @@ const timesOf = (name: string): number[] => { const item = cases.find((entry) =>
 describe('X-Bridges accuracy script for Simulink', () => {
   it('the script in the repository holds the values of the engine (npx tsx scripts/build_xb_accuracy.ts)', () => {
     expect(readFileSync(resolve(__dirname, '../../../../scripts/matlab/adia_xb_accuracy.m'), 'utf8') === accuracyScript()).toBe(true);
-  });
+  }, 60_000); // Simulates all cases again; a loaded CI runner needs more than the default 5 s.
 
   it('uses only blocks of the X-Bridges library, each case with its own name', () => {
     expect(cases.flatMap((item) => item.blocks.map((block) => block.type)).filter((type) => !(type in BLOCK_LIBRARY))).toEqual([]);
