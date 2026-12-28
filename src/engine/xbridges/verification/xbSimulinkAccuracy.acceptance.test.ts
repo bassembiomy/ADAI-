@@ -62,6 +62,16 @@ describe('X-Bridges accuracy script for Simulink', () => {
     times.forEach((t, k) => expect(Math.abs(signal(name, output)[Math.round(t / item.dt / item.every)] / expected[k] - 1)).toBeLessThan(5e-11));
   });
 
+  it('special values: a lowered transfer function, a PID without its filter, a bus as a vector', () => {
+    const wave = (amp: number, hertz: number, offset: number) => (t: number) => offset + amp * Math.sin(2 * Math.PI * hertz * t);
+    timesOf('TransferLeadingZero').forEach((t, k) => expect(signal('TransferLeadingZero', 'static')[k]).toBeCloseTo(1.5 * wave(2, 1.3, 0.3)(t), 12));
+    const w = 2 * Math.PI * 1.3; // u = 1.2 e + 2 times the integral of e; ode4 with a step of 0.05 s
+    timesOf('PidFilter').forEach((t, k) => expect(signal('PidFilter', 'zero')[k]).toBeCloseTo(1.2 * wave(1, 1.3, 0.3)(t) + 2 * (0.3 * t + (1 - Math.cos(w * t)) / w), 5));
+    values.get('BusIntoGain')!.get('double')!.samples.forEach((sample, k) => {
+      const t = k * 0.05; expect(sample).toEqual([2 * wave(2, 1.3, 0.3)(t), 2 * wave(1, 2.1, 0.5)(t)].map((v) => expect.closeTo(v, 12)));
+    });
+  });
+
   it('closed forms: algebraic loop, integral of a sine, determinant, power', () => {
     timesOf('AlgebraicLoop').forEach((t, k) => { const y = signal('AlgebraicLoop', 'loop')[k]; expect(Math.abs(y + 3 * Math.tanh(y) - 4 * Math.sin(2 * Math.PI * 1.3 * t) - 0.2)).toBeLessThan(1e-6); }); // the tolerance of the loop solver
     timesOf('StateSpace').forEach((t, k) => { const w = 2 * Math.PI * 3.1; expect(Math.abs(signal('StateSpace', 'area')[k] - (-0.75 + 0.1 * t + 0.5 / w * (1 - Math.cos(w * t))))).toBeLessThan(1e-7); }); // the error of ode5 itself

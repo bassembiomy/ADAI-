@@ -4,6 +4,7 @@ function adia_xb_accuracy(only)
 % How to run: put this file in a folder you can write to, make it the current folder, type  adia_xb_accuracy
 % Needs MATLAB and Simulink. No other file and no toolbox is needed. It takes a few minutes.
 % One case alone, with its model left open:  adia_xb_accuracy('LightlyDamped')
+% One group alone:  adia_xb_accuracy('Special values')
 % Every case is a small diagram that runs in Simulink with the solver and the step ADIA used. "native" compares with the
 % Simulink block itself. "equations" is for blocks that Simulink does not have, or only in a toolbox: their equations run
 % in Integrator, Unit Delay and Interpreted MATLAB Function blocks.
@@ -18,15 +19,15 @@ function adia_xb_accuracy(only)
     restore = onCleanup(@() warning(old));
     rows = case_rows();
     if nargin > 0
-        rows = rows(strcmp(rows(:, 1), only), :);
+        rows = rows(strcmp(rows(:, 1), only) | strcmp(rows(:, 2), only), :);
         if isempty(rows)
-            error('There is no case %s.', only);
+            error('There is no case or group %s.', only);
         end
     end
     count = size(rows, 1);
     results = cell(count, 1);
     for k = 1:count
-        results{k} = run_case(rows(k, :), nargin > 0);
+        results{k} = run_case(rows(k, :), count == 1);
         fprintf('  %2d of %d: %-9s %-22s error %.1e\n', k, count, results{k}.status, rows{k, 1}, results{k}.error);
     end
     status = cellfun(@(r) r.status, results, 'UniformOutput', false);
@@ -128,12 +129,15 @@ function [worst, line] = compare(name, actual, expected, dt, tol)
         line = sprintf('%s: %s values, wanted %s', name, mat2str(size(actual)), mat2str(size(expected)));
         return
     end
-    peak = max(abs(expected(:)));
-    if peak == 0
+    peak = max(abs(expected(isfinite(expected))));
+    if isempty(peak) || peak == 0
         peak = 1;
     end
-    difference = max(abs(actual - expected), [], 1) / peak;
-    difference(any(isnan(actual), 1)) = Inf;
+    % Inf and NaN are the same only where both have them.
+    difference = abs(actual - expected);
+    difference(actual == expected | (isnan(actual) & isnan(expected))) = 0;
+    difference(isnan(difference)) = Inf;
+    difference = max(difference, [], 1) / peak;
     worst = max(difference);
     bad = find(difference > tol);
     if ~isempty(bad)

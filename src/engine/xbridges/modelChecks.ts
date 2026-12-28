@@ -338,10 +338,19 @@ export function checkParameters(blocks: XBlock[]): ModelDiagnostic[] {
         const den = asNumberArray(p.denominator);
         const okNum = checkCoefficients(b, 'numerator', num);
         const okDen = checkCoefficients(b, 'denominator', den);
-        if (okDen && den && den[0] === 0) {
+        const leadingZero = okDen && den !== null && den[0] === 0;
+        // Simulink runs a continuous transfer function: the leading zeros only lower the order of the denominator.
+        const lowered = leadingZero && b.type === 'TRANSFER_FUNCTION' && den.some((value) => value !== 0);
+        if (leadingZero && !lowered) {
           err(b, 'TF_DENOMINATOR_LEADING_ZERO', `Block '${nameOf(b)}': the leading denominator coefficient is 0; it must be non-zero.`);
-        } else if (okNum && okDen && num && den && num.length > den.length) {
-          err(b, 'TF_IMPROPER', `Transfer function '${nameOf(b)}' is improper: numerator order ${num.length - 1} exceeds denominator order ${den.length - 1}.`);
+        } else if (okNum && okDen && num && den) {
+          const order = (values: number[]): number => (lowered ? values.length - 1 - Math.max(0, values.findIndex((value) => value !== 0)) : values.length - 1);
+          if (order(num) > order(den)) {
+            err(b, 'TF_IMPROPER', `Transfer function '${nameOf(b)}' is improper: numerator order ${order(num)} exceeds denominator order ${order(den)}.`);
+          } else if (lowered) {
+            out.push({ severity: 'warning', code: 'TF_DENOMINATOR_REDUCED', blockIds: [b.id],
+              message: `Block '${nameOf(b)}': the leading denominator coefficient is 0; the zeros in front are ignored, so the order is ${order(den)}.` });
+          }
         }
         break;
       }
@@ -399,8 +408,11 @@ export function checkParameters(blocks: XBlock[]): ModelDiagnostic[] {
         }
         if (p.mode === 'PD' || p.mode === 'PID') {
           const N = Number(p.N);
-          if (!(Number.isFinite(N) && N > 0)) {
-            err(b, 'PID_FILTER_COEFFICIENT_INVALID', `Block '${nameOf(b)}': derivative filter coefficient N is ${fmt(p.N)}; it must be > 0.`);
+          if (!Number.isFinite(N)) {
+            err(b, 'PARAMETER_NOT_FINITE', `Block '${nameOf(b)}': derivative filter coefficient N is ${fmt(p.N)}; it must be finite.`);
+          } else if (N <= 0) {
+            out.push({ severity: 'warning', code: 'PID_FILTER_COEFFICIENT_INVALID', blockIds: [b.id],
+              message: `Block '${nameOf(b)}': derivative filter coefficient N is ${fmt(p.N)}; ${N === 0 ? 'the derivative term is always 0' : 'the derivative filter is unstable'}. Enter a value > 0.` });
           }
         }
         break;

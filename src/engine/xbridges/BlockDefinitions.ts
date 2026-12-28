@@ -270,10 +270,12 @@ const createPort = (
 type BlockDiagnostic = { code: string; severity: 'error' | 'warning' | 'info'; message: string };
 const anyValue = (v: any, pred: (x: any) => boolean): boolean =>
   Array.isArray(v) ? v.some((x) => anyValue(x, pred)) : pred(v);
-/** Runtime LOGIC_NAN_INPUT: NaN cannot be converted to a logical value. */
+/** A logic input: everything that is not equal to 0 is true, NaN included. */
+const isTrue = (value: any): boolean => !!value || Number.isNaN(value);
+/** Runtime LOGIC_NAN_INPUT: Simulink runs on without a message, so this is a warning. */
 const logicNanDiagnostic = (ins: any[]): { diagnostic?: BlockDiagnostic } =>
   ins.some((v) => anyValue(v, (x) => typeof x === 'number' && Number.isNaN(x)))
-    ? { diagnostic: { code: 'LOGIC_NAN_INPUT', severity: 'error', message: 'a NaN input cannot be converted to a logical value.' } }
+    ? { diagnostic: { code: 'LOGIC_NAN_INPUT', severity: 'warning', message: 'an input is NaN; it counts as true, because it is not equal to 0.' } }
     : {};
 /** Runtime MATH_DOMAIN_ERROR when `inDomain(u)` is false for a finite-or-infinite (non-NaN) scalar input. */
 const mathDomainDiagnostic = (u: number, inDomain: (u: number) => boolean, domain: string): { diagnostic?: BlockDiagnostic } =>
@@ -377,6 +379,11 @@ const ewResult = (ins: any[], f: (vals: any[]) => any, extra?: { diagnostic?: Bl
     if (e instanceof ElementWiseError) return { outputs: [NaN], error: e.message };
     throw e;
   }
+};
+/** Polynomial coefficients without the zeros in front; the last coefficient always stays. */
+const withoutLeadingZeros = (coefficients: number[]): number[] => {
+  const first = coefficients.findIndex((value) => value !== 0);
+  return coefficients.slice(first < 0 ? -1 : first);
 };
 /**
  * Mode of a discontinuous block (relay state, region of a limited integrator ...): decided at major steps and kept during
@@ -2410,7 +2417,7 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
     outputs: [createPort('out', 'Out', 'output')],
     icon: 'activity',
     equation: 'Out = A & B & ...',
-    execute: (ins) => ewResult(ins, (v) => v.every(val => !!val), logicNanDiagnostic(ins))
+    execute: (ins) => ewResult(ins, (v) => v.every(isTrue), logicNanDiagnostic(ins))
   }),
 
   'OR': (id, params) => ({
@@ -2420,7 +2427,7 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
     outputs: [createPort('out', 'Out', 'output')],
     icon: 'activity',
     equation: 'Out = A | B | ...',
-    execute: (ins) => ewResult(ins, (v) => v.some(val => !!val), logicNanDiagnostic(ins))
+    execute: (ins) => ewResult(ins, (v) => v.some(isTrue), logicNanDiagnostic(ins))
   }),
 
   'NOT': (id) => ({
@@ -2429,7 +2436,7 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
     outputs: [createPort('out', 'Out', 'output')],
     icon: 'zap',
     equation: 'Out = !In',
-    execute: (ins) => ewResult([ins[0]], (v) => !v[0], logicNanDiagnostic(ins))
+    execute: (ins) => ewResult([ins[0]], (v) => !isTrue(v[0]), logicNanDiagnostic(ins))
   }),
 
   'NAND': (id, params) => ({
@@ -2440,7 +2447,7 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
     icon: 'activity',
     equation: 'Out = !(A & B & ...)',
     description: 'A Not-AND gate. The output is LOW (0) only if all inputs are HIGH (1).',
-    execute: (ins) => ewResult(ins, (v) => !v.every(val => !!val), logicNanDiagnostic(ins))
+    execute: (ins) => ewResult(ins, (v) => !v.every(isTrue), logicNanDiagnostic(ins))
   }),
 
   'NOR': (id, params) => ({
@@ -2451,7 +2458,7 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
     icon: 'activity',
     equation: 'Out = !(A | B | ...)',
     description: 'A Not-OR gate. The output is HIGH (1) only if all inputs are LOW (0).',
-    execute: (ins) => ewResult(ins, (v) => !v.some(val => !!val), logicNanDiagnostic(ins))
+    execute: (ins) => ewResult(ins, (v) => !v.some(isTrue), logicNanDiagnostic(ins))
   }),
 
   'XOR': (id, params) => ({
@@ -2461,7 +2468,7 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
     outputs: [createPort('out', 'Out', 'output')],
     icon: 'activity',
     equation: 'Out = Σ(Inputs) % 2',
-    execute: (ins) => ewResult(ins, (v) => v.filter(val => !!val).length % 2 !== 0, logicNanDiagnostic(ins))
+    execute: (ins) => ewResult(ins, (v) => v.filter(isTrue).length % 2 !== 0, logicNanDiagnostic(ins))
   }),
 
   // --- Bitwise Operations ---
@@ -2966,7 +2973,12 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
     outputs: [createPort('out', 'Out', 'output')],
     execute: (ins) => {
       try { return { outputs: [VectorUtils.inverse(ins[0])] }; }
-      catch (e: any) { return { outputs: [NaN], error: String(e?.message ?? e) }; }
+      catch (e: any) {
+        if (!/determinant is zero/.test(String(e?.message))) return { outputs: [NaN], error: String(e?.message ?? e) };
+        // Simulink divides by the zero pivot and runs on.
+        return { outputs: [VectorUtils.singularInverse(ins[0] as number[][])],
+          diagnostic: { code: 'MATRIX_SINGULAR', severity: 'warning' as const, message: 'the input matrix is singular; its inverse is not finite.' } };
+      }
     }
   }),
 
@@ -4574,8 +4586,22 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
         };
         try {
           const input = Number(ins[0] ?? 0);
+          if (Number.isNaN(input) && typeof ins[0] !== 'number') return { outputs: [NaN], error: 'the input must be a scalar number.' };
           const result = xbConvertScalar(input, destination, policy);
           const overflows = !result.fault && destination.kind === 'fixed' && xbConvertScalar(input, destination, { ...policy, overflow: 'error' }).fault === 'overflow';
+          if (result.fault === 'non-finite') {
+            // Simulink runs on: a floating-point type keeps NaN and Inf, NaN becomes 0 in an integer and true in a boolean.
+            if (destination.kind === 'float') return { outputs: [result.value] };
+            if (Number.isNaN(input) || p.overflow !== 'error' || destination.kind === 'boolean') {
+              const scale = 2 ** (destination.kind === 'fixed' ? destination.fractionLength : 0);
+              const [low, high] = destination.kind !== 'fixed' ? [0, 0] : destination.signed
+                ? [-(2 ** (destination.wordLength - 1)), 2 ** (destination.wordLength - 1) - 1] : [0, 2 ** destination.wordLength - 1];
+              const converted = destination.kind === 'boolean' ? true
+                : Number.isNaN(input) || p.overflow === 'wrap' ? 0 : (input > 0 ? high : low) / scale;
+              return { outputs: [converted], diagnostic: { code: 'CONVERSION_NOT_FINITE', severity: 'warning' as const,
+                message: `the value ${input} has no equivalent in ${dataTypeStr}; the output is ${converted}.` } };
+            }
+          }
           return {
             outputs: [result.value],
             error: result.fault ?? undefined,
@@ -5404,12 +5430,14 @@ return block;
                   'TRANSFER_FUNCTION': (id, params) => {
                     const num = params.numerator || [1];
                     const den = params.denominator || [1, 1];
-                    const n = den.length - 1;
-                    const a0 = den[0] || 1;
+                    // As in Simulink, leading zeros of the denominator only lower its order.
+                    const [top, bottom] = den[0] === 0 ? [withoutLeadingZeros(num), withoutLeadingZeros(den)] : [num, den];
+                    const n = bottom.length - 1;
+                    const a0 = bottom[0] || 1;
                     const sampleTime = params.sampleTime !== undefined ? Number(params.sampleTime) : -1;
 
-                    const d = den.map((val: number) => val / a0);
-                    const b = num.map((val: number) => val / a0);
+                    const d = bottom.map((val: number) => val / a0);
+                    const b = top.map((val: number) => val / a0);
 
                     while (b.length <= n) b.unshift(0);
 
@@ -12528,6 +12556,11 @@ for (const type of Object.keys(BLOCK_LIBRARY)) {
  */
 const isNumericValue = (v: unknown): boolean =>
   typeof v === 'number' || typeof v === 'boolean' || (Array.isArray(v) && v.every(isNumericValue));
+/** The elements of a bus one after the other, those of a sub-bus included; undefined when one is not a number or a vector. */
+const busVector = (bus: Parameters<typeof flattenBus>[0]): number[] | undefined => {
+  const elements = Object.values(flattenBus(bus)).flatMap((value) => value as unknown[] | unknown);
+  return elements.length > 0 && elements.every((value) => typeof value === 'number' || typeof value === 'boolean') ? elements.map(Number) : undefined;
+};
 const NUMERIC_INPUT_GUARDED = [
   'Abs', 'Diag', 'DiagExtract', 'ExtractDiag', 'GAIN', 'MatrixDiag', 'MatrixConcat', 'Max', 'Mean', 'Sum', 'SumElements',
   'UnaryNeg', 'VectorAdd', 'VectorDiv', 'VectorMul', 'VectorPow', 'VectorSub'
@@ -12537,13 +12570,18 @@ for (const type of NUMERIC_INPUT_GUARDED) {
   BLOCK_LIBRARY[type] = (id, params) => {
     const block = build(id, params);
     const inner = block.execute;
-    block.execute = (ins, p, state, time, ctx) => {
+    block.execute = (signals, p, state, time, ctx) => {
+      // Simulink reads a bus of numbers as the vector of its elements.
+      const ins = signals.map((v) => (isBus(v) ? busVector(v) : v)) as typeof signals;
       const bad = ins.findIndex((v) => !isNumericValue(v));
       if (bad >= 0) {
         return { outputs: [NaN], error: `${type}: input ${bad + 1} is not a numeric value (number, boolean or array of them).` };
       }
       try {
-        return inner(ins, p, state, time, ctx);
+        const result = inner(ins, p, state, time, ctx);
+        const port = signals.findIndex((v) => isBus(v));
+        return port < 0 || result.error || result.diagnostic ? result : { ...result, diagnostic: { code: 'BUS_TREATED_AS_VECTOR', severity: 'warning',
+          message: `input ${port + 1} is a bus; the block reads it as the vector of its ${(ins[port] as unknown[]).length} elements. Select the signal with a Bus Selector if you want only one.` } };
       } catch (e: any) {
         return { outputs: [NaN], error: `${type}: ${String(e?.message ?? e)}` };
       }

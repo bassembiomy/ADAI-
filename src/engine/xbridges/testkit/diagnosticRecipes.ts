@@ -61,8 +61,8 @@ const term = (id: string): BlockSpec => ({ id, type: 'TERMINATOR' });
 function chain(block: BlockSpec, value: unknown = 1): ModelSpec {
   return { blocks: [konst('k', value), block, term('t')], wires: [`k.out -> ${block.id}.${INPUT_OF[block.type] ?? 'u'}`, `${block.id}.${OUTPUT_OF[block.type] ?? 'y'} -> t.u`] };
 }
-const INPUT_OF: Record<string, string> = { VectorDiv: 'in1', NOT: 'in', DOE_MODEL: 'in1' };
-const OUTPUT_OF: Record<string, string> = { VectorDiv: 'out', NOT: 'out', DOE_MODEL: 'out' };
+const INPUT_OF: Record<string, string> = { VectorDiv: 'in1', NOT: 'in', DOE_MODEL: 'in1', Inverse: 'in' };
+const OUTPUT_OF: Record<string, string> = { VectorDiv: 'out', NOT: 'out', DOE_MODEL: 'out', Inverse: 'out' };
 
 /** Recipe whose provoke and clean are live runs. */
 function liveRecipe(note: string, p: [ModelSpec, LiveOptions?], c: [ModelSpec, LiveOptions?]): DiagnosticRecipe {
@@ -136,6 +136,10 @@ const dimensionModel = (): ModelSpec => ({
 const pid = (N: number): ModelSpec => ({
   blocks: [konst('k', 1), { id: 'p', type: 'PID_CONTROLLER', params: { mode: 'PID', N } }, term('t')],
   wires: ['k.out -> p.r', 'p.u -> t.u'],
+});
+const busInto = (block: BlockSpec, input: string, output: string): ModelSpec => ({
+  blocks: [konst('a', 1), konst('b', 2), { id: 'c', type: 'BUS_CREATOR', params: { Inputs: 2 } }, block, term('t')],
+  wires: ['a.out -> c.in1', 'b.out -> c.in2', `c.bus -> ${block.id}.${input}`, `${block.id}.${output} -> t.u`],
 });
 const slidingMode = (): ModelSpec => ({
   blocks: [{ id: 'x', type: 'Integrator', params: { initialCondition: 0.0123 } }, konst('a', -1), konst('b', 1), { id: 's', type: 'SWITCH', params: { threshold: 0, criteria: '>=' } }],
@@ -236,6 +240,26 @@ export const DIAGNOSTIC_RECIPES: Record<string, DiagnosticRecipe> = {
     'Constant 2 -> Arcsine (NaN) -> NOT: BlockDefinitions.ts:264 (logicNanDiagnostic), typed diagnostic from execute (XbridgesEngine.ts:510); clean constant 0.5',
     [nanThen({ id: 'n', type: 'NOT' }, 2, 'out')],
     [nanThen({ id: 'n', type: 'NOT' }, 0.5, 'out')],
+  ),
+  CONVERSION_NOT_FINITE: liveRecipe(
+    'Constant 2 -> Arcsine (NaN) -> conversion to int8; clean constant 0.5',
+    [nanThen({ id: 'n', type: 'DATA_TYPE_CONVERSION', params: { output_type: 'int8' } }, 2, 'y')],
+    [nanThen({ id: 'n', type: 'DATA_TYPE_CONVERSION', params: { output_type: 'int8' } }, 0.5, 'y')],
+  ),
+  MATRIX_SINGULAR: liveRecipe(
+    'Inverse of the singular matrix [1 2; 2 4]; clean [1 2; 3 5]',
+    [chain({ id: 'i', type: 'Inverse' }, [[1, 2], [2, 4]])],
+    [chain({ id: 'i', type: 'Inverse' }, [[1, 2], [3, 5]])],
+  ),
+  BUS_TREATED_AS_VECTOR: liveRecipe(
+    'Bus Creator -> Gain; clean Bus Selector instead of the Gain',
+    [busInto({ id: 'g', type: 'GAIN', params: { gain: 2 } }, 'u', 'y')],
+    [busInto({ id: 'g', type: 'BUS_SELECTOR', params: { OutputSignals: 'signal1' } }, 'bus', 'out1')],
+  ),
+  TF_DENOMINATOR_REDUCED: liveRecipe(
+    'Transfer function with denominator [0 1]; clean [1 1]',
+    [chain({ id: 'tf', type: 'TRANSFER_FUNCTION', params: { numerator: [1], denominator: [0, 1] } })],
+    [chain({ id: 'tf', type: 'TRANSFER_FUNCTION', params: { numerator: [1], denominator: [1, 1] } })],
   ),
   INTEGER_OVERFLOW: liveRecipe(
     'Conversion of 300 to int8 (Simulink:DataType:WarningSaturationOccurred); clean 100',
@@ -414,9 +438,9 @@ export const DIAGNOSTIC_RECIPES: Record<string, DiagnosticRecipe> = {
     [{ blocks: [konst('a', 1), konst('b', 1), { id: 's', type: 'Sum', params: { signs: '+-', numInputs: 2 } }, term('t')], wires: ['a.out -> s.in1', 'b.out -> s.in2', 's.out -> t.u'] }],
   ),
   TF_DENOMINATOR_LEADING_ZERO: liveRecipe(
-    'Transfer function with denominator [0 1]: modelChecks.ts:278; clean [1 1]',
-    [chain({ id: 'tf', type: 'TRANSFER_FUNCTION', params: { numerator: [1], denominator: [0, 1] } })],
-    [chain({ id: 'tf', type: 'TRANSFER_FUNCTION', params: { numerator: [1], denominator: [1, 1] } })],
+    'Discrete transfer function with denominator [0 1]: modelChecks.ts; clean [1 0.5]',
+    [chain({ id: 'tf', type: 'DISCRETE_TRANSFER_FUNCTION', params: { numerator: [1], denominator: [0, 1], sampleTime: 0.25 } })],
+    [chain({ id: 'tf', type: 'DISCRETE_TRANSFER_FUNCTION', params: { numerator: [1], denominator: [1, 0.5], sampleTime: 0.25 } })],
   ),
   TF_IMPROPER: liveRecipe(
     'Transfer function s^2 / (s + 1): modelChecks.ts:280; clean 1 / (s + 1)',

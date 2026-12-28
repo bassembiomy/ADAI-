@@ -145,6 +145,41 @@ export class VectorUtils {
     }
   }
   
+  /**
+   * What Simulink computes for the inverse of a singular matrix: elimination with row exchange that divides by the zero
+   * pivot, so the result holds Inf or NaN. A 2x2 matrix uses the closed form of the code Simulink generates.
+   */
+  static singularInverse(a: number[][]): number[][] {
+    const n = a.length;
+    if (n === 2) {
+      const [[a11, a12], [a21, a22]] = a;
+      if (Math.abs(a21) > Math.abs(a11)) {
+        const r = a11 / a21; const t = 1 / (r * a22 - a12);
+        return [[a22 / a21 * t, -a12 / a21 * t], [-t, r * t]];
+      }
+      const r = a21 / a11; const t = 1 / (a22 - r * a12);
+      return [[a22 / a11 * t, -a12 / a11 * t], [-r * t, t]];
+    }
+    const rows = a.map((row, i) => [...row.map(Number), ...row.map((_, j) => (i === j ? 1 : 0))]);
+    for (let k = 0; k < n; k++) {
+      let pivot = k;
+      for (let i = k + 1; i < n; i++) if (Math.abs(rows[i][k]) > Math.abs(rows[pivot][k])) pivot = i;
+      [rows[k], rows[pivot]] = [rows[pivot], rows[k]];
+      for (let i = k + 1; i < n; i++) {
+        const factor = rows[k][k] === 0 ? 0 : rows[i][k] / rows[k][k];
+        for (let j = k; j < 2 * n; j++) rows[i][j] -= factor * rows[k][j];
+      }
+    }
+    return rows.map((_, i) => i).reduceRight<number[][]>((x, i) => {
+      x[i] = Array.from({ length: n }, (_, c) => {
+        let value = rows[i][n + c];
+        for (let j = i + 1; j < n; j++) value -= rows[i][j] * x[j][c];
+        return value / rows[i][i];
+      });
+      return x;
+    }, []);
+  }
+
   static determinant(a: XValue): number {
       try {
           return math.det(a as any);

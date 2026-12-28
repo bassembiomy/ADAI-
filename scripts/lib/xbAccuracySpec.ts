@@ -25,9 +25,9 @@ export interface Case {
   wires: Line[]; outs: string[];
 }
 
-const num = (value: number): string => String(value);
+const num = (value: number): string => String(value).replace('Infinity', 'Inf');
 const row = (values: readonly number[]): string => `[${values.map(num).join(' ')}]`;
-const matrix = (values: readonly number[][]): string => `[${values.map((line) => line.map(num).join(' ')).join('; ')}]`;
+const matrix = (values: readonly (readonly number[])[]): string => `[${values.map((line) => line.map(num).join(' ')).join('; ')}]`;
 const B = (id: string, type: string, params: Params, lib: string, sl: Record<string, string> = {}, ins: string[] = ['u'], outs: string[] = ['y']): XbBlock =>
   ({ id, type, params, sl: { lib: lib.startsWith('built-in/') ? lib : `simulink/${lib}`, params: sl }, ins, outs });
 const math = 'Math Operations';
@@ -39,7 +39,7 @@ const step = (id: string, stepTime: number, initialValue: number, finalValue: nu
   { Time: num(stepTime), Before: num(initialValue), After: num(finalValue), SampleTime: '0' }, [], ['out']);
 const clock = (id: string) => B(id, 'Clock', {}, 'Sources/Clock', {}, [], ['clk']);
 const constant = (id: string, value: number) => B(id, 'Constant', { value }, 'Sources/Constant', { Value: num(value) }, [], ['out']);
-const constantMatrix = (id: string, value: number[][]) => B(id, 'Constant', { value }, 'Sources/Constant', { Value: matrix(value), VectorParams1D: 'off' }, [], ['out']);
+const constantMatrix = (id: string, value: readonly (readonly number[])[]) => B(id, 'Constant', { value }, 'Sources/Constant', { Value: matrix(value), VectorParams1D: 'off' }, [], ['out']);
 const gain = (id: string, value: number) => B(id, 'GAIN', { gain: value }, `${math}/Gain`, { Gain: num(value) });
 const ports = (count: number): string[] => Array.from({ length: count }, (_, k) => `in${k + 1}`);
 const sum = (id: string, signs: string) => B(id, 'Sum', { signs, numInputs: signs.length }, `${math}/Sum`, { Inputs: signs }, ports(signs.length), ['out']);
@@ -351,5 +351,37 @@ add('Solvers', 'RelayInside', 'native', 'RELAY: the threshold is reached inside 
 add('Solvers', 'AlgebraicLoop', 'native', 'Algebraic loop y = u - 3 tanh(y) (repeated substitution does not converge) with SUM_JUNCTION', at('rk4', 0.01, 1, 2, 1e-6), [
   sine('Wave', 4, 1.3, 0.2), { ...sum('Loop', '+-'), type: 'SUM_JUNCTION' }, trigonometry('Tanh1', 'TANH', 'tanh'), gain('Three', 3),
 ], 'Wave.out>Loop.in1, Loop.out>Tanh1.u, Tanh1.y>Three.u, Three.y>Loop.in2, Loop.out>loop');
+
+// ==== Values that Simulink accepts without a message: 0.2 s with a good value, then the special one
+const SPECIAL = 'Special values';
+const later = (id: string, before: XbBlock, after: XbBlock): XbBlock[] => [before, after,
+  B(id, 'SWITCH', { threshold: 0.5, criteria: '>=' }, 'Signal Routing/Switch', { Criteria: 'u2 >= Threshold', Threshold: '0.5' }, ['u1', 'ctrl', 'u2'])];
+const laterWires = (id: string, before: string, after: string): string => `${after}.out>${id}.u1, When.out>${id}.ctrl, ${before}.out>${id}.u2`;
+const special = (name: string, title: string, blocks: XbBlock[], wires: string) => add(SPECIAL, name, 'native', title, at('rk4', 0.05, 0.5, 1), blocks, wires);
+const toType = (id: string, type: 'int8' | 'uint8' | 'boolean', overflow: 'saturate' | 'wrap'): XbBlock => B(id, 'DATA_TYPE_CONVERSION', { output_type: type, rounding: 'floor', overflow }, 'Signal Attributes/Data Type Conversion',
+  { OutDataTypeStr: type, RndMeth: 'Floor', SaturateOnIntegerOverflow: logic(overflow === 'saturate') });
+for (const [name, value] of [['Nan', NaN], ['Inf', Infinity], ['MinusInf', -Infinity]] as const) {
+  special(`Convert${name}`, `DATA_TYPE_CONVERSION of ${num(value)} to int8 (saturate, wrap) and uint8 (saturate)`, [step('When', 0.2, 0, 1), ...later('Pick', constant('Good', 3), constant('Special', value)),
+    toType('Limit', 'int8', 'saturate'), toType('Wrap', 'int8', 'wrap'), toType('Positive', 'uint8', 'saturate')],
+  `${laterWires('Pick', 'Good', 'Special')}, Pick.y>Limit.u, Pick.y>Wrap.u, Pick.y>Positive.u, Limit.y>int8_saturate, Wrap.y>int8_wrap, Positive.y>uint8_saturate`);
+}
+special('ConvertNanBoolean', 'DATA_TYPE_CONVERSION of NaN to boolean', [step('When', 0.2, 0, 1), ...later('Pick', constant('Good', 0), constant('Special', NaN)), toType('Truth', 'boolean', 'wrap')],
+  `${laterWires('Pick', 'Good', 'Special')}, Pick.y>Truth.u, Truth.y>boolean`);
+const gates = ['AND', 'OR', 'NAND', 'NOR', 'XOR'] as const;
+special('LogicNan', 'AND, OR, NAND, NOR, XOR, NOT with NaN and 0 or 1', [step('When', 0.2, 0, 1), ...later('Pick', constant('Good', 0), constant('Special', NaN)), constant('One', 1), constant('Zero', 0),
+  ...gates.map((type) => B(`Gate${type}`, type, { numInputs: 2 }, 'Logic and Bit Operations/Logical Operator', { Operator: type, Inputs: '2' }, ports(2), ['out'])),
+  B('GateNOT', 'NOT', {}, 'Logic and Bit Operations/Logical Operator', { Operator: 'NOT' }, ['in'], ['out'])],
+`${laterWires('Pick', 'Good', 'Special')}, ${gates.map((type) => `Pick.y>Gate${type}.in1, ${type === 'OR' || type === 'NOR' ? 'Zero' : 'One'}.out>Gate${type}.in2, Gate${type}.out>${type.toLowerCase()}`).join(', ')}, Pick.y>GateNOT.in, GateNOT.out>not`);
+special('TransferLeadingZero', 'TRANSFER_FUNCTION with the denominators [0 2] and [0 0 1 3]', [sine('Wave', 2, 1.3, 0.3), transferS('Static', [3], [0, 2]), transferS('FirstOrder', [2, 5], [0, 0, 1, 3])],
+  'Wave.out>Static.u, Wave.out>FirstOrder.u, Static.y>static, FirstOrder.y>first_order');
+special('PidFilter', 'PID_BASIC with the filter coefficients 0 and -5', [sine('Wave', 1, 1.3, 0.3), ...([['Zero', 0], ['Negative', -5]] as const).map(([id, N]) => pid(id, { Kp: 1.2, Ki: 2, Kd: 0.5, N, min: -1e6, max: 1e6 }))],
+  'Wave.out>Zero.e, Wave.out>Negative.e, Zero.u>zero, Negative.u>negative');
+([['SingularInverse', [[1, 2], [3, 5]], [[1, 2], [2, 4]]], ['SingularInversePivot', [[4, 2], [3, 5]], [[4, 2], [2, 1]]], ['SingularInverse3', [[1, 2, 3], [4, 5, 6], [7, 8, 10]], [[1, 2, 3], [2, 4, 6], [1, 1, 1]]],
+  ['ZeroInverse', [[1, 2], [3, 5]], [[0, 0], [0, 0]]]] as const).forEach(([name, good, bad]) => special(name, `Inverse of the singular matrix ${matrix(bad)}`,
+  [step('When', 0.2, 0, 1), ...later('Pick', constantMatrix('Good', good), constantMatrix('Special', bad)),
+    B('Inverted', 'Inverse', {}, `${math}/Product`, { Inputs: '/', Multiplication: 'Matrix(*)' }, ['in'], ['out'])], `${laterWires('Pick', 'Good', 'Special')}, Pick.y>Inverted.in, Inverted.out>inverse`));
+const busOf = (): XbBlock[] => [sine('Speed', 2, 1.3, 0.3), sine('Torque', 1, 2.1, 0.5), B('Pack', 'BUS_CREATOR', { Inputs: 2 }, 'Signal Routing/Bus Creator', { Inputs: '2' }, ports(2), ['bus'])];
+special('BusIntoGain', 'A bus of two signals into GAIN', [...busOf(), gain('Double', 2)], 'Speed.out>Pack.in1, Torque.out>Pack.in2, Pack.bus>Double.u, Double.y>double');
+special('BusIntoSum', 'A bus of two signals into Sum', [...busOf(), constant('One', 1), sum('Add', '++')], 'Speed.out>Pack.in1, Torque.out>Pack.in2, Pack.bus>Add.in1, One.out>Add.in2, Add.out>sum');
 
 export { cases };

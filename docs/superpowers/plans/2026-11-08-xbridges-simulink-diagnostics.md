@@ -50,11 +50,12 @@ simulating when `compile()` reports any `error`.
 ### C. Parameter constraints (compile)
 | Code | Severity | Simulink equivalent | Rule |
 |---|---|---|---|
-| `TF_DENOMINATOR_LEADING_ZERO` | error | leading denominator coefficient must be non-zero | TF and discrete TF |
+| `TF_DENOMINATOR_LEADING_ZERO` | error | leading denominator coefficient must be non-zero | discrete TF; TF with a denominator of zeros only |
+| `TF_DENOMINATOR_REDUCED` | warning | none (runs, R2026b) | TF: leading zeros of the denominator lower its order |
 | `TF_IMPROPER` | error | transfer function must be proper / causal | numerator order ≤ denominator order (TF, discrete TF); #zeros ≤ #poles (ZPK) |
 | `PARAMETER_NOT_FINITE` | error | parameter is NaN/Inf | TF/ZPK coefficients, gains, limits, Integrator initial condition, Switch threshold, waveform frequency, Step time |
 | `LIMITS_INVALID` | error | lower limit must be ≤ upper limit | Saturation, Dead Zone (start ≤ end), PID min ≤ max, Rate Limiter rising ≥ falling, Relay off ≤ on, Integrator lower < upper |
-| `PID_FILTER_COEFFICIENT_INVALID` | error | filter coefficient N must be > 0 | PID with a derivative term |
+| `PID_FILTER_COEFFICIENT_INVALID` | warning | none (runs, R2026b) | PID with a derivative term |
 | `DELAY_LENGTH_INVALID` | error | delay length must be a positive integer | `DELAY` |
 | `STATE_SPACE_DIMENSION_MISMATCH` | error | A, B, C, D dimensions inconsistent | A n×n, B n×m, C p×n, D p×m; initial condition 1 or n values |
 | `DIMENSION_MISMATCH` | error | error in port widths or dimensions | element-wise blocks, Switch data inputs, Unit Delay / Memory initial condition, State-Space input = columns of B, scalar input of TF and ZPK |
@@ -69,7 +70,10 @@ simulating when `compile()` reports any `error`.
 | `DERIVATIVE_NOT_FINITE` | error | `DerivNotFinite` | the run stops; the stiff solvers report `STIFF_SOLVER_NONFINITE` or `STIFF_SOLVER_STEP_TOO_SMALL` |
 | `INTEGER_OVERFLOW` | warning | wrap / saturate on overflow detected | Data Type Conversion; sums of integers of one type (the value itself is not wrapped) |
 | `SELECTOR_TRUNCATED` | warning | non-integer control signal truncated | Switch Case |
-| `LOGIC_NAN_INPUT` | error | NaN cannot be converted to logical | AND, OR, NOT, NAND, NOR, XOR |
+| `LOGIC_NAN_INPUT` | warning | none (runs, R2026b) | AND, OR, NOT, NAND, NOR, XOR; NaN counts as true |
+| `CONVERSION_NOT_FINITE` | warning | none (runs, R2026b) | Data Type Conversion of NaN or Inf to an integer, fixed-point or boolean type |
+| `MATRIX_SINGULAR` | warning | none (runs, R2026b) | Inverse; the output holds Inf or NaN |
+| `BUS_TREATED_AS_VECTOR` | warning | none (runs, R2026b) | a bus of numbers into Gain, Sum and the other element-wise blocks |
 
 ### E. s/z integration in one model
 Discrete blocks update only at sample hits k·Ts, hold their output between hits (zero-order hold) and sample
