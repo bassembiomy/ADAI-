@@ -300,6 +300,8 @@ r = {
     'ZeroInverse', 'Special values', 'Inverse of the singular matrix [0 0; 0 0]', 'native', 'ode4', 0.05, 0.5, 1, 1e-10, 0, 4, 1, {'inverse'}
     'BusIntoGain', 'Special values', 'A bus of two signals into GAIN', 'native', 'ode4', 0.05, 0.5, 1, 1e-10, 0, 4, 1, {'double'}
     'BusIntoSum', 'Special values', 'A bus of two signals into Sum', 'native', 'ode4', 0.05, 0.5, 1, 1e-10, 0, 4, 1, {'sum'}
+    'IntegerSums', 'Special values', 'Sum of int8, uint8, int16, int32 and uint32 signals that overflow', 'native', 'ode4', 0.05, 0.5, 1, 1e-10, 0, 4, 1, {'int8', 'uint8', 'int16', 'int32', 'uint32', 'three'}
+    'IntegerCounter', 'Special values', 'int8 counter: Constant 50, Sum and Unit Delay in a loop', 'native', 'ode4', 0.05, 0.5, 1, 1e-10, 0, 4, 1, {'count'}
     };
 end
 
@@ -934,6 +936,27 @@ r = {
     'BusIntoSum', 'Pack', 'simulink/Signal Routing/Bus Creator', [300 40 360 84], {'Inputs', '2'}
     'BusIntoSum', 'One', 'simulink/Sources/Constant', [170 200 230 244], {'Value', '1'}
     'BusIntoSum', 'Add', 'simulink/Math Operations/Sum', [430 40 490 84], {'Inputs', '++'}
+    'IntegerSums', 'Wave', 'simulink/Sources/Sine Wave', [170 40 230 84], {'Amplitude', '1', 'Bias', '0', 'Frequency', '2*pi*1.3', 'Phase', '0', 'SampleTime', '0'}
+    'IntegerSums', 'Up', 'simulink/Sources/Sine Wave', [170 120 230 164], {'Amplitude', '1', 'Bias', '1', 'Frequency', '2*pi*1.3', 'Phase', '0', 'SampleTime', '0'}
+    'IntegerSums', 'Int8Size', 'simulink/Math Operations/Gain', [300 40 360 84], {'Gain', '120'}
+    'IntegerSums', 'Int8Type', 'simulink/Signal Attributes/Data Type Conversion', [430 40 490 84], {'OutDataTypeStr', 'int8', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on'}
+    'IntegerSums', 'Int8Sum', 'simulink/Math Operations/Sum', [560 40 620 84], {'Inputs', '++'}
+    'IntegerSums', 'Uint8Size', 'simulink/Math Operations/Gain', [300 120 360 164], {'Gain', '120'}
+    'IntegerSums', 'Uint8Type', 'simulink/Signal Attributes/Data Type Conversion', [430 120 490 164], {'OutDataTypeStr', 'uint8', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on'}
+    'IntegerSums', 'Uint8Sum', 'simulink/Math Operations/Sum', [560 120 620 164], {'Inputs', '--'}
+    'IntegerSums', 'Int16Size', 'simulink/Math Operations/Gain', [300 200 360 244], {'Gain', '32000'}
+    'IntegerSums', 'Int16Type', 'simulink/Signal Attributes/Data Type Conversion', [430 200 490 244], {'OutDataTypeStr', 'int16', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on'}
+    'IntegerSums', 'Int16Sum', 'simulink/Math Operations/Sum', [560 200 620 244], {'Inputs', '++'}
+    'IntegerSums', 'Int32Size', 'simulink/Math Operations/Gain', [300 280 360 324], {'Gain', '2000000000'}
+    'IntegerSums', 'Int32Type', 'simulink/Signal Attributes/Data Type Conversion', [430 280 490 324], {'OutDataTypeStr', 'int32', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on'}
+    'IntegerSums', 'Int32Sum', 'simulink/Math Operations/Sum', [560 280 620 324], {'Inputs', '++'}
+    'IntegerSums', 'Uint32Size', 'simulink/Math Operations/Gain', [300 360 360 404], {'Gain', '2000000000'}
+    'IntegerSums', 'Uint32Type', 'simulink/Signal Attributes/Data Type Conversion', [430 360 490 404], {'OutDataTypeStr', 'uint32', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on'}
+    'IntegerSums', 'Uint32Sum', 'simulink/Math Operations/Sum', [560 360 620 404], {'Inputs', '++'}
+    'IntegerSums', 'Three', 'simulink/Math Operations/Sum', [690 40 750 84], {'Inputs', '++-'}
+    'IntegerCounter', 'Fifty', 'simulink/Sources/Constant', [170 40 230 84], {'Value', '50', 'OutDataTypeStr', 'int8'}
+    'IntegerCounter', 'Next', 'simulink/Math Operations/Sum', [300 40 360 84], {'Inputs', '++'}
+    'IntegerCounter', 'Last', 'simulink/Discrete/Unit Delay', [430 40 490 84], {'SampleTime', '0.05', 'InitialCondition', '0'}
     };
 end
 
@@ -1711,6 +1734,39 @@ r = {
     'BusIntoSum', '', 'Pack/1', 'Add/1'
     'BusIntoSum', '', 'One/1', 'Add/2'
     'BusIntoSum', '', 'Add/1', 'sum/1'
+    'IntegerSums', '', 'Wave/1', 'Int8Size/1'
+    'IntegerSums', '', 'Int8Size/1', 'Int8Type/1'
+    'IntegerSums', '', 'Int8Type/1', 'Int8Sum/1'
+    'IntegerSums', '', 'Int8Type/1', 'Int8Sum/2'
+    'IntegerSums', '', 'Int8Sum/1', 'int8/1'
+    'IntegerSums', '', 'Up/1', 'Uint8Size/1'
+    'IntegerSums', '', 'Uint8Size/1', 'Uint8Type/1'
+    'IntegerSums', '', 'Uint8Type/1', 'Uint8Sum/1'
+    'IntegerSums', '', 'Uint8Type/1', 'Uint8Sum/2'
+    'IntegerSums', '', 'Uint8Sum/1', 'uint8/1'
+    'IntegerSums', '', 'Wave/1', 'Int16Size/1'
+    'IntegerSums', '', 'Int16Size/1', 'Int16Type/1'
+    'IntegerSums', '', 'Int16Type/1', 'Int16Sum/1'
+    'IntegerSums', '', 'Int16Type/1', 'Int16Sum/2'
+    'IntegerSums', '', 'Int16Sum/1', 'int16/1'
+    'IntegerSums', '', 'Wave/1', 'Int32Size/1'
+    'IntegerSums', '', 'Int32Size/1', 'Int32Type/1'
+    'IntegerSums', '', 'Int32Type/1', 'Int32Sum/1'
+    'IntegerSums', '', 'Int32Type/1', 'Int32Sum/2'
+    'IntegerSums', '', 'Int32Sum/1', 'int32/1'
+    'IntegerSums', '', 'Up/1', 'Uint32Size/1'
+    'IntegerSums', '', 'Uint32Size/1', 'Uint32Type/1'
+    'IntegerSums', '', 'Uint32Type/1', 'Uint32Sum/1'
+    'IntegerSums', '', 'Uint32Type/1', 'Uint32Sum/2'
+    'IntegerSums', '', 'Uint32Sum/1', 'uint32/1'
+    'IntegerSums', '', 'Int8Sum/1', 'Three/1'
+    'IntegerSums', '', 'Int8Type/1', 'Three/2'
+    'IntegerSums', '', 'Int8Sum/1', 'Three/3'
+    'IntegerSums', '', 'Three/1', 'three/1'
+    'IntegerCounter', '', 'Fifty/1', 'Next/1'
+    'IntegerCounter', '', 'Last/1', 'Next/2'
+    'IntegerCounter', '', 'Next/1', 'Last/1'
+    'IntegerCounter', '', 'Last/1', 'count/1'
     };
 end
 
@@ -1864,6 +1920,13 @@ r = {
     'ZeroInverse', 'inverse', 4, [-5 2 3 -1 -5 2 3 -1 -5 2 3 -1 -5 2 3 -1 NaN NaN NaN Inf NaN NaN NaN Inf NaN NaN NaN Inf NaN NaN NaN Inf NaN NaN NaN Inf NaN NaN NaN Inf NaN NaN NaN Inf]
     'BusIntoGain', 'double', 2, [0.6 1 2.1885915625391226 2.225814107305953 3.5158745096856463 2.937166322257262 4.363523075816902 2.835509251367962 4.592106913713086 1.9635073482034304 4.164026096753472 0.6871310699195385 3.149695958994758 -0.45793725484282377 1.7159644241569163 -0.99112392920616 0.09866706574278283 -0.6886558510040299 -1.4361656630014847 0.32252415950941715 -2.6360679774997893 1.6180339887498945]
     'BusIntoSum', 'sum', 2, [1.3 1.5 2.0942957812695613 2.1129070536529766 2.7579372548428234 2.468583161128631 3.181761537908451 2.417754625683981 3.296053456856543 1.9817536741017152 3.082013048376736 1.3435655349597693 2.5748479794973793 0.7710313725785881 1.8579822120784582 0.50443803539692 1.0493335328713913 0.655672074497985 0.28191716849925763 1.1612620797547086 -0.31803398874989464 1.8090169943749472]
+    'IntegerSums', 'int8', 1, [0 94 -82 -32 -18 -44 -104 66 -32 -124 60]
+    'IntegerSums', 'uint8', 1, [16 178 98 48 34 60 120 206 48 140 212]
+    'IntegerSums', 'int16', 1, [0 25416 -18884 -5320 -1664 -8512 -24742 17854 -8022 -32580 13758]
+    'IntegerSums', 'int32', 1, [0 1588591562 -1379092788 -531444222 -302860384 -730941200 -1745271338 1115964424 -501332936 -2036165664 1058899318]
+    'IntegerSums', 'uint32', 1, [4000000000 1293624266 2620907212 3468555778 3697139616 3269058800 2254728662 820997128 3498667064 1963834336 763932022]
+    'IntegerSums', 'three', 1, [0 47 87 112 119 106 76 33 -16 -62 -98]
+    'IntegerCounter', 'count', 1, [0 50 100 -106 -56 -6 44 94 -112 -62 -12]
     };
 end
 

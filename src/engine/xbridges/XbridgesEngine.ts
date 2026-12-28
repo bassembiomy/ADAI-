@@ -3,6 +3,7 @@ import { XModel, XBlock, ModelDiagnostic, SolverOptions, BlockEvalContext } from
 import { deriveDOELaplacePolynomial } from '../doe/integration';
 import { BLOCK_LIBRARY, nextEventTimeOf, resetTwinRunState, trimLeadingZeros, effectivePortUnit } from './BlockDefinitions';
 import { VectorUtils } from './VectorUtils';
+import { wrapInteger } from '../../utils/stateMachine/xbIntegerSums';
 import { checkSignalTypes } from './signalTypes';
 import { INTEGER_RANGES, runModelChecks, type FlatConnection, getBlockSampleTime, evaluateBlockParameters, parameterKindsOf, describeParameterProblem } from './modelChecks';
 import { evaluateParameter } from './parameterEvaluation';
@@ -786,17 +787,20 @@ export class XbridgesEngine {
 
   /** Sums of integer signals, by block: their type. */
   private integerSums = new Map<string, string>();
-  /** X-Bridges adds integers without the limits of their type; a result outside them is reported once per block and run. */
-  private checkIntegerSum(block: XBlock, value: any) {
-    const type = this.integerSums.get(block.id);
-    if (!type || this.diagnostics.some(d => d.code === 'INTEGER_OVERFLOW' && d.blockIds?.includes(block.id))) return;
-    const [low, high] = INTEGER_RANGES[type];
-    const outside = [value].flat(Infinity).find((x: unknown) => typeof x === 'number' && (x < low || x > high));
-    if (outside === undefined) return;
-    this.diagnostics.push({
-      severity: 'warning', code: 'INTEGER_OVERFLOW', blockIds: [block.id],
-      message: `Block '${block.label || block.type}': the sum ${outside} does not fit in ${type} [${low}, ${high}]. X-Bridges goes on with ${outside}; in Simulink it wraps on overflow.`,
-    });
+  /** A sum of integers wraps when its type cannot hold it, as in Simulink; reported once per block and run. */
+  private wrapIntegerSum(block: XBlock, value: any): any {
+    if (Array.isArray(value)) return value.map((element) => this.wrapIntegerSum(block, element));
+    const type = this.integerSums.get(block.id)!;
+    const wrapped = typeof value === 'number' ? wrapInteger(value, type) : value;
+    if (Object.is(wrapped, value) || wrapped === value) return value;
+    if (!this.diagnostics.some(d => d.code === 'INTEGER_OVERFLOW' && d.blockIds?.includes(block.id))) {
+      const [low, high] = INTEGER_RANGES[type];
+      this.diagnostics.push({
+        severity: 'warning', code: 'INTEGER_OVERFLOW', blockIds: [block.id],
+        message: `Block '${block.label || block.type}': the sum ${value} does not fit in ${type} [${low}, ${high}]; it wraps to ${wrapped}.`,
+      });
+    }
+    return wrapped;
   }
 
   private checkNumericalStability(block: XBlock, val: any, context: string) {
@@ -841,11 +845,11 @@ export class XbridgesEngine {
     
     try {
       const result = block.execute(inputValues, block.params, currentState, time, this.contextOf(block, tempStates !== undefined));
+      if (this.integerSums.has(block.id)) result.outputs[0] = this.wrapIntegerSum(block, result.outputs[0]);
       result.outputs.forEach((val, i) => {
         this.checkNumericalStability(block, val, `Output[${i}]`);
       });
 
-      this.checkIntegerSum(block, result.outputs[0]);
 
       const runtimeError = (result as any).error;
       if (runtimeError) {

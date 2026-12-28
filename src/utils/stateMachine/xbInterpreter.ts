@@ -9,6 +9,7 @@ import {
   type XBNumericFault,
   type XBNumericType,
 } from './xbNumeric';
+import { wrapInteger } from './xbIntegerSums';
 import { nextGaussianPair } from './xbDeterministicNoise';
 import { evaluateEkfVector, computeEkfJacobian } from './xbEkfExpressions';
 import {
@@ -2627,7 +2628,11 @@ const executeDirectOperations = (
     }
     const faultStart = faults.length;
     const snapshot = snapshotOperation(runtime, operation);
-    const outputs = evaluateDirectOperation(runtime, operation);
+    const direct = evaluateDirectOperation(runtime, operation);
+    const integerSum = operation.parameters.integerSum;
+    const outputs = typeof integerSum === 'string'
+      ? direct.map((values) => values.map((value) => wrapInteger(Number(value), integerSum)))
+      : direct;
     operation.outputSignalIds.forEach((signalId, index) => {
       writeSignal(
         runtime,

@@ -386,4 +386,16 @@ const busOf = (): XbBlock[] => [sine('Speed', 2, 1.3, 0.3), sine('Torque', 1, 2.
 special('BusIntoGain', 'A bus of two signals into GAIN', [...busOf(), gain('Double', 2)], 'Speed.out>Pack.in1, Torque.out>Pack.in2, Pack.bus>Double.u, Double.y>double');
 special('BusIntoSum', 'A bus of two signals into Sum', [...busOf(), constant('One', 1), sum('Add', '++')], 'Speed.out>Pack.in1, Torque.out>Pack.in2, Pack.bus>Add.in1, One.out>Add.in2, Add.out>sum');
 
+// ==== Sums of integers that overflow: they wrap
+const toInteger = (id: string, type: 'int8' | 'uint8' | 'int16' | 'int32' | 'uint32'): XbBlock => B(id, 'DATA_TYPE_CONVERSION', { output_type: type, rounding: 'floor', overflow: 'saturate' }, 'Signal Attributes/Data Type Conversion',
+  { OutDataTypeStr: type, RndMeth: 'Floor', SaturateOnIntegerOverflow: 'on' });
+special('IntegerSums', 'Sum of int8, uint8, int16, int32 and uint32 signals that overflow', [sine('Wave', 1, 1.3), sine('Up', 1, 1.3, 1),
+  ...([['Int8', 'int8', 120, '++'], ['Uint8', 'uint8', 120, '--'], ['Int16', 'int16', 32000, '++'], ['Int32', 'int32', 2e9, '++'], ['Uint32', 'uint32', 2e9, '++']] as const)
+    .flatMap(([id, type, amplitude, signs]) => [gain(`${id}Size`, amplitude), toInteger(`${id}Type`, type), sum(`${id}Sum`, signs)]),
+  sum('Three', '++-')],
+`${([['Int8', 'Wave'], ['Uint8', 'Up'], ['Int16', 'Wave'], ['Int32', 'Wave'], ['Uint32', 'Up']] as const).map(([id, from]) => `${from}.out>${id}Size.u, ${id}Size.y>${id}Type.u, ${id}Type.y>${id}Sum.in1, ${id}Type.y>${id}Sum.in2, ${id}Sum.out>${id.toLowerCase()}`).join(', ')}, Int8Sum.out>Three.in1, Int8Type.y>Three.in2, Int8Sum.out>Three.in3, Three.out>three`);
+const integerConstant = (id: string, value: number, type: string): XbBlock => B(id, 'Constant', { value, output_type: type }, 'Sources/Constant', { Value: num(value), OutDataTypeStr: type }, [], ['out']);
+special('IntegerCounter', 'int8 counter: Constant 50, Sum and Unit Delay in a loop', [integerConstant('Fifty', 50, 'int8'), sum('Next', '++'),
+  B('Last', 'UNIT_DELAY', { sampleTime: 0.05, initialCondition: 0 }, 'Discrete/Unit Delay', { SampleTime: '0.05', InitialCondition: '0' })], 'Fifty.out>Next.in1, Last.y>Next.in2, Next.out>Last.u, Last.y>count');
+
 export { cases };

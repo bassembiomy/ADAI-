@@ -68,7 +68,7 @@ simulating when `compile()` reports any `error`.
 | `DIVIDE_BY_ZERO` | warning | division by zero | Product divide / VectorDiv: IEEE result (±Inf/NaN), not a replaced divisor |
 | `MATH_DOMAIN_ERROR` | warning | function input outside domain | ASIN/ACOS \|u\|>1, ACOSH u<1, ATANH \|u\|>1, ASEC/ACOSEC \|u\|<1, ACOTH \|u\|<1, ASECH u∉(0,1] |
 | `DERIVATIVE_NOT_FINITE` | error | `DerivNotFinite` | the run stops; the stiff solvers report `STIFF_SOLVER_NONFINITE` or `STIFF_SOLVER_STEP_TOO_SMALL` |
-| `INTEGER_OVERFLOW` | warning | wrap / saturate on overflow detected | Data Type Conversion; sums of integers of one type (the value itself is not wrapped) |
+| `INTEGER_OVERFLOW` | warning | wrap / saturate on overflow detected | Data Type Conversion; sums of integers of one type (the value wraps, on the canvas, in charts and in the generated C) |
 | `SELECTOR_TRUNCATED` | warning | non-integer control signal truncated | Switch Case |
 | `LOGIC_NAN_INPUT` | warning | none (runs, R2026b) | AND, OR, NOT, NAND, NOR, XOR; NaN counts as true |
 | `CONVERSION_NOT_FINITE` | warning | none (runs, R2026b) | Data Type Conversion of NaN or Inf to an integer, fixed-point or boolean type |

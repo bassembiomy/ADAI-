@@ -15,6 +15,7 @@ import type {
   XBNumericType,
   XBShape,
 } from './xbNumeric';
+import { INTEGER_TYPES } from './xbIntegerSums';
 import { withFloatTests } from './smFloatTests';
 import { renderCMatrixInverseGaussJordan } from './xbStaticMatrix';
 import { synthesizeTransferFunctionStateSpace } from './xbSemanticBuilder';
@@ -767,6 +768,14 @@ const signalElementRealExpression = (
   return nativeRead(storage.expression, storage.signal.numericType);
 };
 
+/** A sum of integers wraps in its integer type (xbIntegerSums.ts), whatever type the signal is stored in. */
+const integerSumExpression = (operation: XBSemanticOperation, expression: string): string => {
+  const type = INTEGER_TYPES[String(operation.parameters.integerSum)];
+  if (type === undefined) return expression;
+  const value = f32Mode ? `((${F32_KEEP_DOUBLE})(${expression}))` : expression;
+  return `SM_XB_ConvertFixed(${value}, ${type[0] ? 'true' : 'false'}, ${type[1]}U, 0, SM_XB_ROUND_FLOOR, SM_XB_OVERFLOW_WRAP).real_value`;
+};
+
 const renderSignalElementWrite = (
   state: SemanticState,
   operation: XBSemanticOperation,
@@ -774,10 +783,11 @@ const renderSignalElementWrite = (
   outputIndex: number,
   signalId: string,
   index: string,
-  expression: string,
+  rawExpression: string,
   layout: XBStateLayout,
   member: string,
 ): readonly string[] => {
+  const expression = integerSumExpression(operation, rawExpression);
   const signal = requireSignal(state, signalId);
   const destination = signalElementStorageExpression(state, signalId, layout, member, index).expression;
   const resultName = `xb_result_${operationIndex}_${outputIndex}_${toCIdentifier(signalId)}_${toCIdentifier(index)}`;
@@ -940,10 +950,11 @@ const renderSignalWrite = (
   operationIndex: number,
   outputIndex: number,
   signalId: string,
-  expression: string,
+  rawExpression: string,
   layout: XBStateLayout,
   member: string,
 ): readonly string[] => {
+  const expression = integerSumExpression(operation, rawExpression);
   const signal = requireScalarSignal(state, signalId);
   const field = layout.signalFields.get(signal.id);
   if (field === undefined) {
