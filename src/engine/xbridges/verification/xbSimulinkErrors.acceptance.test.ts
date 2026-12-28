@@ -6,7 +6,7 @@ import { errorsScript } from '../../../../scripts/lib/xbErrorsMatlab';
 import { runDiagram } from '../../../../scripts/lib/xbErrorsRun';
 import { mistakes } from '../../../../scripts/lib/xbErrorsSpec';
 
-/** What Simulink R2026b Update 2 reported in the first run of adia_xb_errors.m where X-Bridges reported less. */
+/** What Simulink R2026b Update 2 reported in the runs of adia_xb_errors.m where X-Bridges reported less. */
 const SIMULINK: Record<string, [level: 'error' | 'warning', code: string]> = {
   SwitchSizes: ['error', 'DIMENSION_MISMATCH'], DelaySizes: ['error', 'DIMENSION_MISMATCH'], StateSpaceInput: ['error', 'DIMENSION_MISMATCH'], TfVector: ['error', 'DIMENSION_MISMATCH'],
   IntegerIntoIntegrator: ['error', 'DATA_TYPE_MISMATCH'], IntegerIntoTransferFcn: ['error', 'DATA_TYPE_MISMATCH'], BooleanIntoIntegrator: ['error', 'DATA_TYPE_MISMATCH'],
@@ -14,6 +14,7 @@ const SIMULINK: Record<string, [level: 'error' | 'warning', code: string]> = {
   RelTolTooSmall: ['warning', 'RELATIVE_TOLERANCE_RAISED'], OrderFive: ['error', 'STIFF_SOLVER_INVALID_OPTION'], SsStart: ['error', 'STATE_SPACE_DIMENSION_MISMATCH'],
   RelayLimits: ['error', 'LIMITS_INVALID'], IntegratorLimits: ['error', 'LIMITS_INVALID'], IntegratorStartNaN: ['error', 'PARAMETER_NOT_FINITE'],
   SwitchThreshold: ['error', 'PARAMETER_NOT_FINITE'], SineNaN: ['error', 'PARAMETER_NOT_FINITE'], StepNaN: ['error', 'PARAMETER_NOT_FINITE'],
+  IntegerOverflow: ['warning', 'INTEGER_OVERFLOW'], ConvertWrap: ['warning', 'INTEGER_OVERFLOW'], ConvertSaturate: ['warning', 'INTEGER_OVERFLOW'], SelectorFraction: ['warning', 'SELECTOR_TRUNCATED'],
   IntegrateNaN: ['error', 'DERIVATIVE_NOT_FINITE'], IntegrateInf: ['error', 'DERIVATIVE_NOT_FINITE'], BlowUpFixed: ['error', 'DERIVATIVE_NOT_FINITE'],
 };
 

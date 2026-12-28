@@ -67,6 +67,8 @@ simulating when `compile()` reports any `error`.
 | `DIVIDE_BY_ZERO` | warning | division by zero | Product divide / VectorDiv: IEEE result (±Inf/NaN), not a replaced divisor |
 | `MATH_DOMAIN_ERROR` | warning | function input outside domain | ASIN/ACOS \|u\|>1, ACOSH u<1, ATANH \|u\|>1, ASEC/ACOSEC \|u\|<1, ACOTH \|u\|<1, ASECH u∉(0,1] |
 | `DERIVATIVE_NOT_FINITE` | error | `DerivNotFinite` | the run stops; the stiff solvers report `STIFF_SOLVER_NONFINITE` or `STIFF_SOLVER_STEP_TOO_SMALL` |
+| `INTEGER_OVERFLOW` | warning | wrap / saturate on overflow detected | Data Type Conversion; sums of integers of one type (the value itself is not wrapped) |
+| `SELECTOR_TRUNCATED` | warning | non-integer control signal truncated | Switch Case |
 | `LOGIC_NAN_INPUT` | error | NaN cannot be converted to logical | AND, OR, NOT, NAND, NOR, XOR |
 
 ### E. s/z integration in one model

@@ -4,7 +4,7 @@ import { deriveDOELaplacePolynomial } from '../doe/integration';
 import { BLOCK_LIBRARY, nextEventTimeOf, resetTwinRunState, trimLeadingZeros, effectivePortUnit } from './BlockDefinitions';
 import { VectorUtils } from './VectorUtils';
 import { checkSignalTypes } from './signalTypes';
-import { runModelChecks, type FlatConnection, getBlockSampleTime, evaluateBlockParameters, parameterKindsOf, describeParameterProblem } from './modelChecks';
+import { INTEGER_RANGES, runModelChecks, type FlatConnection, getBlockSampleTime, evaluateBlockParameters, parameterKindsOf, describeParameterProblem } from './modelChecks';
 import { evaluateParameter } from './parameterEvaluation';
 
 /** Tolerance for "sample time reached": 1e-9 s plus a few dozen ulps of t (floating-point error of t = start + k*h), far below any step. */
@@ -740,7 +740,9 @@ export class XbridgesEngine {
     this.loopEvalBlocks = loopEvalBlocks;
     this.executionOrder = [...sortedBlocks, ...loopEvalBlocks, ...downstreamBlocks];
     this.propagateDimensions();
-    this.diagnostics.push(...checkSignalTypes(this.executionOrder, (block, port) => this.inputIndex.get(`${block}\u0000${port}`)));
+    const types = checkSignalTypes(this.executionOrder, (block, port) => this.inputIndex.get(`${block}\u0000${port}`));
+    this.diagnostics.push(...types.diagnostics);
+    this.integerSums = types.integerSums;
 
     // 3. Initialize signal map, sample times, and ZOH caches
     this.nextSampleTime.clear();
@@ -780,6 +782,21 @@ export class XbridgesEngine {
     if (typeof v === 'number') return !Number.isFinite(v);
     if (Array.isArray(v)) return v.some(XbridgesEngine.hasNonFinite);
     return typeof v === 'object' && v !== null && Object.values(v).some(XbridgesEngine.hasNonFinite);
+  }
+
+  /** Sums of integer signals, by block: their type. */
+  private integerSums = new Map<string, string>();
+  /** X-Bridges adds integers without the limits of their type; a result outside them is reported once per block and run. */
+  private checkIntegerSum(block: XBlock, value: any) {
+    const type = this.integerSums.get(block.id);
+    if (!type || this.diagnostics.some(d => d.code === 'INTEGER_OVERFLOW' && d.blockIds?.includes(block.id))) return;
+    const [low, high] = INTEGER_RANGES[type];
+    const outside = [value].flat(Infinity).find((x: unknown) => typeof x === 'number' && (x < low || x > high));
+    if (outside === undefined) return;
+    this.diagnostics.push({
+      severity: 'warning', code: 'INTEGER_OVERFLOW', blockIds: [block.id],
+      message: `Block '${block.label || block.type}': the sum ${outside} does not fit in ${type} [${low}, ${high}]. X-Bridges goes on with ${outside}; in Simulink it wraps on overflow.`,
+    });
   }
 
   private checkNumericalStability(block: XBlock, val: any, context: string) {
@@ -827,6 +844,8 @@ export class XbridgesEngine {
       result.outputs.forEach((val, i) => {
         this.checkNumericalStability(block, val, `Output[${i}]`);
       });
+
+      this.checkIntegerSum(block, result.outputs[0]);
 
       const runtimeError = (result as any).error;
       if (runtimeError) {

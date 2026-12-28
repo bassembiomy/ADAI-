@@ -4456,7 +4456,10 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
         if (!(sel >= 1 && sel <= numCases)) {
           return { outputs: [NaN], error: `Switch Case control ${String(ins[0])} is outside 1..${numCases}.` };
         }
-        return { outputs: [ins[sel]] };
+        return {
+          outputs: [ins[sel]],
+          ...(sel === Number(ins[0]) ? {} : { diagnostic: { code: 'SELECTOR_TRUNCATED', severity: 'warning' as const, message: `the selector ${String(ins[0])} is not a whole number; case ${sel} is used.` } }),
+        };
       }
     };
   },
@@ -4570,10 +4573,14 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
           supportsFloat64: p.supportsFloat64 === true,
         };
         try {
-          const result = xbConvertScalar(Number(ins[0] ?? 0), destination, policy);
+          const input = Number(ins[0] ?? 0);
+          const result = xbConvertScalar(input, destination, policy);
+          const overflows = !result.fault && destination.kind === 'fixed' && xbConvertScalar(input, destination, { ...policy, overflow: 'error' }).fault === 'overflow';
           return {
             outputs: [result.value],
             error: result.fault ?? undefined,
+            ...(overflows ? { diagnostic: { code: 'INTEGER_OVERFLOW', severity: 'warning' as const,
+              message: `the value ${input} does not fit in ${dataTypeStr}; it ${p.overflow === 'wrap' ? 'wraps' : 'saturates'} to ${result.value}.` } } : {}),
           };
         } catch (error) {
           return {

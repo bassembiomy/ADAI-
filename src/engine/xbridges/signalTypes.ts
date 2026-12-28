@@ -2,7 +2,7 @@
 // Data types of the signals at compile time (Simulink propagates and checks them when the diagram is updated).
 // Only types that are known for certain are propagated; an unknown type is never reported.
 import type { ModelDiagnostic, XBlock } from './types';
-import type { FlatConnection } from './modelChecks';
+import { INTEGER_RANGES, type FlatConnection } from './modelChecks';
 
 const NAMES: Readonly<Record<string, string>> = { auto: 'double', float64: 'double', float32: 'single', float16: 'half', fixed_point: 'fixed point' };
 const nameOfType = (type: unknown): string => NAMES[String(type)] ?? String(type);
@@ -13,14 +13,20 @@ const SAME_AS_INPUT = new Set(['UNIT_DELAY', 'MEMORY', 'DELAY', 'MUX', 'DEMUX', 
 /** Double inputs give a double output; other types follow a rule of the block and stay unknown. */
 const DOUBLE_FROM_DOUBLE = new Set(['GAIN', 'Sum', 'PRODUCT', 'VectorAdd', 'VectorSub', 'VectorMul', 'VectorDiv', 'UnaryNeg', 'Abs', 'SATURATION', 'DEADZONE']);
 const DOUBLE_OUTPUT = new Set(['Clock', 'WaveformGen', 'Integrator', 'INTEGRATOR', 'INTEGRATOR_CONTINUOUS', 'TRANSFER_FUNCTION', 'ZERO_POLE_GAIN']);
+/** Sums of integers of one type have that type. */
+const SUMS = new Set(['Sum', 'SUM_JUNCTION', 'VectorAdd', 'VectorSub']);
 const BITWISE = new Set(['BitwiseAND', 'BitwiseOR', 'BitwiseXOR', 'BitwiseNOT']);
 
 /** Blocks whose continuous states are of type double in Simulink. */
 const needsDouble = (b: XBlock): boolean => ['Integrator', 'INTEGRATOR', 'INTEGRATOR_CONTINUOUS', 'TRANSFER_FUNCTION', 'ZERO_POLE_GAIN'].includes(b.type)
   || (b.type === 'STATE_SPACE' && b.params?.representation !== 'discrete');
 
-/** `order`: the blocks in execution order, so that a source comes before the blocks it feeds unless they form a loop. */
-export function checkSignalTypes(order: readonly XBlock[], sourceOf: (block: string, port: string) => FlatConnection | undefined): ModelDiagnostic[] {
+/**
+ * `order`: the blocks in execution order, so that a source comes before the blocks it feeds unless they form a loop.
+ * `integerSums`: by block, the integer type of a sum, whose range the engine watches while the model runs.
+ */
+export function checkSignalTypes(order: readonly XBlock[], sourceOf: (block: string, port: string) => FlatConnection | undefined): { diagnostics: ModelDiagnostic[]; integerSums: Map<string, string> } {
+  const integerSums = new Map<string, string>();
   const out: ModelDiagnostic[] = [];
   const types = new Map<string, string>();
   const nameOf = (b: XBlock): string => b.label || b.type;
@@ -57,7 +63,11 @@ export function checkSignalTypes(order: readonly XBlock[], sourceOf: (block: str
     else if (DOUBLE_OUTPUT.has(b.type) || needsDouble(b)) type = 'double';
     else if (SAME_AS_INPUT.has(b.type)) type = common;
     else if (DOUBLE_FROM_DOUBLE.has(b.type) && common === 'double') type = 'double';
+    else if (SUMS.has(b.type) && common && INTEGER_RANGES[common]) {
+      type = common;
+      integerSums.set(b.id, common);
+    }
     if (type) for (const port of b.outputs) types.set(`${b.id}\u0000${port.id}`, type);
   }
-  return out;
+  return { diagnostics: out, integerSums };
 }

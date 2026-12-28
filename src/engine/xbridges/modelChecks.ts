@@ -100,7 +100,8 @@ export function evaluateBlockParameters(b: XBlock): BlockParameterEvaluation {
 export const describeParameterProblem = (b: XBlock, p: ParameterProblem): string =>
   `Invalid setting in block '${nameOf(b)}': parameter '${p.param}' = ${fmt(p.raw)} - ${p.reason}`;
 
-const CONSTANT_INTEGER_RANGES: Readonly<Record<string, readonly [number, number]>> = {
+/** Smallest and largest value of the integer types. */
+export const INTEGER_RANGES: Readonly<Record<string, readonly [number, number]>> = {
   int8: [-128, 127], uint8: [0, 255], int16: [-32768, 32767], uint16: [0, 65535],
   int32: [-2147483648, 2147483647], uint32: [0, 4294967295],
 };
@@ -302,7 +303,7 @@ export function checkParameters(blocks: XBlock[]): ModelDiagnostic[] {
       }
       case 'Constant': {
         const outType = typeof p.output_type === 'string' ? p.output_type : 'auto';
-        const range = CONSTANT_INTEGER_RANGES[outType];
+        const range = INTEGER_RANGES[outType];
         const ev = evaluateParameter(p.value, { kind: 'numeric' });
         if (range && ev.ok && typeof ev.value !== 'string' && typeof ev.value !== 'boolean') {
           for (const x of ([ev.value] as unknown[]).flat(2) as number[]) {

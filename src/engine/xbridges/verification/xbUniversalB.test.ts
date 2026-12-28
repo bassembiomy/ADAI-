@@ -235,7 +235,8 @@ const trace = (type: string, params: Record<string, unknown>, stim: Stim, dt: nu
   const outs: unknown[] = [];
   for (let k = 0; k < 14; k++) {
     const r = exec(b, b.inputs.map((_, i) => stim(k, i)), state, k * dt);
-    if (r.threw || r.error || r.diagnostic) return null; // inconclusive context: the block refused the stimulus
+    // Inconclusive context: the block refused the stimulus. An overflow is only a warning, and its result shows the overflow setting.
+    if (r.threw || r.error || (r.diagnostic && r.diagnostic !== 'INTEGER_OVERFLOW')) return null;
     outs.push(r.outputs);
     state = r.nextState;
   }

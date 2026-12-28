@@ -237,6 +237,15 @@ export const DIAGNOSTIC_RECIPES: Record<string, DiagnosticRecipe> = {
     [nanThen({ id: 'n', type: 'NOT' }, 2, 'out')],
     [nanThen({ id: 'n', type: 'NOT' }, 0.5, 'out')],
   ),
+  INTEGER_OVERFLOW: liveRecipe(
+    'Conversion of 300 to int8 (Simulink:DataType:WarningSaturationOccurred); clean 100',
+    [chain({ id: 'c', type: 'DATA_TYPE_CONVERSION', params: { output_type: 'int8' } }, 300)],
+    [chain({ id: 'c', type: 'DATA_TYPE_CONVERSION', params: { output_type: 'int8' } }, 100)],
+  ),
+  SELECTOR_TRUNCATED: liveRecipe(
+    'Switch Case with the selector 1.7 (Simulink:blocks:MPSwitchNonIntegerControlInput); clean 2',
+    ...([1.7, 2].map((value) => [{ blocks: [konst('n', value), konst('a', 1), konst('b', 2), { id: 's', type: 'SWITCH_CASE', params: { numCases: 2 } }, term('t')], wires: ['n.out -> s.sel', 'a.out -> s.in1', 'b.out -> s.in2', 's.y -> t.u'] }]) as [[ModelSpec], [ModelSpec]]),
+  ),
   MATH_DOMAIN_ERROR: liveRecipe(
     'asin of 2: BlockDefinitions.ts:269 (ASIN, line 4077); clean input 0.5',
     [chain({ id: 'a', type: 'ASIN' }, 2)],

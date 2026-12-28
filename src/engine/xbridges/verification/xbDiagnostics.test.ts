@@ -44,6 +44,7 @@ const EXPECTED: Record<string, 'error' | 'warning' | 'info'> = {
   EXECUTION_EXCEPTION: 'error',
   FIXED_STEP_INVALID: 'error',
   FRAME_INCONSISTENCY: 'warning',
+  INTEGER_OVERFLOW: 'warning', // Simulink R2026b: Simulink:DataType:WarningOverFlowDetected, WarningSaturationOccurred
   INVALID_GMDH_LAYERS: 'error',
   INVALID_SAMPLE_TIME: 'error',
   INVALID_TAGUCHI_LEVELS: 'error',
@@ -62,6 +63,7 @@ const EXPECTED: Record<string, 'error' | 'warning' | 'info'> = {
   RELATIVE_TOLERANCE_RAISED: 'warning', // Simulink R2026b: Simulink:Engine:SimOptRelTolTooSmall
   SAMPLE_RATE_MISMATCH: 'warning',
   SAMPLE_TIME_NOT_MULTIPLE_OF_FIXED_STEP: 'error',
+  SELECTOR_TRUNCATED: 'warning', // Simulink R2026b: Simulink:blocks:MPSwitchNonIntegerControlInput
   SIGNAL_TYPE_MISMATCH: 'warning',
   START_TIME_INVALID: 'error',
   STOP_TIME_BEFORE_START: 'error',
