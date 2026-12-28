@@ -80,7 +80,7 @@ export function SysmlV2Workspace({ store: injected, externalInspector, ...host }
     }, [store]);
 
     return (
-        <div className="v2-workspace ui-surface">
+        <div data-help-topic="sysml-v2-get-started" className="v2-workspace ui-surface">
             <div className="v2-header">
                 <div role="tablist" className="v2-tabs">
                     {TABS.map(item => (
@@ -90,7 +90,7 @@ export function SysmlV2Workspace({ store: injected, externalInspector, ...host }
                 </div>
                 <button type="button" className="ui-control v2-button" aria-label="Undo model change" data-testid="v2-undo" disabled={!canUndo || busy} onClick={store.undo}><Undo2 size={13} /></button>
                 <button type="button" className="ui-control v2-button" aria-label="Redo model change" data-testid="v2-redo" disabled={!canRedo || busy} onClick={store.redo}><Redo2 size={13} /></button>
-                <button type="button" className="v2-problem-count v2-muted" data-help-topic="sysml-v2" data-testid="v2-problems" title="Open the list of problems"
+                <button type="button" className="v2-problem-count v2-muted" data-help-topic="sysml-v2-get-started" data-testid="v2-problems" title="Open the list of problems"
                     disabled={!analyzed} onClick={() => store.setTab('problems')}>
                     {analyzed ? `${count(errors, 'error')}, ${count(warnings, 'warning')}` : ready ? 'analyzing…' : ''}
                 </button>

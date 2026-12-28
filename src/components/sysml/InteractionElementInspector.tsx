@@ -246,7 +246,7 @@ export function InteractionElementInspector({ repository, elementId, onExecute }
         {text('name', spec.name ?? '', value => run(buildRenameInteractionElementCommand(repository, { interactionId, elementId, name: value }), 'The name could not be changed.'), 'Name')}
         <div>
           <label className={labelClass}>Starts at</label>
-          <select data-help-feature="ui:sysml/InteractionElementInspector:execution-start" data-help-source="src/components/sysml/InteractionElementInspector.tsx"
+          <select data-help-topic="sequence-diagrams"
             aria-label="Execution starts at" className={fieldClass} value={spec.startMessageId ?? ''}
             onChange={event => run(buildUpdateExecutionSpecificationCommand(repository, { interactionId, executionSpecificationId: elementId, startMessageId: event.target.value || null }), 'The start could not be changed.')}
           >
@@ -256,7 +256,7 @@ export function InteractionElementInspector({ repository, elementId, onExecute }
         </div>
         <div>
           <label className={labelClass}>Finishes at</label>
-          <select data-help-feature="ui:sysml/InteractionElementInspector:execution-finish" data-help-source="src/components/sysml/InteractionElementInspector.tsx"
+          <select data-help-topic="sequence-diagrams"
             aria-label="Execution finishes at" className={fieldClass} value={spec.finishMessageId ?? ''}
             onChange={event => run(buildUpdateExecutionSpecificationCommand(repository, { interactionId, executionSpecificationId: elementId, finishMessageId: event.target.value || null }), 'The finish could not be changed.')}
           >

@@ -771,7 +771,7 @@ export function SequenceWorkspace({ repository, diagramId, diagramPresentations,
           {toolButton('lost', 'Lost', 'Click the sending lifeline: the message is never received')}
           {toolButton('found', 'Found', 'Click the receiving lifeline: the sender is unknown')}
           {toolButton('fragment', 'Combined Fragment', 'Drag a rectangle over the messages (or over empty lifeline space) to frame them in a combined fragment')}
-          <select data-help-feature="ui:sysml/SequenceWorkspace:new-fragment-operator" data-help-source="src/components/sysml/SequenceWorkspace.tsx"
+          <select data-help-topic="sequence-diagrams"
             aria-label="New fragment operator" title="Operator of the next combined fragment" value={fragmentOperator}
             onChange={event => setFragmentOperator(event.target.value as CombinedFragmentOperator)}
             className={selectClass}
@@ -867,7 +867,7 @@ export function SequenceWorkspace({ repository, diagramId, diagramPresentations,
               <g data-help-feature="live:components/sysml/SequenceWorkspace:575187c21f8f" key={fragment.id} onPointerDown={event => onFragmentPointerDown(event, fragment)}>
                 <FragmentShape fragment={fragment} selected={liveSelection.includes(fragment.id)} />
                 {liveSelection.includes(fragment.id) && tool === 'select' && (
-                  <rect data-testid="sequence-fragment-resize" x={fragment.bounds.x} y={fragment.bounds.y + fragment.bounds.height - 4} width={fragment.bounds.width} height={8}
+                  <rect data-help-topic="sequence-diagrams" data-testid="sequence-fragment-resize" x={fragment.bounds.x} y={fragment.bounds.y + fragment.bounds.height - 4} width={fragment.bounds.width} height={8}
                     fill="transparent" style={{ cursor: 'ns-resize' }}
                     onPointerDown={event => {
                       event.stopPropagation();
@@ -920,7 +920,7 @@ export function SequenceWorkspace({ repository, diagramId, diagramPresentations,
               const bottom = dragged?.which === 'finish' ? Math.max(dragged.y, bar.bounds.y + 12) : bar.bounds.y + bar.bounds.height;
               return (
                 <g key={`${bar.callId}:${specId ?? 'derived'}`}>
-                  <rect
+                  <rect data-help-topic="sequence-diagrams"
                     data-testid="sequence-activation" data-label={bar.label ?? ''} x={bar.bounds.x} y={top} width={ACTIVATION_WIDTH} height={Math.max(bottom - top, 12)}
                     fill={FILL} stroke={isSelected ? SELECTED : STROKE} strokeWidth={isSelected ? 2 : 1.25}
                     pointerEvents={specId ? 'all' : 'none'}
@@ -932,7 +932,7 @@ export function SequenceWorkspace({ repository, diagramId, diagramPresentations,
                     </text>
                   )}
                   {isSelected && tool === 'select' && specId && (['start', 'finish'] as const).map(which => (
-                    <rect key={which} data-testid={`sequence-activation-handle-${which}`}
+                    <rect data-help-topic="sequence-diagrams" key={which} data-testid={`sequence-activation-handle-${which}`}
                       x={bar.bounds.x - 3} y={(which === 'start' ? top : bottom) - 4} width={ACTIVATION_WIDTH + 6} height={8} fill={SELECTED} fillOpacity={0.6} style={{ cursor: 'ns-resize' }}
                       onPointerDown={event => {
                         event.stopPropagation();
@@ -1176,14 +1176,14 @@ export function SequenceWorkspace({ repository, diagramId, diagramPresentations,
           {storedSpec && (
             <>
               <span className="text-neutral-400">Execution specification on {nameOf(storedSpec.lifelineId)}</span>
-              <input data-help-feature="ui:sysml/SequenceWorkspace:execution-name" data-help-source="src/components/sysml/SequenceWorkspace.tsx"
+              <input data-help-topic="sequence-diagrams"
                 aria-label="Name" value={nameValue}
                 onChange={event => setNameDraft({ id: storedSpec.id, value: event.target.value })}
                 onBlur={commitName} onKeyDown={event => { if (event.key === 'Enter') (event.target as HTMLInputElement).blur(); }}
                 className={inputClass}
               />
               <label>Starts at{' '}
-                <select data-help-feature="ui:sysml/SequenceWorkspace:execution-start" data-help-source="src/components/sysml/SequenceWorkspace.tsx"
+                <select data-help-topic="sequence-diagrams"
                   aria-label="Execution starts at" className={selectClass} value={storedSpec.startMessageId ?? ''}
                   onChange={event => executePlan(buildUpdateExecutionSpecificationCommand(repository, { interactionId, executionSpecificationId: storedSpec.id, startMessageId: event.target.value || null }), 'The start could not be changed.')}
                 >
@@ -1192,7 +1192,7 @@ export function SequenceWorkspace({ repository, diagramId, diagramPresentations,
                 </select>
               </label>
               <label>Finishes at{' '}
-                <select data-help-feature="ui:sysml/SequenceWorkspace:execution-finish" data-help-source="src/components/sysml/SequenceWorkspace.tsx"
+                <select data-help-topic="sequence-diagrams"
                   aria-label="Execution finishes at" className={selectClass} value={storedSpec.finishMessageId ?? ''}
                   onChange={event => executePlan(buildUpdateExecutionSpecificationCommand(repository, { interactionId, executionSpecificationId: storedSpec.id, finishMessageId: event.target.value || null }), 'The finish could not be changed.')}
                 >

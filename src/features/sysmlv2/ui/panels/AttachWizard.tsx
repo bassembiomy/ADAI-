@@ -117,7 +117,7 @@ export function AttachWizard({ host, store, matrix, onClose }: PanelProps & { ma
     };
 
     const select = (label: string, value: string, set: (value: string) => void, options: [string, string][], testId: string) => (
-        <label className="v2-field"><span>{label}</span>
+        <label data-help-topic="sysml-v2-verify" className="v2-field"><span>{label}</span>
             <select data-testid={testId} value={value} onChange={event => set(event.target.value)}>
                 {options.map(([id, text]) => <option key={id} value={id}>{text}</option>)}
             </select>
@@ -125,7 +125,7 @@ export function AttachWizard({ host, store, matrix, onClose }: PanelProps & { ma
     );
 
     return (
-        <div className="v2-modal" role="dialog" aria-label="Attach to simulation">
+        <div data-help-topic="sysml-v2-verify" className="v2-modal" role="dialog" aria-label="Attach to simulation">
             <div className="v2-modal-card ui-card">
                 <strong>Attach a requirement to a simulation signal</strong>
                 {select('Requirement', requirementId, setRequirement, matrix.rows.map(row => [row.requirementId, `${row.reqId ?? ''} ${row.name ?? ''}`]), 'v2-wizard-requirement')}

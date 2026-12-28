@@ -82,18 +82,18 @@ export function LineEdge({ data, label, markerStart, markerEnd, id }: EdgeProps)
             {points.slice(1).map((point, index) => {
                 const from = points[index];
                 const cursor = style !== 'rectilinear' ? 'move' : Math.abs(from.y - point.y) < 0.5 ? 'ns-resize' : 'ew-resize';
-                return <line key={index} className="nopan v2-line-grip" data-testid="v2-line-segment" x1={from.x} y1={from.y} x2={point.x} y2={point.y} style={{ cursor }}
+                return <line data-help-topic="sysml-v2-diagrams" key={index} className="nopan v2-line-grip" data-testid="v2-line-segment" x1={from.x} y1={from.y} x2={point.x} y2={point.y} style={{ cursor }}
                     onPointerDown={event => { const split = event.shiftKey; drag(event, (grab, to) => ({ ...moved, line: dragSegment(ends, line, settled, index, grab, to, split) })); }} />;
             })}
             {active && points.map((point, index) => {
                 const end = index === 0 ? 'source' : index === last ? 'target' : null;
                 if (end ? !free(end) : style === 'rectilinear') return null;
-                return <circle key={index} className={`nopan v2-line-handle${end ? ' v2-line-end' : ''}`} data-testid={end ? `v2-line-${end}` : 'v2-line-bend'} cx={point.x} cy={point.y} r={4.5}
+                return <circle data-help-topic="sysml-v2-diagrams" key={index} className={`nopan v2-line-handle${end ? ' v2-line-end' : ''}`} data-testid={end ? `v2-line-${end}` : 'v2-line-bend'} cx={point.x} cy={point.y} r={4.5}
                     onPointerDown={event => drag(event, (_, to) => ({ ...moved, line: end ? dragEnd(ends, line, end === 'source' ? 'from' : 'to', to) : dragBend(ends, line, index - 1, to) }))}
                     onDoubleClick={event => { event.stopPropagation(); if (!end) onForm(id, { ...moved, line: removeBend(line, index - 1) }); }} />;
             })}
             {label && (
-                <g className="nopan v2-line-label" data-testid="v2-line-label"
+                <g data-help-topic="sysml-v2-diagrams" className="nopan v2-line-label" data-testid="v2-line-label"
                     onPointerDown={event => drag(event, (grab, to) => ({ ...(entry?.line ? { line: entry.line } : {}), x: Math.round(moved.x + to.x - grab.x), y: Math.round(moved.y + to.y - grab.y) }))}>
                     <EdgeText x={at.x} y={at.y} label={label} />
                 </g>

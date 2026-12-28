@@ -244,7 +244,7 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
     };
 
     return (
-        <div className="v2-explorer ui-surface" data-testid="v2-explorer" onClick={() => setMenu(null)}>
+        <div data-help-topic="sysml-v2-get-started" className="v2-explorer ui-surface" data-testid="v2-explorer" onClick={() => setMenu(null)}>
             <label className="v2-search">
                 <Search size={13} aria-hidden="true" />
                 <input aria-label="Search model" placeholder="Search model" value={query} onChange={event => setQuery(event.target.value)} />

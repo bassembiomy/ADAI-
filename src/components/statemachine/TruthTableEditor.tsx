@@ -62,7 +62,7 @@ export const TruthTableEditor = ({ table, onChange, onBeforeChange }: Props) => 
   };
 
   return (
-    <div data-testid="truth-table-editor"
+    <div data-help-topic="sm-functions" data-testid="truth-table-editor"
       className="h-full w-full overflow-auto p-4 space-y-3 bg-[var(--surface-panel)] text-[var(--text-primary)]">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-sm font-bold mr-2">{`Truth table ${table.name}`}</h2>

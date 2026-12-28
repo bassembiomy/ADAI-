@@ -45,7 +45,7 @@ export function ToolsCard({ store }: { store: ModelStore }) {
         if (await send({ action: 'setTool', name: name.trim(), path: path.trim(), ...(list.length ? { args: list } : {}) })) setEditing(null);
     };
     const button = (label: string, testId: string, onClick: () => void) => (
-        <button type="button" className="ui-control v2-button" data-help-topic="sysml-v2" data-testid={testId} onClick={onClick}>{label}</button>
+        <button type="button" className="ui-control v2-button" data-help-topic="sysml-v2-design" data-testid={testId} onClick={onClick}>{label}</button>
     );
 
     return (
@@ -72,13 +72,13 @@ export function ToolsCard({ store }: { store: ModelStore }) {
             {editing === null ? <div className="v2-inline">{button('Add own program…', 'v2-tool-add', () => open(null))}</div> : (
                 <div className="v2-design-tool">
                     <label className="v2-field"><span>Name</span>
-                        <input data-help-topic="sysml-v2" data-testid="v2-tool-name" readOnly={!!editing} value={name} onChange={event => setName(event.target.value)} />
+                        <input data-help-topic="sysml-v2-design" data-testid="v2-tool-name" readOnly={!!editing} value={name} onChange={event => setName(event.target.value)} />
                     </label>
                     <label className="v2-field"><span>Full path of the program</span>
-                        <input data-help-topic="sysml-v2" data-testid="v2-tool-path" spellCheck={false} value={path} onChange={event => setPath(event.target.value)} />
+                        <input data-help-topic="sysml-v2-design" data-testid="v2-tool-path" spellCheck={false} value={path} onChange={event => setPath(event.target.value)} />
                     </label>
                     <label className="v2-field"><span>Arguments before the request file, one per line (optional)</span>
-                        <textarea data-help-topic="sysml-v2" data-testid="v2-tool-args" rows={2} spellCheck={false} value={args} onChange={event => setArgs(event.target.value)} />
+                        <textarea data-help-topic="sysml-v2-design" data-testid="v2-tool-args" rows={2} spellCheck={false} value={args} onChange={event => setArgs(event.target.value)} />
                     </label>
                     <div className="v2-inline">
                         {button('Save', 'v2-tool-save', () => { void save(); })}

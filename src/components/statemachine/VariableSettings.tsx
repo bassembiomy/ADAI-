@@ -19,7 +19,7 @@ export const NumberField = ({ label, value, onCommit, integer = false, placehold
 }) => {
   const [draft, setDraft] = useState<string | null>(null);
   return (
-    <input
+    <input data-help-topic="sm-data"
       type="text"
       inputMode="decimal"
       aria-label={label}
@@ -69,7 +69,7 @@ export const VariableSettings = ({ variable, enumTypes, builtInTypes, onTypeChan
   const [open, setOpen] = useState(false);
   const numeric = variable.type !== 'bool' && variable.enumType === undefined;
   return (
-    <div className="space-y-1.5 min-w-0">
+    <div data-help-topic="sm-data" className="space-y-1.5 min-w-0">
       <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,6.5rem),1fr))] gap-1.5">
         <select data-help-feature="app-variable-type" data-help-source="src/App.tsx"
           aria-label={`Type of ${variable.name}`}

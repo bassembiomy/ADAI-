@@ -165,12 +165,12 @@ export function DesignDialog({ store, elementId, onClose }: { store: ModelStore;
     const choices = tools?.some(item => item.name === tool) || !tool ? tools ?? [] : [...tools ?? [], { name: tool, available: false } as ToolInfo];
     const written = mapped.filter(item => item.direction === 'toDesign').map(item => item.name);
     const button = (label: string, testId: string | undefined, onClick: () => void, disabled = false, primary = false) => (
-        <button type="button" className={`ui-control v2-button${primary ? ' v2-primary' : ''}`} data-help-topic="sysml-v2" data-testid={testId} disabled={!!busy || disabled} onClick={onClick}>{label}</button>
+        <button type="button" className={`ui-control v2-button${primary ? ' v2-primary' : ''}`} data-help-topic="sysml-v2-design" data-testid={testId} disabled={!!busy || disabled} onClick={onClick}>{label}</button>
     );
 
     // In the body: opened from the tree or the properties, the panel's own bars must not lie over it.
     return createPortal(
-        <div className="v2-modal" role="dialog" aria-modal="true" aria-label="Link to a design" data-testid="v2-design-dialog"
+        <div data-help-topic="sysml-v2-design" className="v2-modal" role="dialog" aria-modal="true" aria-label="Link to a design" data-testid="v2-design-dialog"
             onClick={event => event.stopPropagation()} onContextMenu={event => event.stopPropagation()}
             onKeyDown={event => { event.stopPropagation(); if (event.key === 'Escape') onClose(); }}>
             <div className="v2-modal-card v2-design-card ui-card">
@@ -178,13 +178,13 @@ export function DesignDialog({ store, elementId, onClose }: { store: ModelStore;
                 <span className="v2-muted">Link a part once. Its requirements are then judged on the values the design tool reports.</span>
                 <div className="v2-design-grid">
                     <label className="v2-field"><span>Part of the model</span>
-                        <select autoFocus data-help-topic="sysml-v2" data-testid="v2-design-element" value={partId} onChange={event => setPartId(event.target.value)}>
+                        <select autoFocus data-help-topic="sysml-v2-design" data-testid="v2-design-element" value={partId} onChange={event => setPartId(event.target.value)}>
                             <option value="">Choose…</option>
                             {parts.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
                         </select>
                     </label>
                     <label className="v2-field"><span>Design tool</span>
-                        <select data-help-topic="sysml-v2" data-testid="v2-design-tool" value={tool} onChange={event => { setTool(event.target.value); setOffered(null); }}>
+                        <select data-help-topic="sysml-v2-design" data-testid="v2-design-tool" value={tool} onChange={event => { setTool(event.target.value); setOffered(null); }}>
                             <option value="">Choose…</option>
                             {choices.map(item => <option key={item.name} value={item.name}>{item.name}{item.available ? '' : ' (not found on this machine)'}</option>)}
                         </select>
@@ -192,14 +192,14 @@ export function DesignDialog({ store, elementId, onClose }: { store: ModelStore;
                 </div>
                 <label className="v2-field"><span>Design file</span>
                     <span className="v2-design-file">
-                        <input data-help-topic="sysml-v2" data-testid="v2-design-uri" placeholder="Full path of the file" spellCheck={false} value={file}
+                        <input data-help-topic="sysml-v2-design" data-testid="v2-design-uri" placeholder="Full path of the file" spellCheck={false} value={file}
                             onChange={event => { setFile(event.target.value); setOffered(null); }} />
                         {desktop() && button('Browse…', 'v2-design-browse', () => { void browse(); }, !tool)}
                     </span>
                 </label>
                 <div className="v2-design-grid">
                     <label className="v2-field"><span>Configuration (optional)</span>
-                        <input data-help-topic="sysml-v2" data-testid="v2-design-configuration" value={configuration} onChange={event => setConfiguration(event.target.value)} />
+                        <input data-help-topic="sysml-v2-design" data-testid="v2-design-configuration" value={configuration} onChange={event => setConfiguration(event.target.value)} />
                     </label>
                     <div className="v2-actions">{button(busy === 'read' ? 'Reading…' : 'Read', 'v2-design-read', () => { void read(); }, !part)}</div>
                 </div>
@@ -216,14 +216,14 @@ export function DesignDialog({ store, elementId, onClose }: { store: ModelStore;
                         <tbody>{attributes.map(({ name }) => (
                             <tr key={name}>
                                 <td>{name}</td>
-                                <td><select aria-label={`Value of the design for ${name}`} data-help-topic="sysml-v2" data-testid={`v2-design-map-${name}`} value={mapping[name] ?? ''}
+                                <td><select aria-label={`Value of the design for ${name}`} data-help-topic="sysml-v2-design" data-testid={`v2-design-map-${name}`} value={mapping[name] ?? ''}
                                     onChange={event => setMapping(current => ({ ...current, [name]: event.target.value }))}>
                                     <option value="">not linked</option>
                                     {options.map(option => <option key={option} value={option}>{names.get(option)?.label || option}</option>)}
                                 </select>
                                 {unitShown(name) && <UnitField name={name} testId={`v2-design-unit-${name}`} value={units[name] ?? ''}
                                     onChange={unit => setUnits(current => ({ ...current, [name]: unit }))} />}</td>
-                                <td><select aria-label={`Direction of ${name}`} data-help-topic="sysml-v2" data-testid={`v2-design-direction-${name}`} value={directions[name] ?? 'fromDesign'}
+                                <td><select aria-label={`Direction of ${name}`} data-help-topic="sysml-v2-design" data-testid={`v2-design-direction-${name}`} value={directions[name] ?? 'fromDesign'}
                                     disabled={!mapping[name]} onChange={event => setDirections(current => ({ ...current, [name]: event.target.value as MappedValue['direction'] }))}>
                                     <option value="fromDesign">design → model</option>
                                     <option value="toDesign" disabled={names.get(mapping[name])?.canSet === false}>model → design</option>
@@ -234,7 +234,7 @@ export function DesignDialog({ store, elementId, onClose }: { store: ModelStore;
                 ) : <p className="v2-warning">This part has no attributes. Add one for each value to check, for example "attribute mass : ISQ::MassValue;".</p>)}
                 {!!unitless.size && <span className="v2-muted">{tool} gives these numbers without a unit. {UNIT_REASON}</span>}
                 <label className="v2-check">
-                    <input type="checkbox" data-help-topic="sysml-v2" data-testid="v2-design-change" checked={change} onChange={event => { touched.current = true; setChange(event.target.checked); }} />
+                    <input type="checkbox" data-help-topic="sysml-v2-design" data-testid="v2-design-change" checked={change} onChange={event => { touched.current = true; setChange(event.target.checked); }} />
                     {' '}Let ADIA change the design
                 </label>
                 <span className="v2-muted">
@@ -244,7 +244,7 @@ export function DesignDialog({ store, elementId, onClose }: { store: ModelStore;
                 {error && <div className="v2-error" role="alert">{error}</div>}
                 <div className="v2-actions">
                     {linked && button('Remove link', 'v2-design-remove', () => { void removeLink(store, partId).then(done => { if (done) onClose(); }); })}
-                    <button type="button" className="ui-control v2-button" data-help-topic="sysml-v2" onClick={onClose}>Cancel</button>
+                    <button type="button" className="ui-control v2-button" data-help-topic="sysml-v2-design" onClick={onClose}>Cancel</button>
                     {button(linked ? 'Save link' : 'Link', 'v2-design-confirm', () => { void confirm(); }, !part, true)}
                 </div>
             </div>
@@ -267,19 +267,19 @@ export function AllowDialog({ store, tool, uri, onClose, onAllowed }: {
         onClose();
     };
     return createPortal(
-        <div className="v2-modal" role="dialog" aria-modal="true" aria-label="Allow the design" data-testid="v2-design-allow-dialog"
+        <div data-help-topic="sysml-v2-design" className="v2-modal" role="dialog" aria-modal="true" aria-label="Allow the design" data-testid="v2-design-allow-dialog"
             onKeyDown={event => { if (event.key === 'Escape') onClose(); }}>
             <div className="v2-modal-card ui-card">
                 <strong>Allow ADIA to open this design?</strong>
                 <p>{tool} opens <code className="v2-design-path">{filePath(uri)}</code> on this machine. Allow it only if you know the file and the project.</p>
                 <label className="v2-check">
-                    <input type="checkbox" data-help-topic="sysml-v2" data-testid="v2-design-allow-change" checked={change} onChange={event => setChange(event.target.checked)} />
+                    <input type="checkbox" data-help-topic="sysml-v2-design" data-testid="v2-design-allow-change" checked={change} onChange={event => setChange(event.target.checked)} />
                     {' '}Let ADIA change the design (values going model → design, and the results of requirements)
                 </label>
                 {error && <div className="v2-error" role="alert">{error}</div>}
                 <div className="v2-actions">
-                    <button type="button" className="ui-control v2-button" data-help-topic="sysml-v2" onClick={onClose}>Cancel</button>
-                    <button type="button" className="ui-control v2-button v2-primary" data-help-topic="sysml-v2" data-testid="v2-design-allow-confirm" onClick={() => { void allow(); }}>Allow</button>
+                    <button type="button" className="ui-control v2-button" data-help-topic="sysml-v2-design" onClick={onClose}>Cancel</button>
+                    <button type="button" className="ui-control v2-button v2-primary" data-help-topic="sysml-v2-design" data-testid="v2-design-allow-confirm" onClick={() => { void allow(); }}>Allow</button>
                 </div>
             </div>
         </div>, document.body);

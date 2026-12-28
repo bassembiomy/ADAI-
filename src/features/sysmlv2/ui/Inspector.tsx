@@ -25,7 +25,7 @@ function Field({ label, value, onCommit, multiline, testId }: {
         onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setDraft(event.target.value),
     };
     return (
-        <label className="v2-field">
+        <label data-help-topic="sysml-v2" className="v2-field">
             <span>{label}</span>
             {multiline ? <textarea {...props} /> : <input {...props} onKeyDown={event => { if (event.key === 'Enter') commit(); if (event.key === 'Escape') setDraft(value); }} />}
         </label>
@@ -56,7 +56,7 @@ function CaseResult({ element, result, store }: { element: KernelElement; result
         return () => { stale = true; };
     }, [files, element.id, store, design]);
     return (
-        <section aria-label="Result">
+        <section data-help-topic="sysml-v2" aria-label="Result">
             <h4>Result</h4>
             <p className="v2-line">Value: <output data-testid="v2-case-result">{value}</output></p>
             {result ? (
@@ -100,7 +100,7 @@ export function Inspector({ store: injected, ...host }: SysmlV2HostProps & { sto
     const report = host.openReport && !readOnly ? reportFor(element, elements, byId) : null;
 
     return (
-        <aside className="v2-inspector ui-card" data-testid="v2-inspector">
+        <aside data-help-topic="sysml-v2" className="v2-inspector ui-card" data-testid="v2-inspector">
             <header>
                 <span className="v2-keyword">«{elementKeyword(element)}»</span>
                 <strong>{displayName(element, byId)}</strong>

@@ -65,7 +65,7 @@ export const ViewExposePicker: React.FC<ViewExposePickerProps> = ({ tree, select
     const hasChildren = node.children.length > 0;
     const open = visible ? true : expanded.has(node.id);
     return (
-      <li key={node.id} role="treeitem" aria-expanded={hasChildren ? open : undefined} aria-selected={node.tickable === false ? undefined : isChecked(node)}>
+      <li data-help-topic="reports-guide" key={node.id} role="treeitem" aria-expanded={hasChildren ? open : undefined} aria-selected={node.tickable === false ? undefined : isChecked(node)}>
         <div className="flex items-center gap-1 py-0.5" style={{ paddingLeft: depth * 14 }}>
           {hasChildren ? (
             <button
@@ -101,7 +101,7 @@ export const ViewExposePicker: React.FC<ViewExposePickerProps> = ({ tree, select
 
   const button = 'px-2.5 py-1 rounded text-xs font-medium bg-[#1f1f1f] border border-[#333] text-[#e0e0e0] hover:bg-[#2a2a2a]';
   return (
-    <div className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/60">
+    <div data-help-topic="reports-guide" className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/60">
       <div role="dialog" aria-modal="true" aria-label="Expose elements" className="flex flex-col w-[480px] max-w-[92vw] max-h-[80vh] bg-[#111] border border-[#333] rounded-md p-3 gap-2 text-[#e0e0e0]">
         <h3 className="text-sm font-semibold">Expose elements</h3>
         <p className="text-[11px] text-[#888]">Tick the model elements and diagrams this View shows. Anything an exposed element owns is shown with it.</p>

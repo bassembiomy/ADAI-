@@ -84,7 +84,7 @@ export function RelateDialog({ store, sourceId, onClose }: { store: ModelStore; 
     const notice = store.getState().notice;
 
     return (
-        <div className="v2-modal" role="dialog" aria-modal="true" aria-label="New relationship" data-testid="v2-relate-dialog"
+        <div data-help-topic="sysml-v2-diagrams" className="v2-modal" role="dialog" aria-modal="true" aria-label="New relationship" data-testid="v2-relate-dialog"
             onKeyDown={event => { if (event.key === 'Escape') onClose(); }}>
             <form className="v2-modal-card ui-card" onSubmit={event => { event.preventDefault(); void run(); }}>
                 <strong>New relationship from «{elementKeyword(source)}» {displayName(source, byId)}</strong>

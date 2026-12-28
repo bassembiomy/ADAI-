@@ -87,7 +87,7 @@ export function TextEditor({ host, store: injected }: { host: SysmlV2HostProps; 
     };
 
     return (
-        <div className="v2-text">
+        <div data-help-topic="sysml-v2-get-started" className="v2-text">
             <div className="v2-toolbar">
                 {[...userFiles(files), ...files.filter(item => isLibraryPath(item.path))].map(item => (
                     <button type="button" key={item.path} className="ui-control v2-button" aria-pressed={item.path === file?.path} onClick={() => setPath(item.path)}>{item.path}{isLibraryPath(item.path) && <span className="v2-muted"> (read only)</span>}{drafts[item.path] && <span className="v2-warning"> (unapplied)</span>}</button>

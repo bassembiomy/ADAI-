@@ -69,7 +69,7 @@ export function TypePicker({ label, value, store, onCommit, onDraft, testId, acc
             .catch(error => store.report(error));
     };
     return (
-        <label className="v2-field">
+        <label data-help-topic="sysml-v2" className="v2-field">
             <span>{label}</span>
             <input list={listId} data-testid={testId} value={text}
                 onFocus={() => setEditing(true)}

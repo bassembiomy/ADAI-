@@ -1,5 +1,9 @@
 /** Reviewed against interaction.ts, useCases.ts and sysmlUseCaseCommands.ts. */
 export const SEQUENCE_DIAGNOSTIC_GUIDANCE: Record<string, string> = {
+  EXECUTION_LIFELINE_MISSING: 'The activation bar is on a lifeline that no longer exists. Delete the bar, or restore the lifeline.',
+  EXECUTION_ANCHOR_MISSING: 'The activation bar starts or finishes at a message that no longer exists. Select the bar and choose another Start or Finish message.',
+  EXECUTION_ORDER: 'The activation bar finishes at a message that is not after its start. Choose a later Finish message or an earlier Start message.',
+  FRAGMENT_ANCHOR_MISSING: 'The combined fragment is placed after a message that no longer exists. Move the fragment to its place again.',
   MISSING_LIFELINE_REPRESENTS: 'The represented element is missing. Select an existing Block, part or Actor, or clear the representation.',
   DUPLICATE_LIFELINE_NAME: 'Warning: Multiple participants share a name. Rename them to distinguish their roles.',
   SCENARIO_ACTOR_NOT_ASSOCIATED: 'Warning: The represented Actor is not associated with the scenario’s owning Use Case. Review that association.',

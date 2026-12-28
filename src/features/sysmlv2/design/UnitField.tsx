@@ -12,7 +12,7 @@ export const needsUnit = (offered: DesignName | undefined, attribute: KernelElem
 export function UnitField({ name, testId, value, onChange }: { name: string; testId: string; value: string; onChange: (unit: string) => void }) {
     return (
         <label className="v2-design-unit"><span>Unit</span>
-            <input aria-label={`Unit of ${name}`} data-help-topic="sysml-v2" data-testid={testId} placeholder="mm, kg, …" spellCheck={false}
+            <input aria-label={`Unit of ${name}`} data-help-topic="sysml-v2-design" data-testid={testId} placeholder="mm, kg, …" spellCheck={false}
                 value={value} onChange={event => onChange(event.target.value)} />
         </label>
     );

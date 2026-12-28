@@ -33,7 +33,7 @@ export const ViewContentPanel: React.FC<ViewContentPanelProps> = ({ repository, 
   const exposedExternal = exposedElementIds(repository, viewId).filter(id => externalElements?.some(element => element.id === id));
   const elementIds = [...content.elementIds, ...exposedExternal.filter(id => !content.elementIds.includes(id))];
   return (
-    <section aria-label="View content" className="space-y-2 border-t border-[#333] pt-3 text-xs text-[#ccc]">
+    <section data-help-topic="reports-guide" aria-label="View content" className="space-y-2 border-t border-[#333] pt-3 text-xs text-[#ccc]">
       <div className="text-[11px] font-semibold uppercase tracking-wider text-[#888]">View content</div>
       {!content.viewpointId ? (
         <div className="text-[#888] italic">No Viewpoint chosen.</div>

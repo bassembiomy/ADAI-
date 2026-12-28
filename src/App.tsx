@@ -5168,13 +5168,15 @@ const ADIA = () => {
   const [helpInitialTopic, setHelpInitialTopic] = useState<string>("getting-started");
   const [helpInitialSection, setHelpInitialSection] = useState<string | undefined>();
 
+  /** The workspace that F1 and the Help button explain. */
+  const helpMode = showV2Model ? 'sysmlv2' : diagramMode;
   const handleOpenHelp = useCallback((topic?: string, section?: string) => {
-    setHelpInitialTopic(topic || resolveModuleHelp(diagramMode));
+    setHelpInitialTopic(topic || resolveModuleHelp(helpMode));
     setHelpInitialSection(section);
     setShowHelpModal(true);
-  }, [diagramMode]);
+  }, [helpMode]);
 
-  useContextualHelp(diagramMode, handleOpenHelp);
+  useContextualHelp(helpMode, handleOpenHelp);
 
   const [activePropTab, setActivePropTab] = useState<'general' | 'assign' | 'governance'>('general');
 
@@ -14304,7 +14306,7 @@ const ADIA = () => {
 
           {/* Endpoint handles: slide the end along the state border */}
           {showEndHandles && ([['source-end', sp, endpoints.sourceState], ['target-end', tp, endpoints.targetState]] as const).map(([endMode, pt, st]) => st && (
-            <rect key={endMode}
+            <rect data-help-topic="state-machine-transitions" key={endMode}
               x={pt.x - endHandleSize / 2}
               y={pt.y - endHandleSize / 2}
               width={endHandleSize}
@@ -14388,7 +14390,7 @@ const ADIA = () => {
     const foHeight = editorHeight + (editorError ? (errorLines * 14 + 4) / view.scale : 0);
     return (
       <foreignObject x={labelPos.x - foWidth / 2} y={labelPos.y - editorHeight / 2} width={foWidth} height={foHeight}>
-        <textarea
+        <textarea data-help-topic="state-machine-transitions"
           autoFocus
           defaultValue={editorText}
           spellCheck={false}
@@ -16869,7 +16871,7 @@ const ADIA = () => {
                 <div data-testid="statemachine-variables" className="flex-1 min-w-0 flex flex-col overflow-hidden">
                   <div role="tablist" aria-label="Variables" className="flex border-b border-[#222] shrink-0">
                     {(['data', 'types', 'functions'] as const).map(tab => (
-                      <button key={tab} type="button" role="tab" aria-selected={variablesTab === tab}
+                      <button data-help-topic="sm-data" key={tab} type="button" role="tab" aria-selected={variablesTab === tab}
                         onClick={() => setVariablesTab(tab)}
                         className={`flex-1 min-w-0 h-7 text-[10px] font-bold uppercase tracking-wider border-b-2 ${variablesTab === tab ? 'border-[#f97316] text-[#f97316]' : 'border-transparent text-[#666] hover:text-[#e0e0e0]'}`}
                       >
@@ -17771,7 +17773,7 @@ const ADIA = () => {
 
 
               {activeFunction && (
-                <div className="absolute inset-0 z-[60]"
+                <div data-help-topic="sm-functions" className="absolute inset-0 z-[60]"
                   onKeyDown={(event) => {
                     // Chart shortcuts must not act on the chart behind the editor; undo, redo and save still work.
                     if (!(event.ctrlKey || event.metaKey) || !['z', 'y', 's'].includes(event.key.toLowerCase())) event.stopPropagation();

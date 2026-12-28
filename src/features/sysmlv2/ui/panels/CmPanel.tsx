@@ -317,13 +317,13 @@ export function CmPanel({ host, store }: PanelProps) {
 
     const apiText = projectId ? `/projects/${projectId}` : '/projects/{projectId}';
     const field = (text: string, value: string, set: (v: string) => void, testId: string) =>
-        <input aria-label={text} placeholder={text} data-testid={testId} value={value} onChange={event => set(event.target.value)} />;
+        <input data-help-topic="sysml-v2-versions" aria-label={text} placeholder={text} data-testid={testId} value={value} onChange={event => set(event.target.value)} />;
     const button = (text: string, onClick: () => void, testId: string, disabled = false) =>
-        <button type="button" className="ui-control v2-button" data-testid={testId} disabled={busy || disabled} onClick={onClick}>{text}</button>;
+        <button data-help-topic="sysml-v2-versions" type="button" className="ui-control v2-button" data-testid={testId} disabled={busy || disabled} onClick={onClick}>{text}</button>;
     const options = (list: ApiRecord[]) => <><option value="">Choose…</option>{list.map(item => <option key={item['@id']} value={item['@id']}>{label(item)} ({short(item['@id'])})</option>)}</>;
 
     return (
-        <div className="v2-scroll v2-cm" data-testid="v2-cm">
+        <div data-help-topic="sysml-v2-versions" className="v2-scroll v2-cm" data-testid="v2-cm">
             {error && <div className="v2-message" role="alert">{error}</div>}
             {conflicts && (
                 <section data-testid="v2-cm-conflicts">

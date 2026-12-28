@@ -48,7 +48,7 @@ export function Actions({ actions, onClose }: { actions: MenuAction[]; onClose: 
     return (
         <div className="v2-popup-actions">
             {actions.map(action => (
-                <button key={action.label} role="menuitem" type="button" data-help-topic="sysml-v2" data-testid={action.testId}
+                <button key={action.label} role="menuitem" type="button" data-help-topic="sysml-v2-diagrams" data-testid={action.testId}
                     onClick={() => { onClose(); action.run(); }}>{action.label}</button>
             ))}
         </div>
@@ -72,7 +72,7 @@ export function useRemoval(store: ModelStore) {
         }
     };
     const dialog = refused && (
-        <div className="v2-modal" role="alertdialog" aria-label="Element is referenced">
+        <div data-help-topic="sysml-v2-diagrams" className="v2-modal" role="alertdialog" aria-label="Element is referenced">
             <div className="v2-modal-card ui-card">
                 <strong>“{displayName(refused.element, store.getState().byId)}” is still referenced</strong>
                 <p>{refused.message}</p>

@@ -300,7 +300,7 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
     }
 
     return (
-        <div className="v2-diagram" data-testid="v2-diagram"
+        <div data-help-topic="sysml-v2-diagrams" className="v2-diagram" data-testid="v2-diagram"
             onDragOver={event => { if (event.dataTransfer.types.includes(DRAGGED)) event.preventDefault(); }}
             onDrop={event => {
                 const id = event.dataTransfer.getData(DRAGGED);
@@ -318,7 +318,7 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
                     <option value="">New view…</option>
                     {VIEW_KINDS.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
                 </select>
-                <button type="button" className="ui-control v2-button" data-help-topic="sysml-v2" data-testid="v2-new-diagram"
+                <button type="button" className="ui-control v2-button" data-help-topic="sysml-v2-diagrams" data-testid="v2-new-diagram"
                     title="Add a use case, activity, sequence, state machine or internal structure diagram to the selected element"
                     onClick={event => {
                         const box = event.currentTarget.getBoundingClientRect();
@@ -326,10 +326,10 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
                     }}>New diagram…</button>
                 <button type="button" className="ui-control v2-button" data-testid="v2-expose" disabled={!view || !selected || selected.id === view.id}
                     onClick={() => { void exposeOnView(store, [selected!.id]); }}>Show selection on view</button>
-                <button type="button" className="ui-control v2-button" data-help-topic="sysml-v2" data-testid="v2-relate" disabled={!selected || isReadOnly(selected)}
+                <button type="button" className="ui-control v2-button" data-help-topic="sysml-v2-diagrams" data-testid="v2-relate" disabled={!selected || isReadOnly(selected)}
                     title="Join the selected element to another one: own it as a part, ref part or item, define, specialize, connect, allocate, satisfy…"
                     onClick={() => setRelating(selected!.id)}>New relationship…</button>
-                <button type="button" className="ui-control v2-button" data-help-topic="sysml-v2" data-testid="v2-overview-parts" aria-pressed={partSymbols} disabled={!!view}
+                <button type="button" className="ui-control v2-button" data-help-topic="sysml-v2-diagrams" data-testid="v2-overview-parts" aria-pressed={partSymbols} disabled={!!view}
                     title="In the model overview, draw parts, references and items as symbols joined to their owner and definition. Off: list them inside their owner."
                     onClick={() => {
                         setPartSymbols(!partSymbols);

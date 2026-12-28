@@ -14,3 +14,14 @@
 .adia-help th {
   color: var(--text-primary);
 }
+
+.adia-help-link {
+  color: var(--text-primary);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--focus-ring) 60%, transparent);
+  text-underline-offset: 3px;
+}
+
+.adia-help-link:hover {
+  color: var(--focus-ring);
+}

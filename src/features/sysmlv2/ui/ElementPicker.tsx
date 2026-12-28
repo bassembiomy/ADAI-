@@ -39,7 +39,7 @@ export function Popup({ x, y, onClose, children, ...rest }: {
     }, []);
     const keep = (event: React.SyntheticEvent) => event.stopPropagation();
     // In the body, so that the resize bar of the panel it was opened in cannot lie over it.
-    return createPortal(<div ref={box} {...rest} onClick={keep} onDoubleClick={keep} onContextMenu={event => { event.preventDefault(); keep(event); }}>{children}</div>, document.body);
+    return createPortal(<div data-help-topic="sysml-v2-diagrams" ref={box} {...rest} onClick={keep} onDoubleClick={keep} onContextMenu={event => { event.preventDefault(); keep(event); }}>{children}</div>, document.body);
 }
 
 export function ElementPicker({ sections, itemRole, itemTestId, searchTestId, onPick }: {
@@ -74,7 +74,7 @@ export function ElementPicker({ sections, itemRole, itemTestId, searchTestId, on
     let index = 0;
     return (
         <>
-            <input ref={input} className="v2-picker-search" data-help-topic="sysml-v2" data-testid={searchTestId} aria-label="Search element"
+            <input ref={input} className="v2-picker-search" data-help-topic="sysml-v2-diagrams" data-testid={searchTestId} aria-label="Search element"
                 placeholder="Search element" value={query} onKeyDown={onKeyDown}
                 onChange={event => { setQuery(event.target.value); setCursor(0); }} />
             <div ref={list} className="v2-picker-list" role={itemRole === 'option' ? 'listbox' : 'group'} aria-label="Elements">
@@ -85,7 +85,7 @@ export function ElementPicker({ sections, itemRole, itemTestId, searchTestId, on
                         {section.kinds.map(kind => {
                             const at = index++;
                             return (
-                                <button key={kind.kind} type="button" role={itemRole} className="v2-picker-item" data-help-topic="sysml-v2"
+                                <button key={kind.kind} type="button" role={itemRole} className="v2-picker-item" data-help-topic="sysml-v2-diagrams"
                                     data-testid={`${itemTestId}${kindTestId(kind.kind)}`} title={`«${kind.keyword}»`}
                                     aria-selected={itemRole === 'option' ? at === cursor : undefined} data-cursor={at === cursor ? '' : undefined}
                                     onMouseEnter={() => setCursor(at)} onClick={() => onPick(kind)}>

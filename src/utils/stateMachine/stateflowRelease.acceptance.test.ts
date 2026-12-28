@@ -16,7 +16,7 @@ import { createGeneratedCodeTestWorkspace, type GeneratedCodeTestWorkspace } fro
 import { chartLines } from '../../features/sysmlv2/ui/chartText';
 import { buildSystemReport } from '../../features/reporting/systemReport/buildSystemReport';
 import { richReportInput } from '../../features/reporting/systemReport/systemReport.fixture';
-import { LEGACY_TOPIC_CORRECTIONS } from '../../help/legacyTopicCorrections';
+import { HELP_DATA } from '../../HelpData';
 import { requiredFeaturesOf } from './smFeatures';
 import {
   L, M, S, T, V, arrayChart, comparable, dataChart, eventChart, execute, fixedChart, flowChart, front, functionChart,
@@ -43,17 +43,24 @@ describe('RE-1 safety manual', () => {
   });
 });
 
-/** The sections of the features; condition actions have one too. */
-const SECTIONS = ['guards', 'data', 'functions', 'arrays', 'event-actions', 'fixed-point'];
+/** The help page of each feature and the chart that shows it. */
+const PAGES: Record<string, string> = {
+  'sm-temporal-logic': 'temporal', 'sm-flow-charts': 'condition-actions', 'sm-data': 'data-and-enumerations', 'sm-functions': 'functions',
+  'sm-arrays': 'arrays', 'sm-event-actions': 'events-and-send', 'sm-fixed-point': 'fixed-point',
+};
 describe('RE-2 help', () => {
-  const text = JSON.stringify(LEGACY_TOPIC_CORRECTIONS);
-  it('a worked example per feature', () => {
-    expect((text.match(/Worked example/g) ?? []).length).toBeGreaterThanOrEqual(SECTIONS.length + 1);
-    expect(text).toMatch(/condition action/i);
-    expect(text).toMatch(/samples\/stateflow/);
+  const text = JSON.stringify(HELP_DATA);
+  it.each(Object.entries(PAGES))('%s has an example and names its chart', (id, sample) => {
+    const page = JSON.stringify(HELP_DATA[id].sections);
+    expect(page).toMatch(/"title":"(Worked e|E)xample/);
+    expect(page).toContain(`samples/stateflow/${sample}.adia`);
+    expect(existsSync(join('samples/stateflow', `${sample}.adia`))).toBe(true);
+  });
+  it('explains condition actions', () => {
+    expect(JSON.stringify(HELP_DATA['state-machine-transitions'])).toMatch(/condition action/i);
   });
   it('says how a fixed-point store rounds: down for integers and fixed point, toward zero from a double', () => {
-    expect(text).toMatch(/rounded down/);
+    expect(JSON.stringify(HELP_DATA['sm-fixed-point'])).toMatch(/round(s|ed) down/);
     expect(text).not.toMatch(/A stored value is truncated toward zero/);
   });
 });

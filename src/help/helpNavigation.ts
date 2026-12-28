@@ -35,7 +35,7 @@ export function searchHelpTopics(topics: Record<string, SearchableTopic>, query:
 }
 
 const MODULE_HELP: Record<string, string> = {
-  statemachine: 'state-machine-fundamentals', stateMachine: 'state-machine-fundamentals',
+  statemachine: 'state-machine-fundamentals', stateMachine: 'state-machine-fundamentals', sysmlv2: 'sysml-v2-get-started',
   bdd: 'bdd-reference', ibd: 'ibd-reference', requirements: 'requirements-reference',
   rtm: 'rtm-reference', sequence: 'sequence-diagrams', useCase: 'use-case-diagrams',
   usecase: 'use-case-diagrams', activity: 'activity-diagrams', parametric: 'parametric-diagrams',

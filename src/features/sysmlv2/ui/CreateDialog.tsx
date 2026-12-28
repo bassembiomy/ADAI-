@@ -110,7 +110,7 @@ export function CreateDialog({ kind, ownerId, preset, store, onClose, onCreated 
     };
 
     return (
-        <div className="v2-modal" role="dialog" aria-modal="true" aria-label={`New ${kind.label}`}
+        <div data-help-topic="sysml-v2-diagrams" className="v2-modal" role="dialog" aria-modal="true" aria-label={`New ${kind.label}`}
             onKeyDown={event => { if (event.key === 'Escape') onClose(); }}>
             <form className="v2-modal-card ui-card" onSubmit={submit} onClick={event => event.stopPropagation()}>
                 <strong>New {kind.label} «{kind.keyword}»</strong>

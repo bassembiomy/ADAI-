@@ -5,7 +5,7 @@ import type { ModelStore } from './store';
 /** Blocking notice while there is no kernel: no model content is ever invented. */
 export function KernelNotice({ status, store }: { status: KernelStatus; store: ModelStore }) {
     return (
-        <div className="v2-blocked" role="alert" data-testid="v2-kernel-notice">
+        <div data-help-topic="sysml-v2" className="v2-blocked" role="alert" data-testid="v2-kernel-notice">
             <strong>{status.state === 'starting' ? 'Starting the SysML v2 kernel…' : 'The SysML v2 kernel is not available'}</strong>
             {status.state === 'unavailable' && (
                 <>

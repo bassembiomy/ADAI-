@@ -7,6 +7,12 @@ import { attachHelpDiagrams } from './help/helpDiagrams';
 import { attachReferenceTopics } from './help/referenceTopics';
 import { getHelpInspectorSchemas } from './help/helpFeatures';
 import { MODELING_HELP_TOPICS, attachStateMachineExecutionGuide } from './help/modelingTopics';
+import { STATE_MACHINE_PAGES } from './help/center/stateMachinePages';
+import { CODE_GENERATION_PAGES } from './help/center/codeGenerationPages';
+import { XBRIDGES_PAGES } from './help/center/xbridgesPages';
+import { SYSML_V2_PAGES } from './help/center/sysmlV2Pages';
+import { RELEASE_NOTES_PAGES } from './help/center/releaseNotes';
+import { CONTROL_PAGES } from './help/center/controlPages';
 import { SYSML_V2_HELP_TOPICS } from './help/sysmlV2Topics';
 export const adia_architecture_diagram = new URL('./assets/adia_architecture_diagram_1778580699379.png', import.meta.url).href;
 export const adia_vlab_simulation = new URL('./assets/adia_vlab_simulation_1778580716413.png', import.meta.url).href;
@@ -47,7 +53,9 @@ const legacyTopicOrder = [
   "robot-vacuum-digital-twin"
 ];
 export const HELP_DATA: Record<string,HelpTopic> = Object.fromEntries(legacyTopicOrder.map(id=>[id,reviewedTopics[id]]));
-Object.assign(HELP_DATA,ADDITIONAL_HELP_TOPICS,HELP_FEATURE_TOPICS,HMI_HELP_TOPICS,MODELING_HELP_TOPICS,SYSML_V2_HELP_TOPICS);
+Object.assign(HELP_DATA,ADDITIONAL_HELP_TOPICS,HELP_FEATURE_TOPICS,HMI_HELP_TOPICS,MODELING_HELP_TOPICS,SYSML_V2_HELP_TOPICS,
+  STATE_MACHINE_PAGES,CODE_GENERATION_PAGES,XBRIDGES_PAGES,SYSML_V2_PAGES,RELEASE_NOTES_PAGES);
 attachHelpDiagrams(HELP_DATA);
 attachReferenceTopics(HELP_DATA, getHelpInspectorSchemas());
 attachStateMachineExecutionGuide(HELP_DATA);
+for(const [id,pages] of Object.entries(CONTROL_PAGES)) HELP_DATA[id].related=[...new Set([...pages,...(HELP_DATA[id].related??[])])];

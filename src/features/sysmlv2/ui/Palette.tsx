@@ -45,7 +45,7 @@ export function Palette({ kinds, group, suited, hasKermlFile, busy, onGroup, onP
         .filter(([, list]) => list.length);
 
     const toggle = (
-        <button type="button" className="ui-control v2-button v2-palette-toggle" data-help-topic="sysml-v2" data-testid="v2-palette-toggle"
+        <button type="button" className="ui-control v2-button v2-palette-toggle" data-help-topic="sysml-v2-diagrams" data-testid="v2-palette-toggle"
             aria-label={folded ? 'Show the palette' : 'Hide the palette'} title={folded ? 'Show the palette' : 'Hide the palette'} aria-expanded={!folded}
             onClick={() => change({ folded: !folded, closed })}>
             {folded ? <PanelLeftOpen size={13} /> : <PanelLeftClose size={13} />}
@@ -56,12 +56,12 @@ export function Palette({ kinds, group, suited, hasKermlFile, busy, onGroup, onP
         <nav className="v2-palette ui-card" aria-label="Palette">
             <div className="v2-palette-top">
                 {toggle}
-                <select aria-label="Palette group" data-help-topic="sysml-v2" data-testid="v2-palette-group" value={group} onChange={event => onGroup(event.target.value)}>
+                <select aria-label="Palette group" data-help-topic="sysml-v2-diagrams" data-testid="v2-palette-group" value={group} onChange={event => onGroup(event.target.value)}>
                     {suited && <option value="">Suited to this view</option>}
                     <option value="all">All elements</option>
                     {[...groups.keys()].map(name => <option key={name} value={name}>{GROUP_NAMES[name]} only</option>)}
                 </select>
-                <input aria-label="Search palette" data-help-topic="sysml-v2" data-testid="v2-palette-search" placeholder="Search"
+                <input aria-label="Search palette" data-help-topic="sysml-v2-diagrams" data-testid="v2-palette-search" placeholder="Search"
                     value={query} onChange={event => setQuery(event.target.value)} />
             </div>
             <div className="v2-palette-list">
@@ -70,12 +70,12 @@ export function Palette({ kinds, group, suited, hasKermlFile, busy, onGroup, onP
                     const blocked = name === 'kerml' && !hasKermlFile;
                     return (
                         <details key={name} className="v2-palette-group" role="group" aria-label={name} open={searching || !closed.includes(name)}>
-                            <summary data-help-topic="sysml-v2" onClick={event => {
+                            <summary data-help-topic="sysml-v2-diagrams" onClick={event => {
                                 event.preventDefault();
                                 if (!searching) change({ folded, closed: closed.includes(name) ? closed.filter(item => item !== name) : [...closed, name] });
                             }}>{GROUP_NAMES[name]}</summary>
                             {list.map(kind => (
-                                <button key={kind.kind} type="button" className="v2-palette-item" data-help-topic="sysml-v2" data-testid={`v2-create-${kindTestId(kind.kind)}`}
+                                <button key={kind.kind} type="button" className="v2-palette-item" data-help-topic="sysml-v2-diagrams" data-testid={`v2-create-${kindTestId(kind.kind)}`}
                                     title={blocked ? 'KerML elements need a .kerml file: add one in the Text tab.' : `${kind.label} «${kind.keyword}»`}
                                     disabled={busy || blocked} onClick={() => onPick(kind)}>
                                     <MetaclassIcon metaclass={kind.metaclass} /> <span>{kind.label}</span>
