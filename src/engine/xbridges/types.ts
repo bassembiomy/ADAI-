@@ -39,6 +39,8 @@ export interface BlockEvalContext {
   minor: boolean;
   mode: any;
   setMode: (mode: any) => void;
+  /** Fixed-step solver: no event location; Step, SATURATION, DEADZONE and SWITCH decide their mode at every stage. */
+  fixedStages: boolean;
   /** Fixed-step time grid t = start + i*step of the run (absent for variable-step solvers). */
   timeGrid?: { start: number; step: number };
 }

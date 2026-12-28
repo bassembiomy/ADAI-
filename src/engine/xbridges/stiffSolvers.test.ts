@@ -1,8 +1,9 @@
 // WP-09 acceptance tests (Powertrain plan): stiff solvers for X-Bridges, as Simulink offers for drivetrains.
 // ode14x (fixed-step implicit extrapolation, Simulink defaults: extrapolation order 4, 1 Newton iteration):
-//   for j = 1..order: T[j][1] = j implicit-Euler substeps of size h/j, each solved by `newtonIterations` Newton
+//   N = 4, 6, 8, 12 for order 4 (Simulink R2026b, scripts/matlab/adia_xb_accuracy.m), the largest `order` of them otherwise;
+//   for j = 1..order: T[j][1] = N[j] implicit-Euler substeps of size h/N[j], each solved by `newtonIterations` Newton
 //   steps from the previous substep value, Jacobian by finite differences on the global continuous state;
-//   T[j][k] = T[j][k-1] + (T[j][k-1] - T[j-1][k-1]) / (j/(j-k+1) - 1),  x(t+h) = T[order][order].
+//   T[j][k] = T[j][k-1] + (T[j][k-1] - T[j-1][k-1]) / (N[j]/N[j-k+1] - 1),  x(t+h) = T[order][order].
 // ode23tb (variable step TR-BDF2, Hosea & Shampine 1996) with relTol/absTol.
 // Unknown solver names are an error diagnostic, never a silent Euler run.
 import { describe, it, expect } from 'vitest';
@@ -45,8 +46,8 @@ describe('ode14x (fixed-step implicit extrapolation)', () => {
     const e = stiffModel();
     Solvers.runFixedStep(e, { solver: 'ode14x', startTime: 0, stopTime: 1, fixedStep: 0.01, extrapolationOrder: 1 } as any);
     const err = Math.abs(read(e).x1 - exact(1).x1);
-    // implicit Euler on x' = -x with h = 0.01: x(1) = (1/1.01)^100
-    expect(Math.abs(read(e).x1 - Math.pow(1 / 1.01, 100))).toBeLessThan(1e-12);
+    // implicit Euler on x' = -x, 12 substeps of h = 0.01: x(1) = (1 / (1 + 0.01 / 12))^1200
+    expect(Math.abs(read(e).x1 - Math.pow(1 + 0.01 / 12, -1200))).toBeLessThan(1e-12);
     expect(err).toBeGreaterThan(1e-4);
   });
 

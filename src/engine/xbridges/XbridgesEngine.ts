@@ -37,6 +37,8 @@ export class XbridgesEngine {
 
   /** Mode of discontinuous blocks decided at the last major step (kept during minor steps). */
   private heldModes = new Map<string, any>();
+  /** Set by the solver that makes the step: true for ode2, ode3, ode4, ode5 and ode14x, false where events are located. */
+  fixedStages = false;
   /** Fixed-step grid of the current run, for blocks that derive a phase from the integer tick. */
   private timeGrid(): { start: number; step: number } | undefined {
     const o = this.options as any;
@@ -49,6 +51,7 @@ export class XbridgesEngine {
       minor,
       mode: this.heldModes.get(block.id),
       setMode: (m: any) => { if (!minor) this.heldModes.set(block.id, m); },
+      fixedStages: this.fixedStages,
       timeGrid: this.timeGrid(),
     };
   }

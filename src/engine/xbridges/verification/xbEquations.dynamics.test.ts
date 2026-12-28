@@ -116,14 +116,13 @@ describe('A. continuous blocks (rk4, dt 0.01)', () => {
       ['c.out -> i.u'], ['i.y'], { stop: 1, solver: 'euler' });
     near(num(valueAt(r, 'i.y', 0.8)), 0.0, 1e-8, 'y(0.8)');
   });
-  // Engine defect, not a block defect: on the canvas rk4 loop the last stage of the step ending at the Step time
-  // already sees the new Step value. Simulink updates a Step's output (its mode) at major steps only, so the integral
-  // of Step(0 -> 1 at 0.5) is 0 at t = 0.5 and 0.5 at t = 1; the canvas gains h/6 (0.016667) at the step.
-  it('XBV-067: plain Integrator of Step(0 -> 1 at 0.5), rk4 dt 0.1: y(0.5) = 0 and y(1) = 0.5', () => {
+  // Simulink evaluates a Step at the time of every ode4 stage (measured in R2026b with scripts/matlab/adia_xb_accuracy.m;
+  // this test expected 0 and 0.5 before that run). The last stage of the step that ends at 0.5 sees the new value: h/6.
+  it('XBV-067: plain Integrator of Step(0 -> 1 at 0.5), rk4 dt 0.1: y(0.5) = h/6 and y(1) = 0.5 + h/6', () => {
     const r = sim([{ id: 's', type: 'Step', params: { stepTime: 0.5, initialValue: 0, finalValue: 1 } }, { id: 'i', type: 'Integrator' }],
       ['s.out -> i.in'], ['i.out'], { stop: 1, dt: 0.1 });
-    near(num(valueAt(r, 'i.out', 0.5)), 0, 1e-12, 'y(0.5)');
-    near(num(valueAt(r, 'i.out', 1)), 0.5, 1e-12, 'y(1)');
+    near(num(valueAt(r, 'i.out', 0.5)), 0.1 / 6, 1e-12, 'y(0.5)');
+    near(num(valueAt(r, 'i.out', 1)), 0.5 + 0.1 / 6, 1e-12, 'y(1)');
   });
 
   // Oracle: G = 1/(s+1), unit step: y = 1 - e^-t.

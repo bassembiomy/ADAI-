@@ -8,8 +8,8 @@ import { data, diagrams, inputs, type Diagram, type XbBlock } from './xbShowcase
 /** The ticks in which the diagram of a state makes a step: every tick that ends in the state, the one that enters it included. */
 export const ranAt = (frames: readonly Frame[], state: string): boolean[] => frames.map((frame) => frame.active.split(',').includes(state));
 
-const quote = (value: string): string => `'${value.replace(/'/g, "''")}'`;
-const list = (values: readonly string[]): string => `{${values.map(quote).join(', ')}}`;
+export const quote = (value: string): string => `'${value.replace(/'/g, "''")}'`;
+export const list = (values: readonly string[]): string => `{${values.map(quote).join(', ')}}`;
 const numbers = (values: ReadonlyArray<number | boolean>): string => `[${values.map(Number).join(' ')}]`;
 
 /** Left to right in the order of the signal flow; a loop stays where it starts. */
@@ -28,7 +28,7 @@ const boxes = (names: readonly string[], lines: ReadonlyArray<readonly [string, 
 
 const head = (port: string): string => port.split(/[./]/)[0];
 
-const rowsOf = (diagram: Diagram): { blocks: string[]; lines: string[] } => {
+export const rowsOf = (diagram: Diagram): { blocks: string[]; lines: string[] } => {
   const D = quote(diagram.name);
   const byId = new Map(diagram.blocks.map((block) => [block.id, block]));
   const port = (text: string, side: 'ins' | 'outs'): string => {
@@ -58,10 +58,12 @@ const rowsOf = (diagram: Diagram): { blocks: string[]; lines: string[] } => {
   return { blocks, lines };
 };
 
+/** A MATLAB function that returns a cell array. */
+export const table = (name: string, rows: string[]): string[] => [`function r = ${name}()`, 'r = {', ...rows.map((text) => `    ${text}`), '    };', 'end', ''];
+
 /** `timing`: ADIA's values for the two charts of timing_chart: for each one the step counter and the Rate Limiter. */
 export const matlabScript = (frames: readonly Frame[], timing: ReadonlyArray<readonly number[]>): string => {
   const template = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'xb_template.m'), 'utf8');
-  const table = (name: string, rows: string[]) => [`function r = ${name}()`, 'r = {', ...rows.map((text) => `    ${text}`), '    };', 'end', ''];
   const width = Math.max(...diagrams.map((diagram) => diagram.outs.length));
   const parts = diagrams.map(rowsOf);
   return template.replace('%%DATA%%', () => [

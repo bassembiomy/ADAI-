@@ -41,8 +41,6 @@ export interface XBRuntime {
   operationFaults: Record<string, { active: boolean; fault: XBNumericFault | null }>;
   numericFaults: Array<{ operationId: string; fault: XBNumericFault }>;
   simTime?: number;
-  /** Inputs of the mode-held blocks (SWITCH, SATURATION, DEADZONE) at the major step, set during the rk4 minor stages. */
-  heldInputs?: ReadonlyMap<string, readonly (readonly XBScalar[])[]>;
 }
 
 /** What an operation held before it was evaluated. The values are never changed in place, so they are not copied. */
@@ -971,10 +969,7 @@ const evaluateDirectOperation = (
         return idx >= 0 ? inputs[idx] : undefined;
       };
       const ctrlSignal = getSignal(['ctrl', 'control', 'cond', 'condition']);
-      // The control decision is a mode: decided at the major step and held during the rk4 minor stages (Simulink Switch).
-      const heldInputs = runtime.heldInputs?.get(operation.id);
-      const ctrlIndex = ctrlSignal === undefined ? (operation.inputSignalIds.length === 3 ? 0 : 1) : inputs.indexOf(ctrlSignal);
-      const ctrl = Number((heldInputs?.[ctrlIndex] ?? ctrlSignal ?? (operation.inputSignalIds.length === 3 ? inputs[0] : inputs[1]))?.[0] ?? 0);
+      const ctrl = Number((ctrlSignal ?? (operation.inputSignalIds.length === 3 ? inputs[0] : inputs[1]))?.[0] ?? 0);
       const u1 = getSignal(['u1', 'in1', 'pass', 'u_true']) ?? (ctrlSignal === inputs[0] ? inputs[1] : inputs[0]) ?? [0];
       const u2 = getSignal(['u2', 'in2', 'fail', 'u_false']) ?? inputs[2] ?? [0];
       const threshold = Number(parameter(operation, ['threshold', 'Threshold'], 0));
@@ -1055,16 +1050,13 @@ const evaluateDirectOperation = (
       const lowerArr = Array.isArray(lower) ? lower.map(Number) : [Number(lower)];
       const upperArr = Array.isArray(upper) ? upper.map(Number) : [Number(upper)];
 
-      const held = runtime.heldInputs?.get(operation.id)?.[0];
       const res = inputs0.map((uVal, idx) => {
         const u = Number(uVal);
         if (Number.isNaN(u)) return NaN;
         const l = lowerArr[idx % lowerArr.length];
         const h = upperArr[idx % upperArr.length];
-        // The region (above, below, linear) is a mode held during the minor stages; the output follows the stage input.
-        const m = held === undefined ? u : Number(held[idx % held.length]);
-        if (m > h) return h;
-        if (m < l) return l;
+        if (u > h) return h;
+        if (u < l) return l;
         return u;
       });
       return [res];
@@ -1076,15 +1068,13 @@ const evaluateDirectOperation = (
       const lowerArr = Array.isArray(lower) ? lower.map(Number) : [Number(lower)];
       const upperArr = Array.isArray(upper) ? upper.map(Number) : [Number(upper)];
 
-      const held = runtime.heldInputs?.get(operation.id)?.[0];
       const res = inputs0.map((uVal, idx) => {
         const u = Number(uVal);
         if (Number.isNaN(u)) return NaN;
         const l = lowerArr[idx % lowerArr.length];
         const h = upperArr[idx % upperArr.length];
-        const m = held === undefined ? u : Number(held[idx % held.length]);
-        if (m > h) return u - h;
-        if (m < l) return u - l;
+        if (u > h) return u - h;
+        if (u < l) return u - l;
         return 0;
       });
       return [res];
@@ -1230,8 +1220,8 @@ const evaluateDirectOperation = (
         ?? Number(parameter(operation, ['final_value', 'finalValue', 'final'], 1));
       const t = runtime.simTime ?? 0;
       const beforeThreshold = operation.stepParameters
-        ? Math.round(t * 1000)
-        < operation.stepParameters.threshold.milliseconds
+        // Not rounded to whole milliseconds: a solver stage lies between two of them. The margin covers the summed time.
+        ? t * 1000 < operation.stepParameters.threshold.milliseconds - 1e-3
         : t < stepTime;
       return [[beforeThreshold ? initial : final]];
     }
@@ -2558,10 +2548,11 @@ const statefulUpdate = (
   return updates;
 };
 
-/** Blocks whose output is a function of a mode decided at the major step: Step (time reached), Relay (on / off). */
-/** Blocks whose region / side is a mode decided from their input at the major step. */
-const XB_MODE_HELD_INPUT_TYPES: ReadonlySet<string> = new Set(['SWITCH', 'SATURATION', 'DEADZONE']);
-const XB_MODE_HELD_TYPES: ReadonlySet<string> = new Set(['Step', 'RELAY']);
+/**
+ * Blocks whose output is a function of a mode decided at the major step: Relay (on / off). Step, SWITCH, SATURATION and
+ * DEADZONE are evaluated at every stage (Simulink R2026b, adia_xb_accuracy.m).
+ */
+const XB_MODE_HELD_TYPES: ReadonlySet<string> = new Set(['RELAY']);
 
 /** True when statefulUpdate advances the block's own state in the discrete update (not the solver stages). */
 const updatesDiscreteState = (runtime: XBRuntime, operation: XBSemanticOperation): boolean => {
@@ -2596,7 +2587,7 @@ const executeDirectOperations = (
         `X-Bridges execution order references missing operation '${operationId}'`,
       );
     }
-    // Discontinuous blocks decide their mode at major steps and hold it during the solver stages (Simulink, XBV-164).
+    // A Relay decides its mode at major steps and holds it during the solver stages (Simulink).
     if (minorStage && XB_MODE_HELD_TYPES.has(operation.type)) continue;
     if (
       operation.stateful &&
@@ -2812,15 +2803,6 @@ const updateContinuousState = (
   } else {
     // Minor stages see the stage time (t + h/2, t + h/2, t + h) like the canvas solver; t_k is restored afterwards.
     const tK = runtime.simTime ?? 0;
-    // Mode-held blocks keep the mode decided at the major step during the minor stages (Simulink; canvas heldMode).
-    const heldInputs = new Map<string, readonly (readonly XBScalar[])[]>();
-    for (const operationId of runtime.ir.executionOrder) {
-      const operation = runtime.ir.operations[operationId];
-      if (operation !== undefined && XB_MODE_HELD_INPUT_TYPES.has(operation.type)) {
-        heldInputs.set(operation.id, operation.inputSignalIds.map((id) => [...signalValues(runtime, id)]));
-      }
-    }
-    runtime.heldInputs = heldInputs;
     writeContinuousStage(runtime, slots, k1, step / 2, faults, snapshots);
     runtime.simTime = tK + step / 2;
     executeDirectOperations(runtime, faults, true, true);
@@ -2832,7 +2814,6 @@ const updateContinuousState = (
     runtime.simTime = tK + step;
     executeDirectOperations(runtime, faults, true, true);
     const k4 = continuousDerivatives(runtime, slots);
-    runtime.heldInputs = undefined;
     runtime.simTime = tK;
     slots.forEach((slot, index) => {
       if (runtime.operationFaults[slot.operation.id]?.active) return;
@@ -2953,10 +2934,16 @@ const executeSolverSubstep = (
   runtime.simTime = (runtime.simTime ?? 0) + runtime.ir.solver.stepSeconds;
 };
 
+/**
+ * With the memory policy `retain` the time of the diagram is the time of the chart (`chartSeconds`), as in a Simulink based
+ * state of Stateflow (R2026b, adia_xb_held_time.m); with `reset` it starts at 0 at every entry.
+ */
 export const stepXBState = (
   runtime: XBRuntime,
   data: Record<string, number | boolean>,
+  chartSeconds?: number,
 ): XBNumericFault[] => {
+  if (chartSeconds !== undefined && runtime.ir.policy.memory === 'retain') runtime.simTime = chartSeconds;
   const faults: XBNumericFault[] = [];
   runtime.numericFaults = [];
   for (const operationId of runtime.ir.executionOrder) {

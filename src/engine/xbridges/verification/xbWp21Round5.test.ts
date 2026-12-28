@@ -6,7 +6,8 @@
  * XBV-186 / decision D15: fixed-step solvers do not locate zero crossings (Simulink default: 'Enable zero-crossing
  *   detection for fixed-step simulation' off). A block mode changes at a major step, the output grid is k * h, and a
  *   batch run (Solvers.runFixedStep) gives the same numbers as the live canvas step. Step at 0.025 into an Integrator,
- *   h = 0.01, 0.05 s: the Step mode switches at the major step t = 0.03, so x(0.05) = 0.02 (live and batch).
+ *   h = 0.01, 0.05 s (live and batch): Step and Switch are evaluated at every stage (Simulink R2026b, measured with
+ *   scripts/matlab/adia_xb_accuracy.m under ode4 and ode14x), so the step from 0.02 adds h times the weight of its stages at or after 0.025.
  */
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -50,9 +51,16 @@ const SWITCH_INT: ModelSpec = {
   wires: ['c.out -> i.in', 'i.out -> sw.ctrl', 'a.out -> sw.u1', 'c.out -> sw.u2', 'sw.y -> j.in'],
 };
 
-describe('XBV-186 / D15: fixed-step solvers change modes at major steps, batch = live', () => {
+// 0.02 + 0.01 w. w = weights of the stages with c >= 1/2: ode2 [0, 1]; ode3 [0, 1/2, 3/4]; ode4 [0, 1/2, 1/2, 1];
+// ode5 [.., 4/5, 8/9, 1]; ode14x: 4, 6, 8 and 12 substeps with the inputs at their start, each sees half of the step.
+// The Switch (1 -> 5 when the ramp i = t reaches 0.025) sees the same stages: 0.13 + 0.04 w.
+const STEP_STAGES: Record<string, number> = {
+  euler: 0, ode2: 1 / 2, ode3: 1 / 3 + 4 / 9, rk4: 5 / 6, ode5: 125 / 192 - 2187 / 6784 + 11 / 84, ode14x: 1 / 2,
+};
+
+describe('XBV-186 / D15: fixed-step solvers do not locate events, batch = live', () => {
   for (const solver of ['euler', 'ode2', 'ode3', 'rk4', 'ode5', 'ode14x']) {
-    for (const [name, spec, expected] of [['Step', STEP_INT, 0.02], ['Switch', SWITCH_INT, 0.13]] as const) {
+    for (const [name, spec, expected] of [['Step', STEP_INT, 0.02 + 0.01 * STEP_STAGES[solver]], ['Switch', SWITCH_INT, 0.13 + 0.04 * STEP_STAGES[solver]]] as const) {
       it(`${solver}, ${name}: batch takes 5 steps of 0.01 and x(0.05) = ${expected}, equal to the live run`, () => {
         const e = new XbridgesEngine(buildModel(spec));
         let commits = 0;

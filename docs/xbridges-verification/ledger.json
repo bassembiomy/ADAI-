@@ -1372,7 +1372,7 @@
    "gate": "V5",
    "status": "closed",
    "summary": "Engine (canvas fixed-step loop): discontinuous sources change inside a step - the rk4 stage at t + dt already sees a Step's new value, so the plain Integrator of Step(0 -> 1 at 0.5) is off by h/6 per unit jump (Step 0 -> 1 at 0.5, rk4 dt 0.1: y(0.5) = 0.016667, y(1) = 0.516667 instead of 0 and 0.5). Simulink updates block modes (Step, limits, switches) at major steps only. The limited INTEGRATOR itself has anti-windup (euler gives y(0.8) = 0 exactly); its 0.001667 = h/6 under rk4 is this engine effect. Pinned in xbEquations.dynamics.test.ts. Related: XBV-005 (zero crossings), D2. The major-step mode rule is from the verifier's memory - confirm in WP-15.",
-   "fix": "WP-21 batch E1+E2 (merged after verifier PASS on the integration branch)"
+   "fix": "WP-21 batch E1+E2 (merged after verifier PASS on the integration branch). Corrected 2026-12-27: Simulink R2026b (scripts/matlab/adia_xb_accuracy.m) evaluates the Step at every fixed-step solver stage, so canvas, interpreter and generated C do it again; so do SATURATION, DEADZONE and SWITCH (second run), only the relay mode stays held."
   },
   {
    "id": "XBV-068",
@@ -2235,7 +2235,7 @@
    "gate": "V6",
    "status": "closed",
    "summary": "Embedded rk4 evaluates Step at the stage times; the canvas holds discontinuous outputs at their major-step value during minor steps (Simulink, WP-21 E2 / XBV-067), so 6 rk4 corpus seeds differ by h/6 per unit jump (seeds 1 and 28 checked against the closed form y = IC + max(0, t - 1)). Pinned in xbTriParity.",
-   "fix": "WP-21 batch F2 (1 rework), verifier PASS"
+   "fix": "WP-21 batch F2 (1 rework), verifier PASS. Corrected 2026-12-27: Simulink R2026b (scripts/matlab/adia_xb_accuracy.m) evaluates the Step at every fixed-step solver stage, so canvas, interpreter and generated C do it again; so do SATURATION, DEADZONE and SWITCH (second run), only the relay mode stays held."
   },
   {
    "id": "XBV-165",
@@ -2433,7 +2433,7 @@
    "gate": "V5",
    "status": "closed",
    "summary": "Fixed-step euler, ode2, ode3, rk4, ode5 (Solvers.ts) and ode14x (StiffSolver.ts ~384) compute zcPrev = getZeroCrossings(t, statesPrev) without computeOutputs first, so gatherInputs reads the trial-end signals, the sign change is never seen and bracketZeroCrossing is never called (0 calls on the Switch test model); bracketZeroCrossing has the same flaw internally. ode45/ode23 use their own locateEvent and are not affected. Found by the WP-21 E4 verifier.",
-   "fix": "WP-21 batch E5, decision D15: the zero-crossing event branch is removed from the fixed-step batch solvers (euler..ode5, ode14x) and engine.bracketZeroCrossing is gone; batch grid is k*h and batch equals live. ode23/ode45/ode23tb keep event location."
+   "fix": "WP-21 batch E5, decision D15: the zero-crossing event branch is removed from the fixed-step batch solvers (euler..ode5, ode14x) and engine.bracketZeroCrossing is gone; batch grid is k*h and batch equals live. ode23/ode45/ode23tb keep event location. 2026-12-27: Step, SATURATION, DEADZONE and SWITCH decide their mode at every fixed-step stage, and ode14x uses 4, 6, 8 and 12 substeps, as measured in Simulink R2026b (scripts/matlab/adia_xb_accuracy.m)."
   },
   {
    "id": "XBV-187",

@@ -379,8 +379,8 @@ const ewResult = (ins: any[], f: (vals: any[]) => any, extra?: { diagnostic?: Bl
   }
 };
 /**
- * Mode of a discontinuous block (Step time reached, saturation region, relay state, switch side, sign ...): decided at
- * major steps and kept during the minor steps (solver stages) of the following step (Simulink block modes).
+ * Mode of a discontinuous block (relay state, region of a limited integrator ...): decided at major steps and kept during
+ * the minor steps (solver stages) of the following step (Simulink block modes).
  */
 const heldMode = (ctx: BlockEvalContext | undefined, compute: () => any): any => {
   if (ctx?.minor && ctx.mode !== undefined) return ctx.mode;
@@ -388,10 +388,15 @@ const heldMode = (ctx: BlockEvalContext | undefined, compute: () => any): any =>
   ctx?.setMode(m);
   return m;
 };
-/** Element-wise block whose region (mode) is held in minor steps: `modeOf(vals)` per element, `outOf([...vals, mode])`. */
-const ewHeldResult = (ctx: BlockEvalContext | undefined, ins: any[], modeOf: (vals: any[]) => any, outOf: (vals: any[]) => any): any => {
+/**
+ * Mode of Step, SATURATION, DEADZONE and SWITCH. Simulink R2026b (adia_xb_accuracy.m): a fixed-step solver decides it anew at
+ * every stage. The variable-step solvers locate the change and end a step there; the stages before it keep the mode.
+ */
+const stageMode = (ctx: BlockEvalContext | undefined, compute: () => any): any => (ctx?.fixedStages ? compute() : heldMode(ctx, compute));
+/** Element-wise block with a region (stageMode): `modeOf(vals)` per element, `outOf([...vals, mode])`. */
+const ewRegionResult = (ctx: BlockEvalContext | undefined, ins: any[], modeOf: (vals: any[]) => any, outOf: (vals: any[]) => any): any => {
   try {
-    const mode = heldMode(ctx, () => ewMap(ins, modeOf));
+    const mode = stageMode(ctx, () => ewMap(ins, modeOf));
     return { outputs: [ewMap([...ins, mode], outOf)] };
   } catch (e) {
     if (e instanceof ElementWiseError) return { outputs: [NaN], error: e.message };
@@ -2726,8 +2731,7 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
       const initVal = VectorUtils.parseMatlabArray(p.initialValue !== undefined ? p.initialValue : 0);
       const finVal = VectorUtils.parseMatlabArray(p.finalValue !== undefined ? p.finalValue : 1);
 
-      // Simulink: the Step mode is decided at major steps; minor steps keep the major step's output.
-      const after = heldMode(ctx, () => !(time < stepTime));
+      const after = stageMode(ctx, () => !(time < stepTime));
       return { outputs: [after ? finVal : initVal] };
     },
     ZeroCrossingFn: (ins, p, state, time) => {
@@ -4404,8 +4408,8 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
       if (!['>', '<', '>=', '<=', '~=0'].includes(p.criteria)) {
         return { outputs: [NaN], error: `Switch criterion '${String(p.criteria)}' is not supported.` };
       }
-      // The control decision is made at major steps and held in minor steps (Simulink Switch mode); data passes through.
-      const pass = heldMode(ctx, () => {
+      // Data passes through; the control decision is a mode.
+      const pass = stageMode(ctx, () => {
         switch (p.criteria) {
           case '>': return ctrl > th;
           case '<': return ctrl < th;
@@ -5114,9 +5118,8 @@ return block;
           inputs: [createPort('u', 'u', 'input')],
           outputs: [createPort('y', 'y', 'output')],
           execute: (ins: any[], p: any, _s: any, _t: any, ctx?: BlockEvalContext) => {
-            // Element-wise for vector or matrix inputs, with scalar or vector limits. The region (upper limit, linear,
-            // lower limit) is decided at major steps and held during minor steps (Simulink Saturation block modes).
-            return ewHeldResult(ctx, [ins[0], p.lowerLimit, p.upperLimit],
+            // Element-wise for vector or matrix inputs, with scalar or vector limits. The region is a mode.
+            return ewRegionResult(ctx, [ins[0], p.lowerLimit, p.upperLimit],
               (v) => { const u = Number(v[0]); return u >= Number(v[2]) ? 1 : (u <= Number(v[1]) ? -1 : 0); },
               (v) => {
                 const u = Number(v[0]);
@@ -5152,8 +5155,8 @@ return block;
               if (len !== 1 && len !== n) return { outputs: [NaN], error: `DEADZONE: limit has ${len} elements but the input has ${n}.` };
             }
             if (leaves(ins[0]).some((x) => Number.isNaN(x))) return { outputs: [shape(ins[0], () => NaN)] };
-            // Region (above, inside, below the dead zone) is decided at major steps and held in minor steps.
-            const regions: number[] = heldMode(ctx, () => leaves(ins[0]).map((u, k) => regionOf(u, limitAt(p.lowerLimit, k), limitAt(p.upperLimit, k))));
+            // Region (above, inside, below the dead zone) is a mode.
+            const regions: number[] = stageMode(ctx, () => leaves(ins[0]).map((u, k) => regionOf(u, limitAt(p.lowerLimit, k), limitAt(p.upperLimit, k))));
             const y = shape(ins[0], (u, k) => {
               const r = regions[k];
               return r > 0 ? u - limitAt(p.upperLimit, k) : (r < 0 ? u - limitAt(p.lowerLimit, k) : 0);
@@ -5241,7 +5244,7 @@ return block;
               state: { current_on: Boolean(params.initialState) },
               execute: (ins: any[], p: any, state: any, _t: any, ctx?: BlockEvalContext) => {
                 const u = Number(ins[0]);
-                // The relay state is decided at major steps and held in minor steps.
+                // The relay state is a mode.
                 const current_on = heldMode(ctx, () => u >= p.switchOn || (Boolean(state.current_on) && u > p.switchOff));
                 return { outputs: [current_on ? Number(p.onValue) : Number(p.offValue)], nextState: { current_on } };
               },
@@ -6336,8 +6339,9 @@ execute: (ins, p, state) => {
                                                     execute: (ins: any[], p: any, state: any) => ({
                                                       outputs: [
                                                         state.ias,
-                                                        state.ibs,
-                                                        -state.ias - state.ibs,
+                                                        // Phase currents of the stator current (ias, ibs) in the alpha-beta frame.
+                                                        -0.5 * state.ias + (Math.sqrt(3) / 2) * state.ibs,
+                                                        -0.5 * state.ias - (Math.sqrt(3) / 2) * state.ibs,
                                                         state.omega,
                                                         state.theta,
                                                         1.5 * p.P * (p.Lm / p.Lr) * (state.psiar * state.ibs - state.psibr * state.ias)

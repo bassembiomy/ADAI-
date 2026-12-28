@@ -189,7 +189,8 @@ s (a continuous state space or filter is used instead). Points seen while buildi
 3. Continuous PID with clamping: the decision of the step before.
 
 Reset or held is a choice of the state: State panel, "Block states on entry". **Reset** (the default, and what every older file has) starts the
-diagram again at every entry; **Held** continues from the last values, as Stateflow always does in a Simulink based state. With Held the steps
+diagram again at every entry; **Held** continues from the last values, as Stateflow always does in a Simulink based state; its Step, Clock and
+WaveformGen follow the time since the start of the chart, as measured with `scripts/matlab/adia_xb_held_time.m`. With Held the steps
 of the small chart are the ones measured in Stateflow.
 
 `SM500_Showcase.adia`, `XB_Showcase.adia` and both scripts are made again with the new timing.

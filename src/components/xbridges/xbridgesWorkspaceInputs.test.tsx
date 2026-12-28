@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 // Regression: editing the X-Bridges model of a state and then adding a variable in the main Variables panel
 // (any App re-render within the workspace's 300 ms save debounce) re-imported the stored model and deleted the edits.
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { XbridgesWorkspace } from './XbridgesWorkspace';
@@ -61,6 +62,62 @@ describe('X-Bridges model inside a state keeps its edits when App re-renders', (
     fireEvent.click(screen.getByText('Toggle active'));
     await wait(600);
     expect(storedIds()).toEqual([]);
+  });
+});
+
+describe('an edit from outside the canvas (the agent) while the canvas saves itself', () => {
+  let saves = 0;
+  let current: { nodes: any[]; edges: any[] };
+  let addOutside: () => void;
+  let addDuringSave = false;
+  const noVariables: any[] = [];
+  function GlobalApp() {
+    const [nodes, setNodes] = useState<any[]>(() => [node('a')]);
+    const [edges, setEdges] = useState<any[]>([]);
+    current = { nodes, edges };
+    addOutside = () => {
+      setNodes(prev => [...prev, node('agent')]);
+      setEdges(prev => [...prev, { id: 'agent-edge', source: 'a', sourceHandle: 'out', target: 'agent', targetHandle: 'in' }]);
+    };
+    const inputs = useXBridgesWorkspaceInputs([], null, nodes, edges);
+    const save = useCallback((nextNodes: any[], nextEdges: any[]) => {
+      saves++;
+      // Each rendered at once: the edit comes in within the two frames in which the canvas expects its own save back.
+      queueMicrotask(() => {
+        flushSync(() => { setNodes(nextNodes); setEdges(nextEdges); });
+        if (addDuringSave) { addDuringSave = false; flushSync(() => addOutside()); }
+      });
+    }, []);
+    return <XbridgesWorkspace {...inputs} availableVariables={noVariables} onSave={save} />;
+  }
+  const hasBoth = () => {
+    expect(current.nodes.map(n => n.id)).toEqual(['a', 'agent']);
+    expect(current.edges.map(e => e.id)).toEqual(['agent-edge']);
+  };
+
+  it('is kept when it arrives with a save, also after the next saves', async () => {
+    addDuringSave = true;
+    render(<GlobalApp />);
+    await wait(320);
+    hasBoth();
+    const before = saves;
+    // An edit on the canvas: it stores itself again.
+    await act(async () => { fireEvent.keyDown(window, { code: 'KeyA', key: 'a', ctrlKey: true }); });
+    await wait(900);
+    expect(saves).toBeGreaterThan(before);
+    hasBoth();
+  });
+
+  it('is kept when it arrives between two saves, and the canvas does not go on saving', async () => {
+    addDuringSave = false;
+    render(<GlobalApp />);
+    await wait(400);
+    await act(async () => { addOutside(); });
+    await wait(900);
+    hasBoth();
+    const before = saves;
+    await wait(1000);
+    expect(saves).toBe(before);
   });
 });
 

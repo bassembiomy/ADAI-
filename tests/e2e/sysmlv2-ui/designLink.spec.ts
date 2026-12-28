@@ -195,7 +195,7 @@ test('a saved project reads the design again only if it changed meanwhile', asyn
   expect(Object.keys(JSON.parse(readFileSync(saved, 'utf8')).sysmlV2.designs)).toHaveLength(1);
 
   const reopen = async () => {
-    await page.reload();
+    await page.goto('/');
     await page.keyboard.press('Escape');
     await page.locator('input[type="file"][accept=".adia,.json"]').setInputFiles(saved);
     await expect(page.getByTestId('v2-kernel-status')).toHaveText(/ready/i, { timeout: 60_000 });
@@ -208,6 +208,8 @@ test('a saved project reads the design again only if it changed meanwhile', asyn
   await page.waitForTimeout(5000);
   expect(starts()).toBe(before);
 
+  // The file changes while the project is closed: a page that is still open would read it too.
+  await page.goto('about:blank');
   write('car.json', { ...read('car.json'), density: 110 });
   await reopen();
   await expectVerdict(page, 'FALSE');

@@ -132,6 +132,13 @@ function reportError(engine: XbridgesEngine, code: string, message: string) {
   }
 }
 
+/** Substeps of the ode14x sequences 1..order, ascending: the first `order` of 12, 8, 6, 4 (a higher order adds finer ones). */
+const substepCounts = (order: number): number[] => {
+  const counts = [12, 8, 6, 4].slice(0, order);
+  for (let count = 16; counts.length < order; count += 4) counts.push(count);
+  return [0, ...counts.sort((a, b) => a - b)];
+};
+
 export class StiffSolver {
   /** The block whose zero-crossing function changes sign over [t, t + h] (for the chatter diagnostic). */
   private static chatterBlock(engine: XbridgesEngine, t: number, h: number, statesPrev: Map<string, any>, statesCurr: Map<string, any>): string | null {
@@ -294,6 +301,8 @@ export class StiffSolver {
 
   /**
    * One ode14x macro step (implicit Euler extrapolation, Simulink defaults: order 4, 1 Newton iteration).
+   * As in Simulink R2026b (adia_xb_accuracy.m): the first `order` of 12, 8, 6 and 4 substeps, and every Newton
+   * iteration of a substep takes the inputs at its start.
    * Returns false (state not committed, diagnostic pushed) on failure.
    */
   static stepODE14x(
@@ -306,6 +315,7 @@ export class StiffSolver {
       reportError(engine, 'STIFF_SOLVER_INVALID_OPTION', 'ode14x requires integer extrapolationOrder >= 1 and newtonIterations >= 1.');
       return false;
     }
+    engine.fixedStages = true;
     engine.computeOutputs(t);
     engine.updateDiscreteStates(t);
     try {
@@ -317,18 +327,18 @@ export class StiffSolver {
       const f0 = StiffSolver.f(engine, layout, t, x0);
       const J = StiffSolver.jacobian(engine, layout, t, x0, f0); // one Jacobian per macro step, at (t, x)
 
-      // T[j][1]: j implicit-Euler substeps of size h/j
+      // T[j][1]: N[j] implicit-Euler substeps of size h/N[j]
+      const N = substepCounts(order);
       const T: Float64Array[][] = [];
       for (let j = 1; j <= order; j++) {
-        const hs = h / j;
+        const hs = h / N[j];
         const F = StiffSolver.factorOrThrow(J, n, hs);
         let y = Float64Array.from(x0);
-        for (let s = 1; s <= j; s++) {
+        for (let s = 1; s <= N[j]; s++) {
           const yPrev = y;
           let yk = Float64Array.from(yPrev);
-          const ts = t + s * hs;
           for (let it = 0; it < newton; it++) {
-            const fk = StiffSolver.f(engine, layout, ts, yk);
+            const fk = s === 1 && it === 0 ? f0 : StiffSolver.f(engine, layout, t + (s - 1) * hs, yk);
             const r = new Float64Array(n);
             for (let i = 0; i < n; i++) r[i] = -(yk[i] - yPrev[i] - hs * fk[i]);
             const dx = StiffSolver.solve(F, n, r);
@@ -340,11 +350,11 @@ export class StiffSolver {
         }
         T[j] = [undefined as any, y];
       }
-      // Aitken-Neville: T[j][k] = T[j][k-1] + (T[j][k-1] - T[j-1][k-1]) / (j/(j-k+1) - 1)
+      // Aitken-Neville: T[j][k] = T[j][k-1] + (T[j][k-1] - T[j-1][k-1]) / (N[j]/N[j-k+1] - 1)
       for (let k = 2; k <= order; k++) {
         for (let j = k; j <= order; j++) {
           const a = T[j][k - 1], b = T[j - 1][k - 1];
-          const den = j / (j - k + 1) - 1;
+          const den = N[j] / N[j - k + 1] - 1;
           const r = new Float64Array(n);
           for (let i = 0; i < n; i++) r[i] = a[i] + (a[i] - b[i]) / den;
           T[j][k] = r;

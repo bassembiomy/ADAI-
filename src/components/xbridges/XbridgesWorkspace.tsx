@@ -121,7 +121,7 @@ import { XbridgesRootLocusWindow } from './XbridgesRootLocusWindow';
 import { PremiumEdge } from './PremiumEdge';
 import { PremiumConnectionLine } from './PremiumConnectionLine';
 import { WorkspaceContext } from './context';
-import { nodesDifferOnlyInRunState, registerXBridgesSaveFlusher } from './xbridgesWorkspaceInputs';
+import { nodesDifferOnlyInRunState, registerXBridgesSaveFlusher, sameItems } from './xbridgesWorkspaceInputs';
 
 class XBlockErrorBoundary extends React.Component<{ children: React.ReactNode }, { hasError: boolean; error: Error | null }> {
   constructor(props: { children: React.ReactNode }) {
@@ -1489,6 +1489,9 @@ export const XbridgesWorkspace: React.FC<{
 
   // Track whether we are the ones who last changed the data (so we don't re-import our own save)
   const isSavingRef = React.useRef(false);
+  // What our last save stored: only this comes back as our own (in new arrays with the same items). Anything else that arrives during a save (a block or
+  // a connection of the agent) is an edit from outside, and skipping it would let our next save delete it.
+  const ownSaveRef = React.useRef<{ nodes: any[]; edges: any[] } | null>(null);
   const saveTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const initialNodesRef = React.useRef(initialNodes);
   const initialEdgesRef = React.useRef(initialEdges);
@@ -1507,6 +1510,7 @@ export const XbridgesWorkspace: React.FC<{
     );
     const syncedNodes = syncXBBoundaryNodeMetadata(nextNodes, mappings);
     initialMappingsRef.current = mappings;
+    ownSaveRef.current = { nodes: syncedNodes, edges: nextEdges };
     onSave?.(syncedNodes, nextEdges, mappings, buildSimulationSettings(simInputsRef.current, syncedNodes));
   }, [onSave, validVariableIds]);
   const persistWorkspaceRef = React.useRef(persistWorkspace);
@@ -1561,20 +1565,24 @@ export const XbridgesWorkspace: React.FC<{
   }, [nodes, edges, onSave, persistWorkspace, simulationKey]);
   useEffect(() => () => { if (saveTimerRef.current) clearTimeout(saveTimerRef.current); }, []);
 
-  // Inward sync: only apply when initialNodes/initialEdges change AND we didn't cause the change
-  useEffect(() => {
+  // Inward sync: only apply when initialNodes/initialEdges change AND we didn't cause the change.
+  // Before paint and into the refs at once, so that a save that falls due now does not write the canvas of before.
+  React.useLayoutEffect(() => {
     // Skip on first mount (initialNodesRef already holds this value)
     if (initialNodes === initialNodesRef.current) return;
     initialNodesRef.current = initialNodes;
     // If we are currently saving, this change came from our own onSave callback — skip it
-    if (isSavingRef.current) return;
-    setNodes(syncXBBoundaryNodeMetadata(initialNodes, initialMappingsRef.current));
+    if (isSavingRef.current && ownSaveRef.current && sameItems(ownSaveRef.current.nodes, initialNodes)) return;
+    const incoming = syncXBBoundaryNodeMetadata(initialNodes, initialMappingsRef.current);
+    nodesRef.current = incoming;
+    setNodes(incoming);
   }, [initialNodes, setNodes]);
 
-  useEffect(() => {
+  React.useLayoutEffect(() => {
     if (initialEdges === initialEdgesRef.current) return;
     initialEdgesRef.current = initialEdges;
-    if (isSavingRef.current) return;
+    if (isSavingRef.current && ownSaveRef.current && sameItems(ownSaveRef.current.edges, initialEdges)) return;
+    edgesRef.current = initialEdges;
     setEdges(initialEdges);
   }, [initialEdges, setEdges]);
 

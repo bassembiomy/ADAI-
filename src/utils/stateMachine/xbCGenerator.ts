@@ -1140,16 +1140,29 @@ const emitInport: OperationEmitter = emitBoundaryPort;
 const emitOutport: OperationEmitter = emitBoundaryPort;
 const emitTerminator: OperationEmitter = () => [];
 
-/** The first step of a diagram runs in the wake-up that enters the state, so the state timer is the time of the diagram. */
+/**
+ * With the memory policy `reset` the state timer is the time of the diagram, because its first step runs in the wake-up that
+ * enters the state. With `retain` it is the time of the chart, as in Stateflow (R2026b, adia_xb_held_time.m): sim_time.
+ */
 const emitStep: OperationEmitter = (state, operation, operationIndex, layout, member) => {
   if (operation.stepParameters) {
     const { initialValue, finalValue, threshold, timerSource } = operation.stepParameters;
     const initialFmt = `${initialValue.toFixed(1)}`;
     const finalFmt = `${finalValue.toFixed(1)}`;
     const timerIndexSymbol = timerSource.stateIndexSymbol;
-    const expr = threshold.milliseconds <= 0
-      ? finalFmt
-      : `((instance->state_timers[${timerIndexSymbol}] < ${threshold.milliseconds}U) ? ${initialFmt} : ${finalFmt})`;
+    const until = (milliseconds: number): string => `(instance->state_timers[${timerIndexSymbol}] < ${milliseconds}U)`;
+    const retained = state.xBridges!.policy.memory === 'retain';
+    // sim_time is a sum of solver steps; the margin of 1 us covers its rounding, like the interpreter.
+    let before: string | null = threshold.milliseconds <= 0 ? null : retained
+      ? `(instance->${member}.sim_time < ${cNumber((threshold.milliseconds - 1e-3) / 1000)})` : until(threshold.milliseconds);
+    if (lastStage && !retained && before !== null) {
+      // Last solver stage, at the end of the substep. The timer counts whole ticks: only the last substep ends at the next one.
+      const { substepsPerTick, stepSeconds } = state.xBridges!.solver;
+      const early = threshold.milliseconds - Math.round(stepSeconds * substepsPerTick * 1000);
+      const conditions = [...(early > 0 ? [until(early)] : []), ...(substepsPerTick > 1 ? [`(${before} && (!xb_last_substep))`] : [])];
+      before = conditions.length === 0 ? null : conditions.length === 1 ? conditions[0] : `(${conditions.join(' || ')})`;
+    }
+    const expr = before === null ? finalFmt : `(${before} ? ${initialFmt} : ${finalFmt})`;
     return renderSignalWrite(
       state,
       operation,
@@ -1203,7 +1216,12 @@ const SIM_TIME_BLOCK_TYPES: ReadonlySet<string> = new Set(['Clock', 'CLOCK', 'Wa
 
 /** True when any block reads the simulation time (sim_time member, advanced once per solver substep). */
 const usesSimTime = (xb: XBSemanticModel): boolean =>
-  Object.values(xb.operations).some((op) => SIM_TIME_BLOCK_TYPES.has(op.type));
+  Object.values(xb.operations).some((op) => SIM_TIME_BLOCK_TYPES.has(op.type)
+    || (op.type === 'Step' && xb.policy.memory === 'retain' && (op.stepParameters?.threshold.milliseconds ?? 0) > 0));
+
+/** True when a diagram with held block states reads the time: it is the time since the start of the chart. */
+export const usesChartTime = (ir: SemanticModel): boolean =>
+  orderedXBStates(ir).some(({ xBridges }) => xBridges!.policy.memory === 'retain' && usesSimTime(xBridges!));
 
 /** Input element expression: a one-element input broadcasts, otherwise the element index selects. */
 const broadcastElementExpression = (
@@ -1321,51 +1339,22 @@ const emitElementwise = (
   ];
 };
 
-/**
- * True while the direct blocks are rendered for an rk4 minor stage. SWITCH, SATURATION and DEADZONE then take their mode
- * (side, region) from the snapshot of their input at the major step (`xb_held_<operation index>`) and the data from the
- * stage input, like the canvas heldMode (Simulink block modes).
- */
-let heldModeStage = false;
-const heldSnapshotName = (operationIndex: number): string => `xb_held_${operationIndex}`;
+/** The stage at the end of the solver step (k4) is rendered: a Step that begins there has its final value. */
+let lastStage = false;
 
-const heldRegionEmitter = (
-  expression: (u: string, held: string, operation: XBSemanticOperation) => string,
-): OperationEmitter => (state, operation, operationIndex, layout, member) => {
-  const outputId = operation.outputSignalIds[0];
-  const inputId = operation.inputSignalIds[0];
-  if (outputId === undefined || inputId === undefined) return [];
-  const count = requireSignal(state, outputId).elementCount;
-  const single = requireSignal(state, inputId).elementCount === 1;
-  const index = single ? '0U' : 'xb_i';
-  return [
-    '    {',
-    `        for (uint32_t xb_i = 0U; xb_i < ${count}U; ++xb_i) {`,
-    ...renderSignalElementWrite(state, operation, operationIndex, 0, outputId, 'xb_i',
-      expression(signalElementRealExpression(state, inputId, layout, member, index), `${heldSnapshotName(operationIndex)}[${index}]`, operation),
-      layout, member),
-    '        }',
-    '    }',
-  ];
-};
-
-const saturationExpression = (u: string, region: string, operation: XBSemanticOperation): string => {
+const saturationExpression = (u: string, operation: XBSemanticOperation): string => {
   const upper = cNumber(scalarParameter(operation, ['upperLimit', 'upper'], 1));
   const lower = cNumber(scalarParameter(operation, ['lowerLimit', 'lower'], -1));
-  return `((${region} > ${upper}) ? ${upper} : ((${region} < ${lower}) ? ${lower} : ${u}))`;
+  return `((${u} > ${upper}) ? ${upper} : ((${u} < ${lower}) ? ${lower} : ${u}))`;
 };
-const emitSaturationCurrent = emitElementwise((inputs, operation) => saturationExpression(inputs[0] ?? '0.0', inputs[0] ?? '0.0', operation));
-const emitSaturationHeld = heldRegionEmitter(saturationExpression);
-const emitSaturation: OperationEmitter = (...args) => (heldModeStage ? emitSaturationHeld : emitSaturationCurrent)(...args);
+const emitSaturation = emitElementwise((inputs, operation) => saturationExpression(inputs[0] ?? '0.0', operation));
 
-const deadzoneExpression = (u: string, region: string, operation: XBSemanticOperation): string => {
+const deadzoneExpression = (u: string, operation: XBSemanticOperation): string => {
   const upper = cNumber(scalarParameter(operation, ['upperLimit', 'start'], 0.5));
   const lower = cNumber(scalarParameter(operation, ['lowerLimit', 'end'], -0.5));
-  return `(SM_isnan(${u}) ? ${u} : ((${region} > ${upper}) ? (${u} - ${upper}) : ((${region} < ${lower}) ? (${u} - ${lower}) : 0.0)))`;
+  return `(SM_isnan(${u}) ? ${u} : ((${u} > ${upper}) ? (${u} - ${upper}) : ((${u} < ${lower}) ? (${u} - ${lower}) : 0.0)))`;
 };
-const emitDeadzoneCurrent = emitElementwise((inputs, operation) => deadzoneExpression(inputs[0] ?? '0.0', inputs[0] ?? '0.0', operation));
-const emitDeadzoneHeld = heldRegionEmitter(deadzoneExpression);
-const emitDeadzone: OperationEmitter = (...args) => (heldModeStage ? emitDeadzoneHeld : emitDeadzoneCurrent)(...args);
+const emitDeadzone = emitElementwise((inputs, operation) => deadzoneExpression(inputs[0] ?? '0.0', operation));
 
 const emitVectorElementwiseSum: OperationEmitter = (...args) =>
   emitElementwise((inputs, operation) => {
@@ -1970,17 +1959,8 @@ const switchExpression = (control: string, first: string, second: string, operat
     : (criteriaValue === '>' || criteriaValue === 'u2 > Threshold' ? '>' : '>=');
   return `((${control}) ${criteria} ${threshold} ? (${first}) : (${second}))`;
 };
-const emitSwitchCurrent: OperationEmitter = (...args) =>
+const emitSwitch: OperationEmitter = (...args) =>
   emitSelector(emitSwitchScalar, 1, switchExpression, [0, 2])(...args);
-// Held side: the control decision comes from the snapshot of the control input at the major step.
-const emitSwitchHeld: OperationEmitter = (state, operation, operationIndex, layout, member) => {
-  const held = `${heldSnapshotName(operationIndex)}[0]`;
-  const scalar: OperationEmitter = (...args) => emitSingleOutput((inputs, op) =>
-    switchExpression(held, inputs[0] ?? '0.0', inputs[2] ?? '0.0', op))(...args);
-  return emitSelector(scalar, 1, (_control, first, second, op) => switchExpression(held, first, second, op), [0, 2])(
-    state, operation, operationIndex, layout, member);
-};
-const emitSwitch: OperationEmitter = (...args) => (heldModeStage ? emitSwitchHeld : emitSwitchCurrent)(...args);
 
 const ifElseExpression = (cond: string, trueVal: string, falseVal: string, operation: XBSemanticOperation): string => {
   const thresholdParam = operation.parameters.threshold ?? operation.parameters.Threshold;
@@ -3880,31 +3860,18 @@ const renderDirectEvaluation = (
       `X-Bridges execution order references missing operation '${operationId}'`,
     );
   }
-  // Discontinuous blocks decide their mode at major steps and hold it during the solver stages (Simulink, XBV-164).
-  if (minorStage && (operation.type === 'Step' || operation.type === 'RELAY')) return [];
+  // A Relay decides its mode at major steps and holds it during the solver stages. A Step follows the stage time (Simulink
+  // R2026b); its threshold is a whole tick, so it can only change at the stage at the end of the solver step.
+  if (minorStage && (operation.type === 'RELAY' || (operation.type === 'Step' && !lastStage))) return [];
   // STATE_SPACE / DISCRETE_TRANSFER_FUNCTION with D != 0 are direct feedthrough: y = C x + D u uses the input of this tick.
   const stateSpaceFeedthrough = operation.stateful && operation.directFeedthrough
     && (operation.type === 'STATE_SPACE' || operation.type === 'DISCRETE_TRANSFER_FUNCTION');
   if (operation.stateful && operation.type !== 'RELAY' && !stateSpaceFeedthrough) return [];
   const errorField = layout.errorFields.get(operation.id);
-  heldModeStage = minorStage;
-  let emitted: string[];
-  try {
-    emitted = stateSpaceFeedthrough
-      ? renderTransactionalStateOutputs(
-        state, operation, renderStateOutputs(state, operation, operationIndex, layout, member), layout, member)
-      : [
-        ...operationEmitter(operation)(
-          state,
-          operation,
-          operationIndex,
-          layout,
-          member,
-        ),
-      ];
-  } finally {
-    heldModeStage = false;
-  }
+  const emitted = stateSpaceFeedthrough
+    ? renderTransactionalStateOutputs(
+      state, operation, renderStateOutputs(state, operation, operationIndex, layout, member), layout, member)
+    : operationEmitter(operation)(state, operation, operationIndex, layout, member);
   const guarded = errorField === undefined ? emitted : [
     `    if (!instance->${member}.${errorField}) {`,
     ...emitted.map((line) => `    ${line}`),
@@ -4795,7 +4762,11 @@ const renderContinuousStateUpdates = (
     renderStateOutputs(state, entry.operation, entry.operationIndex, layout, member, null),
     layout, member,
   ).map((line) => `    ${line}`));
-  const evaluateStage = (minorStage: boolean): string[] => [
+  const evaluateStage = (minorStage: boolean, atEnd = false): string[] => {
+    lastStage = atEnd;
+    try { return stageLines(minorStage); } finally { lastStage = false; }
+  };
+  const stageLines = (minorStage: boolean): string[] => [
     ...filterOutputs(),
     ...renderDirectEvaluation(state, xb, layout, member, true, minorStage).map((line) => `    ${line}`),
     ...(postDirectOperations.length > 0
@@ -4847,26 +4818,11 @@ const renderContinuousStateUpdates = (
       layout,
       member,
     ).map((line) => `    ${line}`)),
-    ...evaluateStage(true),
+    ...evaluateStage(true, label === 'k4'),
     ...slots.map((entry) =>
       `    ${rkName(`xb_rk_${label}`, entry)} = ${derivative(entry)};`),
     '    }',
   ];
-  // Mode-held blocks (SWITCH side, SATURATION / DEADZONE region): snapshot of their input at the major step.
-  const heldSnapshots = xb.executionOrder.flatMap((operationId, operationIndex) => {
-    const operation = xb.operations[operationId];
-    if (operation === undefined || !['SWITCH', 'SATURATION', 'DEADZONE'].includes(operation.type)) return [];
-    const inputId = operation.type === 'SWITCH' ? operation.inputSignalIds[1] : operation.inputSignalIds[0];
-    if (inputId === undefined) return [];
-    const count = operation.type === 'SWITCH' ? 1 : requireSignal(state, inputId).elementCount;
-    const name = heldSnapshotName(operationIndex);
-    return [
-      `    double ${name}[${count}];`,
-      `    for (uint32_t xb_i = 0U; xb_i < ${count}U; ++xb_i) {`,
-      `        ${name}[xb_i] = ${signalElementRealExpression(state, inputId, layout, member, count === 1 ? '0U' : 'xb_i')};`,
-      '    }',
-    ];
-  });
   const k1 = slots.map((entry) =>
     `    const double ${rkName('xb_rk_k1', entry)} = ${derivative(entry)};`);
   const laterStages = slots.flatMap((entry) => [
@@ -4896,7 +4852,6 @@ const renderContinuousStateUpdates = (
   ];
   return [
     ...baseLines,
-    ...heldSnapshots,
     ...k1,
     ...laterStages,
     ...(timed ? [`    const double xb_rk_t0 = ${timeMember};`] : []),
@@ -5022,13 +4977,18 @@ const renderSolverSubstep = (
   ];
 };
 
+/** ode4 with several substeps in a tick and a Step: the last stage of the last substep reaches the next tick. */
+const stepNeedsLastSubstep = (xb: XBSemanticModel): boolean => xb.policy.memory === 'reset' && xb.solver.kind === 'rk4' && xb.solver.substepsPerTick > 1
+  && continuousOperationSlots(xb).length > 0
+  && Object.values(xb.operations).some((op) => op.type === 'Step' && (op.stepParameters?.threshold.milliseconds ?? 0) > 0);
+
 const renderSolverSubstepFunction = (
   state: SemanticState,
   xb: XBSemanticModel,
   layout: XBStateLayout,
   member: string,
 ): string => lines(
-  `static void SM_XB_${stateSuffix(state)}_SolverSubstep(ADIA_Instance_t *instance)`,
+  `static void SM_XB_${stateSuffix(state)}_SolverSubstep(ADIA_Instance_t *instance${stepNeedsLastSubstep(xb) ? ', bool xb_last_substep' : ''})`,
   '{',
   ...renderSolverSubstep(state, xb, layout, member),
   '}',
@@ -5076,6 +5036,7 @@ const renderStateLifecycle = (
   const stepLines: string[] = [];
   // ISO C90: the substep counter is declared at the start of the function body.
   if (ir.verification.cStandard === 'c90') stepLines.push('    uint32_t xb_substep;');
+  if (xb.policy.memory === 'retain' && usesSimTime(xb)) stepLines.push(`    instance->${member}.sim_time = instance->chart_time_ms / 1000.0;`);
   stepLines.push(...renderOperationFaultReset(xb, layout, member));
   stepLines.push(...renderOperationFaultSignalSync(state, xb, layout, member));
   let inputMappingIndex = 0;
@@ -5113,7 +5074,7 @@ const renderStateLifecycle = (
   stepLines.push(
     ...(ir.verification.cStandard === 'c90' ? [] : ['    uint32_t xb_substep;']),
     `    for (xb_substep = 0U; xb_substep < SM_XB_${stateSuffix(state)}_SUBSTEPS_PER_TICK; ++xb_substep) {`,
-    `        SM_XB_${stateSuffix(state)}_SolverSubstep(instance);`,
+    `        SM_XB_${stateSuffix(state)}_SolverSubstep(instance${stepNeedsLastSubstep(xb) ? `, (xb_substep + 1U) == SM_XB_${stateSuffix(state)}_SUBSTEPS_PER_TICK` : ''});`,
     '    }',
   );
   stepLines.push(...renderOperationFaultSignalSync(state, xb, layout, member));
