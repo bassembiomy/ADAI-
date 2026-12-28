@@ -147,19 +147,10 @@ export class VectorUtils {
   
   /**
    * What Simulink computes for the inverse of a singular matrix: elimination with row exchange that divides by the zero
-   * pivot, so the result holds Inf or NaN. A 2x2 matrix uses the closed form of the code Simulink generates.
+   * pivot, so the result holds Inf or NaN. Confirmed with adia_xb_accuracy.m in Simulink R2026b.
    */
   static singularInverse(a: number[][]): number[][] {
     const n = a.length;
-    if (n === 2) {
-      const [[a11, a12], [a21, a22]] = a;
-      if (Math.abs(a21) > Math.abs(a11)) {
-        const r = a11 / a21; const t = 1 / (r * a22 - a12);
-        return [[a22 / a21 * t, -a12 / a21 * t], [-t, r * t]];
-      }
-      const r = a21 / a11; const t = 1 / (a22 - r * a12);
-      return [[a22 / a11 * t, -a12 / a11 * t], [-r * t, t]];
-    }
     const rows = a.map((row, i) => [...row.map(Number), ...row.map((_, j) => (i === j ? 1 : 0))]);
     for (let k = 0; k < n; k++) {
       let pivot = k;

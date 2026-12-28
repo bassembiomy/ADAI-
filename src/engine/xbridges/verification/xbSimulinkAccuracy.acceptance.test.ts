@@ -62,6 +62,15 @@ describe('X-Bridges accuracy script for Simulink', () => {
     times.forEach((t, k) => expect(Math.abs(signal(name, output)[Math.round(t / item.dt / item.every)] / expected[k] - 1)).toBeLessThan(5e-11));
   });
 
+  // Printed by Simulink R2026b Update 2 in the run of 2026-12-28; row by row, from 0.2 s on.
+  it.each([
+    ['SingularInverse', [-Infinity, Infinity, Infinity, -Infinity]],
+    ['SingularInversePivot', [Infinity, -Infinity, -Infinity, Infinity]],
+    ['ZeroInverse', [NaN, NaN, NaN, Infinity]],
+  ])('%s: Inf and NaN where Simulink has them', (name, expected) => {
+    values.get(name)!.get('inverse')!.samples.slice(4).forEach((sample) => expect(sample).toEqual(expected));
+  });
+
   it('special values: a lowered transfer function, a PID without its filter, a bus as a vector', () => {
     const wave = (amp: number, hertz: number, offset: number) => (t: number) => offset + amp * Math.sin(2 * Math.PI * hertz * t);
     timesOf('TransferLeadingZero').forEach((t, k) => expect(signal('TransferLeadingZero', 'static')[k]).toBeCloseTo(1.5 * wave(2, 1.3, 0.3)(t), 12));
