@@ -43,6 +43,11 @@ export function discardXBridgesPendingSave(): void {
   for (const entry of Array.from(pendingSaveFlushers)) entry.discard();
 }
 
+/** True when two lists hold the very same items in the same order, also when the lists themselves are copies. */
+export function sameItems(a: readonly any[], b: readonly any[]): boolean {
+  return a === b || (a.length === b.length && a.every((item, i) => item === b[i]));
+}
+
 /**
  * True when two node lists differ only in run state (`data.state`, refreshed every few steps while a simulation runs).
  * Run state is not an edit: it must neither restart the debounce nor count as a pending change.

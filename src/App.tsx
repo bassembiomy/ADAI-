@@ -7621,8 +7621,9 @@ const ADIA = () => {
   const liveXbridgesState = useMemo(() => createLiveXbridgesStateAccessors(
     globalXBridgesNodesRef,
     globalXBridgesEdgesRef,
-    setGlobalXBridgesNodes,
-    setGlobalXBridgesEdges,
+    // At once: a save of the canvas that falls due before a later render would write the canvas without this change.
+    nodes => flushSync(() => setGlobalXBridgesNodes(nodes)),
+    edges => flushSync(() => setGlobalXBridgesEdges(edges)),
   ), []);
 
   const xbridgesApplicationDelegate = useMemo<XbridgesApplicationDelegate | undefined>(() => {
