@@ -291,6 +291,7 @@ r = {
     'ConvertMinusInf', 'Special values', 'DATA_TYPE_CONVERSION of -Inf to int8 (saturate, wrap) and uint8 (saturate)', 'native', 'ode4', 0.05, 0.5, 1, 1e-10, 0, 4, 1, {'int8_saturate', 'int8_wrap', 'uint8_saturate'}
     'ConvertNanBoolean', 'Special values', 'DATA_TYPE_CONVERSION of NaN to boolean', 'native', 'ode4', 0.05, 0.5, 1, 1e-10, 0, 4, 1, {'boolean'}
     'LogicNan', 'Special values', 'AND, OR, NAND, NOR, XOR, NOT with NaN and 0 or 1', 'native', 'ode4', 0.05, 0.5, 1, 1e-10, 0, 4, 1, {'and', 'or', 'nand', 'nor', 'xor', 'not'}
+    'IfElseNan', 'Special values', 'IF_ELSE with the condition NaN (Switch, u2 ~= 0)', 'native', 'ode4', 0.05, 0.5, 1, 1e-10, 0, 4, 1, {'chosen'}
     'TransferLeadingZero', 'Special values', 'TRANSFER_FUNCTION with the denominators [0 2] and [0 0 1 3]', 'native', 'ode4', 0.05, 0.5, 1, 1e-10, 0, 4, 1, {'static', 'first_order'}
     'PidFilter', 'Special values', 'PID_BASIC with the filter coefficients 0 and -5', 'native', 'ode4', 0.05, 0.5, 1, 1e-10, 0, 4, 1, {'zero', 'negative'}
     'SingularInverse', 'Special values', 'Inverse of the singular matrix [1 2; 2 4]', 'native', 'ode4', 0.05, 0.5, 1, 1e-10, 0, 4, 1, {'inverse'}
@@ -891,6 +892,13 @@ r = {
     'LogicNan', 'GateNOR', 'simulink/Logic and Bit Operations/Logical Operator', [430 280 490 324], {'Operator', 'NOR', 'Inputs', '2'}
     'LogicNan', 'GateXOR', 'simulink/Logic and Bit Operations/Logical Operator', [430 360 490 404], {'Operator', 'XOR', 'Inputs', '2'}
     'LogicNan', 'GateNOT', 'simulink/Logic and Bit Operations/Logical Operator', [430 440 490 484], {'Operator', 'NOT'}
+    'IfElseNan', 'When', 'simulink/Sources/Step', [170 40 230 84], {'Time', '0.2', 'Before', '0', 'After', '1', 'SampleTime', '0'}
+    'IfElseNan', 'Good', 'simulink/Sources/Constant', [170 120 230 164], {'Value', '0'}
+    'IfElseNan', 'Special', 'simulink/Sources/Constant', [170 200 230 244], {'Value', 'NaN'}
+    'IfElseNan', 'Pick', 'simulink/Signal Routing/Switch', [300 40 360 84], {'Criteria', 'u2 >= Threshold', 'Threshold', '0.5'}
+    'IfElseNan', 'One', 'simulink/Sources/Constant', [170 280 230 324], {'Value', '1'}
+    'IfElseNan', 'Two', 'simulink/Sources/Constant', [170 360 230 404], {'Value', '2'}
+    'IfElseNan', 'If', 'simulink/Signal Routing/Switch', [430 40 490 84], {'Criteria', 'u2 ~= 0'}
     'TransferLeadingZero', 'Wave', 'simulink/Sources/Sine Wave', [170 40 230 84], {'Amplitude', '2', 'Bias', '0.3', 'Frequency', '2*pi*1.3', 'Phase', '0', 'SampleTime', '0'}
     'TransferLeadingZero', 'Static', 'simulink/Continuous/Transfer Fcn', [300 40 360 84], {'Numerator', '[3]', 'Denominator', '[0 2]'}
     'TransferLeadingZero', 'FirstOrder', 'simulink/Continuous/Transfer Fcn', [300 120 360 164], {'Numerator', '[2 5]', 'Denominator', '[0 0 1 3]'}
@@ -1659,6 +1667,13 @@ r = {
     'LogicNan', '', 'GateXOR/1', 'xor/1'
     'LogicNan', '', 'Pick/1', 'GateNOT/1'
     'LogicNan', '', 'GateNOT/1', 'not/1'
+    'IfElseNan', '', 'Special/1', 'Pick/1'
+    'IfElseNan', '', 'When/1', 'Pick/2'
+    'IfElseNan', '', 'Good/1', 'Pick/3'
+    'IfElseNan', '', 'One/1', 'If/1'
+    'IfElseNan', '', 'Pick/1', 'If/2'
+    'IfElseNan', '', 'Two/1', 'If/3'
+    'IfElseNan', '', 'If/1', 'chosen/1'
     'TransferLeadingZero', '', 'Wave/1', 'Static/1'
     'TransferLeadingZero', '', 'Wave/1', 'FirstOrder/1'
     'TransferLeadingZero', '', 'Static/1', 'static/1'
@@ -1838,6 +1853,7 @@ r = {
     'LogicNan', 'nor', 1, [1 1 1 1 0 0 0 0 0 0 0]
     'LogicNan', 'xor', 1, [1 1 1 1 0 0 0 0 0 0 0]
     'LogicNan', 'not', 1, [1 1 1 1 0 0 0 0 0 0 0]
+    'IfElseNan', 'chosen', 1, [2 2 2 2 1 1 1 1 1 1 1]
     'TransferLeadingZero', 'static', 1, [0.44999999999999996 1.641443671904342 2.6369058822642346 3.2726423068626764 3.4440801852848146 3.123019572565104 2.3622719692460685 1.2869733181176872 0.07400029930708713 -1.0771242472511136 -1.977050983124842]
     'TransferLeadingZero', 'first_order', 1, [0.6 2.1555000512386786 3.4200521309651206 4.188244611320234 4.335950897025802 3.8407974599208474 2.7858874208820623 1.3461681614004697 -0.2403137924530942 -1.7115415842002646 -2.8246035883330927]
     'PidFilter', 'zero', 1, [0.36 0.8867157532960839 1.372002929543863 1.7409710002797731 1.937862853786107 1.9352263241390197 1.7384298185329121 1.3847792639620629 0.937381627360928 0.47476440336919307 0.07795856795029488]

@@ -372,6 +372,8 @@ special('LogicNan', 'AND, OR, NAND, NOR, XOR, NOT with NaN and 0 or 1', [step('W
   ...gates.map((type) => B(`Gate${type}`, type, { numInputs: 2 }, 'Logic and Bit Operations/Logical Operator', { Operator: type, Inputs: '2' }, ports(2), ['out'])),
   B('GateNOT', 'NOT', {}, 'Logic and Bit Operations/Logical Operator', { Operator: 'NOT' }, ['in'], ['out'])],
 `${laterWires('Pick', 'Good', 'Special')}, ${gates.map((type) => `Pick.y>Gate${type}.in1, ${type === 'OR' || type === 'NOR' ? 'Zero' : 'One'}.out>Gate${type}.in2, Gate${type}.out>${type.toLowerCase()}`).join(', ')}, Pick.y>GateNOT.in, GateNOT.out>not`);
+special('IfElseNan', 'IF_ELSE with the condition NaN (Switch, u2 ~= 0)', [step('When', 0.2, 0, 1), ...later('Pick', constant('Good', 0), constant('Special', NaN)), constant('One', 1), constant('Two', 2),
+  B('If', 'IF_ELSE', {}, 'Signal Routing/Switch', { Criteria: 'u2 ~= 0' }, ['u_true', 'cond', 'u_false'])], `${laterWires('Pick', 'Good', 'Special')}, One.out>If.u_true, Pick.y>If.cond, Two.out>If.u_false, If.y>chosen`);
 special('TransferLeadingZero', 'TRANSFER_FUNCTION with the denominators [0 2] and [0 0 1 3]', [sine('Wave', 2, 1.3, 0.3), transferS('Static', [3], [0, 2]), transferS('FirstOrder', [2, 5], [0, 0, 1, 3])],
   'Wave.out>Static.u, Wave.out>FirstOrder.u, Static.y>static, FirstOrder.y>first_order');
 special('PidFilter', 'PID_BASIC with the filter coefficients 0 and -5', [sine('Wave', 1, 1.3, 0.3), ...([['Zero', 0], ['Negative', -5]] as const).map(([id, N]) => pid(id, { Kp: 1.2, Ki: 2, Kd: 0.5, N, min: -1e6, max: 1e6 }))],

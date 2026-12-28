@@ -408,6 +408,28 @@ function toEmbeddedModelForSm(spec: ModelSpec) {
 }
 
 // ================================================================== 2b. WaveformGen needs a Clock in C (XBV-096)
+// Simulink R2026b (adia_xb_accuracy.m, LogicNan): NaN is not equal to 0, so it is true.
+describe('NaN in the logic blocks counts as true in the interpreter and in the generated C', () => {
+  it('AND, OR, NAND, NOR, XOR, NOT, IF_ELSE and the D flip-flop', async () => {
+    const gates = [['AND', 'one', 1], ['OR', 'zero', 1], ['NAND', 'one', 0], ['NOR', 'zero', 0], ['XOR', 'one', 0]] as const;
+    const spec: ModelSpec = {
+      blocks: [{ id: 'k', type: 'Constant', params: { value: 2 } }, { id: 'nan', type: 'ASIN' }, { id: 'one', type: 'Constant', params: { value: 1 } }, { id: 'zero', type: 'Constant', params: { value: 0 } },
+        ...gates.map(([type]) => ({ id: type, type })), { id: 'NOT', type: 'NOT' }, { id: 'IF', type: 'IF_ELSE' }, { id: 'D', type: 'DFlipFlop' }],
+      wires: ['k.out -> nan.u', ...gates.flatMap(([type, other]) => [`nan.y -> ${type}.in1`, `${other}.out -> ${type}.in2`]), 'nan.y -> NOT.in',
+        ...BLOCK_LIBRARY.IF_ELSE('b', {}).inputs.map((port, i) => `${['nan.y', 'one.out', 'zero.out'][i]} -> IF.${port.id}`),
+        ...BLOCK_LIBRARY.DFlipFlop('b', {}).inputs.map((port) => `${{ d: 'nan.y', clk: 'one.out' }[port.id.toLowerCase()] ?? 'zero.out'} -> D.${port.id}`)],
+    };
+    const ifOut = `IF.${BLOCK_LIBRARY.IF_ELSE('b', {}).outputs[0].id}`; const dOut = `D.${BLOCK_LIBRARY.DFlipFlop('b', {}).outputs[0].id}`;
+    const expected: Record<string, number> = { ...Object.fromEntries(gates.map(([type, , value]) => [`${type}.out`, value])), 'NOT.out': 0, [ifOut]: 1, [dOut]: 1 };
+    const r = await runCParity(spec, { solver: 'discrete', dt: DT, steps: 4, probes: Object.keys(expected) });
+    expect(r.outcome?.ok, JSON.stringify(r.outcome ?? r.build.diagnostics)).toBe(true);
+    for (const [probe, value] of Object.entries(expected)) {
+      expect(Number(r.interpreter[probe].at(-1)![0]), `interpreter ${probe}`).toBe(value);
+      expect(Number(r.c[probe].at(-1)![0]), `C ${probe}`).toBe(value);
+    }
+  });
+});
+
 describe('V7 WaveformGen in C', () => {
   it(pinTitle('XBV-096', 'a model with a WaveformGen and no Clock compiles with -std=c99 -pedantic -Wall -Wextra -Werror'), async () => {
     const r = await runCParity({ blocks: [{ id: 'b', type: 'WaveformGen', params: SINE_A }], wires: [] }, { solver: 'euler', dt: DT, steps: 4, probes: ['b.out'], flags: DEFAULT_PARITY_FLAGS });

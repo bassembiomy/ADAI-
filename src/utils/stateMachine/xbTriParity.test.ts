@@ -455,3 +455,17 @@ describe('WP-21 F3: non-finite shift operands', () => {
   }
 });
 
+
+// Simulink R2026b (adia_xb_accuracy.m, LogicNan): NaN is not equal to 0, so it is true. xbCodeParity.test.ts checks the generated C.
+describe('NaN in the logic blocks counts as true on the canvas and in the interpreter', () => {
+  it.each([['AND', 1, 1], ['OR', 0, 1], ['NAND', 1, 0], ['NOR', 0, 0], ['XOR', 1, 0], ['NOT', null, 0]] as const)('%s', (type, other, expected) => {
+    const spec: ModelSpec = {
+      blocks: [{ id: 'k', type: 'Constant', params: { value: 2 } }, { id: 'nan', type: 'ASIN' }, { id: 'o', type: 'Constant', params: { value: other ?? 0 } }, { id: 'b', type }],
+      wires: ['k.out -> nan.u', ...(other === null ? ['nan.y -> b.in'] : ['nan.y -> b.in1', 'o.out -> b.in2'])],
+    };
+    const canvas = runModel(buildModel(spec), { solver: 'discrete', dt: DT, stopTime: (STEPS - 1) * DT, probes: ['b.out'] });
+    const embedded = runEmbedded(spec, { solver: 'discrete', dt: DT, steps: STEPS, probes: ['b.out'] });
+    expect(canvas.signals['b.out'].map(Number)).toEqual(Array(STEPS).fill(expected));
+    expect(embedded.signals['b.out'].map((value) => Number([value].flat()[0]))).toEqual(Array(STEPS).fill(expected));
+  });
+});

@@ -2531,9 +2531,9 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
     equation: 'Q(next) = D (on Clock Edge)',
     description: 'A standard D-type flip-flop that samples the input D on the rising edge of the clock.',
     execute: (ins, p, state) => {
-      const d = !!ins[0];
-      const clk = !!ins[1];
-      const rst = !!ins[2];
+      const d = isTrue(ins[0]);
+      const clk = isTrue(ins[1]);
+      const rst = isTrue(ins[2]);
       let nextQ = state.q;
 
       if (rst) {
@@ -2564,10 +2564,10 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
     equation: 'Q(next) = J!Q + !KQ (on Clock Edge)',
     description: 'A JK flip-flop that can set, reset, or toggle its state based on J and K inputs.',
     execute: (ins, p, state) => {
-      const j = !!ins[0];
-      const k = !!ins[1];
-      const clk = !!ins[2];
-      const rst = !!ins[3];
+      const j = isTrue(ins[0]);
+      const k = isTrue(ins[1]);
+      const clk = isTrue(ins[2]);
+      const rst = isTrue(ins[3]);
       let nextQ = state.q;
 
       if (rst) {
@@ -2601,9 +2601,9 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
     description: 'A multi-bit register that stores an integer value. Sampling occurs on the rising edge of the clock when EN is high.',
     execute: (ins, p, state) => {
       const data = Number(ins[0]);
-      const clk = !!ins[1];
-      const en = !!ins[2];
-      const rst = !!ins[3];
+      const clk = isTrue(ins[1]);
+      const en = isTrue(ins[2]);
+      const rst = isTrue(ins[3]);
       let nextVal = state.value;
 
       if (rst) {
@@ -2631,9 +2631,9 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
     equation: 'Count = (Count + 1) % (Max + 1)',
     description: 'A discrete-time counter that increments its internal value on each clock pulse.',
     execute: (ins, p, state) => {
-      const clk = !!ins[0];
-      const en = !!ins[1];
-      const rst = !!ins[2];
+      const clk = isTrue(ins[0]);
+      const en = isTrue(ins[1]);
+      const rst = isTrue(ins[2]);
       let nextCount = state.count;
 
       if (rst) {
@@ -4447,7 +4447,7 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
       createPort('u_false', 'u_false', 'input')
     ],
     outputs: [createPort('y', 'y', 'output')],
-    execute: (ins) => ({ outputs: [ins[0] ? ins[1] : ins[2]] })
+    execute: (ins) => ({ outputs: [isTrue(ins[0]) ? ins[1] : ins[2]] })
   }),
 
   'SWITCH_CASE': (id, params) => {

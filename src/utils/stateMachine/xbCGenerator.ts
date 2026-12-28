@@ -5163,7 +5163,8 @@ const NUMERIC_HELPERS = `#define SM_XB_MAX_SAFE_INTEGER 9007199254740991.0
 
 bool SM_XB_Truth(double value)
 {
-    return !SM_isnan(value) && (value != 0.0);
+    /* NaN is not equal to 0, so it is true. */
+    return SM_isnan(value) || (value != 0.0);
 }
 
 static SM_XB_NumericResult_t SM_XB_DefaultResult(double value)
