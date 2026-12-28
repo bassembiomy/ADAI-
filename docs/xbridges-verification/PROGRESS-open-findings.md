@@ -370,3 +370,4 @@ Follow its "Order" table. Each step's brief, its files and its acceptance are in
   Measured in Simulink: the six logic blocks. IF_ELSE with a NaN condition is a new case in `adia_xb_accuracy.m` (IfElseNan, 14 special values, 57 cases) that has not run in MATLAB yet. The flip-flops follow the same rule without a measurement.
   **Open:** in charts and generated C a conversion of NaN or Inf still raises the numeric fault, which is the documented behaviour there (D11).
   Next step: none required; `adia_xb_accuracy('IfElseNan')` is optional.
+- 2026-12-28: `smEventTriggers.triggerless-golden.json` updated for `SM_XB_Truth`: 9 hashes, `sm_xbridges.c` and the line counts of the metrics report of the three charts with X-Bridges. With the old line put back, every old hash matched, so nothing else in the generated C changed.
