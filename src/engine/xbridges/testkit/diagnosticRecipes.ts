@@ -175,6 +175,16 @@ export const DIAGNOSTIC_RECIPES: Record<string, DiagnosticRecipe> = {
     [robotWire(['ROBOT_VACUUM_LOCALIZATION', 'covariance', ''], ['ROBOT_VACUUM_VISUALIZATION', 'nav_state', ''])],
     [robotWire(['ROBOT_VACUUM_LOCALIZATION', 'covariance', ''], ['ROBOT_VACUUM_VISUALIZATION', 'comm_stats', ''])],
   ),
+  DERIVATIVE_NOT_FINITE: liveRecipe(
+    'Constant 2 -> Arcsine gives NaN into an Integrator (Simulink:Engine:DerivNotFinite); clean constant 0.5',
+    [nanThen({ id: 'i', type: 'INTEGRATOR' }, 2, 'y')],
+    [nanThen({ id: 'i', type: 'INTEGRATOR' }, 0.5, 'y')],
+  ),
+  RELATIVE_TOLERANCE_RAISED: {
+    note: 'Batch ode45 with the relative tolerance 1e-20 (Simulink:Engine:SimOptRelTolTooSmall); clean 1e-3',
+    provoke: () => batch(integratorChain(), { solver: 'ode45', startTime: 0, stopTime: 1, relTol: 1e-20 }, { solver: 'ode45', startTime: 0, stopTime: 1, relTol: 1e-20 }),
+    clean: () => batch(integratorChain(), { solver: 'ode45', startTime: 0, stopTime: 1 }, { solver: 'ode45', startTime: 0, stopTime: 1 }),
+  },
   DIMENSION_MISMATCH: liveRecipe(
     'Gain output declared [3] wired to a Gain input declared [2] (ports patched in: no library block declares output dimensions): XbridgesEngine.ts:221',
     [dimensionModel(), { patch: withDimensions([3], [2]) }],

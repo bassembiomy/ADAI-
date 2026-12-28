@@ -4,6 +4,7 @@
 // (decision D3: the canvas controls the error with RelTol / AbsTol inside each output step).
 import { ConsecutiveCrossings, crossedOrTouched, MAX_INTERNAL_STEPS_BATCH, scheduledEvent, crossBracket, type ScheduleCache, MAX_INTERNAL_STEPS_LIVE, chatterMessage, crossingBlock, reportStepBudget } from './zeroCrossingGuard';
 import { XbridgesEngine } from './XbridgesEngine';
+import { effectiveRelativeTolerance } from './modelChecks';
 import { SolverOptions } from './types';
 import { VectorUtils } from './VectorUtils';
 
@@ -418,7 +419,7 @@ export class AdaptiveSolver {
   private static runVariable(engine: XbridgesEngine, options: SolverOptions, tab: Tableau) {
     const startTime = options.startTime;
     const stopTime = options.stopTime;
-    const relTol = options.relTol ?? 1e-3;
+    const relTol = effectiveRelativeTolerance(options.relTol ?? 1e-3);
     const absTol = options.absTol ?? 1e-6;
     if (!(Number.isFinite(relTol) && relTol > 0) || !(Number.isFinite(absTol) && absTol > 0)) {
       reportError(engine, 'STIFF_SOLVER_INVALID_OPTION', `Relative and absolute tolerance must be finite and > 0 (relTol = ${relTol}, absTol = ${absTol}).`);
@@ -456,7 +457,7 @@ export class AdaptiveSolver {
   private static stepLive(
     engine: XbridgesEngine, tab: Tableau, t: number, dt: number, tol?: { relTol?: number; absTol?: number },
   ): boolean {
-    const relTol = tol?.relTol ?? engine.options?.relTol ?? 1e-3;
+    const relTol = effectiveRelativeTolerance(tol?.relTol ?? engine.options?.relTol ?? 1e-3);
     const absTol = tol?.absTol ?? engine.options?.absTol ?? 1e-6;
     if (!(Number.isFinite(relTol) && relTol > 0) || !(Number.isFinite(absTol) && absTol > 0)) {
       reportError(engine, 'STIFF_SOLVER_INVALID_OPTION', `Relative and absolute tolerance must be finite and > 0 (relTol = ${relTol}, absTol = ${absTol}).`);

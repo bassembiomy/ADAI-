@@ -4,6 +4,7 @@
 // Jacobian is global (it couples blocks), as in Simulink.
 import { ConsecutiveCrossings, crossedOrTouched, scheduledEvent, crossBracket, type ScheduleCache, MAX_INTERNAL_STEPS_BATCH, MAX_INTERNAL_STEPS_LIVE, chatterMessage, crossingBlock, reportStepBudget } from './zeroCrossingGuard';
 import { XbridgesEngine } from './XbridgesEngine';
+import { effectiveRelativeTolerance } from './modelChecks';
 import { SolverOptions } from './types';
 import { VectorUtils } from './VectorUtils';
 import { stepLimitProblem } from './AdaptiveSolver';
@@ -132,12 +133,8 @@ function reportError(engine: XbridgesEngine, code: string, message: string) {
   }
 }
 
-/** Substeps of the ode14x sequences 1..order, ascending: the first `order` of 12, 8, 6, 4 (a higher order adds finer ones). */
-const substepCounts = (order: number): number[] => {
-  const counts = [12, 8, 6, 4].slice(0, order);
-  for (let count = 16; counts.length < order; count += 4) counts.push(count);
-  return [0, ...counts.sort((a, b) => a - b)];
-};
+/** Substeps of the ode14x sequences 1..order (at most 4), ascending: the first `order` of 12, 8, 6, 4. */
+const substepCounts = (order: number): number[] => [0, ...[12, 8, 6, 4].slice(0, order).sort((a, b) => a - b)];
 
 export class StiffSolver {
   /** The block whose zero-crossing function changes sign over [t, t + h] (for the chatter diagnostic). */
@@ -170,7 +167,7 @@ export class StiffSolver {
    * the missing path and the state would stay frozen (XBV-155).
    */
   private static settleStateShapes(engine: XbridgesEngine, t: number) {
-    engine.computeDerivatives(t);
+    engine.computeDerivatives(t, undefined, false);
   }
 
   static flattenStates(engine: XbridgesEngine, layout: Layout): Float64Array {
@@ -225,7 +222,7 @@ export class StiffSolver {
     const temp = StiffSolver.unflatten(engine, layout, x);
     // Single pass: the engine's sorted order now evaluates stateful blocks before their feedthrough consumers.
     StiffSolver.computeOutputsTight(engine, t, temp);
-    const d = StiffSolver.flattenDerivatives(engine.computeDerivatives(t, temp), layout, temp);
+    const d = StiffSolver.flattenDerivatives(engine.computeDerivatives(t, temp, false), layout, temp);
     for (let i = 0; i < d.length; i++) {
       if (!Number.isFinite(d[i])) throw new StiffSolverError('STIFF_SOLVER_NONFINITE', 'Stiff solver: non-finite derivative encountered.');
     }
@@ -311,8 +308,8 @@ export class StiffSolver {
   ): boolean {
     const order = opts?.extrapolationOrder ?? 4;
     const newton = opts?.newtonIterations ?? 1;
-    if (!Number.isInteger(order) || order < 1 || !Number.isInteger(newton) || newton < 1) {
-      reportError(engine, 'STIFF_SOLVER_INVALID_OPTION', 'ode14x requires integer extrapolationOrder >= 1 and newtonIterations >= 1.');
+    if (!Number.isInteger(order) || order < 1 || order > 4 || !Number.isInteger(newton) || newton < 1) {
+      reportError(engine, 'STIFF_SOLVER_INVALID_OPTION', 'ode14x requires an extrapolationOrder of 1, 2, 3 or 4 and an integer newtonIterations >= 1.');
       return false;
     }
     engine.fixedStages = true;
@@ -536,7 +533,8 @@ export class StiffSolver {
    * A rejected substep is retried with the smaller step; the state is never left unchanged without a diagnostic.
    * Discrete states are updated once, at t. Returns false (error diagnostic on the engine) when the step fails.
    */
-  static stepLiveODE23TB(engine: XbridgesEngine, t: number, dt: number, relTol: number, absTol: number): boolean {
+  static stepLiveODE23TB(engine: XbridgesEngine, t: number, dt: number, tolerance: number, absTol: number): boolean {
+    const relTol = effectiveRelativeTolerance(tolerance);
     if (!(relTol > 0) || !(absTol > 0) || !(dt > 0)) {
       reportError(engine, 'STIFF_SOLVER_INVALID_OPTION', 'ode23tb requires relTol, absTol and the step > 0.');
       return false;
@@ -627,7 +625,7 @@ export class StiffSolver {
     const startTime = options.startTime;
     const stopTime = options.stopTime;
     const span = stopTime - startTime;
-    const relTol = options.relTol ?? 1e-3;
+    const relTol = effectiveRelativeTolerance(options.relTol ?? 1e-3);
     const absTol = options.absTol ?? 1e-6;
     const hMax = options.maxStep ?? span / 50;
     const hMin = options.minStep ?? 1e-12;

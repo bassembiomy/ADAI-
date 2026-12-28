@@ -109,7 +109,7 @@ function instrument(e: XbridgesEngine): Probe {
   const co = e.computeOutputs.bind(e);
   e.computeOutputs = ((t: number, temp?: Map<string, unknown>) => { if (temp === undefined) p.outputTimes.push(t); return co(t, temp as never); }) as typeof e.computeOutputs;
   const cd = e.computeDerivatives.bind(e);
-  e.computeDerivatives = ((t: number, temp?: Map<string, unknown>) => { if (temp === undefined) p.derivTimes.push(t); return cd(t, temp as never); }) as typeof e.computeDerivatives;
+  e.computeDerivatives = ((t: number, temp?: Map<string, unknown>, stop?: boolean) => { if (temp === undefined) p.derivTimes.push(t); return cd(t, temp as never, stop); }) as typeof e.computeDerivatives;
   const ud = e.updateDiscreteStates.bind(e);
   e.updateDiscreteStates = ((t: number) => { p.discreteTimes.push(t); return ud(t); }) as typeof e.updateDiscreteStates;
   const cu = e.commitStateUpdates.bind(e);

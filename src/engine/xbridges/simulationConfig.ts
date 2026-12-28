@@ -80,6 +80,9 @@ export function parseStepLimitInput(text: string): number | undefined | null {
   return parseToleranceInput(s);
 }
 
+/** Highest extrapolation order of ode14x (Simulink offers 1 to 4). */
+export const MAX_EXTRAPOLATION_ORDER = 4;
+
 /** Which option group a solver uses: RelTol/AbsTol (ode23, ode45, ode23tb), ode14x options, or none (fixed step). */
 export function solverOptionGroup(solver: string): 'tolerances' | 'extrapolation' | null {
   if (solver === 'ode45' || solver === 'ode23' || solver === 'ode23tb') return 'tolerances';
@@ -108,7 +111,8 @@ export function invalidSolverOptionTexts(solver: string, texts: SolverOptionText
     if (minS === null) bad.push('minStep');
     if (typeof maxS === 'number' && typeof minS === 'number' && minS > maxS) bad.push('minStep');
   } else if (group === 'extrapolation') {
-    if (parseIterationInput(texts.extrapolationOrder) === null) bad.push('extrapolationOrder');
+    const order = parseIterationInput(texts.extrapolationOrder);
+    if (order === null || order > MAX_EXTRAPOLATION_ORDER) bad.push('extrapolationOrder');
     if (parseIterationInput(texts.newtonIterations) === null) bad.push('newtonIterations');
   }
   return bad;
@@ -117,7 +121,7 @@ export function invalidSolverOptionTexts(solver: string, texts: SolverOptionText
 const OPTION_MESSAGES: Record<SolverOptionTextKey, string> = {
   relative: 'Relative tolerance must be a finite number greater than 0',
   absolute: 'Absolute tolerance must be a finite number greater than 0',
-  extrapolationOrder: 'Extrapolation order must be an integer >= 1',
+  extrapolationOrder: 'Extrapolation order must be 1, 2, 3 or 4',
   newtonIterations: 'Newton iterations must be an integer >= 1',
   maxStep: 'Max step size must be a finite number greater than 0 (or empty for auto)',
   minStep: 'Min step size must be a finite number greater than 0 and not greater than Max step size (or empty for auto)',

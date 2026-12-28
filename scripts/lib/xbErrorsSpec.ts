@@ -15,8 +15,7 @@ export interface Setup {
   /** Texts as typed in the solver fields of both programs. */
   start?: string; stop?: string; step?: string; options?: Partial<SolverOptionTexts>;
 }
-export interface Diagram { blocks: Block[]; /** 'block.port' to 'block.port', and the name of the line. */ wires: Array<[from: string, to: string, name?: string]>; setup?: Setup;
-  /** The state output, which only the X-Bridges block has, stays open. */ openState?: boolean }
+export interface Diagram { blocks: Block[]; /** 'block.port' to 'block.port', and the name of the line. */ wires: Array<[from: string, to: string, name?: string]>; setup?: Setup }
 export interface Mistake { name: string; group: string; title: string; bad: Diagram; good: Diagram }
 
 const B = (id: string, type: string, params: Params, lib: string, sl: Record<string, string> = {}, ins: string[] = ['u'], outs: string[] = ['y']): Block =>
@@ -27,8 +26,9 @@ const m = (value: unknown): string => (Array.isArray(value)
   : typeof value === 'number' && !Number.isFinite(value) ? (Number.isNaN(value) ? 'NaN' : value > 0 ? 'Inf' : '-Inf') : String(value));
 
 const constant = (id: string, value: unknown, type = 'auto') => B(id, 'Constant', { value, output_type: type }, 'Sources/Constant',
-  { Value: m(value), ...(Array.isArray(value) && Array.isArray(value[0]) ? { VectorParams1D: 'off' } : {}), ...(type === 'auto' ? {} : { OutDataTypeStr: type }) }, [], ['out']);
-const end = (id: string) => B(id, 'TERMINATOR', {}, 'Sinks/Terminator', {}, ['u'], []);
+  { Value: m(value), ...(Array.isArray(value) && Array.isArray(value[0]) ? { VectorParams1D: 'off' } : {}), ...(type === 'auto' ? {} : { OutDataTypeStr: type === 'float32' ? 'single' : type }) }, [], ['out']);
+/** The end of a chain. An output port in Simulink, which may remove what only feeds a Terminator before it checks it. */
+const end = (id: string) => B(id, 'TERMINATOR', {}, 'Sinks/Out1', {}, ['u'], []);
 const clock = (id: string) => B(id, 'Clock', {}, 'Sources/Clock', {}, [], ['clk']);
 const names = (count: number, name = 'in') => Array.from({ length: Math.max(0, Math.floor(count) || 0) }, (_, k) => `${name}${k + 1}`);
 const gain = (id: string, value: unknown) => B(id, 'GAIN', { gain: value }, `${math}/Gain`, { Gain: m(value) });
@@ -77,7 +77,6 @@ add('LoopNoSolution', 'Algebraic loop without a solution: y = 1 + y', true, fals
 add('LoopNoRealSolution', 'Algebraic loop without a real solution: y = 1 + y^2', true, false, (closed) => ({ blocks: [constant('k', 1), sum('s', '++'), times('p'), ...(closed ? [] : [delay('m', 0.25)])],
   wires: [['k.out', 's.in1'], ...(closed ? [['s.out', 'p.in1'], ['s.out', 'p.in2']] : [['s.out', 'm.u'], ['m.y', 'p.in1'], ['k.out', 'p.in2']]) as Array<[string, string]>, ['p.y', 's.in2']] }));
 
-add('StateOutput', 'Transfer Fcn whose state output (only in X-Bridges) is not connected; Simulink has no such output', true, false, (open) => ({ ...chain([constant('k', 1), transfer('g', [1], [1, 1])]), openState: open }));
 
 group = 'Sizes of signals';
 const pair = (name: string, title: string, block: () => Block, first: unknown, wrong: unknown, right: unknown) => add(name, title, wrong, right, (second) => into(block(), [constant('a', first), constant('b', second)]));
@@ -95,6 +94,7 @@ add('SelectorRange', 'Submatrix up to row 3 of a matrix with 2 rows', 3, 2, (las
   { NumberOfDimensions: '2', IndexOptions: 'Index vector (dialog),Index vector (dialog)', Indices: `[1:${last}],[1 2]` }, ['in'], ['out'])]));
 inside('IntegratorSizes', 'Integrator: 2 initial values for a signal of 3 elements', [0, 0], [0, 0, 0], (value) => integrator('i', value), [1, 2, 3]);
 inside('DelaySizes', 'Unit Delay: 2 initial values for a signal of 3 elements', [0, 0], [0, 0, 0], (value) => delay('d', 0.25, value), [1, 2, 3]);
+inside('MemorySizes', 'Memory: 2 initial values for a signal of 3 elements', [0, 0], [0, 0, 0], (value) => B('d', 'MEMORY', { initialCondition: value }, 'Discrete/Memory', { InitialCondition: m(value) }), [1, 2, 3]);
 add('StateSpaceInput', 'State-space block with 2 inputs on a signal of 3 elements', [1, 2, 3], [1, 2], (value) => chain([constant('k', value), B('x', 'STATE_SPACE', { A: [[-1]], B: [[1, 1]], C: [[1]], D: [[0, 0]], x0: [0], representation: 'continuous' }, 'Continuous/State-Space', { A: '-1', B: '[1 1]', C: '1', D: '[0 0]', InitialCondition: '0' })]));
 const limiter = (id: string, type: 'SATURATION' | 'DEADZONE', low: unknown, high: unknown) => (type === 'SATURATION'
   ? B(id, type, { lowerLimit: low, upperLimit: high }, 'Discontinuities/Saturation', { UpperLimit: m(high), LowerLimit: m(low) })
@@ -105,6 +105,7 @@ add('ConstantOverflow', 'Constant 300 of type int8', 300, 100, (value) => chain(
 add('ConstantPrecision', 'Constant 1.5 of type int8', 1.5, 1, (value) => chain([constant('k', value, 'int8')]));
 add('IntegerIntoIntegrator', 'int8 signal into an Integrator', 'int8', 'auto', (type) => chain([constant('k', 1, type), integrator('i')]));
 add('IntegerIntoTransferFcn', 'int8 signal into a Transfer Fcn', 'int8', 'auto', (type) => chain([constant('k', 1, type), transfer('g', [1], [1, 1])]));
+add('SingleIntoIntegrator', 'Signal of type single into an Integrator', 'float32', 'auto', (type) => chain([constant('k', 1, type), integrator('i')]));
 add('BooleanIntoIntegrator', 'Boolean signal into an Integrator', true, false, (logical) => (logical ? { blocks: [constant('a', 1), constant('b', 1), logicBlock('l', 'AND'), integrator('i'), end('stop')],
   wires: [['a.out', 'l.in1'], ['b.out', 'l.in2'], ['l.out', 'i.u'], ['i.y', 'stop.u']] } : { blocks: [constant('a', 1), constant('b', 1), times('l'), integrator('i'), end('stop')], wires: [['a.out', 'l.in1'], ['b.out', 'l.in2'], ['l.y', 'i.u'], ['i.y', 'stop.u']] }));
 add('BitwiseOnDouble', 'Bitwise AND of double signals', 'auto', 'uint8', (type) => into(B('b', 'BitwiseAND', {}, 'Logic and Bit Operations/Bitwise Operator', { logicop: 'AND', UseBitMask: 'off', NumInputPorts: '2' }, names(2), ['out']), [constant('a', 6, type), constant('c', 3, type)]));
@@ -166,6 +167,7 @@ inside('TfzImproper', 'Discrete Transfer Fcn: numerator [1 0 0], denominator [1 
 const zpk = (zeros: number[], poles: number[], factor: number) => B('g', 'ZERO_POLE_GAIN', { zeros, poles, gain: factor }, 'Continuous/Zero-Pole', { Zeros: m(zeros), Poles: m(poles), Gain: m(factor) });
 inside('ZpkImproper', 'Zero-Pole: 2 zeros and 1 pole', [-1, -2], [-1], (value) => zpk(value, [-3], 1));
 inside('ZpkNaN', 'Zero-Pole: NaN pole', [NaN], [-3], (value) => zpk([], value, 1));
+add('ZpkVector', 'Zero-Pole on a signal of 2 elements', [1, 2], 1 as unknown, (value) => chain([constant('k', value), zpk([], [-3], 1)]));
 const space = (part: Record<string, number[][]>, x0: number[] = [0, 0]) => { const all = { A: [[-1, 0], [0, -2]], B: [[1], [1]], C: [[1, 1]], D: [[0]], ...part }; return B('x', 'STATE_SPACE', { ...all, x0, representation: 'continuous' }, 'Continuous/State-Space',
   { ...Object.fromEntries(Object.entries(all).map(([key, value]) => [key, m(value)])), InitialCondition: m(x0) }); };
 inside('SsA', 'State-Space: A is 2x3', { A: [[-1, 0, 0], [0, -2, 0]] }, {}, space);
@@ -185,8 +187,10 @@ inside('RateNaN', 'Rate Limiter: rising NaN', NaN, 1, (value) => rate(value, -1)
 const relay = (on: number, off: number) => B('r', 'RELAY', { switchOn: on, switchOff: off, onValue: 1, offValue: 0 }, 'Discontinuities/Relay', { OnSwitchValue: m(on), OffSwitchValue: m(off), OnOutputValue: '1', OffOutputValue: '0' });
 inside('RelayLimits', 'Relay: switches on at -1, off at 1', -1, 1, (value) => relay(value, -value));
 inside('IntegratorLimits', 'Integrator: lower limit 1, upper limit -1', 1, -1, (value) => limitedIntegrator('i', 0, value, -value));
+inside('IntegratorLimitsEqual', 'Integrator: both limits 1', 1, -1, (value) => limitedIntegrator('i', 1, value, 1));
 inside('IntegratorStart', 'Integrator: starts at 5, limits -1 and 1', 5, 0, (value) => limitedIntegrator('i', value, -1, 1));
 inside('IntegratorStartNaN', 'Integrator: starts at NaN', NaN, 0, (value) => integrator('i', value));
+inside('IntegratorStartInf', 'Integrator: starts at Inf', Infinity, 0, (value) => integrator('i', value));
 const delayN = (count: number) => B('d', 'DELAY', { delay_length: count, initial_condition: 0, sampleTime: 0.25 }, 'Discrete/Delay', { DelayLength: m(count), InitialCondition: '0', SampleTime: '0.25' });
 inside('DelayNegative', 'Delay of -1 steps', -1, 2, delayN);
 inside('DelayFraction', 'Delay of 1.5 steps', 1.5, 2, delayN);

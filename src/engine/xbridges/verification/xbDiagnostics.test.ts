@@ -36,6 +36,7 @@ const EXPECTED: Record<string, 'error' | 'warning' | 'info'> = {
   UNKNOWN_BLOCK_TYPE: 'error',
   CONTINUOUS_STATES_WITH_DISCRETE_SOLVER: 'error',
   DATA_TYPE_MISMATCH: 'error',
+  DERIVATIVE_NOT_FINITE: 'error', // Simulink R2026b: Simulink:Engine:DerivNotFinite (adia_xb_errors.m)
   DIMENSION_MISMATCH: 'error',
   DISCRETE_BLOCK_CONTINUOUS_SAMPLE_TIME: 'error',
   DIVIDE_BY_ZERO: 'warning',
@@ -58,6 +59,7 @@ const EXPECTED: Record<string, 'error' | 'warning' | 'info'> = {
   PARAMETER_OPTION_INVALID: 'error',
   PARAMETER_OUT_OF_RANGE: 'error',
   RATE_TRANSITION_REQUIRED: 'warning',
+  RELATIVE_TOLERANCE_RAISED: 'warning', // Simulink R2026b: Simulink:Engine:SimOptRelTolTooSmall
   SAMPLE_RATE_MISMATCH: 'warning',
   SAMPLE_TIME_NOT_MULTIPLE_OF_FIXED_STEP: 'error',
   SIGNAL_TYPE_MISMATCH: 'warning',

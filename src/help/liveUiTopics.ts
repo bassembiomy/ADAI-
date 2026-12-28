@@ -5206,13 +5206,13 @@ export const LIVE_UI_TOPICS: Record<string,HelpTopic> = {
   "live:components/xbridges/XbridgesWorkspace:932393242023": {
     "title": "Extrapolation Order (ode14x)",
     "category": "Workspace Controls",
-    "description": "Extrapolation order of the Implicit Extrapolation solver (ode14x); the field is shown only for this solver. Default 4. The value must be an integer of 1 or more: an invalid value is marked in the field and the run is refused.",
-    "content": "Extrapolation order of the Implicit Extrapolation solver (ode14x); the field is shown only for this solver. Default 4. The value must be an integer of 1 or more: an invalid value is marked in the field and the run is refused.",
+    "description": "Extrapolation order of the Implicit Extrapolation solver (ode14x); the field is shown only for this solver. Default 4. The value must be 1, 2, 3 or 4, as in Simulink: an invalid value is marked in the field and the run is refused.",
+    "content": "Extrapolation order of the Implicit Extrapolation solver (ode14x); the field is shown only for this solver. Default 4. The value must be 1, 2, 3 or 4, as in Simulink: an invalid value is marked in the field and the run is refused.",
     "sections": [
       {
         "id": "use",
         "title": "Extrapolation Order (ode14x)",
-        "body": "Extrapolation order of the Implicit Extrapolation solver (ode14x); the field is shown only for this solver. Default 4. The value must be an integer of 1 or more: an invalid value is marked in the field and the run is refused.",
+        "body": "Extrapolation order of the Implicit Extrapolation solver (ode14x); the field is shown only for this solver. Default 4. The value must be 1, 2, 3 or 4, as in Simulink: an invalid value is marked in the field and the run is refused.",
         "sources": [
           "src/components/xbridges/XbridgesWorkspace.tsx"
         ]

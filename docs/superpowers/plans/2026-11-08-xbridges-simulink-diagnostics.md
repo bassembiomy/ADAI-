@@ -52,17 +52,21 @@ simulating when `compile()` reports any `error`.
 |---|---|---|---|
 | `TF_DENOMINATOR_LEADING_ZERO` | error | leading denominator coefficient must be non-zero | TF and discrete TF |
 | `TF_IMPROPER` | error | transfer function must be proper / causal | numerator order ≤ denominator order (TF, discrete TF); #zeros ≤ #poles (ZPK) |
-| `PARAMETER_NOT_FINITE` | error | parameter is NaN/Inf | TF/ZPK coefficients, gains, limits |
-| `LIMITS_INVALID` | error | lower limit must be ≤ upper limit | Saturation, Dead Zone (start ≤ end), PID min ≤ max, Rate Limiter rising ≥ falling |
+| `PARAMETER_NOT_FINITE` | error | parameter is NaN/Inf | TF/ZPK coefficients, gains, limits, Integrator initial condition, Switch threshold, waveform frequency, Step time |
+| `LIMITS_INVALID` | error | lower limit must be ≤ upper limit | Saturation, Dead Zone (start ≤ end), PID min ≤ max, Rate Limiter rising ≥ falling, Relay off ≤ on, Integrator lower < upper |
 | `PID_FILTER_COEFFICIENT_INVALID` | error | filter coefficient N must be > 0 | PID with a derivative term |
 | `DELAY_LENGTH_INVALID` | error | delay length must be a positive integer | `DELAY` |
-| `STATE_SPACE_DIMENSION_MISMATCH` | error | A, B, C, D dimensions inconsistent | A n×n, B n×m, C p×n, D p×m |
+| `STATE_SPACE_DIMENSION_MISMATCH` | error | A, B, C, D dimensions inconsistent | A n×n, B n×m, C p×n, D p×m; initial condition 1 or n values |
+| `DIMENSION_MISMATCH` | error | error in port widths or dimensions | element-wise blocks, Switch data inputs, Unit Delay / Memory initial condition, State-Space input = columns of B, scalar input of TF and ZPK |
+| `DATA_TYPE_MISMATCH` | error | data type mismatch | continuous states need double, bitwise blocks no floating point, one type for a Mux (`signalTypes.ts`; unknown types are not reported) |
+| `RELATIVE_TOLERANCE_RAISED` | warning | `SimOptRelTolTooSmall` | variable-step solvers use at least 128·eps |
 
 ### D. Runtime math and logic (once per block per run)
 | Code | Severity | Simulink equivalent | Rule |
 |---|---|---|---|
 | `DIVIDE_BY_ZERO` | warning | division by zero | Product divide / VectorDiv: IEEE result (±Inf/NaN), not a replaced divisor |
 | `MATH_DOMAIN_ERROR` | warning | function input outside domain | ASIN/ACOS \|u\|>1, ACOSH u<1, ATANH \|u\|>1, ASEC/ACOSEC \|u\|<1, ACOTH \|u\|<1, ASECH u∉(0,1] |
+| `DERIVATIVE_NOT_FINITE` | error | `DerivNotFinite` | the run stops; the stiff solvers report `STIFF_SOLVER_NONFINITE` or `STIFF_SOLVER_STEP_TOO_SMALL` |
 | `LOGIC_NAN_INPUT` | error | NaN cannot be converted to logical | AND, OR, NOT, NAND, NOR, XOR |
 
 ### E. s/z integration in one model

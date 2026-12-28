@@ -4390,7 +4390,7 @@ export const BLOCK_LIBRARY: Record<string, (id: string, params: any) => XBlock> 
   // --- Logic & Control Flow ---
   'SWITCH': (id, params) => ({
     id, type: 'SWITCH',
-    params: { threshold: params.threshold || 0, criteria: params.criteria || '>=' },
+    params: { threshold: Number.isNaN(params.threshold) ? NaN : params.threshold || 0, criteria: params.criteria || '>=' },
     inputs: [
       createPort('u1', 'u1', 'input'),
       createPort('u2', 'u2', 'input'),
@@ -4995,6 +4995,8 @@ return block;
 
 'INTEGRATOR': (id, params) => {
   const x0 = Array.isArray(params.initialCondition) ? params.initialCondition.map(Number) : (Number(params.initialCondition) || 0);
+  // What is not a number stays in the parameters, where compile reports it (NaN) or evaluates it (an expression).
+  const start = ['number', 'string'].includes(typeof params.initialCondition) && Number.isNaN(Number(params.initialCondition)) ? params.initialCondition : x0;
   const limit = !!params.limitOutput;
   const maxVal = numberOrVector(params.upperLimit, Infinity);
   const minVal = numberOrVector(params.lowerLimit, -Infinity);
@@ -5007,7 +5009,7 @@ return block;
 
   return {
     id, type: 'INTEGRATOR',
-    params: { initialCondition: x0, limitOutput: limit, upperLimit: maxVal, lowerLimit: minVal, externalReset: resetMode },
+    params: { initialCondition: start, limitOutput: limit, upperLimit: maxVal, lowerLimit: minVal, externalReset: resetMode },
     isStateful: true,
     inputs,
     outputs: [createPort('y', 'y', 'output', x0)],
@@ -5317,12 +5319,13 @@ return block;
                   if (x0.length === 0) {
                     x0 = new Array(A.length).fill(0);
                   }
-                  while (x0.length < A.length) x0.push(0);
-                  if (x0.length > A.length) x0 = x0.slice(0, A.length);
+                  if (x0.length === 1) x0 = new Array(A.length).fill(x0[0]); // one value starts every state (Simulink)
+                  const start = x0; // the length that was entered: compile compares it with A
+                  x0 = Array.from({ length: A.length }, (_, k) => x0[k] ?? 0);
 
                   const block: XBlock = {
                     id, type: 'STATE_SPACE',
-                    params: { A, B, C, D, x0, representation, sampleTime },
+                    params: { A, B, C, D, x0: start, representation, sampleTime },
                     icon: 'settings-2',
                     equation: 'dx/dt = Ax + Bu\ny = Cx + Du',
                     description: 'Models a linear time-invariant (LTI) system in state-space representation. Supports both continuous and discrete-time domains.',

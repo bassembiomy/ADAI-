@@ -3,7 +3,8 @@ import { XModel, XBlock, ModelDiagnostic, SolverOptions, BlockEvalContext } from
 import { deriveDOELaplacePolynomial } from '../doe/integration';
 import { BLOCK_LIBRARY, nextEventTimeOf, resetTwinRunState, trimLeadingZeros, effectivePortUnit } from './BlockDefinitions';
 import { VectorUtils } from './VectorUtils';
-import { runModelChecks, getBlockSampleTime, evaluateBlockParameters, parameterKindsOf, describeParameterProblem } from './modelChecks';
+import { checkSignalTypes } from './signalTypes';
+import { runModelChecks, type FlatConnection, getBlockSampleTime, evaluateBlockParameters, parameterKindsOf, describeParameterProblem } from './modelChecks';
 import { evaluateParameter } from './parameterEvaluation';
 
 /** Tolerance for "sample time reached": 1e-9 s plus a few dozen ulps of t (floating-point error of t = start + k*h), far below any step. */
@@ -56,7 +57,7 @@ export class XbridgesEngine {
     };
   }
   /** Connection feeding each input port: key `${block}\u0000${port}`. */
-  private inputIndex = new Map<string, { sourceBlock: string; sourcePort: string }>();
+  private inputIndex = new Map<string, FlatConnection>();
   private buildInputIndex() {
     this.inputIndex.clear();
     for (const c of this.flatConnections) {
@@ -359,50 +360,68 @@ export class XbridgesEngine {
 
   /**
    * Dimension propagation (Simulink: signal dimensions are propagated and checked at compile). Seeds are declared
-   * output-port dimensions and Constant values; element-wise blocks (Sum, Vector Add/Sub/Mul/Div) accept scalars or
-   * equally dimensioned signals and propagate the common dimension. Unknown dimensions are never flagged.
+   * output-port dimensions and Constant values; element-wise blocks (Sum, Vector Add/Sub/Mul/Div) and the data inputs of a
+   * Switch accept scalars or equally dimensioned signals and propagate the common dimension. Unknown dimensions are never
+   * flagged.
    */
   private propagateDimensions() {
-    const ELEMENTWISE = new Set(['Sum', 'VectorAdd', 'VectorSub', 'VectorMul', 'VectorDiv']);
+    const ELEMENTWISE = new Set(['Sum', 'VectorAdd', 'VectorSub', 'VectorMul', 'VectorDiv', 'SWITCH']);
     const dims = new Map<string, number[] | undefined>();
     const key = (b: string, p: string) => `${b}\u0000${p}`;
+    const size = (d: number[]) => d.reduce((n, x) => n * x, 1);
+    const report = (b: XBlock, text: string, source: string) => this.diagnostics.push({
+      severity: 'error', code: 'DIMENSION_MISMATCH', message: `Dimension mismatch: ${text}`, blockIds: [b.id, source],
+    });
     for (const b of this.flatBlocks) {
       for (const o of b.outputs) {
         let d: number[] | undefined = o.dimensions && o.dimensions.length > 0 ? o.dimensions : undefined;
         if (!d && b.type === 'Constant') {
           let v: any = b.params?.value;
           if (typeof v === 'string') { try { v = VectorUtils.parseMatlabArray(v); } catch { v = undefined; } }
-          d = this.shapeOfValue(v);
+          d = typeof v === 'number' || typeof v === 'boolean' ? [1] : this.shapeOfValue(v);
         }
         dims.set(key(b.id, o.id), d);
       }
     }
-    const dimsOf = (c: { sourceBlock: string; sourcePort: string }) => dims.get(key(c.sourceBlock, c.sourcePort));
     for (const b of this.executionOrder) {
-      if (!ELEMENTWISE.has(b.type)) continue;
-      const known: { name: string; dim: number[]; blockId: string }[] = [];
+      const name = b.label || b.type;
+      const inputs: { name: string; dim: number[] | undefined; blockId: string }[] = [];
       for (const inp of b.inputs) {
         const c = this.inputIndex.get(key(b.id, inp.id));
-        if (!c) continue;
-        const d = dimsOf(c);
-        if (d) known.push({ name: inp.name, dim: d, blockId: c.sourceBlock });
-      }
-      const nonScalar = known.filter(k => !(k.dim.length === 1 && k.dim[0] === 1));
-      let common: number[] | undefined = nonScalar[0]?.dim;
-      for (const k of nonScalar) {
-        if (common && k.dim.join('x') !== common.join('x')) {
-          this.diagnostics.push({
-            severity: 'error',
-            code: 'DIMENSION_MISMATCH',
-            message: `Dimension mismatch: inputs of block '${b.label || b.type}' have incompatible dimensions [${common.join('x')}] and [${k.dim.join('x')}].`,
-            blockIds: [b.id, k.blockId],
-          });
-          common = undefined;
-          break;
-        }
+        if (c && !(b.type === 'SWITCH' && inp.id === 'ctrl')) inputs.push({ name: inp.name, dim: dims.get(key(c.sourceBlock, c.sourcePort)), blockId: c.sourceBlock });
       }
       const out = b.outputs[0];
-      if (out) dims.set(key(b.id, out.id), common);
+      if (!out || inputs.length === 0) continue;
+      const first = inputs[0];
+      if (ELEMENTWISE.has(b.type)) {
+        const nonScalar = inputs.filter((k): k is typeof k & { dim: number[] } => !!k.dim && size(k.dim) !== 1);
+        let common: number[] | undefined = nonScalar[0]?.dim ?? (inputs.every(k => k.dim) ? [1] : undefined);
+        for (const k of nonScalar) {
+          if (common && k.dim.join('x') !== common.join('x')) {
+            report(b, `inputs of block '${name}' have incompatible dimensions [${common.join('x')}] and [${k.dim.join('x')}].`, k.blockId);
+            common = undefined;
+            break;
+          }
+        }
+        dims.set(key(b.id, out.id), common);
+      } else if (b.type === 'GAIN') {
+        if (!Array.isArray(b.params?.gain)) dims.set(key(b.id, out.id), first.dim);
+      } else if (b.type === 'UNIT_DELAY' || b.type === 'MEMORY') {
+        const start = this.shapeOfValue(b.params?.initialCondition);
+        if (first.dim && start && size(start) !== 1 && size(start) !== size(first.dim)) {
+          report(b, `the initial condition of block '${name}' has ${size(start)} values, but its input signal has ${size(first.dim)} elements; enter one value, or one for each element.`, first.blockId);
+        }
+        dims.set(key(b.id, out.id), first.dim);
+      } else if (b.type === 'STATE_SPACE') {
+        const width = Array.isArray(b.params?.B?.[0]) ? b.params.B[0].length : undefined;
+        if (first.dim && width !== undefined && size(first.dim) !== width) {
+          report(b, `input port '${first.name}' of block '${name}' has ${width} elements (the columns of B), but its input signal has ${size(first.dim)}.`, first.blockId);
+        }
+      } else if (b.type === 'TRANSFER_FUNCTION' || b.type === 'ZERO_POLE_GAIN') {
+        if (first.dim && size(first.dim) !== 1) {
+          report(b, `block '${name}' accepts only a scalar signal, but its input signal has the dimensions [${first.dim.join('x')}].`, first.blockId);
+        }
+      }
     }
   }
 
@@ -721,6 +740,7 @@ export class XbridgesEngine {
     this.loopEvalBlocks = loopEvalBlocks;
     this.executionOrder = [...sortedBlocks, ...loopEvalBlocks, ...downstreamBlocks];
     this.propagateDimensions();
+    this.diagnostics.push(...checkSignalTypes(this.executionOrder, (block, port) => this.inputIndex.get(`${block}\u0000${port}`)));
 
     // 3. Initialize signal map, sample times, and ZOH caches
     this.nextSampleTime.clear();
@@ -755,21 +775,15 @@ export class XbridgesEngine {
     });
   }
 
-  private checkNumericalStability(block: XBlock, val: any, context: string) {
-    const isInvalid = (v: any): boolean => {
-      if (typeof v === 'number') {
-        return isNaN(v) || !isFinite(v);
-      }
-      if (Array.isArray(v)) {
-        return v.some(isInvalid);
-      }
-      if (typeof v === 'object' && v !== null) {
-        return Object.values(v).some(isInvalid);
-      }
-      return false;
-    };
+  /** True when a number anywhere in the value is NaN or infinite. */
+  private static hasNonFinite(v: any): boolean {
+    if (typeof v === 'number') return !Number.isFinite(v);
+    if (Array.isArray(v)) return v.some(XbridgesEngine.hasNonFinite);
+    return typeof v === 'object' && v !== null && Object.values(v).some(XbridgesEngine.hasNonFinite);
+  }
 
-    if (isInvalid(val)) {
+  private checkNumericalStability(block: XBlock, val: any, context: string) {
+    if (XbridgesEngine.hasNonFinite(val)) {
       const msg = `Numerical instability detected in block '${block.label || block.type}' (${context}): value is NaN or Infinite.`;
       if (!this.diagnostics.some(d => d.message === msg)) {
         this.diagnostics.push({
@@ -1316,7 +1330,11 @@ export class XbridgesEngine {
     }
   }
 
-  public computeDerivatives(time: number, tempStates?: Map<string, any>): Map<string, any> {
+  /**
+   * A derivative that is not finite ends the run, as in Simulink. The stiff solvers pass `stop` = false: they try the
+   * step again with a smaller size and report the failure themselves.
+   */
+  public computeDerivatives(time: number, tempStates?: Map<string, any>, stop = true): Map<string, any> {
     const derivatives = new Map<string, any>();
     for (const block of this.executionOrder) {
       if (this.fatal) break;
@@ -1325,7 +1343,13 @@ export class XbridgesEngine {
         const currentState = tempStates?.has(block.id) ? tempStates.get(block.id) : block.state;
         try {
           const dx = block.evaluateDerivatives(inputValues, block.params, currentState, time, this.contextOf(block, tempStates !== undefined));
-          this.checkNumericalStability(block, dx, 'Derivative');
+          if (stop && XbridgesEngine.hasNonFinite(dx)) {
+            this.fatal = true;
+            this.diagnostics.push({
+              severity: 'error', code: 'DERIVATIVE_NOT_FINITE', blockIds: [block.id],
+              message: `The derivative of a state in block '${block.label || block.type}' at time ${time} is not finite, so the simulation stops. There may be a singularity in the solution; if not, reduce the step size or tighten the error tolerances.`,
+            });
+          } else this.checkNumericalStability(block, dx, 'Derivative');
           // A scalar initial condition on a vector input is expanded over the derivative's shape (Simulink).
           if (!tempStates) {
             const conformed = XbridgesEngine.conformState(block.state, dx);

@@ -12,7 +12,8 @@ const OPTIONS: Record<string, string> = { relative: 'RelTol', absolute: 'AbsTol'
 /** Solver settings of the model, with the texts that are typed in ADIA. */
 const settings = ({ solver = 'rk4', start = '0', stop = '1', step = '0.25', options = {} }: Setup = {}): string[] => {
   const steps = solver === 'ode45' || solver === 'ode23tb' ? 'Variable-step' : 'Fixed-step';
-  return ['SolverType', steps, 'Solver', SOLVERS[solver], ...(steps === 'Fixed-step' ? ['FixedStep', step] : []), 'StartTime', start, 'StopTime', stop,
+  // Without block reduction: Simulink would otherwise remove blocks before it runs, and with them their messages.
+  return ['BlockReduction', 'off', 'SolverType', steps, 'Solver', SOLVERS[solver], ...(steps === 'Fixed-step' ? ['FixedStep', step] : []), 'StartTime', start, 'StopTime', stop,
     ...Object.entries(options).flatMap(([name, text]) => [OPTIONS[name], text])];
 };
 

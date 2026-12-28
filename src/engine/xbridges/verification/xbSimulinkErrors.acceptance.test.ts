@@ -6,6 +6,17 @@ import { errorsScript } from '../../../../scripts/lib/xbErrorsMatlab';
 import { runDiagram } from '../../../../scripts/lib/xbErrorsRun';
 import { mistakes } from '../../../../scripts/lib/xbErrorsSpec';
 
+/** What Simulink R2026b Update 2 reported in the first run of adia_xb_errors.m where X-Bridges reported less. */
+const SIMULINK: Record<string, [level: 'error' | 'warning', code: string]> = {
+  SwitchSizes: ['error', 'DIMENSION_MISMATCH'], DelaySizes: ['error', 'DIMENSION_MISMATCH'], StateSpaceInput: ['error', 'DIMENSION_MISMATCH'], TfVector: ['error', 'DIMENSION_MISMATCH'],
+  IntegerIntoIntegrator: ['error', 'DATA_TYPE_MISMATCH'], IntegerIntoTransferFcn: ['error', 'DATA_TYPE_MISMATCH'], BooleanIntoIntegrator: ['error', 'DATA_TYPE_MISMATCH'],
+  BitwiseOnDouble: ['error', 'DATA_TYPE_MISMATCH'], MuxTypes: ['error', 'DATA_TYPE_MISMATCH'],
+  RelTolTooSmall: ['warning', 'RELATIVE_TOLERANCE_RAISED'], OrderFive: ['error', 'STIFF_SOLVER_INVALID_OPTION'], SsStart: ['error', 'STATE_SPACE_DIMENSION_MISMATCH'],
+  RelayLimits: ['error', 'LIMITS_INVALID'], IntegratorLimits: ['error', 'LIMITS_INVALID'], IntegratorStartNaN: ['error', 'PARAMETER_NOT_FINITE'],
+  SwitchThreshold: ['error', 'PARAMETER_NOT_FINITE'], SineNaN: ['error', 'PARAMETER_NOT_FINITE'], StepNaN: ['error', 'PARAMETER_NOT_FINITE'],
+  IntegrateNaN: ['error', 'DERIVATIVE_NOT_FINITE'], IntegrateInf: ['error', 'DERIVATIVE_NOT_FINITE'], BlowUpFixed: ['error', 'DERIVATIVE_NOT_FINITE'],
+};
+
 describe('mistakes compared with Simulink', () => {
   it('have different names, valid in a MATLAB model name', () => {
     expect(new Set(mistakes.map(({ name }) => name)).size).toBe(mistakes.length);
@@ -14,6 +25,16 @@ describe('mistakes compared with Simulink', () => {
 
   it.each(mistakes.map((item) => [item.name, item] as const))('%s: X-Bridges reports nothing without the mistake', (_, item) => {
     expect(runDiagram(item.good).diagnostics).toEqual([]);
+  });
+
+  it.each(Object.entries(SIMULINK))('%s: X-Bridges reports what Simulink reports', (name, [level, code]) => {
+    const report = runDiagram(mistakes.find((item) => item.name === name)!.bad);
+    expect(report.level).toBe(level);
+    expect(report.diagnostics.filter((entry) => entry.severity === level).map((entry) => entry.code)).toEqual([code]);
+  });
+
+  it('BlowUpFixed: stops at the time of Simulink, 1.1 s', () => {
+    expect(runDiagram(mistakes.find((item) => item.name === 'BlowUpFixed')!.bad).diagnostics.at(-1)!.message).toMatch(/at time 1\.1\d* is not finite/);
   });
 
   it('are in the script with what the engine reports now', () => {

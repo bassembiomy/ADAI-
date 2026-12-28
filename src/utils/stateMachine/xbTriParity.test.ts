@@ -168,6 +168,16 @@ const scenariosFor = (type: string): Scenario[] => {
     };
     return [{ name: 'r/y sines, enabled', spec, probes }];
   }
+  // Bitwise blocks take integers (a floating-point signal is a data type error in Simulink and on the canvas).
+  if (type.startsWith('Bitwise')) {
+    const whole = (sources: { type: string; params: Record<string, unknown> }[]): ModelSpec => ({
+      blocks: [{ id: 'b', type, params }, ...ins.flatMap((_, i) => [{ id: `s${i}`, ...sources[i] }, { id: `c${i}`, type: 'DATA_TYPE_CONVERSION', params: { output_type: 'int32' } }])],
+      wires: ins.flatMap((p, i) => [`s${i}.out -> c${i}.u`, `c${i}.y -> b.${p}`]),
+    });
+    const sine = (amp: number, freq: number) => ({ type: 'WaveformGen', params: { type: 'Sine', amp, freq, offset: 0, phase: 0 } });
+    return [{ name: 'constants 6 and 3', spec: whole([{ type: 'Constant', params: { value: 6 } }, { type: 'Constant', params: { value: 3 } }]), probes },
+      { name: 'sines as int32', spec: whole([sine(100, 1.3), sine(50, 0.7)]), probes }];
+  }
   const drive = (srcs: { type: string; params: Record<string, unknown> }[]): ModelSpec => ({
     blocks: [{ id: 'b', type, params }, ...ins.map((_, i) => ({ id: `s${i}`, ...srcs[Math.min(i, srcs.length - 1)] }))],
     wires: ins.map((p, i) => `s${i}.out -> b.${p}`),
@@ -197,7 +207,12 @@ const scenariosFor = (type: string): Scenario[] => {
     return m;
   };
   const is = shapesOf(type, 'in');
-  if (is.includes('vector')) out.push({ name: 'vector', spec: drive([{ type: 'Constant', params: { value: [0.5, -1.25, 2] } }]), probes, dims: dimsFor([3]) });
+  if (is.includes('vector')) {
+    const vector = drive([{ type: 'Constant', params: { value: [0.5, -1.25, 2] } }]);
+    // The input of a state space has one element for each column of B.
+    if (type === 'STATE_SPACE') vector.blocks[0].params = { ...params, B: [[1, 2, 3]], D: [[0, 0.5, 0]] };
+    out.push({ name: 'vector', spec: vector, probes, dims: dimsFor([3]) });
+  }
   if (is.includes('matrix')) out.push({ name: 'matrix', spec: drive([{ type: 'Constant', params: { value: [[1, 2], [3, 4.5]] } }]), probes, dims: dimsFor([2, 2]) });
   return out;
 };
