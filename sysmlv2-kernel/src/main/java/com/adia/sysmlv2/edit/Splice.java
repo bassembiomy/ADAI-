@@ -8,7 +8,7 @@ import com.adia.sysmlv2.model.LineEnds;
 import com.adia.sysmlv2.model.SourceFile;
 
 /** Replacement of a range of one file; all other text stays byte-identical. */
-record Splice(String file, int start, int end, String text) {
+public record Splice(String file, int start, int end, String text) {
 	static List<SourceFile> apply(List<SourceFile> files, List<Splice> splices) {
 		List<SourceFile> result = new ArrayList<>(files.size());
 		for (SourceFile file : files) {

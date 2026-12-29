@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Set;
 
 import com.adia.sysmlv2.model.Diagnostic;
+import com.adia.sysmlv2.model.Element;
 import com.adia.sysmlv2.model.Ref;
 import com.adia.sysmlv2.model.SourceFile;
 
@@ -89,6 +90,25 @@ abstract class ParserBase {
 		if (!at(s)) return false;
 		next();
 		return true;
+	}
+
+	/** Takes the word if it is next and records it as a clause of the element. */
+	protected boolean accept(Element e, String word, String clause) {
+		if (!at(word)) return false;
+		keyword(e, clause);
+		return true;
+	}
+
+	/** Takes the next token and records it as a clause of the element. */
+	protected Token keyword(Element e, String clause) {
+		Token t = next();
+		e.mark(clause, t.start(), t.end());
+		return t;
+	}
+
+	protected Token expect(Element e, String word, String clause) {
+		if (!at(word)) throw error("expected '" + word + "'");
+		return keyword(e, clause);
 	}
 
 	protected Token expect(String s) {

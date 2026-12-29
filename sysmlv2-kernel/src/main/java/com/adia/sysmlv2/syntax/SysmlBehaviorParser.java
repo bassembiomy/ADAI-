@@ -37,13 +37,15 @@ abstract class SysmlBehaviorParser extends SysmlDeclarationParser {
 	/* ---- control and action nodes ---- */
 
 	private void controlNode(Element owner, Prefix prefix) {
-		String metaclass = switch (next().text()) {
+		Token introducer = next();
+		String metaclass = switch (introducer.text()) {
 			case "fork" -> "ForkNode";
 			case "join" -> "JoinNode";
 			case "decide" -> "DecisionNode";
 			default -> "MergeNode";
 		};
 		Element e = create(metaclass, owner, prefix);
+		e.mark("keyword", introducer.start(), introducer.end());
 		usageDeclaration(e);
 		body(e);
 		finishElement(e);
@@ -68,48 +70,63 @@ abstract class SysmlBehaviorParser extends SysmlDeclarationParser {
 		e.metaclass = metaclass;
 		switch (word) {
 			case "accept" -> {
-				next();
 				acceptClause(e);
 				usageBody(e);
 			}
 			case "send" -> {
-				next();
 				sendClause(e);
 				usageBody(e);
 			}
 			case "assign" -> {
-				next();
 				assignmentClause(e);
 				usageBody(e);
 			}
 			case "if" -> {
-				next();
+				int from = next().start();
 				e.expression = expression();
+				e.mark("condition", from, lastEnd());
 				branches(e);
 			}
 			case "while", "loop" -> whileClause(e);
 			case "for" -> forClause(e);
 			default -> {
-				expect("terminate");
-				if (!at(";") && !at("{")) e.extraExpressions.add(expression());
+				expect(e, "terminate", "terminate");
+				if (!at(";") && !at("{")) {
+					int from = peek().start();
+					e.extraExpressions.add(expression());
+					e.mark("terminates", from, lastEnd());
+				}
 				usageBody(e);
 			}
 		}
 		finishElement(e);
 	}
 
+	/** Reads from the 'accept' keyword on. */
 	protected void acceptClause(Element e) {
+		int from = expect("accept").start();
 		if (atAny("when", "at", "after")) {
+			int word = peek().start();
 			String trigger = next().text();
 			Element.End end = new Element.End("trigger");
 			end.name = trigger;
 			end.expr = expression();
 			end.text = trigger + " " + file.text.substring(end.expr.start, end.expr.end);
+			end.start = word;
+			end.end = lastEnd();
 			e.ends.add(end);
 		} else {
 			payloadParameter(e);
 		}
-		if (accept("via")) e.extraExpressions.add(expression());
+		e.mark("accept", from, lastEnd());
+		via(e);
+	}
+
+	private void via(Element e) {
+		if (!at("via")) return;
+		int from = next().start();
+		e.extraExpressions.add(expression());
+		e.mark("via", from, lastEnd());
 	}
 
 	private void payloadParameter(Element e) {
@@ -128,62 +145,87 @@ abstract class SysmlBehaviorParser extends SysmlDeclarationParser {
 		Element.End end = new Element.End("trigger");
 		end.element = payload;
 		end.text = file.text.substring(payload.start, payload.end);
+		end.start = payload.start;
+		end.end = payload.end;
 		e.ends.add(end);
 	}
 
+	/** Reads from the 'send' keyword on. */
 	private void sendClause(Element e) {
+		int from = expect("send").start();
+		e.mark("send", from, lastEnd());
 		if (!atAny("via", "to", "{", ";")) {
 			Element.End item = new Element.End("item");
 			item.expr = expression();
+			item.start = item.expr.start;
+			item.end = lastEnd();
 			e.ends.add(item);
+			e.mark("sends", from, lastEnd());
 		}
-		if (accept("via")) e.extraExpressions.add(expression());
-		if (accept("to")) e.extraExpressions.add(expression());
+		via(e);
+		if (at("to")) {
+			int word = next().start();
+			e.extraExpressions.add(expression());
+			e.mark("to", word, lastEnd());
+		}
 	}
 
+	/** Reads from the 'assign' keyword on. */
 	private void assignmentClause(Element e) {
+		int from = expect("assign").start();
 		Element.End target = new Element.End("target");
 		target.expr = expression();
+		target.start = target.expr.start;
+		target.end = lastEnd();
 		e.ends.add(target);
-		expect(":=");
+		e.mark("assigned", from, lastEnd());
+		int becomes = expect(":=").start();
 		e.extraExpressions.add(expression());
+		e.mark("newValue", becomes, lastEnd());
 	}
 
 	/** Then-branch and optional else-branch of an if action. */
 	private void branches(Element e) {
 		actionBodyParameter(e);
-		if (!accept("else")) return;
+		if (!at("else")) return;
+		int from = next().start();
 		if (at("if")) actionNode(e, new Prefix(peek().start()), null);
 		else actionBodyParameter(e);
+		e.mark("else", from, lastEnd());
 	}
 
 	private void actionBodyParameter(Element owner) {
 		Element body = create("ActionUsage", owner, new Prefix(peek().start()));
-		if (accept("action")) usageDeclaration(body);
+		if (accept(body, "action", "keyword")) usageDeclaration(body);
 		block(body, this::member);
 		finishElement(body);
 	}
 
 	private void whileClause(Element e) {
-		if (accept("while")) {
+		if (at("while")) {
+			int from = next().start();
 			e.expression = expression();
+			e.mark("condition", from, lastEnd());
 		} else {
-			expect("loop");
+			expect(e, "loop", "loop");
 		}
 		actionBodyParameter(e);
-		if (accept("until")) {
+		if (at("until")) {
+			int from = next().start();
 			e.extraExpressions.add(expression());
 			expect(";");
+			e.mark("until", from, lastEnd());
 		}
 	}
 
 	private void forClause(Element e) {
-		expect("for");
+		expect(e, "for", "for");
 		Element variable = create("ReferenceUsage", e, new Prefix(peek().start()));
 		usageDeclaration(variable);
 		finishElement(variable);
-		expect("in");
+		int from = expect("in").start();
 		e.extraExpressions.add(expression());
+		e.mark("in", from, lastEnd());
 		actionBodyParameter(e);
 	}
 
@@ -191,31 +233,35 @@ abstract class SysmlBehaviorParser extends SysmlDeclarationParser {
 
 	/** 'if g then x' is a guarded succession; 'if g { }' an if action. */
 	private void conditional(Element owner, Prefix prefix) {
-		next();
+		int from = next().start();
 		Expr guard = expression();
+		Element.Mark written = new Element.Mark("guard", from, lastEnd());
 		if (at("then") || at("do")) {
-			guardedTransition(owner, prefix, guard);
+			guardedTransition(owner, prefix, guard).marks.add(written);
 		} else {
 			Element e = create("IfActionUsage", owner, prefix);
+			e.mark("condition", written.start(), written.end());
 			e.expression = guard;
 			branches(e);
 			finishElement(e);
 		}
 	}
 
-	private void guardedTransition(Element owner, Prefix prefix, Expr guard) {
+	private Element guardedTransition(Element owner, Prefix prefix, Expr guard) {
 		Element e = create("TransitionUsage", owner, prefix);
 		previousEnd(e, previousNode(owner, e));
 		guardEnd(e, guard);
-		if (accept("do")) effect(e);
+		if (at("do")) effect(e);
 		targetAndBody(e);
+		return e;
 	}
 
 	private void elseBranch(Element owner, Prefix prefix) {
-		next();
+		Token introducer = next();
 		Element e = create("TransitionUsage", owner, prefix);
 		previousEnd(e, previousNode(owner, e));
 		connectorEnd(e, "target");
+		e.mark("else", introducer.start(), lastEnd());
 		usageBody(e);
 		finishElement(e);
 	}
@@ -227,18 +273,20 @@ abstract class SysmlBehaviorParser extends SysmlDeclarationParser {
 	}
 
 	private void thenMember(Element owner, Prefix prefix) {
-		next();
+		int from = next().start();
 		Element previous = previousNode(owner, null);
 		Element e = create("SuccessionAsUsage", owner, prefix);
 		previousEnd(e, previous);
 		if (chainFollowedBy(";", "{", "[") || at("[")) {
 			connectorEnd(e, "target");
+			e.mark("then", from, lastEnd());
 			usageBody(e);
 			finishElement(e);
 			return;
 		}
 		// The target is declared inline: the succession ends where the declaration starts.
 		finishElement(e);
+		e.mark("then", from, lastEnd());
 		int first = owner.children.size();
 		member(owner);
 		if (owner.children.size() == first) throw error("expected the succession target");
@@ -248,34 +296,39 @@ abstract class SysmlBehaviorParser extends SysmlDeclarationParser {
 	}
 
 	private void firstMember(Element owner, Prefix prefix) {
-		next();
+		Token introducer = next();
 		if (chainFollowedBy(";", "{")) {
 			Element initial = create("Membership", owner, prefix);
 			initial.role = "initial";
 			initial.target = featureReference();
+			initial.mark("first", introducer.start(), lastEnd());
 			body(initial);
 			finishElement(initial);
 			return;
 		}
 		Element e = create("SuccessionAsUsage", owner, prefix);
+		e.mark("first", introducer.start(), introducer.end());
 		successionTail(e);
 	}
 
 	private void succession(Element owner, Prefix prefix) {
-		next();
-		if (accept("flow")) {
+		Token introducer = next();
+		if (at("flow")) {
+			int end = next().end();
 			Element flow = create("SuccessionFlowUsage", owner, prefix);
+			flow.mark("keyword", introducer.start(), end);
 			flowClause(flow);
 			return;
 		}
 		Element e = create("SuccessionAsUsage", owner, prefix);
+		e.mark("keyword", introducer.start(), introducer.end());
 		boolean declared = at("[") ? wordAfterMultiplicity("first")
 				: !chainFollowedBy("then", "if", "::>", "references");
 		if (declared) {
 			usageDeclaration(e);
-			expect("first");
+			expect(e, "first", "first");
 		} else {
-			accept("first");
+			accept(e, "first", "first");
 		}
 		successionTail(e);
 	}
@@ -283,12 +336,15 @@ abstract class SysmlBehaviorParser extends SysmlDeclarationParser {
 	/** Everything after 'first': source, optional guard, 'then', target. */
 	private void successionTail(Element e) {
 		connectorEnd(e, "source");
-		if (accept("if")) {
+		if (at("if")) {
+			int from = next().start();
 			e.metaclass = "TransitionUsage";
 			guardEnd(e, expression());
+			e.mark("guard", from, lastEnd());
 		}
-		expect("then");
+		int then = expect("then").start();
 		connectorEnd(e, "target");
+		e.mark("then", then, lastEnd());
 		usageBody(e);
 		finishElement(e);
 	}
@@ -299,8 +355,12 @@ abstract class SysmlBehaviorParser extends SysmlDeclarationParser {
 		} else {
 			usageDeclaration(e);
 			valuePart(e);
-			if (accept("of")) payload(e);
-			if (accept("from")) binaryEnds(e, "to");
+			if (at("of")) {
+				int from = next().start();
+				payload(e);
+				e.mark("of", from, lastEnd());
+			}
+			if (accept(e, "from", "from")) binaryEnds(e, "to");
 		}
 		usageBody(e);
 		finishElement(e);
@@ -322,19 +382,22 @@ abstract class SysmlBehaviorParser extends SysmlDeclarationParser {
 		Element.End item = new Element.End("item");
 		item.element = payload;
 		item.text = file.text.substring(payload.start, payload.end);
+		item.start = payload.start;
+		item.end = payload.end;
 		e.ends.add(item);
 	}
 
 	/* ---- transitions and state subactions ---- */
 
 	private void transition(Element owner, Prefix prefix) {
-		next();
+		Token introducer = next();
 		Element e = create("TransitionUsage", owner, prefix);
+		e.mark("keyword", introducer.start(), introducer.end());
 		if (declaresTransition()) {
 			usageDeclaration(e);
-			expect("first");
+			expect(e, "first", "first");
 		} else {
-			accept("first");
+			accept(e, "first", "first");
 		}
 		connectorEnd(e, "source");
 		transitionClauses(e);
@@ -346,9 +409,13 @@ abstract class SysmlBehaviorParser extends SysmlDeclarationParser {
 	}
 
 	private void transitionClauses(Element e) {
-		if (accept("accept")) acceptClause(e);
-		if (accept("if")) guardEnd(e, expression());
-		if (accept("do")) effect(e);
+		if (at("accept")) acceptClause(e);
+		if (at("if")) {
+			int from = next().start();
+			guardEnd(e, expression());
+			e.mark("guard", from, lastEnd());
+		}
+		if (at("do")) effect(e);
 		targetAndBody(e);
 	}
 
@@ -356,11 +423,15 @@ abstract class SysmlBehaviorParser extends SysmlDeclarationParser {
 		Element.End end = new Element.End("guard");
 		end.expr = guard;
 		end.text = file.text.substring(guard.start, guard.end);
+		end.start = guard.start;
+		end.end = guard.end;
 		e.ends.add(end);
 		e.expression = guard;
 	}
 
+	/** Reads from the 'do' keyword on. */
 	private void effect(Element e) {
+		int word = expect("do").start();
 		Element.End end = new Element.End("effect");
 		int from = peek().start();
 		if (atAny("send", "accept", "assign")) {
@@ -368,7 +439,7 @@ abstract class SysmlBehaviorParser extends SysmlDeclarationParser {
 			end.element = e.children.get(e.children.size() - 1);
 		} else if (at("action")) {
 			Element action = create("ActionUsage", e, new Prefix(peek().start()));
-			next();
+			keyword(action, "keyword");
 			usageDeclaration(action);
 			if (atAny("send", "accept", "assign")) actionNode(e, new Prefix(from), action);
 			else if (at("{")) usageBody(action);
@@ -376,7 +447,7 @@ abstract class SysmlBehaviorParser extends SysmlDeclarationParser {
 			end.element = action;
 		} else {
 			Element action = create("PerformActionUsage", e, new Prefix(from));
-			action.references.add(featureReference());
+			referenceTo(action);
 			specializationPart(action);
 			if (at("{")) usageBody(action);
 			finishElement(action);
@@ -384,12 +455,15 @@ abstract class SysmlBehaviorParser extends SysmlDeclarationParser {
 		}
 		end.element.role = "effect";
 		end.text = file.text.substring(from, lastEnd());
+		end.start = from;
+		end.end = lastEnd();
+		e.mark("effect", word, lastEnd());
 		e.ends.add(end);
 	}
 
 	/** A transition effect or state subaction written inline ends at the next clause, not at ';'. */
 	private void actionNodeWithoutBody(Element owner) {
-		String word = next().text();
+		String word = peek().text();
 		Element e = create(switch (word) {
 			case "send" -> "SendActionUsage";
 			case "accept" -> "AcceptActionUsage";
@@ -405,30 +479,32 @@ abstract class SysmlBehaviorParser extends SysmlDeclarationParser {
 	}
 
 	private void targetAndBody(Element e) {
-		expect("then");
+		int from = expect("then").start();
 		connectorEnd(e, "target");
+		e.mark("then", from, lastEnd());
 		usageBody(e);
 		finishElement(e);
 	}
 
 	private void stateSubaction(Element owner, Prefix prefix) {
 		if (!isStateBody(owner)) throw error("entry, do and exit belong in a state body");
-		prefix.role = next().text();
+		prefix.role = modifier(prefix, "role");
 		if (at(";") || at("then")) {
 			Element empty = create("ActionUsage", owner, prefix);
-			accept(";");
+			accept(empty, ";", "body");
 			finishElement(empty);
 		} else if (atAny("send", "accept", "assign")) {
 			actionNode(owner, prefix, null);
 		} else if (at("action")) {
-			next();
+			Token introducer = next();
 			Element e = create("ActionUsage", owner, prefix);
+			e.mark("keyword", introducer.start(), introducer.end());
 			usageDeclaration(e);
 			if (atAny("send", "accept", "assign")) actionNode(owner, prefix, e);
 			else usageCompletion(e);
 		} else {
 			Element e = create("PerformActionUsage", owner, prefix);
-			e.references.add(featureReference());
+			referenceTo(e);
 			specializationPart(e);
 			usageCompletion(e);
 		}

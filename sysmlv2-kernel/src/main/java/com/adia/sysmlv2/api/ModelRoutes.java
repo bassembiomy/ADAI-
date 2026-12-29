@@ -11,7 +11,9 @@ import com.adia.sysmlv2.edit.EditResult;
 import com.adia.sysmlv2.edit.LibraryExtract;
 import com.adia.sysmlv2.library.Library;
 import com.adia.sysmlv2.model.Element;
+import com.adia.sysmlv2.model.SourceFile;
 import com.adia.sysmlv2.resolve.Workspace;
+import com.adia.sysmlv2.resolve.WorkspaceCache;
 import com.adia.sysmlv2.validate.Advice;
 import com.adia.sysmlv2.validate.SyntaxRepairs;
 import com.adia.sysmlv2.validate.Validator;
@@ -23,7 +25,10 @@ final class ModelRoutes {
 	private final ElementView libraryView;
 	private final Map<String, Element> byId = new HashMap<>();
 
-	ModelRoutes(Library library) {
+	private final WorkspaceCache cache;
+
+	ModelRoutes(Library library, WorkspaceCache cache) {
+		this.cache = cache;
 		this.library = library;
 		this.editor = new EditEngine(library);
 		this.libraryView = new ElementView(library.elements());
@@ -96,6 +101,7 @@ final class ModelRoutes {
 		Map<String, Object> out = ElementView.object("files",
 				result.files().stream().map(f -> ElementView.object("path", f.path, "text", f.text)).toList());
 		out.putAll(analysis(result.workspace(), false));
+		cache.put(result.files(), result.workspace());
 		if (result.createdId() != null) out.put("createdId", result.createdId());
 		if (result.idMap() != null) out.put("idMap", result.idMap());
 		return out;
@@ -118,6 +124,10 @@ final class ModelRoutes {
 	private Object analyze(Request request) {
 		Map<?, ?> body = request.object();
 		boolean method = body.get("checks") instanceof List<?> checks && checks.contains("method");
-		return analysis(new Workspace(library, Request.files(body)), method);
+		List<SourceFile> files = Request.files(body);
+		Workspace workspace = new Workspace(library, files);
+		Map<String, Object> out = analysis(workspace, method);
+		cache.put(files, workspace);
+		return out;
 	}
 }

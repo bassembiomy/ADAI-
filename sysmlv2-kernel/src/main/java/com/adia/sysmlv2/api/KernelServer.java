@@ -9,6 +9,7 @@ import java.util.Map;
 import com.adia.sysmlv2.cm.Repository;
 import com.adia.sysmlv2.cm.Store;
 import com.adia.sysmlv2.library.Library;
+import com.adia.sysmlv2.resolve.WorkspaceCache;
 
 /** The kernel API on loopback, and on request a second, restricted listener for outside tools. */
 public final class KernelServer {
@@ -26,7 +27,9 @@ public final class KernelServer {
 	public KernelServer(int port, String token, Library library, Path data) throws IOException {
 		cm = new CmRoutes(library, new Repository(new Store(data)));
 		Router router = new Router();
-		new ModelRoutes(library).register(router);
+		WorkspaceCache cache = new WorkspaceCache(library);
+		new ModelRoutes(library, cache).register(router);
+		new FormRoutes(cache).register(router);
 		new TraceRoutes(library).register(router);
 		cm.register(router);
 		router.add("GET", "/adia/v1/external-access", r -> externalStatus(false));

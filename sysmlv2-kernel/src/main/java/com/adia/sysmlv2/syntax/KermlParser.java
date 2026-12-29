@@ -35,7 +35,7 @@ public final class KermlParser extends NamespaceParser {
 	@Override
 	protected void member(Element owner) {
 		Prefix prefix = new Prefix(peek().start());
-		prefix.visibility = visibility();
+		visibility(prefix);
 		prefixMetadata(prefix);
 		if (sharedMember(owner, prefix) || relationship(owner, prefix) || namespaceMember(owner, prefix)) return;
 		modifiers(prefix);
@@ -135,24 +135,24 @@ public final class KermlParser extends NamespaceParser {
 		int rank = 0;
 		while (true) {
 			rank = checkOrder(rank, modifierRank(peek().text()));
-			if (accept("member")) {
-				prefix.role = "member";
+			if (at("member")) {
+				prefix.role = modifier(prefix, "role");
 			} else if (atAny("in", "out", "inout")) {
-				prefix.direction = next().text();
-			} else if (accept("derived")) {
-				prefix.isDerived = true;
-			} else if (accept("abstract")) {
-				prefix.isAbstract = true;
-			} else if (accept("composite")) {
-				prefix.isComposite = true;
-			} else if (accept("portion")) {
-				prefix.isPortion = true;
-			} else if (accept("var")) {
-				prefix.isVariable = true;
-			} else if (accept("const")) {
-				prefix.isConstant = true;
-			} else if (accept("end")) {
-				prefix.isEnd = true;
+				prefix.direction = modifier(prefix, "direction");
+			} else if (at("derived")) {
+				prefix.isDerived = flag(prefix, "derived");
+			} else if (at("abstract")) {
+				prefix.isAbstract = flag(prefix, "abstract");
+			} else if (at("composite")) {
+				prefix.isComposite = flag(prefix, "composite");
+			} else if (at("portion")) {
+				prefix.isPortion = flag(prefix, "portion");
+			} else if (at("var")) {
+				prefix.isVariable = flag(prefix, "var");
+			} else if (at("const")) {
+				prefix.isConstant = flag(prefix, "constant");
+			} else if (at("end")) {
+				prefix.isEnd = flag(prefix, "end");
 			} else if (at("#") && !peek(1).is("(")) {
 				prefixMetadata(prefix);
 			} else {
@@ -162,9 +162,14 @@ public final class KermlParser extends NamespaceParser {
 		}
 	}
 
+	private boolean flag(Prefix prefix, String clause) {
+		modifier(prefix, clause);
+		return true;
+	}
+
 	private void keywordMember(Element owner, Prefix prefix) {
 		if (at("return")) {
-			next();
+			modifier(prefix, "role");
 			prefix.role = "return";
 			prefix.direction = "out";
 			prefix.any = true;
@@ -205,9 +210,14 @@ public final class KermlParser extends NamespaceParser {
 	}
 
 	private void type(Element owner, Prefix prefix, String metaclass) {
-		boolean isAssociation = next().text().equals("assoc");
-		if (isAssociation && accept("struct")) metaclass = "AssociationStructure";
+		Token word = next();
+		int end = word.end();
+		if (word.is("assoc") && at("struct")) {
+			end = next().end();
+			metaclass = "AssociationStructure";
+		}
 		Element e = create(metaclass, owner, prefix);
+		e.mark("keyword", word.start(), end);
 		e.isSufficient = accept("all");
 		identification(e);
 		if (at("[")) e.multiplicity = multiplicity();
@@ -269,10 +279,15 @@ public final class KermlParser extends NamespaceParser {
 	}
 
 	private void keywordFeature(Element owner, Prefix prefix, String word) {
-		next();
+		Token introducer = next();
+		int end = introducer.end();
 		String metaclass = FEATURES.get(word);
-		if (word.equals("succession") && accept("flow")) metaclass = "SuccessionFlow";
+		if (word.equals("succession") && at("flow")) {
+			end = next().end();
+			metaclass = "SuccessionFlow";
+		}
 		Element e = create(metaclass, owner, prefix);
+		e.mark("keyword", introducer.start(), end);
 		if (word.equals("inv")) {
 			if (accept("false")) e.isNegated = true;
 			else accept("true");
@@ -306,6 +321,7 @@ public final class KermlParser extends NamespaceParser {
 	}
 
 	private void end(Element e, String role) {
+		int from = peek().start();
 		Element.Multiplicity multiplicity = at("[") ? multiplicity() : null;
 		String name = null;
 		if (atName() && (peek(1).is("::>") || peek(1).is("references"))) {
@@ -315,6 +331,8 @@ public final class KermlParser extends NamespaceParser {
 		Element.End end = addEnd(e, role, featureReference());
 		end.name = name;
 		end.multiplicity = at("[") && multiplicity == null ? multiplicity() : multiplicity;
+		end.start = from;
+		end.end = lastEnd();
 	}
 
 	private void connector(Element e) {

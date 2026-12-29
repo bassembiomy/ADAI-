@@ -83,12 +83,13 @@ abstract class NamespaceParser extends ExpressionParser {
 	}
 
 	protected void body(Element e, Consumer<Element> item) {
-		if (accept(";")) return;
+		if (accept(e, ";", "body")) return;
 		if (!at("{")) throw error("expected ';' or '{'");
 		block(e, item);
 	}
 
 	protected void block(Element e, Consumer<Element> item) {
+		int from = peek().start();
 		expect("{");
 		e.bodyStart = lastEnd();
 		enter();
@@ -96,6 +97,7 @@ abstract class NamespaceParser extends ExpressionParser {
 		e.bodyEnd = peek().start();
 		leave();
 		expect("}");
+		e.mark("body", from, lastEnd());
 	}
 
 	protected Element create(String metaclass, Element owner, Prefix prefix) {
@@ -104,8 +106,11 @@ abstract class NamespaceParser extends ExpressionParser {
 		e.end = prefix.start;
 		prefix.applyTo(e);
 		owner.add(e);
-		for (Ref type : prefix.metadata) {
+		for (int i = 0; i < prefix.metadata.size(); i++) {
+			Ref type = prefix.metadata.get(i);
 			Element annotation = new Element("MetadataUsage");
+			e.mark("keywords", prefix.hashes.get(i), type.end());
+			annotation.mark("keywords", prefix.hashes.get(i), type.end());
 			annotation.start = type.start();
 			annotation.end = type.end();
 			annotation.types.add(type);
@@ -137,10 +142,24 @@ abstract class NamespaceParser extends ExpressionParser {
 		return atAny("public", "private", "protected") ? next().text() : null;
 	}
 
+	protected void visibility(Prefix prefix) {
+		if (!atAny("public", "private", "protected")) return;
+		Token t = next();
+		prefix.visibility = t.text();
+		prefix.marks.add(new Element.Mark("visibility", t.start(), t.end()));
+	}
+
+	/** Takes a prefix keyword and records it. */
+	protected String modifier(Prefix prefix, String clause) {
+		Token t = next();
+		prefix.marks.add(new Element.Mark(clause, t.start(), t.end()));
+		return t.text();
+	}
+
 	/** Reads '#Type' extension prefixes. */
 	protected void prefixMetadata(Prefix prefix) {
 		while (at("#") && !peek(1).is("(")) {
-			next();
+			prefix.hashes.add(next().start());
 			prefix.metadata.add(qualifiedName());
 			prefix.any = true;
 		}
@@ -148,15 +167,16 @@ abstract class NamespaceParser extends ExpressionParser {
 
 	protected void identification(Element e) {
 		if (at("<")) {
-			next();
+			int from = next().start();
 			Token shortName = expectName();
 			e.declaredShortName = nameOf(shortName);
 			e.shortNameStart = shortName.start();
 			e.shortNameEnd = shortName.end();
 			expect(">");
+			e.mark("shortName", from, lastEnd());
 		}
 		if (atName()) {
-			Token name = next();
+			Token name = keyword(e, "name");
 			e.declaredName = nameOf(name);
 			e.nameStart = name.start();
 			e.nameEnd = name.end();
@@ -179,23 +199,27 @@ abstract class NamespaceParser extends ExpressionParser {
 	}
 
 	private void packageMember(Element owner, Prefix prefix) {
-		boolean standard = accept("standard");
-		boolean library = accept("library");
+		Element written = new Element("Package");
+		boolean standard = accept(written, "standard", "standard");
+		boolean library = accept(written, "library", "library");
 		if (standard && !library) throw error("expected 'library'");
 		prefixMetadata(prefix);
-		expect("package");
+		expect(written, "package", "keyword");
 		Element e = create(library ? "LibraryPackage" : "Package", owner, prefix);
+		e.marks.addAll(written.marks);
+		e.isStandard = standard;
 		identification(e);
 		body(e);
 		finishElement(e);
 	}
 
 	protected void importMember(Element owner, Prefix prefix, String kind) {
-		next();
+		Token introducer = next();
 		Element e = create(kind, owner, prefix);
+		e.mark("keyword", introducer.start(), introducer.end());
 		// Imports are private unless stated; expose is the opposite of a public re-export.
 		e.visibility = prefix.visibility == null ? "private" : prefix.visibility;
-		e.importAll = accept("all");
+		e.importAll = accept(e, "all", "importAll");
 		Ref ref = new Ref();
 		if (at("$")) {
 			next();
@@ -205,31 +229,37 @@ abstract class NamespaceParser extends ExpressionParser {
 		appendQualified(ref, false);
 		e.target = finish(ref);
 		if (at("::") && peek(1).is("*")) {
-			next();
+			int from = next().start();
 			next();
 			e.importNamespace = true;
+			e.mark("namespace", from, lastEnd());
 		}
 		if (at("::") && peek(1).is("**")) {
-			next();
+			int from = next().start();
 			next();
 			e.importRecursive = true;
+			e.mark("recursive", from, lastEnd());
 		}
+		e.mark("target", e.target.start(), lastEnd());
 		e.metaclass = (e.importNamespace ? "Namespace" : "Membership") + kind;
 		while (at("[")) {
-			next();
+			int from = next().start();
 			e.extraExpressions.add(expression());
 			expect("]");
+			e.mark("filter", from, lastEnd());
 		}
 		body(e);
 		finishElement(e);
 	}
 
 	private void aliasMember(Element owner, Prefix prefix) {
-		next();
+		Token introducer = next();
 		Element e = create("Membership", owner, prefix);
+		e.mark("keyword", introducer.start(), introducer.end());
 		identification(e);
-		expect("for");
+		int from = expect("for").start();
 		e.target = qualifiedName();
+		e.mark("for", from, lastEnd());
 		body(e);
 		finishElement(e);
 	}
@@ -237,24 +267,37 @@ abstract class NamespaceParser extends ExpressionParser {
 	private void comment(Element owner, Prefix prefix) {
 		boolean documentation = at("doc");
 		Element e = create(documentation ? "Documentation" : "Comment", owner, prefix);
-		if (accept("comment") || accept("doc")) {
+		if (accept(e, "comment", "keyword") || accept(e, "doc", "keyword")) {
 			if (raw().kind() != Token.Kind.COMMENT) identification(e);
-			if (!documentation && raw().kind() != Token.Kind.COMMENT && accept("about")) {
-				do e.otherRefs.add(featureReference());
-				while (accept(","));
-			}
+			if (!documentation && raw().kind() != Token.Kind.COMMENT) about(e);
 		}
-		if (accept("locale")) {
+		if (at("locale")) {
+			int from = next().start();
 			if (peek().kind() != Token.Kind.STRING) throw error("expected a locale string");
 			e.language = Lexer.unquote(next().text());
+			e.mark("locale", from, lastEnd());
 		}
 		commentBody(e);
 		finishElement(e);
 	}
 
+	/** 'about a, b', after which a comment or a metadata usage names what it annotates. */
+	private void about(Element e) {
+		if (!at("about")) return;
+		int from = next().start();
+		do {
+			Ref ref = featureReference();
+			e.otherRefs.add(ref);
+			e.about.add(ref);
+		} while (accept(","));
+		e.mark("about", from, lastEnd());
+	}
+
 	private void commentBody(Element e) {
 		if (raw().kind() != Token.Kind.COMMENT) throw error("expected a comment body");
-		e.body = nextRaw().text();
+		Token t = nextRaw();
+		e.body = t.text();
+		e.mark("text", t.start(), t.end());
 	}
 
 	private void bareComment(Element owner) {
@@ -263,32 +306,39 @@ abstract class NamespaceParser extends ExpressionParser {
 		e.start = t.start();
 		e.end = t.end();
 		e.body = t.text();
+		e.mark("text", t.start(), t.end());
 		owner.add(e);
 		nextRaw();
 	}
 
 	private void textualRepresentation(Element owner, Prefix prefix) {
 		Element e = create("TextualRepresentation", owner, prefix);
-		if (accept("rep")) identification(e);
-		expect("language");
+		if (accept(e, "rep", "keyword")) identification(e);
+		int from = expect("language").start();
 		if (peek().kind() != Token.Kind.STRING) throw error("expected a language string");
 		e.language = Lexer.unquote(next().text());
+		e.mark("language", from, lastEnd());
 		commentBody(e);
 		finishElement(e);
 	}
 
 	private void dependency(Element owner, Prefix prefix) {
-		next();
+		Token introducer = next();
 		Element e = create("Dependency", owner, prefix);
+		e.mark("keyword", introducer.start(), introducer.end());
+		int from = -1;
 		if (at("<") || at("from") || (atName() && peek(1).is("from"))) {
 			identification(e);
-			expect("from");
+			from = expect("from").start();
 		}
+		if (from < 0) from = peek().start();
 		do addEnd(e, "source", featureReference());
 		while (accept(","));
-		expect("to");
+		e.mark("from", from, lastEnd());
+		int to = expect("to").start();
 		do addEnd(e, "target", featureReference());
 		while (accept(","));
+		e.mark("to", to, lastEnd());
 		body(e);
 		finishElement(e);
 	}
@@ -296,35 +346,40 @@ abstract class NamespaceParser extends ExpressionParser {
 	protected Element.End addEnd(Element e, String role, Ref ref) {
 		Element.End end = new Element.End(role);
 		end.ref = ref;
+		end.start = ref.start();
+		end.end = ref.end();
 		e.ends.add(end);
 		return end;
 	}
 
 	private void filter(Element owner, Prefix prefix) {
-		next();
+		Token introducer = next();
 		Element e = create("ElementFilterMembership", owner, prefix);
 		e.role = "filter";
 		e.expression = expression();
+		e.mark("condition", introducer.start(), lastEnd());
 		expect(";");
 		finishElement(e);
 	}
 
 	/** 'metadata' or '@' annotation usage, shared apart from the metaclass of the usage. */
 	protected void metadataUsage(Element owner, Prefix prefix, String metaclass) {
-		next();
+		Token introducer = next();
 		Element e = create(metaclass, owner, prefix);
+		e.mark("keyword", introducer.start(), introducer.end());
 		if (at("<") || (atName() && (peek(1).is(":") || peek(1).is("defined") || peek(1).is("typed")))) {
 			identification(e);
+		}
+		int from = peek().start();
+		if (e.declaredName != null || e.declaredShortName != null) {
 			if (!accept(":")) {
 				if (!accept("defined") && !accept("typed")) throw error("expected ':'");
 				expect("by");
 			}
 		}
 		e.types.add(qualifiedName());
-		if (accept("about")) {
-			do e.otherRefs.add(featureReference());
-			while (accept(","));
-		}
+		e.mark("typedBy", from, lastEnd());
+		about(e);
 		body(e, this::metadataMember);
 		implicitRedefinitions(e);
 		finishElement(e);
@@ -367,9 +422,12 @@ abstract class NamespaceParser extends ExpressionParser {
 	}
 
 	protected boolean specializationClause(Element e) {
+		int from = peek().start();
+		String clause;
 		if (at("[")) {
 			if (e.multiplicity != null) throw error("a second multiplicity is not allowed");
 			e.multiplicity = multiplicity();
+			clause = "multiplicity";
 		} else if (at(":") || at("defined") || at("typed")) {
 			if (!accept(":")) {
 				next();
@@ -377,22 +435,39 @@ abstract class NamespaceParser extends ExpressionParser {
 			}
 			do e.types.add(typeReference());
 			while (accept(","));
+			clause = "typedBy";
 		} else if (accept(":>") || accept("subsets")) {
 			referenceList(e.specializes);
+			clause = "specializes";
 		} else if (accept(":>>") || accept("redefines")) {
 			referenceList(e.redefines);
+			clause = "redefines";
 		} else if (accept("::>") || accept("references")) {
 			e.references.add(featureReference());
+			clause = "references";
 		} else if (accept("=>") || accept("crosses")) {
-			e.otherRefs.add(featureReference());
+			Ref crossed = featureReference();
+			e.otherRefs.add(crossed);
+			e.crosses.add(crossed);
+			clause = "crosses";
 		} else if (accept("ordered")) {
 			e.isOrdered = true;
+			clause = "ordered";
 		} else if (accept("nonunique")) {
 			e.isNonunique = true;
+			clause = "nonunique";
 		} else {
 			return false;
 		}
+		e.mark(clause, from, lastEnd());
 		return true;
+	}
+
+	/** A feature named without a keyword, as in 'perform a.b'. */
+	protected void referenceTo(Element e) {
+		int from = peek().start();
+		e.references.add(featureReference());
+		e.mark("references", from, lastEnd());
 	}
 
 	protected void referenceList(List<Ref> into) {
@@ -425,10 +500,13 @@ abstract class NamespaceParser extends ExpressionParser {
 		if (isDefault) next();
 		String operator = atAny("=", ":=") ? next().text() : null;
 		value.kind = isDefault ? "default" : operator;
+		value.isDefault = isDefault;
+		value.operator = operator;
 		value.expr = expression();
 		value.end = lastEnd();
 		value.text = file.text.substring(value.expr.start, value.end);
 		e.value = value;
+		e.mark("value", value.start, value.end);
 	}
 
 	/** True if the token following the multiplicity that starts here is {@code word}. */

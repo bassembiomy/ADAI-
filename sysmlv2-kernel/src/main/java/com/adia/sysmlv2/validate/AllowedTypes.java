@@ -6,7 +6,7 @@ import java.util.Map;
 import java.util.Set;
 
 /** For each usage metaclass, the definitions of which at least one must type it. */
-final class AllowedTypes {
+public final class AllowedTypes {
 	private static final Map<String, Set<String>> ALLOWED = new HashMap<>();
 
 	private static Set<String> set(String... names) {
@@ -74,7 +74,7 @@ final class AllowedTypes {
 	private AllowedTypes() {
 	}
 
-	static Set<String> of(String metaclass) {
+	public static Set<String> of(String metaclass) {
 		return ALLOWED.get(metaclass);
 	}
 }

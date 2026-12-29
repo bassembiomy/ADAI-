@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import com.adia.sysmlv2.edit.fields.Writers;
 import com.adia.sysmlv2.model.Element;
 import com.adia.sysmlv2.model.Ref;
 
@@ -45,8 +46,15 @@ final class SetOp {
 			case "abstract" -> commit(abstractness(raw));
 			case "reference" -> commit(referential(raw));
 			case "expression" -> commit(expression(string(raw)));
-			default -> throw Edits.invalid("unknown field '" + field + "'");
+			default -> registered(field, raw);
 		};
+	}
+
+	/** Fields written by one of the writer classes in {@code edit.fields}. */
+	private EditResult registered(String field, Object raw) {
+		FieldWriter writer = Writers.of(field);
+		if (writer == null) throw Edits.invalid("unknown field '" + field + "'");
+		return commit(writer.write(new FieldEdit(context, element, field, raw)));
 	}
 
 	/** Field values are text; null clears; booleans and numbers are taken literally. */
@@ -103,29 +111,12 @@ final class SetOp {
 		return one(open, close, Fragments.comment(doc).replace("\n", "\n" + indent));
 	}
 
-	/** Position just before the body or the terminating semicolon. */
-	private int headEnd() {
-		int at = element.bodyStart >= 0 ? element.bodyStart - 1 : element.end - 1;
-		if (at < 0 || text.charAt(at) != '{' && text.charAt(at) != ';') {
-			throw Edits.invalid("this element cannot take that property");
-		}
-		return at;
-	}
-
 	private List<Splice> value(String value) {
 		Element.FeatureValue current = element.value;
 		if (value.isEmpty()) {
 			return current == null ? List.of() : List.of(erase(current.start, current.end));
 		}
-		String expression = new Fragments(file).expression(value);
-		if (current != null) {
-			String operator = current.kind.equals("default") ? "default = " : current.kind + " ";
-			return one(current.start, current.end, operator + expression);
-		}
-		int at = headEnd();
-		boolean spaced = at > 0 && text.charAt(at - 1) == ' ';
-		if (element.bodyStart >= 0) return one(at, at, (spaced ? "" : " ") + "= " + expression + " ");
-		return one(at, at, " = " + expression);
+		return List.of(Places.value(element, new Fragments(file).expression(value)));
 	}
 
 	private List<Splice> multiplicity(String value) {
@@ -187,22 +178,11 @@ final class SetOp {
 	}
 
 	private List<Splice> expression(String value) {
-		Element holder = element;
-		if (element.expression == null) {
-			holder = element.children.stream().filter(c -> "require".equals(c.role) && c.expression != null)
-					.findFirst().orElse(null);
-		}
-		if (value.isEmpty()) {
-			if (holder == null) return List.of();
-			return holder == element ? List.of(erase(holder.expression.start, holder.expression.end))
-					: List.of(Layout.removal(holder));
-		}
-		String written = new Fragments(file).expression(value);
-		if (holder != null) return one(holder.expression.start, holder.expression.end, written);
-		boolean requirement = element.metaclass.contains("Requirement") || element.metaclass.startsWith("Concern")
-				|| element.metaclass.startsWith("Viewpoint");
-		String member = requirement ? "require constraint { " + written + " }" : written;
-		return List.of(Layout.into(element, member, false).splice());
+		if (!value.isEmpty()) return List.of(Places.expression(element, new Fragments(file).expression(value)));
+		Element holder = Places.holder(element);
+		if (holder == null) return List.of();
+		return holder == element ? List.of(erase(holder.expression.start, holder.expression.end))
+				: List.of(Layout.removal(holder));
 	}
 
 	/* ---- typing, specialization, redefinition ---- */
@@ -268,7 +248,7 @@ final class SetOp {
 		if (element.bodyStart >= 0) {
 			splices = one(element.bodyStart, element.bodyEnd, body);
 		} else {
-			int at = headEnd();
+			int at = Places.headEnd(element);
 			splices = one(at, at + 1, " {" + body + "}");
 		}
 		Snapshot after = context.apply(splices);
