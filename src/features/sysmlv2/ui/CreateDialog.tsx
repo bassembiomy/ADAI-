@@ -125,7 +125,7 @@ export function CreateDialog({ kind, ownerId, preset, store, onClose, onCreated 
                         {owners.map(element => <option key={element.id} value={element.id}>{isPackage(element) ? 'package ' : ''}{referenceName(element, byId)}</option>)}
                     </select>
                 </label>
-                {takesType && <TypePicker label="Defined by" value={type} store={store} onCommit={setType} onDraft={setType} testId="v2-create-type" />}
+                {takesType && <TypePicker label="Defined by" value={type} store={store} onCommit={setType} onDraft={setType} testId="v2-create-type" scope={byId.get(owner) ?? null} metaclass={kind.metaclass} />}
                 {takesType && unknownType && (
                     <label className="v2-check"><input type="checkbox" data-testid="v2-create-definition" checked={withDefinition} onChange={event => setWithDefinition(event.target.checked)} />
                         {' '}The model has no {type.trim()}: create «{definitionKind!.keyword}» {type.trim()} too</label>

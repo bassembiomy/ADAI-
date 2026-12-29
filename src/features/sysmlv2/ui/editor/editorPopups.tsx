@@ -8,17 +8,19 @@ import type { Completion } from './completion';
 /** A place in the window: below `bottom`, or above `top` when there is more room. */
 export interface Anchor { left: number; top: number; bottom: number }
 
-function usePlacement(anchor: () => Anchor | null) {
+export function usePlacement(anchor: () => Anchor | null) {
     const ref = useRef<HTMLDivElement>(null);
     useLayoutEffect(() => {
         const node = ref.current;
         const at = anchor();
         if (!node || !at) return;
+        const scrolled = node.scrollTop;
         node.style.maxHeight = '';
         const below = window.innerHeight - at.bottom - 8, above = at.top - 8;
         const up = node.offsetHeight > below && above > below;
         const height = Math.min(node.offsetHeight, up ? above : below);
         if (node.offsetHeight > height) node.style.maxHeight = `${height}px`;
+        node.scrollTop = scrolled;
         const left = Math.max(8, Math.min(at.left, window.innerWidth - node.offsetWidth - 8));
         const top = up ? at.top - height - 2 : at.bottom + 2;
         node.style.left = `${left}px`;

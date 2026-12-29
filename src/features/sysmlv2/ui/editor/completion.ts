@@ -2,6 +2,7 @@
 import type { KernelElement, KindInfo } from '../../client/types';
 import { childrenOf, isDefinition, isPackage } from '../model';
 import { commonFor, offeredKinds } from '../offers';
+import { ATTRIBUTES, ITEMS, SCALARS, TYPES } from '../typeRules';
 import { conforms, generals, importsAll, indexOf, isFeature, members, nameAt, scopeAt, written, type Scope } from './completionScope';
 import { placeAt, plainName, STEMS, type Place, type Token } from './completionText';
 import { languageOf } from './syntax';
@@ -33,7 +34,7 @@ interface Candidate {
 interface Found { candidates: Candidate[]; libraryQuery?: string; fromLibrary?: (element: KernelElement) => string | null }
 
 /** 0: starts the name; 1: starts a word inside it or its initials; 2: letters in order; null: no match. */
-function match(word: string, name: string): number | null {
+export function match(word: string, name: string): number | null {
     const typed = word.toLowerCase();
     const lower = name.toLowerCase();
     if (lower.startsWith(typed)) return 0;
@@ -66,26 +67,6 @@ const nearness = (element: KernelElement, scope: Scope) => scope.distance.get(el
 
 /* ---- typing ---- */
 
-const CONNECTIONS = ['ConnectionDefinition', 'InterfaceDefinition', 'AllocationDefinition', 'FlowDefinition'];
-const PARTS = ['PartDefinition', 'ViewDefinition', 'RenderingDefinition', ...CONNECTIONS];
-const ITEMS = ['ItemDefinition', 'MetadataDefinition', 'PortDefinition', ...PARTS];
-const CASES = ['CaseDefinition', 'AnalysisCaseDefinition', 'VerificationCaseDefinition', 'UseCaseDefinition'];
-const ACTIONS = ['ActionDefinition', 'StateDefinition', 'CalculationDefinition', 'FlowDefinition', ...CASES];
-const REQUIREMENTS = ['RequirementDefinition', 'ConcernDefinition', 'ViewpointDefinition'];
-const ATTRIBUTES = ['AttributeDefinition', 'EnumerationDefinition', 'DataType'];
-/** The definitions that may type a usage (the kernel's AllowedTypes). */
-const TYPES: Record<string, string[]> = {
-    attribute: ATTRIBUTES, enum: ['EnumerationDefinition'], occurrence: ['OccurrenceDefinition', ...ITEMS], item: ITEMS,
-    part: PARTS, port: ['PortDefinition'], connection: CONNECTIONS, interface: ['InterfaceDefinition'],
-    allocation: ['AllocationDefinition'], flow: ['FlowDefinition', 'ConnectionDefinition'], action: ACTIONS, perform: ACTIONS,
-    state: ['StateDefinition'], exhibit: ['StateDefinition'], constraint: ['ConstraintDefinition', ...REQUIREMENTS],
-    requirement: REQUIREMENTS, objective: REQUIREMENTS, concern: ['ConcernDefinition'], calc: ['CalculationDefinition', ...CASES],
-    case: CASES, analysis: ['AnalysisCaseDefinition'], verification: ['VerificationCaseDefinition'],
-    view: ['ViewDefinition'], viewpoint: ['ViewpointDefinition'], rendering: ['RenderingDefinition'],
-    metadata: ['MetadataDefinition'], actor: PARTS, stakeholder: PARTS, subject: ITEMS,
-};
-
-const SCALARS = ['Real', 'Integer', 'Boolean', 'String', 'Natural'];
 const UNITS: Record<string, string> = {
     mm: 'millimetre', cm: 'centimetre', m: 'metre', km: 'kilometre', g: 'gram', kg: 'kilogram', s: 'second', min: 'minute',
     h: 'hour', A: 'ampere', V: 'volt', W: 'watt', kW: 'kilowatt', N: 'newton', Pa: 'pascal', K: 'kelvin', '°C': 'degree Celsius',

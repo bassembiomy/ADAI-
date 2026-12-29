@@ -87,6 +87,7 @@ export function Inspector({ store: injected, ...host }: SysmlV2HostProps & { sto
     const list = (field: SetField) => (text: string) => set(field, nameList(text));
     const note = entry.shape === 'note';
     const definition = isDefinition(element);
+    const owner = byId.get(element.ownerId ?? '') ?? null;
     const requirement = /^(Requirement|Concern)(Definition|Usage)$/.test(element['@type']);
     const verification = /^VerificationCase/.test(element['@type']);
     const children = childrenOf(element, byId);
@@ -116,9 +117,9 @@ export function Inspector({ store: injected, ...host }: SysmlV2HostProps & { sto
 
             {!note && !isPackage(element) && (
                 <>
-                    {!definition && <TypePicker label="Defined by" value={names(element.types)} store={store} onCommit={list('typedBy')} testId="v2-field-type" from={element} />}
-                    <TypePicker label={definition ? 'Specializes' : 'Subsets'} value={names(element.specializes)} store={store} onCommit={list('specializes')} accepts={definition ? isDefinition : isUsageType} from={definition ? element : undefined} />
-                    {!definition && <TypePicker label="Redefines" value={names(element.redefines)} store={store} onCommit={list('redefines')} accepts={isUsageType} />}
+                    {!definition && <TypePicker label="Defined by" value={names(element.types)} store={store} onCommit={list('typedBy')} testId="v2-field-type" from={element} scope={owner} metaclass={element['@type']} />}
+                    <TypePicker label={definition ? 'Specializes' : 'Subsets'} value={names(element.specializes)} store={store} onCommit={list('specializes')} accepts={definition ? undefined : isUsageType} from={definition ? element : undefined} scope={owner} metaclass={element['@type']} />
+                    {!definition && <TypePicker label="Redefines" value={names(element.redefines)} store={store} onCommit={list('redefines')} accepts={isUsageType} scope={owner} />}
                     {!definition && <Field label="Multiplicity" value={element.multiplicity ?? ''} onCommit={value => set('multiplicity', value)} />}
                     {!definition && <Field label="Value" value={element.value?.text ?? ''} onCommit={value => set('value', value)} />}
                     {/Constraint|Calculation|Expression|Invariant/.test(element['@type']) && <Field label="Expression" multiline value={element.expression ?? ''} onCommit={value => set('expression', value)} />}
@@ -168,7 +169,7 @@ export function Inspector({ store: injected, ...host }: SysmlV2HostProps & { sto
                     <Field label="Statement" testId="v2-field-statement" multiline value={element.doc ?? ''} onCommit={value => set('doc', value)} />
                     {!/\bshall\b/i.test(element.doc ?? '') && <small className="v2-warning">A requirement statement uses “shall”.</small>}
                     {subject ? <p className="v2-line">subject {displayName(subject, byId)} : {names(subject.types)}</p> : (
-                        <TypePicker label="Subject type" value="" store={store} from={element} testId="v2-subject-type" onCommit={type => { if (type) void append(`subject subj : ${type};`); }} />
+                        <TypePicker label="Subject type" value="" store={store} from={element} scope={element} metaclass="ItemUsage" testId="v2-subject-type" onCommit={type => { if (type) void append(`subject subj : ${type};`); }} />
                     )}
                     {(['assume', 'require'] as const).map(role => {
                         const draft = role === 'assume' ? assume : require;

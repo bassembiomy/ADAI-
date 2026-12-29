@@ -180,6 +180,16 @@ export const SYSML_V2_PAGES: Record<string, HelpTopic> = {
     [
       sec('save', 'Save a package as a library', 'A library is a package that other projects can use.', { steps: ['Right-click the package and choose **Save as library…**.', 'Give a version and a description, then choose **Save**.'], note: 'Nothing is saved when the package refers to something outside it. The message says what; move it into the package or into a library of its own.' }),
       sec('use', 'Use a library', 'On the **Libraries** tab choose **Use** under **My libraries**. The model holds a copy of that version, so it opens on any computer. **Update** appears when there is a newer one. **Remove** first tells you what the model would lose.'),
+      sec('choose', 'Choose a definition from a library', 'Select an element and choose **Choose** beside **Defined by** in the properties. The list has one group for each library, with what is inside it. The dialog of a new element has the same list.', {
+        table: table(['Group', 'Holds'], [
+          ['A package of the model', 'Your own definitions'],
+          ['A library you use, with its version', 'The definitions of that library'],
+          ['An imported standard library, such as ISQ', 'Its definitions, in sections such as ISQBase and ISQMechanics'],
+          ['Basic types', 'Real, Integer, Boolean, String and others, for attributes'],
+          ['A library with **Use in this model**', 'A library kept on this computer that the model does not use yet'],
+        ]),
+        note: 'Only definitions that fit the element are offered. Type to search; standard libraries that are not imported are searched too. The name is written short where its library is imported, otherwise in full.',
+      }),
       sec('change', 'Change a library', 'Choose **Open for editing**, change it and save it with a new version. Models keep the old version until you update them.'),
       sec('share', 'Share with your team', 'Your libraries are `.kpar` files in one folder. **Change folder…** can point to a shared drive. **Export** and **Import a file…** exchange single files; `.sysml` and `.kerml` files can be imported too.'),
       sec('standard', 'Standard libraries', 'Search by name or content, for example "watt hour". Pick a package under **Import into** and choose **Import into model**. ADIA adds the import statement:', { code: 'private import SI::*;' }),

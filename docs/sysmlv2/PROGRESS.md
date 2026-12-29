@@ -183,3 +183,7 @@
   Code in `src/features/sysmlv2/ui/editor/`. Fixed in the kernel: an unfinished `import ;` beside another import ended the analysis with an error 500.
   Acceptance: language.acceptance.test.ts, codeEditor.acceptance.test.tsx, kernelEditor.acceptance.test.ts, tests/e2e/sysmlv2/textEditor.acceptance.spec.ts.
   Limits: part definitions of the standard library are not predicted behind `:`; following words such as `by` and `to` are not predicted.
+- 2026-12-29, user request: imported and own libraries are shown where a definition is assigned (plan docs/superpowers/plans/2026-12-29-sysmlv2-definition-chooser.md).
+  `TypePicker` opens a list with one folding group for each library; `typeChoices.ts` finds the choices and how each is written. Libraries of the shelf can be
+  taken into the model from the list. Acceptance: kernelTypeChoices.acceptance.test.ts, tests/e2e/sysmlv2/definitionChooser.acceptance.spec.ts.
+  Limits: packages nested in a standard library are found by search only; Specializes offers definitions of the same kind.

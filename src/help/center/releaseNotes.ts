@@ -69,6 +69,7 @@ export const RELEASE_NOTES_PAGES: Record<string, HelpTopic> = {
       }),
       sec('sysml-v2', 'SysML v2', 'New in the SysML v2 workspace.', {
         table: table(['Date', 'New', 'Read'], [
+          ['2026-12-29', 'Definitions chosen from a list of the libraries and what is inside them', 'Reuse Packages as Libraries'],
           ['2026-12-29', 'Text editor with a live check, zigzag lines under mistakes, and predictions', 'Write a Model as Text'],
           ['2026-12-27', 'Switch between SysML v1.6 and v2 in the toolbar', 'SysML v2 Modeling'],
           ['2026-12-25', 'Report led by views and viewpoints, and a requirements report', 'Generate a SysML v2 Report'],

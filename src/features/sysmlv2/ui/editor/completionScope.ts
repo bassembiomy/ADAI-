@@ -103,7 +103,12 @@ export interface Scope {
 }
 
 export function scopeAt(path: string, frames: Frame[], fileImports: ImportedPath[], index: Index): Scope {
-    const owners = ownersOf(frames, path, index);
+    const imports = [...frames.map(frame => frame.imports).reverse().flat(), ...fileImports];
+    return scopeOf(ownersOf(frames, path, index), path, imports, index);
+}
+
+/** The scope inside the innermost of `owners`, in the file `path`. */
+export function scopeOf(owners: KernelElement[], path: string, imports: ImportedPath[], index: Index): Scope {
     const visible: Names = new Map();
     const distance = new Map<KernelElement, number>();
     const merge = (names: Names, depth: number) => names.forEach((element, name) => {
@@ -116,7 +121,6 @@ export function scopeAt(path: string, frames: Frame[], fileImports: ImportedPath
     index.roots.forEach(element => { if (!NOT_A_MEMBER.test(element['@type'])) add(top, element); });
     addImported(top, index.roots.filter(element => element.file === path), index, new Set());
     merge(top, owners.length);
-    const imports = [...frames.map(frame => frame.imports).reverse().flat(), ...fileImports];
     return { index, owners, owner: owners.at(-1) ?? null, imports, visible, distance };
 }
 
