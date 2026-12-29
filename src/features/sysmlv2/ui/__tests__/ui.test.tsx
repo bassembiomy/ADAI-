@@ -100,7 +100,7 @@ describe('SysML v2 workspace', () => {
         const { ops } = await start();
         await create('partDef', 'Pump');
         const inspector = within(screen.getByTestId('v2-inspector'));
-        fireEvent.change(inspector.getByTestId('v2-field-doc'), { target: { value: 'Moves water.' } });
+        fireEvent.change(await inspector.findByTestId('v2-field-doc'), { target: { value: 'Moves water.' } });
         fireEvent.blur(inspector.getByTestId('v2-field-doc'));
         await waitFor(() => expect(ops.at(-1)).toMatchObject({ type: 'set', field: 'doc', value: 'Moves water.' }));
     });
