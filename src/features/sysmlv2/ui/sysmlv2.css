@@ -397,3 +397,10 @@
 .v2-builder-list { min-height: 120px; max-height: 280px; overflow: auto; border: 1px solid var(--border-default); border-radius: 4px; }
 .v2-builder-list [role='option'] { display: flex; gap: 8px; border: 0; padding: 3px 8px; background: transparent; color: var(--text-primary); font: inherit; text-align: left; cursor: pointer; }
 .v2-builder-list [role='option']:hover, .v2-builder-list [role='option']:focus-visible { background: var(--surface-raised); box-shadow: inset 2px 0 0 var(--diagram-node-selected); }
+/* The element menu: reasons under their entry, actions in two columns so that it fits a 900 px window. */
+.v2-menu-body { display: contents; }
+.v2-picker-item, .v2-popup-actions button { flex-wrap: wrap; }
+.v2-picker-reason { flex-basis: 100%; white-space: normal; }
+.v2-picker-item[aria-disabled='true'], .v2-popup-actions button[aria-disabled='true'] { opacity: 0.6; cursor: default; }
+.v2-element-menu .v2-popup-actions { display: grid; grid-template-columns: 1fr 1fr; }
+.v2-popup-actions button { align-content: flex-start; }

@@ -19,7 +19,7 @@ export const OVERVIEW = '__overview__';
 
 export interface RunProgress { done: number; total: number; name: string }
 
-export interface Notice { text: string; diagnostics: Diagnostic[]; code?: string; references?: unknown[]; reason?: string; fix?: string }
+export interface Notice { text: string; diagnostics: Diagnostic[]; code?: string; references?: unknown[]; reason?: string; fix?: string; field?: string }
 
 export interface ModelState {
     files: KernelFile[];
@@ -133,8 +133,8 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
                 set({ status: { state: 'unavailable', reason: error.kind === 'unavailable' ? 'no-host' : error.kind, message: error.message } });
                 return;
             }
-            const body = error.body as { references?: unknown[]; error?: { references?: unknown[]; reason?: string; fix?: string } } | undefined;
-            set({ notice: { text: error.message, diagnostics: error.diagnostics, code: error.code, references: body?.references ?? body?.error?.references, reason: body?.error?.reason, fix: body?.error?.fix } });
+            const body = error.body as { references?: unknown[]; error?: { references?: unknown[]; reason?: string; fix?: string; field?: string } } | undefined;
+            set({ notice: { text: error.message, diagnostics: error.diagnostics, code: error.code, references: body?.references ?? body?.error?.references, reason: body?.error?.reason, fix: body?.error?.fix, field: body?.error?.field } });
             return;
         }
         set({ notice: { text: (error as Error).message, diagnostics: [] } });

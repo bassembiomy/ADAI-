@@ -4,13 +4,15 @@ import { ChevronDown, ChevronRight, Search } from 'lucide-react';
 import type { KernelElement, KindInfo } from '../client/types';
 import type { SysmlV2HostProps } from '../project/host';
 import { useSysmlV2Model, type ModelStore } from './store';
-import { AREAS, ancestors, areaOf, childrenOf, displayName, isLibraryPath, isPackage, isReadOnly, typingSuffix, userFiles } from './model';
+import { AREAS, ancestors, areaOf, childrenOf, displayName, isDefinition, isLibraryPath, isPackage, isReadOnly, referenceName, typingSuffix, userFiles } from './model';
 import { importLibrary, rootsOf } from '../libraries/actions';
 import { elementKeyword } from './notation/notation';
 import { MetaclassIcon } from './icons';
 import { KernelNotice } from './KernelNotice';
-import { CreateDialog } from './CreateDialog';
-import { Actions, ElementMenu, useRemoval, type MenuAction } from './ElementMenu';
+import { CreateDialog, type CreatePreset } from './CreateDialog';
+import { Actions, ElementMenu, useRemoval, useStructure, type MenuAction } from './ElementMenu';
+import { MoveDialog, newOwners } from './MoveDialog';
+import { DefinitionDialog } from './DefinitionDialog';
 import { Popup } from './ElementPicker';
 import { RelateDialog } from './RelateDialog';
 import { exposeOnView, showCreated } from './diagrams/onView';
@@ -48,7 +50,14 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
     const [query, setQuery] = useState('');
     const [menu, setMenu] = useState<Menu | null>(null);
     const [renaming, setRenaming] = useState<{ key: string; id: string; name: string } | null>(null);
-    const [creating, setCreating] = useState<{ kind: KindInfo; ownerId: string | null } | null>(null);
+    const [creating, setCreating] = useState<{ kind: KindInfo; ownerId: string | null; preset?: CreatePreset } | null>(null);
+    const [moving, setMoving] = useState<KernelElement | null>(null);
+    const [defining, setDefining] = useState<KernelElement | null>(null);
+    /** The row the cursor is to go to once the tree shows it. */
+    const follow = useRef<string | null>(null);
+    /** What the kernel offered to add, by element; the last offer is used while the next one loads. */
+    const offers = useRef(new Map<string, { kind: string; reason: string | null }[]>());
+    const [, offered] = useState(0);
     const [relating, setRelating] = useState<string | null>(null);
     const [linking, setLinking] = useState<string | null>(null);
     const [library, setLibrary] = useState<Map<string, KernelElement[]>>(new Map());
@@ -151,6 +160,25 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
     };
 
     const { remove, dialog: removalDialog } = useRemoval(store);
+    const structure = useStructure(store, id => { follow.current = id; });
+    useEffect(() => {
+        const at = rows.findIndex(row => row.element?.id === follow.current);
+        if (at < 0) return;
+        follow.current = null;
+        setCursor(at);
+    }, [rows, selectionId]);
+
+    const menuId = menu?.element?.id ?? '';
+    const offerKnown = offers.current.get(menuId);
+    useEffect(() => {
+        if (!menu || (menu.element && isReadOnly(menu.element))) return;
+        let stale = false;
+        store.client.form(files, menu.element?.id ?? null).then(
+            form => { if (!stale && Array.isArray(form?.add)) { offers.current.set(menuId, form.add); offered(count => count + 1); } },
+            () => { /* the catalogue says what is offered */ },
+        );
+        return () => { stale = true; };
+    }, [menu, files, store]);
 
     const commitRename = async () => {
         const current = renaming;
@@ -171,9 +199,26 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
     const onKeyDown = (event: React.KeyboardEvent) => {
         if (renaming) return;
         const row = rows[cursor];
-        if (!row) return;
+        // Keys typed into a field of a row are that field's.
+        if (!row || (event.target as HTMLElement).closest('input, textarea, select')) return;
         const handled = () => event.preventDefault();
-        if (event.key === 'ArrowDown') { handled(); moveCursor(cursor + 1); }
+        const element = row.library ? undefined : row.element;
+        const editable = element && !isReadOnly(element) ? element : undefined;
+        const letter = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey ? event.key.toLowerCase() : '';
+        const rowPoint = () => {
+            const box = listRef.current!.getBoundingClientRect();
+            return { x: box.left + 24, y: box.top + Math.max(0, cursor * ROW - listRef.current!.scrollTop) + ROW };
+        };
+        if (letter === 'c') {
+            // Text marked on the page is what is copied then.
+            if (row.element && !window.getSelection()?.toString()) { handled(); structure.copy(row.element); }
+        }
+        else if (letter === 'v') { if (element) { handled(); structure.paste(element); } }
+        else if (letter === 'd') { if (editable) { handled(); structure.duplicate(editable); } }
+        else if (letter) return;
+        else if (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) { handled(); if (editable) structure.shift(editable, event.key === 'ArrowUp' ? -1 : 1); }
+        else if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) { handled(); setMenu({ ...rowPoint(), element: element ?? null }); }
+        else if (event.key === 'ArrowDown') { handled(); moveCursor(cursor + 1); }
         else if (event.key === 'ArrowUp') { handled(); moveCursor(cursor - 1); }
         else if (event.key === 'Home') { handled(); moveCursor(0); }
         else if (event.key === 'End') { handled(); moveCursor(rows.length - 1); }
@@ -185,8 +230,7 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
         }
         else if (event.key === 'Enter') {
             handled();
-            const box = listRef.current!.getBoundingClientRect();
-            activate(row, { x: box.left + 24, y: box.top + Math.max(0, cursor * ROW - listRef.current!.scrollTop) + ROW });
+            activate(row, rowPoint());
         }
         else if (event.key === 'F2' && row.element && !row.library && !isReadOnly(row.element)) { handled(); setRenaming({ key: row.key, id: row.element.id, name: row.element.name ?? '' }); }
         else if (event.key === 'Delete' && row.element && !row.library && !isReadOnly(row.element)) { handled(); void remove(row.element); }
@@ -198,11 +242,17 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
     const first = virtual ? Math.max(0, Math.floor(scroll / ROW) - 10) : 0;
     const last = virtual ? Math.min(rows.length, first + Math.ceil(height / ROW) + 20) : rows.length;
 
-    const menuSections = useMemo(() => {
-        if (!menu || (menu.element && isReadOnly(menu.element))) return [];
+    const menuOffer = useMemo(() => {
+        const reasons = new Map<string, string>();
+        if (!menu || (menu.element && isReadOnly(menu.element))) return { sections: [], reasons };
         const path = menu.element ? menu.element.file : kermlFile(files) ?? userFiles(files)[0]?.path;
-        return sectionsFor(menu.element, offeredKinds(menu.element, kinds, path));
-    }, [menu, kinds, files]);
+        const list = offerKnown?.flatMap(entry => {
+            const kind = kinds.find(item => item.kind === entry.kind);
+            if (kind && entry.reason) reasons.set(kind.kind, entry.reason);
+            return kind ? [kind] : [];
+        }) ?? offeredKinds(menu.element, kinds, path);
+        return { sections: sectionsFor(menu.element, list), reasons };
+    }, [menu, kinds, files, offerKnown]);
 
     const showRelated = async (element: KernelElement) => {
         store.showInDiagram(element.id);
@@ -210,6 +260,12 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
         store.showInDiagram(element.id);
     };
 
+    /** The keyboard goes back to the tree when it was in the menu. */
+    const closeMenu = () => {
+        if (document.activeElement?.closest('.v2-popup')) listRef.current?.focus();
+        setMenu(null);
+    };
+    const reveal = (id: string) => { follow.current = id; store.select(id); };
     const readOnlyMenu = !!menu?.element && isReadOnly(menu.element);
     const actionsFor = (element: KernelElement): MenuAction[] => {
         const open: MenuAction = { label: 'Open in diagram', run: () => {
@@ -219,16 +275,35 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
         } };
         const impact: MenuAction = { label: 'Impact', run: () => store.showImpact(element.id) };
         const goToText: MenuAction = { label: 'Go to text', run: () => store.goToText(element) };
+        const copy: MenuAction = { label: 'Copy', testId: 'v2-menu-copy', run: () => structure.copy(element) };
         if (isReadOnly(element)) {
             return [
+                copy,
                 ...(menu?.rootPackage && element.name ? [{ label: 'Import into model', testId: 'v2-menu-import',
                     run: () => { void importLibrary(store, element.name!).catch(error => store.report(error)); } }] : []),
                 // A standard library element is not part of the model: there is nothing to show of it.
                 ...(element.isLibrary ? [] : [goToText, impact]),
             ];
         }
+        const kind = kinds.find(item => item.metaclass === element['@type']);
+        const unnamed = element.name ? undefined : 'Give it a name first.';
+        const definition = isDefinition(element);
         return [
             { label: 'New relationship…', testId: 'v2-menu-relate', run: () => setRelating(element.id) },
+            { label: 'Duplicate', testId: 'v2-menu-duplicate', run: () => structure.duplicate(element) },
+            copy,
+            { label: 'Paste', testId: 'v2-menu-paste', disabled: structure.pasteReason(element, offerKnown), run: () => structure.paste(element) },
+            { label: 'Move up', testId: 'v2-menu-up', disabled: structure.shiftReason(element, -1), run: () => structure.shift(element, -1) },
+            { label: 'Move down', testId: 'v2-menu-down', disabled: structure.shiftReason(element, 1), run: () => structure.shift(element, 1) },
+            { label: 'Move to…', testId: 'v2-menu-move', disabled: newOwners(store, element).length ? undefined : 'Nothing else can own it.', run: () => setMoving(element) },
+            ...(isPackage(element) ? [] : [{
+                label: 'New specialization…', testId: 'v2-menu-specialize', disabled: unnamed ?? (kind ? undefined : 'No kind of element makes one like it.'),
+                run: () => setCreating({ kind: kind!, ownerId: element.ownerId, preset: { fields: { specializes: [{ name: referenceName(element, byId) }] } } }),
+            }]),
+            ...(isPackage(element) || definition ? [] : [{
+                label: 'Make a definition…', testId: 'v2-menu-definition', disabled: element.types.length ? 'It has a definition already.' : unnamed,
+                run: () => setDefining(element),
+            }]),
             { label: 'Show with related elements', testId: 'v2-menu-related', run: () => { void showRelated(element); } },
             { label: 'Rename', run: () => {
                 const row = rows.find(item => item.element?.id === element.id);
@@ -319,15 +394,16 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
             </div>
 
             {menu && readOnlyMenu && (
-                <Popup key={`${menu.x}:${menu.y}`} x={menu.x} y={menu.y} onClose={() => setMenu(null)} className="v2-popup ui-card" role="menu" aria-label="Library element menu" data-testid="v2-tree-menu">
+                <Popup key={`${menu.x}:${menu.y}`} x={menu.x} y={menu.y} onClose={closeMenu} className="v2-popup ui-card" role="menu" aria-label="Library element menu" data-testid="v2-tree-menu">
                     <div className="v2-popup-head"><strong>{menu.element!.name ?? displayName(menu.element!, byId)}</strong><span className="v2-keyword">read only</span></div>
-                    <Actions actions={actionsFor(menu.element!)} onClose={() => setMenu(null)} />
+                    <Actions actions={actionsFor(menu.element!)} onClose={closeMenu} />
                 </Popup>
             )}
             {menu && !readOnlyMenu && (
-                <ElementMenu key={`${menu.x}:${menu.y}`} x={menu.x} y={menu.y} element={menu.element} byId={byId} sections={menuSections} testId="v2-tree-menu"
-                    onClose={() => setMenu(null)} onPick={kind => setCreating({ kind, ownerId: menu.element?.id ?? null })}
-                    actions={menu.element ? actionsFor(menu.element) : []} diagrams={diagrams.actions(menu.element, byId)} />
+                <ElementMenu key={`${menu.x}:${menu.y}`} x={menu.x} y={menu.y} element={menu.element} byId={byId} sections={menuOffer.sections} reasons={menuOffer.reasons} testId="v2-tree-menu"
+                    onClose={closeMenu} onPick={kind => setCreating({ kind, ownerId: menu.element?.id ?? null })}
+                    actions={menu.element ? actionsFor(menu.element) : [{ label: 'Paste', testId: 'v2-menu-paste', disabled: structure.pasteReason(null, offerKnown), run: () => structure.paste(null) }]}
+                    diagrams={diagrams.actions(menu.element, byId)} />
             )}
 
             {removalDialog}
@@ -336,8 +412,10 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
 
             {linking && <DesignDialog store={store} elementId={linking} onClose={() => setLinking(null)} />}
 
-            {creating && <CreateDialog kind={creating.kind} ownerId={creating.ownerId} store={store} onClose={() => setCreating(null)}
-                onCreated={id => { void showCreated(store, id); }} />}
+            {creating && <CreateDialog kind={creating.kind} ownerId={creating.ownerId} preset={creating.preset} store={store} onClose={() => setCreating(null)}
+                onCreated={id => { follow.current = id; void showCreated(store, id); }} />}
+            {moving && <MoveDialog store={store} element={moving} onClose={() => setMoving(null)} onMoved={reveal} />}
+            {defining && <DefinitionDialog store={store} element={defining} onClose={() => setDefining(null)} onDone={reveal} />}
         </div>
     );
 }

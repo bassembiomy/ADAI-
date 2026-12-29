@@ -1,17 +1,19 @@
 /** Text, several lines, how many, yes or no, a choice; and what this build cannot edit. */
 import React, { useEffect, useState } from 'react';
-import type { FieldProps } from './fields';
+import { nameWanted, type FieldProps } from './fields';
 import { TextBox } from './TextBox';
 
 const REQUIREMENT = /^(Requirement|Concern)(Definition|Usage)$/;
 
 export function TextField({ field, form, testId, disabled, send }: FieldProps) {
     const value = field.value as string;
+    const [wanted] = useState(() => field.name === 'name' && !!form.id && nameWanted.id === form.id);
+    useEffect(() => { if (wanted) nameWanted.id = null; }, []);
     return (
         <>
             <label data-help-topic="sysml-v2" className="v2-field">
                 <span>{field.label}</span>
-                <TextBox testId={testId} value={value} disabled={disabled} multiline={field.kind === 'multiline'} onCommit={send}
+                <TextBox selected={wanted} testId={testId} value={value} disabled={disabled} multiline={field.kind === 'multiline'} onCommit={send}
                     placeholder={field.kind === 'multiplicity' ? '1, 4, 0..1, 1..*' : undefined} />
             </label>
             {field.name === 'doc' && REQUIREMENT.test(form.metaclass) && !/\bshall\b/i.test(value) && <small className="v2-warning">A requirement statement uses “shall”.</small>}

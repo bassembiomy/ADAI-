@@ -1,6 +1,6 @@
 /** What every control of a property form shares: its props, how typed text is kept and how an edit is sent once. */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ElementForm, EditOp, FormField, KernelElement, KernelErrorBody, ChoiceTarget } from '../../client/types';
+import type { ElementForm, EditOp, EditResult, FormField, KernelElement, KernelErrorBody, ChoiceTarget } from '../../client/types';
 import type { ModelStore } from '../store';
 
 /** Sends a new value of the field; false when it was refused. */
@@ -50,14 +50,18 @@ export function useCommit(commit: (value: unknown) => Promise<KernelErrorBody | 
     return { error, send, clear };
 }
 
+/** The element just made from the panel, whose name is to be typed next. */
+export const nameWanted = { id: null as string | null };
+
 /** One kernel edit; a refusal is returned, to be shown where the value was entered. */
-export async function applyEdit(store: ModelStore, op: EditOp): Promise<KernelErrorBody | null> {
+export async function applyEdit(store: ModelStore, op: EditOp, done?: (result: EditResult) => void): Promise<KernelErrorBody | null> {
     const selected = store.getState().selectionId;
-    if (await store.edit(op)) return null;
+    const result = await store.edit(op);
+    if (result) { done?.(result); return null; }
     const notice = store.getState().notice;
     // Shown at the field instead, as long as that is still there.
     if (notice && store.getState().selectionId === selected) store.dismissNotice();
-    return notice ? { code: notice.code ?? '', message: notice.text, reason: notice.reason, fix: notice.fix }
+    return notice ? { code: notice.code ?? '', message: notice.text, reason: notice.reason, fix: notice.fix, field: notice.field }
         : { code: '', message: 'The change was not made.' };
 }
 

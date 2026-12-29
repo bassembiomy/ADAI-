@@ -39,10 +39,11 @@ function testName(field: string, metaclass: string) {
     return REQUIREMENT.test(metaclass) && field === 'doc' ? 'statement' : field;
 }
 
-interface Context { form: ElementForm; store: ModelStore; onSet: OnSet; prefix: string; scope: KernelElement | null }
+interface Context { form: ElementForm; store: ModelStore; onSet: OnSet; prefix: string; scope: KernelElement | null; refusal?: KernelErrorBody }
 
-function Row({ field, form, store, onSet, prefix, scope }: Context & { field: FormField }) {
-    const { error, send, clear } = useCommit(value => onSet(field.name, value));
+function Row({ field, form, store, onSet, prefix, scope, refusal }: Context & { field: FormField }) {
+    const { error: own, send, clear } = useCommit(value => onSet(field.name, value));
+    const error = own ?? (refusal?.field === field.name ? refusal : null);
     const known = Object.prototype.hasOwnProperty.call(CONTROLS, field.kind) ? CONTROLS[field.kind as FieldKind] : null;
     const Control = known && known[1](field.value) ? known[0] : UnknownField;
     const element = store.getState().byId.get(form.id ?? '') ?? null;
@@ -66,7 +67,7 @@ function Row({ field, form, store, onSet, prefix, scope }: Context & { field: Fo
 const folds = new Map<string, boolean>();
 const stated = (value: unknown) => !(value === '' || value === null || value === undefined || value === false || (Array.isArray(value) && !value.length));
 
-export function FormView({ form, store, onSet, prefix = 'v2-field', scope = null }: {
+export function FormView({ form, store, onSet, prefix = 'v2-field', scope = null, refusal }: {
     form: ElementForm;
     store: ModelStore;
     /** Resolves to null when the value is set, otherwise to why not. */
@@ -74,6 +75,8 @@ export function FormView({ form, store, onSet, prefix = 'v2-field', scope = null
     prefix?: string;
     /** Where an element still to be made goes. */
     scope?: KernelElement | null;
+    /** Why the element was not made, shown under the field it names. */
+    refusal?: KernelErrorBody;
 }) {
     const [, redraw] = useState(0);
     return (
@@ -89,7 +92,7 @@ export function FormView({ form, store, onSet, prefix = 'v2-field', scope = null
                             <strong>{section.title}</strong>
                             {said && <span className="v2-muted">: {said}</span>}
                         </button>
-                        {open && section.fields.map(field => <Row key={field.name} field={field} form={form} store={store} onSet={onSet} prefix={prefix} scope={scope} />)}
+                        {open && section.fields.map(field => <Row key={field.name} field={field} form={form} store={store} onSet={onSet} prefix={prefix} scope={scope} refusal={refusal} />)}
                     </section>
                 );
             })}
