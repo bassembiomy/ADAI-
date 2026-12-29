@@ -38,16 +38,28 @@ final class BehaviorFields {
 
 	private static void transition(Form form, Element e) {
 		trigger(form, e);
+		boolean plain = between(e);
+		if (plain) form.lastAdded().disable("Only a transition between states can wait for something.");
 		guard(form, e);
 		Element effect = e.ends.stream().filter(end -> end.role.equals("effect")).map(end -> end.element).findFirst()
 				.orElse(null);
 		action(form, "effect", "Then does", "What happens while the change is made.",
 				effect == null ? null : action(effect));
+		if (plain) form.lastAdded().disable("Only a transition between states can do something on the way.");
+	}
+
+	/** A guarded succession of actions, which has nothing but its condition and its ends. */
+	private static boolean between(Element e) {
+		return !Facts.isStateBody(e.owner)
+				&& e.ends.stream().noneMatch(end -> end.role.equals("trigger") || end.role.equals("effect"));
 	}
 
 	private static void guard(Form form, Element e) {
+		boolean declares = Facts.declaresTarget(e);
+		String why = "The step this leads to is declared right here, so it follows without a condition.";
 		form.add("general", "guard", "expression", ImportFields.expression(e, e.expression))
-				.text("Only if", "The condition that has to be true for this to be taken.").set("expects", "boolean");
+				.text("Only if", "The condition that has to be true for this to be taken.").set("expects", "boolean")
+				.disableUnless(!declares, why);
 		List<Element> siblings = e.owner == null ? List.of() : e.owner.children;
 		boolean decided = false;
 		for (int i = siblings.indexOf(e) - 1; i >= 0; i--) {
@@ -58,6 +70,9 @@ final class BehaviorFields {
 		}
 		form.add("general", "otherwise", "bool", e.mark("else") != null)
 				.text("Otherwise", "Taken when none of the other branches of the decision is.")
+				.disableUnless(!declares, why)
+				.disableUnless(e.mark("guard") == null,
+						"A branch with a condition cannot be the otherwise branch: clear 'Only if' first.")
 				.disableUnless(decided || e.mark("else") != null,
 						"Only a branch right after a decision can be the otherwise branch.");
 	}

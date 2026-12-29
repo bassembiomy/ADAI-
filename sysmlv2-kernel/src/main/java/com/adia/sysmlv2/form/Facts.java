@@ -72,6 +72,11 @@ final class Facts {
 		};
 	}
 
+	/** 'then action x;': the target is declared in place and nothing but 'then' is written of the succession. */
+	static boolean declaresTarget(Element e) {
+		return e.ends.stream().anyMatch(end -> end.role.equals("target") && end.start < 0);
+	}
+
 	/** May have members that are its ends. */
 	static boolean takesEnds(Element e) {
 		return e != null && (e.metaclass.startsWith("Connection") || e.metaclass.startsWith("Interface")

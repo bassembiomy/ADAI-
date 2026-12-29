@@ -1,6 +1,7 @@
 package com.adia.sysmlv2.form;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -30,6 +31,8 @@ final class ConnectorFields {
 						? "The two things this runs between, in that order."
 						: "The things this links; two or more of them.")
 				.count(binary || !ends.isEmpty() ? 2 : 0, binary ? 2 : null).set("roles", roles);
+		field.disableUnless(!Facts.declaresTarget(e),
+				"The step this leads to is declared right here; it starts at the step before.");
 		if (Facts.isBinding(e) || Facts.isSuccession(e) || Facts.isTransition(e)) field.required();
 		else field.ask();
 	}
@@ -54,8 +57,9 @@ final class ConnectorFields {
 				.filter(c -> "payload".equals(c.role) || c.metaclass.equals("PayloadFeature")).findFirst().orElse(null);
 		Map<String, Object> value = null;
 		if (payload != null) {
-			value = Json.object("type", payload.types.isEmpty() ? null : Form.ref(payload.types.get(0)));
+			value = new LinkedHashMap<>();
 			if (payload.declaredName != null) value.put("name", payload.declaredName);
+			value.put("type", payload.types.isEmpty() ? null : Form.ref(payload.types.get(0)));
 			if (payload.multiplicity != null) value.put("multiplicity", payload.multiplicity.text);
 		}
 		form.add("general", "payload", "payload", value)

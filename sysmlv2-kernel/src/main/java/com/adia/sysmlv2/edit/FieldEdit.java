@@ -59,4 +59,45 @@ public final class FieldEdit {
 	public Splice place(String written) {
 		return Places.splice(element, field, expression(written));
 	}
+
+	/** The same set seen from another element, such as an action written inside the one that is changed. */
+	public FieldEdit of(Element other, String otherField, Object otherValue) {
+		return new FieldEdit(context, other, otherField, otherValue);
+	}
+
+	/** Like {@link #reference(Object)}, for an operand written somewhere else than next to the element. */
+	public String reference(Object operand, Element scope) {
+		return new Operands(context, scope, element.file.path, 0).text(operand);
+	}
+
+	/** The bounds in brackets. */
+	public String multiplicity(String typed) {
+		return "[" + Fragments.multiplicity(typed) + "]";
+	}
+
+	/** Where the head of the element ends: at its body or its ';'. */
+	public int headEnd() {
+		return Places.headEnd(element);
+	}
+
+	/** A new member, written without outer indentation, at the start or the end of the body of an element. */
+	public Splice member(Element owner, String member, boolean first) {
+		return Layout.into(owner, member, first).splice();
+	}
+
+	/** Removes a member; a body that holds nothing else becomes ';' again. */
+	public Splice remove(Element member) {
+		Element owner = member.owner;
+		String text = text();
+		if (owner.bodyStart >= 0 && text.substring(owner.bodyStart, member.start).isBlank()
+				&& text.substring(member.end, owner.bodyEnd).isBlank()) {
+			int from = owner.bodyStart - 1;
+			while (from > 0 && Character.isWhitespace(text.charAt(from - 1))) from--;
+			return replace(from, owner.end, ";");
+		}
+		Splice line = Layout.removal(member);
+		// Behind other text on its line, the spaces before it go with it.
+		return line.text().isEmpty() && line.start() == member.start && line.end() == member.end ? erase(member.start, member.end)
+				: line;
+	}
 }
