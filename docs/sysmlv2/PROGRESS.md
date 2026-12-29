@@ -178,3 +178,8 @@
 - 2026-12-27: the Windows gate failed on one light-mode screenshot (Requirements, 6 % different, limit 5 %): its reference image still
   showed the header from before its redesign, and the language switch took the difference over the limit. The reference is now the
   image of the Windows runner; the limit is unchanged.
+- 2026-12-29, user request: a live text editor (plan docs/superpowers/plans/2026-12-29-sysmlv2-live-text-editor.md). The text is checked while it is typed,
+  mistakes get a zigzag line with a card and the kernel's repairs, and predictions offer what fits at the caret. The model changes on Apply only.
+  Code in `src/features/sysmlv2/ui/editor/`. Fixed in the kernel: an unfinished `import ;` beside another import ended the analysis with an error 500.
+  Acceptance: language.acceptance.test.ts, codeEditor.acceptance.test.tsx, kernelEditor.acceptance.test.ts, tests/e2e/sysmlv2/textEditor.acceptance.spec.ts.
+  Limits: part definitions of the standard library are not predicted behind `:`; following words such as `by` and `to` are not predicted.

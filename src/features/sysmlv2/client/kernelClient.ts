@@ -180,7 +180,7 @@ export function createKernelClient(transport: KernelTransport = defaultTransport
       }
     },
     /** An analysis of files that are only considered; it does not replace the one of the model. */
-    preview: (files: KernelFile[]) => post<AnalyzeResult>('/adia/v1/analyze', { files }),
+    preview: (files: KernelFile[], method = false) => post<AnalyzeResult>('/adia/v1/analyze', method ? { files, checks: ['method'] } : { files }),
     extractLibrary: (files: KernelFile[], elementId: string) => post<ExtractedLibrary>('/adia/v1/library/extract', { files, elementId }),
     edit: (files: KernelFile[], op: EditOp) => post<EditResult>('/adia/v1/edit', { files, op }),
     evaluate: (files: KernelFile[], targetId: string, overrides?: Overrides, design?: DesignValues) =>

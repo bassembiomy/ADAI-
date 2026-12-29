@@ -50,7 +50,7 @@ export const SYSML_V2_PAGES: Record<string, HelpTopic> = {
       }),
       sec('text', 'The same model as text', 'Every element you draw is written as SysML v2 text on the **Text** tab, and text you type appears in the tree after **Apply**.', { code: SYSML_V2_EXAMPLE }),
       sec('next', 'Next steps', 'Replace the typed value by one that is measured: a simulation signal (see Verify Requirements) or a value of the real design (see Check Requirements Against a Design).'),
-    ], ['sysml-v2', 'sysml-v2-diagrams', 'sysml-v2-verify', 'sysml-v2-design'], ['src/features/sysmlv2/ui/SysmlV2Workspace.tsx', 'src/features/sysmlv2/LanguageSwitch.tsx']),
+    ], ['sysml-v2', 'sysml-v2-text', 'sysml-v2-diagrams', 'sysml-v2-verify', 'sysml-v2-design'], ['src/features/sysmlv2/ui/SysmlV2Workspace.tsx', 'src/features/sysmlv2/LanguageSwitch.tsx']),
 
   'sysml-v2-diagrams': page('Add Diagrams to Elements', V2, 'How To',
     'Make use case, activity, sequence, state machine and structure diagrams on the elements they describe.',
@@ -77,6 +77,42 @@ export const SYSML_V2_PAGES: Record<string, HelpTopic> = {
         ]),
       }),
     ], ['sysml-v2-state-machines', 'sysml-v2', 'diagram-reference'], ['src/features/sysmlv2/ui/diagrams/ownedDiagrams.ts', 'docs/sysmlv2/BEHAVIOR-DIAGRAMS.md']),
+
+  'sysml-v2-text': page('Write a Model as Text', V2, 'How To',
+    'Type SysML v2 with a live check, zigzag lines under mistakes, and predictions.',
+    [
+      sec('write', 'Write and apply', 'The check runs while you type. The model changes only when you apply the text.', {
+        steps: ['Open the **Text** tab.', 'Type. The line above the text tells whether it has errors.', 'Accept a prediction with Enter or Tab, or go on typing.', 'Correct what has a zigzag line.', 'Choose **Apply**, or press Ctrl+S. The tree and the diagrams follow.'],
+      }),
+      sec('mistakes', 'Correct a mistake', 'A red zigzag line marks an error, an amber one a warning. The number of a line with an error is red.', {
+        table: table(['You want to', 'Do this'], [
+          ['Read the reason', 'Point at the zigzag line'],
+          ['Correct it', 'Choose **Replace** or the other repair on the card. It changes the text, not yet the model'],
+          ['Open the card by keyboard', 'Put the caret in the word and press Ctrl+.'],
+          ['Go to the next or previous error', 'F8 or Shift+F8'],
+        ]),
+      }),
+      sec('predictions', 'Use predictions', 'The list holds only what fits at the caret. It opens by itself while you type a word, and with Ctrl+Space.', {
+        table: table(['Behind', 'You are offered'], [
+          ['`{` or `;`', 'Elements the owner can hold, each as a ready statement'],
+          ['`:`', 'Definitions that fit: part definitions for a part, data types for an attribute'],
+          ['`:>>`', 'Inherited features that are not redefined yet'],
+          ['`.` or `::`', 'Members of the element in front of it'],
+          ['`satisfy`, `verify`', 'Requirements'],
+          ['`connect`, `to`, `by`', 'Parts and ports'],
+          ['`import`', 'Packages of the model and of the standard library'],
+          ['A number and `[`', 'SI units'],
+        ]),
+        note: 'Nothing is predicted where you write a new name, in a comment or in a string.',
+      }),
+      sec('keys', 'Keys', 'Keys of the text editor.', {
+        table: table(['Key', 'Effect'], [
+          ['Ctrl+Space', 'Open the predictions'], ['Up, Down', 'Choose a prediction'], ['Enter, Tab', 'Accept it'], ['Escape', 'Close the list'],
+          ['Tab, Shift+Tab', 'Indent or unindent the selected lines'], ['Ctrl+Z', 'Undo, also of an accepted prediction'],
+        ]),
+      }),
+      sec('limits', 'Limitations', 'Text that is not applied is not in diagrams, matrices and reports. Files of the standard library are read only. Part definitions of the library are not predicted behind `:`; write the name with its package.'),
+    ], ['sysml-v2', 'sysml-v2-get-started'], ['src/features/sysmlv2/ui/TextEditor.tsx', 'src/features/sysmlv2/ui/editor/CodeEditor.tsx']),
 
   'sysml-v2-state-machines': page('Choose a State Machine for a Part', V2, 'Concept',
     'A SysML state machine describes the behavior in the model. A chart simulates it and becomes C code.',

@@ -21,7 +21,7 @@ export const HELP_PRODUCTS: HelpProduct[] = [
     id: 'sysml-v2', title: 'SysML v2', description: 'Model in text and diagrams, and let simulations and designs decide requirements.',
     groups: [
       group('Get Started', 'Get Started', 'sysml-v2-get-started', 'sysml-v2'),
-      group('Model and Diagrams', 'How To', 'sysml-v2-diagrams', 'sysml-v2-state-machines', 'sysml-v2-libraries'),
+      group('Model and Diagrams', 'How To', 'sysml-v2-text', 'sysml-v2-diagrams', 'sysml-v2-state-machines', 'sysml-v2-libraries'),
       group('Requirements and Verification', 'How To', 'sysml-v2-verify', 'sysml-v2-design', 'sysml-v2-report'),
       group('Versions and Interfaces', 'How To', 'sysml-v2-versions'),
     ],

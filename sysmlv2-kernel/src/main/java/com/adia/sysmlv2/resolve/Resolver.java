@@ -269,6 +269,7 @@ public final class Resolver {
 
 	private Element imported(Element namespace, String name, Access access) {
 		for (Element imp : namespace.imports) {
+			if (imp.target == null) continue; // an import still being typed
 			if (access == Access.OUTSIDE && !imp.visibility.equals("public")) continue;
 			if (access == Access.INHERITED && imp.visibility.equals("private")) continue;
 			Element target = resolve(imp.target, namespace, imp);

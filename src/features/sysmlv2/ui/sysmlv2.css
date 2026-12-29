@@ -75,10 +75,49 @@
 .v2-canvas { flex: 1; min-height: 240px; user-select: none; position: relative; overflow: hidden; display: flex; flex-direction: column; }
 .v2-scroll { overflow: auto; flex: 1; padding: 8px; }
 .v2-hidden { display: none; }
-.v2-code { flex: 1; display: flex; min-height: 200px; border-block: 1px solid var(--border-default); }
-.v2-code pre, .v2-workspace .v2-code textarea { margin: 0; padding: 6px; font: 12px/18px ui-monospace, Menlo, Consolas, monospace; tab-size: 4; }
-.v2-code pre { overflow: hidden; text-align: right; color: var(--text-muted); background: var(--surface-raised); min-width: 44px; }
-.v2-workspace .v2-code textarea { flex: 1; resize: none; border: 0; border-radius: 0; white-space: pre; }
+/* The text editor: a transparent textarea over a layer with the same font that draws colours and zigzag lines. */
+.v2-code { flex: 1; display: flex; min-height: 200px; position: relative; border-block: 1px solid var(--border-default); }
+.v2-gutter, .v2-layer, .v2-workspace .v2-code textarea {
+    margin: 0; font: 12px/18px ui-monospace, Menlo, Consolas, monospace; letter-spacing: normal; tab-size: 4; }
+.v2-gutter { flex: none; position: relative; overflow: hidden; color: var(--text-muted); background: var(--surface-raised); }
+.v2-line-number { position: absolute; right: 6px; height: 18px; }
+.v2-line-error { color: var(--status-danger); font-weight: 700; }
+.v2-area { flex: 1; min-width: 0; position: relative; background: var(--surface-panel); }
+.v2-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; overflow: hidden; pointer-events: none; color: var(--text-primary); }
+.v2-line { position: absolute; left: 6px; height: 18px; white-space: pre; }
+.v2-workspace .v2-code textarea { position: absolute; inset: 0; width: 100%; height: 100%; box-sizing: border-box; padding: 6px; resize: none;
+    border: 0; border-radius: 0; white-space: pre; overflow: auto; caret-color: var(--text-primary);
+    /* The light theme paints every textarea with !important. */
+    background: transparent !important; color: transparent !important; }
+.v2-workspace .v2-code textarea::selection { color: transparent; background: color-mix(in srgb, var(--focus-ring) 30%, transparent); }
+.v2-tok-keyword { color: var(--sysml-sem-association); }
+.v2-tok-type { color: var(--sysml-sem-block); }
+.v2-tok-string, .v2-tok-quoted { color: var(--sysml-sem-full-port); }
+.v2-tok-number { color: var(--sysml-sem-flow-port); }
+.v2-tok-comment { color: var(--text-muted); }
+.v2-tok-symbol { color: var(--text-secondary); }
+.v2-tok-invalid { color: var(--status-danger); }
+.v2-squiggle { text-decoration: underline wavy; text-decoration-thickness: 1.5px; text-underline-offset: 3px; text-decoration-skip-ink: none; }
+.v2-squiggle-error { text-decoration-color: var(--status-danger); }
+.v2-squiggle-warning { text-decoration-color: var(--status-warning); }
+.v2-status-line { display: flex; flex-wrap: wrap; gap: 4px 12px; justify-content: space-between; padding: 2px 8px; border-bottom: 1px solid var(--border-default); }
+.v2-completions, .v2-mark-card { position: fixed; z-index: 1000; box-sizing: border-box; overflow: auto; border-radius: 6px; font-size: 12px; box-shadow: 0 4px 16px color-mix(in srgb, var(--surface-terminal) 40%, transparent); }
+.v2-completions { min-width: 240px; max-width: min(440px, calc(100vw - 16px)); max-height: 240px; padding: 2px; font-family: ui-monospace, Menlo, Consolas, monospace; }
+.v2-completions [role='option'] { display: flex; align-items: center; gap: 8px; padding: 2px 8px; border-radius: 4px; cursor: pointer; white-space: nowrap; }
+.v2-completions [role='option']::before { content: '●'; width: 10px; font-size: 9px; color: var(--sysml-sem-block); }
+.v2-completions [data-kind='keyword']::before { color: var(--sysml-sem-association); }
+.v2-completions [data-kind='feature']::before { color: var(--sysml-sem-full-port); }
+.v2-completions [data-kind='unit']::before { color: var(--sysml-sem-flow-port); }
+.v2-completions [data-kind='package']::before { color: var(--text-muted); }
+.v2-completions [role='option']:hover { background: var(--surface-raised); }
+.v2-completions [aria-selected='true'] { background: var(--surface-raised); box-shadow: inset 2px 0 0 var(--diagram-node-selected); }
+.v2-completion-detail { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-muted); font-size: 11px; }
+.v2-mark-card { width: min(360px, calc(100vw - 16px)); max-height: 50vh; padding: 8px 10px; border-left: 3px solid var(--status-danger); overflow-wrap: anywhere; }
+.v2-mark-card:has(> .v2-mark-warning:first-child) { border-left-color: var(--status-warning); }
+.v2-mark-card section + section { border-top: 1px solid var(--border-default); margin-top: 6px; padding-top: 6px; }
+.v2-mark-card strong { display: flex; gap: 4px; align-items: center; }
+.v2-mark-card .v2-advice { color: var(--text-secondary); }
+.v2-mark-card .v2-advice:first-of-type { color: var(--text-primary); }
 .v2-diagnostics { list-style: none; margin: 0; padding: 0; }
 .v2-diagnostics button { background: none; border: 0; color: inherit; cursor: pointer; text-align: left; }
 .v2-text-diagnostics { max-height: 130px; overflow: auto; padding: 4px 8px; }
@@ -219,7 +258,7 @@
 .v2-fix { text-align: left; }
 .v2-fix:disabled { cursor: default; opacity: 0.5; }
 /* A button keeps its ordinary look inside the list of messages. */
-.v2-diagnostics button.v2-fix { border: 1px solid var(--border-default); }
+.v2-diagnostics button.v2-fix { border: 1px solid var(--border-default); color: var(--text-primary); }
 .v2-diagnostics .v2-advice, .v2-message .v2-advice { color: var(--text-secondary); }
 .v2-problems-panel { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .v2-problem-grid { display: grid; grid-template-columns: 96px minmax(0, 1fr) minmax(60px, 140px) minmax(60px, 140px); gap: 8px; align-items: center; padding: 0 8px; }

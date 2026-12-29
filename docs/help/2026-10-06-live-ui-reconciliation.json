@@ -1,6 +1,6 @@
 {
-  "files": 165,
-  "fingerprint": "5ff061b61c7eec947c727c923ed5b61b01b9c502de9823c752d2d1d2d6649be5",
+  "files": 168,
+  "fingerprint": "ad0a5f1d971ac8a1a48372ae80a1a83c2c93175a91328012626f8dc03151c62a",
   "items": [
     {
       "source": "src/App.tsx",
@@ -28636,119 +28636,13 @@
     },
     {
       "source": "src/features/sysmlv2/ui/TextEditor.tsx",
-      "line": 93,
+      "line": 131,
       "tag": "button",
       "signature": "button|onClick:{()=>setPath(item.path)}",
       "handlers": {
         "onClick": "{() => setPath(item.path)}"
       },
-      "topic": "sysml-v2-get-started",
-      "status": "documented",
-      "featureIds": [],
-      "reason": "Direct topic binding resolves to an authored destination."
-    },
-    {
-      "source": "src/features/sysmlv2/ui/TextEditor.tsx",
-      "line": 95,
-      "tag": "input",
-      "signature": "input|onChange:{event=>setNewPath(event.target.value)}",
-      "handlers": {
-        "onChange": "{event => setNewPath(event.target.value)}"
-      },
-      "topic": "sysml-v2-get-started",
-      "status": "documented",
-      "featureIds": [],
-      "reason": "Direct topic binding resolves to an authored destination."
-    },
-    {
-      "source": "src/features/sysmlv2/ui/TextEditor.tsx",
-      "line": 96,
-      "tag": "button",
-      "signature": "button|onClick:{()=>{voidadd(newPath.trim());}}",
-      "handlers": {
-        "onClick": "{() => { void add(newPath.trim()); }}"
-      },
-      "topic": "sysml-v2-get-started",
-      "status": "documented",
-      "featureIds": [],
-      "reason": "Direct topic binding resolves to an authored destination."
-    },
-    {
-      "source": "src/features/sysmlv2/ui/TextEditor.tsx",
-      "line": 97,
-      "tag": "button",
-      "signature": "button|onClick:{()=>{if(window.confirm(`Remove${file!.path}fromtheproject?`))voidedit({type:'removeFile',path:file!.path}).then(done=>{if(done)store.setDraft(file!.path,null);});}}",
-      "handlers": {
-        "onClick": "{() => { if (window.confirm(`Remove ${file!.path} from the project?`)) void edit({ type: 'removeFile', path: file!.path }).then(done => { if (done) store.setDraft(file!.path, null); }); }}"
-      },
-      "topic": "sysml-v2-get-started",
-      "status": "documented",
-      "featureIds": [],
-      "reason": "Direct topic binding resolves to an authored destination."
-    },
-    {
-      "source": "src/features/sysmlv2/ui/TextEditor.tsx",
-      "line": 100,
-      "tag": "input",
-      "signature": "input|onChange:{event=>{constchosen=event.target.files?.[0];event.target.value='';if(chosen)voidchosen.text().then(text=>add(chosen.name,text));}}",
-      "handlers": {
-        "onChange": "{event => {\n                        const chosen = event.target.files?.[0];\n                        event.target.value = '';\n                        if (chosen) void chosen.text().then(text => add(chosen.name, text));\n                    }}"
-      },
-      "topic": "sysml-v2-get-started",
-      "status": "documented",
-      "featureIds": [],
-      "reason": "Direct topic binding resolves to an authored destination."
-    },
-    {
-      "source": "src/features/sysmlv2/ui/TextEditor.tsx",
-      "line": 106,
-      "tag": "button",
-      "signature": "button|onClick:{exportFile}",
-      "handlers": {
-        "onClick": "{exportFile}"
-      },
-      "topic": "sysml-v2-get-started",
-      "status": "documented",
-      "featureIds": [],
-      "reason": "Direct topic binding resolves to an authored destination."
-    },
-    {
-      "source": "src/features/sysmlv2/ui/TextEditor.tsx",
-      "line": 107,
-      "tag": "button",
-      "signature": "button|onClick:{()=>{voidapply();}}",
-      "handlers": {
-        "onClick": "{() => { void apply(); }}"
-      },
-      "topic": "sysml-v2-get-started",
-      "status": "documented",
-      "featureIds": [],
-      "reason": "Direct topic binding resolves to an authored destination."
-    },
-    {
-      "source": "src/features/sysmlv2/ui/TextEditor.tsx",
-      "line": 112,
-      "tag": "button",
-      "signature": "button|onClick:{()=>setDraft(null)}",
-      "handlers": {
-        "onClick": "{() => setDraft(null)}"
-      },
-      "topic": "sysml-v2-get-started",
-      "status": "documented",
-      "featureIds": [],
-      "reason": "Direct topic binding resolves to an authored destination."
-    },
-    {
-      "source": "src/features/sysmlv2/ui/TextEditor.tsx",
-      "line": 117,
-      "tag": "textarea",
-      "signature": "textarea|onChange:{event=>setDraft(event.target.value)}|onKeyDown:{event=>{if(event.key==='s'&&(event.ctrlKey||event.metaKey)){event.preventDefault();event.stopPropagation();voidapply();}if(readOnly||event.key!=='Tab'||event.shiftKey)return;event.preventDefault();constnode=event.currentTarget;node.setRangeText('\\t',node.selectionStart,node.selectionEnd,'end');setDraft(node.value);}}|onScroll:{event=>{if(gutter.current)gutter.current.scrollTop=event.currentTarget.scrollTop;}}",
-      "handlers": {
-        "onScroll": "{event => { if (gutter.current) gutter.current.scrollTop = event.currentTarget.scrollTop; }}",
-        "onChange": "{event => setDraft(event.target.value)}",
-        "onKeyDown": "{event => {\n                        if (event.key === 's' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); event.stopPropagation(); void apply(); }\n                        if (readOnly || event.key !== 'Tab' || event.shiftKey) return;\n                        event.preventDefault();\n                        const node = event.currentTarget;\n                        node.setRangeText('\\t', node.selectionStart, node.selectionEnd, 'end');\n                        setDraft(node.value);\n                    }}"
-      },
-      "topic": "sysml-v2-get-started",
+      "topic": "sysml-v2-text",
       "status": "documented",
       "featureIds": [],
       "reason": "Direct topic binding resolves to an authored destination."
@@ -28756,12 +28650,130 @@
     {
       "source": "src/features/sysmlv2/ui/TextEditor.tsx",
       "line": 133,
+      "tag": "input",
+      "signature": "input|onChange:{event=>setNewPath(event.target.value)}",
+      "handlers": {
+        "onChange": "{event => setNewPath(event.target.value)}"
+      },
+      "topic": "sysml-v2-text",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/TextEditor.tsx",
+      "line": 134,
+      "tag": "button",
+      "signature": "button|onClick:{()=>{voidadd(newPath.trim());}}",
+      "handlers": {
+        "onClick": "{() => { void add(newPath.trim()); }}"
+      },
+      "topic": "sysml-v2-text",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/TextEditor.tsx",
+      "line": 135,
+      "tag": "button",
+      "signature": "button|onClick:{()=>{if(window.confirm(`Remove${file!.path}fromtheproject?`))voidedit({type:'removeFile',path:file!.path}).then(done=>{if(done)store.setDraft(file!.path,null);});}}",
+      "handlers": {
+        "onClick": "{() => { if (window.confirm(`Remove ${file!.path} from the project?`)) void edit({ type: 'removeFile', path: file!.path }).then(done => { if (done) store.setDraft(file!.path, null); }); }}"
+      },
+      "topic": "sysml-v2-text",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/TextEditor.tsx",
+      "line": 138,
+      "tag": "input",
+      "signature": "input|onChange:{event=>{constchosen=event.target.files?.[0];event.target.value='';if(chosen)voidchosen.text().then(text=>add(chosen.name,text));}}",
+      "handlers": {
+        "onChange": "{event => {\n                        const chosen = event.target.files?.[0];\n                        event.target.value = '';\n                        if (chosen) void chosen.text().then(text => add(chosen.name, text));\n                    }}"
+      },
+      "topic": "sysml-v2-text",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/TextEditor.tsx",
+      "line": 144,
+      "tag": "button",
+      "signature": "button|onClick:{exportFile}",
+      "handlers": {
+        "onClick": "{exportFile}"
+      },
+      "topic": "sysml-v2-text",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/TextEditor.tsx",
+      "line": 145,
+      "tag": "button",
+      "signature": "button|onClick:{()=>{voidapply();}}",
+      "handlers": {
+        "onClick": "{() => { void apply(); }}"
+      },
+      "topic": "sysml-v2-text",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/TextEditor.tsx",
+      "line": 150,
+      "tag": "button",
+      "signature": "button|onClick:{()=>setDraft(null)}",
+      "handlers": {
+        "onClick": "{() => setDraft(null)}"
+      },
+      "topic": "sysml-v2-text",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/TextEditor.tsx",
+      "line": 153,
+      "tag": "CodeEditor",
+      "signature": "CodeEditor|onChange:{setDraft}|onSave:{()=>{voidapply();}}",
+      "handlers": {
+        "onChange": "{setDraft}",
+        "onSave": "{() => { void apply(); }}"
+      },
+      "topic": "sysml-v2-text",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/TextEditor.tsx",
+      "line": 163,
       "tag": "button",
       "signature": "button|onClick:{()=>go(diagnostic)}",
       "handlers": {
         "onClick": "{() => go(diagnostic)}"
       },
-      "topic": "sysml-v2-get-started",
+      "topic": "sysml-v2-text",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/TextEditor.tsx",
+      "line": 167,
+      "tag": "DraftFixes",
+      "signature": "DraftFixes|onRepair:{repairDraft}",
+      "handlers": {
+        "onRepair": "{repairDraft}"
+      },
+      "topic": "sysml-v2-text",
       "status": "documented",
       "featureIds": [],
       "reason": "Direct topic binding resolves to an authored destination."
@@ -29357,6 +29369,122 @@
       "reason": "Direct topic binding resolves to an authored destination."
     },
     {
+      "source": "src/features/sysmlv2/ui/editor/CodeEditor.tsx",
+      "line": 267,
+      "tag": "textarea",
+      "signature": "textarea|onBlur:{()=>{suggest.close();setCard(null);}}|onChange:{input}|onClick:{caretMoved}|onKeyDown:{keyDown}|onKeyUp:{caretMoved}|onMouseDown:{()=>{clearTimeout(hover.current);setCard(null);}}|onMouseLeave:{leave}|onMouseMove:{point}|onScroll:{scrolled}|onSelect:{caretMoved}",
+      "handlers": {
+        "onChange": "{input}",
+        "onKeyDown": "{keyDown}",
+        "onSelect": "{caretMoved}",
+        "onScroll": "{scrolled}",
+        "onMouseMove": "{point}",
+        "onMouseLeave": "{leave}",
+        "onMouseDown": "{() => { clearTimeout(hover.current); setCard(null); }}",
+        "onClick": "{caretMoved}",
+        "onKeyUp": "{caretMoved}",
+        "onBlur": "{() => { suggest.close(); setCard(null); }}"
+      },
+      "topic": "sysml-v2-text",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/editor/CodeEditor.tsx",
+      "line": 275,
+      "tag": "CompletionPopup",
+      "signature": "CompletionPopup|onPick:{accept}",
+      "handlers": {
+        "onPick": "{accept}"
+      },
+      "topic": "sysml-v2-text",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/editor/CodeEditor.tsx",
+      "line": 277,
+      "tag": "MarkCard",
+      "signature": "MarkCard|onPointer:{inside=>{if(inside)clearTimeout(hover.current);elseleave();}}|onRepair:{repair}",
+      "handlers": {
+        "onRepair": "{repair}",
+        "onPointer": "{inside => { if (inside) clearTimeout(hover.current); else leave(); }}"
+      },
+      "topic": "sysml-v2-text",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/editor/editorPopups.tsx",
+      "line": 50,
+      "tag": "div",
+      "signature": "div|onMouseDown:{keepFocus}",
+      "handlers": {
+        "onMouseDown": "{keepFocus}"
+      },
+      "topic": "sysml-v2-text",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/editor/editorPopups.tsx",
+      "line": 52,
+      "tag": "div",
+      "signature": "div|onClick:{()=>onPick(i)}",
+      "handlers": {
+        "onClick": "{() => onPick(i)}"
+      },
+      "topic": "sysml-v2-text",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/editor/editorPopups.tsx",
+      "line": 67,
+      "tag": "div",
+      "signature": "div|onMouseDown:{keepFocus}|onMouseEnter:{()=>onPointer(true)}|onMouseLeave:{()=>onPointer(false)}",
+      "handlers": {
+        "onMouseDown": "{keepFocus}",
+        "onMouseEnter": "{() => onPointer(true)}",
+        "onMouseLeave": "{() => onPointer(false)}"
+      },
+      "topic": "sysml-v2-text",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/editor/editorPopups.tsx",
+      "line": 74,
+      "tag": "DraftFixes",
+      "signature": "DraftFixes|onRepair:{onRepair}",
+      "handlers": {
+        "onRepair": "{onRepair}"
+      },
+      "topic": "sysml-v2-text",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/editor/editorPopups.tsx",
+      "line": 87,
+      "tag": "button",
+      "signature": "button|onClick:{()=>onRepair(repair)}",
+      "handlers": {
+        "onClick": "{() => onRepair(repair)}"
+      },
+      "topic": "sysml-v2-text",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
       "source": "src/features/sysmlv2/ui/panels/AttachWizard.tsx",
       "line": 121,
       "tag": "select",
@@ -29906,7 +30034,7 @@
     }
   ],
   "statusCounts": {
-    "documented": 1821,
+    "documented": 1830,
     "excluded": 208
   }
 }
