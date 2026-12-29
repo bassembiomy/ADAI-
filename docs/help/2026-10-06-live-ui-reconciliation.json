@@ -1,6 +1,6 @@
 {
-  "files": 169,
-  "fingerprint": "173eab7daca229fef0f2827224ddfc1245874a84eff482cdbbb675cade68f7a2",
+  "files": 181,
+  "fingerprint": "a419a17fa6c79bda6f087d92a0eb0e816c513d8afbe80047eea83b9497ee9221",
   "items": [
     {
       "source": "src/App.tsx",
@@ -27736,22 +27736,9 @@
     },
     {
       "source": "src/features/sysmlv2/ui/Inspector.tsx",
-      "line": 30,
-      "tag": "input",
-      "signature": "input|onKeyDown:{event=>{if(event.key==='Enter')commit();if(event.key==='Escape')setDraft(value);}}",
-      "handlers": {
-        "onKeyDown": "{event => { if (event.key === 'Enter') commit(); if (event.key === 'Escape') setDraft(value); }}"
-      },
-      "topic": "sysml-v2",
-      "status": "documented",
-      "featureIds": [],
-      "reason": "Direct topic binding resolves to an authored destination."
-    },
-    {
-      "source": "src/features/sysmlv2/ui/Inspector.tsx",
-      "line": 63,
-      "tag": "Field",
-      "signature": "Field|onCommit:{text=>{voidstore.edit({type:'set',id:result.id,field:'value',value:text});}}",
+      "line": 44,
+      "tag": "TextBox",
+      "signature": "TextBox|onCommit:{text=>{voidstore.edit({type:'set',id:result.id,field:'value',value:text});}}",
       "handlers": {
         "onCommit": "{text => { void store.edit({ type: 'set', id: result.id, field: 'value', value: text }); }}"
       },
@@ -27762,7 +27749,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/Inspector.tsx",
-      "line": 67,
+      "line": 48,
       "tag": "input",
       "signature": "input|onChange:{event=>setExpression(event.target.value)}",
       "handlers": {
@@ -27775,7 +27762,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/Inspector.tsx",
-      "line": 68,
+      "line": 49,
       "tag": "button",
       "signature": "button|onClick:{()=>{voidstore.edit({type:'replaceBody',id:element.id,text:appendedBody(element,store.getState().files,`returnresult=${expression.trim()};`)});}}",
       "handlers": {
@@ -27788,11 +27775,11 @@
     },
     {
       "source": "src/features/sysmlv2/ui/Inspector.tsx",
-      "line": 113,
-      "tag": "Field",
-      "signature": "Field|onCommit:{name=>{if(name.trim())voidedit({type:'rename',id:element.id,name:name.trim()});}}",
+      "line": 79,
+      "tag": "FormView",
+      "signature": "FormView|onSet:{(field,value)=>applyEdit(store,{type:'set',id:form.id!,field,value})}",
       "handlers": {
-        "onCommit": "{name => { if (name.trim()) void edit({ type: 'rename', id: element.id, name: name.trim() }); }}"
+        "onSet": "{(field, value) => applyEdit(store, { type: 'set', id: form.id!, field, value })}"
       },
       "topic": "sysml-v2",
       "status": "documented",
@@ -27801,293 +27788,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/Inspector.tsx",
-      "line": 115,
-      "tag": "Field",
-      "signature": "Field|onCommit:{value=>set('shortName',value)}",
-      "handlers": {
-        "onCommit": "{value => set('shortName', value)}"
-      },
-      "topic": "sysml-v2",
-      "status": "documented",
-      "featureIds": [],
-      "reason": "Direct topic binding resolves to an authored destination."
-    },
-    {
-      "source": "src/features/sysmlv2/ui/Inspector.tsx",
-      "line": 116,
-      "tag": "Field",
-      "signature": "Field|onCommit:{value=>set('doc',value)}",
-      "handlers": {
-        "onCommit": "{value => set('doc', value)}"
-      },
-      "topic": "sysml-v2",
-      "status": "documented",
-      "featureIds": [],
-      "reason": "Direct topic binding resolves to an authored destination."
-    },
-    {
-      "source": "src/features/sysmlv2/ui/Inspector.tsx",
-      "line": 120,
-      "tag": "TypePicker",
-      "signature": "TypePicker|onCommit:{list('typedBy')}",
-      "handlers": {
-        "onCommit": "{list('typedBy')}"
-      },
-      "topic": "sysml-v2",
-      "status": "documented",
-      "featureIds": [],
-      "reason": "Direct topic binding resolves to an authored destination."
-    },
-    {
-      "source": "src/features/sysmlv2/ui/Inspector.tsx",
-      "line": 121,
-      "tag": "TypePicker",
-      "signature": "TypePicker|onCommit:{list('specializes')}",
-      "handlers": {
-        "onCommit": "{list('specializes')}"
-      },
-      "topic": "sysml-v2",
-      "status": "documented",
-      "featureIds": [],
-      "reason": "Direct topic binding resolves to an authored destination."
-    },
-    {
-      "source": "src/features/sysmlv2/ui/Inspector.tsx",
-      "line": 122,
-      "tag": "TypePicker",
-      "signature": "TypePicker|onCommit:{list('redefines')}",
-      "handlers": {
-        "onCommit": "{list('redefines')}"
-      },
-      "topic": "sysml-v2",
-      "status": "documented",
-      "featureIds": [],
-      "reason": "Direct topic binding resolves to an authored destination."
-    },
-    {
-      "source": "src/features/sysmlv2/ui/Inspector.tsx",
-      "line": 123,
-      "tag": "Field",
-      "signature": "Field|onCommit:{value=>set('multiplicity',value)}",
-      "handlers": {
-        "onCommit": "{value => set('multiplicity', value)}"
-      },
-      "topic": "sysml-v2",
-      "status": "documented",
-      "featureIds": [],
-      "reason": "Direct topic binding resolves to an authored destination."
-    },
-    {
-      "source": "src/features/sysmlv2/ui/Inspector.tsx",
-      "line": 124,
-      "tag": "Field",
-      "signature": "Field|onCommit:{value=>set('value',value)}",
-      "handlers": {
-        "onCommit": "{value => set('value', value)}"
-      },
-      "topic": "sysml-v2",
-      "status": "documented",
-      "featureIds": [],
-      "reason": "Direct topic binding resolves to an authored destination."
-    },
-    {
-      "source": "src/features/sysmlv2/ui/Inspector.tsx",
-      "line": 125,
-      "tag": "Field",
-      "signature": "Field|onCommit:{value=>set('expression',value)}",
-      "handlers": {
-        "onCommit": "{value => set('expression', value)}"
-      },
-      "topic": "sysml-v2",
-      "status": "documented",
-      "featureIds": [],
-      "reason": "Direct topic binding resolves to an authored destination."
-    },
-    {
-      "source": "src/features/sysmlv2/ui/Inspector.tsx",
-      "line": 128,
-      "tag": "select",
-      "signature": "select|onChange:{event=>set('direction',event.target.value)}",
-      "handlers": {
-        "onChange": "{event => set('direction', event.target.value)}"
-      },
-      "topic": "sysml-v2",
-      "status": "documented",
-      "featureIds": [],
-      "reason": "Direct topic binding resolves to an authored destination."
-    },
-    {
-      "source": "src/features/sysmlv2/ui/Inspector.tsx",
-      "line": 133,
-      "tag": "input",
-      "signature": "input|onChange:{event=>set('abstract',event.target.checked)}",
-      "handlers": {
-        "onChange": "{event => set('abstract', event.target.checked)}"
-      },
-      "topic": "sysml-v2",
-      "status": "documented",
-      "featureIds": [],
-      "reason": "Direct topic binding resolves to an authored destination."
-    },
-    {
-      "source": "src/features/sysmlv2/ui/Inspector.tsx",
-      "line": 136,
-      "tag": "input",
-      "signature": "input|onChange:{event=>set('reference',event.target.checked)}",
-      "handlers": {
-        "onChange": "{event => set('reference', event.target.checked)}"
-      },
-      "topic": "sysml-v2",
-      "status": "documented",
-      "featureIds": [],
-      "reason": "Direct topic binding resolves to an authored destination."
-    },
-    {
-      "source": "src/features/sysmlv2/ui/Inspector.tsx",
-      "line": 143,
-      "tag": "select",
-      "signature": "select|onChange:{event=>set('visibility',event.target.value)}",
-      "handlers": {
-        "onChange": "{event => set('visibility', event.target.value)}"
-      },
-      "topic": "sysml-v2",
-      "status": "documented",
-      "featureIds": [],
-      "reason": "Direct topic binding resolves to an authored destination."
-    },
-    {
-      "source": "src/features/sysmlv2/ui/Inspector.tsx",
-      "line": 159,
-      "tag": "Field",
-      "signature": "Field|onCommit:{value=>{voidedit(transitionOp(element,store.getState().files,clause,value));}}",
-      "handlers": {
-        "onCommit": "{value => { void edit(transitionOp(element, store.getState().files, clause, value)); }}"
-      },
-      "topic": "sysml-v2",
-      "status": "documented",
-      "featureIds": [],
-      "reason": "Direct topic binding resolves to an authored destination."
-    },
-    {
-      "source": "src/features/sysmlv2/ui/Inspector.tsx",
-      "line": 168,
-      "tag": "Field",
-      "signature": "Field|onCommit:{value=>set('shortName',value)}",
-      "handlers": {
-        "onCommit": "{value => set('shortName', value)}"
-      },
-      "topic": "sysml-v2",
-      "status": "documented",
-      "featureIds": [],
-      "reason": "Direct topic binding resolves to an authored destination."
-    },
-    {
-      "source": "src/features/sysmlv2/ui/Inspector.tsx",
-      "line": 169,
-      "tag": "Field",
-      "signature": "Field|onCommit:{value=>set('doc',value)}",
-      "handlers": {
-        "onCommit": "{value => set('doc', value)}"
-      },
-      "topic": "sysml-v2",
-      "status": "documented",
-      "featureIds": [],
-      "reason": "Direct topic binding resolves to an authored destination."
-    },
-    {
-      "source": "src/features/sysmlv2/ui/Inspector.tsx",
-      "line": 172,
-      "tag": "TypePicker",
-      "signature": "TypePicker|onCommit:{type=>{if(type)voidappend(`subjectsubj:${type};`);}}",
-      "handlers": {
-        "onCommit": "{type => { if (type) void append(`subject subj : ${type};`); }}"
-      },
-      "topic": "sysml-v2",
-      "status": "documented",
-      "featureIds": [],
-      "reason": "Direct topic binding resolves to an authored destination."
-    },
-    {
-      "source": "src/features/sysmlv2/ui/Inspector.tsx",
-      "line": 180,
-      "tag": "Field",
-      "signature": "Field|onCommit:{value=>{voidedit({type:'set',id:child.id,field:'expression',value});}}",
-      "handlers": {
-        "onCommit": "{value => { void edit({ type: 'set', id: child.id, field: 'expression', value }); }}"
-      },
-      "topic": "sysml-v2",
-      "status": "documented",
-      "featureIds": [],
-      "reason": "Direct topic binding resolves to an authored destination."
-    },
-    {
-      "source": "src/features/sysmlv2/ui/Inspector.tsx",
-      "line": 184,
-      "tag": "input",
-      "signature": "input|onChange:{event=>setDraft(event.target.value)}",
-      "handlers": {
-        "onChange": "{event => setDraft(event.target.value)}"
-      },
-      "topic": "sysml-v2",
-      "status": "documented",
-      "featureIds": [],
-      "reason": "Direct topic binding resolves to an authored destination."
-    },
-    {
-      "source": "src/features/sysmlv2/ui/Inspector.tsx",
-      "line": 185,
-      "tag": "button",
-      "signature": "button|onClick:{()=>{voidappend(`${role}constraint{${draft.trim()}}`).then(result=>{if(result)setDraft('');});}}",
-      "handlers": {
-        "onClick": "{() => { void append(`${role} constraint { ${draft.trim()} }`).then(result => { if (result) setDraft(''); }); }}"
-      },
-      "topic": "sysml-v2",
-      "status": "documented",
-      "featureIds": [],
-      "reason": "Direct topic binding resolves to an authored destination."
-    },
-    {
-      "source": "src/features/sysmlv2/ui/Inspector.tsx",
-      "line": 192,
-      "tag": "select",
-      "signature": "select|onChange:{event=>{constvalue=event.target.value;voidedit(value?{type:'setMetadata',id:element.id,metadataType:'RiskMetadata::Risk',values:{totalRisk:{expr:`RiskMetadata::RiskLevelEnum::${value}`}}}:{type:'removeMetadata',id:element.id,metadataType:'RiskMetadata::Risk'});}}",
-      "handlers": {
-        "onChange": "{event => {\n                            const value = event.target.value;\n                            void edit(value\n                                ? { type: 'setMetadata', id: element.id, metadataType: 'RiskMetadata::Risk', values: { totalRisk: { expr: `RiskMetadata::RiskLevelEnum::${value}` } } }\n                                : { type: 'removeMetadata', id: element.id, metadataType: 'RiskMetadata::Risk' });\n                        }}"
-      },
-      "topic": "sysml-v2",
-      "status": "documented",
-      "featureIds": [],
-      "reason": "Direct topic binding resolves to an authored destination."
-    },
-    {
-      "source": "src/features/sysmlv2/ui/Inspector.tsx",
-      "line": 205,
-      "tag": "select",
-      "signature": "select|onChange:{event=>{constvalue=event.target.value;voidedit(value?{type:'setMetadata',id:element.id,metadataType:'VerificationCases::VerificationMethod',values:{kind:{expr:`VerificationCases::VerificationMethodKind::${value}`}}}:{type:'removeMetadata',id:element.id,metadataType:'VerificationCases::VerificationMethod'});}}",
-      "handlers": {
-        "onChange": "{event => {\n                        const value = event.target.value;\n                        void edit(value\n                            ? { type: 'setMetadata', id: element.id, metadataType: 'VerificationCases::VerificationMethod', values: { kind: { expr: `VerificationCases::VerificationMethodKind::${value}` } } }\n                            : { type: 'removeMetadata', id: element.id, metadataType: 'VerificationCases::VerificationMethod' });\n                    }}"
-      },
-      "topic": "sysml-v2",
-      "status": "documented",
-      "featureIds": [],
-      "reason": "Direct topic binding resolves to an authored destination."
-    },
-    {
-      "source": "src/features/sysmlv2/ui/Inspector.tsx",
-      "line": 222,
-      "tag": "button",
-      "signature": "button|onClick:{()=>{voidedit({type:'removeMetadata',id:element.id,metadataType:item.type});}}",
-      "handlers": {
-        "onClick": "{() => { void edit({ type: 'removeMetadata', id: element.id, metadataType: item.type }); }}"
-      },
-      "topic": "sysml-v2",
-      "status": "documented",
-      "featureIds": [],
-      "reason": "Direct topic binding resolves to an authored destination."
-    },
-    {
-      "source": "src/features/sysmlv2/ui/Inspector.tsx",
-      "line": 231,
+      "line": 91,
       "tag": "button",
       "signature": "button|onClick:{()=>openNativeStateMachine(linkedChart(element,byId)!,store,host)}",
       "handlers": {
@@ -28100,7 +27801,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/Inspector.tsx",
-      "line": 235,
+      "line": 95,
       "tag": "button",
       "signature": "button|onClick:{()=>host.openReport!(report.viewIds)}",
       "handlers": {
@@ -28113,7 +27814,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/Inspector.tsx",
-      "line": 241,
+      "line": 101,
       "tag": "button",
       "signature": "button|onClick:{()=>store.goToText(element)}",
       "handlers": {
@@ -28126,7 +27827,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/Inspector.tsx",
-      "line": 242,
+      "line": 102,
       "tag": "button",
       "signature": "button|onClick:{()=>store.showImpact(element.id)}",
       "handlers": {
@@ -28846,7 +28547,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/TypePicker.tsx",
-      "line": 162,
+      "line": 166,
       "tag": "button",
       "signature": "button|onClick:{()=>(open?close():openChoices())}|onMouseDown:{event=>event.preventDefault()}",
       "handlers": {
@@ -28860,7 +28561,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/TypePicker.tsx",
-      "line": 168,
+      "line": 172,
       "tag": "input",
       "signature": "input|onBlur:{()=>{close();commit();}}|onChange:{event=>{type(event.target.value);if(!open)show(segment);else{setMarked(-1);setFolded({});}}}|onKeyDown:{onKeyDown}",
       "handlers": {
@@ -28875,7 +28576,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/TypePicker.tsx",
-      "line": 179,
+      "line": 183,
       "tag": "TypeList",
       "signature": "TypeList|onFold:{(group,wasOpen)=>{setFolded(state=>({...state,[group]:!wasOpen}));setMarked(-1);}}|onPick:{choose}|onUse:{use}",
       "handlers": {
@@ -29579,6 +29280,595 @@
       "reason": "Direct topic binding resolves to an authored destination."
     },
     {
+      "source": "src/features/sysmlv2/ui/form/ActionField.tsx",
+      "line": 41,
+      "tag": "ExpressionInput",
+      "signature": "ExpressionInput|onCommit:{text=>patch({[part]:text})}",
+      "handlers": {
+        "onCommit": "{text => patch({ [part]: text })}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/ActionField.tsx",
+      "line": 45,
+      "tag": "FeaturePicker",
+      "signature": "FeaturePicker|onCommit:{text=>patch({[part]:text})}",
+      "handlers": {
+        "onCommit": "{text => patch({ [part]: text })}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/ActionField.tsx",
+      "line": 52,
+      "tag": "select",
+      "signature": "select|onChange:{event=>change(event.target.value?{do:event.target.value}:null)}",
+      "handlers": {
+        "onChange": "{event => change(event.target.value ? { do: event.target.value } : null)}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/ActionField.tsx",
+      "line": 62,
+      "tag": "FeaturePicker",
+      "signature": "FeaturePicker|onCommit:{text=>patch({action:ref(text)})}",
+      "handlers": {
+        "onCommit": "{text => patch({ action: ref(text) })}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/ActionField.tsx",
+      "line": 69,
+      "tag": "TriggerChoice",
+      "signature": "TriggerChoice|onSelect:{on=>patch({on:on||undefined})}",
+      "handlers": {
+        "onSelect": "{on => patch({ on: on || undefined })}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/ActionField.tsx",
+      "line": 80,
+      "tag": "TextBox",
+      "signature": "TextBox|onCommit:{name=>patch({name})}",
+      "handlers": {
+        "onCommit": "{name => patch({ name })}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/ActionField.tsx",
+      "line": 82,
+      "tag": "TypePicker",
+      "signature": "TypePicker|onCommit:{text=>patch({type:ref(text)})}",
+      "handlers": {
+        "onCommit": "{text => patch({ type: ref(text) })}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/BasicFields.tsx",
+      "line": 14,
+      "tag": "TextBox",
+      "signature": "TextBox|onCommit:{send}",
+      "handlers": {
+        "onCommit": "{send}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/BasicFields.tsx",
+      "line": 36,
+      "tag": "input",
+      "signature": "input|onChange:{event=>pick(event.target.checked)}",
+      "handlers": {
+        "onChange": "{event => pick(event.target.checked)}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/BasicFields.tsx",
+      "line": 47,
+      "tag": "select",
+      "signature": "select|onChange:{event=>pick(event.target.value)}",
+      "handlers": {
+        "onChange": "{event => pick(event.target.value)}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/EndsField.tsx",
+      "line": 46,
+      "tag": "FeaturePicker",
+      "signature": "FeaturePicker|onCommit:{name=>patch(index,{feature:name?{name,targetId:null}:null})}",
+      "handlers": {
+        "onCommit": "{name => patch(index, { feature: name ? { name, targetId: null } : null })}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/EndsField.tsx",
+      "line": 49,
+      "tag": "TextBox",
+      "signature": "TextBox|onCommit:{name=>patch(index,{name})}",
+      "handlers": {
+        "onCommit": "{name => patch(index, { name })}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/EndsField.tsx",
+      "line": 51,
+      "tag": "TextBox",
+      "signature": "TextBox|onCommit:{multiplicity=>patch(index,{multiplicity})}",
+      "handlers": {
+        "onCommit": "{multiplicity => patch(index, { multiplicity })}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/EndsField.tsx",
+      "line": 53,
+      "tag": "button",
+      "signature": "button|onClick:{()=>change((latest.current??padded).filter((_,at)=>at!==index))}",
+      "handlers": {
+        "onClick": "{() => change((latest.current ?? padded).filter((_, at) => at !== index))}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/EndsField.tsx",
+      "line": 62,
+      "tag": "button",
+      "signature": "button|onClick:{()=>keep([...(latest.current??padded),{role:'end',feature:null}])}",
+      "handlers": {
+        "onClick": "{() => keep([...(latest.current ?? padded), { role: 'end', feature: null }])}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/ExpressionField.tsx",
+      "line": 9,
+      "tag": "ExpressionInput",
+      "signature": "ExpressionInput|onCommit:{send}",
+      "handlers": {
+        "onCommit": "{send}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/ExpressionField.tsx",
+      "line": 17,
+      "tag": "ExpressionInput",
+      "signature": "ExpressionInput|onCommit:{text=>send(replaced(index,text))}",
+      "handlers": {
+        "onCommit": "{text => send(replaced(index, text))}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/ExpressionInput.tsx",
+      "line": 27,
+      "tag": "TextBox",
+      "signature": "TextBox|onCommit:{onCommit}",
+      "handlers": {
+        "onCommit": "{onCommit}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/FeaturePicker.tsx",
+      "line": 99,
+      "tag": "button",
+      "signature": "button|onClick:{()=>(open?close():openChoices())}|onMouseDown:{event=>event.preventDefault()}",
+      "handlers": {
+        "onMouseDown": "{event => event.preventDefault()}",
+        "onClick": "{() => (open ? close() : openChoices())}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/FeaturePicker.tsx",
+      "line": 104,
+      "tag": "input",
+      "signature": "input|onBlur:{()=>{close();text.commit();}}|onChange:{event=>{text.type(event.target.value);if(!open)show(segment);elsesetMarked(-1);}}|onKeyDown:{onKeyDown}",
+      "handlers": {
+        "onChange": "{event => { text.type(event.target.value); if (!open) show(segment); else setMarked(-1); }}",
+        "onBlur": "{() => { close(); text.commit(); }}",
+        "onKeyDown": "{onKeyDown}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/FeaturePicker.tsx",
+      "line": 112,
+      "tag": "button",
+      "signature": "button|onClick:{back}",
+      "handlers": {
+        "onClick": "{back}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/FeaturePicker.tsx",
+      "line": 123,
+      "tag": "div",
+      "signature": "div|onClick:{()=>choose(item)}",
+      "handlers": {
+        "onClick": "{() => choose(item)}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/FeaturePicker.tsx",
+      "line": 128,
+      "tag": "button",
+      "signature": "button|onClick:{()=>enter(item)}",
+      "handlers": {
+        "onClick": "{() => enter(item)}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/FeaturePicker.tsx",
+      "line": 154,
+      "tag": "div",
+      "signature": "div|onClick:{event=>event.stopPropagation()}|onMouseDown:{event=>event.preventDefault()}",
+      "handlers": {
+        "onMouseDown": "{event => event.preventDefault()}",
+        "onClick": "{event => event.stopPropagation()}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/FormView.tsx",
+      "line": 51,
+      "tag": "div",
+      "signature": "div|onKeyDownCapture:{event=>{if(event.key==='Escape')clear();}}",
+      "handlers": {
+        "onKeyDownCapture": "{event => { if (event.key === 'Escape') clear(); }}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/FormView.tsx",
+      "line": 86,
+      "tag": "button",
+      "signature": "button|onClick:{()=>{folds.set(section.id,!open);redraw(count=>count+1);}}",
+      "handlers": {
+        "onClick": "{() => { folds.set(section.id, !open); redraw(count => count + 1); }}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/FormView.tsx",
+      "line": 92,
+      "tag": "Row",
+      "signature": "Row|onSet:{onSet}",
+      "handlers": {
+        "onSet": "{onSet}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/MembersField.tsx",
+      "line": 20,
+      "tag": "button",
+      "signature": "button|onClick:{()=>store.select(member.id)}",
+      "handlers": {
+        "onClick": "{() => store.select(member.id)}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/MembersField.tsx",
+      "line": 21,
+      "tag": "button",
+      "signature": "button|onClick:{()=>{voidremoval.send(member.id);}}",
+      "handlers": {
+        "onClick": "{() => { void removal.send(member.id); }}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/MembersField.tsx",
+      "line": 25,
+      "tag": "TextBox",
+      "signature": "TextBox|onCommit:{send}",
+      "handlers": {
+        "onCommit": "{send}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/MembersField.tsx",
+      "line": 47,
+      "tag": "button",
+      "signature": "button|onClick:{()=>{voidadding.send(kinds[0]);}}",
+      "handlers": {
+        "onClick": "{() => { void adding.send(kinds[0]); }}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/MembersField.tsx",
+      "line": 51,
+      "tag": "select",
+      "signature": "select|onChange:{event=>{voidadding.send(event.target.value);}}",
+      "handlers": {
+        "onChange": "{event => { void adding.send(event.target.value); }}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/PayloadField.tsx",
+      "line": 24,
+      "tag": "TypePicker",
+      "signature": "TypePicker|onCommit:{text=>patch({type:readRefs(text)[0]&&{targetId:null,...readRefs(text)[0]}})}",
+      "handlers": {
+        "onCommit": "{text => patch({ type: readRefs(text)[0] && { targetId: null, ...readRefs(text)[0] } })}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/PayloadField.tsx",
+      "line": 28,
+      "tag": "TextBox",
+      "signature": "TextBox|onCommit:{name=>patch({name})}",
+      "handlers": {
+        "onCommit": "{name => patch({ name })}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/PayloadField.tsx",
+      "line": 32,
+      "tag": "TextBox",
+      "signature": "TextBox|onCommit:{multiplicity=>patch({multiplicity})}",
+      "handlers": {
+        "onCommit": "{multiplicity => patch({ multiplicity })}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/ReferenceField.tsx",
+      "line": 25,
+      "tag": "TypePicker",
+      "signature": "TypePicker|onCommit:{text=>{voidcommit(text);}}",
+      "handlers": {
+        "onCommit": "{text => { void commit(text); }}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/ReferenceField.tsx",
+      "line": 29,
+      "tag": "FeaturePicker",
+      "signature": "FeaturePicker|onCommit:{commit}",
+      "handlers": {
+        "onCommit": "{commit}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/ReferenceField.tsx",
+      "line": 34,
+      "tag": "input",
+      "signature": "input|onChange:{event=>{voidsend([{name:refs[0].name,conjugated:event.target.checked}]);}}",
+      "handlers": {
+        "onChange": "{event => { void send([{ name: refs[0].name, conjugated: event.target.checked }]); }}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/TriggerField.tsx",
+      "line": 25,
+      "tag": "select",
+      "signature": "select|onChange:{event=>onSelect(event.target.value)}",
+      "handlers": {
+        "onChange": "{event => onSelect(event.target.value)}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/TriggerField.tsx",
+      "line": 45,
+      "tag": "TypePicker",
+      "signature": "TypePicker|onCommit:{text=>patch({type:readRefs(text)[0]&&{targetId:null,...readRefs(text)[0]}})}",
+      "handlers": {
+        "onCommit": "{text => patch({ type: readRefs(text)[0] && { targetId: null, ...readRefs(text)[0] } })}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/TriggerField.tsx",
+      "line": 49,
+      "tag": "TextBox",
+      "signature": "TextBox|onCommit:{name=>patch({name})}",
+      "handlers": {
+        "onCommit": "{name => patch({ name })}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/TriggerField.tsx",
+      "line": 53,
+      "tag": "TextBox",
+      "signature": "TextBox|onCommit:{multiplicity=>patch({multiplicity})}",
+      "handlers": {
+        "onCommit": "{multiplicity => patch({ multiplicity })}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/TriggerField.tsx",
+      "line": 57,
+      "tag": "ExpressionInput",
+      "signature": "ExpressionInput|onCommit:{expression=>patch({expression})}",
+      "handlers": {
+        "onCommit": "{expression => patch({ expression })}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/TriggerField.tsx",
+      "line": 61,
+      "tag": "FeaturePicker",
+      "signature": "FeaturePicker|onCommit:{via=>patch({via})}",
+      "handlers": {
+        "onCommit": "{via => patch({ via })}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/TriggerField.tsx",
+      "line": 78,
+      "tag": "TriggerChoice",
+      "signature": "TriggerChoice|onSelect:{on=>change(on?{...latest.current,on}:null)}",
+      "handlers": {
+        "onSelect": "{on => change(on ? { ...latest.current, on } : null)}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
       "source": "src/features/sysmlv2/ui/panels/AttachWizard.tsx",
       "line": 121,
       "tag": "select",
@@ -30128,7 +30418,7 @@
     }
   ],
   "statusCounts": {
-    "documented": 1837,
+    "documented": 1859,
     "excluded": 208
   }
 }

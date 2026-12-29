@@ -356,3 +356,33 @@
 .v2-line-handle { fill: var(--surface-canvas); stroke: var(--diagram-node-selected); stroke-width: 1.5; pointer-events: all; cursor: move; }
 .v2-line-end { fill: var(--diagram-node-selected); }
 .v2-line-label { cursor: move; }
+
+/* The property form: labels above their controls, readable at 280 px. */
+.v2-form { display: flex; flex-direction: column; gap: 6px; }
+.v2-inspector .v2-form section { gap: 6px; }
+.v2-form-head { display: flex; align-items: baseline; gap: 4px; border: 0; padding: 0; background: transparent; color: var(--text-primary); font: inherit; text-align: left; cursor: pointer; }
+.v2-form-head > svg { flex: none; align-self: center; }
+.v2-form-head > strong { flex: none; }
+.v2-form-head > span { min-width: 0; overflow-wrap: anywhere; }
+.v2-form-head:focus-visible, .v2-link:focus-visible, .v2-choice button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.v2-row-field, .v2-parts, .v2-end { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.v2-parts:empty { display: none; }
+.v2-parts, .v2-end { border-left: 2px solid var(--border-default); padding-left: 6px; }
+.v2-end-parts { display: flex; gap: 4px; }
+.v2-end-parts > .v2-box { flex: 1; }
+.v2-box { display: flex; min-width: 0; }
+.v2-box > input, .v2-box > textarea { flex: 1; width: 100%; min-width: 0; }
+.v2-add { align-self: flex-start; }
+.v2-members { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.v2-member { display: flex; align-items: center; gap: 4px; }
+.v2-link { border: 0; padding: 0; background: transparent; color: var(--text-primary); font: inherit; text-align: left; text-decoration: underline; cursor: pointer; overflow-wrap: anywhere; }
+.v2-member-remove { flex: none; color: var(--text-muted); }
+.v2-refusal { margin: 0; color: var(--status-danger); overflow-wrap: anywhere; }
+.v2-raw { overflow-wrap: anywhere; color: var(--text-secondary); }
+.v2-summary { color: var(--text-secondary); }
+.v2-choice { display: flex; align-items: stretch; }
+.v2-choice > [role='option'] { flex: 1; min-width: 0; }
+.v2-choice > button { flex: none; border: 0; border-left: 1px solid var(--border-default); background: transparent; color: var(--text-muted); cursor: pointer; }
+.v2-choice > button:hover { background: var(--surface-raised); color: var(--text-primary); }
+/* The app's floating tabs lie over the right edge of its Properties panel. */
+.v2-dock .v2-inspector { padding-right: 28px; }

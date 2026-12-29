@@ -1,0 +1,30 @@
+/** A text input that sends on Enter or when it is left, and takes the typed text back on Escape. */
+import React from 'react';
+import { useText } from './fields';
+
+export function TextBox({ value, onCommit, testId, label, multiline, disabled, placeholder }: {
+    value: string;
+    onCommit: (text: string) => unknown;
+    testId?: string;
+    /** For an input that has no label of its own around it. */
+    label?: string;
+    multiline?: boolean;
+    disabled?: boolean;
+    placeholder?: string;
+}) {
+    const text = useText(value, onCommit);
+    const props = {
+        'data-testid': testId, 'aria-label': label, value: text.draft, disabled, placeholder, spellCheck: multiline, autoComplete: 'off',
+        onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => text.type(event.target.value),
+        onBlur: () => text.commit(),
+        onKeyDown: (event: React.KeyboardEvent) => {
+            if (event.key === 'Enter' && !multiline) text.commit();
+            if (event.key === 'Escape' && text.reset()) { event.preventDefault(); event.stopPropagation(); }
+        },
+    };
+    return (
+        <span data-help-topic="sysml-v2" className="v2-box">
+            {multiline ? <textarea {...props} /> : <input {...props} />}
+        </span>
+    );
+}

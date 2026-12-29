@@ -78,6 +78,9 @@ export interface KindInfo {
   needsEnds: boolean;
   ownerKinds?: string[];
   symbol: string;
+  /** The label shown in menus, and one plain sentence about it. */
+  title?: string;
+  description?: string;
   /** One member in textual notation with the placeholders {name}, {source} and {target}. */
   template?: string;
 }
@@ -110,7 +113,7 @@ export interface Repair {
 export type RuleInfo = Required<Pick<Diagnostic, 'code' | 'title' | 'category' | 'reason' | 'fix'>>;
 
 /** The 'error' of a refused request; a refused edit also says why and what to do instead. */
-export interface KernelErrorBody { code: string; message: string; reason?: string; fix?: string }
+export interface KernelErrorBody { code: string; message: string; reason?: string; fix?: string; field?: string }
 
 export interface HealthInfo {
   status: 'ok';
@@ -125,6 +128,8 @@ export interface AnalyzeResult { elements: KernelElement[]; diagnostics: Diagnos
 export interface EditResult extends AnalyzeResult {
   files: KernelFile[];
   createdId?: string;
+  /** `set`: the element after the edit. */
+  elementId?: string;
   /** Rename and move: old id to new id for every element whose id changed. */
   idMap?: Record<string, string>;
 }
@@ -157,24 +162,85 @@ export interface CreateOp {
   target?: string;
   item?: string;
   metadata?: unknown;
+  /** Values by form field; all of them or nothing is written. */
+  fields?: Record<string, unknown>;
+  after?: string;
 }
-
-export type SetField =
-  | 'shortName' | 'doc' | 'value' | 'typedBy' | 'specializes' | 'redefines' | 'multiplicity'
-  | 'direction' | 'expression' | 'abstract' | 'reference' | 'visibility';
 
 export type EditOp =
   | CreateOp
   | { type: 'rename'; id: string; name: string }
   | { type: 'delete'; id: string; force?: boolean }
   | { type: 'move'; id: string; ownerId: string | null }
-  | { type: 'set'; id: string; field: SetField; value: unknown }
+  /** `field` and the shape of `value` are those of the element's form. */
+  | { type: 'set'; id: string; field: string; value: unknown }
+  | { type: 'copy'; id: string; ownerId: string | null; after?: string }
+  | { type: 'reorder'; id: string; before: string | null }
+  | { type: 'definitionFrom'; id: string; name: string }
   | { type: 'setMetadata'; id: string; metadataType: string; values: Record<string, unknown> }
   | { type: 'removeMetadata'; id: string; metadataType: string }
   | { type: 'replaceBody'; id: string; text: string }
   | { type: 'replaceText'; file: string; text: string }
   | { type: 'addFile'; path: string }
   | { type: 'removeFile'; path: string };
+
+/* ---- the property form (docs/superpowers/plans/2026-12-30-sysmlv2-model-without-text.md, "Contract") ---- */
+
+export type FieldKind =
+  | 'text' | 'multiline' | 'bool' | 'choice' | 'multiplicity' | 'references' | 'expression' | 'expressions'
+  | 'ends' | 'payload' | 'trigger' | 'action' | 'members';
+
+export interface FormField {
+  name: string;
+  label: string;
+  help?: string;
+  /** One of `FieldKind`; a kind this build does not know is shown read-only. */
+  kind: string;
+  value: unknown;
+  enabled: boolean;
+  reason?: string;
+  /** Nothing useful is stated yet, and what that means. */
+  open?: string;
+  required?: boolean;
+  ask?: boolean;
+  choices?: { value: string; label: string; help?: string }[];
+  refers?: { metaclasses: string[]; conjugable?: boolean };
+  min?: number;
+  max?: number | null;
+  roles?: string[];
+  expects?: string;
+  place?: { file: string; start: number; end: number; prefix: string; suffix: string };
+  add?: string[];
+}
+export interface FormSection { id: string; title: string; open: boolean; fields: FormField[] }
+export interface ElementForm {
+  id: string | null;
+  metaclass: string;
+  kind: string | null;
+  label: string;
+  summary: string;
+  readOnly: boolean;
+  partOf: { id: string; field: string } | null;
+  sections: FormSection[];
+  add: { kind: string; reason: string | null }[];
+}
+
+/* The values of the composite field kinds. */
+export interface FormEnd { role?: string; feature: Ref | null; name?: string; multiplicity?: string; implicit?: boolean }
+export interface FormTrigger { on: string; name?: string; type?: Ref; multiplicity?: string; expression?: string; via?: string }
+export interface FormAction {
+  do: string; action?: Ref; sends?: string; via?: string; to?: string; target?: string; value?: string; name?: string; type?: Ref;
+  on?: string; multiplicity?: string; expression?: string;
+}
+export interface FormPayload { name?: string; type?: Ref; multiplicity?: string }
+export interface FormMember { id: string; label: string; quick?: { field: string; kind: string; value: unknown; expects?: string } }
+
+/** An element that exists, or one still to be made. */
+export type ChoiceTarget = { id: string } | { ownerId: string | null; kind: string };
+export interface ChoiceItem {
+  label: string; insert: string; targetId: string | null; detail: string; more: boolean; priority?: number; operands?: number;
+}
+export interface ChoiceGroup { id: string; title: string; items: ChoiceItem[] }
 
 /** Three-valued: missing data is never reported as true. */
 export type Verdict = 'true' | 'false' | 'undetermined' | boolean;

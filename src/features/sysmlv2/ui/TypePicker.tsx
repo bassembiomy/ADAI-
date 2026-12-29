@@ -147,10 +147,14 @@ export function TypePicker({ label, value, store, onCommit, onDraft, testId, acc
             if (open && rows[marked]) { event.preventDefault(); choose(rows[marked]); return; }
             close();
             commit();
-        } else if (event.key === 'Escape' && open) {
+        } else if (event.key === 'Escape' && (open || text !== value)) {
+            // Closes the choices; pressed again, takes back what was typed.
             event.preventDefault();
             event.stopPropagation();
-            close();
+            if (open) return close();
+            committed.current = null;
+            setText(value);
+            onDraft?.(value);
         }
     };
 
