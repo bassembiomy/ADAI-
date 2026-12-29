@@ -37,6 +37,8 @@ export function TriggerInputs({ value, patch, toValue, ...props }: Omit<FieldPro
     toValue: (part: Partial<FormTrigger>) => unknown;
 }) {
     const { field, store, testId, disabled, element, scope, target } = props;
+    // The expression of an action that waits is asked for as its value.
+    const expressionPart = `${field.name}.${field.kind === 'action' ? 'value' : 'expression'}`;
     const type = (ref: Ref | undefined) => (ref ? `${ref.conjugated ? '~' : ''}${ref.name}` : '');
     return (
         <div data-help-topic="sysml-v2" className="v2-parts">
@@ -54,11 +56,11 @@ export function TriggerInputs({ value, patch, toValue, ...props }: Omit<FieldPro
                     </label>
                 </>
             ) : (
-                <ExpressionInput store={store} target={target} field={field.name} label={value.on === 'when' ? 'Condition' : 'Time'} testId={`${testId}-expression`}
+                <ExpressionInput store={store} target={target} field={expressionPart} label={value.on === 'when' ? 'Condition' : 'Time'} testId={`${testId}-expression`}
                     value={value.expression ?? ''} expects={value.on === 'when' ? 'boolean' : 'any'} disabled={disabled}
                     toValue={expression => toValue({ expression })} onCommit={expression => patch({ expression })} />
             )}
-            <FeaturePicker store={store} target={target} field={field.name} label="Through port (optional)" value={value.via ?? ''} testId={`${testId}-via`}
+            <FeaturePicker store={store} target={target} field={`${field.name}.via`} label="Through port (optional)" value={value.via ?? ''} testId={`${testId}-via`}
                 disabled={disabled} onCommit={via => patch({ via })} />
         </div>
     );
@@ -77,7 +79,7 @@ export function TriggerField({ send, ...props }: FieldProps) {
         <div data-help-topic="sysml-v2" className="v2-field">
             <TriggerChoice value={draft?.on ?? ''} testId={`${testId}-on`} label={field.label} disabled={disabled}
                 onSelect={on => change(on ? { ...latest.current, on } : null)} />
-            {draft && <TriggerInputs {...props} value={draft} patch={part => change(merged(part))} toValue={part => triggerValue(merged(part))} />}
+            {draft && <TriggerInputs {...props} value={draft} patch={part => change(merged(part))} toValue={part => (triggerComplete(merged(part)) ? triggerValue(merged(part)) : undefined)} />}
             {draft && !triggerComplete(draft) && <small className="v2-muted">{missing(draft)}</small>}
         </div>
     );

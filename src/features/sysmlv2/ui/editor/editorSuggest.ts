@@ -2,14 +2,16 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import type { KernelElement, KindInfo } from '../../client/types';
 import type { ModelStore } from '../store';
-import { completionsAt, type Completion } from './completion';
+import { completionsAt, type Completion, type CompletionList } from './completion';
 
 export interface OpenList { items: Completion[]; index: number; caret: number; text: string; forced: boolean }
 
 const LIBRARY_PAUSE_MS = 150;
 
-export function useSuggestions({ area, path, readOnly, elements, kinds, store }: {
-    area: RefObject<HTMLTextAreaElement>; path: string; readOnly: boolean; elements: KernelElement[]; kinds: KindInfo[]; store: ModelStore;
+export function useSuggestions({ area, path, readOnly, elements, kinds, store, predict }: {
+    area: RefObject<HTMLTextAreaElement | HTMLInputElement>; path: string; readOnly: boolean; elements: KernelElement[]; kinds: KindInfo[]; store: ModelStore;
+    /** For a field that is only a piece of the file: what is predicted in it. */
+    predict?: (text: string, caret: number, library?: KernelElement[]) => CompletionList;
 }) {
     const [list, setList] = useState<OpenList | null>(null);
     const memory = useRef({
@@ -35,14 +37,15 @@ export function useSuggestions({ area, path, readOnly, elements, kinds, store }:
         show(null);
     };
 
-    const compute = (node: HTMLTextAreaElement) =>
-        completionsAt(node.value, node.selectionStart, { path, kinds, elements }, memory.library?.elements);
+    const compute = (node: HTMLTextAreaElement | HTMLInputElement) => (predict
+        ? predict(node.value, node.selectionStart!, memory.library?.elements)
+        : completionsAt(node.value, node.selectionStart!, { path, kinds, elements }, memory.library?.elements));
 
     const run = (forced: boolean) => {
         cancel();
         const node = area.current;
         if (!node || readOnly || node.selectionStart !== node.selectionEnd) return close();
-        const caret = node.selectionStart, text = node.value;
+        const caret = node.selectionStart!, text = node.value;
         const result = compute(node);
         const wanted = forced || result.auto;
         if (!forced && memory.dismissed === (result.items[0]?.start ?? caret)) return close();

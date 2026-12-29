@@ -130,7 +130,7 @@ words: "Defined by", "Specializes"/"Subsets", "Refers to", "From", "To", "Waits 
 
 ### `POST /adia/v1/choices {files, id | ownerId + kind, field, path?: string[]}`
 `field` of a part of a composite value is written with a dot: `trigger.type|via|expression`, `effect.action|sends|via|to|target|value|type` (the same for `entry`, `do`, `exit`, `step`), `payload.type`; the bare name asks for its first
-reference (`trigger` = `trigger.via`, `effect` = `effect.action`). `path` holds the names of the opened features, outermost first. An unknown part is 400.
+reference (`trigger` = `trigger.via`, `effect` = `effect.action`); time or condition of an accept in an action is `effect.value`. `path` holds the names of the opened features, outermost first. An unknown part is 400.
 `{groups: [{id, title, items: [{label, insert, targetId, detail, more, priority?, operands?}]}]}`. `insert` is accepted by `set` at that place without a new error. `path` opens a feature: its members with the whole chain (`engine.shaft`); inherited and library
 members count. Ends offer only what the kind can join (ports for an interface; `start` and `done` for a succession in an action). Expression fields add the groups `values` (true, false, enumeration literals), `functions` (those the evaluator supports),
 `units` (label `kg`, insert `SI::kg` or `kg`) and `operators`; `sends` adds item and attribute definitions as `On()`. Operators in plain words with priority and number of operands: is, is not, is less than, is greater than, is at most, is at least, plus, minus, times, divided by,

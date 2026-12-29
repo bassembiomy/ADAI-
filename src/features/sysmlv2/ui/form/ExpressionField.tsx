@@ -4,9 +4,9 @@ import { ExpressionInput } from './ExpressionInput';
 import type { FieldProps } from './fields';
 
 export function ExpressionField({ field, store, testId, disabled, target, send }: FieldProps) {
-    const shared = { store, target, field: field.name, expects: field.expects, place: field.place, disabled };
+    const shared = { store, target, field: field.name, expects: field.expects, disabled };
     if (field.kind === 'expression') {
-        return <ExpressionInput data-help-topic="sysml-v2" {...shared} label={field.label} testId={testId} value={field.value as string} onCommit={send} />;
+        return <ExpressionInput data-help-topic="sysml-v2" {...shared} place={field.place} label={field.label} testId={testId} value={field.value as string} onCommit={send} />;
     }
     const list = field.value as string[];
     /** An emptied one is taken away. */

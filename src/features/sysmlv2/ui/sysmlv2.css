@@ -386,3 +386,14 @@
 .v2-choice > button:hover { background: var(--surface-raised); color: var(--text-primary); }
 /* The app's floating tabs lie over the right edge of its Properties panel. */
 .v2-dock .v2-inspector { padding-right: 28px; }
+.v2-expression { display: flex; gap: 4px; min-width: 0; }
+.v2-expression > input { flex: 1; min-width: 0; }
+.v2-expression > button { flex: none; }
+.v2-modal .v2-builder { width: 560px; }
+.v2-builder h3 { margin: 0; font-size: 13px; }
+.v2-builder textarea { width: 100%; box-sizing: border-box; resize: vertical; font-family: ui-monospace, Menlo, Consolas, monospace; }
+.v2-builder > p { margin: 0; min-height: 1.3em; }
+.v2-builder .v2-inline > input { flex: 1; min-width: 0; }
+.v2-builder-list { min-height: 120px; max-height: 280px; overflow: auto; border: 1px solid var(--border-default); border-radius: 4px; }
+.v2-builder-list [role='option'] { display: flex; gap: 8px; border: 0; padding: 3px 8px; background: transparent; color: var(--text-primary); font: inherit; text-align: left; cursor: pointer; }
+.v2-builder-list [role='option']:hover, .v2-builder-list [role='option']:focus-visible { background: var(--surface-raised); box-shadow: inset 2px 0 0 var(--diagram-node-selected); }

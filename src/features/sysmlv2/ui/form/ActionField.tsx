@@ -24,6 +24,7 @@ const STEPS: Record<string, { label: string; complete: (step: FormAction) => unk
 };
 /** As `set` takes it. */
 const stepValue = (step: FormAction) => statedParts({ do: step.do, ...STEPS[step.do]?.value(step) });
+const completeValue = (step: FormAction) => (STEPS[step.do]?.complete(step) ? stepValue(step) : undefined);
 
 export function ActionField({ send, ...props }: FieldProps) {
     const { field, store, testId, disabled, element, scope, target } = props;
@@ -38,11 +39,11 @@ export function ActionField({ send, ...props }: FieldProps) {
     const ref = (text: string): Ref | undefined => readRefs(text)[0] && { targetId: null, ...readRefs(text)[0] };
     const known = draft ? STEPS[draft.do] : undefined;
     const expression = (part: 'sends' | 'value', label: string) => (
-        <ExpressionInput data-help-topic="sysml-v2" store={store} target={target} field={field.name} label={label} testId={`${testId}-${part}`} value={draft?.[part] ?? ''} expects="any"
-            disabled={disabled} toValue={text => stepValue(merged({ [part]: text }))} onCommit={text => patch({ [part]: text })} />
+        <ExpressionInput data-help-topic="sysml-v2" store={store} target={target} field={`${field.name}.${part}`} label={label} testId={`${testId}-${part}`} value={draft?.[part] ?? ''} expects="any"
+            disabled={disabled} toValue={text => completeValue(merged({ [part]: text }))} onCommit={text => patch({ [part]: text })} />
     );
     const feature = (part: 'target' | 'via' | 'to', label: string) => (
-        <FeaturePicker data-help-topic="sysml-v2" store={store} target={target} field={field.name} label={label} value={draft?.[part] ?? ''} testId={`${testId}-${part}`}
+        <FeaturePicker data-help-topic="sysml-v2" store={store} target={target} field={`${field.name}.${part}`} label={label} value={draft?.[part] ?? ''} testId={`${testId}-${part}`}
             disabled={disabled} onCommit={text => patch({ [part]: text })} />
     );
     return (
@@ -59,7 +60,7 @@ export function ActionField({ send, ...props }: FieldProps) {
             {draft && !known && <output className="v2-raw">{JSON.stringify(draft)}</output>}
             <div data-help-topic="sysml-v2" className="v2-parts">
                 {draft?.do === 'perform' && (
-                    <FeaturePicker data-help-topic="sysml-v2" store={store} target={target} field={field.name} label="Action" value={draft.action?.name ?? ''} testId={`${testId}-action`}
+                    <FeaturePicker data-help-topic="sysml-v2" store={store} target={target} field={`${field.name}.action`} label="Action" value={draft.action?.name ?? ''} testId={`${testId}-action`}
                         disabled={disabled} onCommit={text => patch({ action: ref(text) })} />
                 )}
                 {draft?.do === 'send' && <>{expression('sends', 'What is sent')}{feature('via', 'Through port (optional)')}{feature('to', 'To (optional)')}</>}
@@ -69,7 +70,7 @@ export function ActionField({ send, ...props }: FieldProps) {
                         <TriggerChoice value={draft.on ?? ''} testId={`${testId}-on`} label="Waits for" disabled={disabled} onSelect={on => patch({ on: on || undefined })} />
                         {draft.on && (
                             <TriggerInputs {...props} value={draft as FormAction & { on: string }} patch={patch}
-                                toValue={part => stepValue(merged(part))} />
+                                toValue={part => completeValue(merged(part))} />
                         )}
                     </>
                 )}
