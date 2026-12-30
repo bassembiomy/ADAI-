@@ -53,7 +53,8 @@ export function useSuggestions({ area, path, readOnly, elements, kinds, store, p
         const chosen = previous?.items[previous.index];
         const kept = result.items.findIndex(item => item.label === chosen?.label && item.detail === chosen.detail);
         show(wanted && result.items.length ? { items: result.items, index: Math.max(0, kept), caret, text, forced } : null);
-        memory.waiting = wanted ? { caret, text } : null;
+        // Also where nothing opens yet: the model may only learn with the next check that a list is expected here.
+        memory.waiting = { caret, text };
         clearTimeout(memory.search);
         const query = result.libraryQuery;
         if (!wanted || query === null || memory.library?.query === query) return;

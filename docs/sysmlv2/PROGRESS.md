@@ -198,3 +198,9 @@
 - 2026-12-30: with a slow kernel (seen on the Windows gate) the creation dialog replaced the list of ends while it was used, and an Undo clicked during an
   edit was lost. The list is now shown once the kernel has answered, Undo and Redo wait for the edit under way, and a refused text is sent again by Enter only.
   Acceptance: slowKernel.acceptance.test.ts; modelWithoutText.acceptance.spec.ts also passes with random delays of up to 0.9 s on every answer.
+- 2026-12-30, user request: a value of an enumeration could not be given to an attribute ("neither from the text nor the UI"). The kernel accepted
+  `attribute mode : FlightMode := FlightMode::hover;` all along, but nothing offered the values. Now they come first behind `:=`, `=`, `default`, `==`, `!=`,
+  `assign x :=` and in both branches of a condition; the Value field and the New value of a "Set a value" step have a Choose list, also in the creation dialog;
+  `/choices` puts the values of the list first and writes them with its name (`FlightMode::hover`; it wrote `hover`). Code: `ui/editor/enumValues.ts`,
+  `form/ChoicesExpression.java`. Fixed on the way: predictions were not asked for again when the live check learned what was missing, and a field paired new
+  text with old positions while an edit was under way. Acceptance: kernelEnumValues.acceptance.test.ts, tests/e2e/sysmlv2/enumValues.acceptance.spec.ts.

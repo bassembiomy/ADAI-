@@ -127,6 +127,7 @@
 .v2-completions [role='option']::before { content: '●'; width: 10px; font-size: 9px; color: var(--sysml-sem-block); }
 .v2-completions [data-kind='keyword']::before { color: var(--sysml-sem-association); }
 .v2-completions [data-kind='feature']::before { color: var(--sysml-sem-full-port); }
+.v2-completions [data-kind='value']::before { color: var(--sysml-sem-flow-port); }
 .v2-completions [data-kind='unit']::before { color: var(--sysml-sem-flow-port); }
 .v2-completions [data-kind='package']::before { color: var(--text-muted); }
 .v2-completions [role='option']:hover { background: var(--surface-raised); }

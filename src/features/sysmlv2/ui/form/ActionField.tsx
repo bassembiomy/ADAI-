@@ -3,6 +3,7 @@ import React from 'react';
 import type { FormAction, Ref } from '../../client/types';
 import { TypePicker } from '../TypePicker';
 import { refValue, statedParts, useParts } from './composite';
+import { valuesFor } from '../editor/enumValues';
 import { ExpressionInput } from './ExpressionInput';
 import { FeaturePicker } from './FeaturePicker';
 import type { FieldProps } from './fields';
@@ -40,6 +41,7 @@ export function ActionField({ send, ...props }: FieldProps) {
     const known = draft ? STEPS[draft.do] : undefined;
     const expression = (part: 'sends' | 'value', label: string) => (
         <ExpressionInput data-help-topic="sysml-v2" store={store} target={target} field={`${field.name}.${part}`} label={label} testId={`${testId}-${part}`} value={draft?.[part] ?? ''} expects="any"
+            options={part === 'value' ? valuesFor(draft?.target ?? '', element ?? scope, store.getState().elements) : undefined}
             disabled={disabled} toValue={text => completeValue(merged({ [part]: text }))} onCommit={text => patch({ [part]: text })} />
     );
     const feature = (part: 'target' | 'via' | 'to', label: string) => (

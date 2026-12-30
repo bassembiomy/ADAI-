@@ -88,6 +88,7 @@ export const SYSML_V2_PAGES: Record<string, HelpTopic> = {
       sec('change', 'Change an element', 'Select an element. The Properties panel shows every property the element can have, in sections. A folded section names the properties that are set in it.', {
         table: table(['You want to', 'Use'], [
           ['Say what it is', '**Defined by**, **Subsets** or **Specializes**. **Choose** lists the definitions of the model and of the libraries'],
+          ['Give an attribute a value of an enumeration', '**Choose** beside **Value**. It lists the values, such as `hover`, when the attribute is defined by an enumeration. The dialog that adds the attribute has the same list'],
           ['Say how many there are', '**How many**, such as `4` or `1..*`'],
           ['Turn a port around', '**Conjugated**, under **Defined by**'],
           ['Change where a connection goes', 'The lists for its ends. They also show what is inside a part, such as `pump.outlet`'],
@@ -145,6 +146,7 @@ export const SYSML_V2_PAGES: Record<string, HelpTopic> = {
           ['`satisfy`, `verify`', 'Requirements'],
           ['`connect`, `to`, `by`', 'Parts and ports'],
           ['`import`', 'Packages of the model and of the standard library'],
+          ['`=`, `:=`, `==` after an attribute defined by an enumeration', 'The values of the enumeration, such as `FlightMode::hover`'],
           ['A number and `[`', 'SI units'],
         ]),
         note: 'Nothing is predicted where you write a new name, in a comment or in a string.',

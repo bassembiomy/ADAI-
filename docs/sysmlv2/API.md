@@ -96,7 +96,7 @@ The panel, the dialogs and the menus know no notation; they ask the kernel. The 
 
 - `POST /adia/v1/form` with `files` and `id`, or `ownerId` and `kind` for an element still to be made: `sections` of `fields` with value, label, help,
   whether it can be changed and why not, and `add`, the kinds the element can own with a reason where one is not possible yet.
-- `POST /adia/v1/choices` with `files`, the same element, `field` (a part of a composite with a dot, `trigger.type`) and `path`: what fits there, in groups.
+- `POST /adia/v1/choices` with `files`, the same element, `field` (a part of a composite with a dot, `trigger.type`) and `path`: what fits there, in groups. For the value of a feature defined by an enumeration the values of that enumeration are the first group; values are written with the name of their enumeration (`FlightMode::hover`).
   Every `insert` is text the field takes.
 - `POST /adia/v1/edit`: `set` writes any field of the form; `create` takes `fields` and is one step or none; `copy`, `reorder`, `definitionFrom`.
   A refusal names the field in `error.field`. A change that would bring a new error elsewhere is refused with `INVALID_MODEL`.

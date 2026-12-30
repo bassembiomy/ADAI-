@@ -142,7 +142,7 @@ export function FeaturePicker({ store, target, field, label, value, testId, mult
 }
 
 /** The popup, placed like the one of the TypePicker. */
-function ChoiceList({ id, field, marked, children }: { id: string; field: React.RefObject<HTMLInputElement | null>; marked: number; children: React.ReactNode }) {
+export function ChoiceList({ id, field, marked, children }: { id: string; field: React.RefObject<HTMLInputElement | null>; marked: number; children: React.ReactNode }) {
     const ref = usePlacement(() => {
         const input = field.current;
         if (!input) return null;

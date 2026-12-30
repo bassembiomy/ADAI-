@@ -75,19 +75,40 @@ final class ChoicesExpression {
 	}
 
 	/** true, false and the values of the lists of the model. */
-	static List<Object> values(ChoicesScope scope) {
+	static List<Object> values(ChoicesScope scope, Element expected) {
 		List<Object> out = new ArrayList<>();
 		out.add(Choices.item("true", "true", null, "Truth value", false));
 		out.add(Choices.item("false", "false", null, "Truth value", false));
 		for (Element list : scope.workspace.elements) {
-			if (!list.metaclass.equals("EnumerationDefinition")) continue;
-			for (Element literal : list.children) {
-				if (!literal.metaclass.equals("EnumerationUsage")) continue;
-				String insert = scope.name(literal, scope.scope);
-				if (insert != null) out.add(Choices.item(literal.name, insert, literal.id, "Value of " + list.name, false));
-			}
+			if (list.metaclass.equals("EnumerationDefinition") && list != expected) out.addAll(valuesOf(scope, list));
 		}
 		return out;
+	}
+
+	/** The values of one list, written with its name: a value alone is not visible outside the list. */
+	static List<Object> valuesOf(ChoicesScope scope, Element list) {
+		List<Object> out = new ArrayList<>();
+		String prefix = scope.name(list, scope.scope);
+		if (prefix == null) return out;
+		for (Element literal : list.children) {
+			if (!literal.metaclass.equals("EnumerationUsage") || literal.name == null) continue;
+			out.add(Choices.item(literal.name, prefix + "::" + ChoicesScope.written(literal.name, list), literal.id,
+					"Value of " + list.name, false));
+		}
+		return out;
+	}
+
+	/** The list an element takes its value from; null when it is defined by something else. */
+	static Element listOf(ChoicesScope scope, Element element) {
+		List<Element> pending = new ArrayList<>(List.of(element));
+		for (int i = 0; i < pending.size() && i < 60; i++) {
+			Element at = pending.get(i);
+			if (at.metaclass.equals("EnumerationDefinition")) return at;
+			for (Element general : scope.resolver.generals(at)) {
+				if (!pending.contains(general)) pending.add(general);
+			}
+		}
+		return null;
 	}
 
 	/** '@Safety': true for what carries the metadata. */

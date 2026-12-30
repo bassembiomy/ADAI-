@@ -39,9 +39,9 @@ function testName(field: string, metaclass: string) {
     return REQUIREMENT.test(metaclass) && field === 'doc' ? 'statement' : field;
 }
 
-interface Context { form: ElementForm; store: ModelStore; onSet: OnSet; prefix: string; scope: KernelElement | null; refusal?: KernelErrorBody }
+interface Context { form: ElementForm; store: ModelStore; onSet: OnSet; prefix: string; scope: KernelElement | null; refusal?: KernelErrorBody; definedBy?: string }
 
-function Row({ field, form, store, onSet, prefix, scope, refusal }: Context & { field: FormField }) {
+function Row({ field, form, store, onSet, prefix, scope, refusal, definedBy }: Context & { field: FormField }) {
     const { error: own, send, clear } = useCommit(value => onSet(field.name, value));
     const error = own ?? (refusal?.field === field.name ? refusal : null);
     const known = Object.prototype.hasOwnProperty.call(CONTROLS, field.kind) ? CONTROLS[field.kind as FieldKind] : null;
@@ -52,7 +52,7 @@ function Row({ field, form, store, onSet, prefix, scope, refusal }: Context & { 
         <div data-help-topic="sysml-v2" data-testid={`v2-row-${field.name}`} className="v2-row-field" title={field.help}
             onKeyDownCapture={event => { if (event.key === 'Escape') clear(); }}>
             <fieldset className="v2-fieldset" disabled={disabled}>
-                <Control field={field} form={form} store={store} testId={`${prefix}-${testName(field.name, form.metaclass)}`} disabled={disabled} send={send}
+                <Control field={field} form={form} store={store} testId={`${prefix}-${testName(field.name, form.metaclass)}`} disabled={disabled} send={send} definedBy={definedBy}
                     element={element} scope={element ? store.getState().byId.get(element.ownerId ?? '') ?? null : scope}
                     target={form.id ? { id: form.id } : { ownerId: scope?.id ?? null, kind: form.kind ?? '' }} />
             </fieldset>
@@ -67,7 +67,7 @@ function Row({ field, form, store, onSet, prefix, scope, refusal }: Context & { 
 const folds = new Map<string, boolean>();
 const stated = (value: unknown) => !(value === '' || value === null || value === undefined || value === false || (Array.isArray(value) && !value.length));
 
-export function FormView({ form, store, onSet, prefix = 'v2-field', scope = null, refusal }: {
+export function FormView({ form, store, onSet, prefix = 'v2-field', scope = null, refusal, definedBy }: {
     form: ElementForm;
     store: ModelStore;
     /** Resolves to null when the value is set, otherwise to why not. */
@@ -75,6 +75,8 @@ export function FormView({ form, store, onSet, prefix = 'v2-field', scope = null
     prefix?: string;
     /** Where an element still to be made goes. */
     scope?: KernelElement | null;
+    /** The definition chosen for an element still to be made. */
+    definedBy?: string;
     /** Why the element was not made, shown under the field it names. */
     refusal?: KernelErrorBody;
 }) {
@@ -92,7 +94,7 @@ export function FormView({ form, store, onSet, prefix = 'v2-field', scope = null
                             <strong>{section.title}</strong>
                             {said && <span className="v2-muted">: {said}</span>}
                         </button>
-                        {open && section.fields.map(field => <Row key={field.name} field={field} form={form} store={store} onSet={onSet} prefix={prefix} scope={scope} refusal={refusal} />)}
+                        {open && section.fields.map(field => <Row key={field.name} field={field} form={form} store={store} onSet={onSet} prefix={prefix} scope={scope} refusal={refusal} definedBy={definedBy} />)}
                     </section>
                 );
             })}
