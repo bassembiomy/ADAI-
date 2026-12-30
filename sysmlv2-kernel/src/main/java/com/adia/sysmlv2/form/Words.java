@@ -106,7 +106,7 @@ final class Words {
 		if ("effect".equals(e.role)) return "Effect";
 		if ("input".equals(kind)) return "Input";
 		if ("output".equals(kind)) return "Output";
-		return plain(KindCatalogue.kinds().stream().filter(k -> k.kind().equals(kind)).map(Kind::label).findFirst()
+		return plain(KindCatalogue.kinds().stream().filter(k -> k.kind().equals(kind)).map(Kind::title).findFirst()
 				.orElseGet(() -> title(e.metaclass)));
 	}
 

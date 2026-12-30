@@ -83,6 +83,7 @@ table.NamespaceExpose = e('expose', 'edge-only', 'expose');
 table.MembershipExpose = e('expose', 'edge-only', 'expose');
 table.Documentation = e('doc', 'note');
 table.Comment = e('comment', 'note');
+table.ElementFilterMembership = e('filter', 'note');
 table.TextualRepresentation = e('rep', 'note');
 table.Membership = e('alias', 'usage');
 table.Dependency = e('dependency', 'edge-only', 'dependency');

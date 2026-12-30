@@ -68,6 +68,10 @@ final class Field {
 		return this;
 	}
 
+	Object detail(String key) {
+		return more.get(key);
+	}
+
 	Field set(String key, Object detail) {
 		if (detail != null) more.put(key, detail);
 		return this;

@@ -35,13 +35,22 @@ public final class Forms {
 
 	/** The form of an element of this kind that the owner (null: the top level) does not have yet. */
 	public static Map<String, Object> draft(Workspace workspace, String ownerId, String kindName) {
-		Kind kind = KindCatalogue.kinds().stream().filter(k -> k.kind().equals(kindName)).findFirst()
-				.orElseThrow(() -> ApiException.badRequest("unknown element kind '" + kindName + "'"));
-		Element owner = ownerId == null ? root(workspace) : element(workspace, ownerId);
-		Element draft = draft(owner, kind);
+		Kind kind = kind(kindName);
+		Element draft = draftElement(workspace, ownerId, kindName);
 		Form form = read(workspace, draft, true);
-		return form(null, draft.metaclass, kind.kind(), Words.plain(kind.label()), Words.summary(draft), false, null, form.json(null),
+		return form(null, draft.metaclass, kind.kind(), kind.title(), Words.summary(draft), false, null, form.json(null),
 				List.of());
+	}
+
+	private static Kind kind(String name) {
+		return KindCatalogue.kinds().stream().filter(k -> k.kind().equals(name)).findFirst()
+				.orElseThrow(() -> ApiException.badRequest("unknown element kind '" + name + "'"));
+	}
+
+	/** The element of this kind that the owner (null: the top level) does not have yet. */
+	static Element draftElement(Workspace workspace, String ownerId, String kindName) {
+		Kind kind = kind(kindName);
+		return draft(ownerId == null ? root(workspace) : element(workspace, ownerId), kind);
 	}
 
 	private static Map<String, Object> form(String id, String metaclass, String kind, String label, String summary,
@@ -50,7 +59,7 @@ public final class Forms {
 				readOnly, "partOf", partOf, "sections", sections, "add", add);
 	}
 
-	private static Element element(Workspace workspace, String id) {
+	static Element element(Workspace workspace, String id) {
 		return workspace.elements.stream().filter(e -> id.equals(e.id)).findFirst()
 				.orElseThrow(() -> new ApiException(404, "NOT_FOUND", "There is no element with the id " + id + "."));
 	}
@@ -60,6 +69,8 @@ public final class Forms {
 		if (root != null) return root;
 		Element empty = new Element("Namespace");
 		empty.file = new SourceFile("model.sysml", "");
+		empty.index = new java.util.HashMap<>(0);
+		empty.imports = List.of();
 		return empty;
 	}
 
@@ -74,7 +85,10 @@ public final class Forms {
 			case "entry-action", "do-action", "exit-action" -> e.role = kind.kind().replace("-action", "");
 			case "filter" -> e.role = "filter";
 			case "message" -> e.isMessage = true;
-			case "variant-ref" -> e.role = "variant";
+			case "variant-ref" -> {
+				e.role = "variant";
+				e.mark("variant-ref", 0, 0);
+			}
 			case "input" -> direction(e, "in");
 			case "output" -> direction(e, "out");
 			case "else-branch" -> e.mark("else", 0, 0);
@@ -91,7 +105,7 @@ public final class Forms {
 		e.mark("direction", 0, 0);
 	}
 
-	private static Form read(Workspace workspace, Element e, boolean draft) {
+	static Form read(Workspace workspace, Element e, boolean draft) {
 		Form form = new Form(workspace, e, draft);
 		NameFields.general(form);
 		ImportFields.read(form);
