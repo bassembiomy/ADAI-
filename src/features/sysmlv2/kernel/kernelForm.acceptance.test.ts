@@ -251,12 +251,16 @@ describe('what may be chosen', () => {
             const { id } = at(model, path);
             const items = (await k.choices(model, id, name)).flatMap(group => group.items);
             if (!items.length) problems.push(`${path}.${name}: nothing is offered`);
+            // 'specializes' is a list the panel adds to: 'Car' redefines a feature it has from 'Base', so 'Base' stays.
+            const kept = name === 'specializes' ? field(await k.form(model, id), name).value as { name: string }[] : [];
             for (const item of items) {
-                const reply = await k.edit(model, { type: 'set', id, field: name, value: [{ name: item.insert }] });
+                const reply = await k.edit(model, { type: 'set', id, field: name, value: [...kept, { name: item.insert }] });
                 if (reply.status !== 200 || errors(reply.body).length) problems.push(`${path}.${name} = ${item.insert}: ${JSON.stringify(reply.body.error ?? errors(reply.body))}`);
             }
         }
         expect(problems).toEqual([]);
+        const swapped = await k.edit(model, { type: 'set', id: at(model, 'Car').id, field: 'specializes', value: [{ name: 'Shaft' }] });
+        expect(swapped.body.error).toMatchObject({ code: 'INVALID_MODEL', field: 'specializes' });
         const steps = (await k.choices(model, at(model, 'A::s').id, 'ends')).flatMap(group => group.items.map(item => item.insert));
         expect(steps).toEqual(expect.arrayContaining(['start', 'done', 'a', 'b']));
         const states = (await k.choices(model, at(model, 'M::t').id, 'ends')).flatMap(group => group.items.map(item => item.insert));
