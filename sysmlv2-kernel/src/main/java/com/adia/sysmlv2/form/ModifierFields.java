@@ -30,8 +30,13 @@ final class ModifierFields {
 		if (typed) {
 			flag(form, "variant", "variant".equals(e.role), "Variant", "One of the choices of the variation that owns it.")
 					.disableUnless(e.owner.isVariation, "Only a member of a variation can be a variant.");
-			flag(form, "end", e.isEnd, "End of connection", "One of the things the owning connection links.")
-					.disableUnless(e.isEnd || Facts.takesEnds(e.owner), "Only a member of a connection can be one of its ends.");
+			// Without one of only two ends the connection is none, so the word cannot be taken away.
+			boolean needed = e.isEnd && Facts.takesEnds(e.owner)
+					&& e.owner.children.stream().filter(c -> c.isEnd).count() <= 2;
+			Field end = flag(form, "end", e.isEnd, "End of connection", "One of the things the owning connection links.")
+					.disableUnless(e.isEnd || Facts.takesEnds(e.owner), "Only a member of a connection can be one of its ends.")
+					.disableUnless(!needed, "A connection needs at least two ends, and this is one of only two.");
+			if (needed) end.required();
 		}
 		if ((e.isDefinition() || typed) && Facts.isOccurrence(e)) {
 			flag(form, "individual", e.isIndividual, "Individual", "Stands for one particular thing, not a kind of thing.");
@@ -43,6 +48,8 @@ final class ModifierFields {
 		}
 		if (typed && returnable(e)) {
 			flag(form, "return", "return".equals(e.role), "Returned value", "The result of the calculation that owns it.")
+					.disableUnless(e.role == null || "return".equals(e.role) || "variant".equals(e.role),
+							"A subject, actor or other role cannot also be returned.")
 					.disableUnless("return".equals(e.role) || Facts.computes(e.owner),
 							"Only a calculation or a case can return a value.");
 		}

@@ -103,6 +103,7 @@ public final class Forms {
 		MemberFields.read(form);
 		ModifierFields.read(form);
 		TypeFields.relations(form);
+		NameFields.unwritable(form);
 		return form;
 	}
 }

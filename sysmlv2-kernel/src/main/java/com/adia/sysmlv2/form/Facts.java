@@ -40,7 +40,7 @@ final class Facts {
 
 	/** A '#Keyword' written before another element, which holds no 'metadata' of its own. */
 	static boolean isKeyword(Element e) {
-		return isMetadata(e) && e.mark("keywords") != null;
+		return isMetadata(e) && e.mark("keywords") != null && e.mark("keyword") == null;
 	}
 
 	static boolean isNode(Element e) {
