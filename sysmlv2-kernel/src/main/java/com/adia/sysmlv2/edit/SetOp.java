@@ -1,24 +1,33 @@
 package com.adia.sysmlv2.edit;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import java.util.Objects;
 
+import com.adia.sysmlv2.api.ApiException;
 import com.adia.sysmlv2.edit.fields.Writers;
+import com.adia.sysmlv2.form.Forms;
+import com.adia.sysmlv2.model.Diagnostic;
 import com.adia.sysmlv2.model.Element;
-import com.adia.sysmlv2.model.Ref;
+import com.adia.sysmlv2.resolve.Workspace;
+import com.adia.sysmlv2.validate.Advice;
+import com.adia.sysmlv2.validate.Validator;
 
-/** Changes one property of an element, or the whole body. */
+/**
+ * Changes one field of an element, or the whole body. What holds for every field is decided here: the value has the
+ * shape of the field of the form, a field that is off stays, the text parses and the model gets no new error. The
+ * classes in {@code edit.fields} only say which text changes.
+ */
 final class SetOp {
-	private static final Pattern CLAUSE_WORD = Pattern
-			.compile("(:>>|:>|::>|:|defined\\s+by|typed\\s+by|specializes|subsets|redefines)\\s*$");
-
 	private final EditContext context;
 	private Element element;
 	private String text;
 	private String file;
+	private Object value;
 
 	SetOp(EditContext context) {
 		this.context = context;
@@ -33,28 +42,117 @@ final class SetOp {
 	EditResult run(Map<?, ?> op) {
 		select(op);
 		String field = Edits.requiredString(op, "field");
-		Object raw = op.get("value");
-		return switch (field) {
-			case "typedBy", "specializes", "redefines" -> clause(field, raw);
-			case "shortName" -> shortName(string(raw));
-			case "doc" -> commit(doc(string(raw)));
-			case "value" -> commit(value(string(raw)));
-			case "multiplicity" -> commit(multiplicity(string(raw)));
-			case "direction" -> commit(keyword(string(raw), List.of("in", "out", "inout"), element.direction));
-			case "visibility" -> commit(keyword(string(raw), List.of("public", "private", "protected"),
-					writtenVisibility()));
-			case "abstract" -> commit(abstractness(raw));
-			case "reference" -> commit(referential(raw));
-			case "expression" -> commit(expression(string(raw)));
-			default -> registered(field, raw);
-		};
+		try {
+			return set(field, op.get("value"));
+		} catch (ApiException e) {
+			Map<String, Object> details = new LinkedHashMap<>(e.details);
+			details.put("field", field);
+			throw new ApiException(e.status, e.code, e.getMessage(), details, e.extra);
+		}
 	}
 
-	/** Fields written by one of the writer classes in {@code edit.fields}. */
-	private EditResult registered(String field, Object raw) {
-		FieldWriter writer = Writers.of(field);
-		if (writer == null) throw Edits.invalid("unknown field '" + field + "'");
-		return commit(writer.write(new FieldEdit(context, element, field, raw)));
+	private EditResult set(String field, Object raw) {
+		Map<?, ?> shown = shown(field);
+		// A requirement's condition is a member of its own, set by the old name.
+		boolean condition = shown == null && field.equals("expression") && (element.metaclass.startsWith("Requirement")
+				|| element.metaclass.startsWith("Concern") || element.metaclass.startsWith("Viewpoint"));
+		if (shown == null && !condition) {
+			throw Edits.invalid("The " + element.metaclass + (element.name == null ? "" : " '" + element.name + "'")
+					+ " has no field '" + field + "'");
+		}
+		Object value = shaped(condition ? "expression" : (String) shown.get("kind"), field, shown, raw);
+		if (shown != null && Boolean.FALSE.equals(shown.get("enabled"))) {
+			if (Objects.equals(value, shown.get("value"))) return finish(context.before, element);
+			String reason = (String) shown.get("reason");
+			throw off("'" + shown.get("label") + "' cannot be changed here. " + reason, reason);
+		}
+		if (shown != null && Boolean.TRUE.equals(shown.get("required")) && empty(value)) {
+			String label = shown.get("label").toString().toLowerCase(java.util.Locale.ROOT);
+			throw Edits.invalid("The " + label + " cannot be left empty, the notation needs it here");
+		}
+		if (field.equals("name") && element.nameStart >= 0 && !empty(value)) {
+			return renamed(new RenameOp(context).rename(element, value.toString()));
+		}
+		if (field.equals("shortName") && element.shortNameStart >= 0 && !empty(value)) {
+			return renamed(new RenameOp(context).shortName(element, value.toString()));
+		}
+		this.value = value;
+		return written(field, value);
+	}
+
+	/** The field of the element's form with this name, or null. */
+	private Map<?, ?> shown(String name) {
+		Map<String, Object> form = Forms.of(context.before.workspace, element.id);
+		for (Object section : (List<?>) form.get("sections")) {
+			for (Object field : (List<?>) ((Map<?, ?>) section).get("fields")) {
+				if (name.equals(((Map<?, ?>) field).get("name"))) return (Map<?, ?>) field;
+			}
+		}
+		return null;
+	}
+
+	private static ApiException off(String message, String reason) {
+		return new ApiException(422, "INVALID_EDIT", message,
+				Map.of("reason", reason, "fix", "Change what the reason names first, or leave this field as it is."),
+				Map.of());
+	}
+
+	private static boolean empty(Object value) {
+		return value == null || "".equals(value) || value instanceof List<?> list && list.isEmpty();
+	}
+
+	/** The value as the writers get it: text, a boolean or a list; composite values are left to their writers. */
+	private static Object shaped(String kind, String field, Map<?, ?> shown, Object raw) {
+		switch (kind) {
+			case "bool" -> {
+				if (raw instanceof Boolean yes) return yes;
+				if (raw == null || "".equals(raw) || "false".equals(raw)) return false;
+				if ("true".equals(raw)) return true;
+				throw Edits.invalid("'" + field + "' is yes or no, written true or false");
+			}
+			case "references" -> {
+				List<?> list = empty(raw) ? List.of() : raw instanceof List<?> many ? many : List.of(raw);
+				for (Object item : list) {
+					boolean ref = item instanceof String || item instanceof Map<?, ?> map
+							&& (map.get("name") instanceof String || map.get("targetId") instanceof String);
+					if (!ref) throw Edits.invalid("'" + field + "' takes elements, each with a name or a targetId");
+				}
+				Object max = shown.get("max");
+				if (max instanceof Number n && list.size() > n.intValue()) {
+					throw Edits.invalid("'" + field + "' takes at most " + n + " element");
+				}
+				return list;
+			}
+			case "expressions" -> {
+				List<?> list = empty(raw) ? List.of() : raw instanceof List<?> many ? many : List.of(raw);
+				if (!list.stream().allMatch(String.class::isInstance)) {
+					throw Edits.invalid("'" + field + "' takes a list of expressions, each as text");
+				}
+				return list;
+			}
+			case "members" -> throw Edits.invalid("'" + field + "' is changed by creating and deleting members");
+			case "ends" -> {
+				if (raw != null && !(raw instanceof List<?>)) throw Edits.invalid("'ends' takes a list of ends");
+				return raw;
+			}
+			case "payload", "trigger", "action" -> {
+				return raw;
+			}
+			default -> {
+				String written = string(raw);
+				if (kind.equals("choice")) requireOffered(shown, written);
+				return written;
+			}
+		}
+	}
+
+	private static void requireOffered(Map<?, ?> shown, String written) {
+		if (!(shown.get("choices") instanceof List<?> choices)) return;
+		List<Object> values = new ArrayList<>(choices.stream().map(c -> (Object) ((Map<?, ?>) c).get("value")).toList());
+		if (values.contains(written)) return;
+		values.remove("");
+		throw Edits.invalid("'" + written + "' is not offered for " + shown.get("label") + "; choose one of "
+				+ String.join(", ", values.stream().map(Object::toString).toList()));
 	}
 
 	/** Field values are text; null clears; booleans and numbers are taken literally. */
@@ -65,178 +163,79 @@ final class SetOp {
 		throw Edits.invalid("'value' must be text");
 	}
 
-	/** Applies the splices and checks that nothing outside the element changed. */
-	private EditResult commit(List<Splice> splices) {
-		Snapshot after = context.apply(splices);
-		Element now = after.all.get(context.before.ordinal(element));
-		EditContext.requireUnchanged(context.before, element, after, now);
-		return EditContext.result(after, null, null);
-	}
-
-	private List<Splice> one(int start, int end, String replacement) {
-		return List.of(new Splice(file, start, end, replacement));
-	}
-
-	private Splice erase(int start, int end) {
-		int from = start;
-		while (from > 0 && text.charAt(from - 1) == ' ') from--;
-		return new Splice(file, from, end, "");
-	}
-
-	private EditResult shortName(String name) {
-		if (element.shortNameStart >= 0) {
-			if (!name.isEmpty()) return new RenameOp(context).shortName(element, name);
-			int open = text.lastIndexOf('<', element.shortNameStart);
-			int close = text.indexOf('>', element.shortNameEnd) + 1;
-			if (close < text.length() && text.charAt(close) == ' ') close++;
-			return commit(one(open, close, ""));
-		}
-		if (name.isEmpty()) return commit(List.of());
-		int at = element.nameStart >= 0 ? element.nameStart : element.typingStart;
-		if (at < 0) throw Edits.invalid("this element has no place for a short name");
-		return commit(one(at, at, "<" + new Fragments(file).name(name) + "> "));
-	}
-
-	private List<Splice> doc(String doc) {
-		Element existing = element.children.stream().filter(c -> c.metaclass.equals("Documentation")).findFirst()
-				.orElse(null);
-		if (existing == null) {
-			return doc.isEmpty() ? List.of()
-					: List.of(Layout.into(element, "doc " + Fragments.comment(doc), true).splice());
-		}
-		if (doc.isEmpty()) return List.of(Layout.removal(existing));
-		int open = text.indexOf("/*", existing.start);
-		int close = text.indexOf("*/", open + 2) + 2;
-		String indent = Layout.indentAt(text, existing.start);
-		return one(open, close, Fragments.comment(doc).replace("\n", "\n" + indent));
-	}
-
-	private List<Splice> value(String value) {
-		Element.FeatureValue current = element.value;
-		if (value.isEmpty()) {
-			return current == null ? List.of() : List.of(erase(current.start, current.end));
-		}
-		return List.of(Places.value(element, new Fragments(file).expression(value)));
-	}
-
-	private List<Splice> multiplicity(String value) {
-		Element.Multiplicity current = element.multiplicity;
-		if (value.isEmpty()) return current == null ? List.of() : List.of(erase(current.start, current.end));
-		String written = "[" + Fragments.multiplicity(value) + "]";
-		if (current != null) return one(current.start, current.end, written);
-		int at = element.nameEnd >= 0 ? element.nameEnd : element.typingEnd;
-		if (at < 0) throw Edits.invalid("this element has no place for a multiplicity");
-		return one(at, at, written);
-	}
-
-	private String writtenVisibility() {
-		for (String word : List.of("public", "private", "protected")) {
-			if (text.startsWith(word, element.start)) return word;
-		}
-		return null;
-	}
-
-	/** Adds, replaces or removes one of a group of exclusive prefix keywords. */
-	private List<Splice> keyword(String value, List<String> allowed, String current) {
-		if (!value.isEmpty() && !allowed.contains(value)) throw Edits.invalid("'" + value + "' is not allowed");
-		int limit = element.nameStart >= 0 ? element.nameStart : element.end;
-		if (current != null) {
-			Matcher matcher = Pattern.compile("\\b" + current + "\\b ?").matcher(text).region(element.start, limit);
-			if (matcher.find()) {
-				return one(matcher.start(), matcher.end(), value.isEmpty() ? "" : value + " ");
-			}
-		}
-		if (value.isEmpty()) return List.of();
-		int at = element.start;
-		String visibility = writtenVisibility();
-		if (visibility != null && !allowed.contains(visibility)) at += visibility.length() + 1;
-		return one(at, at, value + " ");
-	}
-
-	private List<Splice> abstractness(Object raw) {
-		boolean wanted = Boolean.TRUE.equals(raw) || "true".equals(raw);
-		if (wanted == element.isAbstract) return List.of();
-		return keyword(wanted ? "abstract" : "", List.of("abstract"), element.isAbstract ? "abstract" : null);
-	}
-
-	/** Prefix words the grammar wants before {@code ref}. */
-	private static final Pattern BEFORE_REF = Pattern.compile(
-			"(?:(?:public|private|protected|variant|in|out|inout|derived|abstract|variation|constant)\\s+)*");
-
-	/** Writes or removes the word {@code ref}, which makes a usage referential instead of composite. */
-	private List<Splice> referential(Object raw) {
-		boolean wanted = Boolean.TRUE.equals(raw) || "true".equals(raw);
-		if (!element.metaclass.endsWith("Usage") || element.metaclass.equals("ReferenceUsage") || element.role != null) {
-			throw Edits.invalid("only a usage such as a part or an item can be changed between composite and ref");
-		}
-		Matcher before = BEFORE_REF.matcher(text).region(element.start, element.end);
-		int at = before.lookingAt() ? before.end() : element.start;
-		Matcher word = Pattern.compile("ref\\s+").matcher(text).region(at, element.end);
-		boolean written = word.lookingAt();
-		if (wanted == written) return List.of();
-		return wanted ? one(at, at, "ref ") : one(at, word.end(), "");
-	}
-
-	private List<Splice> expression(String value) {
-		if (!value.isEmpty()) return List.of(Places.expression(element, new Fragments(file).expression(value)));
-		Element holder = Places.holder(element);
-		if (holder == null) return List.of();
-		return holder == element ? List.of(erase(holder.expression.start, holder.expression.end))
-				: List.of(Layout.removal(holder));
-	}
-
-	/* ---- typing, specialization, redefinition ---- */
-
-	private List<Ref> clauseRefs(String field) {
-		return switch (field) {
-			case "typedBy" -> element.types;
-			case "specializes" -> element.specializes;
-			default -> element.redefines;
-		};
-	}
-
-	private EditResult clause(String field, Object raw) {
-		boolean clear = raw == null || "".equals(raw) || raw instanceof List<?> list && list.isEmpty();
-		List<Ref> current = clauseRefs(field);
+	/** Applies what the writer of the field splices and checks the result. */
+	private EditResult written(String field, Object value) {
+		FieldWriter writer = Writers.of(field);
+		if (writer == null) throw Edits.invalid("The field '" + field + "' cannot be written");
 		for (int qualification = 0; qualification <= 1; qualification++) {
-			Operands operands = new Operands(context, element.owner, file, qualification);
-			List<Splice> splices = clauseSplices(field, current, clear ? null : operands.list(raw));
-			Snapshot after = context.apply(splices);
+			FieldEdit edit = new FieldEdit(context, element, field, value, qualification);
+			Snapshot after = context.apply(writer.write(edit));
 			Element now = after.all.get(context.before.ordinal(element));
 			EditContext.requireUnchanged(context.before, element, after, now);
-			if (clear || operands.resolvedWithin(now)) return EditContext.result(after, null, null);
+			if (edit.resolvedWithin(now)) return finish(after, now);
 		}
 		throw Edits.refused("UNRESOLVED", "a chosen element cannot be referenced from here");
 	}
 
-	private List<Splice> clauseSplices(String field, List<Ref> current, String written) {
-		String word = field.equals("typedBy") ? ":" : field.equals("specializes") ? ":>" : ":>>";
-		if (current.isEmpty()) {
-			if (written == null) return List.of();
-			int at = element.typingEnd;
-			if (at < 0) at = element.multiplicity != null ? element.multiplicity.end : element.nameEnd;
-			if (at < 0) throw Edits.invalid("this element has no place for that clause");
-			return one(at, at, " " + word + " " + written);
-		}
-		int start = current.get(0).start();
-		if (start > 0 && text.charAt(start - 1) == '~') start--;
-		int end = current.get(current.size() - 1).end();
-		requireAlone(field, start, end);
-		if (written != null) return one(start, end, written);
-		Matcher matcher = CLAUSE_WORD.matcher(text).region(element.start, start);
-		if (!matcher.find()) throw Edits.invalid("the clause cannot be removed");
-		return List.of(erase(matcher.start(), end));
+	/** The reply: the element after the edit and the ids that changed. */
+	private EditResult finish(Snapshot after, Element now) {
+		requireNoNewError(after.workspace, now);
+		Map<Element, Element> pairs = new IdentityHashMap<>();
+		if (after.all.size() == context.before.all.size()) References.pair(context.before.all, after.all, pairs);
+		else pairs.put(element, now);
+		Map<String, String> idMap = References.idMap(pairs, context.before);
+		return new EditResult(after.files, after.workspace, null, idMap.isEmpty() ? null : idMap, now.id);
 	}
 
-	/** References of one kind written in several clauses cannot be replaced as one span. */
-	private void requireAlone(String field, int start, int end) {
-		List<Ref> others = new ArrayList<>(element.references);
-		for (String other : List.of("typedBy", "specializes", "redefines")) {
-			if (!other.equals(field)) others.addAll(clauseRefs(other));
+	private EditResult renamed(EditResult result) {
+		String id = result.idMap().getOrDefault(element.id, element.id);
+		Element now = result.workspace().elements.stream().filter(e -> id.equals(e.id)).findFirst().orElse(null);
+		requireNoNewError(result.workspace(), now);
+		return new EditResult(result.files(), result.workspace(), null, result.idMap(), id);
+	}
+
+	/**
+	 * Refuses a change that brings an error the validator did not report before. A name that is not found is kept and
+	 * reported, as in the text, as long as it is one of the element that was changed.
+	 */
+	private void requireNoNewError(Workspace after, Element now) {
+		List<Diagnostic> had = errors(context.before.workspace);
+		List<Diagnostic> has = errors(after);
+		Map<String, Integer> count = new HashMap<>();
+		had.forEach(d -> count.merge(d.code(), 1, Integer::sum));
+		for (Diagnostic d : has) {
+			if (d.code().equals("UNRESOLVED") && within(d.element(), now) && asked(d)) continue;
+			if (count.merge(d.code(), -1, Integer::sum) >= 0) continue;
+			Diagnostic cause = has.stream().filter(x -> x.code().equals(d.code())
+					&& had.stream().noneMatch(y -> y.message().equals(x.message()))).findFirst().orElse(d);
+			Advice.Entry advice = Advice.of(cause.code());
+			throw new ApiException(422, "INVALID_MODEL", cause.message(), Map.of("reason", advice.reason(), "fix",
+					cause.fix() != null ? cause.fix() : advice.fix()), Map.of());
 		}
-		if (others.stream().anyMatch(r -> r.start() >= start && r.start() < end)) {
-			throw Edits.invalid("edit the text: the clauses are interleaved");
+	}
+
+	/** True for an unknown name that the value itself wrote, not one that the change left behind. */
+	private boolean asked(Diagnostic d) {
+		int from = d.message().indexOf('\'');
+		int to = d.message().lastIndexOf('\'');
+		return from < 0 || to <= from || String.valueOf(value).contains(d.message().substring(from + 1, to));
+	}
+
+	private static boolean within(Element e, Element root) {
+		for (Element at = e; at != null; at = at.owner) {
+			if (at == root) return true;
 		}
+		return e == null;
+	}
+
+	/** The errors of a workspace, whose diagnostics stay as they were. */
+	private static List<Diagnostic> errors(Workspace workspace) {
+		List<Diagnostic> kept = new ArrayList<>(workspace.diagnostics);
+		Validator.validate(workspace);
+		List<Diagnostic> found = workspace.diagnostics.stream().filter(d -> d.severity().equals("error")).toList();
+		workspace.diagnostics.clear();
+		workspace.diagnostics.addAll(kept);
+		return found;
 	}
 
 	/* ---- bodies ---- */
@@ -246,10 +245,10 @@ final class SetOp {
 		if (!(op.get("text") instanceof String body)) throw Edits.invalid("'text' must be a string");
 		List<Splice> splices;
 		if (element.bodyStart >= 0) {
-			splices = one(element.bodyStart, element.bodyEnd, body);
+			splices = List.of(new Splice(file, element.bodyStart, element.bodyEnd, body));
 		} else {
 			int at = Places.headEnd(element);
-			splices = one(at, at + 1, " {" + body + "}");
+			splices = List.of(new Splice(file, at, at + 1, " {" + body + "}"));
 		}
 		Snapshot after = context.apply(splices);
 		Element now = after.all.get(context.before.ordinal(element));

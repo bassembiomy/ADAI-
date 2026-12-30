@@ -61,6 +61,14 @@ public final class Places {
 	static Splice value(Element e, String written) {
 		Element.FeatureValue current = e.value;
 		if (current != null) return over(e, current.expr.start, current.expr.end, written);
+		// 'satisfy requirement r = x by y', 'state s = x parallel', 'flow f = x of T from a to b': the value stands
+		// before these words.
+		for (String word : List.of("by", "parallel", "of", "from")) {
+			Element.Mark behind = e.mark(word);
+			if (behind != null && !(word.equals("parallel") && e.metaclass.equals("ExhibitStateUsage"))) {
+				return over(e, behind.start(), behind.start(), "= " + written + " ");
+			}
+		}
 		int at = headEnd(e);
 		boolean spaced = at > 0 && e.file.text.charAt(at - 1) == ' ';
 		if (e.bodyStart >= 0) return over(e, at, at, (spaced ? "" : " ") + "= " + written + " ");

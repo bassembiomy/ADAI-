@@ -1,5 +1,8 @@
 package com.adia.sysmlv2.edit;
 
+import java.util.List;
+import java.util.Map;
+
 import com.adia.sysmlv2.api.ApiException;
 import com.adia.sysmlv2.model.Element;
 import com.adia.sysmlv2.resolve.Workspace;
@@ -11,11 +14,20 @@ public final class FieldEdit {
 	public final String field;
 	public final Object value;
 
-	FieldEdit(EditContext context, Element element, String field, Object value) {
+	private final Operands operands;
+
+	/** {@code qualification} 0 writes the shortest name of an element given by id, 1 its qualified name. */
+	FieldEdit(EditContext context, Element element, String field, Object value, int qualification) {
 		this.context = context;
 		this.element = element;
 		this.field = field;
 		this.value = value;
+		this.operands = new Operands(context, element.owner, element.file.path, qualification);
+	}
+
+	/** True if every element given by id is referenced from within the written element. */
+	boolean resolvedWithin(Element written) {
+		return operands.resolvedWithin(written);
 	}
 
 	public String text() {
@@ -50,13 +62,72 @@ public final class FieldEdit {
 		return new Fragments(element.file.path).name(name);
 	}
 
-	/** An element named by id or as notation, written from where the element stands. */
+	/**
+	 * An element named by id or as notation, written from where the element stands. A reference of the form's shape,
+	 * {@code {name, targetId, conjugated}}, is written by its name, or else by its id.
+	 */
 	public String reference(Object operand) {
-		return new Operands(context, element.owner, element.file.path, 0).text(operand);
+		if (operand instanceof Map<?, ?> ref) {
+			Object named = ref.get("name") instanceof String n && !n.isBlank() ? n : ref.get("targetId");
+			String written = operands.text(named);
+			return Boolean.TRUE.equals(ref.get("conjugated")) && !written.startsWith("~") ? "~" + written : written;
+		}
+		return operands.text(operand);
+	}
+
+	/** The value of a references field, each as notation. */
+	public List<String> references() {
+		return value instanceof List<?> list ? list.stream().map(this::reference).toList() : List.of();
+	}
+
+	/** The value of a field that holds text; empty when nothing is stated. */
+	public String string() {
+		return value == null ? "" : value.toString();
+	}
+
+	public boolean yes() {
+		return Boolean.TRUE.equals(value);
+	}
+
+	public String multiplicity(String bounds) {
+		return "[" + Fragments.multiplicity(bounds) + "]";
+	}
+
+	/** Text as a comment of the notation. */
+	public String comment(String words) {
+		return Fragments.comment(words);
+	}
+
+	/** Text as a string of the notation. */
+	public String quoted(String words) {
+		return Fragments.string(words);
+	}
+
+	/** A new member of an element, at the end of its body or at its start. */
+	public Splice addMember(Element owner, String member, boolean first) {
+		if (inline(owner)) return replace(owner.bodyStart, owner.bodyEnd, " " + member + " ");
+		return Layout.into(owner, member, first).splice();
+	}
+
+	/** A body written empty on one line, as '{ }', which stays on that line. */
+	private boolean inline(Element owner) {
+		if (owner.bodyStart < 0) return false;
+		String body = text().substring(owner.bodyStart, owner.bodyEnd);
+		return body.isBlank() && body.indexOf('\n') < 0;
+	}
+
+	/** Takes a member away; a body that held nothing else is closed with ';' again. */
+	public Splice removeMember(Element member) {
+		return Layout.dropped(member);
 	}
 
 	/** The splice of an expression field at {@link Places}, or null when the notation has no place for it. */
 	public Splice place(String written) {
-		return Places.splice(element, field, expression(written));
+		String expression = expression(written);
+		if (field.equals("expression") && element.expression == null && Places.holder(element) == null
+				&& inline(element) && !element.metaclass.contains("Requirement")) {
+			return replace(element.bodyStart, element.bodyEnd, " " + expression + " ");
+		}
+		return Places.splice(element, field, expression);
 	}
 }

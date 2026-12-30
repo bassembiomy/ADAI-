@@ -104,6 +104,7 @@ final class ModelRoutes {
 		cache.put(result.files(), result.workspace());
 		if (result.createdId() != null) out.put("createdId", result.createdId());
 		if (result.idMap() != null) out.put("idMap", result.idMap());
+		if (result.elementId() != null) out.put("elementId", result.elementId());
 		return out;
 	}
 
