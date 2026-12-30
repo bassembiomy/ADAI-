@@ -1,7 +1,7 @@
 {
   "scope": "Registered semantic features; UI source candidates reported separately.",
-  "total": 2258,
-  "documented": 2258,
+  "total": 2315,
+  "documented": 2315,
   "missing": 0,
   "coverage": 100,
   "duplicateFeatureIds": [],
@@ -118,6 +118,22 @@
       "id": "sysml:element:Stakeholder",
       "label": "Stakeholder",
       "topicId": "sysml-element-Stakeholder",
+      "sourcePath": "src/engine/sysml/capabilities/catalog.ts",
+      "kind": "element",
+      "module": "sysml"
+    },
+    {
+      "id": "sysml:element:Profile",
+      "label": "Profile",
+      "topicId": "sysml-element-Profile",
+      "sourcePath": "src/engine/sysml/capabilities/catalog.ts",
+      "kind": "element",
+      "module": "sysml"
+    },
+    {
+      "id": "sysml:element:Stereotype",
+      "label": "Stereotype",
+      "topicId": "sysml-element-Stereotype",
       "sourcePath": "src/engine/sysml/capabilities/catalog.ts",
       "kind": "element",
       "module": "sysml"
@@ -776,6 +792,15 @@
       "module": "sysml"
     },
     {
+      "id": "sysml:property:Model:appliedStereotypeIds",
+      "label": "Applied stereotypes",
+      "topicId": "inspector-field-appliedStereotypeIds",
+      "sectionId": "edit",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
       "id": "sysml:action:Model:delete",
       "label": "Delete Element",
       "topicId": "inspector-delete",
@@ -806,6 +831,15 @@
       "id": "sysml:property:Package:ownerId",
       "label": "Owner",
       "topicId": "inspector-field-ownerId",
+      "sectionId": "edit",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
+      "id": "sysml:property:Package:appliedStereotypeIds",
+      "label": "Applied stereotypes",
+      "topicId": "inspector-field-appliedStereotypeIds",
       "sectionId": "edit",
       "sourcePath": "src/features/sysml/inspectorSchema.ts",
       "kind": "property",
@@ -848,6 +882,15 @@
       "module": "sysml"
     },
     {
+      "id": "sysml:property:Block:appliedStereotypeIds",
+      "label": "Applied stereotypes",
+      "topicId": "inspector-field-appliedStereotypeIds",
+      "sectionId": "edit",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
       "id": "sysml:action:Block:delete",
       "label": "Delete Element",
       "topicId": "inspector-delete",
@@ -884,6 +927,15 @@
       "module": "sysml"
     },
     {
+      "id": "sysml:property:InterfaceBlock:appliedStereotypeIds",
+      "label": "Applied stereotypes",
+      "topicId": "inspector-field-appliedStereotypeIds",
+      "sectionId": "edit",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
       "id": "sysml:action:InterfaceBlock:delete",
       "label": "Delete Element",
       "topicId": "inspector-delete",
@@ -914,6 +966,15 @@
       "id": "sysml:property:ConstraintBlock:ownerId",
       "label": "Owner",
       "topicId": "inspector-field-ownerId",
+      "sectionId": "edit",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
+      "id": "sysml:property:ConstraintBlock:appliedStereotypeIds",
+      "label": "Applied stereotypes",
+      "topicId": "inspector-field-appliedStereotypeIds",
       "sectionId": "edit",
       "sourcePath": "src/features/sysml/inspectorSchema.ts",
       "kind": "property",
@@ -1046,6 +1107,15 @@
       "module": "sysml"
     },
     {
+      "id": "sysml:property:ValueType:appliedStereotypeIds",
+      "label": "Applied stereotypes",
+      "topicId": "inspector-field-appliedStereotypeIds",
+      "sectionId": "edit",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
       "id": "sysml:action:ValueType:delete",
       "label": "Delete Element",
       "topicId": "inspector-delete",
@@ -1136,6 +1206,15 @@
       "module": "sysml"
     },
     {
+      "id": "sysml:property:QuantityKind:appliedStereotypeIds",
+      "label": "Applied stereotypes",
+      "topicId": "inspector-field-appliedStereotypeIds",
+      "sectionId": "edit",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
       "id": "sysml:action:QuantityKind:delete",
       "label": "Delete Element",
       "topicId": "inspector-delete",
@@ -1190,6 +1269,15 @@
       "module": "sysml"
     },
     {
+      "id": "sysml:property:Unit:appliedStereotypeIds",
+      "label": "Applied stereotypes",
+      "topicId": "inspector-field-appliedStereotypeIds",
+      "sectionId": "edit",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
       "id": "sysml:action:Unit:delete",
       "label": "Delete Element",
       "topicId": "inspector-delete",
@@ -1238,6 +1326,15 @@
       "id": "sysml:property:View:exposes",
       "label": "Exposes",
       "topicId": "inspector-field-exposes",
+      "sectionId": "edit",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
+      "id": "sysml:property:View:appliedStereotypeIds",
+      "label": "Applied stereotypes",
+      "topicId": "inspector-field-appliedStereotypeIds",
       "sectionId": "edit",
       "sourcePath": "src/features/sysml/inspectorSchema.ts",
       "kind": "property",
@@ -1343,6 +1440,15 @@
       "module": "sysml"
     },
     {
+      "id": "sysml:property:Viewpoint:appliedStereotypeIds",
+      "label": "Applied stereotypes",
+      "topicId": "inspector-field-appliedStereotypeIds",
+      "sectionId": "edit",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
       "id": "sysml:action:Viewpoint:delete",
       "label": "Delete Element",
       "topicId": "inspector-delete",
@@ -1388,7 +1494,115 @@
       "module": "sysml"
     },
     {
+      "id": "sysml:property:Stakeholder:appliedStereotypeIds",
+      "label": "Applied stereotypes",
+      "topicId": "inspector-field-appliedStereotypeIds",
+      "sectionId": "edit",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
       "id": "sysml:action:Stakeholder:delete",
+      "label": "Delete Element",
+      "topicId": "inspector-delete",
+      "sectionId": "delete",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "action",
+      "module": "sysml"
+    },
+    {
+      "id": "sysml:property:Profile:metaclass",
+      "label": "Metaclass",
+      "topicId": "inspector-field-metaclass",
+      "sectionId": "edit",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
+      "id": "sysml:property:Profile:name",
+      "label": "Name",
+      "topicId": "inspector-field-name",
+      "sectionId": "edit",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
+      "id": "sysml:property:Profile:ownerId",
+      "label": "Owner",
+      "topicId": "inspector-field-ownerId",
+      "sectionId": "edit",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
+      "id": "sysml:property:Profile:appliedStereotypeIds",
+      "label": "Applied stereotypes",
+      "topicId": "inspector-field-appliedStereotypeIds",
+      "sectionId": "edit",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
+      "id": "sysml:action:Profile:delete",
+      "label": "Delete Element",
+      "topicId": "inspector-delete",
+      "sectionId": "delete",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "action",
+      "module": "sysml"
+    },
+    {
+      "id": "sysml:property:Stereotype:metaclass",
+      "label": "Metaclass",
+      "topicId": "inspector-field-metaclass",
+      "sectionId": "edit",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
+      "id": "sysml:property:Stereotype:name",
+      "label": "Name",
+      "topicId": "inspector-field-name",
+      "sectionId": "edit",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
+      "id": "sysml:property:Stereotype:ownerId",
+      "label": "Owner",
+      "topicId": "inspector-field-ownerId",
+      "sectionId": "edit",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
+      "id": "sysml:property:Stereotype:extendedMetaclasses",
+      "label": "Extended metaclasses",
+      "topicId": "inspector-field-extendedMetaclasses",
+      "sectionId": "edit",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
+      "id": "sysml:property:Stereotype:appliedStereotypeIds",
+      "label": "Applied stereotypes",
+      "topicId": "inspector-field-appliedStereotypeIds",
+      "sectionId": "edit",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
+      "id": "sysml:action:Stereotype:delete",
       "label": "Delete Element",
       "topicId": "inspector-delete",
       "sectionId": "delete",
@@ -1418,6 +1632,15 @@
       "id": "sysml:property:Enumeration:ownerId",
       "label": "Owner",
       "topicId": "inspector-field-ownerId",
+      "sectionId": "edit",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
+      "id": "sysml:property:Enumeration:appliedStereotypeIds",
+      "label": "Applied stereotypes",
+      "topicId": "inspector-field-appliedStereotypeIds",
       "sectionId": "edit",
       "sourcePath": "src/features/sysml/inspectorSchema.ts",
       "kind": "property",
@@ -1454,6 +1677,15 @@
       "id": "sysml:property:Signal:ownerId",
       "label": "Owner",
       "topicId": "inspector-field-ownerId",
+      "sectionId": "edit",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
+      "id": "sysml:property:Signal:appliedStereotypeIds",
+      "label": "Applied stereotypes",
+      "topicId": "inspector-field-appliedStereotypeIds",
       "sectionId": "edit",
       "sourcePath": "src/features/sysml/inspectorSchema.ts",
       "kind": "property",
@@ -1514,6 +1746,15 @@
       "module": "sysml"
     },
     {
+      "id": "sysml:property:Requirement:appliedStereotypeIds",
+      "label": "Applied stereotypes",
+      "topicId": "inspector-field-appliedStereotypeIds",
+      "sectionId": "edit",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
       "id": "sysml:action:Requirement:delete",
       "label": "Delete Element",
       "topicId": "inspector-delete",
@@ -1544,6 +1785,15 @@
       "id": "sysml:property:TestCase:ownerId",
       "label": "Owner",
       "topicId": "inspector-field-ownerId",
+      "sectionId": "edit",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
+      "id": "sysml:property:TestCase:appliedStereotypeIds",
+      "label": "Applied stereotypes",
+      "topicId": "inspector-field-appliedStereotypeIds",
       "sectionId": "edit",
       "sourcePath": "src/features/sysml/inspectorSchema.ts",
       "kind": "property",
@@ -1622,6 +1872,15 @@
       "module": "sysml"
     },
     {
+      "id": "sysml:property:UseCase:appliedStereotypeIds",
+      "label": "Applied stereotypes",
+      "topicId": "inspector-field-appliedStereotypeIds",
+      "sectionId": "edit",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
       "id": "sysml:action:UseCase:delete",
       "label": "Delete Element",
       "topicId": "inspector-delete",
@@ -1652,6 +1911,15 @@
       "id": "sysml:property:Activity:ownerId",
       "label": "Owner",
       "topicId": "inspector-field-ownerId",
+      "sectionId": "edit",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
+      "id": "sysml:property:Activity:appliedStereotypeIds",
+      "label": "Applied stereotypes",
+      "topicId": "inspector-field-appliedStereotypeIds",
       "sectionId": "edit",
       "sourcePath": "src/features/sysml/inspectorSchema.ts",
       "kind": "property",
@@ -1724,6 +1992,15 @@
       "id": "sysml:property:Interaction:ownerId",
       "label": "Owner",
       "topicId": "inspector-field-ownerId",
+      "sectionId": "edit",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
+      "id": "sysml:property:Interaction:appliedStereotypeIds",
+      "label": "Applied stereotypes",
+      "topicId": "inspector-field-appliedStereotypeIds",
       "sectionId": "edit",
       "sourcePath": "src/features/sysml/inspectorSchema.ts",
       "kind": "property",
@@ -2360,6 +2637,15 @@
       "module": "sysml"
     },
     {
+      "id": "sysml:property:Association:appliedStereotypeIds",
+      "label": "Applied stereotypes",
+      "topicId": "inspector-field-appliedStereotypeIds",
+      "sectionId": "edit",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
       "id": "sysml:action:Association:delete",
       "label": "Delete Relationship",
       "topicId": "inspector-delete",
@@ -2399,6 +2685,15 @@
       "id": "sysml:property:SharedAggregation:targetId",
       "label": "Target",
       "topicId": "inspector-field-targetId",
+      "sectionId": "edit",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
+      "id": "sysml:property:SharedAggregation:appliedStereotypeIds",
+      "label": "Applied stereotypes",
+      "topicId": "inspector-field-appliedStereotypeIds",
       "sectionId": "edit",
       "sourcePath": "src/features/sysml/inspectorSchema.ts",
       "kind": "property",
@@ -2450,6 +2745,15 @@
       "module": "sysml"
     },
     {
+      "id": "sysml:property:Composition:appliedStereotypeIds",
+      "label": "Applied stereotypes",
+      "topicId": "inspector-field-appliedStereotypeIds",
+      "sectionId": "edit",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
       "id": "sysml:action:Composition:delete",
       "label": "Delete Relationship",
       "topicId": "inspector-delete",
@@ -2489,6 +2793,15 @@
       "id": "sysml:property:Generalization:targetId",
       "label": "Target",
       "topicId": "inspector-field-targetId",
+      "sectionId": "edit",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
+      "id": "sysml:property:Generalization:appliedStereotypeIds",
+      "label": "Applied stereotypes",
+      "topicId": "inspector-field-appliedStereotypeIds",
       "sectionId": "edit",
       "sourcePath": "src/features/sysml/inspectorSchema.ts",
       "kind": "property",
@@ -2540,6 +2853,15 @@
       "module": "sysml"
     },
     {
+      "id": "sysml:property:Dependency:appliedStereotypeIds",
+      "label": "Applied stereotypes",
+      "topicId": "inspector-field-appliedStereotypeIds",
+      "sectionId": "edit",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
       "id": "sysml:action:Dependency:delete",
       "label": "Delete Relationship",
       "topicId": "inspector-delete",
@@ -2579,6 +2901,15 @@
       "id": "sysml:property:Allocate:targetId",
       "label": "Target",
       "topicId": "inspector-field-targetId",
+      "sectionId": "edit",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
+      "id": "sysml:property:Allocate:appliedStereotypeIds",
+      "label": "Applied stereotypes",
+      "topicId": "inspector-field-appliedStereotypeIds",
       "sectionId": "edit",
       "sourcePath": "src/features/sysml/inspectorSchema.ts",
       "kind": "property",
@@ -2630,6 +2961,15 @@
       "module": "sysml"
     },
     {
+      "id": "sysml:property:Satisfy:appliedStereotypeIds",
+      "label": "Applied stereotypes",
+      "topicId": "inspector-field-appliedStereotypeIds",
+      "sectionId": "edit",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
       "id": "sysml:action:Satisfy:delete",
       "label": "Delete Relationship",
       "topicId": "inspector-delete",
@@ -2669,6 +3009,15 @@
       "id": "sysml:property:Verify:targetId",
       "label": "Target",
       "topicId": "inspector-field-targetId",
+      "sectionId": "edit",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
+      "id": "sysml:property:Verify:appliedStereotypeIds",
+      "label": "Applied stereotypes",
+      "topicId": "inspector-field-appliedStereotypeIds",
       "sectionId": "edit",
       "sourcePath": "src/features/sysml/inspectorSchema.ts",
       "kind": "property",
@@ -2720,6 +3069,15 @@
       "module": "sysml"
     },
     {
+      "id": "sysml:property:Refine:appliedStereotypeIds",
+      "label": "Applied stereotypes",
+      "topicId": "inspector-field-appliedStereotypeIds",
+      "sectionId": "edit",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
       "id": "sysml:action:Refine:delete",
       "label": "Delete Relationship",
       "topicId": "inspector-delete",
@@ -2759,6 +3117,15 @@
       "id": "sysml:property:Trace:targetId",
       "label": "Target",
       "topicId": "inspector-field-targetId",
+      "sectionId": "edit",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
+      "id": "sysml:property:Trace:appliedStereotypeIds",
+      "label": "Applied stereotypes",
+      "topicId": "inspector-field-appliedStereotypeIds",
       "sectionId": "edit",
       "sourcePath": "src/features/sysml/inspectorSchema.ts",
       "kind": "property",
@@ -2810,6 +3177,15 @@
       "module": "sysml"
     },
     {
+      "id": "sysml:property:RequirementContainment:appliedStereotypeIds",
+      "label": "Applied stereotypes",
+      "topicId": "inspector-field-appliedStereotypeIds",
+      "sectionId": "edit",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
       "id": "sysml:action:RequirementContainment:delete",
       "label": "Delete Relationship",
       "topicId": "inspector-delete",
@@ -2855,6 +3231,15 @@
       "module": "sysml"
     },
     {
+      "id": "sysml:property:DeriveReqt:appliedStereotypeIds",
+      "label": "Applied stereotypes",
+      "topicId": "inspector-field-appliedStereotypeIds",
+      "sectionId": "edit",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
       "id": "sysml:action:DeriveReqt:delete",
       "label": "Delete Relationship",
       "topicId": "inspector-delete",
@@ -2894,6 +3279,15 @@
       "id": "sysml:property:Copy:targetId",
       "label": "Target",
       "topicId": "inspector-field-targetId",
+      "sectionId": "edit",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
+      "id": "sysml:property:Copy:appliedStereotypeIds",
+      "label": "Applied stereotypes",
+      "topicId": "inspector-field-appliedStereotypeIds",
       "sectionId": "edit",
       "sourcePath": "src/features/sysml/inspectorSchema.ts",
       "kind": "property",
@@ -3008,6 +3402,15 @@
       "module": "sysml"
     },
     {
+      "id": "sysml:property:BindingConnector:appliedStereotypeIds",
+      "label": "Applied stereotypes",
+      "topicId": "inspector-field-appliedStereotypeIds",
+      "sectionId": "edit",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
       "id": "sysml:action:BindingConnector:delete",
       "label": "Delete Relationship",
       "topicId": "inspector-delete",
@@ -3047,6 +3450,15 @@
       "id": "sysml:property:ItemFlow:targetId",
       "label": "Target",
       "topicId": "inspector-field-targetId",
+      "sectionId": "edit",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
+      "id": "sysml:property:ItemFlow:appliedStereotypeIds",
+      "label": "Applied stereotypes",
+      "topicId": "inspector-field-appliedStereotypeIds",
       "sectionId": "edit",
       "sourcePath": "src/features/sysml/inspectorSchema.ts",
       "kind": "property",
@@ -3116,6 +3528,15 @@
       "module": "sysml"
     },
     {
+      "id": "sysml:property:Transition:appliedStereotypeIds",
+      "label": "Applied stereotypes",
+      "topicId": "inspector-field-appliedStereotypeIds",
+      "sectionId": "edit",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
       "id": "sysml:action:Transition:delete",
       "label": "Delete Relationship",
       "topicId": "inspector-delete",
@@ -3155,6 +3576,15 @@
       "id": "sysml:property:ActivityEdge:targetId",
       "label": "Target",
       "topicId": "inspector-field-targetId",
+      "sectionId": "edit",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
+      "id": "sysml:property:ActivityEdge:appliedStereotypeIds",
+      "label": "Applied stereotypes",
+      "topicId": "inspector-field-appliedStereotypeIds",
       "sectionId": "edit",
       "sourcePath": "src/features/sysml/inspectorSchema.ts",
       "kind": "property",
@@ -3206,6 +3636,15 @@
       "module": "sysml"
     },
     {
+      "id": "sysml:property:ControlFlow:appliedStereotypeIds",
+      "label": "Applied stereotypes",
+      "topicId": "inspector-field-appliedStereotypeIds",
+      "sectionId": "edit",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
       "id": "sysml:action:ControlFlow:delete",
       "label": "Delete Relationship",
       "topicId": "inspector-delete",
@@ -3245,6 +3684,15 @@
       "id": "sysml:property:ObjectFlow:targetId",
       "label": "Target",
       "topicId": "inspector-field-targetId",
+      "sectionId": "edit",
+      "sourcePath": "src/features/sysml/inspectorSchema.ts",
+      "kind": "property",
+      "module": "sysml"
+    },
+    {
+      "id": "sysml:property:ObjectFlow:appliedStereotypeIds",
+      "label": "Applied stereotypes",
+      "topicId": "inspector-field-appliedStereotypeIds",
       "sectionId": "edit",
       "sourcePath": "src/features/sysml/inspectorSchema.ts",
       "kind": "property",
@@ -9304,6 +9752,15 @@
       "module": "Application controls"
     },
     {
+      "id": "app-code-tests",
+      "label": "Run the generated unit tests",
+      "topicId": "app-code-tests",
+      "sectionId": "use",
+      "sourcePath": "src/App.tsx",
+      "kind": "action",
+      "module": "Application controls"
+    },
+    {
       "id": "app-code-file",
       "label": "Inspect generated source file",
       "topicId": "app-code-file",
@@ -9421,6 +9878,15 @@
       "module": "Application controls"
     },
     {
+      "id": "app-state-eventActions",
+      "label": "State eventActions",
+      "topicId": "app-state-eventActions",
+      "sectionId": "use",
+      "sourcePath": "src/App.tsx",
+      "kind": "property",
+      "module": "Application controls"
+    },
+    {
       "id": "app-state-internalTransitions",
       "label": "State internalTransitions",
       "topicId": "app-state-internalTransitions",
@@ -9493,6 +9959,15 @@
       "module": "Application controls"
     },
     {
+      "id": "app-transition-conditionAction",
+      "label": "Transition conditionAction",
+      "topicId": "app-transition-conditionAction",
+      "sectionId": "use",
+      "sourcePath": "src/App.tsx",
+      "kind": "property",
+      "module": "Application controls"
+    },
+    {
       "id": "app-transition-action",
       "label": "Transition action",
       "topicId": "app-transition-action",
@@ -9553,6 +10028,15 @@
       "sectionId": "use",
       "sourcePath": "src/App.tsx",
       "kind": "action",
+      "module": "Application controls"
+    },
+    {
+      "id": "app-xb-memory-policy",
+      "label": "Block states on entry",
+      "topicId": "app-xb-memory-policy",
+      "sectionId": "use",
+      "sourcePath": "src/App.tsx",
+      "kind": "property",
       "module": "Application controls"
     },
     {
@@ -9694,6 +10178,15 @@
       "id": "app-simulation-reset",
       "label": "Reset simulation",
       "topicId": "app-simulation-reset",
+      "sectionId": "use",
+      "sourcePath": "src/App.tsx",
+      "kind": "action",
+      "module": "Application controls"
+    },
+    {
+      "id": "app-simulation-events",
+      "label": "Raise simulation event",
+      "topicId": "app-simulation-events",
       "sectionId": "use",
       "sourcePath": "src/App.tsx",
       "kind": "action",
@@ -11197,6 +11690,24 @@
       "id": "app-help-open",
       "label": "Open Help and Documentation",
       "topicId": "app-help-open",
+      "sectionId": "use",
+      "sourcePath": "src/App.tsx",
+      "kind": "action",
+      "module": "Application controls"
+    },
+    {
+      "id": "app-toolbar-menu",
+      "label": "Open toolbar menu",
+      "topicId": "app-toolbar-menu",
+      "sectionId": "use",
+      "sourcePath": "src/App.tsx",
+      "kind": "action",
+      "module": "Application controls"
+    },
+    {
+      "id": "app-language-switch",
+      "label": "SysML v1.6 or SysML v2 interface",
+      "topicId": "app-language-switch",
       "sectionId": "use",
       "sourcePath": "src/App.tsx",
       "kind": "action",

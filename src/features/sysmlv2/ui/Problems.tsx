@@ -1,5 +1,5 @@
 /** How a problem is shown outside the Problems tab: its icon, its mark, its explanation and the alert. */
-import React, { useSyncExternalStore } from 'react';
+import React, { useEffect, useSyncExternalStore } from 'react';
 import { CircleX, Info, TriangleAlert, Wrench, X } from 'lucide-react';
 import type { Diagnostic, Repair } from '../client/types';
 import { repairBlocked, type ModelStore, type Notice } from './store';
@@ -45,6 +45,12 @@ export function Fixes({ repairs, store, onApply }: { repairs?: Repair[]; store: 
             })}
         </div>
     );
+}
+
+/** Whether the notice is to be shown here: only the highest open place says it. */
+export function useNoticeSlot(store: ModelStore, rank: number): boolean {
+    useEffect(() => store.holdNotice(rank), [store, rank]);
+    return useSyncExternalStore(store.subscribe, () => store.getState().noticeRank <= rank);
 }
 
 /** The text of a refusal notice. */

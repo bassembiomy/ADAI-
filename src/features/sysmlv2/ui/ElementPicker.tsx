@@ -39,15 +39,17 @@ export function Popup({ x, y, onClose, children, ...rest }: {
     }, []);
     const keep = (event: React.SyntheticEvent) => event.stopPropagation();
     // In the body, so that the resize bar of the panel it was opened in cannot lie over it.
-    return createPortal(<div ref={box} {...rest} onClick={keep} onDoubleClick={keep} onContextMenu={event => { event.preventDefault(); keep(event); }}>{children}</div>, document.body);
+    return createPortal(<div data-help-topic="sysml-v2-diagrams" ref={box} {...rest} onClick={keep} onDoubleClick={keep} onContextMenu={event => { event.preventDefault(); keep(event); }}>{children}</div>, document.body);
 }
 
-export function ElementPicker({ sections, itemRole, itemTestId, searchTestId, onPick }: {
+export function ElementPicker({ sections, itemRole, itemTestId, searchTestId, reasons, onPick }: {
     sections: KindSection[];
     itemRole: 'menuitem' | 'option';
     /** Prefix of the test id of each entry. */
     itemTestId: string;
     searchTestId: string;
+    /** Why a kind cannot be added yet: it is listed, but stays closed. */
+    reasons?: Map<string, string>;
     onPick: (kind: KindInfo) => void;
 }) {
     const [query, setQuery] = useState('');
@@ -67,14 +69,15 @@ export function ElementPicker({ sections, itemRole, itemTestId, searchTestId, on
             setCursor(value => Math.max(0, Math.min(flat.length - 1, value + (event.key === 'ArrowDown' ? 1 : -1))));
         } else if (event.key === 'Enter') {
             event.preventDefault();
-            if (flat[cursor]) onPick(flat[cursor]);
+            if (flat[cursor]) pick(flat[cursor]);
         }
     };
 
+    const pick = (kind: KindInfo) => { if (!reasons?.get(kind.kind)) onPick(kind); };
     let index = 0;
     return (
         <>
-            <input ref={input} className="v2-picker-search" data-help-topic="sysml-v2" data-testid={searchTestId} aria-label="Search element"
+            <input ref={input} className="v2-picker-search" data-help-topic="sysml-v2-diagrams" data-testid={searchTestId} aria-label="Search element"
                 placeholder="Search element" value={query} onKeyDown={onKeyDown}
                 onChange={event => { setQuery(event.target.value); setCursor(0); }} />
             <div ref={list} className="v2-picker-list" role={itemRole === 'option' ? 'listbox' : 'group'} aria-label="Elements">
@@ -84,12 +87,15 @@ export function ElementPicker({ sections, itemRole, itemTestId, searchTestId, on
                         {section.title && <div className="v2-picker-title" role="presentation">{section.title}</div>}
                         {section.kinds.map(kind => {
                             const at = index++;
+                            const reason = reasons?.get(kind.kind);
                             return (
-                                <button key={kind.kind} type="button" role={itemRole} className="v2-picker-item" data-help-topic="sysml-v2"
-                                    data-testid={`${itemTestId}${kindTestId(kind.kind)}`} title={`«${kind.keyword}»`}
+                                <button key={kind.kind} type="button" role={itemRole} className="v2-picker-item" data-help-topic="sysml-v2-diagrams"
+                                    data-testid={`${itemTestId}${kindTestId(kind.kind)}`} title={reason ?? kind.description ?? `«${kind.keyword}»`}
+                                    aria-disabled={reason ? true : undefined}
                                     aria-selected={itemRole === 'option' ? at === cursor : undefined} data-cursor={at === cursor ? '' : undefined}
-                                    onMouseEnter={() => setCursor(at)} onClick={() => onPick(kind)}>
-                                    <MetaclassIcon metaclass={kind.metaclass} /> {kind.label}
+                                    onMouseEnter={() => setCursor(at)} onClick={() => pick(kind)}>
+                                    <MetaclassIcon metaclass={kind.metaclass} /> {kind.title ?? kind.label}
+                                    {reason && <small className="v2-muted v2-picker-reason">{reason}</small>}
                                 </button>
                             );
                         })}

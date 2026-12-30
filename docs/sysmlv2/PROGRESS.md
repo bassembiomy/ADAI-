@@ -178,3 +178,23 @@
 - 2026-12-27: the Windows gate failed on one light-mode screenshot (Requirements, 6 % different, limit 5 %): its reference image still
   showed the header from before its redesign, and the language switch took the difference over the limit. The reference is now the
   image of the Windows runner; the limit is unchanged.
+- 2026-12-29, user request: a live text editor (plan docs/superpowers/plans/2026-12-29-sysmlv2-live-text-editor.md). The text is checked while it is typed,
+  mistakes get a zigzag line with a card and the kernel's repairs, and predictions offer what fits at the caret. The model changes on Apply only.
+  Code in `src/features/sysmlv2/ui/editor/`. Fixed in the kernel: an unfinished `import ;` beside another import ended the analysis with an error 500.
+  Acceptance: language.acceptance.test.ts, codeEditor.acceptance.test.tsx, kernelEditor.acceptance.test.ts, tests/e2e/sysmlv2/textEditor.acceptance.spec.ts.
+  Limits: part definitions of the standard library are not predicted behind `:`; following words such as `by` and `to` are not predicted.
+- 2026-12-29, user request: imported and own libraries are shown where a definition is assigned (plan docs/superpowers/plans/2026-12-29-sysmlv2-definition-chooser.md).
+  `TypePicker` opens a list with one folding group for each library; `typeChoices.ts` finds the choices and how each is written. Libraries of the shelf can be
+  taken into the model from the list. Acceptance: kernelTypeChoices.acceptance.test.ts, tests/e2e/sysmlv2/definitionChooser.acceptance.spec.ts.
+  Limits: packages nested in a standard library are found by search only; Specializes offers definitions of the same kind.
+- 2026-12-30, user request: every feature, selection and connection of every element in the Properties panel, and everything an element can own in its menu, so
+  that a whole model is built without typing notation (plan and contract docs/superpowers/plans/2026-12-30-sysmlv2-model-without-text.md). The kernel describes
+  the form of an element (`/form`), what fits in a field (`/choices`) and what can be added; the UI in `ui/form/` knows no field by itself. `set` writes every
+  field at its place and leaves the text around it; `create` takes all fields in one step; new `copy`, `reorder`, `definitionFrom`. The menu of a diagram is the
+  one of the tree. A change that would break another element is refused with the reason at the field.
+  Acceptance: kernelForm.acceptance.test.ts, kernelFormCoverage.acceptance.test.ts (every construct read, written, taken back, and rebuilt from nothing),
+  formView.acceptance.test.tsx, tests/e2e/sysmlv2/modelWithoutText.acceptance.spec.ts (a model built with the mouse equals the one an expert types).
+  Limits: a body expression in braces is typed; "New diagram" still writes its text in the UI; copy, order and definition need a file without syntax errors.
+- 2026-12-30: with a slow kernel (seen on the Windows gate) the creation dialog replaced the list of ends while it was used, and an Undo clicked during an
+  edit was lost. The list is now shown once the kernel has answered, Undo and Redo wait for the edit under way, and a refused text is sent again by Enter only.
+  Acceptance: slowKernel.acceptance.test.ts; modelWithoutText.acceptance.spec.ts also passes with random delays of up to 0.9 s on every answer.

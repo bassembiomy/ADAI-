@@ -132,6 +132,8 @@ export const diagramNotation: Record<string, Record<string, NotationSpec>> = {
 export const elementNotation: Record<string, NotationSpec> = {
   Model: tree('Model Browser root row (no independently dragged diagram glyph).', 'Own Packages/definitions and diagrams; reference existing IDs across views.'),
   Package: node('package', 'Tabbed package on Package diagram; row in Model Browser.', 'Own definitions, import/merge by relationship rather than moving a symbol.'),
+  Profile: tree('«profile» package row in the Model Browser.', 'Own the stereotypes of the project; apply them from the properties of an element.'),
+  Stereotype: tree('«stereotype» row under its Profile in the Model Browser.', 'Choose its extended metaclasses; its name then appears in guillemets on the elements it is applied to.'),
   Block: node('compartment', 'BDD classifier rectangle «block» with feature compartments.', 'Define parts, values and ports; connect classifiers using BDD relationships.'),
   InterfaceBlock: node('compartment', 'BDD «interfaceBlock» compartment rectangle.', 'Type proxy ports and inspect flow properties and conjugation.'),
   ConstraintBlock: node('compartment', '«constraint» rectangle with named parameters and relation.', 'Type a Constraint Property and bind its parameters in a parametric view.'),

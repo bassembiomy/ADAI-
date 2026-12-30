@@ -25,7 +25,7 @@ export const runCase = (item: Case): Map<string, Values> => {
   return new Map(toOutput.map(([from, name]) => {
     const samples = result.signals[from].filter((_, k) => k % item.every === 0).map((value) => [value].flat(3).map(Number));
     const width = samples[0].length;
-    if (samples.some((sample) => sample.length !== width || !sample.every(Number.isFinite))) throw new Error(`${item.name}: ${name} is not finite, or changes its size`);
+    if (samples.some((sample) => sample.length !== width || !(item.group === 'Special values' || sample.every(Number.isFinite)))) throw new Error(`${item.name}: ${name} is not finite, or changes its size`);
     return [name, { width, samples }];
   }));
 };
@@ -47,7 +47,7 @@ export const accuracyScript = (): string => {
   if (!functions[drawing].includes(together)) throw new Error('build_diagram of xb_template.m has changed');
   functions[drawing] = functions[drawing].replace(together, `${together} || contains(lib, 'Zero-Pole') || contains(lib, 'Lookup Tables')`);
   const parts = cases.map((item) => rowsOf({ ...item, parent: '', ins: [] }));
-  const data = cases.flatMap((item) => [...runCase(item)].map(([name, { width, samples }]) => `${quote(item.name)}, ${quote(name)}, ${width}, [${samples.flat().join(' ')}]`));
+  const data = cases.flatMap((item) => [...runCase(item)].map(([name, { width, samples }]) => `${quote(item.name)}, ${quote(name)}, ${width}, [${samples.flat().join(' ').replaceAll('Infinity', 'Inf')}]`));
   return readFileSync(join(here, 'xb_accuracy_template.m'), 'utf8').replace('%%DATA%%', () => [
     ...functions.flatMap((text) => [text, '']),
     ...table('case_rows', cases.map((item) => [quote(item.name), quote(item.group), quote(item.title), quote(item.reference), quote(SOLVERS[item.solver]), item.dt, item.stop, item.every, item.tol, item.relTol ?? 0,

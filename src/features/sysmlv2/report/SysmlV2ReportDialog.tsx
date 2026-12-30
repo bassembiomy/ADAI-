@@ -25,7 +25,7 @@ const SCOPES: { kind: ReportScope['kind']; title: string; text: string }[] = [
 ];
 const field = 'ui-focus-ring w-full rounded-md border border-[var(--border-default)] bg-[var(--surface-raised)] px-2 py-1 text-sm';
 const button = 'ui-focus-ring rounded-md border border-[var(--border-default)] px-4 py-1.5 text-sm font-bold disabled:opacity-50';
-const help = { 'data-help-topic': 'sysml-v2' };
+const help = { 'data-help-topic': 'sysml-v2-report' };
 
 export function SysmlV2ReportDialog({ host, store: injected, projectName, onClose, onReport, initialViewIds }: SysmlV2ReportDialogProps) {
     const { elements, byId, files, diagnostics, status, analyzed, analyzedFiles, busy, drafts, store } = useSysmlV2Model(host, injected);
@@ -98,7 +98,7 @@ export function SysmlV2ReportDialog({ host, store: injected, projectName, onClos
     };
 
     return createPortal(
-        <div className="fixed inset-0 z-[60] flex items-center justify-center">
+        <div data-help-topic="sysml-v2-report" className="fixed inset-0 z-[60] flex items-center justify-center">
             <div aria-hidden="true" className="absolute inset-0 bg-[var(--surface-canvas)] opacity-70" />
             <div ref={card} role="dialog" aria-modal="true" aria-labelledby={title} data-testid="v2-report-dialog" onKeyDown={event => event.stopPropagation()}
                 className="relative flex max-h-[90vh] w-[480px] max-w-[92vw] flex-col gap-3 overflow-auto rounded-lg border border-[var(--border-default)] bg-[var(--surface-panel)] p-5 text-[var(--text-primary)] shadow-2xl">

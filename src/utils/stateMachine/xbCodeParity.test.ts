@@ -13,8 +13,8 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BLOCK_LIBRARY } from '../../engine/xbridges/BlockDefinitions';
 import {
-  buildParityIr, compileAndRunParity, generateParitySources, interpretIr, mapPool, parseParityOutput, renderParityHarness,
-  runCParity, ulpDistance, STRICT_PARITY_FLAGS, DEFAULT_PARITY_FLAGS, toEmbeddedModel,
+  buildModel, buildParityIr, compileAndRunParity, generateParitySources, interpretIr, mapPool, parseParityOutput, renderParityHarness,
+  runCParity, runModel, ulpDistance, STRICT_PARITY_FLAGS, DEFAULT_PARITY_FLAGS, toEmbeddedModel,
   type CParityResult, type EmbeddedSolver, type ModelSpec, type PerTick,
 } from '../../engine/xbridges/testkit';
 import { XB_CAPABILITIES } from './xbCapabilities';
@@ -408,6 +408,59 @@ function toEmbeddedModelForSm(spec: ModelSpec) {
 }
 
 // ================================================================== 2b. WaveformGen needs a Clock in C (XBV-096)
+// Simulink R2026b (adia_xb_accuracy.m, LogicNan): NaN is not equal to 0, so it is true.
+describe('NaN in the logic blocks counts as true in the interpreter and in the generated C', () => {
+  it('AND, OR, NAND, NOR, XOR, NOT, IF_ELSE and the D flip-flop', async () => {
+    const gates = [['AND', 'one', 1], ['OR', 'zero', 1], ['NAND', 'one', 0], ['NOR', 'zero', 0], ['XOR', 'one', 0]] as const;
+    const spec: ModelSpec = {
+      blocks: [{ id: 'k', type: 'Constant', params: { value: 2 } }, { id: 'nan', type: 'ASIN' }, { id: 'one', type: 'Constant', params: { value: 1 } }, { id: 'zero', type: 'Constant', params: { value: 0 } },
+        ...gates.map(([type]) => ({ id: type, type })), { id: 'NOT', type: 'NOT' }, { id: 'IF', type: 'IF_ELSE' }, { id: 'D', type: 'DFlipFlop' }],
+      wires: ['k.out -> nan.u', ...gates.flatMap(([type, other]) => [`nan.y -> ${type}.in1`, `${other}.out -> ${type}.in2`]), 'nan.y -> NOT.in',
+        ...BLOCK_LIBRARY.IF_ELSE('b', {}).inputs.map((port, i) => `${['nan.y', 'one.out', 'zero.out'][i]} -> IF.${port.id}`),
+        ...BLOCK_LIBRARY.DFlipFlop('b', {}).inputs.map((port) => `${{ d: 'nan.y', clk: 'one.out' }[port.id.toLowerCase()] ?? 'zero.out'} -> D.${port.id}`)],
+    };
+    const ifOut = `IF.${BLOCK_LIBRARY.IF_ELSE('b', {}).outputs[0].id}`; const dOut = `D.${BLOCK_LIBRARY.DFlipFlop('b', {}).outputs[0].id}`;
+    const expected: Record<string, number> = { ...Object.fromEntries(gates.map(([type, , value]) => [`${type}.out`, value])), 'NOT.out': 0, [ifOut]: 1, [dOut]: 1 };
+    const r = await runCParity(spec, { solver: 'discrete', dt: DT, steps: 4, probes: Object.keys(expected) });
+    expect(r.outcome?.ok, JSON.stringify(r.outcome ?? r.build.diagnostics)).toBe(true);
+    for (const [probe, value] of Object.entries(expected)) {
+      expect(Number(r.interpreter[probe].at(-1)![0]), `interpreter ${probe}`).toBe(value);
+      expect(Number(r.c[probe].at(-1)![0]), `C ${probe}`).toBe(value);
+    }
+  });
+});
+
+describe('a sum of integers wraps on overflow on the canvas, in the interpreter and in the generated C', () => {
+  const convert = (id: string, type: string) => ({ id, type: 'DATA_TYPE_CONVERSION', params: { output_type: type } });
+  const constant = (id: string, value: unknown, type = 'auto') => ({ id, type: 'Constant', params: { value, output_type: type } });
+  const check = async (spec: ModelSpec, expected: Record<string, number[][]>, portDimensions?: Record<string, number[]>) => {
+    const probes = Object.keys(expected); const steps = expected[probes[0]].length;
+    const canvas = runModel(buildModel(spec), { solver: 'discrete', dt: DT, stopTime: (steps - 1) * DT, probes });
+    const r = await runCParity(spec, { solver: 'discrete', dt: DT, steps, probes, portDimensions });
+    expect(r.outcome?.ok, JSON.stringify(r.outcome ?? r.build.diagnostics)).toBe(true);
+    for (const probe of probes) {
+      expect(canvas.signals[probe].map((value) => [value].flat(2).map(Number)), `canvas ${probe}`).toEqual(expected[probe]);
+      expect(r.interpreter[probe].map((value) => value.map(Number)), `interpreter ${probe}`).toEqual(expected[probe]);
+      expect(r.c[probe].map((value) => value.map(Number)), `C ${probe}`).toEqual(expected[probe]);
+    }
+  };
+  it.each([['int8', 100, 100, '++', -56], ['uint8', 200, 100, '++', 44], ['uint8', 5, 10, '+-', 251], ['int16', 30000, 30000, '++', -5536], ['int32', 2e9, 2e9, '++', -294967296], ['uint32', 4e9, 4e9, '++', 3705032704], ['int8', 60, 60, '++', 120]] as const)(
+    '%s: %d and %d with the signs %s give %d', (type, a, b, signs, expected) => check({
+      blocks: [constant('ca', a), constant('cb', b), convert('a', type), convert('b', type), { id: 's', type: 'Sum', params: { signs, numInputs: 2 } }],
+      wires: ['ca.out -> a.u', 'cb.out -> b.u', 'a.y -> s.in1', 'b.y -> s.in2'],
+    }, { 's.out': [[expected], [expected]] }));
+  it('an int8 constant in a loop with a Unit Delay counts 0, 50, 100, -106, -56', () => check({
+    blocks: [constant('k', 50, 'int8'), { id: 's', type: 'Sum', params: { signs: '++', numInputs: 2 } }, { id: 'd', type: 'UNIT_DELAY', params: { sampleTime: DT, initialCondition: 0 } }],
+    wires: ['k.out -> s.in1', 'd.y -> s.in2', 's.out -> d.u'],
+  }, { 'd.y': [[0], [50], [100], [-106], [-56]] }));
+  it('every element of a vector wraps', () => check({
+    blocks: [constant('a', [100, 1, -100], 'int8'), { id: 's', type: 'VectorAdd' }], wires: ['a.out -> s.in1', 'a.out -> s.in2'],
+  }, { 's.out': [[-56, 2, 56], [-56, 2, 56]] }, { 'a.out': [3], 's.in1': [3], 's.in2': [3], 's.out': [3] }));
+  it('a sum with a double signal does not wrap', () => check({
+    blocks: [constant('a', 100, 'int8'), constant('b', 100), { id: 's', type: 'Sum', params: { signs: '++', numInputs: 2 } }], wires: ['a.out -> s.in1', 'b.out -> s.in2'],
+  }, { 's.out': [[200], [200]] }));
+});
+
 describe('V7 WaveformGen in C', () => {
   it(pinTitle('XBV-096', 'a model with a WaveformGen and no Clock compiles with -std=c99 -pedantic -Wall -Wextra -Werror'), async () => {
     const r = await runCParity({ blocks: [{ id: 'b', type: 'WaveformGen', params: SINE_A }], wires: [] }, { solver: 'euler', dt: DT, steps: 4, probes: ['b.out'], flags: DEFAULT_PARITY_FLAGS });

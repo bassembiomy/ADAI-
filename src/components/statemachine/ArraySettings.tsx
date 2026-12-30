@@ -16,7 +16,7 @@ const DraftField = ({ label, value, accepts, onCommit, disabled, placeholder, on
   const [draft, setDraft] = useState<string | null>(null);
   const invalid = draft !== null && !accepts(draft);
   return (
-    <input
+    <input data-help-topic="sm-arrays"
       type="text"
       aria-label={label}
       aria-invalid={invalid}

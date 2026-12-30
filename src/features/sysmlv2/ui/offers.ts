@@ -35,12 +35,12 @@ export function rankKinds(kinds: KindInfo[], query: string): KindInfo[] {
     if (!typed.length) return kinds;
     const text = typed.join(' ');
     const closeness = (kind: KindInfo) => {
-        const names = [kind.label, kind.keyword].map(name => wordsOf(name).join(' '));
+        const names = [kind.title ?? kind.label, kind.label, kind.keyword].map(name => wordsOf(name).join(' '));
         return names.includes(text) ? 0 : names.some(name => name.startsWith(text)) ? 1 : 2;
     };
     return kinds
         .filter(kind => {
-            const words = [...wordsOf(kind.label), ...wordsOf(kind.keyword)];
+            const words = [...wordsOf(kind.title ?? ''), ...wordsOf(kind.label), ...wordsOf(kind.keyword)];
             return typed.every(part => words.some(word => word.startsWith(part)));
         })
         .sort((a, b) => closeness(a) - closeness(b) || Number(b.isDefinition) - Number(a.isDefinition));
@@ -49,7 +49,7 @@ export function rankKinds(kinds: KindInfo[], query: string): KindInfo[] {
 const TOP = ['package', 'part-def', 'part', 'requirement-def', 'requirement', 'attribute-def', 'port-def', 'item-def', 'item', 'interface-def',
     'connection-def', 'action-def', 'state-def', 'constraint-def', 'use-case-def', 'verification-def', 'import'];
 const STRUCTURE = ['attribute', 'part', 'ref-part', 'port', 'item', 'ref-item', 'reference', 'action', 'state', 'constraint', 'connection', 'interface', 'binding'];
-const ACTION = ['action', 'fork', 'join', 'decide', 'merge', 'accept', 'send', 'succession', 'flow', 'item'];
+const ACTION = ['action', 'input', 'output', 'fork', 'join', 'decide', 'merge', 'accept', 'send', 'succession', 'flow', 'item'];
 const STATE = ['state', 'transition', 'entry-action', 'do-action', 'exit-action'];
 const REQUIREMENT = ['doc', 'subject', 'attribute', 'assume-constraint', 'require-constraint', 'requirement', 'actor', 'stakeholder', 'frame'];
 const CASE = ['subject', 'objective', 'actor', 'action', 'return'];
@@ -65,7 +65,7 @@ export function commonFor(owner: KernelElement | null): string[] {
     if (base === 'VerificationCase') return [...CASE, 'verify'];
     if (/Case$/.test(base)) return CASE;
     if (base === 'View') return ['expose', 'render'];
-    if (base === 'Port') return ['attribute', 'item', 'port', 'reference'];
+    if (base === 'Port') return ['input', 'output', 'ref-item', 'attribute', 'port', 'reference'];
     if (base === 'Enumeration') return ['enum'];
     if (/^(Connection|Interface|Allocation|Flow)$/.test(base)) return ['attribute', 'port', 'part', 'ref-part', 'reference'];
     if (/^(Attribute|Constraint|Calculation)$/.test(base)) return ['attribute'];

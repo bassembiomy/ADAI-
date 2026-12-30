@@ -26,12 +26,16 @@ final class Prefix {
 	/** True once any keyword or metadata prefix has been read. */
 	boolean any;
 	final List<Ref> metadata = new ArrayList<>(0);
+	/** The keywords of the prefix, and for each '#X' the offset of its '#'. */
+	final List<Element.Mark> marks = new ArrayList<>(0);
+	final List<Integer> hashes = new ArrayList<>(0);
 
 	Prefix(int start) {
 		this.start = start;
 	}
 
 	void applyTo(Element e) {
+		e.marks.addAll(marks);
 		if (visibility != null) e.visibility = visibility;
 		if (direction != null) e.direction = direction;
 		if (portionKind != null) e.portionKind = portionKind;

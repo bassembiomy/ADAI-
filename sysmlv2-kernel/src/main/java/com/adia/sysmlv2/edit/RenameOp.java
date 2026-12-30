@@ -20,8 +20,10 @@ final class RenameOp {
 	}
 
 	EditResult rename(Map<?, ?> op) {
-		Element e = context.target(op, "id");
-		String name = Edits.requiredString(op, "name");
+		return rename(context.target(op, "id"), Edits.requiredString(op, "name"));
+	}
+
+	EditResult rename(Element e, String name) {
 		String written = new Fragments(e.file.path).name(name);
 		if (e.nameStart < 0) {
 			// An unnamed redefinition gets its name in front of its specialization part.

@@ -50,6 +50,11 @@ final class References {
 	 * {@code pairs}.
 	 */
 	static List<Broken> broken(Snapshot before, Snapshot after, Map<Element, Element> pairs) {
+		return broken(before, after, pairs, null);
+	}
+
+	/** As above, where {@code typed} had no type before and the type it has now is meant to be new. */
+	static List<Broken> broken(Snapshot before, Snapshot after, Map<Element, Element> pairs, Element typed) {
 		Map<Element, List<Ref>> old = of(before);
 		Map<Element, List<Ref>> now = of(after);
 		List<Broken> result = new ArrayList<>();
@@ -57,6 +62,9 @@ final class References {
 			List<Ref> was = old.getOrDefault(writer, List.of());
 			Element counterpart = pairs.get(writer);
 			List<Ref> is = now.getOrDefault(counterpart, List.of());
+			if (counterpart != null && counterpart == typed) {
+				is = is.stream().filter(r -> !typed.types.contains(r)).toList();
+			}
 			if (was.size() != is.size()) throw Edits.refused("NAME_CONFLICT", "the change would alter references");
 			for (int i = 0; i < was.size(); i++) {
 				List<List<Ref.Segment>> a = steps(was.get(i));

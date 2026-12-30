@@ -10,13 +10,24 @@ public final class KindCatalogue {
 	private static final List<Kind> KINDS = new ArrayList<>();
 
 	private static final List<String> ANY = List.of();
-	private static final List<String> ACTIONS = List.of("ActionDefinition", "ActionUsage",
-			"PerformActionUsage");
+	private static final List<String> STEP_BODIES = List.of("ActionDefinition", "ActionUsage", "PerformActionUsage",
+			"IfActionUsage", "WhileLoopActionUsage", "ForLoopActionUsage");
 	private static final List<String> STATES = List.of("StateDefinition", "StateUsage", "ExhibitStateUsage");
 	private static final List<String> REQUIREMENTS = List.of("RequirementDefinition", "RequirementUsage");
 	private static final List<String> CASES = List.of("UseCaseDefinition", "CaseDefinition", "AnalysisCaseDefinition",
 			"VerificationCaseDefinition", "UseCaseUsage", "CaseUsage", "AnalysisCaseUsage", "VerificationCaseUsage");
-	private static final List<String> SUBJECT_OWNERS = join(REQUIREMENTS, CASES);
+	/** A case is an action too, so it has steps; so have the blocks of an if or a loop. */
+	private static final List<String> ACTIONS = join(STEP_BODIES, CASES);
+	private static final List<String> CONCERNS = List.of("ConcernDefinition", "ConcernUsage", "ViewpointDefinition",
+			"ViewpointUsage");
+	private static final List<String> STATEMENTS = join(REQUIREMENTS, CONCERNS);
+	private static final List<String> SUBJECT_OWNERS = join(STATEMENTS, CASES);
+	private static final List<String> COMPUTATIONS = List.of("CalculationDefinition", "CalculationUsage",
+			"ConstraintDefinition", "ConstraintUsage", "AssertConstraintUsage");
+	private static final List<String> RESULT_OWNERS = join(CASES, COMPUTATIONS);
+	private static final List<String> PARAMETER_OWNERS = join(join(ACTIONS, COMPUTATIONS), List.of("PortDefinition",
+			"PortUsage"));
+	private static final List<String> FILTERED = List.of("Package", "LibraryPackage", "ViewDefinition", "ViewUsage");
 	private static final List<String> ENUMERATIONS = List.of("EnumerationDefinition");
 	private static final List<String> VIEWS = List.of("ViewDefinition", "ViewUsage");
 	private static final List<String> OCCURRENCES = List.of("OccurrenceDefinition", "OccurrenceUsage",
@@ -25,6 +36,9 @@ public final class KindCatalogue {
 	private static final List<String> ROLE_KINDS = List.of("subject", "actor", "stakeholder", "objective",
 			"assume-constraint", "require-constraint", "frame", "verify", "entry-action", "do-action", "exit-action",
 			"return", "render");
+	/** Kinds whose metaclass says nothing about them: they are labelled by their title. */
+	private static final List<String> TITLED = List.of("input", "output", "else-branch", "filter", "membership-expose",
+			"variant-ref");
 
 	static {
 		namespaces();
@@ -34,6 +48,7 @@ public final class KindCatalogue {
 		cases();
 		requirements();
 		viewsAndMetadata();
+		further();
 		kerml();
 	}
 
@@ -48,7 +63,7 @@ public final class KindCatalogue {
 		return KINDS.stream().map(k -> {
 			Map<String, Object> out = ElementView.object("kind", k.kind(), "keyword", k.keyword(), "metaclass",
 					k.metaclass(), "label", k.label(), "group", k.group(), "language", k.language(), "isDefinition",
-					k.isDefinition(), "needsEnds", k.needsEnds(), "symbol", k.symbol(), "template", k.template());
+					k.isDefinition(), "needsEnds", k.needsEnds(), "symbol", k.symbol(), "template", k.template(), "title", k.title(), "description", k.description());
 			if (!k.ownerKinds().isEmpty()) out.put("ownerKinds", k.ownerKinds());
 			return out;
 		}).toList();
@@ -66,13 +81,15 @@ public final class KindCatalogue {
 		boolean isDefinition = metaclass.endsWith("Definition") || group.equals("kerml")
 				&& com.adia.sysmlv2.model.Metaclasses.isKermlType(metaclass);
 		String language = group.equals("kerml") ? "kerml" : "sysml";
-		KINDS.add(new Kind(kind, keyword, metaclass, label(metaclass, kind), group, language, isDefinition, needsEnds,
-				owners, symbol, template));
+		String label = label(metaclass, kind);
+		KINDS.add(new Kind(kind, keyword, metaclass, label, group, language, isDefinition, needsEnds, owners, symbol,
+				template, KindWords.title(kind, label), KindWords.description(kind, keyword)));
 	}
 
 	/** "PartDefinition" becomes "Part Definition"; role kinds are named after their keyword. */
 	private static String label(String metaclass, String kind) {
-		if (ROLE_KINDS.contains(kind) || kind.equals("message")) return Character.toUpperCase(kind.charAt(0)) + kind.substring(1);
+		if (TITLED.contains(kind)) return KindWords.title(kind, "");
+		if (ROLE_KINDS.contains(kind) || kind.equals("message")) return Character.toUpperCase(kind.charAt(0)) + kind.substring(1).replace('-', ' ');
 		String words = metaclass.replaceAll("(?<=[a-z])(?=[A-Z])", " ");
 		return kind.startsWith("ref-") ? "Ref " + words : words;
 	}
@@ -151,7 +168,7 @@ public final class KindCatalogue {
 		node("join", "JoinNode", "join");
 		node("decide", "DecisionNode", "decision");
 		node("merge", "MergeNode", "merge");
-		step("accept", "AcceptActionUsage", "accept", "action {name} accept Base::Anything;");
+		step("accept", "AcceptActionUsage", "accept", "action {name} accept $::Base::Anything;");
 		step("send", "SendActionUsage", "send", "action {name} send null;");
 		step("assign", "AssignmentActionUsage", "rounded", "action {name} assign {name} := null;");
 		step("if", "IfActionUsage", "decision", "action {name} if true { }");
@@ -187,7 +204,7 @@ public final class KindCatalogue {
 		add("subject", "subject", "ReferenceUsage", "case", "rounded", SUBJECT_OWNERS, "subject {name};");
 		add("actor", "actor", "PartUsage", "case", "actor", SUBJECT_OWNERS, "actor {name};");
 		add("objective", "objective", "RequirementUsage", "case", "rounded", CASES, "objective {name};");
-		add("return", "return", "ReferenceUsage", "case", "rounded", CASES, "return {name};");
+		add("return", "return", "ReferenceUsage", "case", "rounded", RESULT_OWNERS, "return {name};");
 		pair("analysis", "AnalysisCase", "analysis");
 		pair("verification", "VerificationCase", "verification");
 		relation("verify", "verify", "RequirementUsage", "verification", "verify {target};");
@@ -197,12 +214,12 @@ public final class KindCatalogue {
 		pair("requirement", "Requirement", "requirement");
 		pair("concern", "Concern", "requirement");
 		relation("satisfy", "satisfy", "SatisfyRequirementUsage", "requirement", "satisfy {source} by {target};");
-		add("stakeholder", "stakeholder", "PartUsage", "requirement", "actor", REQUIREMENTS, "stakeholder {name};");
-		add("assume-constraint", "assume constraint", "ConstraintUsage", "requirement", "rounded", REQUIREMENTS,
+		add("stakeholder", "stakeholder", "PartUsage", "requirement", "actor", STATEMENTS, "stakeholder {name};");
+		add("assume-constraint", "assume constraint", "ConstraintUsage", "requirement", "rounded", STATEMENTS,
 				"assume constraint {name} { true }");
-		add("require-constraint", "require constraint", "ConstraintUsage", "requirement", "rounded", REQUIREMENTS,
+		add("require-constraint", "require constraint", "ConstraintUsage", "requirement", "rounded", STATEMENTS,
 				"require constraint {name} { true }");
-		add("frame", "frame concern", "ConcernUsage", "requirement", "rounded", REQUIREMENTS, "frame concern {name};");
+		add("frame", "frame concern", "ConcernUsage", "requirement", "rounded", STATEMENTS, "frame concern {name};");
 	}
 
 	private static void viewsAndMetadata() {
@@ -214,6 +231,19 @@ public final class KindCatalogue {
 		add("metadata-def", "metadata def", "MetadataDefinition", "metadata", "rect", ANY, "metadata def {name};");
 		add("metadata", "metadata", "MetadataUsage", "metadata", "note", ANY,
 				"metadata {name} : ModelingMetadata::StatusInfo;");
+	}
+
+	/** Added after the others, so that the order a reader is used to stays. */
+	private static void further() {
+		add("input", "in", "ReferenceUsage", "behavior", "port", PARAMETER_OWNERS, "in {name};");
+		add("output", "out", "ReferenceUsage", "behavior", "port", PARAMETER_OWNERS, "out {name};");
+		add("else-branch", "else", "TransitionUsage", "behavior", "edge", ACTIONS, "else {target};");
+		add("filter", "filter", "ElementFilterMembership", "package", "note", FILTERED, "filter @{target};");
+		add("membership-expose", "expose", "MembershipExpose", "view", "edge", VIEWS, "expose {target};");
+		// Whatever is defined or used can be a variation, so it can own a variant; a package cannot.
+		List<String> variations = KINDS.stream().filter(k -> k.language().equals("sysml"))
+				.map(Kind::metaclass).filter(m -> m.endsWith("Definition") || m.endsWith("Usage")).distinct().toList();
+		add("variant-ref", "variant", "ReferenceUsage", "structure", "rounded", variations, "variant {target};");
 	}
 
 	private static void kermlType(String keyword, String metaclass) {

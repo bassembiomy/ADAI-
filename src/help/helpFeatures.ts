@@ -89,6 +89,8 @@ const fieldGuidance: Record<string, string> = {
   targetEndRoleId: 'Choose the role at the Connector target end. None clears the reference. Check the source and target roles when validating the connector.',
   realizingRelationshipId: 'Select the connector realizing the Item Flow. This associates the flow with a relationship rather than creating a new connector.',
   conveyedClassifierIds: 'Select the classifiers conveyed by the Item Flow. The stored value is a list of semantic classifier references; this does not configure a numerical solver signal.',
+  appliedStereotypeIds: 'Tick the stereotypes of your profiles that apply to this element. Only stereotypes whose extended metaclasses fit the element are offered. The element shows the names in guillemets, for example «safetyCritical».',
+  extendedMetaclasses: 'Tick the kinds of elements to which this stereotype can be applied, for example Block and Port. The Applied stereotypes field of an element offers the stereotype only when its kind is ticked here.',
   diagramKind: 'Read the Diagram kind. A diagram presentation is a view of semantic objects; use diagram creation to choose a different kind rather than changing this read-only field.',
 };
 
@@ -108,6 +110,8 @@ HELP_FEATURE_TOPICS['inspector-delete'] = {
 const elementGuidance: Record<string, string> = {
   Model: 'Use the Model as the root of semantic ownership. Organize work in owned Packages; the root owner is fixed. Opening a diagram displays a view without changing the Model identity.',
   Package: 'Create a Package to organize owned model elements and diagrams. Move elements through the Owner picker; descendants cannot own their ancestors. For example, keep requirements in a Requirements package.',
+  Profile: 'Create a Profile to hold the stereotypes of your project, for example Safety. Create the Stereotypes inside it; they can then be applied to elements of the model. A Profile defines notation and meaning; it does not change a simulation.',
+  Stereotype: 'Create a Stereotype inside a Profile, for example safetyCritical, and tick the Extended metaclasses it can be applied to. Then select an element of such a kind and tick the stereotype under its applied stereotypes. Tagged values of a stereotype are not supported.',
   Block: 'Create a Block for a system classifier such as Pump. In BDD define its features; in IBD create typed Part Properties to represent contained uses. A Block definition and a part usage have distinct identities.',
   InterfaceBlock: 'Define an Interface Block for a reusable interface contract. Add Flow Properties with directions, then reference this type from proxy Ports. A type declaration does not create a connected physical network.',
   ConstraintBlock: 'Define a Constraint Block to group constraint definitions. Use typed Constraint Properties in a parametric view and bind their parameters. Numerical execution requires a supported solver path.',

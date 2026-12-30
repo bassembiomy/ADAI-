@@ -145,6 +145,32 @@ export class VectorUtils {
     }
   }
   
+  /**
+   * What Simulink computes for the inverse of a singular matrix: elimination with row exchange that divides by the zero
+   * pivot, so the result holds Inf or NaN. Confirmed with adia_xb_accuracy.m in Simulink R2026b.
+   */
+  static singularInverse(a: number[][]): number[][] {
+    const n = a.length;
+    const rows = a.map((row, i) => [...row.map(Number), ...row.map((_, j) => (i === j ? 1 : 0))]);
+    for (let k = 0; k < n; k++) {
+      let pivot = k;
+      for (let i = k + 1; i < n; i++) if (Math.abs(rows[i][k]) > Math.abs(rows[pivot][k])) pivot = i;
+      [rows[k], rows[pivot]] = [rows[pivot], rows[k]];
+      for (let i = k + 1; i < n; i++) {
+        const factor = rows[k][k] === 0 ? 0 : rows[i][k] / rows[k][k];
+        for (let j = k; j < 2 * n; j++) rows[i][j] -= factor * rows[k][j];
+      }
+    }
+    return rows.map((_, i) => i).reduceRight<number[][]>((x, i) => {
+      x[i] = Array.from({ length: n }, (_, c) => {
+        let value = rows[i][n + c];
+        for (let j = i + 1; j < n; j++) value -= rows[i][j] * x[j][c];
+        return value / rows[i][i];
+      });
+      return x;
+    }, []);
+  }
+
   static determinant(a: XValue): number {
       try {
           return math.det(a as any);

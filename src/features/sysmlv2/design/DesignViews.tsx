@@ -21,7 +21,7 @@ export function statusText(status: DesignStatus | undefined, tool: string): stri
 }
 
 const button = (label: string, testId: string, onClick: () => void) => (
-    <button type="button" className="ui-control v2-button" data-help-topic="sysml-v2" data-testid={testId} onClick={onClick}>{label}</button>
+    <button type="button" className="ui-control v2-button" data-help-topic="sysml-v2-design" data-testid={testId} onClick={onClick}>{label}</button>
 );
 
 /** `only`: one design; `refresh`: with a button that lists it again. */

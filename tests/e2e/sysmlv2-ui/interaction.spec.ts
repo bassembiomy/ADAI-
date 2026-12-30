@@ -28,7 +28,7 @@ test('dragging from port to port creates a connection through the kernel', async
   await page.mouse.down();
   await handle('i').hover({ force: true });
   await page.mouse.up();
-  await page.getByRole('dialog', { name: 'Choose relationship' }).getByRole('button', { name: 'Connection Usage' }).click();
+  await page.getByRole('dialog', { name: 'Choose relationship' }).getByRole('button', { name: 'Connection', exact: true }).click();
   await expect(page.getByTestId('v2-diagram').locator('.react-flow__edge.v2-edge-connection')).toHaveCount(1);
   await page.getByTestId('v2-tab-text').click();
   await expect(page.getByTestId('v2-text-editor')).toHaveValue(/connect source\.o to sink\.i/);

@@ -103,6 +103,19 @@ public final class Layout {
 		return removal(e.file.path, e.file.text, e.start, e.end);
 	}
 
+	/** Removes a member, and the body around it when a body was opened for it: the reverse of {@link #into}. */
+	static Splice dropped(Element member) {
+		Element owner = member.owner;
+		String text = member.file.text;
+		if (owner.bodyStart >= 0 && blank(text, owner.bodyStart, member.start) && blank(text, member.end, owner.bodyEnd)
+				&& text.substring(owner.bodyStart, member.start).indexOf('\n') >= 0) {
+			int from = owner.bodyStart - 1;
+			while (from > 0 && text.charAt(from - 1) == ' ') from--;
+			return new Splice(member.file.path, from, owner.bodyEnd + 1, ";");
+		}
+		return removal(member);
+	}
+
 	static Splice removal(String file, String text, int start, int end) {
 		int line = lineStart(text, start);
 		int next = text.indexOf('\n', end);

@@ -36,6 +36,7 @@ const EXPECTED: Record<string, 'error' | 'warning' | 'info'> = {
   UNKNOWN_BLOCK_TYPE: 'error',
   CONTINUOUS_STATES_WITH_DISCRETE_SOLVER: 'error',
   DATA_TYPE_MISMATCH: 'error',
+  DERIVATIVE_NOT_FINITE: 'error', // Simulink R2026b: Simulink:Engine:DerivNotFinite (adia_xb_errors.m)
   DIMENSION_MISMATCH: 'error',
   DISCRETE_BLOCK_CONTINUOUS_SAMPLE_TIME: 'error',
   DIVIDE_BY_ZERO: 'warning',
@@ -43,10 +44,15 @@ const EXPECTED: Record<string, 'error' | 'warning' | 'info'> = {
   EXECUTION_EXCEPTION: 'error',
   FIXED_STEP_INVALID: 'error',
   FRAME_INCONSISTENCY: 'warning',
+  INTEGER_OVERFLOW: 'warning', // Simulink R2026b: Simulink:DataType:WarningOverFlowDetected, WarningSaturationOccurred
   INVALID_GMDH_LAYERS: 'error',
   INVALID_SAMPLE_TIME: 'error',
   INVALID_TAGUCHI_LEVELS: 'error',
-  LOGIC_NAN_INPUT: 'error',
+  LOGIC_NAN_INPUT: 'warning', // Simulink R2026b runs it without a message (adia_xb_errors.m), like the five codes below
+  CONVERSION_NOT_FINITE: 'warning',
+  MATRIX_SINGULAR: 'warning',
+  BUS_TREATED_AS_VECTOR: 'warning',
+  TF_DENOMINATOR_REDUCED: 'warning',
   MATH_DOMAIN_ERROR: 'warning',
   MISSING_FIS_CONFIG: 'error',
   NON_FINITE_INPUT: 'error',
@@ -58,8 +64,10 @@ const EXPECTED: Record<string, 'error' | 'warning' | 'info'> = {
   PARAMETER_OPTION_INVALID: 'error',
   PARAMETER_OUT_OF_RANGE: 'error',
   RATE_TRANSITION_REQUIRED: 'warning',
+  RELATIVE_TOLERANCE_RAISED: 'warning', // Simulink R2026b: Simulink:Engine:SimOptRelTolTooSmall
   SAMPLE_RATE_MISMATCH: 'warning',
   SAMPLE_TIME_NOT_MULTIPLE_OF_FIXED_STEP: 'error',
+  SELECTOR_TRUNCATED: 'warning', // Simulink R2026b: Simulink:blocks:MPSwitchNonIntegerControlInput
   SIGNAL_TYPE_MISMATCH: 'warning',
   START_TIME_INVALID: 'error',
   STOP_TIME_BEFORE_START: 'error',
@@ -74,7 +82,7 @@ const EXPECTED: Record<string, 'error' | 'warning' | 'info'> = {
   DELAY_LENGTH_INVALID: 'error',
   LIMITS_INVALID: 'error',
   PARAMETER_NOT_FINITE: 'error',
-  PID_FILTER_COEFFICIENT_INVALID: 'error',
+  PID_FILTER_COEFFICIENT_INVALID: 'warning',
   STATE_SPACE_DIMENSION_MISMATCH: 'error',
   SUM_SIGNS_INVALID: 'error',
   TF_DENOMINATOR_LEADING_ZERO: 'error',

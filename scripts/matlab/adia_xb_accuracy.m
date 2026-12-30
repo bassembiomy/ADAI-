@@ -4,6 +4,7 @@ function adia_xb_accuracy(only)
 % How to run: put this file in a folder you can write to, make it the current folder, type  adia_xb_accuracy
 % Needs MATLAB and Simulink. No other file and no toolbox is needed. It takes a few minutes.
 % One case alone, with its model left open:  adia_xb_accuracy('LightlyDamped')
+% One group alone:  adia_xb_accuracy('Special values')
 % Every case is a small diagram that runs in Simulink with the solver and the step ADIA used. "native" compares with the
 % Simulink block itself. "equations" is for blocks that Simulink does not have, or only in a toolbox: their equations run
 % in Integrator, Unit Delay and Interpreted MATLAB Function blocks.
@@ -18,15 +19,15 @@ function adia_xb_accuracy(only)
     restore = onCleanup(@() warning(old));
     rows = case_rows();
     if nargin > 0
-        rows = rows(strcmp(rows(:, 1), only), :);
+        rows = rows(strcmp(rows(:, 1), only) | strcmp(rows(:, 2), only), :);
         if isempty(rows)
-            error('There is no case %s.', only);
+            error('There is no case or group %s.', only);
         end
     end
     count = size(rows, 1);
     results = cell(count, 1);
     for k = 1:count
-        results{k} = run_case(rows(k, :), nargin > 0);
+        results{k} = run_case(rows(k, :), count == 1);
         fprintf('  %2d of %d: %-9s %-22s error %.1e\n', k, count, results{k}.status, rows{k, 1}, results{k}.error);
     end
     status = cellfun(@(r) r.status, results, 'UniformOutput', false);
@@ -128,12 +129,15 @@ function [worst, line] = compare(name, actual, expected, dt, tol)
         line = sprintf('%s: %s values, wanted %s', name, mat2str(size(actual)), mat2str(size(expected)));
         return
     end
-    peak = max(abs(expected(:)));
-    if peak == 0
+    peak = max(abs(expected(isfinite(expected))));
+    if isempty(peak) || peak == 0
         peak = 1;
     end
-    difference = max(abs(actual - expected), [], 1) / peak;
-    difference(any(isnan(actual), 1)) = Inf;
+    % Inf and NaN are the same only where both have them.
+    difference = abs(actual - expected);
+    difference(actual == expected | (isnan(actual) & isnan(expected))) = 0;
+    difference(isnan(difference)) = Inf;
+    difference = max(difference, [], 1) / peak;
     worst = max(difference);
     bad = find(difference > tol);
     if ~isempty(bad)
@@ -282,6 +286,22 @@ r = {
     'SwitchInside', 'Solvers', 'SWITCH: the threshold is reached inside a step, integrated with ode4', 'native', 'ode4', 0.01, 1, 2, 1e-9, 0, 4, 1, {'sum'}
     'RelayInside', 'Solvers', 'RELAY: the threshold is reached inside a step, integrated with ode4', 'native', 'ode4', 0.01, 1, 2, 1e-9, 0, 4, 1, {'sum'}
     'AlgebraicLoop', 'Solvers', 'Algebraic loop y = u - 3 tanh(y) (repeated substitution does not converge) with SUM_JUNCTION', 'native', 'ode4', 0.01, 1, 2, 0.000001, 0, 4, 1, {'loop'}
+    'ConvertNan', 'Special values', 'DATA_TYPE_CONVERSION of NaN to int8 (saturate, wrap) and uint8 (saturate)', 'native', 'ode4', 0.05, 0.5, 1, 1e-10, 0, 4, 1, {'int8_saturate', 'int8_wrap', 'uint8_saturate'}
+    'ConvertInf', 'Special values', 'DATA_TYPE_CONVERSION of Inf to int8 (saturate, wrap) and uint8 (saturate)', 'native', 'ode4', 0.05, 0.5, 1, 1e-10, 0, 4, 1, {'int8_saturate', 'int8_wrap', 'uint8_saturate'}
+    'ConvertMinusInf', 'Special values', 'DATA_TYPE_CONVERSION of -Inf to int8 (saturate, wrap) and uint8 (saturate)', 'native', 'ode4', 0.05, 0.5, 1, 1e-10, 0, 4, 1, {'int8_saturate', 'int8_wrap', 'uint8_saturate'}
+    'ConvertNanBoolean', 'Special values', 'DATA_TYPE_CONVERSION of NaN to boolean', 'native', 'ode4', 0.05, 0.5, 1, 1e-10, 0, 4, 1, {'boolean'}
+    'LogicNan', 'Special values', 'AND, OR, NAND, NOR, XOR, NOT with NaN and 0 or 1', 'native', 'ode4', 0.05, 0.5, 1, 1e-10, 0, 4, 1, {'and', 'or', 'nand', 'nor', 'xor', 'not'}
+    'IfElseNan', 'Special values', 'IF_ELSE with the condition NaN (Switch, u2 ~= 0)', 'native', 'ode4', 0.05, 0.5, 1, 1e-10, 0, 4, 1, {'chosen'}
+    'TransferLeadingZero', 'Special values', 'TRANSFER_FUNCTION with the denominators [0 2] and [0 0 1 3]', 'native', 'ode4', 0.05, 0.5, 1, 1e-10, 0, 4, 1, {'static', 'first_order'}
+    'PidFilter', 'Special values', 'PID_BASIC with the filter coefficients 0 and -5', 'native', 'ode4', 0.05, 0.5, 1, 1e-10, 0, 4, 1, {'zero', 'negative'}
+    'SingularInverse', 'Special values', 'Inverse of the singular matrix [1 2; 2 4]', 'native', 'ode4', 0.05, 0.5, 1, 1e-10, 0, 4, 1, {'inverse'}
+    'SingularInversePivot', 'Special values', 'Inverse of the singular matrix [4 2; 2 1]', 'native', 'ode4', 0.05, 0.5, 1, 1e-10, 0, 4, 1, {'inverse'}
+    'SingularInverse3', 'Special values', 'Inverse of the singular matrix [1 2 3; 2 4 6; 1 1 1]', 'native', 'ode4', 0.05, 0.5, 1, 1e-10, 0, 4, 1, {'inverse'}
+    'ZeroInverse', 'Special values', 'Inverse of the singular matrix [0 0; 0 0]', 'native', 'ode4', 0.05, 0.5, 1, 1e-10, 0, 4, 1, {'inverse'}
+    'BusIntoGain', 'Special values', 'A bus of two signals into GAIN', 'native', 'ode4', 0.05, 0.5, 1, 1e-10, 0, 4, 1, {'double'}
+    'BusIntoSum', 'Special values', 'A bus of two signals into Sum', 'native', 'ode4', 0.05, 0.5, 1, 1e-10, 0, 4, 1, {'sum'}
+    'IntegerSums', 'Special values', 'Sum of int8, uint8, int16, int32 and uint32 signals that overflow', 'native', 'ode4', 0.05, 0.5, 1, 1e-10, 0, 4, 1, {'int8', 'uint8', 'int16', 'int32', 'uint32', 'three'}
+    'IntegerCounter', 'Special values', 'int8 counter: Constant 50, Sum and Unit Delay in a loop', 'native', 'ode4', 0.05, 0.5, 1, 1e-10, 0, 4, 1, {'count'}
     };
 end
 
@@ -836,6 +856,107 @@ r = {
     'AlgebraicLoop', 'Loop', 'simulink/Math Operations/Sum', [300 40 360 84], {'Inputs', '+-'}
     'AlgebraicLoop', 'Tanh1', 'simulink/Math Operations/Trigonometric Function', [430 40 490 84], {'Operator', 'tanh'}
     'AlgebraicLoop', 'Three', 'simulink/Math Operations/Gain', [560 40 620 84], {'Gain', '3'}
+    'ConvertNan', 'When', 'simulink/Sources/Step', [170 40 230 84], {'Time', '0.2', 'Before', '0', 'After', '1', 'SampleTime', '0'}
+    'ConvertNan', 'Good', 'simulink/Sources/Constant', [170 120 230 164], {'Value', '3'}
+    'ConvertNan', 'Special', 'simulink/Sources/Constant', [170 200 230 244], {'Value', 'NaN'}
+    'ConvertNan', 'Pick', 'simulink/Signal Routing/Switch', [300 40 360 84], {'Criteria', 'u2 >= Threshold', 'Threshold', '0.5'}
+    'ConvertNan', 'Limit', 'simulink/Signal Attributes/Data Type Conversion', [430 40 490 84], {'OutDataTypeStr', 'int8', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on'}
+    'ConvertNan', 'Wrap', 'simulink/Signal Attributes/Data Type Conversion', [430 120 490 164], {'OutDataTypeStr', 'int8', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'off'}
+    'ConvertNan', 'Positive', 'simulink/Signal Attributes/Data Type Conversion', [430 200 490 244], {'OutDataTypeStr', 'uint8', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on'}
+    'ConvertInf', 'When', 'simulink/Sources/Step', [170 40 230 84], {'Time', '0.2', 'Before', '0', 'After', '1', 'SampleTime', '0'}
+    'ConvertInf', 'Good', 'simulink/Sources/Constant', [170 120 230 164], {'Value', '3'}
+    'ConvertInf', 'Special', 'simulink/Sources/Constant', [170 200 230 244], {'Value', 'Inf'}
+    'ConvertInf', 'Pick', 'simulink/Signal Routing/Switch', [300 40 360 84], {'Criteria', 'u2 >= Threshold', 'Threshold', '0.5'}
+    'ConvertInf', 'Limit', 'simulink/Signal Attributes/Data Type Conversion', [430 40 490 84], {'OutDataTypeStr', 'int8', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on'}
+    'ConvertInf', 'Wrap', 'simulink/Signal Attributes/Data Type Conversion', [430 120 490 164], {'OutDataTypeStr', 'int8', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'off'}
+    'ConvertInf', 'Positive', 'simulink/Signal Attributes/Data Type Conversion', [430 200 490 244], {'OutDataTypeStr', 'uint8', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on'}
+    'ConvertMinusInf', 'When', 'simulink/Sources/Step', [170 40 230 84], {'Time', '0.2', 'Before', '0', 'After', '1', 'SampleTime', '0'}
+    'ConvertMinusInf', 'Good', 'simulink/Sources/Constant', [170 120 230 164], {'Value', '3'}
+    'ConvertMinusInf', 'Special', 'simulink/Sources/Constant', [170 200 230 244], {'Value', '-Inf'}
+    'ConvertMinusInf', 'Pick', 'simulink/Signal Routing/Switch', [300 40 360 84], {'Criteria', 'u2 >= Threshold', 'Threshold', '0.5'}
+    'ConvertMinusInf', 'Limit', 'simulink/Signal Attributes/Data Type Conversion', [430 40 490 84], {'OutDataTypeStr', 'int8', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on'}
+    'ConvertMinusInf', 'Wrap', 'simulink/Signal Attributes/Data Type Conversion', [430 120 490 164], {'OutDataTypeStr', 'int8', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'off'}
+    'ConvertMinusInf', 'Positive', 'simulink/Signal Attributes/Data Type Conversion', [430 200 490 244], {'OutDataTypeStr', 'uint8', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on'}
+    'ConvertNanBoolean', 'When', 'simulink/Sources/Step', [170 40 230 84], {'Time', '0.2', 'Before', '0', 'After', '1', 'SampleTime', '0'}
+    'ConvertNanBoolean', 'Good', 'simulink/Sources/Constant', [170 120 230 164], {'Value', '0'}
+    'ConvertNanBoolean', 'Special', 'simulink/Sources/Constant', [170 200 230 244], {'Value', 'NaN'}
+    'ConvertNanBoolean', 'Pick', 'simulink/Signal Routing/Switch', [300 40 360 84], {'Criteria', 'u2 >= Threshold', 'Threshold', '0.5'}
+    'ConvertNanBoolean', 'Truth', 'simulink/Signal Attributes/Data Type Conversion', [430 40 490 84], {'OutDataTypeStr', 'boolean', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'off'}
+    'LogicNan', 'When', 'simulink/Sources/Step', [170 40 230 84], {'Time', '0.2', 'Before', '0', 'After', '1', 'SampleTime', '0'}
+    'LogicNan', 'Good', 'simulink/Sources/Constant', [170 120 230 164], {'Value', '0'}
+    'LogicNan', 'Special', 'simulink/Sources/Constant', [170 200 230 244], {'Value', 'NaN'}
+    'LogicNan', 'Pick', 'simulink/Signal Routing/Switch', [300 40 360 84], {'Criteria', 'u2 >= Threshold', 'Threshold', '0.5'}
+    'LogicNan', 'One', 'simulink/Sources/Constant', [170 280 230 324], {'Value', '1'}
+    'LogicNan', 'Zero', 'simulink/Sources/Constant', [170 360 230 404], {'Value', '0'}
+    'LogicNan', 'GateAND', 'simulink/Logic and Bit Operations/Logical Operator', [430 40 490 84], {'Operator', 'AND', 'Inputs', '2'}
+    'LogicNan', 'GateOR', 'simulink/Logic and Bit Operations/Logical Operator', [430 120 490 164], {'Operator', 'OR', 'Inputs', '2'}
+    'LogicNan', 'GateNAND', 'simulink/Logic and Bit Operations/Logical Operator', [430 200 490 244], {'Operator', 'NAND', 'Inputs', '2'}
+    'LogicNan', 'GateNOR', 'simulink/Logic and Bit Operations/Logical Operator', [430 280 490 324], {'Operator', 'NOR', 'Inputs', '2'}
+    'LogicNan', 'GateXOR', 'simulink/Logic and Bit Operations/Logical Operator', [430 360 490 404], {'Operator', 'XOR', 'Inputs', '2'}
+    'LogicNan', 'GateNOT', 'simulink/Logic and Bit Operations/Logical Operator', [430 440 490 484], {'Operator', 'NOT'}
+    'IfElseNan', 'When', 'simulink/Sources/Step', [170 40 230 84], {'Time', '0.2', 'Before', '0', 'After', '1', 'SampleTime', '0'}
+    'IfElseNan', 'Good', 'simulink/Sources/Constant', [170 120 230 164], {'Value', '0'}
+    'IfElseNan', 'Special', 'simulink/Sources/Constant', [170 200 230 244], {'Value', 'NaN'}
+    'IfElseNan', 'Pick', 'simulink/Signal Routing/Switch', [300 40 360 84], {'Criteria', 'u2 >= Threshold', 'Threshold', '0.5'}
+    'IfElseNan', 'One', 'simulink/Sources/Constant', [170 280 230 324], {'Value', '1'}
+    'IfElseNan', 'Two', 'simulink/Sources/Constant', [170 360 230 404], {'Value', '2'}
+    'IfElseNan', 'If', 'simulink/Signal Routing/Switch', [430 40 490 84], {'Criteria', 'u2 ~= 0'}
+    'TransferLeadingZero', 'Wave', 'simulink/Sources/Sine Wave', [170 40 230 84], {'Amplitude', '2', 'Bias', '0.3', 'Frequency', '2*pi*1.3', 'Phase', '0', 'SampleTime', '0'}
+    'TransferLeadingZero', 'Static', 'simulink/Continuous/Transfer Fcn', [300 40 360 84], {'Numerator', '[3]', 'Denominator', '[0 2]'}
+    'TransferLeadingZero', 'FirstOrder', 'simulink/Continuous/Transfer Fcn', [300 120 360 164], {'Numerator', '[2 5]', 'Denominator', '[0 0 1 3]'}
+    'PidFilter', 'Wave', 'simulink/Sources/Sine Wave', [170 40 230 84], {'Amplitude', '1', 'Bias', '0.3', 'Frequency', '2*pi*1.3', 'Phase', '0', 'SampleTime', '0'}
+    'PidFilter', 'Zero', 'simulink/Continuous/PID Controller', [300 40 360 84], {'Controller', 'PID', 'Form', 'Parallel', 'P', '1.2', 'I', '2', 'D', '0.5', 'N', '0'}
+    'PidFilter', 'Negative', 'simulink/Continuous/PID Controller', [300 120 360 164], {'Controller', 'PID', 'Form', 'Parallel', 'P', '1.2', 'I', '2', 'D', '0.5', 'N', '-5'}
+    'SingularInverse', 'When', 'simulink/Sources/Step', [170 40 230 84], {'Time', '0.2', 'Before', '0', 'After', '1', 'SampleTime', '0'}
+    'SingularInverse', 'Good', 'simulink/Sources/Constant', [170 120 230 164], {'Value', '[1 2; 3 5]', 'VectorParams1D', 'off'}
+    'SingularInverse', 'Special', 'simulink/Sources/Constant', [170 200 230 244], {'Value', '[1 2; 2 4]', 'VectorParams1D', 'off'}
+    'SingularInverse', 'Pick', 'simulink/Signal Routing/Switch', [300 40 360 84], {'Criteria', 'u2 >= Threshold', 'Threshold', '0.5'}
+    'SingularInverse', 'Inverted', 'simulink/Math Operations/Product', [430 40 490 84], {'Inputs', '/', 'Multiplication', 'Matrix(*)'}
+    'SingularInversePivot', 'When', 'simulink/Sources/Step', [170 40 230 84], {'Time', '0.2', 'Before', '0', 'After', '1', 'SampleTime', '0'}
+    'SingularInversePivot', 'Good', 'simulink/Sources/Constant', [170 120 230 164], {'Value', '[4 2; 3 5]', 'VectorParams1D', 'off'}
+    'SingularInversePivot', 'Special', 'simulink/Sources/Constant', [170 200 230 244], {'Value', '[4 2; 2 1]', 'VectorParams1D', 'off'}
+    'SingularInversePivot', 'Pick', 'simulink/Signal Routing/Switch', [300 40 360 84], {'Criteria', 'u2 >= Threshold', 'Threshold', '0.5'}
+    'SingularInversePivot', 'Inverted', 'simulink/Math Operations/Product', [430 40 490 84], {'Inputs', '/', 'Multiplication', 'Matrix(*)'}
+    'SingularInverse3', 'When', 'simulink/Sources/Step', [170 40 230 84], {'Time', '0.2', 'Before', '0', 'After', '1', 'SampleTime', '0'}
+    'SingularInverse3', 'Good', 'simulink/Sources/Constant', [170 120 230 164], {'Value', '[1 2 3; 4 5 6; 7 8 10]', 'VectorParams1D', 'off'}
+    'SingularInverse3', 'Special', 'simulink/Sources/Constant', [170 200 230 244], {'Value', '[1 2 3; 2 4 6; 1 1 1]', 'VectorParams1D', 'off'}
+    'SingularInverse3', 'Pick', 'simulink/Signal Routing/Switch', [300 40 360 84], {'Criteria', 'u2 >= Threshold', 'Threshold', '0.5'}
+    'SingularInverse3', 'Inverted', 'simulink/Math Operations/Product', [430 40 490 84], {'Inputs', '/', 'Multiplication', 'Matrix(*)'}
+    'ZeroInverse', 'When', 'simulink/Sources/Step', [170 40 230 84], {'Time', '0.2', 'Before', '0', 'After', '1', 'SampleTime', '0'}
+    'ZeroInverse', 'Good', 'simulink/Sources/Constant', [170 120 230 164], {'Value', '[1 2; 3 5]', 'VectorParams1D', 'off'}
+    'ZeroInverse', 'Special', 'simulink/Sources/Constant', [170 200 230 244], {'Value', '[0 0; 0 0]', 'VectorParams1D', 'off'}
+    'ZeroInverse', 'Pick', 'simulink/Signal Routing/Switch', [300 40 360 84], {'Criteria', 'u2 >= Threshold', 'Threshold', '0.5'}
+    'ZeroInverse', 'Inverted', 'simulink/Math Operations/Product', [430 40 490 84], {'Inputs', '/', 'Multiplication', 'Matrix(*)'}
+    'BusIntoGain', 'Speed', 'simulink/Sources/Sine Wave', [170 40 230 84], {'Amplitude', '2', 'Bias', '0.3', 'Frequency', '2*pi*1.3', 'Phase', '0', 'SampleTime', '0'}
+    'BusIntoGain', 'Torque', 'simulink/Sources/Sine Wave', [170 120 230 164], {'Amplitude', '1', 'Bias', '0.5', 'Frequency', '2*pi*2.1', 'Phase', '0', 'SampleTime', '0'}
+    'BusIntoGain', 'Pack', 'simulink/Signal Routing/Bus Creator', [300 40 360 84], {'Inputs', '2'}
+    'BusIntoGain', 'Double', 'simulink/Math Operations/Gain', [430 40 490 84], {'Gain', '2'}
+    'BusIntoSum', 'Speed', 'simulink/Sources/Sine Wave', [170 40 230 84], {'Amplitude', '2', 'Bias', '0.3', 'Frequency', '2*pi*1.3', 'Phase', '0', 'SampleTime', '0'}
+    'BusIntoSum', 'Torque', 'simulink/Sources/Sine Wave', [170 120 230 164], {'Amplitude', '1', 'Bias', '0.5', 'Frequency', '2*pi*2.1', 'Phase', '0', 'SampleTime', '0'}
+    'BusIntoSum', 'Pack', 'simulink/Signal Routing/Bus Creator', [300 40 360 84], {'Inputs', '2'}
+    'BusIntoSum', 'One', 'simulink/Sources/Constant', [170 200 230 244], {'Value', '1'}
+    'BusIntoSum', 'Add', 'simulink/Math Operations/Sum', [430 40 490 84], {'Inputs', '++'}
+    'IntegerSums', 'Wave', 'simulink/Sources/Sine Wave', [170 40 230 84], {'Amplitude', '1', 'Bias', '0', 'Frequency', '2*pi*1.3', 'Phase', '0', 'SampleTime', '0'}
+    'IntegerSums', 'Up', 'simulink/Sources/Sine Wave', [170 120 230 164], {'Amplitude', '1', 'Bias', '1', 'Frequency', '2*pi*1.3', 'Phase', '0', 'SampleTime', '0'}
+    'IntegerSums', 'Int8Size', 'simulink/Math Operations/Gain', [300 40 360 84], {'Gain', '120'}
+    'IntegerSums', 'Int8Type', 'simulink/Signal Attributes/Data Type Conversion', [430 40 490 84], {'OutDataTypeStr', 'int8', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on'}
+    'IntegerSums', 'Int8Sum', 'simulink/Math Operations/Sum', [560 40 620 84], {'Inputs', '++'}
+    'IntegerSums', 'Uint8Size', 'simulink/Math Operations/Gain', [300 120 360 164], {'Gain', '120'}
+    'IntegerSums', 'Uint8Type', 'simulink/Signal Attributes/Data Type Conversion', [430 120 490 164], {'OutDataTypeStr', 'uint8', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on'}
+    'IntegerSums', 'Uint8Sum', 'simulink/Math Operations/Sum', [560 120 620 164], {'Inputs', '--'}
+    'IntegerSums', 'Int16Size', 'simulink/Math Operations/Gain', [300 200 360 244], {'Gain', '32000'}
+    'IntegerSums', 'Int16Type', 'simulink/Signal Attributes/Data Type Conversion', [430 200 490 244], {'OutDataTypeStr', 'int16', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on'}
+    'IntegerSums', 'Int16Sum', 'simulink/Math Operations/Sum', [560 200 620 244], {'Inputs', '++'}
+    'IntegerSums', 'Int32Size', 'simulink/Math Operations/Gain', [300 280 360 324], {'Gain', '2000000000'}
+    'IntegerSums', 'Int32Type', 'simulink/Signal Attributes/Data Type Conversion', [430 280 490 324], {'OutDataTypeStr', 'int32', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on'}
+    'IntegerSums', 'Int32Sum', 'simulink/Math Operations/Sum', [560 280 620 324], {'Inputs', '++'}
+    'IntegerSums', 'Uint32Size', 'simulink/Math Operations/Gain', [300 360 360 404], {'Gain', '2000000000'}
+    'IntegerSums', 'Uint32Type', 'simulink/Signal Attributes/Data Type Conversion', [430 360 490 404], {'OutDataTypeStr', 'uint32', 'RndMeth', 'Floor', 'SaturateOnIntegerOverflow', 'on'}
+    'IntegerSums', 'Uint32Sum', 'simulink/Math Operations/Sum', [560 360 620 404], {'Inputs', '++'}
+    'IntegerSums', 'Three', 'simulink/Math Operations/Sum', [690 40 750 84], {'Inputs', '++-'}
+    'IntegerCounter', 'Fifty', 'simulink/Sources/Constant', [170 40 230 84], {'Value', '50', 'OutDataTypeStr', 'int8'}
+    'IntegerCounter', 'Next', 'simulink/Math Operations/Sum', [300 40 360 84], {'Inputs', '++'}
+    'IntegerCounter', 'Last', 'simulink/Discrete/Unit Delay', [430 40 490 84], {'SampleTime', '0.05', 'InitialCondition', '0'}
     };
 end
 
@@ -1517,6 +1638,135 @@ r = {
     'AlgebraicLoop', '', 'Tanh1/1', 'Three/1'
     'AlgebraicLoop', '', 'Three/1', 'Loop/2'
     'AlgebraicLoop', '', 'Loop/1', 'loop/1'
+    'ConvertNan', '', 'Special/1', 'Pick/1'
+    'ConvertNan', '', 'When/1', 'Pick/2'
+    'ConvertNan', '', 'Good/1', 'Pick/3'
+    'ConvertNan', '', 'Pick/1', 'Limit/1'
+    'ConvertNan', '', 'Pick/1', 'Wrap/1'
+    'ConvertNan', '', 'Pick/1', 'Positive/1'
+    'ConvertNan', '', 'Limit/1', 'int8_saturate/1'
+    'ConvertNan', '', 'Wrap/1', 'int8_wrap/1'
+    'ConvertNan', '', 'Positive/1', 'uint8_saturate/1'
+    'ConvertInf', '', 'Special/1', 'Pick/1'
+    'ConvertInf', '', 'When/1', 'Pick/2'
+    'ConvertInf', '', 'Good/1', 'Pick/3'
+    'ConvertInf', '', 'Pick/1', 'Limit/1'
+    'ConvertInf', '', 'Pick/1', 'Wrap/1'
+    'ConvertInf', '', 'Pick/1', 'Positive/1'
+    'ConvertInf', '', 'Limit/1', 'int8_saturate/1'
+    'ConvertInf', '', 'Wrap/1', 'int8_wrap/1'
+    'ConvertInf', '', 'Positive/1', 'uint8_saturate/1'
+    'ConvertMinusInf', '', 'Special/1', 'Pick/1'
+    'ConvertMinusInf', '', 'When/1', 'Pick/2'
+    'ConvertMinusInf', '', 'Good/1', 'Pick/3'
+    'ConvertMinusInf', '', 'Pick/1', 'Limit/1'
+    'ConvertMinusInf', '', 'Pick/1', 'Wrap/1'
+    'ConvertMinusInf', '', 'Pick/1', 'Positive/1'
+    'ConvertMinusInf', '', 'Limit/1', 'int8_saturate/1'
+    'ConvertMinusInf', '', 'Wrap/1', 'int8_wrap/1'
+    'ConvertMinusInf', '', 'Positive/1', 'uint8_saturate/1'
+    'ConvertNanBoolean', '', 'Special/1', 'Pick/1'
+    'ConvertNanBoolean', '', 'When/1', 'Pick/2'
+    'ConvertNanBoolean', '', 'Good/1', 'Pick/3'
+    'ConvertNanBoolean', '', 'Pick/1', 'Truth/1'
+    'ConvertNanBoolean', '', 'Truth/1', 'boolean/1'
+    'LogicNan', '', 'Special/1', 'Pick/1'
+    'LogicNan', '', 'When/1', 'Pick/2'
+    'LogicNan', '', 'Good/1', 'Pick/3'
+    'LogicNan', '', 'Pick/1', 'GateAND/1'
+    'LogicNan', '', 'One/1', 'GateAND/2'
+    'LogicNan', '', 'GateAND/1', 'and/1'
+    'LogicNan', '', 'Pick/1', 'GateOR/1'
+    'LogicNan', '', 'Zero/1', 'GateOR/2'
+    'LogicNan', '', 'GateOR/1', 'or/1'
+    'LogicNan', '', 'Pick/1', 'GateNAND/1'
+    'LogicNan', '', 'One/1', 'GateNAND/2'
+    'LogicNan', '', 'GateNAND/1', 'nand/1'
+    'LogicNan', '', 'Pick/1', 'GateNOR/1'
+    'LogicNan', '', 'Zero/1', 'GateNOR/2'
+    'LogicNan', '', 'GateNOR/1', 'nor/1'
+    'LogicNan', '', 'Pick/1', 'GateXOR/1'
+    'LogicNan', '', 'One/1', 'GateXOR/2'
+    'LogicNan', '', 'GateXOR/1', 'xor/1'
+    'LogicNan', '', 'Pick/1', 'GateNOT/1'
+    'LogicNan', '', 'GateNOT/1', 'not/1'
+    'IfElseNan', '', 'Special/1', 'Pick/1'
+    'IfElseNan', '', 'When/1', 'Pick/2'
+    'IfElseNan', '', 'Good/1', 'Pick/3'
+    'IfElseNan', '', 'One/1', 'If/1'
+    'IfElseNan', '', 'Pick/1', 'If/2'
+    'IfElseNan', '', 'Two/1', 'If/3'
+    'IfElseNan', '', 'If/1', 'chosen/1'
+    'TransferLeadingZero', '', 'Wave/1', 'Static/1'
+    'TransferLeadingZero', '', 'Wave/1', 'FirstOrder/1'
+    'TransferLeadingZero', '', 'Static/1', 'static/1'
+    'TransferLeadingZero', '', 'FirstOrder/1', 'first_order/1'
+    'PidFilter', '', 'Wave/1', 'Zero/1'
+    'PidFilter', '', 'Wave/1', 'Negative/1'
+    'PidFilter', '', 'Zero/1', 'zero/1'
+    'PidFilter', '', 'Negative/1', 'negative/1'
+    'SingularInverse', '', 'Special/1', 'Pick/1'
+    'SingularInverse', '', 'When/1', 'Pick/2'
+    'SingularInverse', '', 'Good/1', 'Pick/3'
+    'SingularInverse', '', 'Pick/1', 'Inverted/1'
+    'SingularInverse', '', 'Inverted/1', 'inverse/1'
+    'SingularInversePivot', '', 'Special/1', 'Pick/1'
+    'SingularInversePivot', '', 'When/1', 'Pick/2'
+    'SingularInversePivot', '', 'Good/1', 'Pick/3'
+    'SingularInversePivot', '', 'Pick/1', 'Inverted/1'
+    'SingularInversePivot', '', 'Inverted/1', 'inverse/1'
+    'SingularInverse3', '', 'Special/1', 'Pick/1'
+    'SingularInverse3', '', 'When/1', 'Pick/2'
+    'SingularInverse3', '', 'Good/1', 'Pick/3'
+    'SingularInverse3', '', 'Pick/1', 'Inverted/1'
+    'SingularInverse3', '', 'Inverted/1', 'inverse/1'
+    'ZeroInverse', '', 'Special/1', 'Pick/1'
+    'ZeroInverse', '', 'When/1', 'Pick/2'
+    'ZeroInverse', '', 'Good/1', 'Pick/3'
+    'ZeroInverse', '', 'Pick/1', 'Inverted/1'
+    'ZeroInverse', '', 'Inverted/1', 'inverse/1'
+    'BusIntoGain', '', 'Speed/1', 'Pack/1'
+    'BusIntoGain', '', 'Torque/1', 'Pack/2'
+    'BusIntoGain', '', 'Pack/1', 'Double/1'
+    'BusIntoGain', '', 'Double/1', 'double/1'
+    'BusIntoSum', '', 'Speed/1', 'Pack/1'
+    'BusIntoSum', '', 'Torque/1', 'Pack/2'
+    'BusIntoSum', '', 'Pack/1', 'Add/1'
+    'BusIntoSum', '', 'One/1', 'Add/2'
+    'BusIntoSum', '', 'Add/1', 'sum/1'
+    'IntegerSums', '', 'Wave/1', 'Int8Size/1'
+    'IntegerSums', '', 'Int8Size/1', 'Int8Type/1'
+    'IntegerSums', '', 'Int8Type/1', 'Int8Sum/1'
+    'IntegerSums', '', 'Int8Type/1', 'Int8Sum/2'
+    'IntegerSums', '', 'Int8Sum/1', 'int8/1'
+    'IntegerSums', '', 'Up/1', 'Uint8Size/1'
+    'IntegerSums', '', 'Uint8Size/1', 'Uint8Type/1'
+    'IntegerSums', '', 'Uint8Type/1', 'Uint8Sum/1'
+    'IntegerSums', '', 'Uint8Type/1', 'Uint8Sum/2'
+    'IntegerSums', '', 'Uint8Sum/1', 'uint8/1'
+    'IntegerSums', '', 'Wave/1', 'Int16Size/1'
+    'IntegerSums', '', 'Int16Size/1', 'Int16Type/1'
+    'IntegerSums', '', 'Int16Type/1', 'Int16Sum/1'
+    'IntegerSums', '', 'Int16Type/1', 'Int16Sum/2'
+    'IntegerSums', '', 'Int16Sum/1', 'int16/1'
+    'IntegerSums', '', 'Wave/1', 'Int32Size/1'
+    'IntegerSums', '', 'Int32Size/1', 'Int32Type/1'
+    'IntegerSums', '', 'Int32Type/1', 'Int32Sum/1'
+    'IntegerSums', '', 'Int32Type/1', 'Int32Sum/2'
+    'IntegerSums', '', 'Int32Sum/1', 'int32/1'
+    'IntegerSums', '', 'Up/1', 'Uint32Size/1'
+    'IntegerSums', '', 'Uint32Size/1', 'Uint32Type/1'
+    'IntegerSums', '', 'Uint32Type/1', 'Uint32Sum/1'
+    'IntegerSums', '', 'Uint32Type/1', 'Uint32Sum/2'
+    'IntegerSums', '', 'Uint32Sum/1', 'uint32/1'
+    'IntegerSums', '', 'Int8Sum/1', 'Three/1'
+    'IntegerSums', '', 'Int8Type/1', 'Three/2'
+    'IntegerSums', '', 'Int8Sum/1', 'Three/3'
+    'IntegerSums', '', 'Three/1', 'three/1'
+    'IntegerCounter', '', 'Fifty/1', 'Next/1'
+    'IntegerCounter', '', 'Last/1', 'Next/2'
+    'IntegerCounter', '', 'Next/1', 'Last/1'
+    'IntegerCounter', '', 'Last/1', 'count/1'
     };
 end
 
@@ -1643,6 +1893,40 @@ r = {
     'SwitchInside', 'sum', 1, [0 -0.04 -0.025 -0.005000000000000001 0.015 0.035 0.05500000000000001 0.075 0.09499999999999999 0.11499999999999998 0.13499999999999998 0.155 0.17500000000000002 0.19500000000000003 0.21500000000000005 0.23500000000000007 0.25500000000000006 0.2750000000000001 0.2950000000000001 0.26000000000000006 0.22000000000000008 0.1800000000000001 0.14000000000000012 0.10000000000000012 0.06000000000000011 0.020000000000000104 -0.019999999999999896 -0.0599999999999999 -0.09999999999999991 -0.1399999999999999 -0.17999999999999988 -0.21999999999999986 -0.25999999999999984 -0.2999999999999999 -0.3399999999999999 -0.37999999999999995 -0.42 -0.46 -0.5 -0.54 -0.555 -0.535 -0.515 -0.495 -0.475 -0.45499999999999996 -0.43499999999999994 -0.4149999999999999 -0.3949999999999999 -0.3749999999999999 -0.35499999999999987]
     'RelayInside', 'sum', 1, [0 0.02 0.04 0.060000000000000005 0.08 0.09999999999999999 0.11999999999999998 0.13999999999999999 0.16 0.18000000000000002 0.20000000000000004 0.22000000000000006 0.24000000000000007 0.26000000000000006 0.2800000000000001 0.3000000000000001 0.3200000000000001 0.34000000000000014 0.36000000000000015 0.38000000000000017 0.4000000000000002 0.4000000000000002 0.4000000000000002 0.4000000000000002 0.4000000000000002 0.4000000000000002 0.4000000000000002 0.4000000000000002 0.4000000000000002 0.4000000000000002 0.4000000000000002 0.4000000000000002 0.4000000000000002 0.4000000000000002 0.4000000000000002 0.4000000000000002 0.4000000000000002 0.4000000000000002 0.4000000000000002 0.4100000000000002 0.4300000000000002 0.45000000000000023 0.47000000000000025 0.49000000000000027 0.5100000000000002 0.5300000000000002 0.5500000000000003 0.5700000000000003 0.5900000000000003 0.6100000000000003 0.6300000000000003]
     'AlgebraicLoop', 'loop', 1, [0.05003127736561591 0.21507933122884149 0.3843463236471989 0.5596539128169222 0.7415247334586323 0.9275399192341136 1.110095333651035 1.2749904743064464 1.4033230611377512 1.4770580640179416 1.4849391524007034 1.4257379416232752 1.3085696940272569 1.1503590056696718 0.9703851091399862 0.7842603088797475 0.6010672076681736 0.4242168022952757 0.2536893220065318 0.0878592123896994 -0.07544032708023257 -0.23832838701214865 -0.40241718174478125 -0.5681945261359711 -0.7340285352044078 -0.894799436571426 -1.0407790905334733 -1.1581499966613085 -1.2321983253300157 -1.252112131606593 -1.214804392724762 -1.1259989977719504 -0.9982103929118269 -0.8463600066775916 -0.6832204184333881 -0.5170491621081266 -0.3517403779053052 -0.1881406563799214 -0.0253308678912937 0.1385104737798339 0.30556590599177436 0.47791323627447846 0.6568292063266195 0.8415088951269944 1.0270211388889514 1.2022279626347658 1.349884232716661 1.450740028568493 1.489813122125606 1.4610423960092471 1.3689013436517121]
+    'ConvertNan', 'int8_saturate', 1, [3 3 3 3 0 0 0 0 0 0 0]
+    'ConvertNan', 'int8_wrap', 1, [3 3 3 3 0 0 0 0 0 0 0]
+    'ConvertNan', 'uint8_saturate', 1, [3 3 3 3 0 0 0 0 0 0 0]
+    'ConvertInf', 'int8_saturate', 1, [3 3 3 3 127 127 127 127 127 127 127]
+    'ConvertInf', 'int8_wrap', 1, [3 3 3 3 0 0 0 0 0 0 0]
+    'ConvertInf', 'uint8_saturate', 1, [3 3 3 3 255 255 255 255 255 255 255]
+    'ConvertMinusInf', 'int8_saturate', 1, [3 3 3 3 -128 -128 -128 -128 -128 -128 -128]
+    'ConvertMinusInf', 'int8_wrap', 1, [3 3 3 3 0 0 0 0 0 0 0]
+    'ConvertMinusInf', 'uint8_saturate', 1, [3 3 3 3 0 0 0 0 0 0 0]
+    'ConvertNanBoolean', 'boolean', 1, [0 0 0 0 1 1 1 1 1 1 1]
+    'LogicNan', 'and', 1, [0 0 0 0 1 1 1 1 1 1 1]
+    'LogicNan', 'or', 1, [0 0 0 0 1 1 1 1 1 1 1]
+    'LogicNan', 'nand', 1, [1 1 1 1 0 0 0 0 0 0 0]
+    'LogicNan', 'nor', 1, [1 1 1 1 0 0 0 0 0 0 0]
+    'LogicNan', 'xor', 1, [1 1 1 1 0 0 0 0 0 0 0]
+    'LogicNan', 'not', 1, [1 1 1 1 0 0 0 0 0 0 0]
+    'IfElseNan', 'chosen', 1, [2 2 2 2 1 1 1 1 1 1 1]
+    'TransferLeadingZero', 'static', 1, [0.44999999999999996 1.641443671904342 2.6369058822642346 3.2726423068626764 3.4440801852848146 3.123019572565104 2.3622719692460685 1.2869733181176872 0.07400029930708713 -1.0771242472511136 -1.977050983124842]
+    'TransferLeadingZero', 'first_order', 1, [0.6 2.1555000512386786 3.4200521309651206 4.188244611320234 4.335950897025802 3.8407974599208474 2.7858874208820623 1.3461681614004697 -0.2403137924530942 -1.7115415842002646 -2.8246035883330927]
+    'PidFilter', 'zero', 1, [0.36 0.8867157532960839 1.372002929543863 1.7409710002797731 1.937862853786107 1.9352263241390197 1.7384298185329121 1.3847792639620629 0.937381627360928 0.47476440336919307 0.07795856795029488]
+    'PidFilter', 'negative', 1, [-0.39 -1.2062529001365943 -2.26347035229226 -3.5372663763535237 -5.011496585220334 -6.693372690764784 -8.628273687110992 -10.912822413732902 -13.705366968305743 -17.2337998252765 -21.801556041146444]
+    'SingularInverse', 'inverse', 4, [-5 2 3 -1 -5 2 3 -1 -5 2 3 -1 -5 2 3 -1 -Inf Inf Inf -Inf -Inf Inf Inf -Inf -Inf Inf Inf -Inf -Inf Inf Inf -Inf -Inf Inf Inf -Inf -Inf Inf Inf -Inf -Inf Inf Inf -Inf]
+    'SingularInversePivot', 'inverse', 4, [0.35714285714285715 -0.14285714285714285 -0.21428571428571427 0.2857142857142857 0.35714285714285715 -0.14285714285714285 -0.21428571428571427 0.2857142857142857 0.35714285714285715 -0.14285714285714285 -0.21428571428571427 0.2857142857142857 0.35714285714285715 -0.14285714285714285 -0.21428571428571427 0.2857142857142857 Inf -Inf -Inf Inf Inf -Inf -Inf Inf Inf -Inf -Inf Inf Inf -Inf -Inf Inf Inf -Inf -Inf Inf Inf -Inf -Inf Inf Inf -Inf -Inf Inf]
+    'SingularInverse3', 'inverse', 9, [-0.6666666666666674 -1.333333333333331 0.9999999999999987 -0.6666666666666656 3.6666666666666625 -1.9999999999999978 0.9999999999999993 -1.9999999999999978 0.9999999999999988 -0.6666666666666674 -1.333333333333331 0.9999999999999987 -0.6666666666666656 3.6666666666666625 -1.9999999999999978 0.9999999999999993 -1.9999999999999978 0.9999999999999988 -0.6666666666666674 -1.333333333333331 0.9999999999999987 -0.6666666666666656 3.6666666666666625 -1.9999999999999978 0.9999999999999993 -1.9999999999999978 0.9999999999999988 -0.6666666666666674 -1.333333333333331 0.9999999999999987 -0.6666666666666656 3.6666666666666625 -1.9999999999999978 0.9999999999999993 -1.9999999999999978 0.9999999999999988 NaN NaN NaN -Inf Inf NaN Inf -Inf NaN NaN NaN NaN -Inf Inf NaN Inf -Inf NaN NaN NaN NaN -Inf Inf NaN Inf -Inf NaN NaN NaN NaN -Inf Inf NaN Inf -Inf NaN NaN NaN NaN -Inf Inf NaN Inf -Inf NaN NaN NaN NaN -Inf Inf NaN Inf -Inf NaN NaN NaN NaN -Inf Inf NaN Inf -Inf NaN]
+    'ZeroInverse', 'inverse', 4, [-5 2 3 -1 -5 2 3 -1 -5 2 3 -1 -5 2 3 -1 NaN NaN NaN Inf NaN NaN NaN Inf NaN NaN NaN Inf NaN NaN NaN Inf NaN NaN NaN Inf NaN NaN NaN Inf NaN NaN NaN Inf]
+    'BusIntoGain', 'double', 2, [0.6 1 2.1885915625391226 2.225814107305953 3.5158745096856463 2.937166322257262 4.363523075816902 2.835509251367962 4.592106913713086 1.9635073482034304 4.164026096753472 0.6871310699195385 3.149695958994758 -0.45793725484282377 1.7159644241569163 -0.99112392920616 0.09866706574278283 -0.6886558510040299 -1.4361656630014847 0.32252415950941715 -2.6360679774997893 1.6180339887498945]
+    'BusIntoSum', 'sum', 2, [1.3 1.5 2.0942957812695613 2.1129070536529766 2.7579372548428234 2.468583161128631 3.181761537908451 2.417754625683981 3.296053456856543 1.9817536741017152 3.082013048376736 1.3435655349597693 2.5748479794973793 0.7710313725785881 1.8579822120784582 0.50443803539692 1.0493335328713913 0.655672074497985 0.28191716849925763 1.1612620797547086 -0.31803398874989464 1.8090169943749472]
+    'IntegerSums', 'int8', 1, [0 94 -82 -32 -18 -44 -104 66 -32 -124 60]
+    'IntegerSums', 'uint8', 1, [16 178 98 48 34 60 120 206 48 140 212]
+    'IntegerSums', 'int16', 1, [0 25416 -18884 -5320 -1664 -8512 -24742 17854 -8022 -32580 13758]
+    'IntegerSums', 'int32', 1, [0 1588591562 -1379092788 -531444222 -302860384 -730941200 -1745271338 1115964424 -501332936 -2036165664 1058899318]
+    'IntegerSums', 'uint32', 1, [4000000000 1293624266 2620907212 3468555778 3697139616 3269058800 2254728662 820997128 3498667064 1963834336 763932022]
+    'IntegerSums', 'three', 1, [0 47 87 112 119 106 76 33 -16 -62 -98]
+    'IntegerCounter', 'count', 1, [0 50 100 -106 -56 -6 44 94 -112 -62 -12]
     };
 end
 

@@ -38,6 +38,9 @@ public final class Element {
 	public boolean isSufficient;
 	public boolean isNegated;
 	public boolean isParallel;
+	/** A library package declared 'standard', and a flow written as 'message'. */
+	public boolean isStandard;
+	public boolean isMessage;
 	public String portionKind;
 	public String direction;
 	public String visibility = "public";
@@ -53,6 +56,9 @@ public final class Element {
 	public final List<Ref> references = new ArrayList<>(0);
 	/** Other written references: crosses, chains, unions, disjoint from, about, and so on. */
 	public final List<Ref> otherRefs = new ArrayList<>(0);
+	/** Those of {@link #otherRefs} written as 'crosses' or '=>', and after 'about'. */
+	public final List<Ref> crosses = new ArrayList<>(0);
+	public final List<Ref> about = new ArrayList<>(0);
 	public final List<Ref> chains = new ArrayList<>(0);
 	public FeatureValue value;
 	/** Result expression of a function-like body, filter condition or control expression. */
@@ -77,9 +83,36 @@ public final class Element {
 	/** Owned members by declared name, short name and effective name. */
 	public Map<String, List<Element>> index;
 	public List<Element> imports;
+	/**
+	 * Where each written clause of the element stands, keyword included, in the order parsed. A writer
+	 * finds its clause here instead of searching the text. Names: keyword, role, visibility, direction,
+	 * derived, abstract, variation, variant, constant, reference, end, individual, portion, composite, var,
+	 * assert, negated, standard, library, shortName, name, typedBy, specializes, redefines, references,
+	 * crosses, multiplicity, ordered, nonunique, parallel, value, body, keywords ('#X'), importAll, target,
+	 * namespace, recursive, filter, for, locale, about, language, text, connect ('connect', 'bind',
+	 * 'allocate'), from, to, by, of, ends, first, then, accept, via, send, sends, assigned, newValue,
+	 * terminate, terminates, condition, loop, until, in, else, guard, effect. 'keyword' is the kind keyword.
+	 */
+	public final List<Mark> marks = new ArrayList<>(0);
+
+	/** A written clause and the text [start, end) it covers. */
+	public record Mark(String clause, int start, int end) {
+	}
 
 	public Element(String metaclass) {
 		this.metaclass = metaclass;
+	}
+
+	public void mark(String clause, int start, int end) {
+		marks.add(new Mark(clause, start, end));
+	}
+
+	/** The first mark of a clause, or null when it is not written. */
+	public Mark mark(String clause) {
+		for (Mark mark : marks) {
+			if (mark.clause.equals(clause)) return mark;
+		}
+		return null;
 	}
 
 	public void add(Element child) {
@@ -120,6 +153,9 @@ public final class Element {
 
 	public static final class FeatureValue {
 		public String kind;
+		/** 'default' was written, and the '=' or ':=' written with it or alone; either may be missing. */
+		public boolean isDefault;
+		public String operator;
 		public Expr expr;
 		public String text;
 		public int start;
@@ -136,6 +172,9 @@ public final class Element {
 		/** An end declaration with its own name, as in connect x ::> a.b. */
 		public String name;
 		public Multiplicity multiplicity;
+		/** The written end with its multiplicity and name; -1 when nothing of it is written here. */
+		public int start = -1;
+		public int end = -1;
 
 		public End(String role) {
 			this.role = role;

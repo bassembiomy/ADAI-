@@ -17,7 +17,7 @@ const timesOf = (name: string): number[] => { const item = cases.find((entry) =>
 describe('X-Bridges accuracy script for Simulink', () => {
   it('the script in the repository holds the values of the engine (npx tsx scripts/build_xb_accuracy.ts)', () => {
     expect(readFileSync(resolve(__dirname, '../../../../scripts/matlab/adia_xb_accuracy.m'), 'utf8') === accuracyScript()).toBe(true);
-  });
+  }, 60_000); // Simulates all cases again; a loaded CI runner needs more than the default 5 s.
 
   it('uses only blocks of the X-Bridges library, each case with its own name', () => {
     expect(cases.flatMap((item) => item.blocks.map((block) => block.type)).filter((type) => !(type in BLOCK_LIBRARY))).toEqual([]);
@@ -60,6 +60,25 @@ describe('X-Bridges accuracy script for Simulink', () => {
   ])('%s.%s has the values Simulink printed', (name, output, times, expected) => {
     const item = cases.find((entry) => entry.name === name)!;
     times.forEach((t, k) => expect(Math.abs(signal(name, output)[Math.round(t / item.dt / item.every)] / expected[k] - 1)).toBeLessThan(5e-11));
+  });
+
+  // Printed by Simulink R2026b Update 2 in the run of 2026-12-28; row by row, from 0.2 s on.
+  it.each([
+    ['SingularInverse', [-Infinity, Infinity, Infinity, -Infinity]],
+    ['SingularInversePivot', [Infinity, -Infinity, -Infinity, Infinity]],
+    ['ZeroInverse', [NaN, NaN, NaN, Infinity]],
+  ])('%s: Inf and NaN where Simulink has them', (name, expected) => {
+    values.get(name)!.get('inverse')!.samples.slice(4).forEach((sample) => expect(sample).toEqual(expected));
+  });
+
+  it('special values: a lowered transfer function, a PID without its filter, a bus as a vector', () => {
+    const wave = (amp: number, hertz: number, offset: number) => (t: number) => offset + amp * Math.sin(2 * Math.PI * hertz * t);
+    timesOf('TransferLeadingZero').forEach((t, k) => expect(signal('TransferLeadingZero', 'static')[k]).toBeCloseTo(1.5 * wave(2, 1.3, 0.3)(t), 12));
+    const w = 2 * Math.PI * 1.3; // u = 1.2 e + 2 times the integral of e; ode4 with a step of 0.05 s
+    timesOf('PidFilter').forEach((t, k) => expect(signal('PidFilter', 'zero')[k]).toBeCloseTo(1.2 * wave(1, 1.3, 0.3)(t) + 2 * (0.3 * t + (1 - Math.cos(w * t)) / w), 5));
+    values.get('BusIntoGain')!.get('double')!.samples.forEach((sample, k) => {
+      const t = k * 0.05; expect(sample).toEqual([2 * wave(2, 1.3, 0.3)(t), 2 * wave(1, 2.1, 0.5)(t)].map((v) => expect.closeTo(v, 12)));
+    });
   });
 
   it('closed forms: algebraic loop, integral of a sine, determinant, power', () => {

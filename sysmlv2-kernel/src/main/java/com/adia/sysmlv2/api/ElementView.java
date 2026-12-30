@@ -51,6 +51,7 @@ final class ElementView {
 		out.put("redefines", refs(e.redefines));
 		out.put("references", refs(e.references));
 		out.put("value", e.value == null ? null : object("kind", e.value.kind, "text", e.value.text));
+		if (e.value != null) out.put("valueKind", valueKind(e.value));
 		out.put("expression", e.expression == null ? null : text(e, e.expression));
 		out.put("doc", Docs.of(e));
 		out.put("body", Docs.clean(e.body));
@@ -58,7 +59,18 @@ final class ElementView {
 		else out.put("ends", e.ends.stream().map(end -> end(end)).toList());
 		out.put("metadata", metadata(e));
 		out.put("isLibrary", e.isLibrary);
+		if (!e.crosses.isEmpty()) out.put("crosses", refs(e.crosses));
+		if (!e.about.isEmpty()) out.put("about", refs(e.about));
+		if (e.language != null) {
+			out.put(e.metaclass.equals("TextualRepresentation") ? "language" : "locale", e.language);
+		}
 		return out;
+	}
+
+	/** '=', ':=', 'default', 'default =' or 'default :=', as written. */
+	static String valueKind(Element.FeatureValue value) {
+		if (!value.isDefault) return value.operator;
+		return value.operator == null ? "default" : "default " + value.operator;
 	}
 
 	private static void imported(Element e, Map<String, Object> out) {
@@ -66,6 +78,7 @@ final class ElementView {
 				: List.of(object("role", "target", "name", e.target.text, "targetId", id(e.target.target))));
 		out.put("isRecursive", e.importRecursive);
 		out.put("isNamespace", e.importNamespace);
+		out.put("importAll", e.importAll);
 	}
 
 	static Map<String, Object> diagnostic(Diagnostic d) {
@@ -116,6 +129,10 @@ final class ElementView {
 		out.put("isIndividual", e.isIndividual);
 		out.put("isOrdered", e.isOrdered);
 		out.put("isNonunique", e.isNonunique);
+		out.put("isNegated", e.isNegated);
+		out.put("isParallel", e.isParallel);
+		out.put("isStandard", e.isStandard);
+		out.put("isMessage", e.isMessage);
 		out.put("portionKind", e.portionKind);
 		out.put("direction", e.direction);
 		out.put("visibility", e.visibility);
@@ -158,6 +175,7 @@ final class ElementView {
 		}
 		Map<String, Object> out = object("role", end.role, "name", name, "targetId", id(target));
 		if (end.text != null) out.put("text", end.text);
+		if (end.multiplicity != null) out.put("multiplicity", end.multiplicity.text);
 		return out;
 	}
 

@@ -28,7 +28,7 @@ export function SequenceView({ context, byId, selectionId, onSelect, onMessage, 
     const height = Math.max(320, 90 + (messages.length + 1) * 48);
     if (!lifelines.length) return <p className="v2-empty">“{displayName(context, byId)}” has no parts or occurrences to show as lifelines.</p>;
     return (
-        <div className="v2-scroll">
+        <div data-help-topic="sysml-v2-diagrams" className="v2-scroll">
             <NotationMarkers />
             <svg width={lifelines.length * 200 + 40} height={height} role="img" aria-label={`Sequence of ${displayName(context, byId)}`}
                 onMouseUp={() => { dragged.current = null; }} onMouseLeave={() => { dragged.current = null; }}>
@@ -58,7 +58,7 @@ export function SequenceView({ context, byId, selectionId, onSelect, onMessage, 
 export function GeometryView({ shown, byId, selectionId, onSelect }: ViewProps) {
     const items = shown.filter(element => /^(Part|Item)(Usage|Definition)$/.test(element['@type']));
     return (
-        <div className="v2-scroll">
+        <div data-help-topic="sysml-v2-diagrams" className="v2-scroll">
             <p className="v2-empty">Spatial items are listed with their shape attributes. This view does not draw 3D geometry.</p>
             <div className="v2-geometry">
                 {items.map(item => {
@@ -86,7 +86,7 @@ export function GridView({ shown, elements, byId, selectionId, onSelect }: ViewP
     const sources = [...new Set(relations.map(relation => relation.source))].map(id => byId.get(id)).filter((e): e is KernelElement => !!e);
     const targets = [...new Set(relations.map(relation => relation.target))].map(id => byId.get(id)).filter((e): e is KernelElement => !!e);
     return (
-        <div className="v2-scroll">
+        <div data-help-topic="sysml-v2-diagrams" className="v2-scroll">
             <div className="v2-toolbar">
                 <button type="button" className="ui-control v2-button" aria-pressed={mode === 'table'} onClick={() => setMode('table')}>Table</button>
                 <button type="button" className="ui-control v2-button" aria-pressed={mode === 'matrix'} onClick={() => setMode('matrix')}>Relationship matrix</button>
@@ -123,7 +123,7 @@ export function BrowserView({ shown, byId, selectionId, onSelect }: ViewProps) {
     const node = (element: KernelElement): React.ReactNode => {
         const children = childrenOf(element, byId).filter(child => ids.has(child.id));
         return (
-            <li key={element.id}>
+            <li data-help-topic="sysml-v2-diagrams" key={element.id}>
                 <button type="button" className={element.id === selectionId ? 'v2-row-selected' : ''} onClick={() => onSelect(element.id)}>
                     <span className="v2-keyword">{keywordLabel(element['@type'])}</span> {displayName(element, byId)} {typingSuffix(element)}
                 </button>

@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { EditOp, KernelElement, KernelFile, KindInfo } from '../../client/types';
 import { startKernel, type KernelHandle } from '../../kernel/kernelTestClient';
 import { diagramOffers, diagramsOf, linkedChart, newDiagram, type DiagramId } from '../diagrams/ownedDiagrams';
-import { endOp, initialStateOp, lifelineOp, startOp, transitionClauses, transitionOp } from '../diagrams/behaviourEdits';
+import { endOp, initialStateOp, lifelineOp, startOp } from '../diagrams/behaviourEdits';
 import { sequenceModel, viewKindOf } from '../diagrams/projection';
 
 const TEXT = `package M {
@@ -166,23 +166,6 @@ describe('edits of the behaviours', () => {
         expect(m.files[0].text).toMatch(/entry;\s*then off;/);
         expect(m.files[0].text).not.toContain('then on;\n\t\tstate');
         expect(m.files[0].text.match(/entry;/g)).toHaveLength(1);
-    });
-    it('changes one clause of a transition and leaves the rest as written', async () => {
-        let m = await load();
-        expect(transitionClauses(transition(m), m.files)).toEqual({ accept: 'g : Go', guard: 'true', effect: 'action beep' });
-        m = await apply(m, transitionOp(transition(m), m.files, 'guard', 'false'));
-        expect(m.files[0].text).toContain('transition first off accept g : Go if false do action beep then on; // keep');
-        m = await apply(m, transitionOp(transition(m), m.files, 'accept', ''));
-        expect(m.files[0].text).toContain('transition first off if false do action beep then on; // keep');
-        m = await apply(m, transitionOp(transition(m), m.files, 'effect', ''));
-        m = await apply(m, transitionOp(transition(m), m.files, 'accept', 'after 5 [SI::s]'));
-        expect(m.files[0].text).toContain('transition first off accept after 5 [SI::s] if false then on; // keep');
-    });
-    it('words inside names, texts and comments are not clauses', async () => {
-        const m = await load("package M { state def S { attribute x; state 'if then'; state b; transition t first 'if then' /* do accept */ if x == \"do then\" then b { doc /* if */ } } }");
-        expect(transitionClauses(transition(m), m.files)).toEqual({ accept: '', guard: 'x == "do then"', effect: '' });
-        const op = transitionOp(transition(m), m.files, 'accept', 'when x == 1') as any;
-        expect(op.text).toContain("first 'if then' /* do accept */ accept when x == 1 if x == \"do then\" then b { doc /* if */ }");
     });
     it('start and end of an action', async () => {
         let m = await load();

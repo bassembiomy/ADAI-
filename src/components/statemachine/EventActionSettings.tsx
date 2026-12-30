@@ -25,7 +25,7 @@ export const EventActionSettings: React.FC<EventActionSettingsProps> = ({ eventA
   const patch = (at: number, change: Partial<EventAction>) =>
     onChange(rows.map((row, index) => (index === at ? { ...row, ...change } : row)));
   return (
-    <div className="space-y-2 p-2 bg-[#1a1a1a] rounded border border-[#333]">
+    <div data-help-topic="sm-event-actions" className="space-y-2 p-2 bg-[#1a1a1a] rounded border border-[#333]">
       <div className="flex justify-between items-center">
         <Label>On event</Label>
         <Button {...HELP} size="sm" className="h-5 text-[10px] px-2" onClick={() => onChange([...rows, { signalId: '', action: '' }])}>

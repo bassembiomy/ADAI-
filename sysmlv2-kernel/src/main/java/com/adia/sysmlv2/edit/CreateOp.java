@@ -1,6 +1,7 @@
 package com.adia.sysmlv2.edit;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -19,11 +20,11 @@ final class CreateOp {
 			"inout", "derived", "abstract", "variation", "constant", "ref", "end", "individual");
 	private static final List<String> TEXT_KINDS = List.of("comment", "doc", "rep");
 
-	private final EditContext context;
-	private final Map<?, ?> op;
-	private final Kind kind;
-	private final Element owner;
-	private final String file;
+	final EditContext context;
+	final Map<?, ?> op;
+	final Kind kind;
+	final Element owner;
+	final String file;
 
 	CreateOp(EditContext context, Map<?, ?> op) {
 		this.context = context;
@@ -78,6 +79,11 @@ final class CreateOp {
 	}
 
 	EditResult run() {
+		CreateOp meant = withoutSuffix();
+		if (meant != null) return new FieldsCreate(meant).run();
+		if (op.get("fields") != null || FieldsCreate.wouldBeEmpty(this) || FieldsCreate.wouldStandIn(this)) {
+			return new FieldsCreate(this).run();
+		}
 		try {
 			return attempt(0);
 		} catch (Unresolved e) {
@@ -94,25 +100,119 @@ final class CreateOp {
 	}
 
 	private EditResult attempt(int qualification) {
-		Element scope = owner != null ? owner : context.before.root(file);
+		Element holder = holder();
+		Element scope = holder != null ? holder : context.before.root(file);
 		Operands operands = new Operands(context, scope, file, qualification);
 		String member = member(operands);
+		Layout.Insertion insertion = place(holder, member);
+		Snapshot after = context.apply(List.of(insertion.splice()));
+		Element created = created(after, insertion, member);
+		requireOnlyAdded(after, insertion, created);
+		if (!operands.resolvedWithin(created)) throw new Unresolved();
+		return EditContext.result(after, created.id, null);
+	}
+
+	/** Where the member goes: behind 'after', or else at its usual place in the owner or the file. */
+	Layout.Insertion place(Element holder, String member) {
 		Layout.Insertion insertion;
-		if (owner == null) {
+		Element sibling = op.get("after") == null ? null : context.target(op, "after");
+		if (sibling != null) {
+			Element of = holder != null ? holder : context.before.root(file);
+			if (sibling.owner != of) throw Edits.invalid("'after' is not a member of the owner");
+			insertion = Placement.behind(sibling, member);
+		} else if (holder == null) {
 			SourceFile source = context.before.file(file);
 			insertion = Layout.append(file, source.text, member);
 		} else {
-			insertion = Layout.into(owner, member, kind.kind().equals("subject"));
+			// A verification belongs to the objective of a case, which is made when there is none.
+			boolean objective = kind.kind().equals("verify") && !"objective".equals(holder.role)
+					&& holder.metaclass.contains("Case");
+			Element existing = !objective ? null
+					: holder.children.stream().filter(c -> "objective".equals(c.role)).findFirst().orElse(null);
+			if (existing != null) insertion = Layout.into(existing, member, false);
+			else if (objective) insertion = wrapped(holder, member);
+			else insertion = Layout.into(holder, member, kind.kind().equals("subject"));
 		}
-		Snapshot after = context.apply(List.of(insertion.splice()));
+		return insertion;
+	}
+
+	/** The element the insertion made, which has to be of the kind asked for. */
+	Element created(Snapshot after, Layout.Insertion insertion, String member) {
 		Element created = after.all.stream().filter(e -> e.file.path.equals(file) && e.start >= insertion.memberStart()
 				&& e.start < insertion.memberStart() + member.length()).findFirst().orElse(null);
 		if (created == null || !created.metaclass.equals(kind.metaclass())) {
 			throw refusedOwner("a " + kind.label() + " cannot be created here");
 		}
-		EditContext.requireUnchanged(context.before, null, after, created);
-		if (!operands.resolvedWithin(created)) throw new Unresolved();
-		return EditContext.result(after, created.id, null);
+		return created;
+	}
+
+	/** Refuses a change of anything else; an 'objective' written around the new member is new with it. */
+	void requireOnlyAdded(Snapshot after, Layout.Insertion insertion, Element created) {
+		Splice splice = insertion.splice();
+		Element added = created;
+		while (added.owner != null && added.owner.file == added.file && added.owner.start >= splice.start()
+				&& added.owner.end <= splice.start() + splice.text().length()) {
+			added = added.owner;
+		}
+		EditContext.requireUnchanged(context.before, null, after, added);
+	}
+
+	/**
+	 * For an import or expose whose target is written with '::*' or '::**': the operation it means, with the suffix
+	 * said by the kind and by 'recursive'. Null when the target has no such suffix.
+	 */
+	private CreateOp withoutSuffix() {
+		String wanted = kind.kind();
+		boolean imports = wanted.endsWith("import");
+		if (!imports && !wanted.endsWith("expose")) return null;
+		Map<Object, Object> fields = new LinkedHashMap<>();
+		if (op.get("fields") instanceof Map<?, ?> given) fields.putAll(given);
+		Object target = fields.getOrDefault("target", op.get("target"));
+		if (target instanceof List<?> list && list.size() == 1) target = list.get(0);
+		if (target instanceof Map<?, ?> ref) target = ref.get("name");
+		if (!(target instanceof String text) || !(text.endsWith("::*") || text.endsWith("::**"))) return null;
+		if (text.endsWith("::**")) {
+			fields.put("recursive", true);
+			text = text.substring(0, text.length() - 4);
+		}
+		// '::*' brings in the members of a namespace; '::**' alone, the element with all that is in it.
+		if (text.endsWith("::*")) {
+			wanted = imports ? "import" : "expose";
+			text = text.substring(0, text.length() - 3);
+		} else {
+			wanted = imports ? "membership-import" : "membership-expose";
+		}
+		fields.put("target", List.of(Map.of("name", text)));
+		Map<Object, Object> meant = new LinkedHashMap<>(op);
+		meant.put("kind", wanted);
+		meant.put("fields", fields);
+		return new CreateOp(context, meant);
+	}
+
+	/** Members of an if or a loop go into its first block; the other one is named as the owner itself. */
+	Element holder() {
+		Element e = owner;
+		while (e != null && (e.metaclass.equals("IfActionUsage") || e.metaclass.equals("WhileLoopActionUsage")
+				|| e.metaclass.equals("ForLoopActionUsage"))) {
+			Element block = e.children.stream()
+					.filter(c -> c.metaclass.equals("ActionUsage") || c.metaclass.equals("IfActionUsage")).findFirst()
+					.orElse(null);
+			if (block == null) break;
+			e = block;
+		}
+		return e;
+	}
+
+	/** The member inside a new objective; the insertion still points at the member. */
+	private static Layout.Insertion wrapped(Element holder, String member) {
+		String objective = "objective {\n\t" + member.replace("\n", "\n\t") + "\n}";
+		Layout.Insertion at = Layout.into(holder, objective, false);
+		int inside = at.splice().text().indexOf(member.split("\n", 2)[0], at.memberStart() - at.splice().start());
+		int start = at.splice().start() + inside;
+		if (holder.file.text.contains("\r\n")) {
+			start += (int) at.splice().text().substring(0, inside).chars().filter(c -> c == '\n').count();
+		}
+		return new Layout.Insertion(at.splice(), start);
 	}
 
 	/* ---- member text ---- */
@@ -184,7 +284,7 @@ final class CreateOp {
 		if (item == null) return template;
 		String text = operands.text(item);
 		return switch (kind.kind()) {
-			case "accept" -> template.replace("Base::Anything", text);
+			case "accept" -> template.replace("$::Base::Anything", text);
 			case "send" -> template.replace("send null", "send " + text);
 			case "flow", "succession-flow", "kerml-flow" -> template.replace(" from ", " of " + text + " from ");
 			default -> throw Edits.invalid("a " + kind.label() + " carries no item");

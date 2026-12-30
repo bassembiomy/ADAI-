@@ -27,7 +27,7 @@ public final class SysmlParser extends SysmlBehaviorParser {
 	@Override
 	protected void member(Element owner) {
 		Prefix prefix = new Prefix(peek().start());
-		prefix.visibility = visibility();
+		visibility(prefix);
 		prefixMetadata(prefix);
 		if (at("expose")) {
 			importMember(owner, prefix, "Expose");
@@ -49,20 +49,25 @@ public final class SysmlParser extends SysmlBehaviorParser {
 		int rank = 0;
 		while (true) {
 			rank = checkOrder(rank, modifierRank(peek().text()));
-			if (accept("variant")) prefix.role = "variant";
-			else if (atAny("in", "out", "inout")) prefix.direction = next().text();
-			else if (accept("derived")) prefix.isDerived = true;
-			else if (accept("abstract")) prefix.isAbstract = true;
-			else if (accept("variation")) prefix.isVariation = true;
-			else if (accept("constant")) prefix.isConstant = true;
-			else if (accept("ref")) prefix.isReference = true;
-			else if (accept("end")) prefix.isEnd = true;
-			else if (accept("individual")) prefix.isIndividual = true;
-			else if (atAny("snapshot", "timeslice")) prefix.portionKind = next().text();
+			if (at("variant")) prefix.role = modifier(prefix, "variant");
+			else if (atAny("in", "out", "inout")) prefix.direction = modifier(prefix, "direction");
+			else if (at("derived")) prefix.isDerived = flag(prefix, "derived");
+			else if (at("abstract")) prefix.isAbstract = flag(prefix, "abstract");
+			else if (at("variation")) prefix.isVariation = flag(prefix, "variation");
+			else if (at("constant")) prefix.isConstant = flag(prefix, "constant");
+			else if (at("ref")) prefix.isReference = flag(prefix, "reference");
+			else if (at("end")) prefix.isEnd = flag(prefix, "end");
+			else if (at("individual")) prefix.isIndividual = flag(prefix, "individual");
+			else if (atAny("snapshot", "timeslice")) prefix.portionKind = modifier(prefix, "portion");
 			else if (at("#") && !peek(1).is("(")) prefixMetadata(prefix);
 			else return;
 			prefix.any = true;
 		}
+	}
+
+	private boolean flag(Prefix prefix, String clause) {
+		modifier(prefix, clause);
+		return true;
 	}
 
 	private static int modifierRank(String word) {
@@ -97,7 +102,8 @@ public final class SysmlParser extends SysmlBehaviorParser {
 
 	private boolean atKeywordMember() {
 		Token t = peek();
-		return t.kind() == Token.Kind.NAME && (KINDS.containsKey(t.text()) || t.is("ref") || t.is("event")
+		return t.is("#") || t.kind() == Token.Kind.NAME && (KINDS.containsKey(t.text()) || t.is("ref") || t.is("event")
+				|| t.is("individual") || t.is("snapshot") || t.is("timeslice")
 				|| t.is("connect") || t.is("binding") || t.is("succession") || t.is("message") || t.is("use"));
 	}
 
@@ -122,7 +128,7 @@ public final class SysmlParser extends SysmlBehaviorParser {
 	}
 
 	private void roleUsage(Element owner, Prefix prefix, String role, String metaclass) {
-		next();
+		modifier(prefix, "role");
 		prefix.role = role;
 		if (role.equals("subject")) prefix.direction = "in";
 		Element e = create(metaclass, owner, prefix);
@@ -133,7 +139,7 @@ public final class SysmlParser extends SysmlBehaviorParser {
 	}
 
 	private void returnMember(Element owner, Prefix prefix) {
-		next();
+		modifier(prefix, "role");
 		prefix.role = "return";
 		prefix.direction = "out";
 		modifiers(prefix);
@@ -141,24 +147,19 @@ public final class SysmlParser extends SysmlBehaviorParser {
 	}
 
 	private void requirementConstraint(Element owner, Prefix prefix) {
-		prefix.role = next().text();
+		prefix.role = modifier(prefix, "role");
 		prefixMetadata(prefix);
 		if (at("requirement")) {
 			definitionOrUsage(owner, prefix);
 			return;
 		}
 		Element e = create("ConstraintUsage", owner, prefix);
-		if (accept("constraint")) {
-			usageDeclaration(e);
-		} else {
-			e.references.add(featureReference());
-			specializationPart(e);
-		}
+		referenceOrDeclaration(e, "constraint");
 		usageCompletion(e);
 	}
 
 	private void referencingMember(Element owner, Prefix prefix, String role, String keyword, String metaclass) {
-		next();
+		modifier(prefix, "role");
 		prefix.role = role;
 		Element e = create(metaclass, owner, prefix);
 		referenceOrDeclaration(e, keyword);
@@ -185,9 +186,12 @@ public final class SysmlParser extends SysmlBehaviorParser {
 	}
 
 	private void assertMember(Element owner, Prefix prefix) {
-		boolean asserted = accept("assert");
-		boolean negated = accept("not");
-		if (accept("satisfy")) {
+		boolean asserted = at("assert");
+		if (asserted) modifier(prefix, "assert");
+		boolean negated = at("not");
+		if (negated) modifier(prefix, "negated");
+		if (at("satisfy")) {
+			modifier(prefix, "role");
 			satisfy(owner, prefix, negated);
 			return;
 		}
@@ -204,27 +208,33 @@ public final class SysmlParser extends SysmlBehaviorParser {
 		referenceOrDeclaration(e, "requirement");
 		valuePart(e);
 		for (var reference : e.references) addEnd(e, "target", reference);
-		if (accept("by")) addEnd(e, "by", featureReference());
+		if (at("by")) {
+			int from = next().start();
+			addEnd(e, "by", featureReference());
+			e.mark("by", from, lastEnd());
+		}
 		usageBody(e);
 		finishElement(e);
 	}
 
 	private void performed(Element owner, Prefix prefix, String keyword, String metaclass) {
-		next();
+		modifier(prefix, "role");
 		Element e = create(metaclass, owner, prefix);
 		referenceOrDeclaration(e, keyword);
-		if (metaclass.equals("ExhibitStateUsage")) e.isParallel = accept("parallel");
+		if (metaclass.equals("ExhibitStateUsage")) e.isParallel = accept(e, "parallel", "parallel");
 		usageCompletion(e);
 	}
 
 	private void include(Element owner, Prefix prefix) {
-		next();
+		modifier(prefix, "role");
 		Element e = create("IncludeUseCaseUsage", owner, prefix);
-		if (accept("use")) {
+		if (at("use")) {
+			int from = next().start();
 			expect("case");
+			e.mark("keyword", from, lastEnd());
 			usageDeclaration(e);
 		} else {
-			e.references.add(featureReference());
+			referenceTo(e);
 			specializationPart(e);
 		}
 		usageCompletion(e);
@@ -234,25 +244,30 @@ public final class SysmlParser extends SysmlBehaviorParser {
 
 	private boolean connector(Element owner, Prefix prefix) {
 		if (at("connect")) {
-			next();
-			connection(create("ConnectionUsage", owner, prefix), true);
+			Token word = next();
+			Element e = create("ConnectionUsage", owner, prefix);
+			e.mark("keyword", word.start(), word.end());
+			connection(e, true);
 		} else if (at("bind")) {
 			binding(create("BindingConnectorAsUsage", owner, prefix));
 		} else if (at("binding")) {
-			next();
+			Token word = next();
 			Element e = create("BindingConnectorAsUsage", owner, prefix);
+			e.mark("keyword", word.start(), word.end());
 			if (!at("bind")) usageDeclaration(e);
 			if (!at("bind")) throw error("expected 'bind'");
 			binding(e);
-		} else if (at("message")) {
-			next();
-			flowClause(create("FlowUsage", owner, prefix));
-		} else if (at("flow") && !peek(1).is("def")) {
-			next();
-			flowClause(create("FlowUsage", owner, prefix));
+		} else if (at("message") || at("flow") && !peek(1).is("def")) {
+			Token word = next();
+			Element e = create("FlowUsage", owner, prefix);
+			e.mark("keyword", word.start(), word.end());
+			e.isMessage = word.is("message");
+			flowClause(e);
 		} else if (at("allocate")) {
-			next();
-			allocationEnds(create("AllocationUsage", owner, prefix));
+			Token word = next();
+			Element e = create("AllocationUsage", owner, prefix);
+			e.mark("keyword", word.start(), word.end());
+			allocationEnds(e);
 		} else {
 			return false;
 		}
@@ -260,7 +275,7 @@ public final class SysmlParser extends SysmlBehaviorParser {
 	}
 
 	private void binding(Element e) {
-		expect("bind");
+		expect(e, "bind", "connect");
 		binaryEnds(e, "=");
 		usageBody(e);
 		finishElement(e);
@@ -288,21 +303,24 @@ public final class SysmlParser extends SysmlBehaviorParser {
 		usageDeclaration(e);
 		valuePart(e);
 		if (e.metaclass.equals("AllocationUsage")) {
-			connection(e, accept("allocate"));
+			connection(e, accept(e, "allocate", "connect"));
 		} else {
-			connection(e, accept("connect"));
+			connection(e, accept(e, "connect", "connect"));
 		}
 	}
 
 	/* ---- definitions and usages ---- */
 
 	private void definitionOrUsage(Element owner, Prefix prefix) {
+		int from = peek().start();
 		String stem = keywordStem();
 		if (stem == null) {
 			bareMember(owner, prefix);
 		} else if (accept("def")) {
+			prefix.marks.add(new Element.Mark("keyword", from, lastEnd()));
 			definition(owner, prefix, stem);
 		} else {
+			prefix.marks.add(new Element.Mark("keyword", from, lastEnd()));
 			usage(owner, prefix, stem);
 		}
 	}
@@ -329,7 +347,7 @@ public final class SysmlParser extends SysmlBehaviorParser {
 		boolean occurrence = prefix.isIndividual || prefix.portionKind != null;
 		if (at("def")) {
 			if (!prefix.isIndividual && prefix.metadata.isEmpty()) throw error("expected a definition keyword");
-			next();
+			modifier(prefix, "keyword");
 			definition(owner, prefix, "Occurrence");
 			return;
 		}
@@ -340,7 +358,9 @@ public final class SysmlParser extends SysmlBehaviorParser {
 		String metaclass = occurrence ? "OccurrenceUsage" : enumerated ? "EnumerationUsage" : "ReferenceUsage";
 		Element e = create(metaclass, owner, prefix);
 		usageDeclaration(e);
-		if ("variant".equals(e.role) && e.declaredName != null && e.types.isEmpty()) variantReference(e);
+		if ("variant".equals(e.role) && e.declaredName != null && e.types.isEmpty() && e.references.isEmpty()) {
+			variantReference(e);
+		}
 		usageCompletion(e);
 	}
 
@@ -362,8 +382,9 @@ public final class SysmlParser extends SysmlBehaviorParser {
 			referenceList(e.specializes);
 			e.typingStart = from;
 			e.typingEnd = lastEnd();
+			e.mark("specializes", from, lastEnd());
 		}
-		if (stem.equals("State")) e.isParallel = accept("parallel");
+		if (stem.equals("State")) e.isParallel = accept(e, "parallel", "parallel");
 		body(e, stem.equals("Enumeration") ? this::member
 				: isCalculation(e.metaclass) ? this::resultOrMember : this::member);
 		finishElement(e);
@@ -377,7 +398,7 @@ public final class SysmlParser extends SysmlBehaviorParser {
 			default -> {
 				usageDeclaration(e);
 				valuePart(e);
-				if (stem.equals("State")) e.isParallel = accept("parallel");
+				if (stem.equals("State")) e.isParallel = accept(e, "parallel", "parallel");
 				usageBody(e);
 				finishElement(e);
 			}

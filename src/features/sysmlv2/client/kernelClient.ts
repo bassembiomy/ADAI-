@@ -3,7 +3,7 @@
  * `/sysmlv2-kernel` proxy. Without a kernel every call rejects with a KernelError; no result is ever made up.
  */
 import type {
-  AnalyzeResult, ApiRecord, CaseResults, DesignValues, Diagnostic, EditOp, EditResult, EvaluateResult, ExpressionResult,
+  AnalyzeResult, ApiRecord, CaseResults, ChoiceGroup, ChoiceTarget, DesignValues, ElementForm, Diagnostic, EditOp, EditResult, EvaluateResult, ExpressionResult,
   ExternalAccess, ExternalAccessOptions, ExternalLink, ExtractedLibrary, HealthInfo, ImpactResult, KernelElement, KernelFile, KernelStatus, KindInfo, MatrixResult,
   MergeResult, Overrides, Page, ThreadResult,
 } from './types';
@@ -180,9 +180,14 @@ export function createKernelClient(transport: KernelTransport = defaultTransport
       }
     },
     /** An analysis of files that are only considered; it does not replace the one of the model. */
-    preview: (files: KernelFile[]) => post<AnalyzeResult>('/adia/v1/analyze', { files }),
+    preview: (files: KernelFile[], method = false) => post<AnalyzeResult>('/adia/v1/analyze', method ? { files, checks: ['method'] } : { files }),
     extractLibrary: (files: KernelFile[], elementId: string) => post<ExtractedLibrary>('/adia/v1/library/extract', { files, elementId }),
     edit: (files: KernelFile[], op: EditOp) => post<EditResult>('/adia/v1/edit', { files, op }),
+    /** The property form of an element (`null`: the top level), and of one still to be made. */
+    form: (files: KernelFile[], id: string | null) => post<ElementForm>('/adia/v1/form', { files, id }),
+    draftForm: (files: KernelFile[], ownerId: string | null, kind: string) => post<ElementForm>('/adia/v1/form', { files, ownerId, kind }),
+    choices: (files: KernelFile[], target: ChoiceTarget, field: string, path: string[] = []) =>
+      post<{ groups: ChoiceGroup[] }>('/adia/v1/choices', { files, ...target, field, path }),
     evaluate: (files: KernelFile[], targetId: string, overrides?: Overrides, design?: DesignValues) =>
       post<EvaluateResult>('/adia/v1/evaluate', { files, targetId, overrides, design }),
     expression: (files: KernelFile[], contextId: string, expression: string, overrides?: Overrides) =>

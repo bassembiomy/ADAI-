@@ -16,7 +16,7 @@ const WAY = { fromDesign: 'design → model', toDesign: 'model → design' };
 const NUMBER = /^-?(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?$/;
 
 const button = (label: string, testId: string, onClick: () => void, primary = false, disabled = false) => (
-    <button type="button" className={`ui-control v2-button${primary ? ' v2-primary' : ''}`} data-help-topic="sysml-v2" data-testid={testId} disabled={disabled} onClick={onClick}>{label}</button>
+    <button type="button" className={`ui-control v2-button${primary ? ' v2-primary' : ''}`} data-help-topic="sysml-v2-design" data-testid={testId} disabled={disabled} onClick={onClick}>{label}</button>
 );
 
 export function ParametersPanel({ store }: PanelProps) {
@@ -41,7 +41,7 @@ export function ParametersPanel({ store }: PanelProps) {
                     <div className="v2-toolbar">
                         {link.designs.length > 1 ? (
                             <label className="v2-inline">Part
-                                <select data-help-topic="sysml-v2" data-testid="v2-param-part" value={design.elementId} onChange={event => setChosen(event.target.value)}>
+                                <select data-help-topic="sysml-v2-design" data-testid="v2-param-part" value={design.elementId} onChange={event => setChosen(event.target.value)}>
                                     {link.designs.map(item => <option key={item.elementId} value={item.elementId}>{item.name}</option>)}
                                 </select>
                             </label>
@@ -139,7 +139,7 @@ function Pairs({ store, partId }: { store: ModelStore; partId: string }) {
                                     <td>{gone ? <span className="v2-warning">not in the design any more</span>
                                         : value ? quantityText(value.value, value.unit || item.unit) : <span className="v2-muted">not current</span>}</td>
                                     <td>{WAY[item.direction]}</td>
-                                    <td><button type="button" className="ui-control v2-button" data-help-topic="sysml-v2" data-testid={`v2-param-unlink-${item.attribute}`} disabled={busy}
+                                    <td><button type="button" className="ui-control v2-button" data-help-topic="sysml-v2-design" data-testid={`v2-param-unlink-${item.attribute}`} disabled={busy}
                                         aria-label={`Remove the pair ${item.attribute} = ${item.name}`}
                                         onClick={() => { void write(pairs.filter(other => other.attribute !== item.attribute)); }}>Delete</button></td>
                                 </tr>
@@ -151,20 +151,20 @@ function Pairs({ store, partId }: { store: ModelStore; partId: string }) {
                 <h4>Add a pair</h4>
                 <div className="v2-param-add">
                     <label className="v2-field"><span>Mine</span>
-                        <select data-help-topic="sysml-v2" data-testid="v2-param-mine" value={mine} onChange={event => setMine(event.target.value)}>
+                        <select data-help-topic="sysml-v2-design" data-testid="v2-param-mine" value={mine} onChange={event => setMine(event.target.value)}>
                             <option value="">Choose…</option>
                             {free.map(item => <option key={item.name} value={item.name}>{item.name}</option>)}
                         </select>
                     </label>
                     <span className="v2-param-equals" aria-hidden="true">=</span>
                     <label className="v2-field"><span>In the design</span>
-                        <select data-help-topic="sysml-v2" data-testid="v2-param-theirs" value={theirs} onChange={event => setTheirs(event.target.value)}>
+                        <select data-help-topic="sysml-v2-design" data-testid="v2-param-theirs" value={theirs} onChange={event => setTheirs(event.target.value)}>
                             <option value="">Choose…</option>
                             {open.map(item => <option key={item.name} value={item.name}>{label(item)}</option>)}
                         </select>
                     </label>
                     <label className="v2-field"><span>Direction</span>
-                        <select data-help-topic="sysml-v2" data-testid="v2-param-direction" value={direction} onChange={event => setWay(event.target.value as MappedValue['direction'])}>
+                        <select data-help-topic="sysml-v2-design" data-testid="v2-param-direction" value={direction} onChange={event => setWay(event.target.value as MappedValue['direction'])}>
                             <option value="fromDesign">{WAY.fromDesign}</option>
                             <option value="toDesign" disabled={!settable}>{WAY.toDesign}</option>
                         </select>
@@ -222,23 +222,23 @@ function NewParameter({ store, partId, taken, onDone }: { store: ModelStore; par
         else setError(store.getState().notice?.text ?? 'The model could not take the parameter. Correct the model text first, then try again.');
     };
     return (
-        <div className="v2-param-create" role="group" aria-label="New parameter" onKeyDown={event => { if (event.key === 'Escape') onDone(); if (event.key === 'Enter') void save(); }}>
+        <div data-help-topic="sysml-v2-design" className="v2-param-create" role="group" aria-label="New parameter" onKeyDown={event => { if (event.key === 'Escape') onDone(); if (event.key === 'Enter') void save(); }}>
             <label className="v2-field"><span>Name</span>
-                <input autoFocus data-help-topic="sysml-v2" data-testid="v2-param-new-name" spellCheck={false} value={name} onChange={event => setName(event.target.value)} />
+                <input autoFocus data-help-topic="sysml-v2-design" data-testid="v2-param-new-name" spellCheck={false} value={name} onChange={event => setName(event.target.value)} />
             </label>
             <label className="v2-field"><span>Kind</span>
-                <select data-help-topic="sysml-v2" data-testid="v2-param-new-type" value={type.label} onChange={event => {
+                <select data-help-topic="sysml-v2-design" data-testid="v2-param-new-type" value={type.label} onChange={event => {
                     const next = PARAMETER_TYPES.find(item => item.label === event.target.value)!;
                     setType(next);
                     setUnit(next.units[0]);
                 }}>{PARAMETER_TYPES.map(item => <option key={item.label}>{item.label}</option>)}</select>
             </label>
             <label className="v2-field"><span>Value (optional)</span>
-                <input data-help-topic="sysml-v2" data-testid="v2-param-new-value" inputMode="decimal" value={value} onChange={event => setValue(event.target.value)} />
+                <input data-help-topic="sysml-v2-design" data-testid="v2-param-new-value" inputMode="decimal" value={value} onChange={event => setValue(event.target.value)} />
             </label>
             {!!type.units.length && (
                 <label className="v2-field"><span>Unit</span>
-                    <select data-help-topic="sysml-v2" data-testid="v2-param-new-unit" value={unit} onChange={event => setUnit(event.target.value)}>
+                    <select data-help-topic="sysml-v2-design" data-testid="v2-param-new-unit" value={unit} onChange={event => setUnit(event.target.value)}>
                         {type.units.map(item => <option key={item}>{item}</option>)}
                     </select>
                 </label>

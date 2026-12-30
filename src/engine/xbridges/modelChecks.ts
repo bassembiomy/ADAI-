@@ -100,7 +100,8 @@ export function evaluateBlockParameters(b: XBlock): BlockParameterEvaluation {
 export const describeParameterProblem = (b: XBlock, p: ParameterProblem): string =>
   `Invalid setting in block '${nameOf(b)}': parameter '${p.param}' = ${fmt(p.raw)} - ${p.reason}`;
 
-const CONSTANT_INTEGER_RANGES: Readonly<Record<string, readonly [number, number]>> = {
+/** Smallest and largest value of the integer types. */
+export const INTEGER_RANGES: Readonly<Record<string, readonly [number, number]>> = {
   int8: [-128, 127], uint8: [0, 255], int16: [-32768, 32767], uint16: [0, 65535],
   int32: [-2147483648, 2147483647], uint32: [0, 4294967295],
 };
@@ -164,6 +165,9 @@ const OPTIONAL_INPUT_PORTS: Readonly<Record<string, readonly string[]>> = {
   ZERO_SEQUENCE_INJECTION: ['va', 'vb', 'vc'],
 };
 
+/** Blocks with the extra output `x`, their states. Simulink's blocks have no such port, so it may stay open. */
+const STATE_OUTPUT_TYPES = new Set(['STATE_SPACE', 'TRANSFER_FUNCTION', 'ZERO_POLE_GAIN', 'LAPLACE_TRANSFORM', 'DISCRETE_TRANSFER_FUNCTION']);
+
 /** A. Connectivity */
 export function checkConnectivity(blocks: XBlock[], conns: FlatConnection[]): ModelDiagnostic[] {
   const out: ModelDiagnostic[] = [];
@@ -181,7 +185,7 @@ export function checkConnectivity(blocks: XBlock[], conns: FlatConnection[]): Mo
       }
     }
     for (const p of b.outputs || []) {
-      if ((p.type as string) === 'measurement') continue;
+      if ((p.type as string) === 'measurement' || (p.id === 'x' && STATE_OUTPUT_TYPES.has(b.type))) continue;
       if (!used.has(`${b.id}.${p.id}`)) {
         out.push({
           severity: 'warning', code: 'UNCONNECTED_OUTPUT_PORT', blockIds: [b.id],
@@ -299,7 +303,7 @@ export function checkParameters(blocks: XBlock[]): ModelDiagnostic[] {
       }
       case 'Constant': {
         const outType = typeof p.output_type === 'string' ? p.output_type : 'auto';
-        const range = CONSTANT_INTEGER_RANGES[outType];
+        const range = INTEGER_RANGES[outType];
         const ev = evaluateParameter(p.value, { kind: 'numeric' });
         if (range && ev.ok && typeof ev.value !== 'string' && typeof ev.value !== 'boolean') {
           for (const x of ([ev.value] as unknown[]).flat(2) as number[]) {
@@ -334,10 +338,19 @@ export function checkParameters(blocks: XBlock[]): ModelDiagnostic[] {
         const den = asNumberArray(p.denominator);
         const okNum = checkCoefficients(b, 'numerator', num);
         const okDen = checkCoefficients(b, 'denominator', den);
-        if (okDen && den && den[0] === 0) {
+        const leadingZero = okDen && den !== null && den[0] === 0;
+        // Simulink runs a continuous transfer function: the leading zeros only lower the order of the denominator.
+        const lowered = leadingZero && b.type === 'TRANSFER_FUNCTION' && den.some((value) => value !== 0);
+        if (leadingZero && !lowered) {
           err(b, 'TF_DENOMINATOR_LEADING_ZERO', `Block '${nameOf(b)}': the leading denominator coefficient is 0; it must be non-zero.`);
-        } else if (okNum && okDen && num && den && num.length > den.length) {
-          err(b, 'TF_IMPROPER', `Transfer function '${nameOf(b)}' is improper: numerator order ${num.length - 1} exceeds denominator order ${den.length - 1}.`);
+        } else if (okNum && okDen && num && den) {
+          const order = (values: number[]): number => (lowered ? values.length - 1 - Math.max(0, values.findIndex((value) => value !== 0)) : values.length - 1);
+          if (order(num) > order(den)) {
+            err(b, 'TF_IMPROPER', `Transfer function '${nameOf(b)}' is improper: numerator order ${order(num)} exceeds denominator order ${order(den)}.`);
+          } else if (lowered) {
+            out.push({ severity: 'warning', code: 'TF_DENOMINATOR_REDUCED', blockIds: [b.id],
+              message: `Block '${nameOf(b)}': the leading denominator coefficient is 0; the zeros in front are ignored, so the order is ${order(den)}.` });
+          }
         }
         break;
       }
@@ -395,8 +408,11 @@ export function checkParameters(blocks: XBlock[]): ModelDiagnostic[] {
         }
         if (p.mode === 'PD' || p.mode === 'PID') {
           const N = Number(p.N);
-          if (!(Number.isFinite(N) && N > 0)) {
-            err(b, 'PID_FILTER_COEFFICIENT_INVALID', `Block '${nameOf(b)}': derivative filter coefficient N is ${fmt(p.N)}; it must be > 0.`);
+          if (!Number.isFinite(N)) {
+            err(b, 'PARAMETER_NOT_FINITE', `Block '${nameOf(b)}': derivative filter coefficient N is ${fmt(p.N)}; it must be finite.`);
+          } else if (N <= 0) {
+            out.push({ severity: 'warning', code: 'PID_FILTER_COEFFICIENT_INVALID', blockIds: [b.id],
+              message: `Block '${nameOf(b)}': derivative filter coefficient N is ${fmt(p.N)}; ${N === 0 ? 'the derivative term is always 0' : 'the derivative filter is unstable'}. Enter a value > 0.` });
           }
         }
         break;
@@ -406,6 +422,41 @@ export function checkParameters(blocks: XBlock[]): ModelDiagnostic[] {
         if (!(Number.isInteger(n) && n >= 0)) {
           err(b, 'DELAY_LENGTH_INVALID', `Block '${nameOf(b)}': delay length ${fmt(p.delay_length)} must be a non-negative integer (0 = direct feedthrough).`);
         }
+        break;
+      }
+      case 'RELAY': {
+        const on = Number(p.switchOn);
+        const off = Number(p.switchOff);
+        if (off > on) err(b, 'LIMITS_INVALID', `Block '${nameOf(b)}': the switch-off point ${fmt(off)} is greater than the switch-on point ${fmt(on)}.`);
+        break;
+      }
+      case 'Integrator':
+      case 'INTEGRATOR':
+      case 'INTEGRATOR_CONTINUOUS': {
+        const start = evaluateParameter(p.initialCondition ?? p.initial_condition ?? 0, { kind: 'numeric' });
+        const bad = start.ok ? ([start.value] as unknown[]).flat(Infinity).find(isNonFiniteNumber) : undefined;
+        if (bad !== undefined) err(b, 'PARAMETER_NOT_FINITE', `Block '${nameOf(b)}': the initial condition is ${fmt(bad)}; it must be finite.`);
+        if (p.limitOutput) {
+          const lows = [p.lowerLimit].flat(Infinity).map(Number);
+          const highs = [p.upperLimit].flat(Infinity).map(Number);
+          const count = Math.max(lows.length, highs.length);
+          for (let k = 0; k < count; k++) {
+            const low = lows.length === 1 ? lows[0] : lows[k];
+            const high = highs.length === 1 ? highs[0] : highs[k];
+            if (low >= high) {
+              err(b, 'LIMITS_INVALID', `Block '${nameOf(b)}': the lower limit ${fmt(low)} must be less than the upper limit ${fmt(high)}.`);
+              break;
+            }
+          }
+        }
+        break;
+      }
+      case 'SWITCH':
+      case 'WaveformGen':
+      case 'Step': {
+        const [param, name] = { SWITCH: ['threshold', 'threshold'], WaveformGen: ['freq', 'frequency'], Step: ['stepTime', 'step time'] }[b.type];
+        const value = evaluateParameter(p[param] ?? 0, { kind: 'number' });
+        if (value.ok && isNonFiniteNumber(value.value)) err(b, 'PARAMETER_NOT_FINITE', `Block '${nameOf(b)}': the ${name} is ${fmt(value.value)}; it must be finite.`);
         break;
       }
       case 'STATE_SPACE': {
@@ -423,6 +474,8 @@ export function checkParameters(blocks: XBlock[]): ModelDiagnostic[] {
         if (C.cols !== A.rows) problems.push(`C has ${C.cols} columns (A has ${A.rows})`);
         if (D.rows !== C.rows) problems.push(`D has ${D.rows} rows (C has ${C.rows})`);
         if (D.cols !== B.cols) problems.push(`D has ${D.cols} columns (B has ${B.cols})`);
+        const start = Array.isArray(p.x0) ? (p.x0 as unknown[]).flat(Infinity).length : 1;
+        if (start !== 1 && start !== A.rows) problems.push(`the initial condition has ${start} values (one, or one for each of the ${A.rows} rows of A)`);
         if (problems.length > 0) {
           err(b, 'STATE_SPACE_DIMENSION_MISMATCH', `State-space block '${nameOf(b)}' has inconsistent dimensions: ${problems.join('; ')}.`);
         }
@@ -435,11 +488,23 @@ export function checkParameters(blocks: XBlock[]): ModelDiagnostic[] {
   return out;
 }
 
+/** The smallest relative tolerance of a variable-step solver; Simulink raises a smaller one to this value. */
+export const MIN_RELATIVE_TOLERANCE = 128 * Number.EPSILON;
+export const effectiveRelativeTolerance = (tolerance: number): number => (tolerance > 0 && tolerance < MIN_RELATIVE_TOLERANCE ? MIN_RELATIVE_TOLERANCE : tolerance);
+const VARIABLE_STEP_SOLVERS = new Set(['ode45', 'ode23', 'ode23tb']);
+
+function checkTolerance(options: SolverOptions | null): ModelDiagnostic[] {
+  const tolerance = options?.relTol;
+  if (!options || !VARIABLE_STEP_SOLVERS.has(options.solver as string) || typeof tolerance !== 'number' || effectiveRelativeTolerance(tolerance) === tolerance) return [];
+  return [{ severity: 'warning', code: 'RELATIVE_TOLERANCE_RAISED', message: `The relative tolerance ${tolerance} is too small; the run uses ${MIN_RELATIVE_TOLERANCE}.` }];
+}
+
 /** All compile-time checks. */
 export function runModelChecks(blocks: XBlock[], conns: FlatConnection[], options: SolverOptions | null): ModelDiagnostic[] {
   return [
     ...checkConnectivity(blocks, conns),
     ...checkSampleTimes(blocks, conns, options),
     ...checkParameters(blocks),
+    ...checkTolerance(options),
   ];
 }

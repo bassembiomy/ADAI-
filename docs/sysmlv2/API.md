@@ -90,6 +90,17 @@ These belong to the `/adia/v1` routes that ADIA itself uses; they are not reacha
   are information only; without it none is reported.
 - A refused edit answers 422 with `error.code`, `error.message`, `error.reason` and `error.fix`.
 
+## Forms: every property of an element (ADIA's own routes)
+The panel, the dialogs and the menus know no notation; they ask the kernel. The contract with all fields and value shapes is
+`docs/superpowers/plans/2026-12-30-sysmlv2-model-without-text.md`, section 2.
+
+- `POST /adia/v1/form` with `files` and `id`, or `ownerId` and `kind` for an element still to be made: `sections` of `fields` with value, label, help,
+  whether it can be changed and why not, and `add`, the kinds the element can own with a reason where one is not possible yet.
+- `POST /adia/v1/choices` with `files`, the same element, `field` (a part of a composite with a dot, `trigger.type`) and `path`: what fits there, in groups.
+  Every `insert` is text the field takes.
+- `POST /adia/v1/edit`: `set` writes any field of the form; `create` takes `fields` and is one step or none; `copy`, `reorder`, `definitionFrom`.
+  A refusal names the field in `error.field`. A change that would bring a new error elsewhere is refused with `INVALID_MODEL`.
+
 ## Design link (ADIA's own routes)
 The model side is described in `DESIGN-LINK.md`.
 

@@ -95,7 +95,7 @@ export function useDiagrams(store: ModelStore, host: SysmlV2HostProps) {
             <div className="v2-popup-head"><strong>{choice.title}</strong></div>
             <div className="v2-popup-actions">
                 {choice.items.map((item, index) => (
-                    <button key={index} type="button" role="menuitem" data-help-topic="sysml-v2" onClick={() => { setChoice(null); item.run(); }}>{item.label}</button>
+                    <button key={index} type="button" role="menuitem" data-help-topic="sysml-v2-diagrams" onClick={() => { setChoice(null); item.run(); }}>{item.label}</button>
                 ))}
             </div>
         </Popup>

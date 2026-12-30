@@ -1,5 +1,7 @@
 /** Contract-shaped fake transport: it answers the routes the UI uses and records every edit op. */
 import { createKernelClient, type KernelTransport } from '../../client/kernelClient';
+import { basicForm, fakeChoices } from './fakeForm';
+import type { Form } from '../../kernel/formTestKit';
 import type { EditOp, KernelElement, KernelFile, KindInfo } from '../../client/types';
 
 export function element(id: string, type: string, name: string, extra: Partial<KernelElement> = {}): KernelElement {
@@ -23,7 +25,7 @@ export const KINDS: KindInfo[] = [
     kind('view', 'ViewUsage', 'view'), kind('connection', 'ConnectionUsage', 'connection', { needsEnds: true }),
 ];
 
-export function fakeKernel(options: { unavailable?: boolean; refuse?: string } = {}) {
+export function fakeKernel(options: { unavailable?: boolean; refuse?: string; form?: (id: string | null) => Form | undefined; /** Answers an edit instead of the fake. */ onEdit?: (op: any, body: any) => { status: number; body: any } | undefined } = {}) {
     let elements: KernelElement[] = [element('p', 'Package', 'Model')];
     const ops: EditOp[] = [];
     let next = 1;
@@ -36,9 +38,18 @@ export function fakeKernel(options: { unavailable?: boolean; refuse?: string } =
             if (route === '/adia/v1/kinds') return reply(200, KINDS);
             if (route === '/adia/v1/analyze') return reply(200, { elements, diagnostics: [] });
             if (route.startsWith('/adia/v1/library')) return reply(200, { elements: [] });
+            if (route === '/adia/v1/form') {
+                const id: string | null = body.id ?? null;
+                const found = elements.find(item => item.id === id);
+                const form = options.form?.(id) ?? (found ? basicForm(found) : basicForm(element('', 'Package', '')));
+                return reply(200, form);
+            }
+            if (route === '/adia/v1/choices') return reply(200, fakeChoices(body.field, body.path ?? []));
             if (route === '/adia/v1/edit') {
                 const op = body.op as EditOp;
                 ops.push(op);
+                const answer = options.onEdit?.(op, body);
+                if (answer) return reply(answer.status, answer.body);
                 if (op.type === 'delete' && !op.force) return reply(422, { error: { code: 'HAS_REFERENCES', message: 'Referenced elsewhere' }, references: ['Model::user'], diagnostics: [] });
                 if (options.refuse) return reply(422, { error: { code: 'SYNTAX', message: options.refuse }, diagnostics: [] });
                 const files: KernelFile[] = body.files;

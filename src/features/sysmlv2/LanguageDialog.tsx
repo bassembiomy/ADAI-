@@ -55,7 +55,7 @@ export const LanguageDialog: React.FC<LanguageDialogProps> = ({ onChoose, fallba
   };
 
   return createPortal(
-    <div className="fixed inset-0 z-[60] flex items-center justify-center pointer-events-none">
+    <div data-help-topic="getting-started" className="fixed inset-0 z-[60] flex items-center justify-center pointer-events-none">
       <div aria-hidden="true" className="absolute inset-0 bg-[var(--surface-canvas)] opacity-70" />
       <div
         ref={card}

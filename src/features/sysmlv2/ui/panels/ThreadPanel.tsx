@@ -148,7 +148,7 @@ export function ThreadPanel({ host, store }: PanelProps) {
     };
 
     return (
-        <div className="v2-thread" data-testid="v2-thread">
+        <div data-help-topic="sysml-v2" className="v2-thread" data-testid="v2-thread">
             <div className="v2-toolbar">
                 <label>Impact of{' '}
                     <select data-testid="v2-impact-element" value={target} onChange={event => { void analyze(event.target.value); }}>

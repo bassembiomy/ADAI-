@@ -9,6 +9,7 @@ import {
   type XBNumericFault,
   type XBNumericType,
 } from './xbNumeric';
+import { wrapInteger } from './xbIntegerSums';
 import { nextGaussianPair } from './xbDeterministicNoise';
 import { evaluateEkfVector, computeEkfJacobian } from './xbEkfExpressions';
 import {
@@ -445,6 +446,9 @@ const recordOperationFault = (
   }
 };
 
+/** SM_XB_Truth of the generated C: everything that is not equal to 0 is true, NaN included (Simulink R2026b). */
+const isTrue = (value: XBScalar): boolean => Boolean(value) || Number.isNaN(value);
+
 const shouldRecordFault = (
   runtime: XBRuntime,
   operation: XBSemanticOperation,
@@ -540,7 +544,7 @@ const relayOutputValue = (runtime: XBRuntime, operation: XBSemanticOperation): n
   const u = Number(signalValues(runtime, operation.inputSignalIds[0] ?? '')[0] ?? 0);
   const on = Number(parameter(operation, ['switchOn'], 1));
   const off = Number(parameter(operation, ['switchOff'], 0));
-  const currentOnPrev = Boolean((runtime.stateSlots[onSlot.id] ?? onSlot.initialValues)[0]);
+  const currentOnPrev = isTrue((runtime.stateSlots[onSlot.id] ?? onSlot.initialValues)[0]);
   const currentOn = u >= on || (currentOnPrev && u > off);
   const onValue = Number(parameter(operation, ['onValue'], 1));
   const offValue = Number(parameter(operation, ['offValue'], 0));
@@ -932,18 +936,18 @@ const evaluateDirectOperation = (
       return [[alpha], [A.add(halfAlpha, side)], [A.sub(halfAlpha, side)]];
     }
     case 'AND':
-      return [[inputs.every((input) => input.every(Boolean))]];
+      return [[inputs.every((input) => input.every(isTrue))]];
     case 'OR':
-      return [[inputs.some((input) => input.some(Boolean))]];
+      return [[inputs.some((input) => input.some(isTrue))]];
     case 'NOT':
-      return [unary(inputs[0] ?? [false], (value) => !value)];
+      return [unary(inputs[0] ?? [false], (value) => !isTrue(value))];
     case 'NAND':
-      return [[!inputs.every((input) => input.every(Boolean))]];
+      return [[!inputs.every((input) => input.every(isTrue))]];
     case 'NOR':
-      return [[!inputs.some((input) => input.some(Boolean))]];
+      return [[!inputs.some((input) => input.some(isTrue))]];
     case 'XOR': {
       const activeCount = inputs.reduce(
-        (count, input) => count + (input.some(Boolean) ? 1 : 0),
+        (count, input) => count + (input.some(isTrue) ? 1 : 0),
         0,
       );
       return [[activeCount % 2 === 1]];
@@ -989,7 +993,7 @@ const evaluateDirectOperation = (
       if (cond !== undefined) {
         if (thresholdParam !== undefined && thresholdParam !== null) {
           const threshold = Number(thresholdParam);
-          pass = Boolean(cond) && Number(cond) >= threshold;
+          pass = isTrue(cond) && Number(cond) >= threshold;
         } else {
           pass = typeof cond === 'boolean' ? cond : Number(cond) !== 0;
         }
@@ -1251,9 +1255,9 @@ const evaluateDirectOperation = (
       const h1Id = operation.inputSignalIds.find((id) => runtime.ir.signals[id]?.portId === 'h1') ?? operation.inputSignalIds[0];
       const h2Id = operation.inputSignalIds.find((id) => runtime.ir.signals[id]?.portId === 'h2') ?? operation.inputSignalIds[1];
       const h3Id = operation.inputSignalIds.find((id) => runtime.ir.signals[id]?.portId === 'h3') ?? operation.inputSignalIds[2];
-      const h1 = Boolean(inputs[0]?.[0] ?? (h1Id ? runtime.signals[h1Id]?.[0] : 0) ?? 0);
-      const h2 = Boolean(inputs[1]?.[0] ?? (h2Id ? runtime.signals[h2Id]?.[0] : 0) ?? 0);
-      const h3 = Boolean(inputs[2]?.[0] ?? (h3Id ? runtime.signals[h3Id]?.[0] : 0) ?? 0);
+      const h1 = isTrue(inputs[0]?.[0] ?? (h1Id ? runtime.signals[h1Id]?.[0] : 0) ?? 0);
+      const h2 = isTrue(inputs[1]?.[0] ?? (h2Id ? runtime.signals[h2Id]?.[0] : 0) ?? 0);
+      const h3 = isTrue(inputs[2]?.[0] ?? (h3Id ? runtime.signals[h3Id]?.[0] : 0) ?? 0);
       const hall = (h1 ? 4 : 0) | (h2 ? 2 : 0) | (h3 ? 1 : 0);
       let ah = 0, al = 0, bh = 0, bl = 0, ch = 0, cl = 0;
       if (hall === 5) { ah = 1; bl = 1; }      // 101: Sector 1 (AH, BL)
@@ -1753,7 +1757,7 @@ function writeStateOutputs(
     if (rngSlot && spareSlot && hasSpareSlot && outputId) {
       let state = Number((runtime.stateSlots[rngSlot.id] ?? rngSlot.initialValues)[0] ?? 0);
       let spare = Number((runtime.stateSlots[spareSlot.id] ?? spareSlot.initialValues)[0] ?? 0);
-      let hasSpare = Boolean((runtime.stateSlots[hasSpareSlot.id] ?? hasSpareSlot.initialValues)[0] ?? false);
+      let hasSpare = isTrue((runtime.stateSlots[hasSpareSlot.id] ?? hasSpareSlot.initialValues)[0] ?? false);
       let gaussian = 0;
       if (hasSpare) {
         gaussian = spare;
@@ -2231,7 +2235,7 @@ const statefulUpdate = (
     const u = Number(signalValues(runtime, operation.inputSignalIds[0] ?? '')[0] ?? 0);
     const on = Number(parameter(operation, ['switchOn'], 1));
     const off = Number(parameter(operation, ['switchOff'], 0));
-    const current_on_prev = Boolean((runtime.stateSlots[onSlot.id] ?? onSlot.initialValues)[0]);
+    const current_on_prev = isTrue((runtime.stateSlots[onSlot.id] ?? onSlot.initialValues)[0]);
     const current_on = u >= on || (current_on_prev && u > off);
     return { [onSlot.id]: [current_on] };
   }
@@ -2333,12 +2337,12 @@ const statefulUpdate = (
     const clkSigId = operation.inputSignalIds.find((id) => runtime.ir.signals[id]?.portId === 'clk') ?? operation.inputSignalIds[1];
     const rstSigId = operation.inputSignalIds.find((id) => runtime.ir.signals[id]?.portId === 'rst') ?? operation.inputSignalIds[2];
 
-    const d = dSigId ? Boolean(signalValues(runtime, dSigId)[0]) : false;
-    const clk = clkSigId ? Boolean(signalValues(runtime, clkSigId)[0]) : false;
-    const rst = rstSigId ? Boolean(signalValues(runtime, rstSigId)[0]) : false;
+    const d = dSigId ? isTrue(signalValues(runtime, dSigId)[0]) : false;
+    const clk = clkSigId ? isTrue(signalValues(runtime, clkSigId)[0]) : false;
+    const rst = rstSigId ? isTrue(signalValues(runtime, rstSigId)[0]) : false;
 
     const prevQ = Number((runtime.stateSlots[qSlot.id] ?? qSlot.initialValues)[0] ?? 0);
-    const prevLastClk = Boolean((runtime.stateSlots[lastClkSlot.id] ?? lastClkSlot.initialValues)[0] ?? false);
+    const prevLastClk = isTrue((runtime.stateSlots[lastClkSlot.id] ?? lastClkSlot.initialValues)[0] ?? false);
 
     const rising = !prevLastClk && clk;
     let nextQ = prevQ;
@@ -2368,13 +2372,13 @@ const statefulUpdate = (
     const clkSigId = operation.inputSignalIds.find((id) => runtime.ir.signals[id]?.portId === 'clk') ?? operation.inputSignalIds[2];
     const rstSigId = operation.inputSignalIds.find((id) => runtime.ir.signals[id]?.portId === 'rst') ?? operation.inputSignalIds[3];
 
-    const j = jSigId ? Boolean(signalValues(runtime, jSigId)[0]) : false;
-    const k = kSigId ? Boolean(signalValues(runtime, kSigId)[0]) : false;
-    const clk = clkSigId ? Boolean(signalValues(runtime, clkSigId)[0]) : false;
-    const rst = rstSigId ? Boolean(signalValues(runtime, rstSigId)[0]) : false;
+    const j = jSigId ? isTrue(signalValues(runtime, jSigId)[0]) : false;
+    const k = kSigId ? isTrue(signalValues(runtime, kSigId)[0]) : false;
+    const clk = clkSigId ? isTrue(signalValues(runtime, clkSigId)[0]) : false;
+    const rst = rstSigId ? isTrue(signalValues(runtime, rstSigId)[0]) : false;
 
     const prevQ = Number((runtime.stateSlots[qSlot.id] ?? qSlot.initialValues)[0] ?? 0);
-    const prevLastClk = Boolean((runtime.stateSlots[lastClkSlot.id] ?? lastClkSlot.initialValues)[0] ?? false);
+    const prevLastClk = isTrue((runtime.stateSlots[lastClkSlot.id] ?? lastClkSlot.initialValues)[0] ?? false);
 
     const rising = !prevLastClk && clk;
     let nextQ = prevQ;
@@ -2406,12 +2410,12 @@ const statefulUpdate = (
     const rstSigId = operation.inputSignalIds.find((id) => runtime.ir.signals[id]?.portId === 'rst') ?? operation.inputSignalIds[3];
 
     const data = dataSigId ? Number(signalValues(runtime, dataSigId)[0] ?? 0) : 0;
-    const clk = clkSigId ? Boolean(signalValues(runtime, clkSigId)[0]) : false;
-    const en = enSigId ? Boolean(signalValues(runtime, enSigId)[0]) : true;
-    const rst = rstSigId ? Boolean(signalValues(runtime, rstSigId)[0]) : false;
+    const clk = clkSigId ? isTrue(signalValues(runtime, clkSigId)[0]) : false;
+    const en = enSigId ? isTrue(signalValues(runtime, enSigId)[0]) : true;
+    const rst = rstSigId ? isTrue(signalValues(runtime, rstSigId)[0]) : false;
 
     const prevVal = Number((runtime.stateSlots[valSlot.id] ?? valSlot.initialValues)[0] ?? 0);
-    const prevLastClk = Boolean((runtime.stateSlots[lastClkSlot.id] ?? lastClkSlot.initialValues)[0] ?? false);
+    const prevLastClk = isTrue((runtime.stateSlots[lastClkSlot.id] ?? lastClkSlot.initialValues)[0] ?? false);
 
     const bitWidth = Number(operation.parameters.bitWidth ?? 8);
     const mask = bitWidth >= 32 ? 0xFFFFFFFF : ((1 << bitWidth) - 1);
@@ -2440,12 +2444,12 @@ const statefulUpdate = (
     const enSigId = operation.inputSignalIds.find((id) => runtime.ir.signals[id]?.portId === 'en') ?? operation.inputSignalIds[1];
     const rstSigId = operation.inputSignalIds.find((id) => runtime.ir.signals[id]?.portId === 'rst') ?? operation.inputSignalIds[2];
 
-    const clk = clkSigId ? Boolean(signalValues(runtime, clkSigId)[0]) : false;
-    const en = enSigId ? Boolean(signalValues(runtime, enSigId)[0]) : true;
-    const rst = rstSigId ? Boolean(signalValues(runtime, rstSigId)[0]) : false;
+    const clk = clkSigId ? isTrue(signalValues(runtime, clkSigId)[0]) : false;
+    const en = enSigId ? isTrue(signalValues(runtime, enSigId)[0]) : true;
+    const rst = rstSigId ? isTrue(signalValues(runtime, rstSigId)[0]) : false;
 
     const prevCount = Number((runtime.stateSlots[countSlot.id] ?? countSlot.initialValues)[0] ?? 0);
-    const prevLastClk = Boolean((runtime.stateSlots[lastClkSlot.id] ?? lastClkSlot.initialValues)[0] ?? false);
+    const prevLastClk = isTrue((runtime.stateSlots[lastClkSlot.id] ?? lastClkSlot.initialValues)[0] ?? false);
 
     const maxValue = Number(operation.parameters.maxValue ?? operation.parameters.max ?? 255);
     const initialVal = Number(operation.parameters.initialValue ?? operation.parameters.initial ?? 0);
@@ -2624,7 +2628,11 @@ const executeDirectOperations = (
     }
     const faultStart = faults.length;
     const snapshot = snapshotOperation(runtime, operation);
-    const outputs = evaluateDirectOperation(runtime, operation);
+    const direct = evaluateDirectOperation(runtime, operation);
+    const integerSum = operation.parameters.integerSum;
+    const outputs = typeof integerSum === 'string'
+      ? direct.map((values) => values.map((value) => wrapInteger(Number(value), integerSum)))
+      : direct;
     operation.outputSignalIds.forEach((signalId, index) => {
       writeSignal(
         runtime,

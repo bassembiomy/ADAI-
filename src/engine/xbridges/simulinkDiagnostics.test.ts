@@ -34,6 +34,8 @@ const compileCodes = (blocks: any[], conns: Conn[] = [], options?: any) => {
   return e.compile().filter((d) => d.severity === 'error').map((d) => d.code);
 };
 
+const compileWarnings = (blocks: any[]) => engineOf(blocks, []).compile().filter((d) => d.severity === 'warning').map((d) => d.code);
+
 const run = (blocks: any[], conns: Conn[], options: Record<string, unknown>) => {
   const e = engineOf(blocks, conns);
   Solvers.runFixedStep(e, { startTime: 0, stopTime: 1, fixedStep: 0.01, solver: 'ode4', ...options } as any);
@@ -128,9 +130,13 @@ describe('B. sample time and solver (s/z mixing)', () => {
 
 // ---------------------------------------------------------------------------------------------
 describe('C. parameter constraints (compile errors)', () => {
-  it('transfer function: leading denominator coefficient must be non-zero', () => {
-    expect(compileCodes([b('TRANSFER_FUNCTION', 'tf', { numerator: [1], denominator: [0, 1, 1] })]))
-      .toContain('TF_DENOMINATOR_LEADING_ZERO');
+  it('transfer function: a leading zero lowers the order of a continuous one, and is an error of a discrete one', () => {
+    // Simulink R2026b runs Transfer Fcn with the denominator [0 1] (adia_xb_errors.m, TfLeadingZero).
+    const lowered = [b('TRANSFER_FUNCTION', 'tf', { numerator: [1], denominator: [0, 1, 1] })];
+    expect(compileWarnings(lowered)).toContain('TF_DENOMINATOR_REDUCED');
+    expect(compileCodes(lowered)).toEqual([]);
+    expect(compileCodes([b('TRANSFER_FUNCTION', 'tf', { numerator: [1], denominator: [0, 0] })])).toContain('TF_DENOMINATOR_LEADING_ZERO');
+    expect(compileCodes([b('TRANSFER_FUNCTION', 'tf', { numerator: [1, 0, 0], denominator: [0, 1, 1] })])).toContain('TF_IMPROPER');
     expect(compileCodes([b('DISCRETE_TRANSFER_FUNCTION', 'dtf', { numerator: [1], denominator: [0, 1], sampleTime: 0.1 })]))
       .toContain('TF_DENOMINATOR_LEADING_ZERO');
   });
@@ -159,9 +165,11 @@ describe('C. parameter constraints (compile errors)', () => {
     expect(compileCodes([b('SATURATION', 's', { lowerLimit: -1, upperLimit: 1 })])).not.toContain('LIMITS_INVALID');
   });
 
-  it('PID: output limits ordered and derivative filter coefficient N > 0', () => {
+  it('PID: output limits ordered; a derivative filter coefficient N of 0 is a warning, as Simulink runs it, and NaN an error', () => {
     expect(compileCodes([b('PID_BASIC', 'p', { min: 5, max: -5 })])).toContain('LIMITS_INVALID');
-    expect(compileCodes([b('PID_CONTROLLER', 'p', { N: 0, mode: 'PID' })])).toContain('PID_FILTER_COEFFICIENT_INVALID');
+    expect(compileWarnings([b('PID_CONTROLLER', 'p', { N: 0, mode: 'PID' })])).toContain('PID_FILTER_COEFFICIENT_INVALID');
+    expect(compileCodes([b('PID_CONTROLLER', 'p', { N: 0, mode: 'PID' })])).toEqual([]);
+    expect(compileCodes([b('PID_CONTROLLER', 'p', { N: NaN, mode: 'PID' })])).toContain('PARAMETER_NOT_FINITE');
   });
 
   it('rate limiter: rising slew rate must be >= falling slew rate', () => {
@@ -214,15 +222,16 @@ describe('D. runtime math and logic', () => {
     }
   });
 
-  it('logical operator with a NaN input is an error (NaN cannot be converted to logical)', () => {
+  it('logical operator with a NaN input is a warning, and NaN counts as true (Simulink R2026b runs it without a message)', () => {
     const e = run(
       [b('Constant', 'a', { value: Number.NaN }), b('Constant', 'c', { value: 1 }), b('AND', 'and'), b('TERMINATOR', 't')],
       [['a', 'out', 'and', 'in1'], ['c', 'out', 'and', 'in2'], ['and', 'out', 't', 'u']],
       { stopTime: 0.05 },
     );
     const d = e.diagnostics.find((x) => x.code === 'LOGIC_NAN_INPUT');
-    expect(d?.severity).toBe('error');
+    expect(d?.severity).toBe('warning');
     expect(d?.blockIds).toEqual(['and']);
+    expect(e.getSignalValue('and', 'out')).toBe(true);
   });
 });
 

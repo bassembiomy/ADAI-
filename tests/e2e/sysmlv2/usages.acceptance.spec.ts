@@ -135,6 +135,7 @@ test('drag between symbols, drop from the tree, and the menu of a line', async (
   await expect(edges(page, 'composite')).toHaveCount(2);
   // The line knows its usage: composite becomes ref, and "defined by" can be taken away.
   await node(page, 'person').click();
+  await page.getByRole('button', { name: 'Characteristics' }).click();
   await expect(page.getByTestId('v2-field-ref')).not.toBeChecked();
   await lineMenu(page, 'composite');
   await page.getByTestId('v2-edge-ref').click();

@@ -115,7 +115,7 @@ export const FunctionCanvas = ({ item, onChange, onBeforeChange }: Props) => {
   const height = Math.max(420, ...item.junctions.map((entry) => entry.y + 120));
 
   return (
-    <div data-testid="function-canvas"
+    <div data-help-topic="sm-functions" data-testid="function-canvas"
       className="h-full w-full flex flex-col bg-[var(--surface-panel)] text-[var(--text-primary)]"
       onKeyDown={(event) => {
         const typing = event.target instanceof HTMLInputElement;

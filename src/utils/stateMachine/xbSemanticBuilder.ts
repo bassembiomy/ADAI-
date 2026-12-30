@@ -35,6 +35,7 @@ import { normalizePidParameters } from './xbPidContract';
 import { STATE_MACHINE_XB_TARGET_CAPABILITIES } from './smSemanticValidator';
 import { compileEkfVectorExpressions } from './xbEkfExpressions';
 import { alignRuntimeThreshold, convertTime } from './smTiming';
+import { INTEGER_TYPES, propagateSignalTypes } from './xbIntegerSums';
 import { flattenXBSubsystems } from './xbSubsystemFlattener';
 import { materializeXBControlPortDefaults } from './xbControlPortDefaults';
 
@@ -704,6 +705,17 @@ const deterministicExecutionOrder = (
     }
   }
   return order.length === nodes.length ? order : null;
+};
+
+/** The type as xbIntegerSums.ts names it. */
+const typeNameOf = (type: XBNumericType | null): string => {
+  if (type?.kind === 'fixed' && type.fractionLength === 0) {
+    const name = `${type.signed ? '' : 'u'}int${type.wordLength}`;
+    return INTEGER_TYPES[name] ? name : 'fixed point';
+  }
+  if (type === null || type.kind === 'fixed') return 'fixed point';
+  const precision = type.kind === 'float' ? type.precision : type.kind;
+  return precision === 'float64' ? 'double' : precision === 'float32' ? 'single' : precision;
 };
 
 const variableNumericType = (
@@ -1388,6 +1400,26 @@ export const buildXBSemanticModel = (
     for (const port of ports) portBySignalId.set(`${nodeId}:${port.id}`, port);
   }
 
+  // Sums of integers, found with the rule of the canvas; the interpreter and the generated C wrap them.
+  const { integerSums } = propagateSignalTypes(
+    input.model.nodes.map((node) => {
+      const ports = portsByNode.get(node.id) ?? [];
+      const idsOf = (direction: 'input' | 'output'): string[] => ports.filter((port) => port.direction === direction).map(({ id }) => id);
+      return { id: node.id, type: node.type, params: node.parameters as Readonly<Record<string, unknown>>, inputs: idsOf('input'), outputs: idsOf('output') };
+    }),
+    (block, port) => {
+      const source = sourceByInputSignalId.get(`${block}:${port}`);
+      return source === undefined ? undefined : [source.slice(0, source.indexOf(':')), source.slice(source.indexOf(':') + 1)];
+    },
+    (block, port) => {
+      const mapping = inputMappingBySignalId.get(`${block}:${port}`);
+      if (mapping !== undefined) return typeNameOf(variableNumericType(input.variables?.[mapping.smVarId]));
+      const node = nodeById.get(block);
+      const converted = node === undefined || portBySignalId.get(`${block}:${port}`)?.direction !== 'output' ? null : conversionOutputType(node);
+      return converted === null ? undefined : typeNameOf(converted);
+    },
+  );
+
   const resolvingTypes = new Set<string>();
   const resolvedTypes = new Map<string, XBNumericType>();
   const isConvertedDataOutput = (
@@ -1691,6 +1723,8 @@ export const buildXBSemanticModel = (
     const stateBoundary = stateBoundaryForNode(node, outputSignalIds, signals, diagnostics);
     const isStateful = stateBoundary !== null && stateBoundary.slots.length > 0;
     const clonedParams = cloneParameters(node.parameters);
+    const integerSum = integerSums.get(node.id);
+    if (integerSum !== undefined) clonedParams.integerSum = integerSum;
     if (node.type === 'SATURATION') {
       clonedParams.lowerLimit ??= clonedParams.lower ?? -1;
       clonedParams.upperLimit ??= clonedParams.upper ?? 1;

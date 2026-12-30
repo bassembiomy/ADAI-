@@ -3294,5 +3294,309 @@
     "status": "excluded",
     "reason": "ConstraintBlockEditor callback wiring delegates events into the rendered child component. Its controls are audited separately in src/components/sysml/ConstraintBlockEditor.tsx; this call site is not another standalone UI action.",
     "featureIds": []
+  },
+  {
+    "source": "src/App.tsx",
+    "signature": "LanguageDialog|onChoose:{chooseModelingLanguage}",
+    "id": "live:App:06b5b24b6858",
+    "status": "excluded",
+    "reason": "Callback passed to LanguageDialog. It is not a control itself: the controls that LanguageDialog draws have their own Help topic.",
+    "featureIds": []
+  },
+  {
+    "source": "src/App.tsx",
+    "signature": "LanguageSwitch|onSwitch:{switchModelingLanguage}",
+    "id": "live:App:5e44b79dcfa8",
+    "status": "excluded",
+    "reason": "Callback passed to LanguageSwitch. It is not a control itself: the controls that LanguageSwitch draws have their own Help topic.",
+    "featureIds": []
+  },
+  {
+    "source": "src/App.tsx",
+    "signature": "FunctionsPanel|onBeforeChange:{addToHistory}|onChange:{(chart)=>{setFunctions(chart.functions);setStates(chart.states);setTransitions(chart.transitions);}}|onOpen:{openFunction}|onRefuse:{(message)=>addError('error',message,'Workspace')}",
+    "id": "live:App:2c26ecfb8f9f",
+    "status": "excluded",
+    "reason": "Callback passed to FunctionsPanel. It is not a control itself: the controls that FunctionsPanel draws have their own Help topic.",
+    "featureIds": []
+  },
+  {
+    "source": "src/App.tsx",
+    "signature": "EnumTypesPanel|onBeforeChange:{addToHistory}|onChange:{(chart)=>{setEnumTypes(chart.enumTypes);setVariables(chart.variables);setStates(chart.states);setTransitions(chart.transitions);}}|onRefuse:{(message)=>addError('error',message,'Workspace')}",
+    "id": "live:App:927683f3ce3b",
+    "status": "excluded",
+    "reason": "Callback passed to EnumTypesPanel. It is not a control itself: the controls that EnumTypesPanel draws have their own Help topic.",
+    "featureIds": []
+  },
+  {
+    "source": "src/App.tsx",
+    "signature": "VariableSettings|onInitialValue:{(value)=>updateVariableInitValue(variable.id,value)}|onOverflowChange:{(policy)=>updateVariableOverflowPolicy(variable.id,policy)}|onSetting:{(key,value)=>updateVariableSetting(variable.id,key,value)}|onSize:{(size,base)=>updateVariableSize(variable.id,size,base)}|onTypeChange:{(choice)=>changeVariableType(variable.id,choice)}",
+    "id": "live:App:a10e2a0e5e43",
+    "status": "excluded",
+    "reason": "Callback passed to VariableSettings. It is not a control itself: the controls that VariableSettings draws have their own Help topic.",
+    "featureIds": []
+  },
+  {
+    "source": "src/App.tsx",
+    "signature": "LiteralSelect|onChange:{(value)=>updateVariableInitValue(variable.id,value)}",
+    "id": "live:App:74e858661a9b",
+    "status": "excluded",
+    "reason": "Callback passed to LiteralSelect. It is not a control itself: the controls that LiteralSelect draws have their own Help topic.",
+    "featureIds": []
+  },
+  {
+    "source": "src/App.tsx",
+    "signature": "LiteralSelect|onChange:{(value)=>updateVariableValue(variable.id,String(enumType.literals.find(literal=>`${enumType.name}.${literal.name}`===value)?.value??value))}",
+    "id": "live:App:736dbc473d7d",
+    "status": "excluded",
+    "reason": "Callback passed to LiteralSelect. It is not a control itself: the controls that LiteralSelect draws have their own Help topic.",
+    "featureIds": []
+  },
+  {
+    "source": "src/App.tsx",
+    "signature": "UseCaseWorkspace|onCreateScenario:{createSequenceDiagramForUseCase}|onExecute:{handleExecuteSysmlCommand}|onNavigate:{(elementId)=>{//Ausecaseopensitsscenario/diagram,achooser,oritsSpecification(Cameo).if(canonicalSysmlRepository.useCases?.[elementId]){drillDownSymbol(elementId);return;}if(!openCanvasSymbolDiagram(elementId))setSelectedIds([elementId]);}}|onSelect:{setSelectedIds}",
+    "id": "live:App:48a10704d3a4",
+    "status": "excluded",
+    "reason": "Callback passed to UseCaseWorkspace. It is not a control itself: the controls that UseCaseWorkspace draws have their own Help topic.",
+    "featureIds": []
+  },
+  {
+    "source": "src/App.tsx",
+    "signature": "SysmlPropertyPanel|onExecuteCommand:{dispatchInspectorCommand}|onGenerateReport:{generateViewReport}",
+    "id": "live:App:a02ce1af2e4f",
+    "status": "excluded",
+    "reason": "Callback passed to SysmlPropertyPanel. It is not a control itself: the controls that SysmlPropertyPanel draws have their own Help topic.",
+    "featureIds": []
+  },
+  {
+    "source": "src/App.tsx",
+    "signature": "ViewContentPanel|onOpenDiagram:{(diagramId)=>{openExactDiagramById(diagramId);}}",
+    "id": "live:App:d413f699552a",
+    "status": "excluded",
+    "reason": "Callback passed to ViewContentPanel. It is not a control itself: the controls that ViewContentPanel draws have their own Help topic.",
+    "featureIds": []
+  },
+  {
+    "source": "src/App.tsx",
+    "signature": "CodeGenerationDialog|onClose:{()=>setShowCodegenDialog(false)}|onTestResults:{content=>setGeneratedFiles(prev=>[...prev.filter(f=>f.name!==RESULTS_FILE),{name:RESULTS_FILE,content}])}",
+    "id": "live:App:d1fdd5c80dcd",
+    "status": "excluded",
+    "reason": "Callback passed to CodeGenerationDialog. It is not a control itself: the controls that CodeGenerationDialog draws have their own Help topic.",
+    "featureIds": []
+  },
+  {
+    "source": "src/App.tsx",
+    "signature": "SysmlV2ReportDialog|onClose:{()=>{setShowReportDialog(false);setReportViewIds(undefined);}}|onReport:{(html,projectName)=>{setReportViewIds(undefined);setGlobalReportData({html,projectName,projectFilePath:activeProjectPath});setShowGlobalReportPreview(true);setShowReportDialog(false);}}",
+    "id": "live:App:17351f3460e2",
+    "status": "excluded",
+    "reason": "Callback passed to SysmlV2ReportDialog. It is not a control itself: the controls that SysmlV2ReportDialog draws have their own Help topic.",
+    "featureIds": []
+  },
+  {
+    "source": "src/App.tsx",
+    "signature": "WorkspaceFileDialog|onChangeLanguage:{isProjectEmptyAndUnsaved()?()=>{setShowWorkspaceFileDialog(false);setLanguageKnown(false);}:undefined}|onClose:{()=>setShowWorkspaceFileDialog(false)}|onCreateFile:{createNewFile}|onCreateProject:{(name,language)=>{setShowWorkspaceFileDialog(false);constnewUrl=`${window.location.origin}${window.location.pathname}?projectName=${encodeURIComponent(name)}${language==='sysml-v2'?'&lang=sysml-v2':''}`;window.open(newUrl,'_blank');}}|onDeleteFile:{(id)=>{setWorkspaceFiles(prev=>prev.filter(f=>f.id!==id));setOpenTabIds(prev=>prev.filter(tid=>tid!==id));}}|onImportFile:{handleImportFile}|onOpenFile:{openFileInTab}|onValidationError:{setImportValidationError}",
+    "id": "live:App:d726de0a176e",
+    "status": "excluded",
+    "reason": "Callback passed to WorkspaceFileDialog. It is not a control itself: the controls that WorkspaceFileDialog draws have their own Help topic.",
+    "featureIds": []
+  },
+  {
+    "source": "src/components/help/HelpModal.tsx",
+    "signature": "Breadcrumb|onHome:{()=>showLanding(HOME)}",
+    "id": "live:HelpModal:9233c60a7c3b",
+    "status": "excluded",
+    "reason": "Callback passed to Breadcrumb. It is not a control itself: the controls that Breadcrumb draws have their own Help topic.",
+    "featureIds": []
+  },
+  {
+    "source": "src/components/statemachine/ArraySettings.tsx",
+    "signature": "DraftField|onCommit:{(text)=>onSize(parseSizeText(text)??undefined,base.current??variable)}|onStart:{()=>{base.current={initialValue:variable.initialValue,size:variable.size};}}",
+    "id": "live:ArraySettings:41c41da616f2",
+    "status": "excluded",
+    "reason": "Callback passed to DraftField. It is not a control itself: the controls that DraftField draws have their own Help topic.",
+    "featureIds": []
+  },
+  {
+    "source": "src/components/statemachine/ArraySettings.tsx",
+    "signature": "DraftField|onCommit:{onInitialValue}",
+    "id": "live:ArraySettings:9feb33c0b5f1",
+    "status": "excluded",
+    "reason": "Callback passed to DraftField. It is not a control itself: the controls that DraftField draws have their own Help topic.",
+    "featureIds": []
+  },
+  {
+    "source": "src/components/statemachine/ArraySettings.tsx",
+    "signature": "DraftField|onCommit:{(next)=>onInitialValue(withElement(variable,at,next.trim()))}",
+    "id": "live:ArraySettings:a0af13604dc3",
+    "status": "excluded",
+    "reason": "Callback passed to DraftField. It is not a control itself: the controls that DraftField draws have their own Help topic.",
+    "featureIds": []
+  },
+  {
+    "source": "src/components/statemachine/VariableSettings.tsx",
+    "signature": "select|onChange:{(event)=>onChange(event.target.value)}",
+    "id": "live:VariableSettings:e5204db35eab",
+    "status": "excluded",
+    "reason": "Shared selector: the panel that uses it passes the Help feature of its control.",
+    "featureIds": []
+  },
+  {
+    "source": "src/components/sysml/CommitOnBlurInput.tsx",
+    "signature": "Component|onBlur:{(event:React.FocusEvent<Field>)=>{commit();onBlur?.(eventasReact.FocusEvent<HTMLInputElement>);}}|onChange:{(event:React.ChangeEvent<Field>)=>setBoth(event.target.value)}|onKeyDown:{(event:React.KeyboardEvent<Field>)=>{if(event.key==='Escape'){setBoth(null);}elseif(event.key==='Enter'&&(!multiline||event.ctrlKey||event.metaKey)){event.preventDefault();commit();}onKeyDown?.(eventasReact.KeyboardEvent<HTMLInputElement>);}}",
+    "id": "live:CommitOnBlurInput:2762031fe148",
+    "status": "excluded",
+    "reason": "Callback passed to Component. It is not a control itself: the controls that Component draws have their own Help topic.",
+    "featureIds": []
+  },
+  {
+    "source": "src/components/sysml/SysmlPropertyPanel.tsx",
+    "signature": "PropertyFieldRow|onCommit:{(val)=>{if(field.validate){constverdict=field.validate(val);if(!verdict.valid)return{committed:false,message:verdict.message??`${field.label}isnotvalid.`};}if(field.toCommand&&onExecuteCommand){constoutcome=onExecuteCommand(field.toCommand(val));if(outcome&&outcome.committed===false)returnoutcome;}return{committed:true};}}",
+    "id": "live:SysmlPropertyPanel:423cb1698924",
+    "status": "excluded",
+    "reason": "Callback passed to PropertyFieldRow. It is not a control itself: the controls that PropertyFieldRow draws have their own Help topic.",
+    "featureIds": []
+  },
+  {
+    "source": "src/components/sysml/SysmlPropertyPanel.tsx",
+    "signature": "ViewExposePicker|onApply:{(ids)=>{setPickerOpen(false);setLocalVal(ids);onCommit(ids);}}|onCancel:{()=>setPickerOpen(false)}",
+    "id": "live:SysmlPropertyPanel:cd1f7536a925",
+    "status": "excluded",
+    "reason": "Callback passed to ViewExposePicker. It is not a control itself: the controls that ViewExposePicker draws have their own Help topic.",
+    "featureIds": []
+  },
+  {
+    "source": "src/features/sysmlv2/design/DesignViews.tsx",
+    "signature": "AllowDialog|onClose:{()=>setAllowing(null)}",
+    "id": "live:DesignViews:efb68ff237d8",
+    "status": "excluded",
+    "reason": "Callback passed to AllowDialog. It is not a control itself: the controls that AllowDialog draws have their own Help topic.",
+    "featureIds": []
+  },
+  {
+    "source": "src/features/sysmlv2/design/DesignViews.tsx",
+    "signature": "DesignDialog|onClose:{()=>setEditing(null)}",
+    "id": "live:DesignViews:85147ff99d64",
+    "status": "excluded",
+    "reason": "Callback passed to DesignDialog. It is not a control itself: the controls that DesignDialog draws have their own Help topic.",
+    "featureIds": []
+  },
+  {
+    "source": "src/features/sysmlv2/design/DesignViews.tsx",
+    "signature": "DesignDialog|onClose:{()=>setEditing(false)}",
+    "id": "live:DesignViews:1008260321cc",
+    "status": "excluded",
+    "reason": "Callback passed to DesignDialog. It is not a control itself: the controls that DesignDialog draws have their own Help topic.",
+    "featureIds": []
+  },
+  {
+    "source": "src/features/sysmlv2/design/ParametersPanel.tsx",
+    "signature": "DesignDialog|onClose:{()=>setLinking(false)}",
+    "id": "live:ParametersPanel:804a9ab9c633",
+    "status": "excluded",
+    "reason": "Callback passed to DesignDialog. It is not a control itself: the controls that DesignDialog draws have their own Help topic.",
+    "featureIds": []
+  },
+  {
+    "source": "src/features/sysmlv2/design/ParametersPanel.tsx",
+    "signature": "UnitField|onChange:{setUnit}",
+    "id": "live:ParametersPanel:5835ca1c3c5e",
+    "status": "excluded",
+    "reason": "Callback passed to UnitField. It is not a control itself: the controls that UnitField draws have their own Help topic.",
+    "featureIds": []
+  },
+  {
+    "source": "src/features/sysmlv2/design/ParametersPanel.tsx",
+    "signature": "NewParameter|onDone:{name=>{setCreating(false);if(name){setMine(name);setError('');}}}",
+    "id": "live:ParametersPanel:f146a494b7e0",
+    "status": "excluded",
+    "reason": "Callback passed to NewParameter. It is not a control itself: the controls that NewParameter draws have their own Help topic.",
+    "featureIds": []
+  },
+  {
+    "source": "src/features/sysmlv2/design/ParametersPanel.tsx",
+    "signature": "AllowDialog|onAllowed:{change=>{if(change)voidpair(asking);elsesetError(`Notadded:\"${asking.attribute}\"goesintothedesign,andADIAwasnotallowedtochangeit.`);}}|onClose:{()=>setAsking(null)}",
+    "id": "live:ParametersPanel:ad6aad08de2a",
+    "status": "excluded",
+    "reason": "Callback passed to AllowDialog. It is not a control itself: the controls that AllowDialog draws have their own Help topic.",
+    "featureIds": []
+  },
+  {
+    "source": "src/features/sysmlv2/ui/ElementMenu.tsx",
+    "signature": "Popup|onClose:{onClose}",
+    "id": "live:ElementMenu:da3f77bd1964",
+    "status": "excluded",
+    "reason": "Callback passed to Popup. It is not a control itself: the controls that Popup draws have their own Help topic.",
+    "featureIds": []
+  },
+  {
+    "source": "src/features/sysmlv2/ui/ElementMenu.tsx",
+    "signature": "ElementPicker|onPick:{kind=>{onClose();onPick(kind);}}",
+    "id": "live:ElementMenu:760d75766451",
+    "status": "excluded",
+    "reason": "Callback passed to ElementPicker. It is not a control itself: the controls that ElementPicker draws have their own Help topic.",
+    "featureIds": []
+  },
+  {
+    "source": "src/features/sysmlv2/ui/ElementMenu.tsx",
+    "signature": "Actions|onClose:{onClose}",
+    "id": "live:ElementMenu:5d47b1ea119b",
+    "status": "excluded",
+    "reason": "Callback passed to Actions. It is not a control itself: the controls that Actions draws have their own Help topic.",
+    "featureIds": []
+  },
+  {
+    "source": "src/features/sysmlv2/ui/RelateDialog.tsx",
+    "signature": "CreateDialog|onClose:{onClose}|onCreated:{onCreated??(id=>{voidshowCreated(store,id);})}",
+    "id": "live:RelateDialog:5bff633f2b60",
+    "status": "excluded",
+    "reason": "Callback passed to CreateDialog. It is not a control itself: the controls that CreateDialog draws have their own Help topic.",
+    "featureIds": []
+  },
+  {
+    "source": "src/features/sysmlv2/ui/RelateDialog.tsx",
+    "signature": "AskUsage|onClose:{onClose}",
+    "id": "live:RelateDialog:ff468c042986",
+    "status": "excluded",
+    "reason": "Callback passed to AskUsage. It is not a control itself: the controls that AskUsage draws have their own Help topic.",
+    "featureIds": []
+  },
+  {
+    "source": "src/features/sysmlv2/ui/diagrams/Canvas.tsx",
+    "signature": "ReactFlow|onConnect:{(connection:Connection)=>onConnect(connection.source,connection.target,connection.sourceHandle,connection.targetHandle)}|onEdgeClick:{(_,edge)=>{setActiveLine(edge.id);constid=edgeOf(edge.id)?.elementId;if(id)onSelect(id);}}|onEdgeContextMenu:{(event,edge)=>{constdrawn=edgeOf(edge.id);if(!drawn||!onEdgeMenu)return;event.preventDefault();setActiveLine(edge.id);constline=edge.type==='line'?edge.dataasunknownasLineData:null;onEdgeMenu(drawn,{x:event.clientX,y:event.clientY},line&&{ends:line.ends,points:line.points,entry:line.entry,save:entry=>form(edge.id,entry)});}}|onInit:{instance=>{flow.current=instanceasunknownasReactFlowInstance;onFlow?.(flow.current);setReady(true);}}|onNodeClick:{(_,node)=>{setActiveLine(null);onSelect(elementOf(node));}}|onNodeContextMenu:{(event,node)=>{constid=elementOf(node);if(!id||!onNodeMenu)return;event.preventDefault();onNodeMenu(id,{x:event.clientX,y:event.clientY});}}|onNodeDoubleClick:{(event,node)=>{constid=elementOf(node);if(id)onOpen(id,{x:event.clientX,y:event.clientY});}}|onNodeDragStart:{(_,node)=>setDragged(node.id)}|onNodeDragStop:{(_,node)=>{setDragged(null);onMove(node.id,{x:Math.round(node.position.x),y:Math.round(node.position.y)});}}|onNodesChange:{(changes:NodeChange[])=>setNodes(current=>applyNodeChanges(changes,current))}|onPaneClick:{()=>{setActiveLine(null);onSelect(null);}}",
+    "id": "live:Canvas:77f230927d42",
+    "status": "excluded",
+    "reason": "Callback passed to ReactFlow. It is not a control itself: the controls that ReactFlow draws have their own Help topic.",
+    "featureIds": []
+  },
+  {
+    "source": "src/features/sysmlv2/ui/diagrams/DiagramView.tsx",
+    "signature": "SequenceView|onMenu:{(id,at)=>setMenu({...at,elementId:id})}|onMessage:{sendMessage}",
+    "id": "live:DiagramView:c3160d04dd45",
+    "status": "excluded",
+    "reason": "Callback passed to SequenceView. It is not a control itself: the controls that SequenceView draws have their own Help topic.",
+    "featureIds": []
+  },
+  {
+    "source": "src/features/sysmlv2/ui/diagrams/DiagramView.tsx",
+    "signature": "Canvas|onConnect:{connect}|onEdgeMenu:{(edge,at,line)=>{if(edge.elementId)store.select(edge.elementId);setMenu({...at,edge,line});}}|onFlow:{instance=>{flow.current=instance;}}|onLayout:{relayout}|onMove:{move}|onNodeMenu:{chart?undefined:(id,at)=>{store.select(id);setMenu({...at,elementId:id});}}|onOpen:{open}|onSelect:{select}|onShown:{store.shown}",
+    "id": "live:DiagramView:d475b1448bfd",
+    "status": "excluded",
+    "reason": "Callback passed to Canvas. It is not a control itself: the controls that Canvas draws have their own Help topic.",
+    "featureIds": []
+  },
+  {
+    "source": "src/features/sysmlv2/ui/diagrams/useDiagrams.tsx",
+    "signature": "Popup|onClose:{()=>setChoice(null)}",
+    "id": "live:useDiagrams:e600c24b1525",
+    "status": "excluded",
+    "reason": "Callback passed to Popup. It is not a control itself: the controls that Popup draws have their own Help topic.",
+    "featureIds": []
+  },
+  {
+    "source": "src/features/sysmlv2/ui/panels/ProblemsPanel.tsx",
+    "signature": "Fixes|onApply:{()=>list.current?.focus()}",
+    "id": "live:ProblemsPanel:9f92dfeeec9c",
+    "status": "excluded",
+    "reason": "Callback passed to Fixes. It is not a control itself: the controls that Fixes draws have their own Help topic.",
+    "featureIds": []
   }
 ]

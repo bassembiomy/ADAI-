@@ -172,6 +172,8 @@ const CUSTOM: Record<string, Spec> = {
   DFlipFlop: custom('DFlipFlop', {}, { d: { amp: 0.5, offset: 0.5, freq: 0.7, type: 'Square' }, clk, rst: 0 }),
   JKFlipFlop: custom('JKFlipFlop', {}, { j: { amp: 0.5, offset: 0.5, freq: 0.7, type: 'Square' }, k: { amp: 0.5, offset: 0.5, freq: 1.3, type: 'Square' }, clk, rst: 0 }),
   Register: custom('Register', {}, { in: 'sine', clk, en: 1, rst: 0 }),
+  // With the default inertia the motor diverges at this step size, and a derivative that is not finite ends the run.
+  AC_MOTOR_PID_CONTROL: custom('AC_MOTOR_PID_CONTROL', { J: 10 }, { w_ref: 'sine', tl: 0 }),
   RELAY: custom('RELAY', {}, { u: { amp: 5, offset: 0, freq: 1 } }),
   PT_AMT_CONTROLLER: custom('PT_AMT_CONTROLLER', {}, { AccelPdl: { amp: 40, offset: 50, freq: 1 }, VehSpd: { amp: 15, offset: 15, freq: 0.7 } }),
   PT_DCT_CONTROLLER: custom('PT_DCT_CONTROLLER', {}, { AccelPdl: { amp: 40, offset: 50, freq: 1 }, VehSpd: { amp: 15, offset: 15, freq: 0.7 } }),
@@ -283,11 +285,10 @@ const allVariants = () => (variants ??= (async () => ({
 const PIN_BLOCKS: Record<string, string[]> = {
   'XBV-400': ['AIR_FRYER_LEARNING_MODEL', 'DISCRETE_TRANSFER_FUNCTION', 'INTEGRATOR_DISCRETE', 'UNIT_DELAY'],
 };
-// The json10 / json7 lists are a documented characterisation, not a pin: the real client and worker use structured clone (clone10 / clone7),
-// which keeps -Infinity / NaN; only a JSON round trip turns the sentinels of AC_INDUCTION_MOTOR and AC_MOTOR_PID_CONTROL into null.
+// JSON would turn NaN and infinite states into null, but a run with such a derivative ends, so no state of these runs holds them.
 const EXPECTED: Record<Variant, string[]> = {
-  json10: ['AC_INDUCTION_MOTOR', 'AC_MOTOR_PID_CONTROL'],
-  json7: ['AC_MOTOR_PID_CONTROL'],
+  json10: [],
+  json7: [],
   clone10: [],
   clone7: [], // XBV-400 acceptance (WP-21 batch W1)
 };

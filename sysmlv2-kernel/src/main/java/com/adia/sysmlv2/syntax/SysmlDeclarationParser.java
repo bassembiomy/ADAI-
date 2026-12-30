@@ -19,10 +19,10 @@ abstract class SysmlDeclarationParser extends NamespaceParser {
 
 	/** A declaration that may instead reference an existing feature, as in 'perform a.b'. */
 	protected void referenceOrDeclaration(Element e, String keyword) {
-		if (keyword != null && accept(keyword)) {
+		if (keyword != null && accept(e, keyword, "keyword")) {
 			usageDeclaration(e);
 		} else {
-			e.references.add(featureReference());
+			referenceTo(e);
 			specializationPart(e);
 		}
 	}
@@ -62,6 +62,7 @@ abstract class SysmlDeclarationParser extends NamespaceParser {
 	}
 
 	protected Element.End connectorEnd(Element e, String role) {
+		int from = peek().start();
 		Element.Multiplicity multiplicity = at("[") ? multiplicity() : null;
 		String name = null;
 		if (atName() && (peek(1).is("::>") || peek(1).is("references"))) {
@@ -71,21 +72,28 @@ abstract class SysmlDeclarationParser extends NamespaceParser {
 		Element.End end = addEnd(e, role, featureReference());
 		end.name = name;
 		end.multiplicity = multiplicity == null && at("[") ? multiplicity() : multiplicity;
+		end.start = from;
+		end.end = lastEnd();
 		return end;
 	}
 
 	protected void binaryEnds(Element e, String separator) {
+		int from = peek().start();
 		connectorEnd(e, "source");
-		expect(separator);
+		if (separator.equals("to")) expect(e, separator, "to");
+		else expect(separator);
 		connectorEnd(e, "target");
+		e.mark("ends", from, lastEnd());
 	}
 
 	/** 'connect a to b' or 'connect (a, b, c)'. */
 	protected void connectorPart(Element e) {
-		if (accept("(")) {
+		if (at("(")) {
+			int from = next().start();
 			do connectorEnd(e, "end");
 			while (accept(","));
 			expect(")");
+			e.mark("ends", from, lastEnd());
 		} else {
 			binaryEnds(e, "to");
 		}

@@ -5,7 +5,7 @@ import type { ModelStore } from './store';
 import { displayName, quoteName, referenceName, resolveTypeName, typingSuffix } from './model';
 import { elementKeyword, notationFor } from './notation/notation';
 import { CreateDialog } from './CreateDialog';
-import { Refusal } from './Problems';
+import { Refusal, useNoticeSlot } from './Problems';
 import { exposeOnView, showCreated } from './diagrams/onView';
 import { viewKindOf } from './diagrams/projection';
 import { isCreation, relationOptions, type RelationOption } from './diagrams/relations';
@@ -52,6 +52,7 @@ export function RelateDialog({ store, sourceId, onClose }: { store: ModelStore; 
     const [target, setTarget] = useState('');
     const [asking, setAsking] = useState<RelationOption | null>(null);
     const [failed, setFailed] = useState(false);
+    useNoticeSlot(store, 3);
 
     /** Relationship → element at the other end → what it does. */
     const offers = useMemo(() => {
@@ -84,7 +85,7 @@ export function RelateDialog({ store, sourceId, onClose }: { store: ModelStore; 
     const notice = store.getState().notice;
 
     return (
-        <div className="v2-modal" role="dialog" aria-modal="true" aria-label="New relationship" data-testid="v2-relate-dialog"
+        <div data-help-topic="sysml-v2-diagrams" className="v2-modal" role="dialog" aria-modal="true" aria-label="New relationship" data-testid="v2-relate-dialog"
             onKeyDown={event => { if (event.key === 'Escape') onClose(); }}>
             <form className="v2-modal-card ui-card" onSubmit={event => { event.preventDefault(); void run(); }}>
                 <strong>New relationship from «{elementKeyword(source)}» {displayName(source, byId)}</strong>

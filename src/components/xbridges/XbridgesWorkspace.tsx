@@ -3752,7 +3752,7 @@ export const XbridgesWorkspace: React.FC<{
                   value={solverOptionTexts.extrapolationOrder}
                   onChange={e => setSolverOptionText('extrapolationOrder', e.target.value)}
                   disabled={activeSimulating}
-                  title={invalidOptionKeys.includes('extrapolationOrder') ? 'Extrapolation order must be an integer of 1 or more' : 'Extrapolation order of ode14x (integer, default 4)'}
+                  title={invalidOptionKeys.includes('extrapolationOrder') ? 'Extrapolation order must be 1, 2, 3 or 4' : 'Extrapolation order of ode14x (1 to 4, default 4)'}
                   aria-invalid={invalidOptionKeys.includes('extrapolationOrder')}
                   className={`w-20 bg-[#0a0a0a] border rounded-xl px-3 py-1.5 text-[10px] font-mono font-bold text-[#e0e0e0] focus:outline-none transition-all hover:bg-[#222] disabled:opacity-50 ${invalidOptionKeys.includes('extrapolationOrder') ? 'border-red-500 focus:border-red-500' : 'border-[#333] focus:border-emerald-500'}`}
                 />

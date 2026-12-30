@@ -470,11 +470,12 @@ describe.skipIf(!existsSync(kernelJar))('review findings against the real kernel
         click('v2-create-connection');
         const car = [...owner().options].find(o => o.textContent!.endsWith('car'))!;
         fireEvent.change(owner(), { target: { value: car.value } });
+        await enabled('v2-create-source');
         const ends = [...(screen.getByTestId('v2-create-source') as HTMLSelectElement).options].map(o => o.value).filter(Boolean);
         expect(ends.slice(0, 4)).toEqual(['bat', 'bat.out1', 'motor', 'motor.inp']);
+        // Neither a package nor a definition can be joined.
         expect(ends).not.toContain('M');
-        expect(ends).toContain('M::car');
-        expect(ends.indexOf('M::car')).toBeLessThan(ends.indexOf('M::Battery'));
+        expect(ends).not.toContain('M::Battery');
     }, 60_000);
 
     it('types the measured attribute like the requirement attribute and names the unit', async () => {

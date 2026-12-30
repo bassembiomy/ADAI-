@@ -4,7 +4,7 @@
  */
 import type { AnalyzeResult, KernelElement, KernelFile } from '../client/types';
 import type { ModelStore } from '../ui/store';
-import { appendedBody, displayName, isLibraryPath, isPackage, isReadOnly, quoteName, userFiles } from '../ui/model';
+import { displayName, isLibraryPath, isPackage, isReadOnly, quoteName, userFiles } from '../ui/model';
 import { newErrors, problemKey } from '../ui/problemList';
 import type { Library, LibraryRef, ShelfClient } from './shelfClient';
 
@@ -146,7 +146,10 @@ export async function newLibrary(store: ModelStore, name: string) {
     if ((await ownRootNames(store)).has(name) || usedLibraries(base).some(library => library.name === name)) {
         throw new Error(`The model already has a package "${name}".`);
     }
-    await apply(store, base, [...base, { path: freePath(`${fileName(name)}.sysml`, base), text: `library package ${quoteName(name)} {\n}\n` }]);
+    const path = freePath(`${fileName(name)}.sysml`, base);
+    const added = await store.client.edit(base, { type: 'addFile', path });
+    const made = await store.client.edit(added.files, { type: 'create', ownerId: null, file: path, kind: 'library-package', name });
+    await apply(store, base, made.files);
 }
 
 /** Where imports go unless another package is chosen. */
@@ -168,10 +171,8 @@ export async function importLibrary(store: ModelStore, name: string, intoId?: st
     const { files } = store.getState();
     const into = (intoId ? byId.get(intoId) : undefined) ?? rootPackages(files, elements, byId)[0] ?? null;
     if (isImported(name, into, elements, byId)) return;
-    const statement = `private import ${quoteName(name)}::*;`;
-    const first = userFiles(files)[0];
-    const result = await store.edit(into
-        ? { type: 'replaceBody', id: into.id, text: appendedBody(into, files, statement) }
-        : { type: 'replaceText', file: first.path, text: `${statement}\n${first.text}` });
+    const result = await store.edit({
+        type: 'create', ownerId: into?.id ?? null, ...(into ? {} : { file: userFiles(files)[0].path }), kind: 'import', target: quoteName(name),
+    });
     if (!result) throw new Error(store.getState().notice?.text ?? 'The import was not made.');
 }

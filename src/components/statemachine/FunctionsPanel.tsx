@@ -15,7 +15,7 @@ const NameField = ({ label, value, onRename, onStart }: {
 }) => {
   const [draft, setDraft] = useState<string | null>(null);
   return (
-    <input
+    <input data-help-topic="sm-functions"
       aria-label={label}
       className={FIELD}
       value={draft ?? value}
@@ -41,7 +41,7 @@ const ADD = 'text-[10px] font-bold text-[#f97316] hover:underline';
 const PRIMARY = 'h-7 px-2 rounded bg-[#f97316] text-[#0a0a0a] text-[10px] font-bold hover:bg-[#ea580c]';
 
 const TypeSelect = ({ label, value, onChange }: { label: string; value: VariableType; onChange: (type: VariableType) => void }) => (
-  <select aria-label={label} className={`${FIELD} !w-20 shrink-0`} value={value}
+  <select data-help-topic="sm-functions" aria-label={label} className={`${FIELD} !w-20 shrink-0`} value={value}
     onChange={(event) => onChange(event.target.value as VariableType)}>
     {FUNCTION_DATA_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}
   </select>
@@ -89,7 +89,7 @@ export const FunctionsPanel = ({ chart, onChange, onBeforeChange, onRefuse, onOp
 
   const dataRow = (item: SMFunctionDef, entry: SMFunctionData, caption: string, key: number,
     onType: (type: VariableType) => void, onRemove?: () => void) => (
-    <div key={key} className="space-y-1 min-w-0">
+    <div data-help-topic="sm-functions" key={key} className="space-y-1 min-w-0">
     <div className="flex gap-1 min-w-0">
       <div className="flex-1 min-w-0">
         <NameField label={`${caption} name`} value={entry.name} onStart={onBeforeChange}
@@ -118,7 +118,7 @@ export const FunctionsPanel = ({ chart, onChange, onBeforeChange, onRefuse, onOp
   );
 
   return (
-    <div
+    <div data-help-topic="sm-functions"
       className="p-3 space-y-3 min-w-0">
       <div className="flex flex-wrap gap-1.5">
         <button type="button" className={PRIMARY} onClick={() => add('graphical')}>New graphical function</button>

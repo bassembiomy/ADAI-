@@ -866,7 +866,7 @@ export function UseCaseWorkspace({
                   />
                   <button data-help-feature="ui:sysml/UseCaseWorkspace:40def99da961" data-help-source="src/components/sysml/UseCaseWorkspace.tsx" type="button" className="rounded border border-neutral-600 px-2 py-0.5" onClick={addExtensionPoint}>Add extension point</button>
                   {onCreateScenario && (
-                    <button type="button" className="rounded border border-neutral-600 px-2 py-0.5" title="Create a scenario (Interaction owned by this use case) with its Sequence Diagram" onClick={() => onCreateScenario(singleNode.id)}>New Sequence Diagram</button>
+                    <button data-help-topic="use-case-diagrams" type="button" className="rounded border border-neutral-600 px-2 py-0.5" title="Create a scenario (Interaction owned by this use case) with its Sequence Diagram" onClick={() => onCreateScenario(singleNode.id)}>New Sequence Diagram</button>
                   )}
                   {(singleNode.subjectIds?.length ?? 0) > 0 && <span className="text-neutral-400">{singleNode.subjectIds!.length > 1 ? 'Subjects' : 'Subject'}: {singleNode.subjectIds!.map(nameOf).join(', ')}</span>}
                 </>

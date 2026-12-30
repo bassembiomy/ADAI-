@@ -69,8 +69,13 @@ describe('SysML v2 workspace', () => {
         fireEvent.click(screen.getByTestId('v2-create-partDef'));
         fireEvent.change(screen.getByTestId('v2-create-name'), { target: { value: 'X' } });
         fireEvent.click(screen.getByTestId('v2-create-confirm'));
-        await waitFor(() => expect(screen.getByTestId('v2-refusal').textContent).toContain('Name is not allowed here'));
+        // While the dialog is open it says it, once; nothing behind it does.
+        await waitFor(() => expect(screen.getByRole('dialog').textContent).toContain('Name is not allowed here'));
+        expect(screen.getAllByText(/Name is not allowed here/)).toHaveLength(1);
+        expect(screen.queryByTestId('v2-refusal')).toBeNull();
         expect(project.files[0].text).toBe(before);
+        fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+        expect(screen.queryByText(/Name is not allowed here/)).toBeNull();
     });
 
     it('applies edited text with replaceText', async () => {
@@ -100,7 +105,7 @@ describe('SysML v2 workspace', () => {
         const { ops } = await start();
         await create('partDef', 'Pump');
         const inspector = within(screen.getByTestId('v2-inspector'));
-        fireEvent.change(inspector.getByTestId('v2-field-doc'), { target: { value: 'Moves water.' } });
+        fireEvent.change(await inspector.findByTestId('v2-field-doc'), { target: { value: 'Moves water.' } });
         fireEvent.blur(inspector.getByTestId('v2-field-doc'));
         await waitFor(() => expect(ops.at(-1)).toMatchObject({ type: 'set', field: 'doc', value: 'Moves water.' }));
     });

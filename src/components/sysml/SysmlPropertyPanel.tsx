@@ -94,7 +94,7 @@ export const SysmlPropertyPanel: React.FC<SysmlPropertyPanelProps> = ({
         const disabled = report.viewIds.length === 0;
         return (
           <div className="panel-report mt-4 pt-3 border-t border-[var(--border-default)] flex flex-col gap-1">
-            <button
+            <button data-help-topic="reports-guide"
               type="button"
               disabled={disabled}
               onClick={() => onGenerateReport(report.viewIds, report.stakeholderId)}
@@ -285,7 +285,7 @@ const PropertyFieldRow: React.FC<PropertyFieldRowProps> = ({ field, exposeTree, 
               </ul>
             );
           })()}
-          <button
+          <button data-help-topic="reports-guide"
             type="button"
             disabled={!exposeTree}
             onClick={() => setPickerOpen(true)}

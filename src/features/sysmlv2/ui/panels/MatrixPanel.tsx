@@ -1,10 +1,11 @@
 /** Requirements against verification cases. Verdicts come from the kernel only. */
+import { verifySteps } from '../diagrams/relations';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { v4 as uuid } from 'uuid';
 import type { MatrixCell, MatrixResult, MatrixRow, Verdict } from '../../client/types';
 import { parseToolUri, runVerificationCases } from '../../verification/runVerification';
 import { withRecord } from '../../verification/evidence';
-import { appendedBody, childrenOf, displayName, isDefinition, isPackage, isReadOnly, referenceName, userFiles } from '../model';
+import { displayName, isDefinition, isPackage, isReadOnly, referenceName, userFiles } from '../model';
 import { useSysmlV2Model } from '../store';
 import { nativeId } from '../stateMachine';
 import { AttachWizard } from './AttachWizard';
@@ -103,11 +104,7 @@ export function MatrixPanel({ host, store }: PanelProps) {
         const testCase = byId.get(caseId);
         const requirement = byId.get(row.requirementId);
         if (!testCase || !requirement) return;
-        const objective = childrenOf(testCase, byId).find(item => item.role === 'objective');
-        const statement = `verify ${referenceName(requirement, byId)};`;
-        const result = await edit(objective
-            ? { type: 'replaceBody', id: objective.id, text: appendedBody(objective, files, statement) }
-            : { type: 'replaceBody', id: testCase.id, text: appendedBody(testCase, files, `objective { ${statement} }`) });
+        const result = await store.editAll(verifySteps(testCase, referenceName(requirement, byId), byId));
         if (result) setPicked(null);
     };
 
@@ -121,7 +118,7 @@ export function MatrixPanel({ host, store }: PanelProps) {
         const evidence = stale ? undefined : record?.runs.find(item => item.caseId === caseId);
         const candidates = elements.filter(item => !item.isLibrary && item.name && !isDefinition(item) && !isPackage(item) && !/Requirement|Concern|Attribute|Constraint/.test(item['@type']));
         return (
-            <aside key={`${row.requirementId}:${caseId ?? 'satisfy'}`} className="v2-matrix-detail ui-card" data-testid="v2-matrix-detail">
+            <aside data-help-topic="sysml-v2-verify" key={`${row.requirementId}:${caseId ?? 'satisfy'}`} className="v2-matrix-detail ui-card" data-testid="v2-matrix-detail">
                 <div className="v2-inline"><strong>{row.reqId} {row.name}</strong><button type="button" className="ui-control v2-button" onClick={() => setPicked(null)}>Close</button></div>
                 {why(row) && !(row.design && !row.cells.length) && <p className="v2-warning" data-testid="v2-row-reason">Undetermined: {why(row)}</p>}
                 {pending && !failed && <p className="v2-muted" data-testid="v2-row-checking">{badge('checking')} The kernel has not answered for the present model yet.</p>}
@@ -171,7 +168,7 @@ export function MatrixPanel({ host, store }: PanelProps) {
     };
 
     return (
-        <div className="v2-matrix">
+        <div data-help-topic="sysml-v2-verify" className="v2-matrix">
             <div className="v2-toolbar">
                 <button type="button" className="ui-control v2-button v2-primary" data-testid="v2-matrix-run" disabled={!!running || !matrix} onClick={run}>Run verification</button>
                 {running && (
@@ -186,7 +183,7 @@ export function MatrixPanel({ host, store }: PanelProps) {
                 </select>
                 <button type="button" className="ui-control v2-button" data-testid="v2-matrix-attach" disabled={!matrix?.rows.length} onClick={() => setWizard(true)}>Attach to simulation…</button>
                 <button type="button" className="ui-control v2-button" data-testid="v2-matrix-csv" disabled={!matrix || pending || !!failed} onClick={exportCsv}>Export CSV</button>
-                <button type="button" className="ui-control v2-button" data-help-topic="sysml-v2" data-testid="v2-design-link" onClick={() => setLinking(true)}>Link to a design…</button>
+                <button type="button" className="ui-control v2-button" data-help-topic="sysml-v2-verify" data-testid="v2-design-link" onClick={() => setLinking(true)}>Link to a design…</button>
                 {record && <span className="v2-muted">Last run {ranAt}</span>}
                 {stale && <span className="v2-warning" data-testid="v2-matrix-stale">The model or a simulation model changed after that run: its results are stale.</span>}
             </div>

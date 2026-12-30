@@ -32,7 +32,7 @@ interface Question { title: string; text: string; yes: string; run: () => Promis
 
 function Confirm({ question, onClose, onYes }: { question: Question; onClose: () => void; onYes: () => void }) {
     return (
-        <div className="v2-modal" role="alertdialog" aria-label={question.title} data-testid="v2-lib-confirm">
+        <div data-help-topic="sysml-v2-libraries" className="v2-modal" role="alertdialog" aria-label={question.title} data-testid="v2-lib-confirm">
             <div className="v2-modal-card ui-card">
                 <strong>{question.title}</strong>
                 <p>{question.text}</p>
@@ -201,7 +201,7 @@ export function LibrariesPanel({ store, shelf = shared }: PanelProps & { shelf?:
     const off = working || busy;
 
     return (
-        <div className="v2-lib">
+        <div data-help-topic="sysml-v2-libraries" className="v2-lib">
             {message && <div className="v2-message" role="status" data-testid="v2-lib-message"><span>{message}</span><button type="button" onClick={() => setMessage('')}>Dismiss</button></div>}
 
             <section aria-label="Used in this model">

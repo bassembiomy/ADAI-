@@ -11,7 +11,7 @@ const NameField = ({ label, value, onRename, onStart }: {
 }) => {
   const [draft, setDraft] = useState<string | null>(null);
   return (
-    <input
+    <input data-help-topic="sm-data"
       aria-label={label}
       className={FIELD}
       value={draft ?? value}
@@ -48,7 +48,7 @@ export const EnumTypesPanel = ({ chart, onChange, onBeforeChange, onRefuse }: Pr
     return true;
   };
   return (
-    <div className="p-3 space-y-3 min-w-0">
+    <div data-help-topic="sm-data" className="p-3 space-y-3 min-w-0">
       <button type="button" onClick={() => change({ ...chart, enumTypes: [...types, newEnumType(types)] })}
         className="h-7 px-3 rounded bg-[#f97316] text-[#0a0a0a] text-[10px] font-bold hover:bg-[#ea580c]">
         Add type

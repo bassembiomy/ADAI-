@@ -5,7 +5,14 @@ import { createHash } from 'node:crypto';
 export function scanUiSource(source:string, text:string) {
   const file=ts.createSourceFile(source,text,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
   const items: {source:string;line:number;tag:string;signature:string;handlers:Record<string,string>;feature?:string;topic?:string;dynamicTopic?:string}[]=[];
-  const visit=(node:ts.Node)=>{
+  /** The fixed topic an element of the page (not a component) carries: F1 on any control inside it opens that topic. */
+  const fixedTopic=(node:ts.JsxElement)=>{
+    if(!/^[a-z]/.test(node.openingElement.tagName.getText(file))) return undefined;
+    for(const attr of node.openingElement.attributes.properties)
+      if(ts.isJsxAttribute(attr)&&attr.name.getText(file)==='data-help-topic'&&attr.initializer&&ts.isStringLiteral(attr.initializer)) return attr.initializer.text;
+    return undefined;
+  };
+  const visit=(node:ts.Node,inherited?:string)=>{
     if(ts.isJsxOpeningElement(node)||ts.isJsxSelfClosingElement(node)) {
       const handlers:Record<string,string>={};
       let feature:string|undefined,topic:string|undefined,dynamicTopic:string|undefined;
@@ -17,13 +24,17 @@ export function scanUiSource(source:string, text:string) {
           if(ts.isStringLiteral(value)) topic=value.text; else dynamicTopic=value.getText(file);
         }
       }
+      if(!feature&&!topic&&!dynamicTopic) topic=inherited;
       if(Object.keys(handlers).length) {
         const tag=node.tagName.getText(file);
         const signature=tag+'|'+Object.entries(handlers).sort().map(([key,value])=>key+':'+value.replace(/\s+/g,'')).join('|');
         items.push({source,line:file.getLineAndCharacterOfPosition(node.getStart(file)).line+1,tag,signature,handlers,feature,topic,dynamicTopic});
       }
     }
-    ts.forEachChild(node,visit);
+    // What a portal shows is not inside the page element around its source text.
+    const portal=ts.isCallExpression(node)&&/createPortal$/.test(node.expression.getText(file));
+    const within=portal?undefined:ts.isJsxElement(node)?fixedTopic(node)??inherited:inherited;
+    ts.forEachChild(node,child=>visit(child,within));
   };
   visit(file);return items;
 }

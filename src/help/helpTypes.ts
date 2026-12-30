@@ -18,12 +18,22 @@ export interface HelpSection {
   notation?: NotationItem[];
   sources?: string[];
   table?: { columns: string[]; rows: string[][] };
+  /** Numbered steps of a procedure. */
+  steps?: string[];
+  /** A remark that is set off from the text. */
+  note?: string;
+  /** Something that can give a wrong result or lose work. */
+  warning?: string;
 }
+/** Kinds of pages, as in a product documentation: they are shown with the title and in the search results. */
+export type HelpPageType = 'Get Started' | 'Concept' | 'How To' | 'Reference' | 'Example' | 'Release Notes';
 export interface HelpTopic {
   title: string;
   category: string;
   description: string;
   content: string;
+  /** Absent: the catalog decides from the group of the page. */
+  pageType?: HelpPageType;
   image?: string;
   sections?: HelpSection[];
   related?: string[];

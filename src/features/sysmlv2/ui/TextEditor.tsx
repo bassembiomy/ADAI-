@@ -1,10 +1,14 @@
 /** The model as SysML v2 textual notation: the source of truth, editable directly. */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import type { Diagnostic } from '../client/types';
+import type { Diagnostic, Repair } from '../client/types';
 import type { SysmlV2HostProps } from '../project/host';
 import { useSysmlV2Model, type ModelStore } from './store';
 import { Advice } from './Problems';
 import { isLibraryPath, userFiles } from './model';
+import { CodeEditor } from './editor/CodeEditor';
+import { DraftFixes } from './editor/editorPopups';
+import { marksOf, moveMarks, moveOffset, repairedText } from './editor/marks';
+import { lineFeeds, useLiveCheck, type LiveCheck } from './editor/useLiveCheck';
 
 const offsetOf = (text: string, line: number, column: number) => {
     let offset = 0;
@@ -24,8 +28,21 @@ const freePath = (name: string, taken: Set<string>) => {
     return path;
 };
 
+const counted = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
+const statusText = ({ state, diagnostics }: LiveCheck) => {
+    if (state === 'checking') return 'Checking…';
+    if (state === 'failed') return 'The text could not be checked.';
+    const errors = diagnostics.filter(item => item.severity === 'error').length;
+    const warnings = diagnostics.filter(item => item.severity === 'warning').length;
+    return [errors && counted(errors, 'error'), warnings && counted(warnings, 'warning')].filter(Boolean).join(', ') || 'No errors';
+};
+
+/** A range to select, or a message whose file is shown first. */
+type Jump = { seq: number } & ({ start: number; end: number } | { diagnostic: Diagnostic });
+
 export function TextEditor({ host, store: injected }: { host: SysmlV2HostProps; store?: ModelStore }) {
-    const { files, diagnostics, reveal, drafts, store, edit } = useSysmlV2Model(host, injected);
+    const model = useSysmlV2Model(host, injected);
+    const { files, reveal, drafts, store, edit } = model;
     const [path, setPath] = useState(() => reveal?.file ?? userFiles(files)[0]?.path ?? '');
     const file = files.find(item => item.path === path) ?? userFiles(files)[0] ?? files[0];
     /** A file of a used library is shown, not edited. */
@@ -35,11 +52,15 @@ export function TextEditor({ host, store: injected }: { host: SysmlV2HostProps; 
     const mine = draft && draft.value !== file!.text ? draft : null;
     const setDraft = (value: string | null) =>
         store.setDraft(file!.path, value === null ? null : { base: mine?.base ?? file!.text, value });
-    const value = mine ? mine.value : file?.text ?? '';
+    const value = lineFeeds(mine ? mine.value : file?.text ?? '');
     const [newPath, setNewPath] = useState('');
-    const [jump, setJump] = useState<{ start: number; end: number; seq: number } | null>(null);
+    const [jump, setJump] = useState<Jump | null>(null);
     const area = useRef<HTMLTextAreaElement>(null);
-    const gutter = useRef<HTMLPreElement>(null);
+    const repairText = useRef<((repair: Repair) => void) | null>(null);
+
+    const live = useLiveCheck(store, model, file);
+    const checkedMarks = useMemo(() => readOnly ? [] : marksOf(live.text, live.diagnostics.filter(item => item.file === file?.path)), [live.text, live.diagnostics, file?.path, readOnly]);
+    const marks = useMemo(() => moveMarks(checkedMarks, live.text, value), [checkedMarks, live.text, value]);
 
     useEffect(() => {
         if (!reveal) return;
@@ -49,13 +70,19 @@ export function TextEditor({ host, store: injected }: { host: SysmlV2HostProps; 
     useEffect(() => {
         const node = area.current;
         if (!jump || !node) return;
+        let range: { start: number; end: number };
+        if ('diagnostic' in jump) {
+            const { diagnostic } = jump;
+            if (diagnostic.file !== file?.path) return;
+            const checked = offsetOf(live.text, diagnostic.line, diagnostic.column);
+            const start = moveOffset(live.text, value, checked) ?? Math.min(checked, value.length);
+            range = { start, end: Math.min(value.length, start + Math.max(0, diagnostic.range.end - diagnostic.range.start)) };
+        } else range = jump;
         node.focus();
-        node.setSelectionRange(jump.start, jump.end);
-        const line = node.value.slice(0, jump.start).split('\n').length;
+        node.setSelectionRange(range.start, range.end);
+        const line = node.value.slice(0, range.start).split('\n').length;
         node.scrollTop = Math.max(0, (line - 5) * 18);
     }, [jump, file?.path]);
-
-    const numbers = useMemo(() => Array.from({ length: value.split('\n').length }, (_, i) => i + 1).join('\n'), [value]);
 
     const apply = async () => {
         if (!file || !mine) return;
@@ -81,13 +108,24 @@ export function TextEditor({ host, store: injected }: { host: SysmlV2HostProps; 
     };
     const go = (diagnostic: Diagnostic) => {
         setPath(diagnostic.file);
-        const text = files.find(item => item.path === diagnostic.file)?.text ?? '';
-        const start = offsetOf(text, diagnostic.line, diagnostic.column);
-        setJump({ start, end: Math.max(start, start + diagnostic.range.end - diagnostic.range.start), seq: Date.now() });
+        setJump({ diagnostic, seq: Date.now() });
+    };
+    /** A repair fits the text it was offered for; the model is not changed by it. */
+    const blocked = (repair: Repair) => {
+        const target = repair.edits[0].file;
+        if (isLibraryPath(target)) return true;
+        return target === file?.path ? value !== live.text : live.state !== 'checked' && live.state !== 'applied';
+    };
+    const repairDraft = (repair: Repair) => {
+        const target = files.find(item => item.path === repair.edits[0].file);
+        if (!target) return;
+        if (target.path === file?.path) { repairText.current?.(repair); return; }
+        const draft = drafts[target.path];
+        store.setDraft(target.path, { base: draft?.base ?? target.text, value: repairedText(lineFeeds(draft?.value ?? target.text), repair) });
     };
 
     return (
-        <div className="v2-text">
+        <div data-help-topic="sysml-v2-text" className="v2-text">
             <div className="v2-toolbar">
                 {[...userFiles(files), ...files.filter(item => isLibraryPath(item.path))].map(item => (
                     <button type="button" key={item.path} className="ui-control v2-button" aria-pressed={item.path === file?.path} onClick={() => setPath(item.path)}>{item.path}{isLibraryPath(item.path) && <span className="v2-muted"> (read only)</span>}{drafts[item.path] && <span className="v2-warning"> (unapplied)</span>}</button>
@@ -112,28 +150,21 @@ export function TextEditor({ host, store: injected }: { host: SysmlV2HostProps; 
                     <button type="button" onClick={() => setDraft(null)}>Discard my text</button>
                 </div>
             )}
-            <div className="v2-code">
-                <pre ref={gutter} aria-hidden="true">{numbers}</pre>
-                <textarea ref={area} data-testid="v2-text-editor" aria-label="SysML v2 text" spellCheck={false} wrap="off" value={value} readOnly={readOnly}
-                    onScroll={event => { if (gutter.current) gutter.current.scrollTop = event.currentTarget.scrollTop; }}
-                    onChange={event => setDraft(event.target.value)}
-                    onKeyDown={event => {
-                        if (event.key === 's' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); event.stopPropagation(); void apply(); }
-                        if (readOnly || event.key !== 'Tab' || event.shiftKey) return;
-                        event.preventDefault();
-                        const node = event.currentTarget;
-                        node.setRangeText('\t', node.selectionStart, node.selectionEnd, 'end');
-                        setDraft(node.value);
-                    }} />
+            <CodeEditor key={file?.path} area={area} path={file?.path ?? ''} value={value} readOnly={readOnly} onChange={setDraft} onSave={() => { void apply(); }}
+                repairs={repairText} marks={marks} repairable={value === live.text} elements={live.elements} kinds={model.kinds} store={store} />
+            <div className="v2-status-line">
+                <span role="status" data-testid="v2-live-status" className={`v2-live-${live.state}`}>{statusText(live)}</span>
+                {!readOnly && <span className="v2-muted">Ctrl+Space predict · Ctrl+. explain · F8 next error · Ctrl+S apply</span>}
             </div>
             <ul className="v2-diagnostics v2-text-diagnostics" aria-label="Diagnostics">
-                {diagnostics.length === 0 && <li className="v2-muted">No diagnostics.</li>}
-                {diagnostics.map((diagnostic, index) => (
+                {live.diagnostics.length === 0 && <li className="v2-muted">No diagnostics.</li>}
+                {live.diagnostics.map((diagnostic, index) => (
                     <li key={index} className={`v2-${diagnostic.severity}`}>
                         <button type="button" onClick={() => go(diagnostic)}>
                             {diagnostic.file}:{diagnostic.line}:{diagnostic.column} {diagnostic.severity} {diagnostic.code}: {diagnostic.message}
                         </button>
                         <Advice reason={diagnostic.reason} fix={diagnostic.fix} />
+                        <DraftFixes repairs={diagnostic.repairs} blocked={blocked} onRepair={repairDraft} />
                     </li>
                 ))}
             </ul>

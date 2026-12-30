@@ -19,7 +19,7 @@ export const OVERVIEW = '__overview__';
 
 export interface RunProgress { done: number; total: number; name: string }
 
-export interface Notice { text: string; diagnostics: Diagnostic[]; code?: string; references?: unknown[]; reason?: string; fix?: string }
+export interface Notice { text: string; diagnostics: Diagnostic[]; code?: string; references?: unknown[]; reason?: string; fix?: string; field?: string }
 
 export interface ModelState {
     files: KernelFile[];
@@ -34,6 +34,8 @@ export interface ModelState {
     /** The files `diagnostics` speak about; their positions are only good for that text. */
     analyzedFiles: KernelFile[];
     notice: Notice | null;
+    /** The highest place now open that shows the notice: a dialog over the workspace over the model tree. */
+    noticeRank: number;
     canUndo: boolean;
     canRedo: boolean;
     selectionId: string | null;
@@ -96,7 +98,7 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
     const debounceMs = options.debounceMs ?? 250;
     let state: ModelState = {
         files: [], elements: [], byId: new Map(), diagnostics: [], kinds: [], status: { state: 'starting' }, busy: false,
-        analyzed: false, analyzedFiles: [], notice: null, canUndo: false, canRedo: false, selectionId: null, selectionAuto: false, viewId: null, tab: 'diagram', reveal: null, impactId: null, run: null, drafts: {},
+        analyzed: false, analyzedFiles: [], notice: null, noticeRank: 0, canUndo: false, canRedo: false, selectionId: null, selectionAuto: false, viewId: null, tab: 'diagram', reveal: null, impactId: null, run: null, drafts: {},
         method: false, alert: null, problem: null, show: null, saving: null, link: EMPTY_LINK,
     };
     const listeners = new Set<() => void>();
@@ -126,6 +128,11 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
     let connecting = false;
     let running: AbortController | null = null;
 
+    const holders: number[] = [];
+    /** The kernel's general advice names the text; who builds from the panel and menus is told where to go there. */
+    const advice = (fix: string | undefined, field: string | undefined) => (fix && /edit the text of the file/i.test(fix)
+        ? field ? 'Choose another value for this field in the Properties panel.' : 'Check the values in the Properties panel, or right-click the element in the model tree for what can be done with it.'
+        : fix);
     const fail = (error: unknown) => {
         if (error instanceof KernelError) {
             if (error.kind === 'cancelled') return;
@@ -133,8 +140,8 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
                 set({ status: { state: 'unavailable', reason: error.kind === 'unavailable' ? 'no-host' : error.kind, message: error.message } });
                 return;
             }
-            const body = error.body as { references?: unknown[]; error?: { references?: unknown[]; reason?: string; fix?: string } } | undefined;
-            set({ notice: { text: error.message, diagnostics: error.diagnostics, code: error.code, references: body?.references ?? body?.error?.references, reason: body?.error?.reason, fix: body?.error?.fix } });
+            const body = error.body as { references?: unknown[]; error?: { references?: unknown[]; reason?: string; fix?: string; field?: string } } | undefined;
+            set({ notice: { text: error.message, diagnostics: error.diagnostics, code: error.code, references: body?.references ?? body?.error?.references, reason: body?.error?.reason, fix: advice(body?.error?.fix, body?.error?.field), field: body?.error?.field } });
             return;
         }
         set({ notice: { text: (error as Error).message, diagnostics: [] } });
@@ -255,6 +262,12 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
     };
 
     const inverse = (idMap?: Record<string, string>) => idMap && Object.fromEntries(Object.entries(idMap).map(([from, to]) => [to, from]));
+
+    const afterEdits = (job: () => void) => {
+        const at = epoch;
+        const run = () => { if (at === epoch) job(); };
+        queue = queue.then(run, run);
+    };
 
     const store = {
         client,
@@ -377,7 +390,9 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
                 return { ...project, layouts: { ...project.layouts, [view]: change(project.layouts[view] ?? {}) } };
             });
         },
+        /** During an edit it waits for its end, so that a click is not lost. */
         undo() {
+            if (state.busy) return void afterEdits(store.undo);
             const previous = past.pop();
             if (!previous) return;
             if (previous.layout) {
@@ -390,6 +405,7 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
             scheduleAnalyze();
         },
         redo() {
+            if (state.busy) return void afterEdits(store.redo);
             const next = future.pop();
             if (!next) return;
             if (next.layout) {
@@ -455,6 +471,43 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
         },
         showImpact: (impactId: string) => set({ impactId, tab: 'thread' }),
         dismissNotice: () => set({ notice: null }),
+        /**
+         * Says that a place of this rank shows the notice, so that lower ones keep quiet. The returned function gives the
+         * place up; what a dialog was told is gone with it.
+         */
+        holdNotice(rank: number): () => void {
+            const before = state.notice;
+            holders.push(rank);
+            set({ noticeRank: Math.max(0, ...holders) });
+            return () => {
+                holders.splice(holders.indexOf(rank), 1);
+                set({ noticeRank: Math.max(0, ...holders), ...(rank > 2 && state.notice !== before ? { notice: null } : {}) });
+            };
+        },
+        /** Several edits as one undoable step; each is given what the one before made. A refusal takes all of them back. */
+        async editAll(steps: ((made: string | null) => EditOp)[]): Promise<EditResult | null> {
+            const mark = past[past.length - 1];
+            let result: EditResult | null = null;
+            let made: string | null = null;
+            for (const step of steps) {
+                result = await store.edit(step(made));
+                if (!result) break;
+                made = result.createdId ?? made;
+            }
+            const start = mark ? past.indexOf(mark) + 1 : 0;
+            if (past.length > start) {
+                const first = past[start];
+                if (result) past.length = start + 1;
+                else {
+                    const { notice } = state;
+                    past.length = start;
+                    commit(first.files);
+                    set({ notice, analyzed: false });
+                    scheduleAnalyze();
+                }
+            }
+            return result && { ...result, createdId: made ?? undefined };
+        },
         dismissAlert: () => set({ alert: null }),
         showProblem: (key: string) => set({ problem: { key, seq: ++reveals }, tab: 'problems', alert: null }),
         showInDiagram: (id: string) => set({ selectionId: id, selectionAuto: false, show: { id, seq: ++reveals }, tab: 'diagram' }),
