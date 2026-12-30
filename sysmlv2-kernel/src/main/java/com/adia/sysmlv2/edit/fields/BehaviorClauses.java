@@ -39,23 +39,25 @@ final class BehaviorClauses {
 		String multiplicity = part(edit, value, "multiplicity");
 		Object wanted = value.get("type");
 		Ref type = payload.types.isEmpty() ? null : payload.types.get(0);
+		// A name written from the root, '$::', starts at its mark.
+		int typeStart = type == null ? -1 : type.global ? text.lastIndexOf('$', type.start()) : type.start();
 		if (type == null) {
 			if (given(wanted)) throw edit.refuse("the type cannot be added to this declaration; edit it in the text");
 		} else if (!given(wanted)) {
 			throw edit.refuse("say what type of thing is received or carried");
 		} else if (!names(wanted, type, null)) {
-			splices.add(edit.replace(type.start() - (type.conjugated ? 1 : 0), type.end(), reference(edit, wanted, scope)));
+			splices.add(edit.replace(typeStart - (type.conjugated ? 1 : 0), type.end(), reference(edit, wanted, scope)));
 		}
 		String written = payload.declaredName;
 		if (written == null && !name.isEmpty() && type != null) {
-			int at = type.start();
+			int at = typeStart;
 			while (at > 0 && text.charAt(at - 1) == ' ') at--;
 			boolean typed = at > 0 && text.charAt(at - 1) == ':';
 			splices.add(typed ? edit.replace(at - 1, at - 1, edit.name(name) + " ")
-					: edit.replace(type.start(), type.start(), edit.name(name) + " : "));
+					: edit.replace(typeStart, typeStart, edit.name(name) + " : "));
 		} else if (written != null && !name.equals(written)) {
 			if (!name.isEmpty()) splices.add(edit.replace(payload.nameStart, payload.nameEnd, edit.name(name)));
-			else if (type != null) splices.add(edit.replace(payload.nameStart, type.start(), ""));
+			else if (type != null) splices.add(edit.replace(payload.nameStart, typeStart, ""));
 			else throw edit.refuse("this declaration has nothing but its name");
 		}
 		Element.Multiplicity current = payload.multiplicity;

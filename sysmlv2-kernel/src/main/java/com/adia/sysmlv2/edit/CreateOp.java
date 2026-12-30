@@ -19,11 +19,11 @@ final class CreateOp {
 			"inout", "derived", "abstract", "variation", "constant", "ref", "end", "individual");
 	private static final List<String> TEXT_KINDS = List.of("comment", "doc", "rep");
 
-	private final EditContext context;
-	private final Map<?, ?> op;
-	private final Kind kind;
-	private final Element owner;
-	private final String file;
+	final EditContext context;
+	final Map<?, ?> op;
+	final Kind kind;
+	final Element owner;
+	final String file;
 
 	CreateOp(EditContext context, Map<?, ?> op) {
 		this.context = context;
@@ -78,6 +78,7 @@ final class CreateOp {
 	}
 
 	EditResult run() {
+		if (op.get("fields") != null) return new FieldsCreate(this).run();
 		try {
 			return attempt(0);
 		} catch (Unresolved e) {
@@ -98,6 +99,16 @@ final class CreateOp {
 		Element scope = holder != null ? holder : context.before.root(file);
 		Operands operands = new Operands(context, scope, file, qualification);
 		String member = member(operands);
+		Layout.Insertion insertion = place(holder, member);
+		Snapshot after = context.apply(List.of(insertion.splice()));
+		Element created = created(after, insertion, member);
+		requireOnlyAdded(after, insertion, created);
+		if (!operands.resolvedWithin(created)) throw new Unresolved();
+		return EditContext.result(after, created.id, null);
+	}
+
+	/** Where the member goes: behind 'after', or else at its usual place in the owner or the file. */
+	Layout.Insertion place(Element holder, String member) {
 		Layout.Insertion insertion;
 		Element sibling = op.get("after") == null ? null : context.target(op, "after");
 		if (sibling != null) {
@@ -117,19 +128,32 @@ final class CreateOp {
 			else if (objective) insertion = wrapped(holder, member);
 			else insertion = Layout.into(holder, member, kind.kind().equals("subject"));
 		}
-		Snapshot after = context.apply(List.of(insertion.splice()));
+		return insertion;
+	}
+
+	/** The element the insertion made, which has to be of the kind asked for. */
+	Element created(Snapshot after, Layout.Insertion insertion, String member) {
 		Element created = after.all.stream().filter(e -> e.file.path.equals(file) && e.start >= insertion.memberStart()
 				&& e.start < insertion.memberStart() + member.length()).findFirst().orElse(null);
 		if (created == null || !created.metaclass.equals(kind.metaclass())) {
 			throw refusedOwner("a " + kind.label() + " cannot be created here");
 		}
-		EditContext.requireUnchanged(context.before, null, after, created);
-		if (!operands.resolvedWithin(created)) throw new Unresolved();
-		return EditContext.result(after, created.id, null);
+		return created;
+	}
+
+	/** Refuses a change of anything else; an 'objective' written around the new member is new with it. */
+	void requireOnlyAdded(Snapshot after, Layout.Insertion insertion, Element created) {
+		Splice splice = insertion.splice();
+		Element added = created;
+		while (added.owner != null && added.owner.file == added.file && added.owner.start >= splice.start()
+				&& added.owner.end <= splice.start() + splice.text().length()) {
+			added = added.owner;
+		}
+		EditContext.requireUnchanged(context.before, null, after, added);
 	}
 
 	/** Members of an if or a loop go into its first block; the other one is named as the owner itself. */
-	private Element holder() {
+	Element holder() {
 		Element e = owner;
 		while (e != null && (e.metaclass.equals("IfActionUsage") || e.metaclass.equals("WhileLoopActionUsage")
 				|| e.metaclass.equals("ForLoopActionUsage"))) {

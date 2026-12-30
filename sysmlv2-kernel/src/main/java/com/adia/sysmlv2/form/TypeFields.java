@@ -147,7 +147,9 @@ final class TypeFields {
 				.text("Refers to", "An existing feature that this one stands for.")
 				.refers(List.of(referred(e))).count(0, 1);
 		if (section.equals("general")) field.ask();
-		if (e.mark("variant-ref") != null) field.required();
+		// A variant without a name is nothing but the reference it makes.
+		if (e.mark("variant-ref") != null || "variant".equals(e.role) && e.declaredName == null
+				&& e.metaclass.equals("ReferenceUsage")) field.required();
 	}
 
 	private static String referred(Element e) {

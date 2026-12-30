@@ -229,7 +229,7 @@ final class SetOp {
 	}
 
 	/** The errors of a workspace, whose diagnostics stay as they were. */
-	private static List<Diagnostic> errors(Workspace workspace) {
+	static List<Diagnostic> errors(Workspace workspace) {
 		List<Diagnostic> kept = new ArrayList<>(workspace.diagnostics);
 		Validator.validate(workspace);
 		List<Diagnostic> found = workspace.diagnostics.stream().filter(d -> d.severity().equals("error")).toList();

@@ -85,7 +85,9 @@ final class BehaviorFields {
 				.text("Waits for", "What has to arrive or happen: something received, a time or a condition.");
 		if (e.metaclass.equals("AcceptActionUsage")) {
 			Element payload = e.children.stream().filter(c -> "payload".equals(c.role)).findFirst().orElse(null);
-			boolean anything = payload != null && payload.types.stream().anyMatch(r -> r.simpleName().equals("Anything"));
+			// Without a type nothing in particular is received either.
+			boolean anything = payload != null && (payload.types.isEmpty()
+					|| payload.types.stream().anyMatch(r -> r.simpleName().equals("Anything")));
 			field.ask().open(anything || value == null, "Accepts anything. Choose what is received.");
 		}
 	}

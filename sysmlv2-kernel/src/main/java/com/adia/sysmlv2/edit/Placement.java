@@ -12,8 +12,6 @@ import com.adia.sysmlv2.api.ApiException;
 import com.adia.sysmlv2.model.Diagnostic;
 import com.adia.sysmlv2.model.Element;
 import com.adia.sysmlv2.model.Elements;
-import com.adia.sysmlv2.resolve.Workspace;
-import com.adia.sysmlv2.validate.Validator;
 
 /** What operations that place whole elements share: where they go, which is which afterwards, and what is refused. */
 final class Placement {
@@ -102,22 +100,14 @@ final class Placement {
 	/** Refuses a change after which the validator reports an error it did not report before. */
 	static void requireNoNewError(Snapshot before, Snapshot after, String code) {
 		Map<String, Integer> old = new HashMap<>();
-		for (Diagnostic d : errors(before.workspace)) old.merge(d.code(), 1, Integer::sum);
-		for (Diagnostic d : errors(after.workspace)) {
+		for (Diagnostic d : SetOp.errors(before.workspace)) old.merge(d.code(), 1, Integer::sum);
+		for (Diagnostic d : SetOp.errors(after.workspace)) {
+			// A name that is not found is kept and reported, as in the text.
+			if (d.code().equals("UNRESOLVED") && code.equals("INVALID_MODEL")) continue;
 			if (old.merge(d.code(), -1, Integer::sum) < 0) {
 				throw refused(code, d.message(), "The model would have an error it does not have now.",
 						d.fix() != null ? d.fix() : "Change what the message names first, or choose another place.");
 			}
 		}
-	}
-
-	/** The errors with the validator's rules, which the workspace does not keep. */
-	private static List<Diagnostic> errors(Workspace workspace) {
-		List<Diagnostic> kept = new ArrayList<>(workspace.diagnostics);
-		Validator.validate(workspace);
-		List<Diagnostic> found = workspace.diagnostics.stream().filter(d -> d.severity().equals("error")).toList();
-		workspace.diagnostics.clear();
-		workspace.diagnostics.addAll(kept);
-		return found;
 	}
 }

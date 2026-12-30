@@ -122,7 +122,11 @@ final class Words {
 	static String kind(Element e) {
 		if (e.role != null) {
 			switch (e.role) {
-				case "subject", "actor", "stakeholder", "objective", "frame", "verify", "return", "render": return e.role;
+				case "subject", "actor", "stakeholder", "objective", "frame", "verify", "render": return e.role;
+				// 'return attribute r' is an attribute; only the bare 'return r' is a kind of its own.
+				case "return":
+					if (e.metaclass.equals("ReferenceUsage")) return e.role;
+					break;
 				case "assume": return "assume-constraint";
 				case "require": return e.metaclass.equals("ConstraintUsage") ? "require-constraint" : "requirement";
 				case "entry", "do", "exit": return e.role + "-action";
@@ -146,7 +150,8 @@ final class Words {
 			case "TransitionUsage" -> e.mark("keyword") == null && e.mark("else") != null ? "else-branch" : "transition";
 			default -> KindCatalogue.kinds().stream()
 					.filter(k -> k.metaclass().equals(e.metaclass) && !k.kind().startsWith("ref-"))
-					.map(Kind::kind).filter(k -> !List.of("entry-action", "do-action", "exit-action").contains(k))
+					.map(Kind::kind).filter(k -> !List.of("entry-action", "do-action", "exit-action", "objective", "verify")
+							.contains(k))
 					.findFirst().orElse(null);
 		};
 	}
