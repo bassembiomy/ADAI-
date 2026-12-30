@@ -4,25 +4,22 @@ import { ChevronDown, ChevronRight, Search } from 'lucide-react';
 import type { KernelElement, KindInfo } from '../client/types';
 import type { SysmlV2HostProps } from '../project/host';
 import { useSysmlV2Model, type ModelStore } from './store';
-import { AREAS, ancestors, areaOf, childrenOf, displayName, isDefinition, isLibraryPath, isPackage, isReadOnly, referenceName, typingSuffix, userFiles } from './model';
+import { AREAS, ancestors, areaOf, childrenOf, displayName, isLibraryPath, isPackage, isReadOnly, typingSuffix, userFiles } from './model';
 import { importLibrary, rootsOf } from '../libraries/actions';
 import { elementKeyword } from './notation/notation';
 import { MetaclassIcon } from './icons';
 import { KernelNotice } from './KernelNotice';
-import { CreateDialog, type CreatePreset } from './CreateDialog';
-import { Actions, ElementMenu, useRemoval, useStructure, type MenuAction } from './ElementMenu';
-import { MoveDialog, newOwners } from './MoveDialog';
-import { DefinitionDialog } from './DefinitionDialog';
+import { useElementCommands } from './useElementCommands';
+import { Actions, ElementMenu, useRemoval, type MenuAction } from './ElementMenu';
 import { Popup } from './ElementPicker';
 import { RelateDialog } from './RelateDialog';
 import { exposeOnView, showCreated } from './diagrams/onView';
 import { relatedTo } from './diagrams/projection';
-import { kermlFile, offeredKinds, sectionsFor } from './offers';
 import { useChartTextSync } from './chartText';
 import { DesignDialog } from '../design/DesignDialog';
 import { canLink } from '../design/model';
 import { marksOf } from './problemList';
-import { ProblemMark, Refusal } from './Problems';
+import { ProblemMark, Refusal, useNoticeSlot } from './Problems';
 import { openNativeStateMachine } from './stateMachine';
 import { useDiagrams } from './diagrams/useDiagrams';
 import { linkedChart } from './diagrams/ownedDiagrams';
@@ -50,14 +47,8 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
     const [query, setQuery] = useState('');
     const [menu, setMenu] = useState<Menu | null>(null);
     const [renaming, setRenaming] = useState<{ key: string; id: string; name: string } | null>(null);
-    const [creating, setCreating] = useState<{ kind: KindInfo; ownerId: string | null; preset?: CreatePreset } | null>(null);
-    const [moving, setMoving] = useState<KernelElement | null>(null);
-    const [defining, setDefining] = useState<KernelElement | null>(null);
     /** The row the cursor is to go to once the tree shows it. */
     const follow = useRef<string | null>(null);
-    /** What the kernel offered to add, by element; the last offer is used while the next one loads. */
-    const offers = useRef(new Map<string, { kind: string; reason: string | null }[]>());
-    const [, offered] = useState(0);
     const [relating, setRelating] = useState<string | null>(null);
     const [linking, setLinking] = useState<string | null>(null);
     const [library, setLibrary] = useState<Map<string, KernelElement[]>>(new Map());
@@ -159,26 +150,19 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
         store.setTab('diagram');
     };
 
+    const saysNotice = useNoticeSlot(store, 1);
     const { remove, dialog: removalDialog } = useRemoval(store);
-    const structure = useStructure(store, id => { follow.current = id; });
+    const commands = useElementCommands(store, menu, {
+        follow: id => { follow.current = id; },
+        onCreated: id => { follow.current = id; void showCreated(store, id); },
+    });
+    const { structure } = commands;
     useEffect(() => {
         const at = rows.findIndex(row => row.element?.id === follow.current);
         if (at < 0) return;
         follow.current = null;
         setCursor(at);
     }, [rows, selectionId]);
-
-    const menuId = menu?.element?.id ?? '';
-    const offerKnown = offers.current.get(menuId);
-    useEffect(() => {
-        if (!menu || (menu.element && isReadOnly(menu.element))) return;
-        let stale = false;
-        store.client.form(files, menu.element?.id ?? null).then(
-            form => { if (!stale && Array.isArray(form?.add)) { offers.current.set(menuId, form.add); offered(count => count + 1); } },
-            () => { /* the catalogue says what is offered */ },
-        );
-        return () => { stale = true; };
-    }, [menu, files, store]);
 
     const commitRename = async () => {
         const current = renaming;
@@ -242,18 +226,6 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
     const first = virtual ? Math.max(0, Math.floor(scroll / ROW) - 10) : 0;
     const last = virtual ? Math.min(rows.length, first + Math.ceil(height / ROW) + 20) : rows.length;
 
-    const menuOffer = useMemo(() => {
-        const reasons = new Map<string, string>();
-        if (!menu || (menu.element && isReadOnly(menu.element))) return { sections: [], reasons };
-        const path = menu.element ? menu.element.file : kermlFile(files) ?? userFiles(files)[0]?.path;
-        const list = offerKnown?.flatMap(entry => {
-            const kind = kinds.find(item => item.kind === entry.kind);
-            if (kind && entry.reason) reasons.set(kind.kind, entry.reason);
-            return kind ? [kind] : [];
-        }) ?? offeredKinds(menu.element, kinds, path);
-        return { sections: sectionsFor(menu.element, list), reasons };
-    }, [menu, kinds, files, offerKnown]);
-
     const showRelated = async (element: KernelElement) => {
         store.showInDiagram(element.id);
         await exposeOnView(store, relatedTo(element, byId).map(item => item.id));
@@ -265,7 +237,6 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
         if (document.activeElement?.closest('.v2-popup')) listRef.current?.focus();
         setMenu(null);
     };
-    const reveal = (id: string) => { follow.current = id; store.select(id); };
     const readOnlyMenu = !!menu?.element && isReadOnly(menu.element);
     const actionsFor = (element: KernelElement): MenuAction[] => {
         const open: MenuAction = { label: 'Open in diagram', run: () => {
@@ -275,35 +246,18 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
         } };
         const impact: MenuAction = { label: 'Impact', run: () => store.showImpact(element.id) };
         const goToText: MenuAction = { label: 'Go to text', run: () => store.goToText(element) };
-        const copy: MenuAction = { label: 'Copy', testId: 'v2-menu-copy', run: () => structure.copy(element) };
         if (isReadOnly(element)) {
             return [
-                copy,
+                commands.copy(element),
                 ...(menu?.rootPackage && element.name ? [{ label: 'Import into model', testId: 'v2-menu-import',
                     run: () => { void importLibrary(store, element.name!).catch(error => store.report(error)); } }] : []),
                 // A standard library element is not part of the model: there is nothing to show of it.
                 ...(element.isLibrary ? [] : [goToText, impact]),
             ];
         }
-        const kind = kinds.find(item => item.metaclass === element['@type']);
-        const unnamed = element.name ? undefined : 'Give it a name first.';
-        const definition = isDefinition(element);
         return [
             { label: 'New relationship…', testId: 'v2-menu-relate', run: () => setRelating(element.id) },
-            { label: 'Duplicate', testId: 'v2-menu-duplicate', run: () => structure.duplicate(element) },
-            copy,
-            { label: 'Paste', testId: 'v2-menu-paste', disabled: structure.pasteReason(element, offerKnown), run: () => structure.paste(element) },
-            { label: 'Move up', testId: 'v2-menu-up', disabled: structure.shiftReason(element, -1), run: () => structure.shift(element, -1) },
-            { label: 'Move down', testId: 'v2-menu-down', disabled: structure.shiftReason(element, 1), run: () => structure.shift(element, 1) },
-            { label: 'Move to…', testId: 'v2-menu-move', disabled: newOwners(store, element).length ? undefined : 'Nothing else can own it.', run: () => setMoving(element) },
-            ...(isPackage(element) ? [] : [{
-                label: 'New specialization…', testId: 'v2-menu-specialize', disabled: unnamed ?? (kind ? undefined : 'No kind of element makes one like it.'),
-                run: () => setCreating({ kind: kind!, ownerId: element.ownerId, preset: { fields: { specializes: [{ name: referenceName(element, byId) }] } } }),
-            }]),
-            ...(isPackage(element) || definition ? [] : [{
-                label: 'Make a definition…', testId: 'v2-menu-definition', disabled: element.types.length ? 'It has a definition already.' : unnamed,
-                run: () => setDefining(element),
-            }]),
+            ...commands.actions(element),
             { label: 'Show with related elements', testId: 'v2-menu-related', run: () => { void showRelated(element); } },
             { label: 'Rename', run: () => {
                 const row = rows.find(item => item.element?.id === element.id);
@@ -325,7 +279,7 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
                 <input aria-label="Search model" placeholder="Search model" value={query} onChange={event => setQuery(event.target.value)} />
             </label>
             {status.state !== 'ready' && <KernelNotice status={status} store={store} />}
-            {notice && (
+            {notice && saysNotice && (
                 <div className="v2-message" role="status">
                     <Refusal notice={notice} />
                     <button type="button" onClick={() => store.dismissNotice()}>Dismiss</button>
@@ -400,9 +354,9 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
                 </Popup>
             )}
             {menu && !readOnlyMenu && (
-                <ElementMenu key={`${menu.x}:${menu.y}`} x={menu.x} y={menu.y} element={menu.element} byId={byId} sections={menuOffer.sections} reasons={menuOffer.reasons} testId="v2-tree-menu"
-                    onClose={closeMenu} onPick={kind => setCreating({ kind, ownerId: menu.element?.id ?? null })}
-                    actions={menu.element ? actionsFor(menu.element) : [{ label: 'Paste', testId: 'v2-menu-paste', disabled: structure.pasteReason(null, offerKnown), run: () => structure.paste(null) }]}
+                <ElementMenu key={`${menu.x}:${menu.y}`} x={menu.x} y={menu.y} element={menu.element} byId={byId} sections={commands.sections} reasons={commands.reasons} testId="v2-tree-menu"
+                    onClose={closeMenu} onPick={kind => commands.create(kind, menu.element?.id ?? null)}
+                    actions={menu.element ? actionsFor(menu.element) : [commands.paste(null)]}
                     diagrams={diagrams.actions(menu.element, byId)} />
             )}
 
@@ -412,10 +366,7 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
 
             {linking && <DesignDialog store={store} elementId={linking} onClose={() => setLinking(null)} />}
 
-            {creating && <CreateDialog kind={creating.kind} ownerId={creating.ownerId} preset={creating.preset} store={store} onClose={() => setCreating(null)}
-                onCreated={id => { follow.current = id; void showCreated(store, id); }} />}
-            {moving && <MoveDialog store={store} element={moving} onClose={() => setMoving(null)} onMoved={reveal} />}
-            {defining && <DefinitionDialog store={store} element={defining} onClose={() => setDefining(null)} onDone={reveal} />}
+            {commands.dialogs}
         </div>
     );
 }

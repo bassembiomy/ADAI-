@@ -1,6 +1,6 @@
 /** Which relationships may be made from one element to another, by a drag, a drop or the relationship dialog. */
 import type { CreateOp, EditOp, KernelElement, KernelFile, KindInfo } from '../../client/types';
-import { ancestors, appendedBody, canOwn, childrenOf, isDefinition, isPackage, isReadOnly, quoteName, referenceName } from '../model';
+import { ancestors, canOwn, childrenOf, isDefinition, isPackage, isReadOnly, quoteName, referenceName } from '../model';
 import { notationFor } from '../notation/notation';
 import type { DiagramEdge } from './projection';
 
@@ -128,25 +128,27 @@ export function relationOptions(
         const swapped = kind.metaclass === 'SatisfyRequirementUsage' && rule(target, source);
         if (!swapped && !rule(source, target)) continue;
         options.push({
-            id: kind.kind, label: kind.label,
+            id: kind.kind, label: kind.title ?? kind.label,
             op: { type: 'create', ownerId: holder?.id ?? null, ...(holder ? {} : { file: source.file }), kind: kind.kind, source: endName(swapped ? target : source, holder), target: endName(swapped ? source : target, holder) },
         });
     }
     if (files.length) {
-        const statement = (id: string, label: string, text: string, holder = source) =>
-            options.push({ id, label, op: { type: 'replaceBody', id: holder.id, text: appendedBody(holder, files, text) } });
+        const create = (id: string, label: string, holder: KernelElement, fields: Omit<CreateOp, 'type' | 'ownerId' | 'kind'>, kind: string) =>
+            options.push({ id, label, op: { type: 'create', ownerId: holder.id, kind, ...fields } });
+        /** The short form of a usage that stands for an existing one. */
+        const referring = { fields: { references: [{ name: name(target) }] } };
         const kind = target['@type'];
         if (/^(Part|Item|Occurrence)(Definition|Usage)$/.test(source['@type'])) {
-            if (kind === 'ActionUsage' && !target.role) statement('perform', 'Perform this action', `perform ${name(target)};`);
-            if (kind === 'StateUsage' && !target.role) statement('exhibit', 'Exhibit this state', `exhibit ${name(target)};`);
+            if (kind === 'ActionUsage' && !target.role) create('perform', 'Perform this action', source, referring, 'perform');
+            if (kind === 'StateUsage' && !target.role) create('exhibit', 'Exhibit this state', source, referring, 'exhibit-state');
         }
-        if (base(source) === 'UseCase' && kind === 'UseCaseUsage') statement('include', 'Include this use case', `include ${name(target)};`);
+        if (base(source) === 'UseCase' && kind === 'UseCaseUsage') create('include', 'Include this use case', source, referring, 'include-use-case');
         if (base(source) === 'VerificationCase' && kind === 'RequirementUsage' && !target.role) {
+            // The kernel puts a verification into the objective of the case, which it makes when there is none.
             const objective = childrenOf(source, byId).find(child => child.role === 'objective');
-            if (objective) statement('verify', 'Verify this requirement', `verify ${name(target)};`, objective);
-            else statement('verify', 'Verify this requirement', `objective { verify ${name(target)}; }`);
+            create('verify', 'Verify this requirement', objective ?? source, { target: name(target) }, 'verify');
         }
-        if (/^(Requirement|Viewpoint)$/.test(base(source)) && kind === 'ConcernUsage') statement('frame', 'Frame this concern', `frame ${name(target)};`);
+        if (/^(Requirement|Viewpoint)$/.test(base(source)) && kind === 'ConcernUsage') create('frame', 'Frame this concern', source, referring, 'frame');
     }
     return options;
 }
@@ -165,4 +167,12 @@ export function removalOf(edge: DiagramEdge, byId: Index): { label: string; op: 
     if (edge.kind === 'redefinition') return without('redefines', element.redefines, 'Remove redefinition');
     if (edge.kind === 'composite' || edge.kind === 'noncomposite') return { label: `Delete ${element.name ?? 'this usage'}`, op: { type: 'delete', id: element.id } };
     return { label: 'Delete relationship', op: { type: 'delete', id: element.id } };
+}
+
+/** `verify <requirement>` in the objective of a case, which is made first when it has none. */
+export function verifySteps(testCase: KernelElement, requirement: string, byId: Index): ((made: string | null) => EditOp)[] {
+    const objective = childrenOf(testCase, byId).find(child => child.role === 'objective');
+    const verify = (ownerId: string): EditOp => ({ type: 'create', ownerId, kind: 'verify', target: requirement });
+    return objective ? [() => verify(objective.id)]
+        : [() => ({ type: 'create', ownerId: testCase.id, kind: 'objective' }), made => verify(made!)];
 }

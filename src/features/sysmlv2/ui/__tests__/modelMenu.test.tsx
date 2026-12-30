@@ -174,3 +174,35 @@ describe('Add in the panel', () => {
         }
     });
 });
+
+describe('no notation is written by the UI', () => {
+    it('groups several edits into one step and takes all back when one is refused', async () => {
+        for (const refuse of [false, true]) {
+            const { ops, store } = await setup({ onEdit: op => (refuse && op.kind === 'part-def' ? { status: 422, body: { error: { code: 'X', message: 'No' }, diagnostics: [] } } : undefined) });
+            const before = store.getState().files;
+            await act(async () => {
+                await store.editAll([
+                    () => ({ type: 'create', ownerId: null, kind: 'part', name: 'one' }),
+                    made => ({ type: 'create', ownerId: made, kind: 'part-def', name: 'Two' }),
+                ]);
+            });
+            expect(ops).toHaveLength(2);
+            expect(ops[1]).toMatchObject({ ownerId: 'n1' });
+            if (refuse) {
+                expect(store.getState().files).toEqual(before);
+                expect(store.getState().notice?.text).toBe('No');
+                expect(store.getState().canUndo).toBe(false);
+            } else {
+                act(() => store.undo());
+                expect(store.getState().files).toEqual(before);
+                expect(store.getState().canUndo).toBe(false);
+            }
+        }
+    });
+
+    it('puts advice about the panel in place of advice about the text', async () => {
+        const { store } = await setup({ onEdit: () => ({ status: 422, body: { error: { code: 'X', message: 'No', fix: 'Check the values, or edit the text of the file directly.' }, diagnostics: [] } }) });
+        await act(async () => { await store.edit({ type: 'rename', id: 'a', name: 'z' }); });
+        expect(store.getState().notice?.fix).toContain('Properties panel');
+    });
+});

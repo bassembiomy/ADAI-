@@ -83,8 +83,8 @@ export function ExpressionInput({ store, target, field, label, testId, value, on
         }
         if (event.key === 'Enter') { suggest.cancel(); text.commit(); }
     };
-    /** The field is left only when the focus goes elsewhere than to its own Build button or builder. */
-    const leave = (event: React.FocusEvent, other: HTMLElement | null) => { if (!builderOpen.current && event.relatedTarget !== other) text.commit(); };
+    /** Leaving the field keeps the text (a click on Build does not leave it); opening the builder does not. */
+    const leave = (event: React.FocusEvent, other: HTMLElement | null) => { if (!builderOpen.current && (!other || event.relatedTarget !== other)) text.commit(); };
     const open = () => { builderOpen.current = true; suggest.close(); setBuilding(true); };
     const close = () => {
         builderOpen.current = false;
@@ -100,7 +100,7 @@ export function ExpressionInput({ store, target, field, label, testId, value, on
                     role={place ? 'combobox' : undefined} aria-expanded={place ? !!suggest.list : undefined} aria-controls={suggest.list ? `${id}-list` : undefined}
                     aria-activedescendant={suggest.list ? `${id}-list-${suggest.list.index}` : undefined}
                     onChange={event => { text.type(event.target.value); suggest.typed(); }}
-                    onBlur={event => { suggest.close(); leave(event, build.current); }} onKeyDown={onKeyDown} />
+                    onBlur={event => { suggest.close(); leave(event, null); }} onKeyDown={onKeyDown} />
                 <button ref={build} type="button" className="ui-control v2-button" data-testid={`${testId}-build`} data-help-topic="sysml-v2" aria-label={`Build ${label}`}
                     title={whole ? 'This expression has a body and can only be changed as text.' : 'Put it together by choosing'} disabled={disabled || whole}
                     onMouseDown={event => event.preventDefault()} onClick={open} onBlur={event => leave(event, input.current)}>

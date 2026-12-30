@@ -3,7 +3,7 @@ import React, { useRef, useState } from 'react';
 import type { EditOp, EditResult, KernelElement } from '../client/types';
 import type { ModelStore, Notice } from './store';
 import { displayName } from './model';
-import { Refusal } from './Problems';
+import { Refusal, useNoticeSlot } from './Problems';
 
 /** One edit: sent once, closed when done; a refusal stays in the dialog. */
 export function EditDialog({ store, title, confirm, testId, disabled, op, onDone, onClose, children }: {
@@ -20,6 +20,7 @@ export function EditDialog({ store, title, confirm, testId, disabled, op, onDone
     const [refused, setRefused] = useState<Notice | null>(null);
     const [busy, setBusy] = useState(false);
     const sending = useRef(false);
+    useNoticeSlot(store, 3);
     const submit = async (event: React.FormEvent) => {
         event.preventDefault();
         if (sending.current || disabled) return;
@@ -42,14 +43,14 @@ export function EditDialog({ store, title, confirm, testId, disabled, op, onDone
                 {refused && <div className="v2-error" role="alert"><Refusal notice={refused} /></div>}
                 <div className="v2-actions">
                     <button type="button" className="ui-control v2-button" onClick={onClose}>Cancel</button>
-                    <button type="submit" className="ui-control v2-button v2-primary" data-testid={testId} disabled={busy || disabled}>{confirm}</button>
+                    <button type="submit" className="ui-control v2-button v2-primary" data-testid={testId} aria-disabled={busy} disabled={disabled}>{confirm}</button>
                 </div>
             </form>
         </div>
     );
 }
 
-export function DefinitionDialog({ store, element, onClose, onDone }: { store: ModelStore; element: KernelElement; onClose: () => void; onDone: (id: string) => void }) {
+export function DefinitionDialog({ store, element, onClose, onDone }: { 'data-help-topic'?: string; store: ModelStore; element: KernelElement; onClose: () => void; onDone: (id: string) => void }) {
     const [name, setName] = useState(() => (element.name ?? '').replace(/^./, first => first.toUpperCase()));
     return (
         <EditDialog data-help-topic="sysml-v2" store={store} title={`Make a definition from ${displayName(element, store.getState().byId)}`} confirm="Make definition" testId="v2-definition-confirm"
@@ -57,6 +58,18 @@ export function DefinitionDialog({ store, element, onClose, onDone }: { store: M
             onDone={result => onDone(result.idMap?.[element.id] ?? element.id)}>
             <label className="v2-field"><span>Name of the definition</span>
                 <input data-help-topic="sysml-v2" autoFocus data-testid="v2-definition-name" value={name} onChange={event => setName(event.target.value)} />
+            </label>
+        </EditDialog>
+    );
+}
+
+export function RenameDialog({ store, element, onClose }: { 'data-help-topic'?: string; store: ModelStore; element: KernelElement; onClose: () => void }) {
+    const [name, setName] = useState(element.name ?? '');
+    return (
+        <EditDialog data-help-topic="sysml-v2" store={store} title={`Rename ${displayName(element, store.getState().byId)}`} confirm="Rename" testId="v2-rename-confirm"
+            disabled={!name.trim()} onClose={onClose} op={() => ({ type: 'rename', id: element.id, name: name.trim() })} onDone={() => {}}>
+            <label className="v2-field"><span>Name</span>
+                <input data-help-topic="sysml-v2" autoFocus data-testid="v2-rename-name" value={name} onChange={event => setName(event.target.value)} />
             </label>
         </EditDialog>
     );

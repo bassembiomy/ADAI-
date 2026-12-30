@@ -1,5 +1,5 @@
 /** The menu of a model element, the same in the tree and on a diagram: what it can own, then what can be done with it. */
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { EditOp, KernelElement, KindInfo } from '../client/types';
 import type { ModelStore } from './store';
 import { canOwn, childrenOf, displayName, isReadOnly } from './model';
@@ -75,6 +75,8 @@ export function Actions({ actions, onClose }: { actions: MenuAction[]; onClose: 
 /** Deletes an element; one that is still referenced is deleted only after the user has seen by what. */
 export function useRemoval(store: ModelStore) {
     const [refused, setRefused] = useState<{ element: KernelElement; message: string; reason?: string; fix?: string; references: string[] } | null>(null);
+    const asking = !!refused;
+    useEffect(() => (asking ? store.holdNotice(3) : undefined), [store, asking]);
     const remove = async (element: KernelElement, force = false) => {
         setRefused(null);
         const { byId } = store.getState();
@@ -107,12 +109,16 @@ export function useRemoval(store: ModelStore) {
     return { remove, dialog };
 }
 
+/** What was copied, one for the tree and the diagrams. */
+const clipboards = new WeakMap<ModelStore, KernelElement>();
+
 /**
  * Copy, paste, duplicate and order, from the menu and from the keys of the tree. An edit under way is not sent again,
  * the selection goes to what was made or moved, and what cannot be done says why.
  */
 export function useStructure(store: ModelStore, follow: (id: string) => void) {
-    const [copied, setCopied] = useState<KernelElement | null>(null);
+    const [, redraw] = useState(0);
+    const copied = clipboards.get(store) ?? null;
     const flying = useRef(new Set<string>());
     const { byId, elements } = store.getState();
     const clipboard = copied && (copied.isLibrary || byId.has(copied.id)) ? copied : null;
@@ -158,7 +164,7 @@ export function useStructure(store: ModelStore, follow: (id: string) => void) {
     };
     return {
         clipboard,
-        copy: (element: KernelElement) => setCopied(element),
+        copy: (element: KernelElement) => { clipboards.set(store, element); redraw(count => count + 1); },
         duplicate: (element: KernelElement) => { void send({ type: 'copy', id: element.id, ownerId: element.ownerId }); },
         paste(target: KernelElement | null) {
             const reason = pasteReason(target);

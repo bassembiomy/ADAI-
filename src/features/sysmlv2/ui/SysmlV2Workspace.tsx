@@ -6,12 +6,13 @@ import type { SysmlV2HostProps } from '../project/host';
 import { useSysmlV2Model, type ModelStore, type WorkspaceTab } from './store';
 import { Palette } from './Palette';
 import { kermlFile } from './offers';
-import { ProblemAlert, Refusal } from './Problems';
+import { offerOf, useOffer } from './useElementCommands';
+import { ProblemAlert, Refusal, useNoticeSlot } from './Problems';
 import { KernelNotice } from './KernelNotice';
 import { CreateDialog } from './CreateDialog';
 import { DiagramView } from './diagrams/DiagramView';
 import { showCreated, viewHome } from './diagrams/onView';
-import { ancestors, canOwn } from './model';
+import { ancestors, canOwn, isReadOnly } from './model';
 import { viewKindOf, type ViewKind } from './diagrams/projection';
 import { Inspector } from './Inspector';
 import { TextEditor } from './TextEditor';
@@ -47,6 +48,7 @@ export function SysmlV2Workspace({ store: injected, externalInspector, ...host }
     /** The group chosen by hand, for the view it was chosen on. */
     const [chosen, setChosen] = useState<{ viewId: string | null; group: string } | null>(null);
     const view = viewId ? byId.get(viewId) : undefined;
+    const saysNotice = useNoticeSlot(store, 2);
     const suited = view ? VIEW_GROUPS[viewKindOf(view)] : undefined;
     const paletteGroup = chosen && chosen.viewId === viewId ? chosen.group : suited ? '' : 'all';
     const ready = status.state === 'ready';
@@ -57,6 +59,14 @@ export function SysmlV2Workspace({ store: injected, externalInspector, ...host }
         const inside = !!home && !!picked && [picked, ...ancestors(picked, byId)].some(item => item.id === home.id);
         return home && !inside && canOwn(kind, home, kinds) ? home.id : undefined;
     };
+    // What the element the palette would fill says is missing first.
+    const home = tab === 'diagram' && view ? viewHome(view, byId) : null;
+    const target = (selectionAuto ? undefined : byId.get(selectionId ?? '')) ?? home;
+    const offer = useOffer(store, ready && target && !isReadOnly(target) ? target.id : undefined);
+    const closed = new Map([...offerOf(offer, kinds).reasons].filter(([kind]) => {
+        const info = kinds.find(item => item.kind === kind)!;
+        return canOwn(info, target ?? null, kinds) && (paletteOwner(info) ?? target?.id) === target?.id;
+    }));
     const errors = diagnostics.filter(item => item.severity === 'error').length;
     const warnings = diagnostics.filter(item => item.severity === 'warning').length;
     const Panel = tab === 'problems' || tab === 'parameters' || tab === 'libraries' || tab === 'matrix' || tab === 'thread' || tab === 'cm' ? panels[tab] : null;
@@ -98,7 +108,7 @@ export function SysmlV2Workspace({ store: injected, externalInspector, ...host }
                     {status.state === 'ready' ? `Kernel ready${status.version ? ` ${status.version}` : ''}${status.restarts ? ' (restarted)' : ''}` : status.state === 'starting' ? 'Kernel starting' : 'Kernel unavailable'}
                 </span>
             </div>
-            {notice && (
+            {notice && saysNotice && (
                 <div className="v2-message" role="alert" data-testid="v2-refusal">
                     <Refusal notice={notice} />
                     <button type="button" onClick={store.dismissNotice}>Dismiss</button>
@@ -107,7 +117,7 @@ export function SysmlV2Workspace({ store: injected, externalInspector, ...host }
             {!ready ? <KernelNotice status={status} store={store} /> : (
                 <div className="v2-body">
                     {(tab === 'diagram' || tab === 'text') && (
-                        <Palette kinds={kinds} group={paletteGroup} suited={suited} hasKermlFile={!!kermlFile(files)} busy={busy}
+                        <Palette kinds={kinds} group={paletteGroup} suited={suited} hasKermlFile={!!kermlFile(files)} busy={busy} reasons={closed}
                             onGroup={group => setChosen({ viewId, group })} onPick={setCreating} />
                     )}
                     <div className="v2-center">
