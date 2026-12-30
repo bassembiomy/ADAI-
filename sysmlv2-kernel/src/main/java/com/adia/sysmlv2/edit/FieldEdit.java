@@ -108,7 +108,7 @@ public final class FieldEdit {
 		return Fragments.string(words);
 	}
 
-	/** A new member of an element, at the end of its body or at its start. */
+	/** A new member, written without outer indentation, at the end of the body of an element or at its start. */
 	public Splice addMember(Element owner, String member, boolean first) {
 		if (inline(owner)) return replace(owner.bodyStart, owner.bodyEnd, " " + member + " ");
 		return Layout.into(owner, member, first).splice();
@@ -121,9 +121,13 @@ public final class FieldEdit {
 		return body.isBlank() && body.indexOf('\n') < 0;
 	}
 
-	/** Takes a member away; a body that held nothing else is closed with ';' again. */
+	/** Takes a member away; a body that was opened for it is closed with ';' again. */
 	public Splice removeMember(Element member) {
-		return Layout.dropped(member);
+		Splice line = Layout.dropped(member);
+		// Behind other text on its line, the spaces before it go with it.
+		return line.text().isEmpty() && line.start() == member.start && line.end() == member.end
+				? erase(member.start, member.end)
+				: line;
 	}
 
 	/** The splice of an expression field at {@link Places}, or null when the notation has no place for it. */
@@ -149,26 +153,5 @@ public final class FieldEdit {
 	/** Where the head of the element ends: at its body or its ';'. */
 	public int headEnd() {
 		return Places.headEnd(element);
-	}
-
-	/** A new member, written without outer indentation, at the start or the end of the body of an element. */
-	public Splice member(Element owner, String member, boolean first) {
-		return Layout.into(owner, member, first).splice();
-	}
-
-	/** Removes a member; a body that holds nothing else becomes ';' again. */
-	public Splice remove(Element member) {
-		Element owner = member.owner;
-		String text = text();
-		if (owner.bodyStart >= 0 && text.substring(owner.bodyStart, member.start).isBlank()
-				&& text.substring(member.end, owner.bodyEnd).isBlank()) {
-			int from = owner.bodyStart - 1;
-			while (from > 0 && Character.isWhitespace(text.charAt(from - 1))) from--;
-			return replace(from, owner.end, ";");
-		}
-		Splice line = Layout.removal(member);
-		// Behind other text on its line, the spaces before it go with it.
-		return line.text().isEmpty() && line.start() == member.start && line.end() == member.end ? erase(member.start, member.end)
-				: line;
 	}
 }

@@ -118,7 +118,7 @@ final class BehaviorActions implements FieldWriter {
 			if (value == null) return List.of();
 			String words = clause(edit, value, state, true);
 			String member = edit.field + (words.isEmpty() ? "" : " " + words) + ";";
-			return List.of(edit.member(state, member, edit.field.equals("entry")));
+			return List.of(edit.addMember(state, member, edit.field.equals("entry")));
 		}
 		if (value == null) {
 			if (hasContent(current)) throw edit.refuse("this action has steps inside; delete them first");
@@ -126,7 +126,7 @@ final class BehaviorActions implements FieldWriter {
 					.anyMatch(x -> x.role.equals("source") && x.element == current))) {
 				throw edit.refuse("the state machine starts after 'entry'; clear 'Starts in' first");
 			}
-			return List.of(edit.remove(current));
+			return List.of(edit.removeMember(current));
 		}
 		return inState(edit, current, value, state);
 	}
