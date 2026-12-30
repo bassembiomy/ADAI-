@@ -89,7 +89,7 @@ public final class KindCatalogue {
 	/** "PartDefinition" becomes "Part Definition"; role kinds are named after their keyword. */
 	private static String label(String metaclass, String kind) {
 		if (TITLED.contains(kind)) return KindWords.title(kind, "");
-		if (ROLE_KINDS.contains(kind) || kind.equals("message")) return Character.toUpperCase(kind.charAt(0)) + kind.substring(1);
+		if (ROLE_KINDS.contains(kind) || kind.equals("message")) return Character.toUpperCase(kind.charAt(0)) + kind.substring(1).replace('-', ' ');
 		String words = metaclass.replaceAll("(?<=[a-z])(?=[A-Z])", " ");
 		return kind.startsWith("ref-") ? "Ref " + words : words;
 	}

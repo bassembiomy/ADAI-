@@ -1,6 +1,7 @@
 package com.adia.sysmlv2.edit;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -78,7 +79,9 @@ final class CreateOp {
 	}
 
 	EditResult run() {
-		if (op.get("fields") != null) return new FieldsCreate(this).run();
+		CreateOp meant = withoutSuffix();
+		if (meant != null) return new FieldsCreate(meant).run();
+		if (op.get("fields") != null || FieldsCreate.wouldBeEmpty(this)) return new FieldsCreate(this).run();
 		try {
 			return attempt(0);
 		} catch (Unresolved e) {
@@ -150,6 +153,38 @@ final class CreateOp {
 			added = added.owner;
 		}
 		EditContext.requireUnchanged(context.before, null, after, added);
+	}
+
+	/**
+	 * For an import or expose whose target is written with '::*' or '::**': the operation it means, with the suffix
+	 * said by the kind and by 'recursive'. Null when the target has no such suffix.
+	 */
+	private CreateOp withoutSuffix() {
+		String wanted = kind.kind();
+		boolean imports = wanted.endsWith("import");
+		if (!imports && !wanted.endsWith("expose")) return null;
+		Map<Object, Object> fields = new LinkedHashMap<>();
+		if (op.get("fields") instanceof Map<?, ?> given) fields.putAll(given);
+		Object target = fields.getOrDefault("target", op.get("target"));
+		if (target instanceof List<?> list && list.size() == 1) target = list.get(0);
+		if (target instanceof Map<?, ?> ref) target = ref.get("name");
+		if (!(target instanceof String text) || !(text.endsWith("::*") || text.endsWith("::**"))) return null;
+		if (text.endsWith("::**")) {
+			fields.put("recursive", true);
+			text = text.substring(0, text.length() - 4);
+		}
+		// '::*' brings in the members of a namespace; '::**' alone, the element with all that is in it.
+		if (text.endsWith("::*")) {
+			wanted = imports ? "import" : "expose";
+			text = text.substring(0, text.length() - 3);
+		} else {
+			wanted = imports ? "membership-import" : "membership-expose";
+		}
+		fields.put("target", List.of(Map.of("name", text)));
+		Map<Object, Object> meant = new LinkedHashMap<>(op);
+		meant.put("kind", wanted);
+		meant.put("fields", fields);
+		return new CreateOp(context, meant);
 	}
 
 	/** Members of an if or a loop go into its first block; the other one is named as the owner itself. */

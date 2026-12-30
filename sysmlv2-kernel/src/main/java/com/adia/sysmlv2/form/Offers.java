@@ -60,6 +60,8 @@ final class Offers {
 			return owner == null ? top.replace("doc ", "") : top;
 		}
 		String type = owner.metaclass;
+		// One written as part of another line, as the succession in 'then b', has no place for members.
+		if (type.equals("SuccessionAsUsage") && owner.bodyStart < 0 && owner.file.text.charAt(owner.end - 1) != ';') return "";
 		if (Facts.isNote(owner) || owner.isImport() || Facts.isAlias(owner) || Facts.isInitial(owner)
 				|| Facts.isFilter(owner) || Facts.isKeyword(owner)) return "";
 		if (kerml) return "comment doc rep kerml";

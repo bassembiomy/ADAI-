@@ -142,11 +142,21 @@ final class TypeFields {
 		};
 	}
 
+	private static boolean standsFor(Element e) {
+		return switch (e.metaclass) {
+			case "PerformActionUsage", "ExhibitStateUsage", "IncludeUseCaseUsage", "SatisfyRequirementUsage",
+					"EventOccurrenceUsage" -> true;
+			default -> "verify".equals(e.role) || "frame".equals(e.role) || "render".equals(e.role);
+		};
+	}
+
 	static void references(Form form, Element e, String section) {
 		Field field = form.add(section, "references", "references", Form.refs(e.references))
 				.text("Refers to", "An existing feature that this one stands for.")
 				.refers(List.of(referred(e))).count(0, 1);
 		if (section.equals("general")) field.ask();
+		// Without a name or a definition, one that stands for another has nothing to say but what that is.
+		if (e.declaredName == null && e.types.isEmpty() && standsFor(e)) field.required();
 		// A variant without a name is nothing but the reference it makes.
 		if (e.mark("variant-ref") != null || "variant".equals(e.role) && e.declaredName == null
 				&& e.metaclass.equals("ReferenceUsage")) field.required();

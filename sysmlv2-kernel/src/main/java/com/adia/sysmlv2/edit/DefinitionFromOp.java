@@ -77,9 +77,11 @@ final class DefinitionFromOp {
 		Element made = after.all.stream()
 				.filter(x -> x.file.path.equals(e.file.path) && x.metaclass.equals(kind.metaclass())
 						&& name.equals(x.declaredName))
-				.findFirst().orElseThrow(() -> cannot("The definition cannot be written there.", "Edit the text."));
+				.findFirst().orElseThrow(() -> cannot("The definition cannot be written there.",
+						"Add a definition from the model tree of a package, then choose it under 'Defined by'."));
 		if (made.children.size() != e.children.size()) {
-			throw cannot("The members cannot be moved into a definition unchanged.", "Edit the text.");
+			throw cannot("The members cannot be moved into a definition unchanged.",
+					"Add an empty definition from the model tree, choose it under 'Defined by', and move the members to it there.");
 		}
 		Snapshot current = after;
 		Element definition = made;

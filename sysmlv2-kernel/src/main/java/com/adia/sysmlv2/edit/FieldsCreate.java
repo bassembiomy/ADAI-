@@ -5,6 +5,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 import com.adia.sysmlv2.api.ApiException;
 import com.adia.sysmlv2.form.Forms;
@@ -18,10 +19,10 @@ import com.adia.sysmlv2.resolve.Workspace;
  */
 final class FieldsCreate {
 	/** Kinds that may stand for an existing element, with the word that says so. */
-	private static final Map<String, String> REFERRING = Map.of("perform", "perform", "exhibit-state", "exhibit",
-			"include-use-case", "include", "event-occurrence", "event", "assert-constraint", "assert",
-			"assume-constraint", "assume", "require-constraint", "require", "frame", "frame", "render", "render",
-			"verify", "verify");
+	private static final Map<String, String> REFERRING = Map.ofEntries(Map.entry("perform", "perform"), Map.entry("exhibit-state", "exhibit"), Map.entry("include-use-case", "include"),
+			Map.entry("event-occurrence", "event"), Map.entry("assert-constraint", "assert"), Map.entry("assume-constraint", "assume"),
+			Map.entry("require-constraint", "require"), Map.entry("frame", "frame"), Map.entry("render", "render"),
+			Map.entry("verify", "verify"), Map.entry("satisfy", "satisfy"));
 	private static final String ANYTHING = "$::Base::Anything";
 
 	private final CreateOp create;
@@ -34,14 +35,26 @@ final class FieldsCreate {
 	/** For an 'else' branch: the last member of the decision it belongs to. */
 	private Element behind;
 
+	/** True when nothing but what it stands for could be said, and the operation says it as a target or not at all. */
+	static boolean wouldBeEmpty(CreateOp create) {
+		Map<?, ?> op = create.op;
+		return REFERRING.containsKey(create.kind.kind()) && !create.kind.kind().endsWith("-constraint")
+				&& (!create.kind.kind().equals("satisfy") || op.get("target") == null)
+				&& Stream.of("name", "shortName", "typedBy", "source", "expression")
+						.allMatch(key -> op.get(key) == null || "".equals(op.get(key)));
+	}
+
 	FieldsCreate(CreateOp create) {
 		this.create = create;
 		this.context = create.context;
-		if (!(create.op.get("fields") instanceof Map<?, ?> fields)) throw Edits.invalid("'fields' must be an object");
-		fields.forEach((name, value) -> pending.put(String.valueOf(name), value));
+		Object given = create.op.get("fields");
+		if (given != null && !(given instanceof Map<?, ?>)) throw Edits.invalid("'fields' must be an object");
+		if (given instanceof Map<?, ?> fields) fields.forEach((name, value) -> pending.put(String.valueOf(name), value));
 		for (String key : List.of("name", "shortName")) {
 			if (!pending.containsKey(key) && create.op.get(key) != null) pending.put(key, create.op.get(key));
 		}
+		String target = REFERRING.containsKey(create.kind.kind()) ? "references" : "target";
+		if (empty(pending.get(target)) && create.op.get("target") != null) pending.put(target, create.op.get("target"));
 	}
 
 	EditResult run() {
@@ -133,8 +146,10 @@ final class FieldsCreate {
 			if ("bool".equals(field.get("kind"))) {
 				pending.putIfAbsent(name, true);
 			} else if (empty(pending.get(name)) && empty(field.get("value"))) {
-				String label = String.valueOf(field.get("label")).toLowerCase(java.util.Locale.ROOT);
-				throw of(name, Edits.invalid("a " + create.kind.label() + " needs its " + label));
+				// One with a name or a definition of its own need not stand for another.
+				if (name.equals("references") && REFERRING.containsKey(create.kind.kind())
+						&& (!empty(pending.get("name")) || !empty(pending.get("typedBy")))) return;
+				throw of(name, Edits.invalid("The " + create.kind.label() + " needs a value for '" + field.get("label") + "'"));
 			}
 		});
 	}
@@ -214,14 +229,7 @@ final class FieldsCreate {
 			return referring + " " + target + ";";
 		}
 		return switch (kind) {
-			case "satisfy", "verify" -> {
-				if (kind.equals("satisfy") && declared.isEmpty() && !list("references").isEmpty()) {
-					String target = reference("references", list("references").get(0));
-					pending.remove("references");
-					yield "satisfy " + target + ";";
-				}
-				yield kind + " requirement" + head + ";";
-			}
+			case "satisfy", "verify" -> kind + " requirement" + head + ";";
 			case "variant-ref" -> {
 				String target = reference("references", list("references").get(0));
 				pending.remove("references");

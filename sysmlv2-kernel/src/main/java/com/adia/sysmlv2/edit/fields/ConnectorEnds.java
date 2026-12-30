@@ -80,7 +80,7 @@ final class ConnectorEnds implements FieldWriter {
 		boolean same = names(feature, end.ref, end.element);
 		if (end.ref == null) {
 			if (same && part(edit, wanted, "name").isEmpty() && part(edit, wanted, "multiplicity").isEmpty()) return splices;
-			throw edit.refuse("the step at this end is declared right here; change that step or edit the text");
+			throw edit.refuse("the step at this end is declared right here; select that step in the model tree and change it there");
 		}
 		if (!same) {
 			splices.add(edit.replace(end.ref.start(), end.ref.end(),
