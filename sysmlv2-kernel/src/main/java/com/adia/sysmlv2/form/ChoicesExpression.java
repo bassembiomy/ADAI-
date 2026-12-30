@@ -1,6 +1,7 @@
 package com.adia.sysmlv2.form;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -30,9 +31,9 @@ final class ChoicesExpression {
 			{ "TrigFunctions::arcsin", "Arc sine" }, { "TrigFunctions::arccos", "Arc cosine" },
 			{ "TrigFunctions::arctan", "Arc tangent" } };
 
-	private static final String[] UNITS = { "kg", "m", "s", "V", "A", "K", "N", "J", "W", "Pa", "Hz", "g", "mm", "km",
-			"min", "h", "mol", "cd", "C", "Ω", "F", "H", "T", "Wb", "S", "rad", "L", "°C", "t", "cm", "ms", "kN",
-			"MPa", "kW", "kWh" };
+	static final List<String> UNITS = List.of("kg", "m", "s", "V", "A", "K", "N", "J", "W", "Pa", "Hz", "g", "mm",
+			"km", "min", "h", "mol", "cd", "C", "Ω", "F", "H", "T", "Wb", "S", "rad", "L", "°C", "t", "cm", "ms", "kN",
+			"MPa", "kW", "kWh", "m/s", "km/h", "m/s²", "N⋅m", "m²", "m³");
 
 	private ChoicesExpression() {
 	}
@@ -59,19 +60,28 @@ final class ChoicesExpression {
 		return out;
 	}
 
-	static List<Object> units(ChoicesScope scope) {
-		List<Object> out = new ArrayList<>();
+	/** The units of the quantity, when one is expected, and behind them the common ones. */
+	static List<Object> units(ChoicesScope scope, QuantityCatalogue.Entry quantity) {
+		Map<Element, Object> out = new LinkedHashMap<>();
+		if (quantity != null) {
+			for (QuantityCatalogue.Unit unit : quantity.units()) {
+				out.put(unit.element(), unit(scope, unit.plain(), unit.element()));
+			}
+		}
 		for (String unit : UNITS) {
 			Element found = scope.resolver.find("SI::" + unit);
-			if (found == null) continue;
-			// Written by the symbol: 'SI::kg', or 'kg' where SI is imported.
-			String symbol = ChoicesScope.written(unit, scope.scope);
-			com.adia.sysmlv2.model.Ref ref = new com.adia.sysmlv2.model.Ref();
-			ref.segments.add(new com.adia.sysmlv2.model.Ref.Segment(unit, 0, 0, false));
-			boolean bare = scope.resolver.resolve(ref, scope.scope, scope.self) == found;
-			out.add(Choices.item(unit, bare ? symbol : "SI::" + symbol, found.id, found.name, false));
+			if (found != null) out.putIfAbsent(found, unit(scope, unit, found));
 		}
-		return out;
+		return new ArrayList<>(out.values());
+	}
+
+	/** Written by the symbol: 'SI::kg', or 'kg' where SI is imported. */
+	private static Object unit(ChoicesScope scope, String unit, Element found) {
+		String symbol = ChoicesScope.written(unit, scope.scope);
+		com.adia.sysmlv2.model.Ref ref = new com.adia.sysmlv2.model.Ref();
+		ref.segments.add(new com.adia.sysmlv2.model.Ref.Segment(unit, 0, 0, false));
+		boolean bare = scope.resolver.resolve(ref, scope.scope, scope.self) == found;
+		return Choices.item(unit, bare ? symbol : "SI::" + symbol, found.id, found.name, false);
 	}
 
 	/** true, false and the values of the lists of the model. */

@@ -204,3 +204,13 @@
   `/choices` puts the values of the list first and writes them with its name (`FlightMode::hover`; it wrote `hover`). Code: `ui/editor/enumValues.ts`,
   `form/ChoicesExpression.java`. Fixed on the way: predictions were not asked for again when the live check learned what was missing, and a field paired new
   text with old positions while an edit was under way. Acceptance: kernelEnumValues.acceptance.test.ts, tests/e2e/sysmlv2/enumValues.acceptance.spec.ts.
+- 2026-12-30, user request: a new view or viewpoint was missing from the list of views on the workspace, and attributes, values, units and conditions were hard
+  to give in requirements, verification cases, constraints and all other elements (plan docs/superpowers/plans/2026-12-30-sysmlv2-smart-values.md).
+  The list of views shows views, viewpoints and view definitions; a view just created is opened; choosing a viewpoint opens or makes its view.
+  The kernel knows the quantities of ISQ with their SI units (`GET /adia/v1/quantities`, `form/QuantityCatalogue.java`), `/choices` puts the fitting units first
+  and the library search is ranked. Text and fields predict quantities as types, `5 [kg]` behind a number, truth values, fitting features also inside parts and
+  subjects, functions, and the signs of a condition; also in the dialog of an element still to be made and in the rows of what an element owns.
+  Code: `ui/diagrams/viewsList.ts`, `ui/editor/{expected,candidates,valueOffers}.ts`, `ui/form/standInPlace.ts`.
+  Acceptance: kernelSmartValues.acceptance.test.ts, tests/e2e/sysmlv2/viewsList.acceptance.spec.ts, tests/e2e/sysmlv2/smartValues.acceptance.spec.ts.
+  Limits: the dialog of a new requirement does not predict features of its subject, which does not exist yet; predictions for filters and trigger conditions
+  still to be made have no browser test.

@@ -5,7 +5,7 @@
 import type {
   AnalyzeResult, ApiRecord, CaseResults, ChoiceGroup, ChoiceTarget, DesignValues, ElementForm, Diagnostic, EditOp, EditResult, EvaluateResult, ExpressionResult,
   ExternalAccess, ExternalAccessOptions, ExternalLink, ExtractedLibrary, HealthInfo, ImpactResult, KernelElement, KernelFile, KernelStatus, KindInfo, MatrixResult,
-  MergeResult, Overrides, Page, ThreadResult,
+  MergeResult, Overrides, Page, Quantity, ThreadResult,
 } from './types';
 
 export type KernelErrorKind =
@@ -161,6 +161,8 @@ export function createKernelClient(transport: KernelTransport = defaultTransport
 
     health: () => get<HealthInfo>('/adia/v1/health'),
     kinds: () => get<KindInfo[]>('/adia/v1/kinds'),
+    /** Empty from a kernel that has no such route. */
+    quantities: () => get<Quantity[]>('/adia/v1/quantities').then(list => Array.isArray(list) ? list : [], (): Quantity[] => []),
     library: (parentId?: string) => get<{ elements: KernelElement[] }>(`/adia/v1/library${query({ parentId })}`),
     searchLibrary: (q: string, metaclass?: string, limit?: number) =>
       get<{ elements: KernelElement[] }>(`/adia/v1/library/search${query({ q, metaclass, limit })}`),

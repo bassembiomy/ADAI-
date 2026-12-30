@@ -67,6 +67,15 @@ export type KindGroup =
   | 'package' | 'structure' | 'connection' | 'behavior' | 'state' | 'case' | 'requirement'
   | 'analysis' | 'verification' | 'view' | 'metadata' | 'annotation' | 'kerml';
 
+/** A quantity of the standard library: its definition, the features it defines and its units. */
+export interface Quantity {
+  id: string;
+  name: string;
+  qualifiedName: string;
+  features: string[];
+  units: { id: string; symbol: string; name: string }[];
+}
+
 export interface KindInfo {
   kind: string;
   keyword: string;

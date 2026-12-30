@@ -39,7 +39,7 @@ export function useSuggestions({ area, path, readOnly, elements, kinds, store, p
 
     const compute = (node: HTMLTextAreaElement | HTMLInputElement) => (predict
         ? predict(node.value, node.selectionStart!, memory.library?.elements)
-        : completionsAt(node.value, node.selectionStart!, { path, kinds, elements }, memory.library?.elements));
+        : completionsAt(node.value, node.selectionStart!, { path, kinds, elements, quantities: store.getState().quantities }, memory.library?.elements));
 
     const run = (forced: boolean) => {
         cancel();

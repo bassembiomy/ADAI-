@@ -58,17 +58,21 @@ function frame(viewpoint: KernelElement, elements: KernelElement[], byId: Index)
     };
 }
 
-/** The viewpoints a view states to satisfy, itself or through its definitions, or is stated to satisfy. */
-export function framingOf(view: KernelElement, elements: KernelElement[], byId: Index): Framing[] {
+/** The viewpoint elements a view states to satisfy, itself or through its definitions, or is stated to satisfy. */
+export function satisfiedBy(view: KernelElement, elements: KernelElement[], byId: Index): KernelElement[] {
     const own = new Set(lineage(view, byId).map(item => item.id));
-    const found = elements.flatMap(element => {
+    return elements.flatMap(element => {
         if (element['@type'] !== 'SatisfyRequirementUsage' || isReadOnly(element)) return [];
         const by = element.ends.find(end => end.role === 'by');
         if (by ? !own.has(by.targetId ?? '') : !own.has(element.ownerId ?? '')) return [];
         const targets = [...element.ends.filter(end => end !== by), ...element.references, ...element.types, ...element.specializes];
         const viewpoint = targets.map(item => byId.get(item.targetId ?? '')).find(isViewpoint);
-        return viewpoint && !isReadOnly(viewpoint) ? [canonical(viewpoint, byId)] : [];
+        return viewpoint && !isReadOnly(viewpoint) ? [viewpoint] : [];
     });
+}
+
+export function framingOf(view: KernelElement, elements: KernelElement[], byId: Index): Framing[] {
+    const found = satisfiedBy(view, elements, byId).map(viewpoint => canonical(viewpoint, byId));
     return unique(found, item => item.id).map(viewpoint => frame(viewpoint, elements, byId));
 }
 

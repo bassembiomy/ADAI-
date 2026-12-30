@@ -456,20 +456,23 @@ public final class Choices {
 	private void value() {
 		Element list = path.isEmpty() ? ChoicesExpression.listOf(scope, element) : null;
 		if (list != null) group("values", "Values of " + list.name, ChoicesExpression.valuesOf(scope, list));
-		expression(list);
+		QuantityCatalogue.Entry quantity = list == null && path.isEmpty()
+				? QuantityCatalogue.quantityOf(scope.workspace.library, scope.resolver, element) : null;
+		expression(list, quantity);
 	}
 
 	private void expression() {
-		expression(null);
+		expression(null, null);
 	}
 
-	private void expression(Element listed) {
+	private void expression(Element listed, QuantityCatalogue.Entry quantity) {
 		Predicate<Element> value = e -> isValue(e) || e.metaclass.endsWith("ConstraintUsage");
 		features(value);
 		if (!path.isEmpty()) return;
 		group("values", "Values", ChoicesExpression.values(scope, listed));
 		group("functions", "Functions", ChoicesExpression.functions(scope));
-		group("units", "Units", ChoicesExpression.units(scope));
+		group("units", quantity == null ? "Units" : "Units of " + quantity.definition().name,
+				ChoicesExpression.units(scope, quantity));
 		group("operators", "Signs", ChoicesExpression.operators());
 	}
 

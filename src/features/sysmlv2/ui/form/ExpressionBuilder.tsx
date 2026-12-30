@@ -29,7 +29,7 @@ function useChoices(store: ModelStore, target: ChoiceTarget, field: string, path
     return { root: answers[''], here: answers[key] };
 }
 
-export function ExpressionBuilder({ store, target, field, label, value, saved, toValue, onDone, onCancel }: {
+export function ExpressionBuilder({ store, target, field, label, value, saved, toValue, unitFor, onDone, onCancel }: {
     store: ModelStore;
     target: ChoiceTarget;
     field: string;
@@ -39,6 +39,8 @@ export function ExpressionBuilder({ store, target, field, label, value, saved, t
     /** The text of the model: it is not checked again. */
     saved: string;
     toValue?: (text: string) => unknown;
+    /** The unit that fits behind this much of the expression, as in a condition. */
+    unitFor?: (before: string) => string | undefined;
     onDone: (text: string) => void;
     onCancel: () => void;
 }) {
@@ -50,7 +52,8 @@ export function ExpressionBuilder({ store, target, field, label, value, saved, t
     const [path, setPath] = useState<string[]>([]);
     const [query, setQuery] = useState('');
     const [number, setNumber] = useState('');
-    const [unit, setUnit] = useState('');
+    /** Null until the user picks one: the fitting unit stands there. */
+    const [picked, setUnit] = useState<string | null>(null);
     const [hint, setHint] = useState('');
     const area = useRef<HTMLTextAreaElement>(null);
     const card = useRef<HTMLDivElement>(null);
@@ -97,7 +100,11 @@ export function ExpressionBuilder({ store, target, field, label, value, saved, t
         .filter(group => group.id !== 'units')
         .map(group => ({ ...group, items: group.items.filter(item => `${item.label} ${item.insert}`.toLowerCase().includes(query.trim().toLowerCase())) }))
         .filter(group => group.items.length);
-    const units = root?.groups.find(group => group.id === 'units')?.items ?? [];
+    const unitGroup = root?.groups.find(group => group.id === 'units');
+    const units = unitGroup?.items ?? [];
+    // The kernel names the quantity of a value; in a condition it is what stands before the gap.
+    const fitting = unitGroup?.title.startsWith('Units of') ? units[0]?.insert : unitFor?.(draft.text.slice(0, draft.start));
+    const unit = picked ?? (units.some(item => item.insert === fitting) ? fitting! : '');
 
     const options = () => Array.from(card.current?.querySelectorAll<HTMLElement>('[role="option"]') ?? []);
     const choose = (groupId: string, item: ChoiceItem) => { put({ kind: KINDS[groupId] ?? 'value', insert: item.insert }); setQuery(''); };

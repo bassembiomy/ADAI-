@@ -118,6 +118,8 @@ export function CodeEditor({ area, path, value, readOnly, onChange, onSave, repa
         if (!item) return;
         const [from, to] = item.select ?? [item.insert.length, item.insert.length];
         change({ start: item.start, end: item.end, text: item.insert, select: [item.start + from, item.start + to] });
+        // Behind a sign the next operand is wanted at once.
+        if (item.insert.endsWith(' ')) suggest.typed();
     };
 
     const repair = (offered: Repair) => {

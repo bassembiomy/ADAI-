@@ -7,6 +7,7 @@ import { ancestors, canOwn, defaultOwner, endChoices, isDefinition, isPackage, q
 import { notationFor } from './notation/notation';
 import { TypePicker, writtenTypes } from './TypePicker';
 import { FormView } from './form/FormView';
+import { ExpressionInput } from './form/ExpressionInput';
 import { readRefs } from './form/ReferenceField';
 import { targetFile } from './offers';
 
@@ -197,6 +198,8 @@ export function CreateDialog({ kind, ownerId, preset, store, onClose, onCreated 
         if (!result) return refusal();
         if (result.createdId) {
             store.select(result.createdId, { auto: true });
+            // A view made here is what is to be seen next.
+            if (store.getState().byId.get(result.createdId)?.['@type'] === 'ViewUsage') store.openView(result.createdId);
             onCreated?.(result.createdId);
         }
         onClose();
@@ -226,6 +229,10 @@ export function CreateDialog({ kind, ownerId, preset, store, onClose, onCreated 
             );
         }
         const special = REQUIREMENT_FIELDS[field.name];
+        if (field.name === 'expression') {
+            return <ExpressionInput data-help-topic="sysml-v2-diagrams" store={store} target={{ ownerId: owner || null, kind: kind.kind }} field={field.name} label={special.label}
+                testId={`v2-create-${special.id}`} value={text(field.name)} expects="boolean" onDraft={next => put(field.name, next)} onCommit={next => put(field.name, next)} />;
+        }
         const Box = field.name === 'doc' ? 'textarea' : 'input';
         return (
             <div data-help-topic="sysml-v2-diagrams">

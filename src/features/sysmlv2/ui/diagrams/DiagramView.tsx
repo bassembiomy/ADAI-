@@ -25,6 +25,7 @@ import { BrowserView, GeometryView, GridView, SequenceView } from './TextualView
 import { relationOptions, removalOf, type RelationOption } from './relations';
 import { exposeOnView, showCreated, viewHome } from './onView';
 import { viewContent } from './viewContent';
+import { entryLabel, newViewOp, otherEntries, viewShowing } from './viewsList';
 import { VIEW_KINDS, exposedElements, relatedTo, viewKindOf, type DiagramEdge, type Projection, type ViewKind } from './projection';
 
 const PARTS_KEY = 'adia.sysmlv2.overview.parts';
@@ -186,7 +187,8 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
     const show = async (id: string, at: Layout | null) => {
         const now = store.getState();
         const element = now.byId.get(id);
-        if (!element) return;
+        // A new view is opened by the dialog; it is not shown on itself.
+        if (!element || element['@type'] === 'ViewUsage') return;
         const current = now.viewId ? now.byId.get(now.viewId) : undefined;
         const general = viewKindOf(current ?? null) === 'GeneralView';
         // The general view and the overview keep the place; the other views arrange themselves.
@@ -276,6 +278,24 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
         if (result?.createdId) store.openView(result.createdId);
     };
 
+    const others = otherEntries(elements);
+    /** Opens the view of a viewpoint or view definition; makes it first when there is none. */
+    const openEntry = async (entry: KernelElement) => {
+        const found = viewShowing(entry, views, elements, byId);
+        if (found) return store.openView(found.id);
+        const op = newViewOp(entry, views, files, byId);
+        const result = op && await edit(op);
+        if (!result) return;
+        const before = new Set(elements.map(item => result.idMap?.[item.id] ?? item.id));
+        const made = store.getState().elements.find(item => !before.has(item.id) && item['@type'] === 'ViewUsage');
+        if (made) store.openView(made.id);
+    };
+    const chooseView = (id: string) => {
+        const entry = others.find(item => item.id === id);
+        if (entry) void openEntry(entry);
+        else store.openView(id || null);
+    };
+
     // The element asked for, then its owners: a feature has no box of its own.
     const sought = asked && byId.get(asked.id);
     const reveal = useMemo(() => asked && sought ? { ids: [sought, ...ancestors(sought, byId)].map(item => item.id), seq: asked.seq } : null, [asked, sought, byId]);
@@ -319,9 +339,18 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
                 drop(id, kind === 'GeneralView' ? (event.target as Element).closest('.react-flow__node') : null);
             }}>
             <div className="v2-toolbar">
-                <select aria-label="View" data-testid="v2-view-select" value={view?.id ?? ''} onChange={event => store.openView(event.target.value || null)}>
+                <select aria-label="View" data-testid="v2-view-select" value={view?.id ?? ''} onChange={event => chooseView(event.target.value)}>
                     <option value="">Model overview (not saved)</option>
-                    {views.map(item => <option key={item.id} value={item.id}>{viewName(item)} : {VIEW_KINDS.find(v => v.id === viewKindOf(item))!.label}</option>)}
+                    {views.length > 0 && (
+                        <optgroup label="Views">
+                            {views.map(item => <option key={item.id} value={item.id}>{viewName(item)} : {VIEW_KINDS.find(v => v.id === viewKindOf(item))!.label}</option>)}
+                        </optgroup>
+                    )}
+                    {others.length > 0 && (
+                        <optgroup label="Viewpoints and view definitions">
+                            {others.map(item => <option key={item.id} value={item.id}>{entryLabel(item, viewName(item), !!viewShowing(item, views, elements, byId))}</option>)}
+                        </optgroup>
+                    )}
                 </select>
                 {view && <span className="v2-view-type" data-testid="v2-view-type">View type: {VIEW_KINDS.find(item => item.id === kind)!.label}</span>}
                 <select aria-label="New view" data-testid="v2-new-view" value="" onChange={event => { if (event.target.value) void createView(event.target.value as ViewKind); }}>
