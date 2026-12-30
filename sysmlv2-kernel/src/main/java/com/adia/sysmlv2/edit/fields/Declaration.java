@@ -164,6 +164,8 @@ final class Declaration {
 			part = part + " :";
 		}
 		if (at >= 0) return edit.replace(at, at, " " + part);
+		// A bare '/* ... */' is named as 'comment n /* ... */'.
+		if (e.metaclass.equals("Comment")) part = "comment " + part;
 		at = start(e, "typedBy", "specializes", "redefines", "references", "multiplicity", "value", "text");
 		if (at < 0) throw edit.refuse("This element has no place for a name");
 		return edit.replace(at, at, part + " ");

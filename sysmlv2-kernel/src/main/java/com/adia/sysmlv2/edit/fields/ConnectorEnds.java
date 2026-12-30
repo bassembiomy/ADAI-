@@ -54,11 +54,18 @@ final class ConnectorEnds implements FieldWriter {
 		List<Map<?, ?>> wanted = new ArrayList<>();
 		for (Object item : BehaviorValues.list(edit, edit.value)) {
 			Map<?, ?> end = BehaviorValues.object(edit, item);
-			if (end == null || !given(end.get("feature"))) throw edit.refuse("every end needs the thing it is at");
+			if (end == null) throw edit.refuse("every end needs the thing it is at");
 			wanted.add(end);
 		}
 		List<Element.End> current = e.ends.stream()
 				.filter(x -> x.role.equals("source") || x.role.equals("target") || x.role.equals("end")).toList();
+		for (int i = 0; i < wanted.size(); i++) {
+			// An end at a step that has no name is sent back without one; it stays as it is.
+			boolean unnamed = i < current.size() && current.get(i).element != null && current.get(i).element.name == null;
+			if (!unnamed && !given(wanted.get(i).get("feature"))) {
+				throw edit.refuse("every end needs the thing it is at");
+			}
+		}
 		if (wanted.isEmpty()) return current.isEmpty() ? List.of() : clear(edit);
 		boolean binary = isBinding(e) || isSuccession(e) || isFlow(e);
 		if (binary && wanted.size() != 2) throw edit.refuse("this has exactly two ends");

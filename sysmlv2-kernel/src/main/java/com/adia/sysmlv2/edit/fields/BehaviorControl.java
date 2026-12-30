@@ -273,7 +273,7 @@ final class BehaviorControl implements FieldWriter {
 			start = child;
 			target = child.ends.stream().filter(x -> x.role.equals("target")).findFirst().orElse(null);
 		}
-		if (wanted.isEmpty()) return start == null ? List.of() : List.of(edit.remove(start));
+		if (wanted.isEmpty()) return start == null ? List.of() : List.of(edit.removeMember(start));
 		if (state.isParallel) throw edit.refuse("a parallel state starts in all of its states at once");
 		Object value = wanted.get(0);
 		if (!BehaviorValues.given(value)) throw edit.refuse("choose the state the machine starts in");
@@ -288,7 +288,7 @@ final class BehaviorControl implements FieldWriter {
 		}
 		String then = "then " + BehaviorValues.reference(edit, value, state) + ";";
 		Element entry = state.children.stream().filter(c -> "entry".equals(c.role)).findFirst().orElse(null);
-		if (entry == null) return List.of(edit.member(state, "entry; " + then, true));
+		if (entry == null) return List.of(edit.addMember(state, "entry; " + then, true));
 		boolean closed = ";}".indexOf(edit.text().charAt(entry.end - 1)) >= 0;
 		return List.of(edit.replace(entry.end, entry.end, (closed ? " " : "; ") + then));
 	}

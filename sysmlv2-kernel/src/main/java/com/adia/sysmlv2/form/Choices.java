@@ -10,6 +10,7 @@ import java.util.function.Predicate;
 
 import com.adia.sysmlv2.api.ApiException;
 import com.adia.sysmlv2.model.Element;
+import com.adia.sysmlv2.model.Refs;
 import com.adia.sysmlv2.resolve.Workspace;
 
 /**
@@ -303,12 +304,69 @@ public final class Choices {
 			anything();
 		} else if (definitions) {
 			Predicate<Element> allowed = field.name.equals("specializes") ? this::noCycle : e -> !around.contains(e);
-			definitions(metaclasses, allowed);
+			// Only a definition that has what is already used of the element keeps the model valid.
+			Set<List<String>> needed = field.name.equals("typedBy") && scope.self != null ? needed(scope.workspace, element)
+					: Set.of();
+			boolean typing = field.name.equals("typedBy") && scope.self != null;
+			definitions(metaclasses, allowed.and(e -> declares(scope.workspace, e, needed) && !(typing && captures(e))));
 		} else if ("variant".equals(element.role)) {
 			names(e -> fits(e, metaclasses) && noCycle(e));
 		} else {
 			features(e -> fits(e, metaclasses) && noCycle(e));
 		}
+	}
+
+	/** True if a name written in the element would come to mean a member of this definition instead. */
+	private boolean captures(Element definition) {
+		Map<String, Element> members = scope.members(definition);
+		Set<Element> own = new HashSet<>();
+		element.types.forEach(t -> {
+			if (t.target != null) own.addAll(scope.members(t.target).values());
+		});
+		boolean[] captured = { false };
+		Refs.forEach(element, (by, ref) -> {
+			Element meant = ref.segments.get(0).target;
+			Element other = members.get(ref.segments.get(0).name);
+			if (meant == null || other == null || other == meant || own.contains(meant)) return;
+			Element around = meant;
+			while (around != null && around != element) around = around.owner;
+			if (around == null) captured[0] = true;
+		});
+		return captured[0];
+	}
+
+	/** The paths that lead through the element into its definition and that something in the model uses. */
+	static Set<List<String>> needed(Workspace workspace, Element element) {
+		Set<List<String>> needed = new HashSet<>();
+		if (element.types.isEmpty()) return needed;
+		for (Element root : workspace.roots) {
+			Refs.forEach(root, (by, ref) -> {
+				for (int i = 0; i + 1 < ref.segments.size(); i++) {
+					Element used = ref.segments.get(i + 1).target;
+					if (ref.segments.get(i).target == element && used != null && used.owner != element) {
+						needed.add(ref.segments.subList(i + 1, ref.segments.size()).stream().map(s -> s.name).toList());
+					}
+				}
+			});
+		}
+		for (Element child : element.children) {
+			// A value of a metadata feature, or a redefinition, names a feature of the definition.
+			if (Facts.isMetadata(element) && child.value != null && child.name != null) needed.add(List.of(child.name));
+			child.redefines.forEach(ref -> needed.add(List.of(ref.simpleName())));
+		}
+		return needed;
+	}
+
+	static boolean declares(Workspace workspace, Element definition, Set<List<String>> paths) {
+		ChoicesScope scope = new ChoicesScope(workspace, definition, false);
+		for (List<String> path : paths) {
+			Element at = definition;
+			for (String name : path) {
+				at = scope.members(at).get(name);
+				if (at == null) return false;
+			}
+		}
+		return true;
 	}
 
 	/** 'variant x;' takes a name only, so nothing is opened. */
@@ -339,7 +397,7 @@ public final class Choices {
 			List<Object> scalars = new ArrayList<>();
 			for (String name : SCALARS) {
 				Element found = scope.resolver.find("ScalarValues::" + name);
-				String insert = found == null ? null : scope.name(found, scope.from);
+				String insert = found == null || !allowed.test(found) ? null : scope.name(found, scope.from);
 				if (insert != null) scalars.add(item(name, insert, found.id, "Standard value", false));
 			}
 			group("libraries", "Standard library", scalars);
@@ -358,6 +416,8 @@ public final class Choices {
 		for (Element e : scope.workspace.elements) {
 			if (e == scope.self || !ChoicesScope.nameable(e) || Facts.isAlias(e) || around.contains(e)) continue;
 			String insert = scope.name(e, scope.from);
+			// What an import itself brings in cannot be named short by it.
+			if (insert != null && element.isImport() && broughtIn(e)) insert = qualified(e);
 			if (insert != null) items.add(item(e.name, insert, e.id, detail(e), false));
 		}
 		group("model", "In this model", items);
@@ -371,6 +431,22 @@ public final class Choices {
 			}
 			group("libraries", "Standard library", packages);
 		}
+	}
+
+	private boolean broughtIn(Element e) {
+		if (element.target == null || element.target.target == null) return false;
+		for (Element around = e.owner; around != null; around = around.owner) {
+			if (around == element.target.target) return true;
+		}
+		return false;
+	}
+
+	private String qualified(Element e) {
+		List<String> names = new ArrayList<>();
+		for (Element at = e; at != null && at.owner != null && at.name != null; at = at.owner) {
+			names.add(0, ChoicesScope.written(at.name, scope.scope));
+		}
+		return String.join("::", names);
 	}
 
 	/* ---- expressions ---- */

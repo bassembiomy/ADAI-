@@ -102,7 +102,8 @@ public final class SysmlParser extends SysmlBehaviorParser {
 
 	private boolean atKeywordMember() {
 		Token t = peek();
-		return t.kind() == Token.Kind.NAME && (KINDS.containsKey(t.text()) || t.is("ref") || t.is("event")
+		return t.is("#") || t.kind() == Token.Kind.NAME && (KINDS.containsKey(t.text()) || t.is("ref") || t.is("event")
+				|| t.is("individual") || t.is("snapshot") || t.is("timeslice")
 				|| t.is("connect") || t.is("binding") || t.is("succession") || t.is("message") || t.is("use"));
 	}
 
