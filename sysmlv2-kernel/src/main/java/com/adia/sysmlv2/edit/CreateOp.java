@@ -81,7 +81,9 @@ final class CreateOp {
 	EditResult run() {
 		CreateOp meant = withoutSuffix();
 		if (meant != null) return new FieldsCreate(meant).run();
-		if (op.get("fields") != null || FieldsCreate.wouldBeEmpty(this)) return new FieldsCreate(this).run();
+		if (op.get("fields") != null || FieldsCreate.wouldBeEmpty(this) || FieldsCreate.wouldStandIn(this)) {
+			return new FieldsCreate(this).run();
+		}
 		try {
 			return attempt(0);
 		} catch (Unresolved e) {

@@ -5,6 +5,9 @@ import { TextBox } from './TextBox';
 
 const REQUIREMENT = /^(Requirement|Concern)(Definition|Usage)$/;
 
+/** 'verify R;' only refers to a requirement, which has the statement. */
+const refersToOne = (form: FieldProps['form']) => form.sections.some(section => section.fields.some(field => field.name === 'references' && (field.value as unknown[]).length > 0));
+
 export function TextField({ field, form, testId, disabled, send }: FieldProps) {
     const value = field.value as string;
     const [wanted] = useState(() => field.name === 'name' && !!form.id && nameWanted.id === form.id);
@@ -16,13 +19,13 @@ export function TextField({ field, form, testId, disabled, send }: FieldProps) {
                 <TextBox selected={wanted} testId={testId} value={value} disabled={disabled} multiline={field.kind === 'multiline'} onCommit={send}
                     placeholder={field.kind === 'multiplicity' ? '1, 4, 0..1, 1..*' : undefined} />
             </label>
-            {field.name === 'doc' && REQUIREMENT.test(form.metaclass) && !/\bshall\b/i.test(value) && <small className="v2-warning">A requirement statement uses “shall”.</small>}
+            {field.name === 'doc' && REQUIREMENT.test(form.metaclass) && !refersToOne(form) && !/\bshall\b/i.test(value) && <small className="v2-warning">A requirement statement uses “shall”.</small>}
         </>
     );
 }
 
 /** What was picked is shown until the model has it, or it is refused. */
-function usePicked<T>(value: T, send: (value: T) => Promise<boolean>): [T, (next: T) => void] {
+export function usePicked<T>(value: T, send: (value: T) => Promise<boolean>): [T, (next: T) => void] {
     const [picked, setPicked] = useState<{ value: T } | null>(null);
     useEffect(() => { setPicked(null); }, [value]);
     return [picked ? picked.value : value, next => {

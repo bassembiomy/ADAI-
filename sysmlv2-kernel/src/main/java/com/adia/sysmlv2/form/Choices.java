@@ -387,14 +387,14 @@ public final class Choices {
 
 	/** What is sent is a feature, or a new item or value of a definition. */
 	private void sends() {
-		expression();
-		if (!path.isEmpty()) return;
 		List<Object> items = new ArrayList<>();
 		for (Element e : scope.workspace.elements) {
+			if (!path.isEmpty()) break;
 			if (e.name == null || !e.metaclass.equals("ItemDefinition") && !e.metaclass.equals("AttributeDefinition")) continue;
 			String insert = scope.name(e, scope.scope);
-			if (insert != null) items.add(item("new " + e.name, insert + "()", e.id, detail(e), false));
+			if (insert != null) items.add(item("new " + e.name, "new " + insert + "()", e.id, detail(e), false));
 		}
 		group("new", "A new one", items);
+		expression();
 	}
 }

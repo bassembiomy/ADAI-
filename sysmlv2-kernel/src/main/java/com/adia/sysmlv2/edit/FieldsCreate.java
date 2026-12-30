@@ -44,6 +44,12 @@ final class FieldsCreate {
 						.allMatch(key -> op.get(key) == null || "".equals(op.get(key)));
 	}
 
+	/** True for a step of which only the name is said: its template holds a value nobody meant. */
+	static boolean wouldStandIn(CreateOp create) {
+		return (List.of("send", "while", "accept").contains(create.kind.kind()) || create.kind.template().contains("{ true }"))
+				&& List.of("type", "kind", "ownerId", "file", "after", "name", "shortName").containsAll(create.op.keySet());
+	}
+
 	FieldsCreate(CreateOp create) {
 		this.create = create;
 		this.context = create.context;

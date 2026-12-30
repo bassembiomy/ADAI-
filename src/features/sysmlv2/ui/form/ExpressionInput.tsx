@@ -22,6 +22,8 @@ export interface ExpressionInputProps {
     expects?: string;
     place?: FormField['place'];
     disabled?: boolean;
+    /** The value only stands in for one that is still to be chosen: Build starts from nothing. */
+    standIn?: boolean;
     /** The value of the whole field with this text in it, when the text is only a part of it; undefined while that is incomplete. */
     toValue?: (text: string) => unknown;
 }
@@ -45,7 +47,7 @@ function predictAt(store: ModelStore, at: NonNullable<FormField['place']>) {
     };
 }
 
-export function ExpressionInput({ store, target, field, label, testId, value, onCommit, place, disabled, toValue }: ExpressionInputProps) {
+export function ExpressionInput({ store, target, field, label, testId, value, onCommit, place, disabled, standIn, toValue }: ExpressionInputProps) {
     const id = useId();
     const input = useRef<HTMLInputElement>(null);
     const build = useRef<HTMLButtonElement>(null);
@@ -117,7 +119,7 @@ export function ExpressionInput({ store, target, field, label, testId, value, on
                 }} />
             )}
             {building && (
-                <ExpressionBuilder store={store} target={target} field={field} label={label} value={text.draft} saved={value} toValue={toValue} onCancel={close}
+                <ExpressionBuilder store={store} target={target} field={field} label={label} value={standIn && text.draft === value ? '' : text.draft} saved={value} toValue={toValue} onCancel={close}
                     onDone={next => { close(); text.type(next); text.commit(next); }} />
             )}
         </div>

@@ -3,6 +3,7 @@ import React from 'react';
 import type { KernelElement, Ref } from '../../client/types';
 import { isDefinition, isPackage, nameList } from '../model';
 import { TypePicker } from '../TypePicker';
+import { usePicked } from './BasicFields';
 import { FeaturePicker } from './FeaturePicker';
 import type { FieldProps } from './fields';
 
@@ -17,6 +18,7 @@ export function ReferenceField({ field, form, store, testId, disabled, element, 
     const refs = field.value as Ref[];
     const value = written(refs);
     const commit = (text: string) => send(readRefs(text));
+    const [conjugated, conjugate] = usePicked(!!refs[0]?.conjugated, turned => send([{ name: refs[0].name, conjugated: turned }]));
     const definition = /Definition$/.test(form.metaclass);
     const chooser = field.name === 'typedBy' || field.name === 'specializes';
     return (
@@ -31,8 +33,8 @@ export function ReferenceField({ field, form, store, testId, disabled, element, 
             )}
             {field.refers?.conjugable && refs.length === 1 && (
                 <label data-help-topic="sysml-v2" className="v2-check" title="The directions of the port are turned around: what it gives out here it takes in.">
-                    <input type="checkbox" data-testid={`${testId}-conjugated`} checked={!!refs[0].conjugated} disabled={disabled}
-                        onChange={event => { void send([{ name: refs[0].name, conjugated: event.target.checked }]); }} /> Conjugated
+                    <input type="checkbox" data-testid={`${testId}-conjugated`} checked={conjugated} disabled={disabled}
+                        onChange={event => conjugate(event.target.checked)} /> Conjugated
                 </label>
             )}
         </>

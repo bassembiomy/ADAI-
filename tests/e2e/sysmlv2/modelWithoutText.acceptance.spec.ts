@@ -48,7 +48,7 @@ const EXPERT = `package Cooling {
 		action fill while level < 5 {
 			action pour assign level := level + 1;
 		}
-		action tell send StopCommand();
+		action tell send new StopCommand();
 		succession first start then hear;
 		succession first hear then check;
 		succession first check then fill;
@@ -102,6 +102,10 @@ async function add(page: Page, owner: string | null, kind: string, name = '', mo
   if (name) await id(page, 'v2-create-name').fill(name);
   await more(dialog);
   await id(page, 'v2-create-confirm').click();
+  // What is still open is said once; the user may decide it later in the panel.
+  const later = dialog.getByText(/press create again/i);
+  await expect.poll(async () => await later.count() > 0 || await id(page, 'v2-create-confirm').count() === 0).toBe(true);
+  if (await later.count()) await id(page, 'v2-create-confirm').click();
   await expect(id(page, 'v2-create-confirm')).toHaveCount(0);
 }
 /** Choose a definition by looking for it; the list writes its name. */
@@ -146,8 +150,11 @@ test('the model of an expert is built without typing any notation', async ({ pag
   }
   for (const name of ['Water', 'StartCommand', 'StopCommand']) await add(page, 'Cooling', 'itemDef', name);
   await add(page, 'Cooling', 'portDef', 'FluidPort');
-  await add(page, 'FluidPort', 'ref-item', 'fluid', defined(page, 'Water'));
+  await add(page, 'FluidPort', 'refItem', 'fluid', defined(page, 'Water'));
   await id(page, 'v2-field-direction').selectOption('out');
+  // With a direction it is a reference anyway; the word can go, as an expert would leave it out.
+  await unfold(page, 'reference');
+  await id(page, 'v2-field-ref').uncheck();
 
   // Structure, quantities with units, a connection between ports inside the parts.
   for (const [part, port, mass] of [['Pump', 'outlet', '12'], ['Radiator', 'inlet', '20']]) {
@@ -218,7 +225,7 @@ test('the model of an expert is built without typing any notation', async ({ pag
     await build(page, 'v2-new-newValue', 'level', 'plus', { number: '1' });
   });
   await add(page, 'Regulate', 'send', 'tell');
-  await build(page, 'v2-field-sends', 'StopCommand');
+  await build(page, 'v2-field-sends', 'new StopCommand');
   for (const [from, to] of [['start', 'hear'], ['hear', 'check'], ['check', 'fill'], ['fill', 'tell'], ['tell', 'done']]) {
     await add(page, 'Regulate', 'succession', '', async () => {
       await id(page, 'v2-create-source').selectOption(from);

@@ -1,6 +1,6 @@
 {
   "files": 185,
-  "fingerprint": "dd00c0e947474d2a3d6cae5c30607e15ba61ab8e99397f787bd2aa71dfa01189",
+  "fingerprint": "9df09140af1d5fe0b4dcd89d80b27851f124e9f1a630a3a2ae4887bfd0c8b55e",
   "items": [
     {
       "source": "src/App.tsx",
@@ -29479,7 +29479,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/BasicFields.tsx",
-      "line": 16,
+      "line": 19,
       "tag": "TextBox",
       "signature": "TextBox|onCommit:{send}",
       "handlers": {
@@ -29492,7 +29492,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/BasicFields.tsx",
-      "line": 38,
+      "line": 41,
       "tag": "input",
       "signature": "input|onChange:{event=>pick(event.target.checked)}",
       "handlers": {
@@ -29505,7 +29505,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/BasicFields.tsx",
-      "line": 49,
+      "line": 52,
       "tag": "select",
       "signature": "select|onChange:{event=>pick(event.target.value)}",
       "handlers": {
@@ -29754,7 +29754,20 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/ExpressionField.tsx",
-      "line": 9,
+      "line": 10,
+      "tag": "FeaturePicker",
+      "signature": "FeaturePicker|onCommit:{send}",
+      "handlers": {
+        "onCommit": "{send}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/ExpressionField.tsx",
+      "line": 13,
       "tag": "ExpressionInput",
       "signature": "ExpressionInput|onCommit:{send}",
       "handlers": {
@@ -29767,7 +29780,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/ExpressionField.tsx",
-      "line": 17,
+      "line": 21,
       "tag": "ExpressionInput",
       "signature": "ExpressionInput|onCommit:{text=>send(replaced(index,text))}",
       "handlers": {
@@ -29780,7 +29793,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/ExpressionInput.tsx",
-      "line": 99,
+      "line": 101,
       "tag": "input",
       "signature": "input|onBlur:{event=>{suggest.close();leave(event,null);}}|onChange:{event=>{text.type(event.target.value);suggest.typed();}}|onKeyDown:{onKeyDown}",
       "handlers": {
@@ -29795,7 +29808,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/ExpressionInput.tsx",
-      "line": 104,
+      "line": 106,
       "tag": "button",
       "signature": "button|onBlur:{event=>leave(event,input.current)}|onClick:{open}|onMouseDown:{event=>event.preventDefault()}",
       "handlers": {
@@ -29810,7 +29823,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/ExpressionInput.tsx",
-      "line": 114,
+      "line": 116,
       "tag": "CompletionPopup",
       "signature": "CompletionPopup|onPick:{accept}",
       "handlers": {
@@ -29823,7 +29836,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/ExpressionInput.tsx",
-      "line": 120,
+      "line": 122,
       "tag": "ExpressionBuilder",
       "signature": "ExpressionBuilder|onCancel:{close}|onDone:{next=>{close();text.type(next);text.commit(next);}}",
       "handlers": {
@@ -30075,7 +30088,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/ReferenceField.tsx",
-      "line": 25,
+      "line": 27,
       "tag": "TypePicker",
       "signature": "TypePicker|onCommit:{text=>{voidcommit(text);}}",
       "handlers": {
@@ -30088,7 +30101,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/ReferenceField.tsx",
-      "line": 29,
+      "line": 31,
       "tag": "FeaturePicker",
       "signature": "FeaturePicker|onCommit:{commit}",
       "handlers": {
@@ -30101,11 +30114,11 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/ReferenceField.tsx",
-      "line": 34,
+      "line": 36,
       "tag": "input",
-      "signature": "input|onChange:{event=>{voidsend([{name:refs[0].name,conjugated:event.target.checked}]);}}",
+      "signature": "input|onChange:{event=>conjugate(event.target.checked)}",
       "handlers": {
-        "onChange": "{event => { void send([{ name: refs[0].name, conjugated: event.target.checked }]); }}"
+        "onChange": "{event => conjugate(event.target.checked)}"
       },
       "topic": "sysml-v2",
       "status": "documented",
@@ -30795,7 +30808,7 @@
     }
   ],
   "statusCounts": {
-    "documented": 1890,
+    "documented": 1891,
     "excluded": 205
   }
 }

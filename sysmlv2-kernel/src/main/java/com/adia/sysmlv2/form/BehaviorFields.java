@@ -190,7 +190,8 @@ final class BehaviorFields {
 	private static void condition(Form form, Element e, String label, String help) {
 		String condition = ImportFields.expression(e, e.expression);
 		form.add("general", "condition", "expression", condition).text(label, help).set("expects", "boolean").ask()
-				.open(condition.equals("true"), "Always taken. Choose when this happens.");
+				.open(condition.equals("true"), "Always taken. Choose when this happens.")
+				.open(condition.equals("false"), "Never happens. Choose when it does.");
 	}
 
 	private static void loop(Form form, Element e) {
