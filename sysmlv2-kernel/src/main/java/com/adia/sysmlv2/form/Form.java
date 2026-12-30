@@ -70,6 +70,12 @@ final class Form {
 		return field;
 	}
 
+	/** Turns off the fields that match, apart from the member groups. */
+	void disable(java.util.function.Predicate<Field> which, String reason) {
+		sections.values().forEach(list -> list.stream().filter(f -> !f.kind.equals("members")).filter(which)
+				.forEach(f -> f.disable(reason)));
+	}
+
 	/** A section of its own for one group of members. */
 	Field members(String name, String title, boolean isOpen, List<Object> value) {
 		section(name, title, isOpen);

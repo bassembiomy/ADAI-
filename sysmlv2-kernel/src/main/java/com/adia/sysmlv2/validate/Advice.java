@@ -233,6 +233,8 @@ public final class Advice {
 				"Refresh the model and pick a user element; to change a library element, specialize it in your own package.");
 		refuse("INVALID_EDIT", "The requested change cannot be written to the model text without breaking it or changing other things.",
 				"Check the values given for the operation, or edit the text of the file directly.");
+		refuse("INVALID_MODEL", "The change would bring an error into the model that it did not have before.",
+				"Give a value that fits the element, or first change what the message names.");
 		refuse("SYNTAX", "The text produced by the edit would not be valid SysML v2, so nothing was changed.",
 				"Check the names and expressions you entered, for example '1.0 + 2' or 'x > 1'.");
 		refuse("BAD_REQUEST", "The request is not in the form the kernel expects, so it cannot be carried out.",

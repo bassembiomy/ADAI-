@@ -24,13 +24,23 @@ final class Operands {
 	private final String file;
 	private final int qualification;
 	/** Elements given by id, which the written text must resolve to. */
-	private final List<Element> intended = new ArrayList<>();
+	private final List<Element> intended;
 
 	Operands(EditContext context, Element scope, String file, int qualification) {
+		this(context, scope, file, qualification, new ArrayList<>());
+	}
+
+	private Operands(EditContext context, Element scope, String file, int qualification, List<Element> intended) {
 		this.context = context;
 		this.scope = scope;
 		this.file = file;
 		this.qualification = qualification;
+		this.intended = intended;
+	}
+
+	/** Operands of the same change that are written somewhere else; they are checked together. */
+	Operands at(Element elsewhere) {
+		return new Operands(context, elsewhere, file, qualification, intended);
 	}
 
 	String text(Object operand) {

@@ -28,6 +28,17 @@ final class NameFields {
 		}
 	}
 
+	/** What the notation has no place for: an 'else if' declares nothing, a step with a block holds nothing else. */
+	static void unwritable(Form form) {
+		Element e = form.element;
+		if (e.metaclass.equals("IfActionUsage") && e.owner.metaclass.equals("IfActionUsage") && e.mark("keyword") == null) {
+			form.disable(f -> !f.name.equals("condition") && !f.name.equals("else"),
+					"An 'else if' has no declaration of its own; only its condition and branches are written.");
+		} else if (!form.draft && e.bodyStart < 0 && !Facts.blocks(e).isEmpty()) {
+			form.disable(f -> f.name.equals("doc"), "A step with a block keeps its documentation in the block.");
+		}
+	}
+
 	static void note(Form form) {
 		Element e = form.element;
 		if (!Facts.isNote(e)) return;

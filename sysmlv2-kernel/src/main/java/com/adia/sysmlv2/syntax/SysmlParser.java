@@ -357,7 +357,9 @@ public final class SysmlParser extends SysmlBehaviorParser {
 		String metaclass = occurrence ? "OccurrenceUsage" : enumerated ? "EnumerationUsage" : "ReferenceUsage";
 		Element e = create(metaclass, owner, prefix);
 		usageDeclaration(e);
-		if ("variant".equals(e.role) && e.declaredName != null && e.types.isEmpty()) variantReference(e);
+		if ("variant".equals(e.role) && e.declaredName != null && e.types.isEmpty() && e.references.isEmpty()) {
+			variantReference(e);
+		}
 		usageCompletion(e);
 	}
 
