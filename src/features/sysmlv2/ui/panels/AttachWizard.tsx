@@ -1,9 +1,10 @@
 /** Connects a requirement attribute to a signal of a simulation model through OMG tool metadata. */
+import { verifySteps } from '../diagrams/relations';
 import React, { useMemo, useState } from 'react';
 import type { KernelElement, MatrixResult } from '../../client/types';
 import { MEASURES, TOOLS, toolUri, DEFAULT_STOP_TIME } from '../../verification/runVerification';
 import { modelChoices, type ToolId } from '../../verification/signals';
-import { appendedBody, childrenOf, defaultOwner, displayName, isReadOnly, referenceName, userFiles } from '../model';
+import { childrenOf, defaultOwner, displayName, isReadOnly, referenceName, userFiles } from '../model';
 import { nativeId } from '../stateMachine';
 import { useSysmlV2Model } from '../store';
 import type { PanelProps } from './types';
@@ -105,13 +106,11 @@ export function AttachWizard({ host, store, matrix, onClose }: PanelProps & { ma
         if (!await store.edit({ type: 'setMetadata', id: made.createdId, metadataType: 'AnalysisTooling::ToolVariable', values: { name: chosenSignal.name } })) return fail();
         if (!await store.edit({ type: 'setMetadata', id: made.createdId, metadataType: 'ADIA::Measure', values: { kind: { expr: `ADIA::MeasureKind::${measure}` }, stopTime: stop } })) return fail();
 
-        const testCase = current(target);
         const state = store.getState();
-        const objective = childrenOf(testCase, state.byId).find(item => item.role === 'objective');
-        const verify = `verify ${referenceName(requirement, state.byId)} { :>> ${attribute.name} = ${measured}; }`;
-        const done = await store.edit(objective
-            ? { type: 'replaceBody', id: objective.id, text: appendedBody(objective, state.files, verify) }
-            : { type: 'replaceBody', id: testCase.id, text: appendedBody(testCase, state.files, `objective { ${verify} }`) });
+        const done = await store.editAll([
+            ...verifySteps(current(target), referenceName(requirement, state.byId), state.byId),
+            made => ({ type: 'create', ownerId: made, kind: 'attribute', redefines: attribute.name!, value: measured }),
+        ]);
         if (!done) return fail();
         onClose();
     };

@@ -2,7 +2,7 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { CreateOp, ElementForm, FormField, KernelElement, KindInfo } from '../client/types';
 import type { ModelStore, Notice } from './store';
-import { Refusal } from './Problems';
+import { Refusal, useNoticeSlot } from './Problems';
 import { ancestors, canOwn, defaultOwner, endChoices, isDefinition, isPackage, quoteName, referenceName, isReadOnly } from './model';
 import { notationFor } from './notation/notation';
 import { TypePicker, writtenTypes } from './TypePicker';
@@ -73,6 +73,7 @@ function useEndOptions(store: ModelStore, owner: string, kind: string, fields: s
 }
 
 export function CreateDialog({ kind, ownerId, preset, store, onClose, onCreated }: {
+    'data-help-topic'?: string;
     kind: KindInfo;
     /** Owner chosen by the caller; undefined lets the dialog pick one from the selection. */
     ownerId?: string | null;
@@ -116,6 +117,7 @@ export function CreateDialog({ kind, ownerId, preset, store, onClose, onCreated 
     const [busy, setBusy] = useState(false);
     const sending = useRef(false);
 
+    useNoticeSlot(store, 3);
     const { form: draft, error: draftError } = useDraftForm(store, owner, kind.kind);
     const fields = draft?.sections.flatMap(section => section.fields) ?? [];
     const has = (field: string) => fields.find(item => item.name === field);
@@ -288,7 +290,7 @@ export function CreateDialog({ kind, ownerId, preset, store, onClose, onCreated 
                 {refused && (!refused.field || !placed.includes(refused.field)) && <div className="v2-error" role="alert"><Refusal notice={refused} /></div>}
                 <div className="v2-actions">
                     <button type="button" className="ui-control v2-button" onClick={onClose}>Cancel</button>
-                    <button type="submit" className="ui-control v2-button v2-primary" data-testid="v2-create-confirm" disabled={busy}>Create</button>
+                    <button type="submit" className="ui-control v2-button v2-primary" data-testid="v2-create-confirm" aria-disabled={busy}>Create</button>
                 </div>
             </form>
         </div>

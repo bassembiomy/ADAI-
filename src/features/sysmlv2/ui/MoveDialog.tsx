@@ -20,7 +20,7 @@ export function newOwners(store: ModelStore, element: KernelElement): { id: stri
     ];
 }
 
-export function MoveDialog({ store, element, onClose, onMoved }: { store: ModelStore; element: KernelElement; onClose: () => void; onMoved: (id: string) => void }) {
+export function MoveDialog({ store, element, onClose, onMoved }: { 'data-help-topic'?: string; store: ModelStore; element: KernelElement; onClose: () => void; onMoved: (id: string) => void }) {
     const owners = newOwners(store, element);
     const [owner, setOwner] = useState(owners[0]?.id);
     return (

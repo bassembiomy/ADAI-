@@ -14,6 +14,8 @@ import { COMPOSABLE, notationFor } from '../notation/notation';
 import { CreateDialog } from '../CreateDialog';
 import { ElementPicker, Popup } from '../ElementPicker';
 import { Actions, ElementMenu, useRemoval, type MenuAction } from '../ElementMenu';
+import { useElementCommands } from '../useElementCommands';
+import { RenameDialog } from '../DefinitionDialog';
 import { AskUsage, RelateDialog, relate } from '../RelateDialog';
 import { marksOf } from '../problemList';
 import { creatableKinds, offeredKinds, sectionsFor } from '../offers';
@@ -56,6 +58,13 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
         return `${owner && !isPackage(owner) ? `${displayName(owner, byId)} › ` : ''}${displayName(item, byId)}`;
     };
     const view = viewId ? byId.get(viewId) ?? null : null;
+    const [renaming, setRenaming] = useState<KernelElement | null>(null);
+    const menuElement = menu?.elementId ? byId.get(menu.elementId) : undefined;
+    /** The same offering and commands as in the model tree; what they make is shown on the open view. */
+    const commands = useElementCommands(store, menuElement ? { element: menuElement } : null, {
+        follow: id => { void show(id, null); },
+        onCreated: id => { void show(id, null); },
+    });
     const content = useMemo(() => viewContent(view, { elements, byId, files }, partSymbols), [view, elements, byId, files, partSymbols]);
     const { kind, shown, needsContext, context, projection } = content;
     const home = view ? viewHome(view, byId) : null;
@@ -207,12 +216,15 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
     };
 
     const elementActions = (element: KernelElement): MenuAction[] => isReadOnly(element) ? [
+        commands.copy(element),
         { label: 'Go to text', run: () => store.goToText(element) },
         { label: 'Impact', run: () => store.showImpact(element.id) },
     ] : [
         ...behaviourActions(element),
         { label: 'New relationship…', testId: 'v2-menu-relate', run: () => setRelating(element.id) },
+        ...commands.actions(element),
         ...(view && kind === 'GeneralView' ? [{ label: 'Show related elements', testId: 'v2-menu-related', run: () => { void exposeOnView(store, relatedTo(element, byId).map(item => item.id)); } }] : []),
+        { label: 'Rename', testId: 'v2-menu-rename', run: () => setRenaming(element) },
         { label: 'Delete', run: () => { void remove(element); } },
         { label: 'Go to text', run: () => store.goToText(element) },
         { label: 'Impact', run: () => store.showImpact(element.id) },
@@ -279,8 +291,6 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
         return at;
     };
     const addingTo = adding?.ownerId ? byId.get(adding.ownerId) ?? null : null;
-
-    const menuElement = menu?.elementId ? byId.get(menu.elementId) : undefined;
 
     let body: React.ReactNode;
     if (needsContext && !context) body = <p className="v2-empty">Nothing on this view can be shown as a {VIEW_KINDS.find(item => item.id === kind)!.label}. Expose a suitable element.</p>;
@@ -359,6 +369,8 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
             )}
             {creating && <CreateDialog kind={creating.kind} ownerId={creating.ownerId} store={store} onClose={() => setCreating(null)}
                 onCreated={id => { void show(id, creating.at); }} />}
+            {commands.dialogs}
+            {renaming && <RenameDialog data-help-topic="sysml-v2-diagrams" store={store} element={renaming} onClose={() => setRenaming(null)} />}
             {asking && <AskUsage option={asking} store={store} onClose={() => setAsking(null)} />}
             {relating && <RelateDialog store={store} sourceId={relating} onClose={() => setRelating(null)} />}
             {menuElement && isReadOnly(menuElement) && (
@@ -369,9 +381,9 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
             )}
             {menuElement && !isReadOnly(menuElement) && (
                 <ElementMenu key={`${menu!.x}:${menu!.y}`} x={menu!.x} y={menu!.y} element={menuElement} byId={byId} testId="v2-node-menu"
-                    sections={sectionsFor(menuElement, offeredKinds(menuElement, kinds, menuElement.file))} actions={elementActions(menuElement)}
+                    sections={commands.sections} reasons={commands.reasons} actions={elementActions(menuElement)}
                     diagrams={diagrams.actions(menuElement, byId)}
-                    onPick={chosen => setCreating({ kind: chosen, ownerId: menuElement.id, at: null })} onClose={() => setMenu(null)} />
+                    onPick={chosen => commands.create(chosen, menuElement.id)} onClose={() => setMenu(null)} />
             )}
             {menu?.edge && (
                 <Popup key={`${menu.x}:${menu.y}`} x={menu.x} y={menu.y} onClose={() => setMenu(null)} className="v2-popup ui-card" role="menu" aria-label="Relationship menu" data-testid="v2-edge-menu">

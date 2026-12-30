@@ -35,12 +35,12 @@ export function rankKinds(kinds: KindInfo[], query: string): KindInfo[] {
     if (!typed.length) return kinds;
     const text = typed.join(' ');
     const closeness = (kind: KindInfo) => {
-        const names = [kind.label, kind.keyword].map(name => wordsOf(name).join(' '));
+        const names = [kind.title ?? kind.label, kind.label, kind.keyword].map(name => wordsOf(name).join(' '));
         return names.includes(text) ? 0 : names.some(name => name.startsWith(text)) ? 1 : 2;
     };
     return kinds
         .filter(kind => {
-            const words = [...wordsOf(kind.label), ...wordsOf(kind.keyword)];
+            const words = [...wordsOf(kind.title ?? ''), ...wordsOf(kind.label), ...wordsOf(kind.keyword)];
             return typed.every(part => words.some(word => word.startsWith(part)));
         })
         .sort((a, b) => closeness(a) - closeness(b) || Number(b.isDefinition) - Number(a.isDefinition));

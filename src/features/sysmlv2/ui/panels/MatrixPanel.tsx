@@ -1,10 +1,11 @@
 /** Requirements against verification cases. Verdicts come from the kernel only. */
+import { verifySteps } from '../diagrams/relations';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { v4 as uuid } from 'uuid';
 import type { MatrixCell, MatrixResult, MatrixRow, Verdict } from '../../client/types';
 import { parseToolUri, runVerificationCases } from '../../verification/runVerification';
 import { withRecord } from '../../verification/evidence';
-import { appendedBody, childrenOf, displayName, isDefinition, isPackage, isReadOnly, referenceName, userFiles } from '../model';
+import { displayName, isDefinition, isPackage, isReadOnly, referenceName, userFiles } from '../model';
 import { useSysmlV2Model } from '../store';
 import { nativeId } from '../stateMachine';
 import { AttachWizard } from './AttachWizard';
@@ -103,11 +104,7 @@ export function MatrixPanel({ host, store }: PanelProps) {
         const testCase = byId.get(caseId);
         const requirement = byId.get(row.requirementId);
         if (!testCase || !requirement) return;
-        const objective = childrenOf(testCase, byId).find(item => item.role === 'objective');
-        const statement = `verify ${referenceName(requirement, byId)};`;
-        const result = await edit(objective
-            ? { type: 'replaceBody', id: objective.id, text: appendedBody(objective, files, statement) }
-            : { type: 'replaceBody', id: testCase.id, text: appendedBody(testCase, files, `objective { ${statement} }`) });
+        const result = await store.editAll(verifySteps(testCase, referenceName(requirement, byId), byId));
         if (result) setPicked(null);
     };
 

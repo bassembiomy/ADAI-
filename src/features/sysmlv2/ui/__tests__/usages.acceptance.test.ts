@@ -96,7 +96,7 @@ describe('the relationships offered', () => {
             ['Drone::propeller', 'Drone::parachute', 'connection', /connect propeller to parachute/],
             ['Drone', 'fly', 'perform', /perform M::fly;/],
             ['Drone', 'modes', 'exhibit', /exhibit M::modes;/],
-            ['Weigh', 'light', 'verify', /objective \{ verify M::light; \}/],
+            ['Weigh', 'light', 'verify', /objective \{\s*verify M::light;\s*\}/],
             ['Deliver', 'charge', 'include', /include M::charge;/],
             ['spare', 'light', 'satisfy', /satisfy (M::)?light by (M::)?spare;/],
             ['Parachute', 'Propeller', 'subclassification', /part def Parachute :> (M::)?Propeller;/],

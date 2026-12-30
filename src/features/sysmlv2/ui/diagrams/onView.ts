@@ -1,7 +1,7 @@
 /** Makes elements appear on the open view by exposing them, the way a view states its content in the model. */
 import type { KernelElement } from '../../client/types';
 import type { ModelStore } from '../store';
-import { appendedBody, childrenOf, isDefinition, isPackage, referenceName } from '../model';
+import { childrenOf, isDefinition, isPackage, referenceName } from '../model';
 import { contextFor, exposedElements, isStructural, viewKindOf } from './projection';
 
 /** Where new elements go on an open view: the behaviour it shows, or the owner of a general view. */
@@ -21,8 +21,11 @@ export async function exposeOnView(store: ModelStore, ids: string[]): Promise<vo
     const exposed = new Set(exposedElements(view, now.byId).map(item => item.id));
     const missing = [...new Set(ids)].filter(id => !exposed.has(id) && id !== view.id).map(id => now.byId.get(id)).filter((item): item is KernelElement => !!item);
     if (!missing.length) return;
-    const lines = missing.map(element => `expose ${referenceName(element, now.byId)}${isPackage(element) ? '::**' : ''};`);
-    await store.edit({ type: 'replaceBody', id: view.id, text: appendedBody(view, now.files, lines) });
+    await store.editAll(missing.flatMap(element => [
+        () => ({ type: 'create' as const, ownerId: view.id, kind: 'membership-expose', target: referenceName(element, now.byId) }),
+        // A package is shown with everything in it.
+        ...(isPackage(element) ? [(made: string | null) => ({ type: 'set' as const, id: made!, field: 'recursive', value: true })] : []),
+    ]));
 }
 
 /** What a new element needs on the open general view: itself, and for a part or an item its owner and definitions. */

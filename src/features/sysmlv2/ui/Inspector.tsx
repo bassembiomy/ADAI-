@@ -3,7 +3,7 @@ import React, { useEffect, useState } from 'react';
 import type { EvaluateResult, ExpressionResult, KernelElement } from '../client/types';
 import type { SysmlV2HostProps } from '../project/host';
 import { useSysmlV2Model, type ModelStore } from './store';
-import { appendedBody, childrenOf, displayName, isReadOnly } from './model';
+import { childrenOf, displayName, isReadOnly } from './model';
 import { elementKeyword } from './notation/notation';
 import { FormView } from './form/FormView';
 import { useForm } from './form/useForm';
@@ -47,7 +47,7 @@ function CaseResult({ element, result, store }: { element: KernelElement; result
                 <div className="v2-inline">
                     <input aria-label="Result expression" placeholder="result expression" data-testid="v2-case-expression" value={expression} onChange={event => setExpression(event.target.value)} />
                     <button type="button" className="ui-control v2-button" data-testid="v2-case-set" disabled={!expression.trim()}
-                        onClick={() => { void store.edit({ type: 'replaceBody', id: element.id, text: appendedBody(element, store.getState().files, `return result = ${expression.trim()};`) }); }}>Set result</button>
+                        onClick={() => { void store.edit({ type: 'set', id: element.id, field: 'expression', value: expression.trim() }); }}>Set result</button>
                 </div>
             )}
         </section>

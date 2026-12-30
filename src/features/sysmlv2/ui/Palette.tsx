@@ -18,13 +18,15 @@ function remembered(): { folded: boolean; closed: string[] } {
     return { folded: false, closed: CLOSED_AT_FIRST };
 }
 
-export function Palette({ kinds, group, suited, hasKermlFile, busy, onGroup, onPick }: {
+export function Palette({ kinds, group, suited, hasKermlFile, busy, reasons, onGroup, onPick }: {
     kinds: KindInfo[];
     /** '' = the groups that suit the view, 'all', or one group. */
     group: string;
     suited: KindGroup[] | undefined;
     hasKermlFile: boolean;
     busy: boolean;
+    /** Why a kind cannot be added where it would go now. */
+    reasons?: Map<string, string>;
     onGroup: (group: string) => void;
     onPick: (kind: KindInfo) => void;
 }) {
@@ -74,13 +76,16 @@ export function Palette({ kinds, group, suited, hasKermlFile, busy, onGroup, onP
                                 event.preventDefault();
                                 if (!searching) change({ folded, closed: closed.includes(name) ? closed.filter(item => item !== name) : [...closed, name] });
                             }}>{GROUP_NAMES[name]}</summary>
-                            {list.map(kind => (
+                            {list.map(kind => {
+                                const reason = reasons?.get(kind.kind);
+                                return (
                                 <button key={kind.kind} type="button" className="v2-palette-item" data-help-topic="sysml-v2-diagrams" data-testid={`v2-create-${kindTestId(kind.kind)}`}
-                                    title={blocked ? 'KerML elements need a .kerml file: add one in the Text tab.' : `${kind.label} «${kind.keyword}»`}
-                                    disabled={busy || blocked} onClick={() => onPick(kind)}>
-                                    <MetaclassIcon metaclass={kind.metaclass} /> <span>{kind.label}</span>
+                                    title={blocked ? 'KerML elements need a .kerml file: add one in the Text tab.' : reason ?? `${kind.title ?? kind.label} «${kind.keyword}»`}
+                                    disabled={busy || blocked} aria-disabled={reason ? true : undefined} onClick={() => { if (!reason) onPick(kind); }}>
+                                    <MetaclassIcon metaclass={kind.metaclass} /> <span>{kind.title ?? kind.label}</span>
                                 </button>
-                            ))}
+                                );
+                            })}
                         </details>
                     );
                 })}
