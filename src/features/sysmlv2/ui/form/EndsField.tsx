@@ -12,10 +12,12 @@ const complete = (ends: FormEnd[]) => ends.filter(end => end.feature);
 /** As `set` takes them; what was taken from the step before is not said again. */
 const sendable = (ends: FormEnd[]) => complete(ends).map(({ implicit: _implicit, feature, ...rest }) => statedParts({ ...rest, feature: refValue(feature!) }));
 
-export function EndsField({ field, store, testId, disabled, target, send }: FieldProps) {
+export function EndsField({ field, form, store, testId, disabled, target, send }: FieldProps) {
     const value = field.value as FormEnd[];
     const min = field.min ?? 0;
     const max = field.max ?? null;
+    /** A transition names its two states and nothing more. */
+    const bare = form.metaclass === 'TransitionUsage';
     /** The rows while something is being entered; null shows the model. */
     const [rows, setRows] = useState<FormEnd[] | null>(null);
     const latest = useRef<FormEnd[] | null>(null);
@@ -45,16 +47,16 @@ export function EndsField({ field, store, testId, disabled, target, send }: Fiel
                     <div key={index} data-help-topic="sysml-v2" className="v2-end">
                         <FeaturePicker store={store} target={target} field={field.name} label={role} value={end.feature?.name ?? ''} testId={`v2-end-${index}-feature`}
                             disabled={disabled} onCommit={name => patch(index, { feature: name ? { name, targetId: null } : null })} />
-                        <div data-help-topic="sysml-v2" className="v2-end-parts">
+                        {!bare && <div data-help-topic="sysml-v2" className="v2-end-parts">
                             <TextBox testId={`v2-end-${index}-name`} label={`Name of ${role}`} placeholder="name" value={end.name ?? ''} disabled={disabled}
                                 onCommit={name => patch(index, { name })} />
                             <TextBox testId={`v2-end-${index}-multiplicity`} label={`How many at ${role}`} placeholder="how many" value={end.multiplicity ?? ''} disabled={disabled}
                                 onCommit={multiplicity => patch(index, { multiplicity })} />
-                            <button type="button" className="ui-control v2-button" data-testid={`v2-end-${index}-remove`} data-help-topic="sysml-v2" aria-label={`Remove ${role}`} title={`Remove ${role}`}
+                            {max !== min && <button type="button" className="ui-control v2-button" data-testid={`v2-end-${index}-remove`} data-help-topic="sysml-v2" aria-label={`Remove ${role}`} title={`Remove ${role}`}
                                 disabled={disabled || shown.length <= min} onClick={() => change((latest.current ?? padded).filter((_, at) => at !== index))}>
                                 <X size={12} aria-hidden="true" />
-                            </button>
-                        </div>
+                            </button>}
+                        </div>}
                     </div>
                 );
             })}

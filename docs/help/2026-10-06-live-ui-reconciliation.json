@@ -29518,7 +29518,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/EndsField.tsx",
-      "line": 46,
+      "line": 48,
       "tag": "FeaturePicker",
       "signature": "FeaturePicker|onCommit:{name=>patch(index,{feature:name?{name,targetId:null}:null})}",
       "handlers": {
@@ -29531,7 +29531,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/EndsField.tsx",
-      "line": 49,
+      "line": 51,
       "tag": "TextBox",
       "signature": "TextBox|onCommit:{name=>patch(index,{name})}",
       "handlers": {
@@ -29544,7 +29544,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/EndsField.tsx",
-      "line": 51,
+      "line": 53,
       "tag": "TextBox",
       "signature": "TextBox|onCommit:{multiplicity=>patch(index,{multiplicity})}",
       "handlers": {
@@ -29557,7 +29557,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/EndsField.tsx",
-      "line": 53,
+      "line": 55,
       "tag": "button",
       "signature": "button|onClick:{()=>change((latest.current??padded).filter((_,at)=>at!==index))}",
       "handlers": {
@@ -29570,7 +29570,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/EndsField.tsx",
-      "line": 62,
+      "line": 64,
       "tag": "button",
       "signature": "button|onClick:{()=>keep([...(latest.current??padded),{role:'end',feature:null}])}",
       "handlers": {
