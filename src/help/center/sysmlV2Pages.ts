@@ -78,6 +78,50 @@ export const SYSML_V2_PAGES: Record<string, HelpTopic> = {
       }),
     ], ['sysml-v2-state-machines', 'sysml-v2', 'diagram-reference'], ['src/features/sysmlv2/ui/diagrams/ownedDiagrams.ts', 'docs/sysmlv2/BEHAVIOR-DIAGRAMS.md']),
 
+  'sysml-v2-build': page('Build a Model Without the Notation', V2, 'How To',
+    'Make every element, connection, transition and expression with the menu and the Properties panel, without typing SysML text.',
+    [
+      sec('add', 'Add an element', 'The menu of an element lists everything the element can own.', {
+        steps: ['Right-click the element in the tree or on a diagram. For the top level of the model, right-click the empty part of the tree.', 'Choose the kind, or type a part of its name in the search box of the menu.', 'Fill in the dialog. It asks for what the kind needs, such as the two ends of a connection.', 'Choose **Create**.'],
+        note: 'A kind that cannot be added yet is grey and says what is missing first. A transition, for example, needs two states.',
+      }),
+      sec('change', 'Change an element', 'Select an element. The Properties panel shows every property the element can have, in sections. A folded section names the properties that are set in it.', {
+        table: table(['You want to', 'Use'], [
+          ['Say what it is', '**Defined by**, **Subsets** or **Specializes**. **Choose** lists the definitions of the model and of the libraries'],
+          ['Say how many there are', '**How many**, such as `4` or `1..*`'],
+          ['Turn a port around', '**Conjugated**, under **Defined by**'],
+          ['Change where a connection goes', 'The lists for its ends. They also show what is inside a part, such as `pump.outlet`'],
+          ['Start a state machine', '**Starts in**, on the state that owns the states'],
+          ['Say when a transition happens', '**Waits for** (something received, a time, a condition) and **Only if**'],
+          ['Say what a transition does', 'The effect: perform an action, change a value or send something'],
+          ['Say what is sent', '**Sends**, **Through** and **To**'],
+          ['Add parameters, a subject or actors', 'The section of that name in the panel'],
+        ]),
+        note: 'A property that cannot be changed is grey, with the reason under it. A value that is refused stays in the field with the reason and what to do.',
+      }),
+      sec('expression', 'Put an expression together', 'Values, conditions and constraints can be built by choosing.', {
+        steps: ['Choose **Build** beside the field.', 'Choose a feature. The arrow beside it opens what is inside, such as the mass of the pump.', 'Choose a sign by its name, such as **is at most**.', 'Type a number, choose its unit, and choose **Put number**.', 'Choose **Done**. It is available as soon as the expression is complete and correct.'],
+        note: 'You can also type in the field. It predicts names and is checked while you type.',
+      }),
+      sec('arrange', 'Copy, move and order', 'These commands are in the same menu.', {
+        table: table(['Command', 'What it does', 'Key in the tree'], [
+          ['Copy, Paste', 'Copies an element with everything in it into another owner', 'Ctrl+C, Ctrl+V'],
+          ['Duplicate', 'Makes a copy beside it', 'Ctrl+D'],
+          ['Move up, Move down', 'Changes the order inside the owner', 'Alt+Up, Alt+Down'],
+          ['Move to…', 'Gives it another owner', ''],
+          ['Make a definition…', 'Makes a definition from a part or another usage, and uses it', ''],
+          ['New specialization…', 'Makes a more special kind of a definition', ''],
+        ]),
+      }),
+      sec('undo', 'Undo', 'Every step is one step for **Undo**. The **Text** tab always shows the same model as SysML v2 text.'),
+      sec('limits', 'Limits', 'What still differs from working in the text.', {
+        table: table(['Limit', 'Instead'], [
+          ['An expression with a body in braces is not taken apart by **Build**', 'Type it in the field'],
+          ['Copy, order and **Make a definition…** need a file without syntax errors', 'Correct what **Problems** lists first'],
+        ]),
+      }),
+    ], ['sysml-v2-get-started', 'sysml-v2-text', 'sysml-v2-diagrams', 'sysml-v2-libraries'], ['src/features/sysmlv2/ui/form/FormView.tsx', 'src/features/sysmlv2/ui/ElementMenu.tsx']),
+
   'sysml-v2-text': page('Write a Model as Text', V2, 'How To',
     'Type SysML v2 with a live check, zigzag lines under mistakes, and predictions.',
     [

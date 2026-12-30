@@ -187,3 +187,11 @@
   `TypePicker` opens a list with one folding group for each library; `typeChoices.ts` finds the choices and how each is written. Libraries of the shelf can be
   taken into the model from the list. Acceptance: kernelTypeChoices.acceptance.test.ts, tests/e2e/sysmlv2/definitionChooser.acceptance.spec.ts.
   Limits: packages nested in a standard library are found by search only; Specializes offers definitions of the same kind.
+- 2026-12-30, user request: every feature, selection and connection of every element in the Properties panel, and everything an element can own in its menu, so
+  that a whole model is built without typing notation (plan and contract docs/superpowers/plans/2026-12-30-sysmlv2-model-without-text.md). The kernel describes
+  the form of an element (`/form`), what fits in a field (`/choices`) and what can be added; the UI in `ui/form/` knows no field by itself. `set` writes every
+  field at its place and leaves the text around it; `create` takes all fields in one step; new `copy`, `reorder`, `definitionFrom`. The menu of a diagram is the
+  one of the tree. A change that would break another element is refused with the reason at the field.
+  Acceptance: kernelForm.acceptance.test.ts, kernelFormCoverage.acceptance.test.ts (every construct read, written, taken back, and rebuilt from nothing),
+  formView.acceptance.test.tsx, tests/e2e/sysmlv2/modelWithoutText.acceptance.spec.ts (a model built with the mouse equals the one an expert types).
+  Limits: a body expression in braces is typed; "New diagram" still writes its text in the UI; copy, order and definition need a file without syntax errors.

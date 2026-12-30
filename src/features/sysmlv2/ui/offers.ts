@@ -49,7 +49,7 @@ export function rankKinds(kinds: KindInfo[], query: string): KindInfo[] {
 const TOP = ['package', 'part-def', 'part', 'requirement-def', 'requirement', 'attribute-def', 'port-def', 'item-def', 'item', 'interface-def',
     'connection-def', 'action-def', 'state-def', 'constraint-def', 'use-case-def', 'verification-def', 'import'];
 const STRUCTURE = ['attribute', 'part', 'ref-part', 'port', 'item', 'ref-item', 'reference', 'action', 'state', 'constraint', 'connection', 'interface', 'binding'];
-const ACTION = ['action', 'fork', 'join', 'decide', 'merge', 'accept', 'send', 'succession', 'flow', 'item'];
+const ACTION = ['action', 'input', 'output', 'fork', 'join', 'decide', 'merge', 'accept', 'send', 'succession', 'flow', 'item'];
 const STATE = ['state', 'transition', 'entry-action', 'do-action', 'exit-action'];
 const REQUIREMENT = ['doc', 'subject', 'attribute', 'assume-constraint', 'require-constraint', 'requirement', 'actor', 'stakeholder', 'frame'];
 const CASE = ['subject', 'objective', 'actor', 'action', 'return'];
@@ -65,7 +65,7 @@ export function commonFor(owner: KernelElement | null): string[] {
     if (base === 'VerificationCase') return [...CASE, 'verify'];
     if (/Case$/.test(base)) return CASE;
     if (base === 'View') return ['expose', 'render'];
-    if (base === 'Port') return ['attribute', 'item', 'port', 'reference'];
+    if (base === 'Port') return ['input', 'output', 'ref-item', 'attribute', 'port', 'reference'];
     if (base === 'Enumeration') return ['enum'];
     if (/^(Connection|Interface|Allocation|Flow)$/.test(base)) return ['attribute', 'port', 'part', 'ref-part', 'reference'];
     if (/^(Attribute|Constraint|Calculation)$/.test(base)) return ['attribute'];
