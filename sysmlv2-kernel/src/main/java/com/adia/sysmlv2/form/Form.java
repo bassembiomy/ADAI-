@@ -42,6 +42,11 @@ final class Form {
 
 	private Field last;
 
+	/** The field of this name, or null. */
+	Field field(String name) {
+		return sections.values().stream().flatMap(List::stream).filter(f -> f.name.equals(name)).findFirst().orElse(null);
+	}
+
 	Field lastAdded() {
 		return last;
 	}

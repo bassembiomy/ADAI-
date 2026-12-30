@@ -137,7 +137,8 @@ final class TypeFields {
 					"AssertConstraintUsage", "SatisfyRequirementUsage" -> true;
 			default -> "frame".equals(e.role) || "verify".equals(e.role) || "render".equals(e.role)
 					|| "require".equals(e.role) || "assume".equals(e.role)
-					|| "variant".equals(e.role) && !e.references.isEmpty() && e.declaredName == null;
+					|| "variant".equals(e.role) && e.declaredName == null
+					&& (!e.references.isEmpty() || e.mark("variant-ref") != null);
 		};
 	}
 
@@ -146,9 +147,12 @@ final class TypeFields {
 				.text("Refers to", "An existing feature that this one stands for.")
 				.refers(List.of(referred(e))).count(0, 1);
 		if (section.equals("general")) field.ask();
+		if (e.mark("variant-ref") != null) field.required();
 	}
 
 	private static String referred(Element e) {
+		// A variant is a usage of the sort its variation is.
+		if ("variant".equals(e.role)) return e.owner.metaclass.replace("Definition", "Usage");
 		return switch (e.metaclass) {
 			case "PerformActionUsage" -> "ActionUsage";
 			case "ExhibitStateUsage" -> "StateUsage";
