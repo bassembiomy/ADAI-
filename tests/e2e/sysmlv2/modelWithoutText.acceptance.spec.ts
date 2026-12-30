@@ -146,7 +146,7 @@ test('the model of an expert is built without typing any notation', async ({ pag
   }
   for (const name of ['Water', 'StartCommand', 'StopCommand']) await add(page, 'Cooling', 'itemDef', name);
   await add(page, 'Cooling', 'portDef', 'FluidPort');
-  await add(page, 'FluidPort', 'item', 'fluid', defined(page, 'Water'));
+  await add(page, 'FluidPort', 'ref-item', 'fluid', defined(page, 'Water'));
   await id(page, 'v2-field-direction').selectOption('out');
 
   // Structure, quantities with units, a connection between ports inside the parts.
