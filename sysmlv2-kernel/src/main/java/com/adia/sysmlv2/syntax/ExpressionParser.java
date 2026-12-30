@@ -302,6 +302,9 @@ abstract class ExpressionParser extends ParserBase {
 			}
 			Expr inner = sequence(")");
 			expect(")");
+			// The brackets belong to the text of the expression, so that replacing it takes them along.
+			inner.start = t.start();
+			inner.end = lastEnd();
 			return inner;
 		}
 		if (t.is("{")) return bodyExpression();
