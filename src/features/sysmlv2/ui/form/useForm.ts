@@ -5,6 +5,15 @@ import type { ModelStore } from '../store';
 
 interface Answer { id: string; files: KernelFile[]; form: ElementForm | null; error: string | null }
 
+/** The places in the form with the text they are counted in: the old form is still shown when the files are new ones. */
+const withTexts = (form: ElementForm, files: KernelFile[]): ElementForm => ({
+    ...form,
+    sections: form.sections.map(section => ({
+        ...section,
+        fields: section.fields.map(field => (field.place ? { ...field, place: { ...field.place, text: files.find(file => file.path === field.place!.file)?.text } } : field)),
+    })),
+});
+
 /** The old form stays until the answer is there; a late answer is dropped, a form of another element is never shown. */
 export function useForm(store: ModelStore, id: string | null): { form: ElementForm | null; stale: boolean; error: string | null } {
     const files = useSyncExternalStore(store.subscribe, () => store.getState().files);
@@ -16,7 +25,7 @@ export function useForm(store: ModelStore, id: string | null): { form: ElementFo
             form => {
                 if (stale) return;
                 const usable = Array.isArray(form?.sections);
-                setAnswer({ id, files, form: usable ? form : null, error: usable ? null : 'The properties of this element could not be read.' });
+                setAnswer({ id, files, form: usable ? withTexts(form, files) : null, error: usable ? null : 'The properties of this element could not be read.' });
             },
             (error: Error) => { if (!stale) setAnswer(old => ({ id, files, form: old?.id === id ? old.form : null, error: error.message })); },
         );

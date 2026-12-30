@@ -282,7 +282,7 @@ export function CreateDialog({ kind, ownerId, preset, store, onClose, onCreated 
                 })}
                 {showSides && [...new Set(sideFields)].map(field => <React.Fragment key={field}>{under(field)}</React.Fragment>)}
                 {draft && generic.length > 0 && (
-                    <FormView store={store} prefix="v2-new" scope={byId.get(owner) ?? null} refusal={refused ? { code: refused.code ?? '', message: refused.text, reason: refused.reason, fix: refused.fix, field: refused.field } : undefined}
+                    <FormView store={store} prefix="v2-new" definedBy={type} scope={byId.get(owner) ?? null} refusal={refused ? { code: refused.code ?? '', message: refused.text, reason: refused.reason, fix: refused.fix, field: refused.field } : undefined}
                         form={{ ...draft, sections: [{ id: 'create', title: 'More', open: true, fields: generic.map(field => ({ ...field, value: valueOf(field) })) }] }}
                         onSet={async (field, value) => { put(field, value); return null; }} />
                 )}

@@ -93,7 +93,8 @@ public final class Choices {
 				} else expression();
 			}
 			case "sends" -> sends();
-			case "value", "expression", "guard", "until", "newValue", "loopOver" -> expression();
+			case "value" -> value();
+			case "expression", "guard", "until", "newValue", "loopOver" -> expression();
 			default -> {
 				if (field.kind.equals("references")) references(field);
 				else if (field.kind.equals("expression")) expression();
@@ -451,11 +452,22 @@ public final class Choices {
 
 	/* ---- expressions ---- */
 
+	/** A value; of a feature defined by a list, the values of that list come first. */
+	private void value() {
+		Element list = path.isEmpty() ? ChoicesExpression.listOf(scope, element) : null;
+		if (list != null) group("values", "Values of " + list.name, ChoicesExpression.valuesOf(scope, list));
+		expression(list);
+	}
+
 	private void expression() {
+		expression(null);
+	}
+
+	private void expression(Element listed) {
 		Predicate<Element> value = e -> isValue(e) || e.metaclass.endsWith("ConstraintUsage");
 		features(value);
 		if (!path.isEmpty()) return;
-		group("values", "Values", ChoicesExpression.values(scope));
+		group("values", "Values", ChoicesExpression.values(scope, listed));
 		group("functions", "Functions", ChoicesExpression.functions(scope));
 		group("units", "Units", ChoicesExpression.units(scope));
 		group("operators", "Signs", ChoicesExpression.operators());

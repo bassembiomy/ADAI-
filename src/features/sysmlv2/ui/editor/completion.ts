@@ -4,12 +4,15 @@ import { childrenOf, isDefinition, isPackage } from '../model';
 import { commonFor, offeredKinds } from '../offers';
 import { ATTRIBUTES, ITEMS, SCALARS, TYPES } from '../typeRules';
 import { conforms, generals, importsAll, indexOf, isFeature, members, nameAt, scopeAt, written, type Scope } from './completionScope';
+import { enumOf, expectedEnum, valuesOf, type EnumValue } from './enumValues';
 import { placeAt, plainName, STEMS, type Place, type Token } from './completionText';
 import { languageOf } from './syntax';
 
 export interface CompletionModel { path: string; kinds: KindInfo[]; elements: KernelElement[] /* of all files, incl. used libraries */ }
 export interface Completion {
-    label: string; detail: string; kind: 'element' | 'keyword' | 'type' | 'feature' | 'package' | 'unit';
+    label: string; detail: string; kind: 'element' | 'keyword' | 'type' | 'feature' | 'package' | 'unit' | 'value';
+    /** A value of the enumeration that belongs here. */
+    expected?: boolean;
     /** Replaces text[start, end). */
     insert: string; start: number; end: number;
     /** Selection inside `insert` afterwards; absent: the caret goes behind it. */
@@ -31,7 +34,9 @@ interface Candidate {
     order: number;
     item: () => (Omit<Completion, 'start' | 'end'> | null);
 }
-interface Found { candidates: Candidate[]; libraryQuery?: string; fromLibrary?: (element: KernelElement) => string | null }
+interface Found { candidates: Candidate[]; libraryQuery?: string; fromLibrary?: (element: KernelElement) => string | null;
+    /** Open without a typed word. */
+    open?: boolean }
 
 /** 0: starts the name; 1: starts a word inside it or its initials; 2: letters in order; null: no match. */
 export function match(word: string, name: string): number | null {
@@ -112,12 +117,14 @@ const REFERENCED: Record<string, RegExp> = {
     then: /^(Action|State|PerformAction|ExhibitState)Usage$|ActionUsage$|Node$/,
     first: /^(Action|State|PerformAction|ExhibitState)Usage$|ActionUsage$|Node$/,
 };
+/** What happens has no value to calculate with. */
+const NO_VALUE = /^(State|ExhibitState|Transition|Succession)Usage$/;
 const CONNECTABLE = /^(Part|Port|Item|Occurrence)Usage$/;
 const CONNECTING = /^(connect|to|from|bind|allocate)$/;
 const REQUIREMENT_LIKE = /(Requirement|Concern|Viewpoint|Constraint)Usage$/;
 
 /** Features visible at the caret, inner ones first. */
-function features(scope: Scope, clause: string | undefined, declared: string | null): Found {
+function features(scope: Scope, clause: string | undefined, declared: string | null, calculating = false): Found {
     const only = clause ? REFERENCED[clause] : undefined;
     const itself = (element: KernelElement) => !!declared && element.ownerId === scope.owner?.id && element.name === declared;
     // Requirements and the like are also reached across packages, by their qualified name.
@@ -125,12 +132,29 @@ function features(scope: Scope, clause: string | undefined, declared: string | n
         ? scope.index.all.filter(element => element.ownerId && isPackage(scope.index.byId.get(element.ownerId) ?? element)) : [];
     const candidates = [...new Set([...scope.visible.values(), ...reachable])]
         .filter(element => !element.isLibrary && isFeature(element) && !itself(element) && !scope.owners.includes(element)
-            && (!only || only.test(element['@type'])))
+            && (!only || only.test(element['@type'])) && !(calculating && NO_VALUE.test(element['@type'])))
         .map(element => {
             const second = (clause === 'by' || CONNECTING.test(clause ?? '')) && !CONNECTABLE.test(element['@type']);
             return named(element, scope, nearness(element, scope) + (second ? 500 : 0) + (REQUIREMENT_LIKE.test(element['@type']) && !only ? 700 : 0), 'feature');
         });
     return { candidates };
+}
+
+/** Signs whose operands are values, whatever the statement refers to before them. */
+const CALCULATING = /^(:=|[=!]==?|[<>]=?|[-+*/])$/;
+/** Behind these an expression is written, in which any value can be meant. */
+const VALUED = new Set(['=', ':=', '==', '!=', '===', '!==', 'default', '?', 'else', '(', ',', 'if', 'while', 'until', 'and', 'or', 'not', 'xor', 'implies']);
+
+/** The values of the enumerations: those that belong here first, all others once a word asks for them. */
+function enumValues(scope: Scope, place: Place, expected: KernelElement | null): Found {
+    const offered = (values: EnumValue[], order: number, fits: boolean): Candidate[] => values.map(({ insert, list }, i) => ({
+        name: insert, order: order + i,
+        item: () => ({ label: insert, detail: `Value of ${list}`, kind: 'value', insert, ...(fits ? { expected: true } : {}) }),
+    }));
+    const fitting = expected ? offered(valuesOf(expected, scope), -5000, true) : [];
+    const others = place.word ? scope.index.all.filter(element => element['@type'] === 'EnumerationDefinition' && element !== expected)
+        .flatMap(list => offered(valuesOf(list, scope), 3000, false)) : [];
+    return { candidates: [...fitting, ...others], open: fitting.length > 0 };
 }
 
 /** `a.`, `A::`: the members of what the chain before names. */
@@ -174,6 +198,8 @@ function memberList(scope: Scope, statement: Token[], word: string, clause: stri
             const name = item.name ?? item.shortName!;
             // The ends of a connection are mostly ports and parts.
             const later = clause && CONNECTING.test(clause) && !CONNECTABLE.test(item['@type']) ? 1000 : 0;
+            const list = item['@type'] === 'EnumerationUsage' ? enumOf(item, scope.index) : null;
+            if (list && list.id === item.ownerId) return fixed(name, written(name), 'value', `Value of ${list.name}`, later + i);
             return named(item, scope, later + i, isPackage(item) ? 'package' : isDefinition(item) ? 'type' : 'feature', () => written(name));
         });
     return { candidates };
@@ -303,7 +329,7 @@ const DECLARING = new Set([...Object.keys(STEMS), 'def', 'package', 'subject', '
     'comment', 'doc', 'rep', 'message', 'succession', 'transition', 'fork', 'join', 'decide', 'merge', 'snapshot', 'timeslice']);
 const REFERENCING = new Set(['by', 'connect', 'to', 'from', 'first', 'then', 'satisfy', 'verify', 'frame', 'perform', 'exhibit', 'include',
     'bind', 'allocate', 'render', 'entry', 'do', 'exit', 'send', 'assign', 'via', 'if', 'while', 'until', 'and', 'or', 'not', 'xor', 'implies',
-    'default', '=', ':=', '==', '!=', '<', '>', '<=', '>=', '+', '-', '*', '/', '(', ',']);
+    'default', '?', 'else', '=', ':=', '===', '!==', '==', '!=', '<', '>', '<=', '>=', '+', '-', '*', '/', '(', ',']);
 /** With nothing typed, the list opens by itself behind these. */
 const OPENING = new Set([':', '~', ':>', ':>>', '.', '::', '[', 'specializes', 'subsets', 'redefines', 'import', 'expose', 'by', 'satisfy', 'verify', 'connect', 'to', 'first', 'then']);
 const OPERATORS = [':', ':>', ':>>', 'specializes', 'subsets', 'redefines', '=', ':=', '(', 'connect', 'to', 'from'];
@@ -336,7 +362,7 @@ function offers(scope: Scope, place: Place, model: CompletionModel, text: string
         const kinds = statementStart(scope, place, model, text);
         if (last === 'then') return { candidates: [...features(scope, 'then', null).candidates, ...kinds] };
         if (!statement.length && inExpression(scope.owner)) {
-            const first = features(scope, undefined, null).candidates.map(candidate => ({ ...candidate, order: candidate.order - 2000 }));
+            const first = [...features(scope, undefined, null).candidates, ...enumValues(scope, place, null).candidates].map(candidate => ({ ...candidate, order: candidate.order - 2000 }));
             return { candidates: [...first, ...kinds] };
         }
         return { candidates: kinds };
@@ -372,7 +398,13 @@ function offers(scope: Scope, place: Place, model: CompletionModel, text: string
     if ((last === '<' || last === '>') && statement.some(token => token.text === '<')
         && DECLARING.has(statement[statement.findIndex(token => token.text === '<') - 1]?.text)) return null;
     if (!REFERENCING.has(operator) || DECLARING.has(operator)) return null;
-    return features(scope, /^[a-z]+$/.test(operator) ? operator : clause, declared);
+    // `else` also begins the other way of an action.
+    if (operator === 'else' && !statement.some(token => token.text === '?')) return null;
+    const calculating = CALCULATING.test(operator);
+    const named = features(scope, /^[a-z]+$/.test(operator) ? operator : calculating ? undefined : clause, declared, calculating);
+    if (!VALUED.has(operator)) return named;
+    const values = enumValues(scope, place, expectedEnum(statement, scope, declared ? scope.visible.get(declared) : undefined));
+    return { candidates: [...values.candidates, ...named.candidates], open: values.open };
 }
 
 export function completionsAt(text: string, caret: number, model: CompletionModel, library?: KernelElement[]): CompletionList {
@@ -403,14 +435,15 @@ export function completionsAt(text: string, caret: number, model: CompletionMode
         const item = candidate.item();
         if (!item || seen.has(item.insert)) continue;
         seen.add(item.insert);
+        // Of an enumeration that belongs here no value is left out.
+        if (items.length >= LIMIT && !item.expected) break;
         items.push({ ...item, start, end });
-        if (items.length === LIMIT) break;
     }
     if (items.length === 1 && word && items[0].label === word && items[0].kind !== 'element') items.pop();
     const last = statement.at(-1)?.text ?? '';
     return {
         items,
         libraryQuery: !library && found.libraryQuery ? found.libraryQuery : null,
-        auto: word !== '' || place.sameLine && OPENING.has(last === ',' ? beforeComma(statement) : last),
+        auto: word !== '' || place.sameLine && (!!found.open || OPENING.has(last === ',' ? beforeComma(statement) : last)),
     };
 }

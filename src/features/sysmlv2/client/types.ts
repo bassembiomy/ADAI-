@@ -209,7 +209,11 @@ export interface FormField {
   max?: number | null;
   roles?: string[];
   expects?: string;
-  place?: { file: string; start: number; end: number; prefix: string; suffix: string };
+  place?: {
+    file: string; start: number; end: number; prefix: string; suffix: string;
+    /** Added here: the text the positions are counted in, which an edit under way has already replaced in the model. */
+    text?: string;
+  };
   add?: string[];
 }
 export interface FormSection { id: string; title: string; open: boolean; fields: FormField[] }

@@ -17,6 +17,8 @@ export interface FieldProps {
     element: KernelElement | null;
     scope: KernelElement | null;
     target: ChoiceTarget;
+    /** For an element still to be made: the definition chosen for it so far. */
+    definedBy?: string;
     send: Send;
 }
 
@@ -74,11 +76,15 @@ export function useText(value: string, onCommit: (text: string) => unknown) {
     const base = useRef(value);
     const sent = useRef<string | null>(null);
     const refused = useRef<string | null>(null);
+    /** Texts sent and not answered yet. */
+    const flying = useRef(0);
     useEffect(() => {
         const old = base.current;
         if (old === value) return;
         const was = sent.current;
         base.current = value;
+        // The late answer of an earlier edit: the text under way is newer.
+        if (flying.current && was !== null && value !== was) return;
         sent.current = null;
         // What was refused stays refused: leaving the field does not send it again, Enter does.
         setDraft(now => (now === old || now === was ? value : now));
@@ -89,7 +95,9 @@ export function useText(value: string, onCommit: (text: string) => unknown) {
         commit(next = draft, again = false) {
             if ((next === refused.current && !again) || next === (sent.current ?? value)) return;
             sent.current = next;
+            flying.current++;
             void Promise.resolve(onCommit(next)).then(accepted => {
+                flying.current--;
                 if (accepted === false && sent.current === next) { sent.current = null; refused.current = next; }
             });
         },
