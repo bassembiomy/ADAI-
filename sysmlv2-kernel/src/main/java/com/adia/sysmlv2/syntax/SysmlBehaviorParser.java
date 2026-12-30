@@ -323,7 +323,7 @@ abstract class SysmlBehaviorParser extends SysmlDeclarationParser {
 		Element e = create("SuccessionAsUsage", owner, prefix);
 		e.mark("keyword", introducer.start(), introducer.end());
 		boolean declared = at("[") ? wordAfterMultiplicity("first")
-				: !chainFollowedBy("then", "if", "::>", "references");
+				: !chainFollowedBy("then", "if", "::>", "references") || referenceThenFirst();
 		if (declared) {
 			usageDeclaration(e);
 			expect(e, "first", "first");
@@ -331,6 +331,14 @@ abstract class SysmlBehaviorParser extends SysmlDeclarationParser {
 			accept(e, "first", "first");
 		}
 		successionTail(e);
+	}
+
+	/** 'name ::> x first ...': the name declares the succession; without 'first' it names the source end. */
+	private boolean referenceThenFirst() {
+		if (!atName() || !peek(1).is("::>") && !peek(1).is("references")) return false;
+		int ahead = 3;
+		while ((peek(ahead).is(".") || peek(ahead).is("::")) && isName(peek(ahead + 1))) ahead += 2;
+		return peek(ahead).is("first");
 	}
 
 	/** Everything after 'first': source, optional guard, 'then', target. */
