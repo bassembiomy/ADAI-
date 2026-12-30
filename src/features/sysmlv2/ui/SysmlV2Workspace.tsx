@@ -98,8 +98,8 @@ export function SysmlV2Workspace({ store: injected, externalInspector, ...host }
                             className="v2-tab" onClick={() => store.setTab(item.id)}>{item.label}</button>
                     ))}
                 </div>
-                <button type="button" className="ui-control v2-button" aria-label="Undo model change" data-testid="v2-undo" disabled={!canUndo || busy} onClick={store.undo}><Undo2 size={13} /></button>
-                <button type="button" className="ui-control v2-button" aria-label="Redo model change" data-testid="v2-redo" disabled={!canRedo || busy} onClick={store.redo}><Redo2 size={13} /></button>
+                <button type="button" className="ui-control v2-button" aria-label="Undo model change" data-testid="v2-undo" disabled={!canUndo} onClick={store.undo}><Undo2 size={13} /></button>
+                <button type="button" className="ui-control v2-button" aria-label="Redo model change" data-testid="v2-redo" disabled={!canRedo} onClick={store.redo}><Redo2 size={13} /></button>
                 <button type="button" className="v2-problem-count v2-muted" data-help-topic="sysml-v2-get-started" data-testid="v2-problems" title="Open the list of problems"
                     disabled={!analyzed} onClick={() => store.setTab('problems')}>
                     {analyzed ? `${count(errors, 'error')}, ${count(warnings, 'warning')}` : ready ? 'analyzing…' : ''}

@@ -1,6 +1,6 @@
 /** The dialog that makes an element: its fields are those of the kernel's draft form, and one `create` writes them all. */
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import type { CreateOp, ElementForm, FormField, KernelElement, KindInfo } from '../client/types';
+import type { ChoiceItem, CreateOp, ElementForm, FormField, KernelElement, KindInfo } from '../client/types';
 import type { ModelStore, Notice } from './store';
 import { Refusal, useNoticeSlot } from './Problems';
 import { ancestors, canOwn, defaultOwner, endChoices, isDefinition, isPackage, quoteName, referenceName, isReadOnly } from './model';
@@ -42,28 +42,28 @@ function useDraftForm(store: ModelStore, owner: string, kind: string) {
     return answer;
 }
 
-/** What may stand at an end, with what is inside it; null where the kernel does not say. */
+/** What may stand at an end, with what is inside it; nothing while it is read, null where the kernel does not say. */
 function useEndOptions(store: ModelStore, owner: string, kind: string, fields: string[]) {
     const files = useSyncExternalStore(store.subscribe, () => store.getState().files);
     const [options, setOptions] = useState<Record<string, string[] | null>>({});
     useEffect(() => {
         let stale = false;
         const read = async (field: string) => {
-            const out: string[] = [];
-            const paths: string[][] = [[]];
-            for (let asked = 0; paths.length && asked < 40; asked++) {
-                const path = paths.shift()!;
-                const reply = await store.client.choices(files, { ownerId: owner || null, kind }, field, path);
-                for (const group of reply.groups ?? []) {
-                    if (['operators', 'functions', 'units', 'values'].includes(group.id)) continue;
-                    for (const item of group.items) {
-                        if (!out.includes(item.insert)) out.push(item.insert);
-                        if (item.more && path.length < 2) paths.push([...path, item.label]);
-                    }
-                }
+            /** What is at each path; read level by level, shown with each feature followed by what is inside it. */
+            const found = new Map<string, ChoiceItem[]>();
+            const key = (path: string[]) => JSON.stringify(path);
+            for (let paths: string[][] = [[]], asked = 0; paths.length && asked < 40;) {
+                const level = paths.slice(0, 40 - asked);
+                asked += level.length;
+                const replies = await Promise.all(level.map(path => store.client.choices(files, { ownerId: owner || null, kind }, field, path)));
+                level.forEach((path, index) => found.set(key(path), (replies[index].groups ?? [])
+                    .filter(group => !['operators', 'functions', 'units', 'values'].includes(group.id)).flatMap(group => group.items)));
+                paths = level.filter(path => path.length < 2).flatMap(path => found.get(key(path))!.filter(item => item.more).map(item => [...path, item.label]));
             }
-            return out;
+            const inside = (path: string[]): string[] => (found.get(key(path)) ?? []).flatMap(item => [item.insert, ...(item.more ? inside([...path, item.label]) : [])]);
+            return [...new Set(inside([]))];
         };
+        setOptions({});
         for (const field of fields) {
             read(field).catch(() => null).then(list => { if (!stale) setOptions(all => ({ ...all, [field]: list })); });
         }
@@ -267,11 +267,13 @@ export function CreateDialog({ kind, ownerId, preset, store, onClose, onCreated 
                 {showSides && ['source', 'target'].map((side, index) => {
                     if (index === 0 && oneSided) return null;
                     const value = index ? target : source;
-                    const offered = options[sideFields[index]] ?? local;
+                    // The list is not replaced under the hand of the user: until the kernel has answered there is none.
+                    const reading = draft ? options[sideFields[index]] === undefined : !draftError;
+                    const offered = reading ? [] : options[sideFields[index]] ?? local;
                     return (
                         <label className="v2-field" key={side}><span>{sideLabel(index)}</span>
-                            <select data-testid={`v2-create-${side}`} value={value} onChange={event => { setSides(index ? [source, event.target.value] : [event.target.value, target]); setRefused(null); }}>
-                                <option value="">Choose…</option>
+                            <select data-testid={`v2-create-${side}`} value={value} disabled={reading} onChange={event => { setSides(index ? [source, event.target.value] : [event.target.value, target]); setRefused(null); }}>
+                                <option value="">{reading ? 'Reading…' : 'Choose…'}</option>
                                 {value && !offered.includes(value) && <option value={value}>{value}</option>}
                                 {offered.map(end => <option key={end} value={end}>{end}</option>)}
                             </select>

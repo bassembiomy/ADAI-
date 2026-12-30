@@ -83,7 +83,7 @@ export function ExpressionInput({ store, target, field, label, testId, value, on
             if (open) { stop(); suggest.dismiss(); } else if (text.reset()) stop();
             return;
         }
-        if (event.key === 'Enter') { suggest.cancel(); text.commit(); }
+        if (event.key === 'Enter') { suggest.cancel(); text.commit(undefined, true); }
     };
     /** Leaving the field keeps the text (a click on Build does not leave it); opening the builder does not. */
     const leave = (event: React.FocusEvent, other: HTMLElement | null) => { if (!builderOpen.current && (!other || event.relatedTarget !== other)) text.commit(); };

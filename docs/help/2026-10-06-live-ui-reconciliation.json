@@ -27537,7 +27537,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/CreateDialog.tsx",
-      "line": 273,
+      "line": 275,
       "tag": "select",
       "signature": "select|onChange:{event=>{setSides(index?[source,event.target.value]:[event.target.value,target]);setRefused(null);}}",
       "handlers": {
@@ -27550,7 +27550,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/CreateDialog.tsx",
-      "line": 283,
+      "line": 285,
       "tag": "FormView",
       "signature": "FormView|onSet:{async(field,value)=>{put(field,value);returnnull;}}",
       "handlers": {
@@ -27563,7 +27563,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/CreateDialog.tsx",
-      "line": 292,
+      "line": 294,
       "tag": "button",
       "signature": "button|onClick:{onClose}",
       "handlers": {

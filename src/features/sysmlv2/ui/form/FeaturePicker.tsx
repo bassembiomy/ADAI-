@@ -83,7 +83,7 @@ export function FeaturePicker({ store, target, field, label, value, testId, mult
         } else if (event.key === 'Enter') {
             if (current) { event.preventDefault(); choose(current); return; }
             close();
-            text.commit();
+            text.commit(undefined, true);
         } else if (event.key === 'Escape' && (open || text.draft !== value)) {
             event.preventDefault();
             event.stopPropagation();

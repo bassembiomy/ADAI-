@@ -80,14 +80,14 @@ export function useText(value: string, onCommit: (text: string) => unknown) {
         const was = sent.current;
         base.current = value;
         sent.current = null;
-        refused.current = null;
+        // What was refused stays refused: leaving the field does not send it again, Enter does.
         setDraft(now => (now === old || now === was ? value : now));
     }, [value]);
     return {
         draft,
         type: (next: string) => { refused.current = null; setDraft(next); },
-        commit(next = draft) {
-            if (next === refused.current || next === (sent.current ?? value)) return;
+        commit(next = draft, again = false) {
+            if ((next === refused.current && !again) || next === (sent.current ?? value)) return;
             sent.current = next;
             void Promise.resolve(onCommit(next)).then(accepted => {
                 if (accepted === false && sent.current === next) { sent.current = null; refused.current = next; }

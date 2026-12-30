@@ -195,3 +195,6 @@
   Acceptance: kernelForm.acceptance.test.ts, kernelFormCoverage.acceptance.test.ts (every construct read, written, taken back, and rebuilt from nothing),
   formView.acceptance.test.tsx, tests/e2e/sysmlv2/modelWithoutText.acceptance.spec.ts (a model built with the mouse equals the one an expert types).
   Limits: a body expression in braces is typed; "New diagram" still writes its text in the UI; copy, order and definition need a file without syntax errors.
+- 2026-12-30: with a slow kernel (seen on the Windows gate) the creation dialog replaced the list of ends while it was used, and an Undo clicked during an
+  edit was lost. The list is now shown once the kernel has answered, Undo and Redo wait for the edit under way, and a refused text is sent again by Enter only.
+  Acceptance: slowKernel.acceptance.test.ts; modelWithoutText.acceptance.spec.ts also passes with random delays of up to 0.9 s on every answer.

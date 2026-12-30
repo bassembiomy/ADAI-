@@ -22,7 +22,7 @@ export function TextBox({ value, onCommit, testId, label, multiline, disabled, p
         onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => text.type(event.target.value),
         onBlur: () => text.commit(),
         onKeyDown: (event: React.KeyboardEvent) => {
-            if (event.key === 'Enter' && !multiline) text.commit();
+            if (event.key === 'Enter' && !multiline) text.commit(undefined, true);
             if (event.key === 'Escape' && text.reset()) { event.preventDefault(); event.stopPropagation(); }
         },
     };

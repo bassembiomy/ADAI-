@@ -263,6 +263,12 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
 
     const inverse = (idMap?: Record<string, string>) => idMap && Object.fromEntries(Object.entries(idMap).map(([from, to]) => [to, from]));
 
+    const afterEdits = (job: () => void) => {
+        const at = epoch;
+        const run = () => { if (at === epoch) job(); };
+        queue = queue.then(run, run);
+    };
+
     const store = {
         client,
         tools,
@@ -384,7 +390,9 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
                 return { ...project, layouts: { ...project.layouts, [view]: change(project.layouts[view] ?? {}) } };
             });
         },
+        /** During an edit it waits for its end, so that a click is not lost. */
         undo() {
+            if (state.busy) return void afterEdits(store.undo);
             const previous = past.pop();
             if (!previous) return;
             if (previous.layout) {
@@ -397,6 +405,7 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
             scheduleAnalyze();
         },
         redo() {
+            if (state.busy) return void afterEdits(store.redo);
             const next = future.pop();
             if (!next) return;
             if (next.layout) {
