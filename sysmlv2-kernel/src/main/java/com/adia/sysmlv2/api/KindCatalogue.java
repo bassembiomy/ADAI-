@@ -168,7 +168,7 @@ public final class KindCatalogue {
 		node("join", "JoinNode", "join");
 		node("decide", "DecisionNode", "decision");
 		node("merge", "MergeNode", "merge");
-		step("accept", "AcceptActionUsage", "accept", "action {name} accept Base::Anything;");
+		step("accept", "AcceptActionUsage", "accept", "action {name} accept $::Base::Anything;");
 		step("send", "SendActionUsage", "send", "action {name} send null;");
 		step("assign", "AssignmentActionUsage", "rounded", "action {name} assign {name} := null;");
 		step("if", "IfActionUsage", "decision", "action {name} if true { }");

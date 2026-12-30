@@ -77,6 +77,9 @@ public final class EditEngine {
 			case "rename" -> new RenameOp(context(files)).rename(op);
 			case "delete" -> new DeleteOp(context(files)).run(op);
 			case "move" -> new MoveOp(context(files)).run(op);
+			case "copy" -> new CopyOp(context(files)).run(op);
+			case "reorder" -> new ReorderOp(context(files)).run(op);
+			case "definitionFrom" -> new DefinitionFromOp(context(files)).run(op);
 			case "set" -> new SetOp(context(files)).run(op);
 			case "setMetadata" -> new MetadataOp(context(files)).set(op);
 			case "removeMetadata" -> new MetadataOp(context(files)).remove(op);

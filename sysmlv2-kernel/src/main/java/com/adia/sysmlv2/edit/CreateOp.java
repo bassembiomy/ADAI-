@@ -94,15 +94,28 @@ final class CreateOp {
 	}
 
 	private EditResult attempt(int qualification) {
-		Element scope = owner != null ? owner : context.before.root(file);
+		Element holder = holder();
+		Element scope = holder != null ? holder : context.before.root(file);
 		Operands operands = new Operands(context, scope, file, qualification);
 		String member = member(operands);
 		Layout.Insertion insertion;
-		if (owner == null) {
+		Element sibling = op.get("after") == null ? null : context.target(op, "after");
+		if (sibling != null) {
+			Element of = holder != null ? holder : context.before.root(file);
+			if (sibling.owner != of) throw Edits.invalid("'after' is not a member of the owner");
+			insertion = Placement.behind(sibling, member);
+		} else if (holder == null) {
 			SourceFile source = context.before.file(file);
 			insertion = Layout.append(file, source.text, member);
 		} else {
-			insertion = Layout.into(owner, member, kind.kind().equals("subject"));
+			// A verification belongs to the objective of a case, which is made when there is none.
+			boolean objective = kind.kind().equals("verify") && !"objective".equals(holder.role)
+					&& holder.metaclass.contains("Case");
+			Element existing = !objective ? null
+					: holder.children.stream().filter(c -> "objective".equals(c.role)).findFirst().orElse(null);
+			if (existing != null) insertion = Layout.into(existing, member, false);
+			else if (objective) insertion = wrapped(holder, member);
+			else insertion = Layout.into(holder, member, kind.kind().equals("subject"));
 		}
 		Snapshot after = context.apply(List.of(insertion.splice()));
 		Element created = after.all.stream().filter(e -> e.file.path.equals(file) && e.start >= insertion.memberStart()
@@ -113,6 +126,32 @@ final class CreateOp {
 		EditContext.requireUnchanged(context.before, null, after, created);
 		if (!operands.resolvedWithin(created)) throw new Unresolved();
 		return EditContext.result(after, created.id, null);
+	}
+
+	/** Members of an if or a loop go into its first block; the other one is named as the owner itself. */
+	private Element holder() {
+		Element e = owner;
+		while (e != null && (e.metaclass.equals("IfActionUsage") || e.metaclass.equals("WhileLoopActionUsage")
+				|| e.metaclass.equals("ForLoopActionUsage"))) {
+			Element block = e.children.stream()
+					.filter(c -> c.metaclass.equals("ActionUsage") || c.metaclass.equals("IfActionUsage")).findFirst()
+					.orElse(null);
+			if (block == null) break;
+			e = block;
+		}
+		return e;
+	}
+
+	/** The member inside a new objective; the insertion still points at the member. */
+	private static Layout.Insertion wrapped(Element holder, String member) {
+		String objective = "objective {\n\t" + member.replace("\n", "\n\t") + "\n}";
+		Layout.Insertion at = Layout.into(holder, objective, false);
+		int inside = at.splice().text().indexOf(member.split("\n", 2)[0], at.memberStart() - at.splice().start());
+		int start = at.splice().start() + inside;
+		if (holder.file.text.contains("\r\n")) {
+			start += (int) at.splice().text().substring(0, inside).chars().filter(c -> c == '\n').count();
+		}
+		return new Layout.Insertion(at.splice(), start);
 	}
 
 	/* ---- member text ---- */
@@ -184,7 +223,7 @@ final class CreateOp {
 		if (item == null) return template;
 		String text = operands.text(item);
 		return switch (kind.kind()) {
-			case "accept" -> template.replace("Base::Anything", text);
+			case "accept" -> template.replace("$::Base::Anything", text);
 			case "send" -> template.replace("send null", "send " + text);
 			case "flow", "succession-flow", "kerml-flow" -> template.replace(" from ", " of " + text + " from ");
 			default -> throw Edits.invalid("a " + kind.label() + " carries no item");
