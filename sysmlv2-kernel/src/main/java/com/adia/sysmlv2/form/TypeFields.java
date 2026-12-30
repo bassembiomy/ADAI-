@@ -51,8 +51,14 @@ final class TypeFields {
 				.text("Defined by", "The definition that says what it is and what it has.")
 				.refers(metaclasses).count(0, null);
 		if (e.metaclass.equals("PortUsage")) field.conjugable();
-		if (Facts.isMetadata(e)) field.required();
-		else field.ask();
+		if (Facts.isMetadata(e)) {
+			field.count(0, 1).required();
+			Set<List<String>> stated = Choices.needed(form.workspace, e);
+			field.disableUnless(form.draft || stated.isEmpty() || form.workspace.elements.stream()
+					.anyMatch(d -> d.metaclass.equals("MetadataDefinition") && e.types.stream().noneMatch(t -> t.target == d)
+							&& Choices.declares(form.workspace, d, stated)),
+					"The values written in it belong to this definition; clear them first to choose another.");
+		} else field.ask();
 	}
 
 	private static void amount(Form form, Element e) {
