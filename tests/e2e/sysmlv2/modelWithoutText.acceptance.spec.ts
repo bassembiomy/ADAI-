@@ -138,6 +138,7 @@ async function build(page: Page, field: string, ...steps: (string | { number: st
   await expect(box).toHaveCount(0);
 }
 const unfold = async (page: Page, field: string) => {
+  await expect(page.getByTestId('v2-form-section').first()).toBeVisible();
   const heads = page.locator('[data-testid="v2-form-section"][aria-expanded="false"]');
   while (await id(page, `v2-row-${field}`).count() === 0 && await heads.count() > 0) await heads.first().click();
 };
@@ -244,8 +245,10 @@ test('the model of an expert is built without typing any notation', async ({ pag
   await build(page, 'v2-field-expression', { inside: ['system', 'totalMass'] }, 'is at most', { number: '40', unit: 'kg' });
   await add(page, 'Cooling', 'satisfy', '', async () => {
     for (const [side, name] of [['source', /(^|::)massLimit$/], ['target', /(^|::)coolingSystem$/]] as const) {
-      const options = await id(page, `v2-create-${side}`).locator('option').allTextContents();
-      await id(page, `v2-create-${side}`).selectOption({ label: options.find(text => name.test(text))! });
+      // The kernel fills the list a moment after the dialog opens.
+      const option = id(page, `v2-create-${side}`).locator('option').filter({ hasText: name });
+      await expect(option).toHaveCount(1);
+      await id(page, `v2-create-${side}`).selectOption({ label: (await option.textContent())! });
     }
   });
   await add(page, 'Cooling', 'verificationDef', 'WeighTest');
