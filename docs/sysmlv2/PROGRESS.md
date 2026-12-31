@@ -224,3 +224,7 @@
   Code: `ui/editor/{loop,placeholders}.ts`, `ui/loop/`, `ui/form/{InheritedField,LinksField}.tsx`, kernel `form/{Inherited,LoopFields}.java`,
   `edit/fields/InheritedValues.java`, `syntax/StrayBrace.java`, `validate/ConditionRules.java`.
   Acceptance: kernelRequirementLoop.acceptance.test.ts, tests/e2e/sysmlv2/requirementLoop.acceptance.spec.ts.
+- 2026-12-31, user request: a full SysML v2 model to test all features of the app, and a review with it. `models/sysmlv2_full_test` (468 elements, every element class of
+  the catalogue, 0 errors, 7 requirements with verdicts calculated by hand), taken through the unmodified app by `scripts/review_sysmlv2_full_model_in_app.mjs`:
+  59 of 70 checks pass. The 10 defects found are listed with their causes in `models/sysmlv2_full_test/README.md`; none is repaired yet, the user decides.
+  Acceptance: kernel/fullModel.acceptance.test.ts.
