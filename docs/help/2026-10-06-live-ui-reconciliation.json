@@ -1,6 +1,6 @@
 {
   "files": 185,
-  "fingerprint": "9ec6cafa121a374beca8d92282a0f421ba6445519144d9e627695d3b94467d8d",
+  "fingerprint": "026d06a8dfcf2ba608971e0d30f501be93b56ec3177feb21b8428050dba4a67f",
   "items": [
     {
       "source": "src/App.tsx",
@@ -27431,7 +27431,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/CreateDialog.tsx",
-      "line": 219,
+      "line": 222,
       "tag": "TypePicker",
       "signature": "TypePicker|onCommit:{setType}|onDraft:{setType}",
       "handlers": {
@@ -27445,7 +27445,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/CreateDialog.tsx",
-      "line": 224,
+      "line": 227,
       "tag": "input",
       "signature": "input|onChange:{event=>put(field.name,event.target.value)}",
       "handlers": {
@@ -27459,6 +27459,20 @@
     {
       "source": "src/features/sysmlv2/ui/CreateDialog.tsx",
       "line": 233,
+      "tag": "ExpressionInput",
+      "signature": "ExpressionInput|onCommit:{next=>put(field.name,next)}|onDraft:{next=>put(field.name,next)}",
+      "handlers": {
+        "onDraft": "{next => put(field.name, next)}",
+        "onCommit": "{next => put(field.name, next)}"
+      },
+      "topic": "sysml-v2-diagrams",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/CreateDialog.tsx",
+      "line": 240,
       "tag": "Box",
       "signature": "Box|onChange:{event=>put(field.name,event.target.value)}",
       "handlers": {
@@ -27471,7 +27485,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/CreateDialog.tsx",
-      "line": 244,
+      "line": 251,
       "tag": "div",
       "signature": "div|onClick:{event=>event.stopPropagation()}|onKeyDown:{event=>{event.stopPropagation();if(event.key==='Escape')onClose();}}",
       "handlers": {
@@ -27485,7 +27499,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/CreateDialog.tsx",
-      "line": 246,
+      "line": 253,
       "tag": "form",
       "signature": "form|onSubmit:{submit}",
       "handlers": {
@@ -27498,7 +27512,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/CreateDialog.tsx",
-      "line": 251,
+      "line": 258,
       "tag": "input",
       "signature": "input|onChange:{event=>{setName(event.target.value);setRefused(null);}}",
       "handlers": {
@@ -27511,7 +27525,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/CreateDialog.tsx",
-      "line": 256,
+      "line": 263,
       "tag": "select",
       "signature": "select|onChange:{event=>{setOwner(event.target.value);setRefused(null);}}",
       "handlers": {
@@ -27524,7 +27538,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/CreateDialog.tsx",
-      "line": 264,
+      "line": 271,
       "tag": "input",
       "signature": "input|onChange:{event=>setWithDefinition(event.target.checked)}",
       "handlers": {
@@ -27537,7 +27551,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/CreateDialog.tsx",
-      "line": 275,
+      "line": 282,
       "tag": "select",
       "signature": "select|onChange:{event=>{setSides(index?[source,event.target.value]:[event.target.value,target]);setRefused(null);}}",
       "handlers": {
@@ -27550,7 +27564,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/CreateDialog.tsx",
-      "line": 285,
+      "line": 292,
       "tag": "FormView",
       "signature": "FormView|onSet:{async(field,value)=>{put(field,value);returnnull;}}",
       "handlers": {
@@ -27563,7 +27577,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/CreateDialog.tsx",
-      "line": 294,
+      "line": 301,
       "tag": "button",
       "signature": "button|onClick:{onClose}",
       "handlers": {
@@ -28641,7 +28655,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/TypePicker.tsx",
-      "line": 166,
+      "line": 167,
       "tag": "button",
       "signature": "button|onClick:{()=>(open?close():openChoices())}|onMouseDown:{event=>event.preventDefault()}",
       "handlers": {
@@ -28655,7 +28669,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/TypePicker.tsx",
-      "line": 172,
+      "line": 173,
       "tag": "input",
       "signature": "input|onBlur:{()=>{close();commit();}}|onChange:{event=>{type(event.target.value);if(!open)show(segment);else{setMarked(-1);setFolded({});}}}|onKeyDown:{onKeyDown}",
       "handlers": {
@@ -28670,7 +28684,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/TypePicker.tsx",
-      "line": 183,
+      "line": 184,
       "tag": "TypeList",
       "signature": "TypeList|onFold:{(group,wasOpen)=>{setFolded(state=>({...state,[group]:!wasOpen}));setMarked(-1);}}|onPick:{choose}|onUse:{use}",
       "handlers": {
@@ -28708,7 +28722,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/diagrams/DiagramView.tsx",
-      "line": 297,
+      "line": 317,
       "tag": "SequenceView",
       "signature": "SequenceView|onMenu:{(id,at)=>setMenu({...at,elementId:id})}|onMessage:{sendMessage}",
       "handlers": {
@@ -28722,7 +28736,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/diagrams/DiagramView.tsx",
-      "line": 305,
+      "line": 325,
       "tag": "Canvas",
       "signature": "Canvas|onConnect:{connect}|onEdgeMenu:{(edge,at,line)=>{if(edge.elementId)store.select(edge.elementId);setMenu({...at,edge,line});}}|onFlow:{instance=>{flow.current=instance;}}|onLayout:{relayout}|onMove:{move}|onNodeMenu:{chart?undefined:(id,at)=>{store.select(id);setMenu({...at,elementId:id});}}|onOpen:{open}|onSelect:{select}|onShown:{store.shown}",
       "handlers": {
@@ -28743,7 +28757,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/diagrams/DiagramView.tsx",
-      "line": 313,
+      "line": 333,
       "tag": "div",
       "signature": "div|onDragOver:{event=>{if(event.dataTransfer.types.includes(DRAGGED))event.preventDefault();}}|onDrop:{event=>{constid=event.dataTransfer.getData(DRAGGED);if(!id)return;event.preventDefault();drop(id,kind==='GeneralView'?(event.targetasElement).closest('.react-flow__node'):null);}}",
       "handlers": {
@@ -28757,11 +28771,11 @@
     },
     {
       "source": "src/features/sysmlv2/ui/diagrams/DiagramView.tsx",
-      "line": 322,
+      "line": 342,
       "tag": "select",
-      "signature": "select|onChange:{event=>store.openView(event.target.value||null)}",
+      "signature": "select|onChange:{event=>chooseView(event.target.value)}",
       "handlers": {
-        "onChange": "{event => store.openView(event.target.value || null)}"
+        "onChange": "{event => chooseView(event.target.value)}"
       },
       "topic": "sysml-v2-diagrams",
       "status": "documented",
@@ -28770,7 +28784,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/diagrams/DiagramView.tsx",
-      "line": 327,
+      "line": 356,
       "tag": "select",
       "signature": "select|onChange:{event=>{if(event.target.value)voidcreateView(event.target.valueasViewKind);}}",
       "handlers": {
@@ -28783,7 +28797,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/diagrams/DiagramView.tsx",
-      "line": 331,
+      "line": 360,
       "tag": "button",
       "signature": "button|onClick:{event=>{constbox=event.currentTarget.getBoundingClientRect();setAdding({x:box.left,y:box.bottom,ownerId:diagramOwner()?.id??null});}}",
       "handlers": {
@@ -28796,7 +28810,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/diagrams/DiagramView.tsx",
-      "line": 337,
+      "line": 366,
       "tag": "button",
       "signature": "button|onClick:{()=>{voidexposeOnView(store,[selected!.id]);}}",
       "handlers": {
@@ -28809,7 +28823,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/diagrams/DiagramView.tsx",
-      "line": 339,
+      "line": 368,
       "tag": "button",
       "signature": "button|onClick:{()=>setRelating(selected!.id)}",
       "handlers": {
@@ -28822,7 +28836,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/diagrams/DiagramView.tsx",
-      "line": 342,
+      "line": 371,
       "tag": "button",
       "signature": "button|onClick:{()=>{setPartSymbols(!partSymbols);try{localStorage.setItem(PARTS_KEY,partSymbols?'off':'on');}catch{/*notremembered*/}}}",
       "handlers": {
@@ -28835,7 +28849,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/diagrams/DiagramView.tsx",
-      "line": 349,
+      "line": 378,
       "tag": "button",
       "signature": "button|onClick:{()=>openNativeStateMachine(chart,store,host)}",
       "handlers": {
@@ -28848,7 +28862,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/diagrams/DiagramView.tsx",
-      "line": 360,
+      "line": 389,
       "tag": "div",
       "signature": "div|onDoubleClick:{askCreate}",
       "handlers": {
@@ -28861,7 +28875,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/diagrams/DiagramView.tsx",
-      "line": 362,
+      "line": 391,
       "tag": "div",
       "signature": "div|onDoubleClick:{askCreate}",
       "handlers": {
@@ -28874,7 +28888,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/diagrams/DiagramView.tsx",
-      "line": 364,
+      "line": 393,
       "tag": "Popup",
       "signature": "Popup|onClose:{()=>setQuick(null)}",
       "handlers": {
@@ -28887,7 +28901,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/diagrams/DiagramView.tsx",
-      "line": 367,
+      "line": 396,
       "tag": "ElementPicker",
       "signature": "ElementPicker|onPick:{pick}",
       "handlers": {
@@ -28900,7 +28914,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/diagrams/DiagramView.tsx",
-      "line": 370,
+      "line": 399,
       "tag": "CreateDialog",
       "signature": "CreateDialog|onClose:{()=>setCreating(null)}|onCreated:{id=>{voidshow(id,creating.at);}}",
       "handlers": {
@@ -28914,7 +28928,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/diagrams/DiagramView.tsx",
-      "line": 373,
+      "line": 402,
       "tag": "RenameDialog",
       "signature": "RenameDialog|onClose:{()=>setRenaming(null)}",
       "handlers": {
@@ -28927,7 +28941,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/diagrams/DiagramView.tsx",
-      "line": 374,
+      "line": 403,
       "tag": "AskUsage",
       "signature": "AskUsage|onClose:{()=>setAsking(null)}",
       "handlers": {
@@ -28940,7 +28954,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/diagrams/DiagramView.tsx",
-      "line": 375,
+      "line": 404,
       "tag": "RelateDialog",
       "signature": "RelateDialog|onClose:{()=>setRelating(null)}",
       "handlers": {
@@ -28953,7 +28967,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/diagrams/DiagramView.tsx",
-      "line": 377,
+      "line": 406,
       "tag": "Popup",
       "signature": "Popup|onClose:{()=>setMenu(null)}",
       "handlers": {
@@ -28966,7 +28980,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/diagrams/DiagramView.tsx",
-      "line": 379,
+      "line": 408,
       "tag": "Actions",
       "signature": "Actions|onClose:{()=>setMenu(null)}",
       "handlers": {
@@ -28979,7 +28993,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/diagrams/DiagramView.tsx",
-      "line": 383,
+      "line": 412,
       "tag": "ElementMenu",
       "signature": "ElementMenu|onClose:{()=>setMenu(null)}|onPick:{chosen=>commands.create(chosen,menuElement.id)}",
       "handlers": {
@@ -28993,7 +29007,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/diagrams/DiagramView.tsx",
-      "line": 389,
+      "line": 418,
       "tag": "Popup",
       "signature": "Popup|onClose:{()=>setMenu(null)}",
       "handlers": {
@@ -29006,7 +29020,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/diagrams/DiagramView.tsx",
-      "line": 390,
+      "line": 419,
       "tag": "Actions",
       "signature": "Actions|onClose:{()=>setMenu(null)}",
       "handlers": {
@@ -29019,7 +29033,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/diagrams/DiagramView.tsx",
-      "line": 396,
+      "line": 425,
       "tag": "Popup",
       "signature": "Popup|onClose:{()=>setAdding(null)}",
       "handlers": {
@@ -29032,7 +29046,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/diagrams/DiagramView.tsx",
-      "line": 398,
+      "line": 427,
       "tag": "Actions",
       "signature": "Actions|onClose:{()=>setAdding(null)}",
       "handlers": {
@@ -29045,7 +29059,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/diagrams/DiagramView.tsx",
-      "line": 404,
+      "line": 433,
       "tag": "div",
       "signature": "div|onClick:{()=>setOptions(null)}",
       "handlers": {
@@ -29058,7 +29072,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/diagrams/DiagramView.tsx",
-      "line": 405,
+      "line": 434,
       "tag": "div",
       "signature": "div|onClick:{event=>event.stopPropagation()}",
       "handlers": {
@@ -29071,7 +29085,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/diagrams/DiagramView.tsx",
-      "line": 408,
+      "line": 437,
       "tag": "button",
       "signature": "button|onClick:{()=>{setOptions(null);voidrelate(store,option,options.joined,setAsking);}}",
       "handlers": {
@@ -29084,7 +29098,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/diagrams/DiagramView.tsx",
-      "line": 410,
+      "line": 439,
       "tag": "button",
       "signature": "button|onClick:{()=>setOptions(null)}",
       "handlers": {
@@ -29272,7 +29286,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/editor/CodeEditor.tsx",
-      "line": 267,
+      "line": 269,
       "tag": "textarea",
       "signature": "textarea|onBlur:{()=>{suggest.close();setCard(null);}}|onChange:{input}|onClick:{caretMoved}|onKeyDown:{keyDown}|onKeyUp:{caretMoved}|onMouseDown:{()=>{clearTimeout(hover.current);setCard(null);}}|onMouseLeave:{leave}|onMouseMove:{point}|onScroll:{scrolled}|onSelect:{caretMoved}",
       "handlers": {
@@ -29294,7 +29308,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/editor/CodeEditor.tsx",
-      "line": 275,
+      "line": 277,
       "tag": "CompletionPopup",
       "signature": "CompletionPopup|onPick:{accept}",
       "handlers": {
@@ -29307,7 +29321,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/editor/CodeEditor.tsx",
-      "line": 277,
+      "line": 279,
       "tag": "MarkCard",
       "signature": "MarkCard|onPointer:{inside=>{if(inside)clearTimeout(hover.current);elseleave();}}|onRepair:{repair}",
       "handlers": {
@@ -29388,7 +29402,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/ActionField.tsx",
-      "line": 43,
+      "line": 42,
       "tag": "ExpressionInput",
       "signature": "ExpressionInput|onCommit:{text=>patch({[part]:text})}",
       "handlers": {
@@ -29401,7 +29415,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/ActionField.tsx",
-      "line": 48,
+      "line": 47,
       "tag": "FeaturePicker",
       "signature": "FeaturePicker|onCommit:{text=>patch({[part]:text})}",
       "handlers": {
@@ -29414,7 +29428,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/ActionField.tsx",
-      "line": 55,
+      "line": 54,
       "tag": "select",
       "signature": "select|onChange:{event=>change(event.target.value?{do:event.target.value}:null)}",
       "handlers": {
@@ -29427,7 +29441,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/ActionField.tsx",
-      "line": 65,
+      "line": 64,
       "tag": "FeaturePicker",
       "signature": "FeaturePicker|onCommit:{text=>patch({action:ref(text)})}",
       "handlers": {
@@ -29440,7 +29454,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/ActionField.tsx",
-      "line": 72,
+      "line": 71,
       "tag": "TriggerChoice",
       "signature": "TriggerChoice|onSelect:{on=>patch({on:on||undefined})}",
       "handlers": {
@@ -29453,7 +29467,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/ActionField.tsx",
-      "line": 83,
+      "line": 82,
       "tag": "TextBox",
       "signature": "TextBox|onCommit:{name=>patch({name})}",
       "handlers": {
@@ -29466,7 +29480,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/ActionField.tsx",
-      "line": 85,
+      "line": 84,
       "tag": "TypePicker",
       "signature": "TypePicker|onCommit:{text=>patch({type:ref(text)})}",
       "handlers": {
@@ -29583,7 +29597,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/ExpressionBuilder.tsx",
-      "line": 137,
+      "line": 144,
       "tag": "div",
       "signature": "div|onClick:{event=>event.stopPropagation()}",
       "handlers": {
@@ -29596,7 +29610,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/ExpressionBuilder.tsx",
-      "line": 138,
+      "line": 145,
       "tag": "div",
       "signature": "div|onKeyDown:{onKeyDown}",
       "handlers": {
@@ -29609,7 +29623,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/ExpressionBuilder.tsx",
-      "line": 140,
+      "line": 147,
       "tag": "textarea",
       "signature": "textarea|onChange:{event=>type(event.target.value,event.target.selectionStart,event.target.selectionEnd)}|onSelect:{event=>{const{selectionStart:start,selectionEnd:end}=event.currentTarget;setDraft(now=>(now.start===start&&now.end===end?now:{...now,start,end}));}}",
       "handlers": {
@@ -29623,7 +29637,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/ExpressionBuilder.tsx",
-      "line": 148,
+      "line": 155,
       "tag": "input",
       "signature": "input|onChange:{event=>setNumber(event.target.value)}|onKeyDown:{event=>{if(event.key==='Enter'){event.preventDefault();addNumber();}}}",
       "handlers": {
@@ -29637,7 +29651,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/ExpressionBuilder.tsx",
-      "line": 150,
+      "line": 157,
       "tag": "select",
       "signature": "select|onChange:{event=>setUnit(event.target.value)}",
       "handlers": {
@@ -29650,7 +29664,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/ExpressionBuilder.tsx",
-      "line": 154,
+      "line": 161,
       "tag": "button",
       "signature": "button|onClick:{addNumber}",
       "handlers": {
@@ -29663,7 +29677,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/ExpressionBuilder.tsx",
-      "line": 157,
+      "line": 164,
       "tag": "button",
       "signature": "button|onClick:{()=>setPath([])}",
       "handlers": {
@@ -29676,7 +29690,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/ExpressionBuilder.tsx",
-      "line": 160,
+      "line": 167,
       "tag": "input",
       "signature": "input|onChange:{event=>setQuery(event.target.value)}",
       "handlers": {
@@ -29689,7 +29703,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/ExpressionBuilder.tsx",
-      "line": 168,
+      "line": 175,
       "tag": "button",
       "signature": "button|onClick:{()=>choose(group.id,item)}",
       "handlers": {
@@ -29702,7 +29716,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/ExpressionBuilder.tsx",
-      "line": 173,
+      "line": 180,
       "tag": "button",
       "signature": "button|onClick:{()=>{setPath(now=>[...now,item.label]);setQuery('');search.current?.focus();}}",
       "handlers": {
@@ -29715,7 +29729,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/ExpressionBuilder.tsx",
-      "line": 184,
+      "line": 191,
       "tag": "button",
       "signature": "button|onClick:{undo}",
       "handlers": {
@@ -29728,7 +29742,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/ExpressionBuilder.tsx",
-      "line": 187,
+      "line": 194,
       "tag": "button",
       "signature": "button|onClick:{onCancel}",
       "handlers": {
@@ -29741,7 +29755,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/ExpressionBuilder.tsx",
-      "line": 188,
+      "line": 195,
       "tag": "button",
       "signature": "button|onClick:{()=>onDone(draft.text)}",
       "handlers": {
@@ -29754,7 +29768,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/ExpressionField.tsx",
-      "line": 12,
+      "line": 11,
       "tag": "FeaturePicker",
       "signature": "FeaturePicker|onCommit:{send}",
       "handlers": {
@@ -29767,7 +29781,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/ExpressionField.tsx",
-      "line": 15,
+      "line": 14,
       "tag": "ExpressionInput",
       "signature": "ExpressionInput|onCommit:{send}",
       "handlers": {
@@ -29780,7 +29794,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/ExpressionField.tsx",
-      "line": 23,
+      "line": 22,
       "tag": "ExpressionInput",
       "signature": "ExpressionInput|onCommit:{text=>send(replaced(index,text))}",
       "handlers": {
@@ -29793,7 +29807,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/ExpressionInput.tsx",
-      "line": 131,
+      "line": 166,
       "tag": "button",
       "signature": "button|onClick:{()=>(marked===null?listChoices():setMarked(null))}|onMouseDown:{event=>event.preventDefault()}",
       "handlers": {
@@ -29807,11 +29821,11 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/ExpressionInput.tsx",
-      "line": 138,
+      "line": 173,
       "tag": "input",
-      "signature": "input|onBlur:{event=>{suggest.close();setMarked(null);leave(event,null);}}|onChange:{event=>{setMarked(null);text.type(event.target.value);suggest.typed();}}|onKeyDown:{onKeyDown}",
+      "signature": "input|onBlur:{event=>{suggest.close();setMarked(null);leave(event,null);}}|onChange:{event=>{setMarked(null);write(event.target.value);suggest.typed();}}|onKeyDown:{onKeyDown}",
       "handlers": {
-        "onChange": "{event => { setMarked(null); text.type(event.target.value); suggest.typed(); }}",
+        "onChange": "{event => { setMarked(null); write(event.target.value); suggest.typed(); }}",
         "onBlur": "{event => { suggest.close(); setMarked(null); leave(event, null); }}",
         "onKeyDown": "{onKeyDown}"
       },
@@ -29822,7 +29836,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/ExpressionInput.tsx",
-      "line": 144,
+      "line": 180,
       "tag": "button",
       "signature": "button|onBlur:{event=>leave(event,input.current)}|onClick:{open}|onMouseDown:{event=>event.preventDefault()}",
       "handlers": {
@@ -29837,7 +29851,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/ExpressionInput.tsx",
-      "line": 154,
+      "line": 191,
       "tag": "CompletionPopup",
       "signature": "CompletionPopup|onPick:{accept}",
       "handlers": {
@@ -29850,7 +29864,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/ExpressionInput.tsx",
-      "line": 164,
+      "line": 201,
       "tag": "div",
       "signature": "div|onClick:{()=>choose(item)}",
       "handlers": {
@@ -29863,12 +29877,12 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/ExpressionInput.tsx",
-      "line": 172,
+      "line": 210,
       "tag": "ExpressionBuilder",
-      "signature": "ExpressionBuilder|onCancel:{close}|onDone:{next=>{close();text.type(next);text.commit(next);}}",
+      "signature": "ExpressionBuilder|onCancel:{close}|onDone:{next=>{close();write(next);text.commit(next);}}",
       "handlers": {
         "onCancel": "{close}",
-        "onDone": "{next => { close(); text.type(next); text.commit(next); }}"
+        "onDone": "{next => { close(); write(next); text.commit(next); }}"
       },
       "topic": "sysml-v2",
       "status": "documented",
@@ -29998,7 +30012,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/MembersField.tsx",
-      "line": 22,
+      "line": 33,
       "tag": "button",
       "signature": "button|onClick:{()=>store.select(member.id)}",
       "handlers": {
@@ -30011,7 +30025,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/MembersField.tsx",
-      "line": 23,
+      "line": 34,
       "tag": "button",
       "signature": "button|onClick:{()=>{voidremoval.send(member.id);}}",
       "handlers": {
@@ -30024,7 +30038,20 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/MembersField.tsx",
-      "line": 27,
+      "line": 38,
+      "tag": "ExpressionInput",
+      "signature": "ExpressionInput|onCommit:{send}",
+      "handlers": {
+        "onCommit": "{send}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/MembersField.tsx",
+      "line": 40,
       "tag": "TextBox",
       "signature": "TextBox|onCommit:{send}",
       "handlers": {
@@ -30037,7 +30064,20 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/MembersField.tsx",
-      "line": 67,
+      "line": 42,
+      "tag": "TypePicker",
+      "signature": "TypePicker|onCommit:{text=>{voidsend(readRefs(text));}}",
+      "handlers": {
+        "onCommit": "{text => { void send(readRefs(text)); }}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/MembersField.tsx",
+      "line": 83,
       "tag": "button",
       "signature": "button|onClick:{()=>{voidaddKind(kinds[0]);}}",
       "handlers": {
@@ -30050,7 +30090,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/MembersField.tsx",
-      "line": 71,
+      "line": 87,
       "tag": "select",
       "signature": "select|onChange:{event=>{voidaddKind(event.target.value);}}",
       "handlers": {
@@ -30063,7 +30103,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/MembersField.tsx",
-      "line": 76,
+      "line": 92,
       "tag": "CreateDialog",
       "signature": "CreateDialog|onClose:{()=>setCreating(null)}",
       "handlers": {
@@ -30835,7 +30875,7 @@
     }
   ],
   "statusCounts": {
-    "documented": 1893,
+    "documented": 1896,
     "excluded": 205
   }
 }

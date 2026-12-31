@@ -1,5 +1,6 @@
 package com.adia.sysmlv2.api;
 
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -9,6 +10,7 @@ import com.adia.sysmlv2.Version;
 import com.adia.sysmlv2.edit.EditEngine;
 import com.adia.sysmlv2.edit.EditResult;
 import com.adia.sysmlv2.edit.LibraryExtract;
+import com.adia.sysmlv2.form.QuantityCatalogue;
 import com.adia.sysmlv2.library.Library;
 import com.adia.sysmlv2.model.Element;
 import com.adia.sysmlv2.model.SourceFile;
@@ -38,6 +40,7 @@ final class ModelRoutes {
 	void register(Router router) {
 		router.add("GET", "/adia/v1/health", this::health);
 		router.add("GET", "/adia/v1/kinds", request -> KindCatalogue.asJson());
+		router.add("GET", "/adia/v1/quantities", request -> QuantityCatalogue.asJson(library));
 		router.add("GET", "/adia/v1/rules", request -> Advice.entries().stream()
 				.map(a -> ElementView.object("code", a.code(), "title", a.title(), "category", a.category(), "reason",
 						a.reason(), "fix", a.fix()))
@@ -73,12 +76,24 @@ final class ModelRoutes {
 	}
 
 	private Object search(Request request) {
-		String q = request.query().getOrDefault("q", "").toLowerCase(Locale.ROOT);
+		String typed = request.query().getOrDefault("q", "");
+		String q = typed.toLowerCase(Locale.ROOT);
 		String metaclass = request.query().get("metaclass");
 		int limit = limit(request.query().get("limit"));
 		return page(library.elements().stream().filter(e -> e.name != null)
 				.filter(e -> metaclass == null || metaclass.isEmpty() || e.metaclass.equals(metaclass))
-				.filter(e -> e.name.toLowerCase(Locale.ROOT).contains(q)).limit(limit).toList());
+				.filter(e -> e.name.toLowerCase(Locale.ROOT).contains(q))
+				// The best first, before the cut; the sort keeps the library order of equals.
+				.sorted(Comparator.<Element>comparingInt(e -> rank(e.name, typed))
+						.thenComparingInt(e -> e.name.length()))
+				.limit(limit).toList());
+	}
+
+	/** Equal, begins with as typed, begins with in any case, contains. */
+	private static int rank(String name, String typed) {
+		if (name.equalsIgnoreCase(typed)) return 0;
+		if (name.startsWith(typed)) return 1;
+		return name.regionMatches(true, 0, typed, 0, typed.length()) ? 2 : 3;
 	}
 
 	private static int limit(String value) {

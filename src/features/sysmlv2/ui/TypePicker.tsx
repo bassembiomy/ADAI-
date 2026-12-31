@@ -124,7 +124,8 @@ export function TypePicker({ label, value, store, onCommit, onDraft, testId, acc
     const type = (next: string) => { committed.current = null; setText(next); onDraft?.(next); };
     const choose = (chosen: TypeChoice) => {
         const [, head, tilde = ''] = PARTS.exec(text)!;
-        const next = `${head}${tilde}${chosen.insert}`;
+        // ISQ passes on what its parts define, and is how a quantity is written.
+        const next = `${head}${tilde}${chosen.insert.replace(/^ISQ\w+::/, 'ISQ::')}`;
         type(next);
         close();
         commit(next);

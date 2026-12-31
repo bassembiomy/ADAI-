@@ -69,6 +69,7 @@ export const RELEASE_NOTES_PAGES: Record<string, HelpTopic> = {
       }),
       sec('sysml-v2', 'SysML v2', 'New in the SysML v2 workspace.', {
         table: table(['Date', 'New', 'Read'], [
+          ['2026-12-30', 'Quantities, values, units, truth values, functions and the signs of a condition are predicted in the text and the fields. New views and viewpoints are in the list of views on **Diagrams**', 'Write a Model as Text'],
           ['2026-12-30', 'The values of an enumeration are offered wherever one is given or compared: in the text, beside **Value**, and first in **Build**', 'Build a Model Without the Notation'],
           ['2026-12-30', 'A whole model without typing notation: every property in the panel, everything an element can own in its menu, expressions put together by choosing', 'Build a Model Without the Notation'],
           ['2026-12-29', 'Definitions chosen from a list of the libraries and what is inside them', 'Reuse Packages as Libraries'],

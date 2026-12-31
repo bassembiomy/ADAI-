@@ -80,7 +80,7 @@ function importOf(header: Token[]): ImportedPath | null {
     return { path: rest.filter(isName).map(plainName), all: rest.some(token => token.text === '*' || token.text === '**') };
 }
 
-/** Null where nothing is typed by choosing: in a comment, a string or a number. */
+/** Null where nothing is typed by choosing: in a comment, a string or a number. Behind a number a unit may follow. */
 export function placeAt(text: string, caret: number, language: 'sysml' | 'kerml'): Place | null {
     const tokens: Token[] = tokenize(text, language).map(token => ({ ...token, text: text.slice(token.start, token.end) }));
     let start = caret;
@@ -90,7 +90,7 @@ export function placeAt(text: string, caret: number, language: 'sysml' | 'kerml'
     if (touched) {
         const { kind } = touched;
         const inside = caret < touched.end;
-        if (kind === 'number') return null;
+        if (kind === 'number' && inside) return null;
         if (kind === 'comment' && (inside || touched.text.startsWith('//') && !touched.text.startsWith('//*'))) return null;
         if (kind === 'string' && inside) return null;
         if (kind === 'invalid' && /^(\/\*|\/\/\*|")/.test(touched.text)) return null;

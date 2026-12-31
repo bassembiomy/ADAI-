@@ -1,9 +1,14 @@
 /** What an element owns, by group: open one, change its short value in place, add another, take it away. */
-import React, { useRef, useState, useSyncExternalStore } from 'react';
+import React, { useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import type { FormMember, KindInfo } from '../../client/types';
 import { CreateDialog } from '../CreateDialog';
+import { TypePicker } from '../TypePicker';
+import { ExpressionInput } from './ExpressionInput';
+import { readRefs } from './ReferenceField';
+import { writtenPlace } from './standInPlace';
+import type { Ref } from '../../client/types';
 import { TextBox } from './TextBox';
 import { applyEdit, nameWanted, useCommit, type FieldProps } from './fields';
 
@@ -16,6 +21,12 @@ function Member({ member, store, disabled }: { member: FormMember; store: FieldP
     const { error, send } = useCommit(value => applyEdit(store, { type: 'set', id: member.id, field: quick!.field, value }));
     const removal = useCommit(() => applyEdit(store, { type: 'delete', id: member.id }));
     const label = member.label || '(unnamed)';
+    const { elements, byId, files } = useSyncExternalStore(store.subscribe, store.getState);
+    const element = byId.get(member.id);
+    const owner = byId.get(element?.ownerId ?? '') ?? null;
+    const value = typeof quick?.value === 'string' ? quick.value : null;
+    const place = useMemo(() => (value === null ? undefined : writtenPlace(element, value, files)), [element, value, elements, files]);
+    const refs = quick?.kind === 'references' && Array.isArray(quick.value) ? quick.value as Ref[] : null;
     return (
         <li data-help-topic="sysml-v2">
             <div className="v2-member">
@@ -23,10 +34,15 @@ function Member({ member, store, disabled }: { member: FormMember; store: FieldP
                 <button type="button" className="v2-link v2-member-remove" aria-label={`Remove ${label}`} title={`Remove ${label}`} data-help-topic="sysml-v2" disabled={disabled}
                     onClick={() => { void removal.send(member.id); }}><X size={12} aria-hidden="true" /></button>
             </div>
-            {quick && typeof quick.value === 'string' && (
-                <TextBox testId={`v2-quick-${member.id}`} label={`${quick.field} of ${label}`} value={quick.value} disabled={disabled} onCommit={send} />
+            {quick && value !== null && (quick.kind === 'expression'
+                ? <ExpressionInput data-help-topic="sysml-v2" compact store={store} target={{ id: member.id }} field={quick.field} testId={`v2-quick-${member.id}`} label={`${quick.field} of ${label}`}
+                    value={value} place={place} disabled={disabled} onCommit={send} />
+                : <TextBox testId={`v2-quick-${member.id}`} label={`${quick.field} of ${label}`} value={value} disabled={disabled} onCommit={send} />)}
+            {refs && (
+                <TypePicker data-help-topic="sysml-v2" label={`Defines ${label}`} testId={`v2-quick-${member.id}`} store={store} scope={owner} from={element} metaclass={element?.['@type']}
+                    value={refs.map(ref => `${ref.conjugated ? '~' : ''}${ref.name}`).join(', ')} onCommit={text => { void send(readRefs(text)); }} />
             )}
-            {quick && typeof quick.value !== 'string' && <output className="v2-raw">{JSON.stringify(quick.value)}</output>}
+            {quick && value === null && !refs && <output className="v2-raw">{JSON.stringify(quick.value)}</output>}
             <Refusal error={error ?? removal.error} />
         </li>
     );

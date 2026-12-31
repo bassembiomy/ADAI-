@@ -89,6 +89,8 @@ export const SYSML_V2_PAGES: Record<string, HelpTopic> = {
         table: table(['You want to', 'Use'], [
           ['Say what it is', '**Defined by**, **Subsets** or **Specializes**. **Choose** lists the definitions of the model and of the libraries'],
           ['Give an attribute a value of an enumeration', '**Choose** beside **Value**. It lists the values, such as `hover`, when the attribute is defined by an enumeration. The dialog that adds the attribute has the same list'],
+          ['Give a value with a unit', 'Type the number and accept the unit, such as `5 [kg]`. Or choose **Choose** beside **Value**: it lists the units of the quantity and keeps the number. The dialog of a new element does the same'],
+          ['Say true or false', '**Choose** beside **Value** lists `true` and `false` for a truth value'],
           ['Say how many there are', '**How many**, such as `4` or `1..*`'],
           ['Turn a port around', '**Conjugated**, under **Defined by**'],
           ['Change where a connection goes', 'The lists for its ends. They also show what is inside a part, such as `pump.outlet`'],
@@ -102,7 +104,7 @@ export const SYSML_V2_PAGES: Record<string, HelpTopic> = {
       }),
       sec('expression', 'Put an expression together', 'Values, conditions and constraints can be built by choosing.', {
         steps: ['Choose **Build** beside the field.', 'Choose a feature. The arrow beside it opens what is inside, such as the mass of the pump.', 'Choose a sign by its name, such as **is at most**.', 'Type a number, choose its unit, and choose **Put number**.', 'Choose **Done**. It is available as soon as the expression is complete and correct.'],
-        note: 'You can also type in the field. It predicts names and is checked while you type.',
+        note: 'You can also type in the field. It predicts names, units, truth values, functions and, in a condition, the signs, and is checked while you type. In **Build** the unit that fits is chosen already. The condition of an element still to be made, in its dialog, and the condition in the row of a constraint are predicted in the same way. The row of a subject names its definition.',
       }),
       sec('arrange', 'Copy, move and order', 'These commands are in the same menu.', {
         table: table(['Command', 'What it does', 'Key in the tree'], [
@@ -140,14 +142,20 @@ export const SYSML_V2_PAGES: Record<string, HelpTopic> = {
       sec('predictions', 'Use predictions', 'The list holds only what fits at the caret. It opens by itself while you type a word, and with Ctrl+Space.', {
         table: table(['Behind', 'You are offered'], [
           ['`{` or `;`', 'Elements the owner can hold, each as a ready statement'],
-          ['`:`', 'Definitions that fit: part definitions for a part, data types for an attribute'],
+          ['`:`', 'Definitions that fit: part definitions for a part; for an attribute data types and quantities such as `ISQ::MassValue`'],
           ['`:>>`', 'Inherited features that are not redefined yet'],
           ['`.` or `::`', 'Members of the element in front of it'],
           ['`satisfy`, `verify`', 'Requirements'],
           ['`connect`, `to`, `by`', 'Parts and ports'],
           ['`import`', 'Packages of the model and of the standard library'],
           ['`=`, `:=`, `==` after an attribute defined by an enumeration', 'The values of the enumeration, such as `FlightMode::hover`'],
-          ['A number and `[`', 'SI units'],
+          ['A value of a quantity: behind `=`, a comparison, `+` or `-`', 'Features of the same quantity, also inside parts and subjects, then its units, such as `0 [kg]`'],
+          ['A number where a quantity belongs', 'The number with its unit, such as `5 [kg]`'],
+          ['A number and `[`', 'SI units, those of the quantity first'],
+          ['A truth value, a text or a number', '`true` and `false`, `""`, or the features of that kind'],
+          ['A value or condition, while you type a word', 'Also `true`, `false` and functions such as `RealFunctions::sqrt()`'],
+          ['A space in a constraint', 'The features, also those inside parts and subjects'],
+          ['A name or value and a space, in a condition', 'The signs, such as `<=` (is at most); behind a comparison `and` and `or`. Elsewhere Ctrl+Space offers the calculating signs'],
         ]),
         note: 'Nothing is predicted where you write a new name, in a comment or in a string.',
       }),

@@ -4,7 +4,7 @@
  */
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import { kernelClient, KernelError, type KernelClient } from '../client/kernelClient';
-import type { Diagnostic, EditOp, EditResult, KernelElement, KernelFile, KernelStatus, KindInfo, Repair } from '../client/types';
+import type { Diagnostic, EditOp, EditResult, KernelElement, KernelFile, KernelStatus, KindInfo, Quantity, Repair } from '../client/types';
 import type { SysmlV2HostProps } from '../project/host';
 import { reportUnapplied } from '../project/drafts';
 import type { SysmlV2Project } from '../project/types';
@@ -27,6 +27,7 @@ export interface ModelState {
     byId: Map<string, KernelElement>;
     diagnostics: Diagnostic[];
     kinds: KindInfo[];
+    quantities: Quantity[];
     status: KernelStatus;
     busy: boolean;
     /** True once the current files have been analyzed. */
@@ -97,7 +98,7 @@ export function repairBlocked(state: ModelState, path: string): string | undefin
 export function createModelStore(client: KernelClient, options: ModelStoreOptions = {}) {
     const debounceMs = options.debounceMs ?? 250;
     let state: ModelState = {
-        files: [], elements: [], byId: new Map(), diagnostics: [], kinds: [], status: { state: 'starting' }, busy: false,
+        files: [], elements: [], byId: new Map(), diagnostics: [], kinds: [], quantities: [], status: { state: 'starting' }, busy: false,
         analyzed: false, analyzedFiles: [], notice: null, noticeRank: 0, canUndo: false, canRedo: false, selectionId: null, selectionAuto: false, viewId: null, tab: 'diagram', reveal: null, impactId: null, run: null, drafts: {},
         method: false, alert: null, problem: null, show: null, saving: null, link: EMPTY_LINK,
     };
@@ -289,7 +290,8 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
                 const status = await client.refreshStatus(retry);
                 set({ status });
                 if (status.state === 'ready') {
-                    set({ kinds: await client.kinds() });
+                    const [kinds, quantities] = await Promise.all([client.kinds(), client.quantities()]);
+                    set({ kinds, quantities });
                     await analyzeNow();
                 } else if (status.state === 'starting') {
                     setTimeout(() => { void store.connect(); }, 1000);
