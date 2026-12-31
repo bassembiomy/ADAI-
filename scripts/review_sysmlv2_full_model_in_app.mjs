@@ -62,7 +62,7 @@ const undoTo = async times => { for (let i = 0; i < times; i++) { await id('v2-u
 
 /* ---- the model goes in ---- */
 await check('Load', 'New SysML v2 project, kernel ready', async () => {
-  await page.goto('http://127.0.0.1:3000/', { timeout: 180_000 });
+  await page.goto(process.env.APP ?? 'http://127.0.0.1:3000/', { timeout: 180_000 });
   await closeWelcome();
   await id('choose-sysml-v2').click();
   await expect(id('v2-kernel-status')).toHaveText(/ready/i, { timeout: 60_000 });

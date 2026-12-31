@@ -226,5 +226,14 @@
   Acceptance: kernelRequirementLoop.acceptance.test.ts, tests/e2e/sysmlv2/requirementLoop.acceptance.spec.ts.
 - 2026-12-31, user request: a full SysML v2 model to test all features of the app, and a review with it. `models/sysmlv2_full_test` (468 elements, every element class of
   the catalogue, 0 errors, 7 requirements with verdicts calculated by hand), taken through the unmodified app by `scripts/review_sysmlv2_full_model_in_app.mjs`:
-  59 of 70 checks pass. The 10 defects found are listed with their causes in `models/sysmlv2_full_test/README.md`; none is repaired yet, the user decides.
+  59 of 70 checks pass. The 10 defects found are listed with their causes in `models/sysmlv2_full_test/README.md`; they were repaired next.
   Acceptance: kernel/fullModel.acceptance.test.ts.
+- 2026-12-31, user request "Repair": the 10 defects of that review are repaired, 70 of 70 checks pass (table in the README of the model).
+  View conditions are applied by the kernel (`resolve/ViewConditions.java`, `Filters.java`): each expose carries `hidden` and `undecidedFilters`; a metaclass test follows
+  the metamodel, so a connection is a part. The matrix leaves out concerns and viewpoints. The signature of a verification leaves out what a run records; records signed
+  by older versions are still recognised (`isSignedBy`). Code: `verification/evidence.ts`, `ui/diagrams/{layout,projection,onView}.ts`, `ui/problemList.ts` (`causeFirst`),
+  `ui/ElementRequirements.tsx`, `XbridgesWorkspace.tsx`, `smAppAdapter.ts`.
+  Acceptance: kernel/viewFilter, kernel/matrixRows, ui/__tests__/fullModelRepairs, ui/__tests__/elementRequirements, ui/__tests__/filteredView,
+  xbridges/librarySearch, stateMachine/savedAtRest.
+  Limits: conditions that read a value of a mark (`(as Safety).isMandatory`) are not evaluated; in views of one element (interconnection, action flow, states) the filter
+  acts on what is exposed, not on the parts drawn inside; an import filter does not see marks given with `about`.

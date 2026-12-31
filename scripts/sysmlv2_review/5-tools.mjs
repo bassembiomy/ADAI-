@@ -76,7 +76,7 @@ export default async ({ page, id, tab, check, expect, shot, row, search, textOf,
   await check('Tools', 'X-Bridges library: the search box above it finds a block', async () => {
     await page.getByRole('tab', { name: /Main X-Bridges/ }).click();
     const box = page.getByPlaceholder('Search Logic...'); await box.fill('Integrator'); await page.waitForTimeout(700);
-    const found = await page.getByText('Integrator', { exact: true }).locator('visible=true').count(); const others = await page.getByText('Constant', { exact: true }).locator('visible=true').count();
+    const found = await page.getByText('Integrator', { exact: true }).locator('visible=true').count(); const others = await page.locator('[draggable="true"]').getByText('Constant', { exact: true }).locator('visible=true').count();
     await shot('xb-search'); await box.fill('');
     expect({ found: found > 0, othersHidden: others === 0 }).toEqual({ found: true, othersHidden: true });
   });
@@ -110,6 +110,9 @@ export default async ({ page, id, tab, check, expect, shot, row, search, textOf,
     await page.getByRole('tab', { name: /Main X-Bridges/ }).click(); await page.locator('.react-flow__node:visible').first().click(); await page.waitForTimeout(800);
     const empty = await page.getByText('No requirements exist in the repository yet').locator('visible=true').count(); await shot('xb-requirements');
     expect(empty, '"No requirements exist in the repository yet" is shown, though the model has eight').toBe(0);
+    await page.locator('.react-flow__node:visible').filter({ hasText: 'GAIN' }).first().click();
+    const card = page.getByRole('region', { name: /^Requirements of/ }).locator('visible=true'); await expect(card).toContainText('R-5');
+    await card.scrollIntoViewIfNeeded(); await shot('xb-requirement-r5'); return (await card.innerText()).replace(/\s+/g, ' ');
   });
   const staleNow = async () => { await id('v2-model-tab').click(); await tab('matrix'); await page.waitForTimeout(1200); return await id('v2-matrix-stale').isVisible(); };
   const keep = async name => { const download = page.waitForEvent('download'); await page.getByTitle(/^Save/).first().click(); await (await download).saveAs(join(OUT, name)); };

@@ -5,7 +5,7 @@ import type { KernelElement, KindInfo } from '../../client/types';
 import type { Layout } from '../../project/types';
 import type { SysmlV2HostProps } from '../../project/host';
 import { OVERVIEW, useSysmlV2Model, type ModelStore } from '../store';
-import { ancestors, appendedBody, defaultOwner, displayName, isDefinition, isPackage, quoteName, referenceName, isReadOnly, userFiles } from '../model';
+import { ancestors, appendedBody, childrenOf, defaultOwner, displayName, isDefinition, isPackage, quoteName, referenceName, isReadOnly, userFiles } from '../model';
 import { openNativeStateMachine } from '../stateMachine';
 import { diagramOffers, familyOf, linkedChart } from './ownedDiagrams';
 import { endOp, freeMemberName, initialStateOp, lifelineOp, startOp } from './behaviourEdits';
@@ -329,6 +329,8 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
             marks={marksOf(diagnostics, byId).inside} show={reveal} onShown={store.shown} />;
     }
 
+    const undecided = view ? [...new Set(childrenOf(view, byId).flatMap(child => child.undecidedFilters ?? []))] : [];
+
     return (
         <div data-help-topic="sysml-v2-diagrams" className="v2-diagram" data-testid="v2-diagram"
             onDragOver={event => { if (event.dataTransfer.types.includes(DRAGGED)) event.preventDefault(); }}
@@ -386,6 +388,11 @@ export function DiagramView({ host, store: injected }: { host: SysmlV2HostProps;
                     <div className="v2-view-title">
                         «view» {displayName(view, byId)} : {VIEW_KINDS.find(item => item.id === kind)!.label}
                     </div>
+                    {undecided.length > 0 && (
+                        <div className="v2-muted" data-testid="v2-view-undecided">
+                            Not evaluated: filter {undecided.join('; ')}. Elements it would leave out may be shown.
+                        </div>
+                    )}
                     <div className="v2-canvas engineering-canvas" onDoubleClick={askCreate}>{body}</div>
                 </div>
             ) : <div className="v2-canvas engineering-canvas" onDoubleClick={askCreate}>{body}</div>}

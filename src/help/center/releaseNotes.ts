@@ -28,6 +28,8 @@ export const RELEASE_NOTES_PAGES: Record<string, HelpTopic> = {
     [
       sec('compat', 'Changes that can affect existing models', 'Read these first when a model gives other results than before.', {
         table: table(['Date', 'Product', 'Change', 'What to do'], [
+          ['2026-12-31', 'SysML v2', 'Views apply their filters', 'A view with a filter can show less than before'],
+          ['2026-12-31', 'SysML v2', 'Concerns and viewpoints are no longer rows of the verification matrix', 'A concern that a verification case verifies stays'],
           ['2026-12-28', 'X-Bridges, charts, C code', 'A sum of integers of one type wraps on overflow', 'Use a wider type, or a Data Type Conversion that saturates'],
           ['2026-12-28', 'X-Bridges, charts, C code', 'NaN counts as true in logic blocks', 'Remove the source of the NaN'],
           ['2026-12-28', 'X-Bridges', '21 mistakes that ran before are errors now, among them signals of different sizes, wrong types and reversed limits', 'Correct what Problems lists'],
@@ -63,12 +65,15 @@ export const RELEASE_NOTES_PAGES: Record<string, HelpTopic> = {
       }),
       sec('xbridges', 'X-Bridges', 'New in blocks, data types and checks.', {
         table: table(['Date', 'New', 'Read'], [
+          ['2026-12-31', '**Search Logic** above the library lists the matching blocks of every category', 'Create and Simulate Your First Diagram'],
           ['2026-12-28', 'Messages compared with Simulink for 143 mistakes; new warnings for overflow, NaN, singular matrices and more', 'NaN, Inf and Singular Cases'],
           ['2026-12-27', 'Steps, limits and switches are followed inside each solver step, as in Simulink; ode14x corrected', 'X-Bridges for Simulink Users'],
         ]),
       }),
       sec('sysml-v2', 'SysML v2', 'New in the SysML v2 workspace.', {
         table: table(['Date', 'New', 'Read'], [
+          ['2026-12-31', 'A view shows only what meets its `filter`, the filter of its view definition and the condition in the brackets of an `expose`', 'Generate a SysML v2 Report'],
+          ['2026-12-31', 'The **Requirements** card of a block or a state lists what is verified with its signals and opens the verification matrix', 'Verify Requirements'],
           ['2026-12-31', 'The whole requirement loop in the text and with the mouse: conditions, **Satisfied by…**, **Verify with…**, new requirements with their inherited values, and links between them', 'Requirements and Verification'],
           ['2026-12-30', 'Quantities, values, units, truth values, functions and the signs of a condition are predicted in the text and the fields. New views and viewpoints are in the list of views on **Diagrams**', 'Write a Model as Text'],
           ['2026-12-30', 'The values of an enumeration are offered wherever one is given or compared: in the text, beside **Value**, and first in **Build**', 'Build a Model Without the Notation'],

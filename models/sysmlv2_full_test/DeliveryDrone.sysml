@@ -402,7 +402,7 @@ package <DD> DeliveryDrone {
 		}
 		view structureView : StructureView {
 			expose Structure::*;
-			expose Structure::drone::**;
+			expose Structure::Drone::*;
 		}
 		view requirementsView {
 			doc /* The requirements of the drone. */

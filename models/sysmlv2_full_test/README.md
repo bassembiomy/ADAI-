@@ -26,22 +26,24 @@ drawn in the app with the mouse and attached to requirements.
 | R-6 startMode | mode == grounded | kernel | TRUE |
 | R-7 supplyVoltage | 24 >= 22 | V-Lab | TRUE |
 
-## Review of 2026-12-31: 59 of 70 checks pass
+## Review of 2026-12-31: 70 of 70 checks pass
 
-The 11 failing checks come from the 10 defects below. None of them loses model content, and no verdict was calculated wrongly.
+The first review, of the app as it was, passed 59 checks. The 11 others came from the 10 defects below. All are repaired; every one has an acceptance test.
 
-| # | Defect | Cause |
+| # | Defect | Repair |
 |---|---|---|
-| 1 | Simulating a chart, which changes nothing in it, marks the verdicts of tools as stale. | The chart editor writes the default `decomposition: "OR"` into the chart; `verification/evidence.ts` counts it as a change. |
-| 2 | Running X-Bridges with a Scope marks the verdicts of tools as stale. | The curve the Scope recorded (`data.state.history`, `stepCount`) is part of the signature. |
-| 3 | An activity diagram with a lane draws parallel steps on each other (the fork on `backHome`). | `ui/diagrams/layout.ts` gives all steps of one row and lane the same place. |
-| 4 | An activity diagram leaves out a flow between parameters of steps (`film.picture` to `store.picture`), without a message. | `actionFlowProjection` looks for the last name of the path among the steps. |
-| 5 | A view shows more than its `filter` or `expose ...[@Mark]` lets through. | Filters are not evaluated. Known and written in the help; the report prints a note. |
-| 6 | One wrong type name (`part motor : Motr`) is announced as "cannot resolve 'motor.mass'", without a repair. The cause and its repair are further down the list. | The first error in the text is announced, not the one the others follow from. |
-| 7 | The matrix lists concerns and viewpoints as requirements, always UNDETERMINED. The report counts only requirements. | They are requirement usages for the kernel; the matrix does not leave them out. |
-| 8 | "Search Logic..." above the X-Bridges library does nothing to the library. | The text filters only the quick menu of the canvas (`XbridgesWorkspace.tsx`, `filteredBlocks`). |
-| 9 | The Requirements card of X-Bridges and V-Lab blocks says "No requirements exist in the repository yet" in a SysML v2 project. | The card reads the SysML v1 repository. |
-| 10 | Small: unnamed actions are titled `(ActionUsage)`; the state highlighted by a simulation is saved in the project and is gone after reopening (this is the failing Save check; files and layouts are equal). | |
+| 1 | Simulating a chart, which changes nothing in it, marked the verdicts of tools as stale. | A layer without `decomposition` counts as `OR`, the default the chart editor writes. |
+| 2 | Running X-Bridges with a Scope marked the verdicts of tools as stale. | What a run records in a block is not part of the model that was verified. Verdicts saved by older versions stay current. |
+| 3 | An activity diagram with a lane drew parallel steps on each other. | Steps of one row and lane stand side by side; the lane is as wide as its widest row. |
+| 4 | An activity diagram left out a flow between parameters of steps (`film.picture` to `store.picture`). | The flow ends at the step that has the parameter, and says what flows. |
+| 5 | A view showed more than its `filter` or `expose ...[@Mark]` lets through. | The kernel applies them, also those of the view definition. A condition it cannot evaluate hides nothing, and the diagram and the report say so. |
+| 6 | One wrong type name (`part motor : Motr`) was announced as "cannot resolve 'motor.mass'", without a repair. | The cause is announced first, with its repair. |
+| 7 | The matrix listed concerns and viewpoints as requirements, always UNDETERMINED. | They are no rows, unless a verification case verifies one. |
+| 8 | "Search Logic..." above the X-Bridges library did nothing to the library. | It lists the matching blocks of every category. |
+| 9 | The Requirements card of X-Bridges and V-Lab blocks said "No requirements exist in the repository yet" in a SysML v2 project. | In a v2 project the card lists what is verified with signals of the block or state, and opens the verification matrix. |
+| 10 | Unnamed actions were titled `(ActionUsage)`; the state highlighted by a simulation was saved in the project. | They read "unnamed action"; the highlight is not saved. |
+
+The view `structureView` now exposes `Structure::Drone::*`: with its filter applied, the former `drone::**` left a single symbol.
 
 Not tried here: a design program of its own (Link to a design, live parameters), the desktop version, Windows. They have tests of their own.
 
@@ -66,16 +68,16 @@ Not tried here: a design program of its own (Link to a design, live parameters),
 | Diagrams | View requirementsView (own view definition) | PASS |
 | Diagrams | View safetyView (own view definition) | PASS |
 | Layout | View droneInside: no symbol lies on another | PASS |
-| Layout | View deliverFlow: no symbol lies on another | FAIL |
+| Layout | View deliverFlow: no symbol lies on another | PASS |
 | Layout | View superviseFlow: no symbol lies on another | PASS |
 | Layout | View flightStates: no symbol lies on another | PASS |
 | Layout | View useCaseOverview: no symbol lies on another | PASS |
 | Layout | View structureView: no symbol lies on another | PASS |
 | Layout | View requirementsView: no symbol lies on another | PASS |
 | Layout | View safetyView: no symbol lies on another | PASS |
-| Diagrams | The activity diagram shows the object flow keepPicture and both guards | FAIL |
-| Diagrams | Unnamed actions are not shown with the internal name of their class | FAIL |
-| Diagrams | safetyView shows only what its filter @SafetyRelevant lets through | FAIL |
+| Diagrams | The activity diagram shows the object flow keepPicture and both guards | PASS |
+| Diagrams | Unnamed actions are not shown with the internal name of their class | PASS |
+| Diagrams | safetyView shows only what its filter @SafetyRelevant lets through | PASS |
 | Diagrams | Every element symbol can be opened from the tree by a double-click | PASS |
 | Properties | The property form of every element of the model | PASS |
 | Properties | The result of the analysis case: 1.8 MJ / 1000 W | PASS |
@@ -85,25 +87,25 @@ Not tried here: a design program of its own (Link to a design, live parameters),
 | Text editor | A wrong name gets a zigzag line, a message and a repair | PASS |
 | Text editor | Predictions while typing: types, units, enum values | PASS |
 | Problems | A new error is announced, listed, repaired | PASS |
-| Problems | Of one wrong type name, the message announces the cause and its repair | FAIL |
+| Problems | Of one wrong type name, the message announces the cause and its repair | PASS |
 | Problems | The list with filter, MagicGrid checks and CSV | PASS |
 | Diagram editing | New diagram of every kind from the tree, opened and undone | PASS |
 | Creation | Every kind the tree menu offers for a part definition is created and undone (1 of 2) | PASS |
 | Creation | Every kind the tree menu offers for a part definition is created and undone (2 of 2) | PASS |
 | Tools | Chart of the flight controller, drawn in the state machine module | PASS |
 | Tools | X-Bridges model: Constant 1 through GAIN 1.75, drawn by hand | PASS |
-| Tools | X-Bridges library: the search box above it finds a block | FAIL |
+| Tools | X-Bridges library: the search box above it finds a block | PASS |
 | Tools | V-Lab model: PS Constant 24, drawn by hand | PASS |
 | Matrix | Requirement R-4 attached to the variable of the chart | PASS |
 | Matrix | Requirement R-5 attached to the X-Bridges signal | PASS |
 | Matrix | Requirement R-7 attached to the V-Lab signal | PASS |
 | Matrix | Run verification: every verdict is as calculated by hand | PASS |
-| Matrix | Only requirements are rows, not concerns and viewpoints | FAIL |
-| Tools | The Requirements card of an X-Bridges block knows the requirements of the model | FAIL |
+| Matrix | Only requirements are rows, not concerns and viewpoints | PASS |
+| Tools | The Requirements card of an X-Bridges block knows the requirements of the model | PASS |
 | Tools | X-Bridges runs to its stop time without a problem | PASS |
-| Matrix | Only running X-Bridges keeps the verdicts valid | FAIL |
+| Matrix | Only running X-Bridges keeps the verdicts valid | PASS |
 | Tools | The chart runs: Start leads from State_1 to State_2, Reset leads back | PASS |
-| Matrix | Only simulating the chart keeps the verdicts valid | FAIL |
+| Matrix | Only simulating the chart keeps the verdicts valid | PASS |
 | Matrix | Details, filter and CSV | PASS |
 | Thread | Digital thread and the impact of the battery | PASS |
 | Report | Report, scope full | PASS |
@@ -111,7 +113,7 @@ Not tried here: a design program of its own (Link to a design, live parameters),
 | Report | Report, scope requirements | PASS |
 | Code | Validate | PASS |
 | Code | Generate C/H | PASS |
-| Save | Save, reopen, save again: the same model | FAIL |
+| Save | Save, reopen, save again: the same model | PASS |
 | Save | After reopening, the verification run gives the same verdicts | PASS |
 | Libraries | The library package is saved on the shelf, exported, and removed from it | PASS |
 | Libraries | A standard library is found and imported | PASS |
@@ -131,4 +133,5 @@ node scripts/review_sysmlv2_full_model_in_app.mjs
 ```
 
 The script uses only the app's own controls. Pictures, `results.json` and the saved project go to a folder of the system's temporary directory,
-or to the folder given as argument. The checks of the defects above fail until the defects are repaired.
+or to the folder given as argument.
+Another address of the app is given as `APP=http://127.0.0.1:3001/`.

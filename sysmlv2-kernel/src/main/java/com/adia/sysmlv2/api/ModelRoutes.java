@@ -132,7 +132,7 @@ final class ModelRoutes {
 	private static Map<String, Object> analysis(Workspace workspace, boolean method) {
 		Validator.validate(workspace, method);
 		new SyntaxRepairs(workspace).run();
-		ElementView view = new ElementView(workspace.elements);
+		ElementView view = new ElementView(workspace.elements, workspace.resolver);
 		return ElementView.object("elements", workspace.elements.stream().map(view::element).toList(), "diagnostics",
 				workspace.diagnostics.stream().map(ElementView::diagnostic).toList());
 	}

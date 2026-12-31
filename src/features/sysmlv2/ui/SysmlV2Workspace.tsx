@@ -7,6 +7,7 @@ import { useSysmlV2Model, type ModelStore, type WorkspaceTab } from './store';
 import { Palette } from './Palette';
 import { kermlFile } from './offers';
 import { offerOf, useOffer } from './useElementCommands';
+import { causeFirst } from './problemList';
 import { ProblemAlert, Refusal, useNoticeSlot } from './Problems';
 import { KernelNotice } from './KernelNotice';
 import { CreateDialog } from './CreateDialog';
@@ -130,7 +131,7 @@ export function SysmlV2Workspace({ store: injected, externalInspector, ...host }
                     </div>
                 </div>
             )}
-            {alert && <ProblemAlert keys={alert} diagnostics={diagnostics} store={store} />}
+            {alert && <ProblemAlert keys={causeFirst(alert, diagnostics, byId)} diagnostics={diagnostics} store={store} />}
             {creating && <CreateDialog kind={creating} ownerId={paletteOwner(creating)} store={store} onClose={() => setCreating(null)}
                 onCreated={id => { void showCreated(store, id); }} />}
         </div>

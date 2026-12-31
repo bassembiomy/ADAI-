@@ -93,6 +93,8 @@ export async function viewBlock(context: Context, view: KernelElement, headed = 
     const chain = context.lineage(view);
     const stated = chain.flatMap(item => childrenOf(item, byId));
     const filters = [...new Set(stated.filter(child => child.role === 'filter').map(child => child.expression ?? child.body ?? '').filter(Boolean))];
+    // Conditions left open, those in the brackets of an expose included.
+    const undecided = new Set(childrenOf(view, byId).flatMap(child => child.undecidedFilters ?? []));
     const renders = [...new Set(stated.filter(child => child.role === 'render').map(child => child.types[0]?.name ?? child.references[0]?.name ?? child.name ?? '').filter(Boolean))];
     const answered = framing.get(view.id)!.map(item => context.link(item.viewpoint.id)).join(', ');
     const label = VIEW_KINDS.find(item => item.id === viewContent(view, context.model).kind)!.label;
@@ -102,7 +104,8 @@ export async function viewBlock(context: Context, view: KernelElement, headed = 
         + `<div class="keep${drawn.wide ? ' wide' : ''}">${heading}<p class="path-line">${esc(label)}${answered ? `. Answers ${answered}` : ''}</p>`
         + (purpose ? `<p>${esc(purpose)}</p>` : '')
         + `${drawn.first}</div>${drawn.rest}`
-        + filters.map(text => `<p class="note">Filter of this view: <code>${esc(readable(text))}</code>. ADIA's diagrams do not apply it, so more than the filter keeps may be shown.</p>`).join('')
+        + [...new Set([...filters, ...undecided])].map(text => `<p class="note">Filter of this view: <code>${esc(readable(text))}</code>. ${undecided.has(text)
+            ? 'ADIA cannot evaluate it, so elements it would leave out may be shown.' : 'Only exposed elements that meet it are shown.'}</p>`).join('')
         + renders.map(text => `<p class="note">Rendering named by the model: ${esc(text)}. The report uses ADIA's notation.</p>`).join('')
         + '</div>';
 }

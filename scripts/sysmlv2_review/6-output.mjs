@@ -39,7 +39,7 @@ export default async ({ page, id, tab, check, expect, shot, OUT, HOME, FILES, jo
     await page.locator('input[type="file"][accept=".adia,.json"]').setInputFiles(join(OUT, 'FullTest.adia'));
     await expect(id('v2-kernel-status')).toHaveText(/ready/i, { timeout: 60_000 }); await expect(id('v2-problems')).toContainText('0 errors', { timeout: 30_000 });
     const again = await save('FullTest-again.adia');
-    expect(again.sysmlV2.files).toEqual(saved.sysmlV2.files); expect(again.sysmlV2.layouts).toEqual(saved.sysmlV2.layouts); expect(again.sysmlV2.stateMachines).toEqual(saved.sysmlV2.stateMachines);
+    expect(again.sysmlV2.files).toEqual(saved.sysmlV2.files); expect(again.states).toEqual(saved.states); expect(saved.states.filter(state => state.isActive)).toEqual([]); expect(again.sysmlV2.layouts).toEqual(saved.sysmlV2.layouts); expect(again.sysmlV2.stateMachines).toEqual(saved.sysmlV2.stateMachines);
     for (const file of FILES.filter(item => item !== 'DeliveryDrone.sysml')) expect(saved.sysmlV2.files.find(item => item.path === file).text).toBe(readFileSync(join(HOME, file), 'utf8'));
     return `${saved.sysmlV2.files.length} files`;
   });

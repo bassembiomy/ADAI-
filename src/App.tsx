@@ -183,6 +183,7 @@ const noteEarlyKey = () => { keyPressedBeforeMount = true; };
 if (typeof window !== 'undefined') window.addEventListener('keydown', noteEarlyKey);
 const SysmlV2Explorer = lazy(() => import('./features/sysmlv2/ui').then(m => ({ default: m.SysmlV2Explorer })));
 const SysmlV2Workspace = lazy(() => import('./features/sysmlv2/ui').then(m => ({ default: m.SysmlV2Workspace })));
+const SysmlV2ElementRequirements = lazy(() => import('./features/sysmlv2/ui').then(m => ({ default: m.ElementRequirements })));
 const SysmlV2Inspector = lazy(() => import('./features/sysmlv2/ui').then(m => ({ default: m.Inspector })));
 const SysmlV2ReportDialog = lazy(() => import('./features/sysmlv2/report/SysmlV2ReportDialog').then(m => ({ default: m.SysmlV2ReportDialog })));
 const HmiWorkspace = lazy(() => loadHmiWorkspace().then(m => ({ default: m.HmiWorkspace })));
@@ -7448,7 +7449,8 @@ const ADIA = () => {
       diagramNavigationStack,
       // absent (not an empty list) without added diagrams, so existing files save as before
       stateMachineDiagrams: savedStateMachineDiagrams.length > 0 ? savedStateMachineDiagrams : undefined,
-      states,
+      // The highlight of a running simulation is not part of the project.
+      states: states.map(state => (state.isActive ? { ...state, isActive: false } : state)),
       junctions,
       transitions,
       layers,
@@ -16024,6 +16026,23 @@ const ADIA = () => {
     },
   };
 
+  /** As the block is titled on its canvas: a new block has no label yet. */
+  const blockName = (node: any): string => String(node?.data?.label || node?.data?.type || '');
+  const showV2Matrix = useCallback(() => setV2ShowModel(true), []);
+  // The v2 card of a block or state; the model is named by the file on screen, as in a case's tool URI.
+  const v2Requirements = (kind: 'xb' | 'vlab' | 'sm', elementId: string, elementName: string) => {
+    const type = kind === 'xb' ? 'xbridges' : kind === 'vlab' ? 'vlab' : 'statemachine';
+    const mainId = type === 'statemachine' ? 'default_sm' : `default_${type}`;
+    const onFile = activeFileId !== mainId && workspaceFiles.some(file => file.id === activeFileId && file.type === type);
+    const modelId = !onFile ? 'main' : activeFileId.startsWith('v2sm:') ? activeFileId.slice('v2sm:'.length) : activeFileId;
+    return (
+      <Suspense fallback={null}>
+        <SysmlV2ElementRequirements data-help-topic="sysml-v2-verify" host={sysmlV2HostProps} kind={kind} modelId={modelId}
+          elementId={elementId} elementName={elementName} onOpenMatrix={showV2Matrix} />
+      </Suspense>
+    );
+  };
+
   /**
    * Shows the other SysML interface. The project keeps both models as they are: nothing is converted or removed.
    * Charts of v2 state defs belong to the v2 model, so their tabs close with it (they reopen from its tree).
@@ -17094,7 +17113,9 @@ const ADIA = () => {
                   isSmSimulating={isRunning}
                   simulationTime={simulationTime}
                   onOpenHelp={handleOpenHelp}
-                  renderRequirementAssignments={xBridgesStateId ? undefined : (blockId: string) => (
+                  renderRequirementAssignments={xBridgesStateId ? undefined : (blockId: string) => isSysmlV2
+                    ? v2Requirements('xb', blockId, blockName(globalXBridgesNodes.find((n: any) => n.id === blockId)) || blockId)
+                    : (
                     <RequirementAssignmentsPanel
                       repository={canonicalSysmlRepository}
                       elementName={String(globalXBridgesNodes.find((n: any) => n.id === blockId)?.data?.label || blockId)}
@@ -17197,7 +17218,9 @@ const ADIA = () => {
                   }}
                   onBack={() => setDiagramMode('statemachine')}
                   initialSelectedNodeId={vlabSelectedNodeId}
-                  renderRequirementAssignments={(blockId: string) => (
+                  renderRequirementAssignments={(blockId: string) => isSysmlV2
+                    ? v2Requirements('vlab', blockId, blockName(vlabNodes.find((n: any) => n.id === blockId)) || blockId)
+                    : (
                     <RequirementAssignmentsPanel
                       repository={canonicalSysmlRepository}
                       elementName={String(vlabNodes.find((n: any) => n.id === blockId)?.data?.label || blockId)}
@@ -18664,13 +18687,15 @@ const ADIA = () => {
                     onChange={(next) => updateState(selectedState.id, { eventActions: next })}
                   />
 
-                  <RequirementAssignmentsPanel
-                    repository={canonicalSysmlRepository}
-                    elementName={selectedState.name}
-                    targets={elementSimTargets(simVerificationProject, { engine: 'sm', stateId: selectedState.id })}
-                    onRepositoryChange={handleSimVerificationRepositoryChange}
-                    newId={uuidv4}
-                  />
+                  {isSysmlV2 ? v2Requirements('sm', selectedState.id, selectedState.name) : (
+                    <RequirementAssignmentsPanel
+                      repository={canonicalSysmlRepository}
+                      elementName={selectedState.name}
+                      targets={elementSimTargets(simVerificationProject, { engine: 'sm', stateId: selectedState.id })}
+                      onRepositoryChange={handleSimVerificationRepositoryChange}
+                      newId={uuidv4}
+                    />
+                  )}
 
                   <Button data-help-feature="app-state-layer" data-help-source="src/App.tsx"
                     variant="outline"

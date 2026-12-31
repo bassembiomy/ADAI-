@@ -61,6 +61,10 @@ export interface KernelElement {
   ends: ElementEnd[];
   metadata: ElementMetadata[];
   isLibrary: boolean;
+  /** On an expose: ids of the exposed elements that a view condition leaves out. */
+  hidden?: string[];
+  /** On an expose: texts of the view conditions that could not be decided, and so hide nothing. */
+  undecidedFilters?: string[];
 }
 
 export type KindGroup =

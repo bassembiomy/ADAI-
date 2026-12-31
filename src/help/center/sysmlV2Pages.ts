@@ -227,12 +227,13 @@ export const SYSML_V2_PAGES: Record<string, HelpTopic> = {
         steps: ['Open **Verification Matrix** and choose **Attach to simulation…**.', 'Pick the requirement and the attribute its constraint uses.', 'Pick the tool: X-Bridges, V-Lab or ADIA State Machine.', 'Pick the model and the signal. A chart offers all its variables and states.', 'Pick the measure (final, max, min, mean or rms), the stop time and the verification case, and choose **Attach**.', 'Choose **Run verification**.'],
         note: 'A Boolean attribute takes a bool variable, or a state: true while it is active.',
       }),
+      sec('card', 'From the block or the state', 'Select a block or a state. Its **Requirements** card lists the requirements verified with its signals; **Open verification matrix** leads to the matrix.'),
       sec('verdicts', 'Verdicts', 'Each requirement has one of these verdicts.', {
         table: table(['Verdict', 'Meaning', 'What to do'], [
           ['True', 'The constraints hold for the sampled run', 'Check that the run covers the case you mean'],
           ['False', 'A constraint does not hold', 'Correct the design or the requirement'],
           ['Undetermined', 'It cannot be decided; the reason is given', 'Supply the missing value or run the simulation'],
-          ['Stale', 'The model changed after the run', 'Run the verification again'],
+          ['Stale', 'The model changed after the run. Running a model or moving a block is no change', 'Run the verification again'],
         ]),
       }),
       sec('missing', 'Close the gaps', 'A cell that says "not claimed" has no design element that satisfies the requirement. Choose the cell to create the relationship. **Export CSV** saves the matrix.'),
@@ -295,7 +296,7 @@ export const SYSML_V2_PAGES: Record<string, HelpTopic> = {
       }),
       sec('views', 'Views and viewpoints', 'A viewpoint says who wants to know what. A view answers it: it satisfies the viewpoint and exposes elements. The report says what is missing: a viewpoint without a view, or a view without a viewpoint.', { code: SYSML_V2_VIEW_EXAMPLE }),
       sec('navigate', 'Read the report', 'A symbol in a figure and a name in the text lead to the specification of the element. Move with Back, Forward, Contents and Top, or with Alt+Left and Alt+Right.'),
-      sec('limits', 'Limitations', 'Text that is typed but not applied is not in the report. The filter of a view is printed but not applied to its figure. Geometry, Grid and Browser views are tables.'),
+      sec('limits', 'Limitations', 'Text that is typed but not applied is not in the report. A filter that reads a value of a mark is printed but not applied to the figure; the view says so. Geometry, Grid and Browser views are tables.'),
     ], ['sysml-v2-verify', 'reports-guide'], ['src/features/sysmlv2/report/SysmlV2ReportDialog.tsx', 'docs/sysmlv2/REPORT.md']),
 
   'sysml-v2-versions': page('Versions, Branches and the API', V2, 'How To',

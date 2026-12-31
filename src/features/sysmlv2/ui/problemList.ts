@@ -25,6 +25,25 @@ export function newErrors(before: Diagnostic[], after: Diagnostic[], idMap?: Rec
     }).map(problemKey);
 }
 
+/** An element's own type, specialization, reference or end that nothing resolves and that this message names. */
+function ownNameUnresolved(item: Diagnostic, byId: Map<string, KernelElement>): boolean {
+    const element = item.elementId ? byId.get(item.elementId) : undefined;
+    if (!element || item.code !== 'UNRESOLVED') return false;
+    return [...element.types, ...element.specializes, ...element.redefines, ...element.references, ...element.ends]
+        .some(ref => !ref.targetId && !!ref.name && item.message.includes(`'${ref.name}'`));
+}
+
+/** `keys` with the likely cause first: syntax, then an unresolved declaration, then what has a repair. */
+export function causeFirst(keys: string[], diagnostics: Diagnostic[], byId: Map<string, KernelElement>): string[] {
+    const found = new Map(diagnostics.map(item => [problemKey(item), item]));
+    const rank = (key: string) => {
+        const item = found.get(key);
+        if (!item) return 3;
+        return item.code === 'SYNTAX' ? 0 : ownNameUnresolved(item, byId) ? 1 : item.repairs?.length ? 2 : 3;
+    };
+    return [...keys].sort((a, b) => rank(a) - rank(b));
+}
+
 export const bySeverityThenPlace = (a: Diagnostic, b: Diagnostic) =>
     SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] || a.file.localeCompare(b.file) || a.line - b.line || a.column - b.column;
 

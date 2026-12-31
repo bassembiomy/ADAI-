@@ -47,5 +47,6 @@ public final class Workspace {
 		for (Element root : roots) {
 			for (Element child : root.children) Elements.walk(child, false, elements::add);
 		}
+		resolver.linked(elements);
 	}
 }

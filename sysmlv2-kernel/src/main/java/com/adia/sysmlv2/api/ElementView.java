@@ -12,6 +12,8 @@ import com.adia.sysmlv2.model.Element;
 import com.adia.sysmlv2.model.Expr;
 import com.adia.sysmlv2.model.Ref;
 import com.adia.sysmlv2.model.Repair;
+import com.adia.sysmlv2.resolve.Resolver;
+import com.adia.sysmlv2.resolve.ViewConditions;
 import com.adia.sysmlv2.validate.Advice;
 
 /** Converts model objects to the JSON shapes of the API. */
@@ -19,7 +21,15 @@ final class ElementView {
 	/** Metadata applied from elsewhere through 'about', by annotated element. */
 	private final Map<Element, List<Element>> annotations = new IdentityHashMap<>();
 
+	/** Null where view conditions are not asked for. */
+	private final Resolver resolver;
+
 	ElementView(List<Element> all) {
+		this(all, null);
+	}
+
+	ElementView(List<Element> all, Resolver resolver) {
+		this.resolver = resolver;
 		for (Element e : all) {
 			if (!e.metaclass.equals("MetadataUsage") && !e.metaclass.equals("MetadataFeature")) continue;
 			for (Ref about : e.otherRefs) {
@@ -64,7 +74,14 @@ final class ElementView {
 		if (e.language != null) {
 			out.put(e.metaclass.equals("TextualRepresentation") ? "language" : "locale", e.language);
 		}
+		if (resolver != null && e.metaclass.endsWith("Expose")) conditions(e, out);
 		return out;
+	}
+
+	private void conditions(Element expose, Map<String, Object> out) {
+		ViewConditions.Result result = ViewConditions.of(resolver, expose);
+		if (!result.hidden().isEmpty()) out.put("hidden", result.hidden().stream().map(ElementView::id).toList());
+		if (!result.undecided().isEmpty()) out.put("undecidedFilters", result.undecided());
 	}
 
 	/** '=', ':=', 'default', 'default =' or 'default :=', as written. */
