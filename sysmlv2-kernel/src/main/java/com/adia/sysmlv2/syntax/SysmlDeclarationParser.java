@@ -4,6 +4,7 @@ import java.util.List;
 
 import com.adia.sysmlv2.model.Diagnostic;
 import com.adia.sysmlv2.model.Element;
+import com.adia.sysmlv2.model.Repair;
 import com.adia.sysmlv2.model.SourceFile;
 
 /** Usage declarations and connector ends used by all SysML members. */
@@ -25,6 +26,67 @@ abstract class SysmlDeclarationParser extends NamespaceParser {
 			referenceTo(e);
 			specializationPart(e);
 		}
+	}
+
+	/**
+	 * 'require constraint a.b { }': what stands before the braces reads as a condition, which a constraint has between
+	 * them. It is reported once and skipped whole, so that nothing is made of the misread name.
+	 */
+	protected boolean misplacedCondition() {
+		if (!at("constraint")) return false;
+		int ahead = conditionEnd();
+		if (!peek(ahead).is("{") || !readsAsCondition(ahead)) return false;
+		int start = peek(1).start();
+		String condition = file.text.substring(start, peek(ahead - 1).end());
+		int from = peek().start();
+		for (int i = 0; i < ahead; i++) next();
+		int end = skipBlock();
+		report(misplaced(condition, from, start, end));
+		return true;
+	}
+
+	/** How far ahead the '{', ';' or '}' stands that ends what follows 'constraint'. */
+	private int conditionEnd() {
+		int depth = 0;
+		int ahead = 1;
+		for (; peek(ahead).kind() != Token.Kind.EOF; ahead++) {
+			Token t = peek(ahead);
+			if (t.is("(") || t.is("[")) depth++;
+			else if (t.is(")") || t.is("]")) depth--;
+			else if (depth <= 0 && (t.is("{") || t.is(";") || t.is("}"))) break;
+		}
+		return ahead;
+	}
+
+	/** An expression that is more than a name with its multiplicity, which would declare the constraint. */
+	private boolean readsAsCondition(int end) {
+		if (end == 1 || isName(peek(1)) && (end == 2 || peek(2).is("[") && peek(end - 1).is("]"))) return false;
+		String text = file.text.substring(peek(1).start(), peek(end - 1).end());
+		return Parsers.expression(new SourceFile("fragment.sysml", text)) != null;
+	}
+
+	/** Takes a balanced '{...}'; the offset behind it, or -1 when it holds more than 'true' or is not closed. */
+	private int skipBlock() {
+		next();
+		boolean empty = at("}") || at("true") && peek(1).is("}");
+		for (int depth = 1; depth > 0; ) {
+			if (atEof()) return -1;
+			Token t = next();
+			if (t.is("{")) depth++;
+			else if (t.is("}")) depth--;
+		}
+		return empty ? lastEnd() : -1;
+	}
+
+	private Diagnostic misplaced(String condition, int from, int start, int end) {
+		String written = "{ " + condition + " }";
+		Diagnostic found = Diagnostic.error("SYNTAX", "the condition of a constraint stands between the braces", file,
+				start, start + condition.length(), null)
+				.withFix("Write it inside them, for example 'require constraint " + written + "'.");
+		// Only an empty body or 'true' can give way to the condition without losing anything.
+		if (end < 0) return found;
+		return found.withRepairs(List.of(Repair.replace(SureRepairs.INTO_BRACES, file, from, end,
+				"constraint " + written)));
 	}
 
 	/** Value and body common to every usage. */

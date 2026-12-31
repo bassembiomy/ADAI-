@@ -14,7 +14,7 @@ public final class Writers {
 	private static final Map<String, FieldWriter> BY_FIELD = new HashMap<>();
 
 	static {
-		for (FieldWriter writer : List.of(new HeadNaming(), new HeadTypes(), new HeadModifiers(), new HeadImports(), new HeadMetadata(), new ConnectorEnds(), new BehaviorTriggers(), new BehaviorActions(), new BehaviorControl())) {
+		for (FieldWriter writer : List.of(new HeadNaming(), new HeadTypes(), new HeadModifiers(), new HeadImports(), new HeadMetadata(), new ConnectorEnds(), new BehaviorTriggers(), new BehaviorActions(), new BehaviorControl(), new InheritedValues())) {
 			for (String field : writer.fields()) {
 				if (BY_FIELD.put(field, writer) != null) throw new IllegalStateException("two writers for " + field);
 			}

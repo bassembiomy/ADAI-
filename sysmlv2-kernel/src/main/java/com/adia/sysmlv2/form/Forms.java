@@ -115,6 +115,7 @@ public final class Forms {
 		RequirementFields.read(form);
 		TypeFields.definition(form);
 		MemberFields.read(form);
+		LoopFields.read(form);
 		ModifierFields.read(form);
 		TypeFields.relations(form);
 		NameFields.unwritable(form);

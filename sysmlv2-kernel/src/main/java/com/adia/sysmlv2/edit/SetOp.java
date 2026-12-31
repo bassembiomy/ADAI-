@@ -11,6 +11,7 @@ import java.util.Objects;
 import com.adia.sysmlv2.api.ApiException;
 import com.adia.sysmlv2.edit.fields.Writers;
 import com.adia.sysmlv2.form.Forms;
+import com.adia.sysmlv2.form.Inherited;
 import com.adia.sysmlv2.model.Diagnostic;
 import com.adia.sysmlv2.model.Element;
 import com.adia.sysmlv2.resolve.Workspace;
@@ -52,6 +53,11 @@ final class SetOp {
 	}
 
 	private EditResult set(String field, Object raw) {
+		// The entries of 'From the definition' are fields of their own that the form does not list.
+		if (field.startsWith(Inherited.FIELD)) {
+			value = string(raw);
+			return written(field, value);
+		}
 		Map<?, ?> shown = shown(field);
 		// A requirement's condition is a member of its own, set by the old name.
 		boolean condition = shown == null && field.equals("expression") && (element.metaclass.startsWith("Requirement")

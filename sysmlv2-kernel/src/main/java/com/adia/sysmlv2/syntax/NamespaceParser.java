@@ -27,12 +27,19 @@ abstract class NamespaceParser extends ExpressionParser {
 		root.end = file.text.length();
 		members(root, this::member);
 		while (!atEof()) {
-			report(error("unexpected token"));
+			reportStray(root);
 			next();
 			members(root, this::member);
 		}
 		reportInvalidComment();
 		return root;
+	}
+
+	/** What the members of the top level stop at, short of the end: a '}' that closes nothing. */
+	private void reportStray(Element root) {
+		Diagnostic named = at("}") ? StrayBrace.of(file, root, peek()) : null;
+		if (named == null) report(error("unexpected token"));
+		else report(named);
 	}
 
 	Expr wholeExpression() {

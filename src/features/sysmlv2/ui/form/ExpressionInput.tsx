@@ -29,6 +29,8 @@ export interface ExpressionInputProps {
     /** The definition chosen for a value still to be made, and what a step sets: for where the form names no place. */
     type?: string;
     assigned?: string;
+    /** The type of the subject a requirement still to be made gets: its features are predicted. */
+    subject?: string;
     /** Every change of the text, before it is sent. */
     onDraft?: (text: string) => void;
     /** In a row of a list: the input alone, called by `label`. */
@@ -61,17 +63,18 @@ function predictAt(store: ModelStore, at: NonNullable<FormField['place']>) {
     };
 }
 
-/** Of what the place expects, what can be chosen: values, and units. */
-function placeChoices(items: Completion[]): Choice[] {
+/** Of what the place expects, what can be chosen: values, and units; for a subject the usages that fit it. */
+function placeChoices(items: Completion[], subject = false): Choice[] {
     return items.flatMap((item): Choice[] => {
         if (!item.expected || item.insert === '""') return [];
+        if (subject && item.kind === 'feature') return [{ insert: item.insert, name: item.insert, of: 'the subject' }];
         if (item.kind === 'value') return [{ insert: item.insert, name: item.insert.split('::').pop()!, of: item.of ?? '' }];
         if (item.kind !== 'unit') return [];
         return [{ insert: item.insert.replace(/^0 \[(.*)\]$/, '$1'), name: item.label.replace(/^0 \[(.*)\]$/, '$1'), of: item.of ?? '', detail: item.detail, unit: true }];
     });
 }
 
-export function ExpressionInput({ store, target, field, label, testId, value, onCommit, expects, place, disabled, type, assigned, onDraft, compact, standIn, toValue }: ExpressionInputProps) {
+export function ExpressionInput({ store, target, field, label, testId, value, onCommit, expects, place, disabled, type, assigned, subject, onDraft, compact, standIn, toValue }: ExpressionInputProps) {
     const id = useId();
     const input = useRef<HTMLInputElement>(null);
     const build = useRef<HTMLButtonElement>(null);
@@ -84,9 +87,9 @@ export function ExpressionInput({ store, target, field, label, testId, value, on
     const elements = useSyncExternalStore(store.subscribe, () => store.getState().elements);
     const files = useSyncExternalStore(store.subscribe, () => store.getState().files);
     const quantities = useSyncExternalStore(store.subscribe, () => store.getState().quantities);
-    const at = useMemo(() => place ?? standInPlace({ target, field, expects, type, assigned, elements, files, kinds: store.getState().kinds }),
-        [place, JSON.stringify(target), field, expects, type, assigned, elements, files]);
-    const choices = useMemo(() => (at ? placeChoices(predictAt(store, at)('', 0).items) : []), [at, quantities]);
+    const at = useMemo(() => place ?? standInPlace({ target, field, expects, type, assigned, subject, elements, files, kinds: store.getState().kinds }),
+        [place, JSON.stringify(target), field, expects, type, assigned, subject, elements, files]);
+    const choices = useMemo(() => (at ? placeChoices(predictAt(store, at)('', 0).items, expects === 'feature') : []), [at, quantities, expects]);
     const suggest = useSuggestions({
         area: input, path: at?.file ?? '', readOnly: !at || !!disabled, elements, kinds: store.getState().kinds, store,
         predict: at ? predictAt(store, at) : undefined,

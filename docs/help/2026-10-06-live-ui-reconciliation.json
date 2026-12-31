@@ -1,6 +1,6 @@
 {
-  "files": 185,
-  "fingerprint": "026d06a8dfcf2ba608971e0d30f501be93b56ec3177feb21b8428050dba4a67f",
+  "files": 191,
+  "fingerprint": "9faf1e06af54654ede8dbf4f965f2c308cc7e8705eab4c12696e398ec7efa1b5",
   "items": [
     {
       "source": "src/App.tsx",
@@ -27431,7 +27431,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/CreateDialog.tsx",
-      "line": 222,
+      "line": 261,
       "tag": "TypePicker",
       "signature": "TypePicker|onCommit:{setType}|onDraft:{setType}",
       "handlers": {
@@ -27445,7 +27445,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/CreateDialog.tsx",
-      "line": 227,
+      "line": 266,
       "tag": "input",
       "signature": "input|onChange:{event=>put(field.name,event.target.value)}",
       "handlers": {
@@ -27458,7 +27458,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/CreateDialog.tsx",
-      "line": 233,
+      "line": 272,
       "tag": "ExpressionInput",
       "signature": "ExpressionInput|onCommit:{next=>put(field.name,next)}|onDraft:{next=>put(field.name,next)}",
       "handlers": {
@@ -27472,7 +27472,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/CreateDialog.tsx",
-      "line": 240,
+      "line": 279,
       "tag": "Box",
       "signature": "Box|onChange:{event=>put(field.name,event.target.value)}",
       "handlers": {
@@ -27485,7 +27485,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/CreateDialog.tsx",
-      "line": 251,
+      "line": 290,
       "tag": "div",
       "signature": "div|onClick:{event=>event.stopPropagation()}|onKeyDown:{event=>{event.stopPropagation();if(event.key==='Escape')onClose();}}",
       "handlers": {
@@ -27499,7 +27499,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/CreateDialog.tsx",
-      "line": 253,
+      "line": 292,
       "tag": "form",
       "signature": "form|onSubmit:{submit}",
       "handlers": {
@@ -27512,7 +27512,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/CreateDialog.tsx",
-      "line": 258,
+      "line": 297,
       "tag": "input",
       "signature": "input|onChange:{event=>{setName(event.target.value);setRefused(null);}}",
       "handlers": {
@@ -27525,7 +27525,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/CreateDialog.tsx",
-      "line": 263,
+      "line": 302,
       "tag": "select",
       "signature": "select|onChange:{event=>{setOwner(event.target.value);setRefused(null);}}",
       "handlers": {
@@ -27538,7 +27538,34 @@
     },
     {
       "source": "src/features/sysmlv2/ui/CreateDialog.tsx",
-      "line": 271,
+      "line": 309,
+      "tag": "TypePicker",
+      "signature": "TypePicker|onCommit:{setSubject}|onDraft:{setSubject}",
+      "handlers": {
+        "onCommit": "{setSubject}",
+        "onDraft": "{setSubject}"
+      },
+      "topic": "sysml-v2-diagrams",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/CreateDialog.tsx",
+      "line": 312,
+      "tag": "NewValues",
+      "signature": "NewValues|onValue:{give}",
+      "handlers": {
+        "onValue": "{give}"
+      },
+      "topic": "sysml-v2-diagrams",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/CreateDialog.tsx",
+      "line": 314,
       "tag": "input",
       "signature": "input|onChange:{event=>setWithDefinition(event.target.checked)}",
       "handlers": {
@@ -27551,7 +27578,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/CreateDialog.tsx",
-      "line": 282,
+      "line": 325,
       "tag": "select",
       "signature": "select|onChange:{event=>{setSides(index?[source,event.target.value]:[event.target.value,target]);setRefused(null);}}",
       "handlers": {
@@ -27564,7 +27591,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/CreateDialog.tsx",
-      "line": 292,
+      "line": 339,
       "tag": "FormView",
       "signature": "FormView|onSet:{async(field,value)=>{put(field,value);returnnull;}}",
       "handlers": {
@@ -27577,7 +27604,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/CreateDialog.tsx",
-      "line": 301,
+      "line": 348,
       "tag": "button",
       "signature": "button|onClick:{onClose}",
       "handlers": {
@@ -27975,7 +28002,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/Palette.tsx",
-      "line": 50,
+      "line": 52,
       "tag": "button",
       "signature": "button|onClick:{()=>change({folded:!folded,closed})}",
       "handlers": {
@@ -27988,7 +28015,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/Palette.tsx",
-      "line": 61,
+      "line": 63,
       "tag": "select",
       "signature": "select|onChange:{event=>onGroup(event.target.value)}",
       "handlers": {
@@ -28001,7 +28028,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/Palette.tsx",
-      "line": 66,
+      "line": 68,
       "tag": "input",
       "signature": "input|onChange:{event=>setQuery(event.target.value)}",
       "handlers": {
@@ -28014,7 +28041,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/Palette.tsx",
-      "line": 75,
+      "line": 77,
       "tag": "summary",
       "signature": "summary|onClick:{event=>{event.preventDefault();if(!searching)change({folded,closed:closed.includes(name)?closed.filter(item=>item!==name):[...closed,name]});}}",
       "handlers": {
@@ -28027,7 +28054,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/Palette.tsx",
-      "line": 82,
+      "line": 84,
       "tag": "button",
       "signature": "button|onClick:{()=>{if(!reason)onPick(kind);}}",
       "handlers": {
@@ -29286,7 +29313,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/editor/CodeEditor.tsx",
-      "line": 269,
+      "line": 282,
       "tag": "textarea",
       "signature": "textarea|onBlur:{()=>{suggest.close();setCard(null);}}|onChange:{input}|onClick:{caretMoved}|onKeyDown:{keyDown}|onKeyUp:{caretMoved}|onMouseDown:{()=>{clearTimeout(hover.current);setCard(null);}}|onMouseLeave:{leave}|onMouseMove:{point}|onScroll:{scrolled}|onSelect:{caretMoved}",
       "handlers": {
@@ -29308,7 +29335,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/editor/CodeEditor.tsx",
-      "line": 277,
+      "line": 290,
       "tag": "CompletionPopup",
       "signature": "CompletionPopup|onPick:{accept}",
       "handlers": {
@@ -29321,7 +29348,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/editor/CodeEditor.tsx",
-      "line": 279,
+      "line": 292,
       "tag": "MarkCard",
       "signature": "MarkCard|onPointer:{inside=>{if(inside)clearTimeout(hover.current);elseleave();}}|onRepair:{repair}",
       "handlers": {
@@ -29807,7 +29834,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/ExpressionInput.tsx",
-      "line": 166,
+      "line": 169,
       "tag": "button",
       "signature": "button|onClick:{()=>(marked===null?listChoices():setMarked(null))}|onMouseDown:{event=>event.preventDefault()}",
       "handlers": {
@@ -29821,7 +29848,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/ExpressionInput.tsx",
-      "line": 173,
+      "line": 176,
       "tag": "input",
       "signature": "input|onBlur:{event=>{suggest.close();setMarked(null);leave(event,null);}}|onChange:{event=>{setMarked(null);write(event.target.value);suggest.typed();}}|onKeyDown:{onKeyDown}",
       "handlers": {
@@ -29836,7 +29863,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/ExpressionInput.tsx",
-      "line": 180,
+      "line": 183,
       "tag": "button",
       "signature": "button|onBlur:{event=>leave(event,input.current)}|onClick:{open}|onMouseDown:{event=>event.preventDefault()}",
       "handlers": {
@@ -29851,7 +29878,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/ExpressionInput.tsx",
-      "line": 191,
+      "line": 194,
       "tag": "CompletionPopup",
       "signature": "CompletionPopup|onPick:{accept}",
       "handlers": {
@@ -29864,7 +29891,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/ExpressionInput.tsx",
-      "line": 201,
+      "line": 204,
       "tag": "div",
       "signature": "div|onClick:{()=>choose(item)}",
       "handlers": {
@@ -29877,7 +29904,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/ExpressionInput.tsx",
-      "line": 210,
+      "line": 213,
       "tag": "ExpressionBuilder",
       "signature": "ExpressionBuilder|onCancel:{close}|onDone:{next=>{close();write(next);text.commit(next);}}",
       "handlers": {
@@ -29973,7 +30000,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/FormView.tsx",
-      "line": 52,
+      "line": 57,
       "tag": "div",
       "signature": "div|onKeyDownCapture:{event=>{if(event.key==='Escape')clear();}}",
       "handlers": {
@@ -29986,7 +30013,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/FormView.tsx",
-      "line": 91,
+      "line": 96,
       "tag": "button",
       "signature": "button|onClick:{()=>{folds.set(section.id,!open);redraw(count=>count+1);}}",
       "handlers": {
@@ -29999,7 +30026,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/form/FormView.tsx",
-      "line": 97,
+      "line": 102,
       "tag": "Row",
       "signature": "Row|onSet:{onSet}",
       "handlers": {
@@ -30009,6 +30036,58 @@
       "status": "documented",
       "featureIds": [],
       "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/InheritedField.tsx",
+      "line": 14,
+      "tag": "ExpressionInput",
+      "signature": "ExpressionInput|onCommit:{send}",
+      "handlers": {
+        "onCommit": "{send}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/LinksField.tsx",
+      "line": 25,
+      "tag": "button",
+      "signature": "button|onClick:{()=>store.select(link.targetId)}",
+      "handlers": {
+        "onClick": "{() => store.select(link.targetId)}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/LinksField.tsx",
+      "line": 30,
+      "tag": "button",
+      "signature": "button|onClick:{()=>setAsking({step:add.step,element})}",
+      "handlers": {
+        "onClick": "{() => setAsking({ step: add.step, element })}"
+      },
+      "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/form/LinksField.tsx",
+      "line": 33,
+      "tag": "LoopDialog",
+      "signature": "LoopDialog|onClose:{()=>setAsking(null)}",
+      "handlers": {
+        "onClose": "{() => setAsking(null)}"
+      },
+      "id": "live:LinksField:94d4827df296",
+      "status": "excluded",
+      "reason": "Callback passed to LoopDialog. It is not a control itself: the controls that LoopDialog draws have their own Help topic.",
+      "featureIds": []
     },
     {
       "source": "src/features/sysmlv2/ui/form/MembersField.tsx",
@@ -30279,6 +30358,218 @@
         "onSelect": "{on => change(on ? { ...latest.current, on } : null)}"
       },
       "topic": "sysml-v2",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/loop/LoopDialog.tsx",
+      "line": 14,
+      "tag": "SatisfyDialog",
+      "signature": "SatisfyDialog|onClose:{onClose}",
+      "handlers": {
+        "onClose": "{onClose}"
+      },
+      "id": "live:LoopDialog:73406473d00c",
+      "status": "excluded",
+      "reason": "Callback passed to SatisfyDialog. It is not a control itself: the controls that SatisfyDialog draws have their own Help topic.",
+      "featureIds": []
+    },
+    {
+      "source": "src/features/sysmlv2/ui/loop/LoopDialog.tsx",
+      "line": 15,
+      "tag": "VerifyDialog",
+      "signature": "VerifyDialog|onClose:{onClose}",
+      "handlers": {
+        "onClose": "{onClose}"
+      },
+      "id": "live:LoopDialog:7f6797442e79",
+      "status": "excluded",
+      "reason": "Callback passed to VerifyDialog. It is not a control itself: the controls that VerifyDialog draws have their own Help topic.",
+      "featureIds": []
+    },
+    {
+      "source": "src/features/sysmlv2/ui/loop/LoopDialog.tsx",
+      "line": 20,
+      "tag": "CreateDialog",
+      "signature": "CreateDialog|onClose:{onClose}|onCreated:{onCreated}",
+      "handlers": {
+        "onClose": "{onClose}",
+        "onCreated": "{onCreated}"
+      },
+      "id": "live:LoopDialog:68422f809fd7",
+      "status": "excluded",
+      "reason": "Callback passed to CreateDialog. It is not a control itself: the controls that CreateDialog draws have their own Help topic.",
+      "featureIds": []
+    },
+    {
+      "source": "src/features/sysmlv2/ui/loop/NewValues.tsx",
+      "line": 22,
+      "tag": "ExpressionInput",
+      "signature": "ExpressionInput|onCommit:{next=>onValue(feature.id,next)}|onDraft:{next=>onValue(feature.id,next)}",
+      "handlers": {
+        "onDraft": "{next => onValue(feature.id, next)}",
+        "onCommit": "{next => onValue(feature.id, next)}"
+      },
+      "topic": "sysml-v2-diagrams",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/loop/SatisfyDialog.tsx",
+      "line": 33,
+      "tag": "div",
+      "signature": "div|onClick:{event=>event.stopPropagation()}|onKeyDown:{event=>{event.stopPropagation();if(event.key==='Escape')onClose();}}",
+      "handlers": {
+        "onKeyDown": "{event => { event.stopPropagation(); if (event.key === 'Escape') onClose(); }}",
+        "onClick": "{event => event.stopPropagation()}"
+      },
+      "topic": "sysml-v2-diagrams",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/loop/SatisfyDialog.tsx",
+      "line": 35,
+      "tag": "form",
+      "signature": "form|onSubmit:{event=>{event.preventDefault();voidrun();}}",
+      "handlers": {
+        "onSubmit": "{event => { event.preventDefault(); void run(); }}"
+      },
+      "topic": "sysml-v2-diagrams",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/loop/SatisfyDialog.tsx",
+      "line": 38,
+      "tag": "input",
+      "signature": "input|onChange:{event=>setQuery(event.target.value)}",
+      "handlers": {
+        "onChange": "{event => setQuery(event.target.value)}"
+      },
+      "topic": "sysml-v2-diagrams",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/loop/SatisfyDialog.tsx",
+      "line": 46,
+      "tag": "button",
+      "signature": "button|onClick:{()=>setChosen(element.id)}",
+      "handlers": {
+        "onClick": "{() => setChosen(element.id)}"
+      },
+      "topic": "sysml-v2-diagrams",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/loop/SatisfyDialog.tsx",
+      "line": 56,
+      "tag": "button",
+      "signature": "button|onClick:{onClose}",
+      "handlers": {
+        "onClick": "{onClose}"
+      },
+      "topic": "sysml-v2-diagrams",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/loop/VerifyDialog.tsx",
+      "line": 98,
+      "tag": "div",
+      "signature": "div|onClick:{event=>event.stopPropagation()}|onKeyDown:{event=>{event.stopPropagation();if(event.key==='Escape')onClose();}}",
+      "handlers": {
+        "onKeyDown": "{event => { event.stopPropagation(); if (event.key === 'Escape') onClose(); }}",
+        "onClick": "{event => event.stopPropagation()}"
+      },
+      "topic": "sysml-v2-diagrams",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/loop/VerifyDialog.tsx",
+      "line": 100,
+      "tag": "form",
+      "signature": "form|onSubmit:{event=>{event.preventDefault();voidrun();}}",
+      "handlers": {
+        "onSubmit": "{event => { event.preventDefault(); void run(); }}"
+      },
+      "topic": "sysml-v2-diagrams",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/loop/VerifyDialog.tsx",
+      "line": 106,
+      "tag": "button",
+      "signature": "button|onClick:{()=>setChosen(id)}",
+      "handlers": {
+        "onClick": "{() => setChosen(id)}"
+      },
+      "topic": "sysml-v2-diagrams",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/loop/VerifyDialog.tsx",
+      "line": 116,
+      "tag": "input",
+      "signature": "input|onChange:{event=>setName(event.target.value)}",
+      "handlers": {
+        "onChange": "{event => setName(event.target.value)}"
+      },
+      "topic": "sysml-v2-diagrams",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/loop/VerifyDialog.tsx",
+      "line": 119,
+      "tag": "select",
+      "signature": "select|onChange:{event=>setOwnerId(event.target.value)}",
+      "handlers": {
+        "onChange": "{event => setOwnerId(event.target.value)}"
+      },
+      "topic": "sysml-v2-diagrams",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/loop/VerifyDialog.tsx",
+      "line": 125,
+      "tag": "select",
+      "signature": "select|onChange:{event=>setPicked(event.target.value)}",
+      "handlers": {
+        "onChange": "{event => setPicked(event.target.value)}"
+      },
+      "topic": "sysml-v2-diagrams",
+      "status": "documented",
+      "featureIds": [],
+      "reason": "Direct topic binding resolves to an authored destination."
+    },
+    {
+      "source": "src/features/sysmlv2/ui/loop/VerifyDialog.tsx",
+      "line": 138,
+      "tag": "button",
+      "signature": "button|onClick:{onClose}",
+      "handlers": {
+        "onClick": "{onClose}"
+      },
+      "topic": "sysml-v2-diagrams",
       "status": "documented",
       "featureIds": [],
       "reason": "Direct topic binding resolves to an authored destination."
@@ -30833,7 +31124,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/useElementCommands.tsx",
-      "line": 90,
+      "line": 94,
       "tag": "CreateDialog",
       "signature": "CreateDialog|onClose:{()=>setCreating(null)}|onCreated:{onCreated}",
       "handlers": {
@@ -30847,7 +31138,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/useElementCommands.tsx",
-      "line": 92,
+      "line": 96,
       "tag": "MoveDialog",
       "signature": "MoveDialog|onClose:{()=>setMoving(null)}|onMoved:{select}",
       "handlers": {
@@ -30861,7 +31152,21 @@
     },
     {
       "source": "src/features/sysmlv2/ui/useElementCommands.tsx",
-      "line": 93,
+      "line": 97,
+      "tag": "LoopDialog",
+      "signature": "LoopDialog|onClose:{()=>setLooping(null)}|onCreated:{onCreated}",
+      "handlers": {
+        "onClose": "{() => setLooping(null)}",
+        "onCreated": "{onCreated}"
+      },
+      "id": "live:useElementCommands:b46d4280b1f7",
+      "status": "excluded",
+      "reason": "Callback passed to LoopDialog. It is not a control itself: the controls that LoopDialog draws have their own Help topic.",
+      "featureIds": []
+    },
+    {
+      "source": "src/features/sysmlv2/ui/useElementCommands.tsx",
+      "line": 98,
       "tag": "DefinitionDialog",
       "signature": "DefinitionDialog|onClose:{()=>setDefining(null)}|onDone:{select}",
       "handlers": {
@@ -30875,7 +31180,7 @@
     }
   ],
   "statusCounts": {
-    "documented": 1896,
-    "excluded": 205
+    "documented": 1914,
+    "excluded": 210
   }
 }

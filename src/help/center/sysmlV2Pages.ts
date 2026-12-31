@@ -187,6 +187,39 @@ export const SYSML_V2_PAGES: Record<string, HelpTopic> = {
       sec('verify', 'Use its signals for requirements', 'The variables and states of the chart can decide a requirement in the Verification Matrix. See Verify Requirements.'),
     ], ['sysml-v2-verify', 'state-machine-fundamentals', 'sysml-v2-diagrams'], ['src/features/sysmlv2/ui/stateMachine.ts']),
 
+  'sysml-v2-requirements': page('Requirements and Verification', V2, 'How To',
+    'Go from a requirement definition to a verdict: definition, requirement, satisfaction and verification, with the mouse or in the text.',
+    [
+      sec('mouse', 'With the mouse', 'Each step is in the menu of the element it starts from.', {
+        steps: ['In the menu of a package choose **Requirement Definition**. Give it a name and a **Subject**, the definition of what it is about.', 'In the menu of the definition add an attribute for the limit and a **require constraint**. The features of the subject are predicted.', 'Choose **New requirement…** in the menu of the definition. Give the inherited attribute its value.', 'Choose **Satisfied by…** in the menu of the requirement. What fits the subject is listed first.', 'Choose **Verify with…** and take **New verification case**. The case definition, its usage and the tested element are written in one step, which one **Undo** takes back.', 'Open **Verification Matrix** for the verdict.'],
+        note: 'The properties of a requirement show what it gets from its definition, where the values are changed, and lead to what satisfies and verifies it.',
+      }),
+      sec('text', 'In the text', 'The predictions offer every step: the condition between its braces, `by` behind `satisfy`, and the values a requirement is still to be given.', {
+        code: `package Loop {
+\tpackage S {
+\t\tpart def Heater { attribute wattage : ISQ::PowerValue = 1800 [SI::W]; }
+\t\tpart heater : Heater;
+\t}
+\tpackage R {
+\t\trequirement def PowerCheck {
+\t\t\tsubject heater : S::Heater;
+\t\t\tattribute required : ISQ::PowerValue;
+\t\t\trequire constraint { heater.wattage <= required }
+\t\t}
+\t\trequirement power : PowerCheck { attribute :>> required = 2000 [SI::W]; }
+\t}
+\tpackage Verification {
+\t\tverification def PowerTest {
+\t\t\tsubject heater : S::Heater;
+\t\t\tobjective { verify R::power; }
+\t\t}
+\t\tverification powerTest : PowerTest { subject heater = S::heater; }
+\t}
+\tsatisfy R::power by S::heater;
+}`,
+      }),
+    ], ['sysml-v2-verify', 'sysml-v2-text', 'sysml-v2-build'], ['src/features/sysmlv2/ui/loop/VerifyDialog.tsx', 'src/features/sysmlv2/ui/loop/SatisfyDialog.tsx']),
+
   'sysml-v2-verify': page('Verify Requirements', V2, 'How To',
     'Let a simulation decide a requirement, and read the verdict in the Verification Matrix.',
     [

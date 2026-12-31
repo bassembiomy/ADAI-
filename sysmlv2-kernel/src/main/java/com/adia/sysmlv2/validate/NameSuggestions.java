@@ -125,10 +125,48 @@ final class NameSuggestions extends Rules {
 		String name = ref.segments.get(at).name;
 		Element from = at > 0 ? ref.segments.get(at - 1).target : found.from();
 		Ref.Segment segment = ref.segments.get(at);
+		String elsewhere = found.from() == null ? qualified(ref, context, found.place() == Place.TYPE) : null;
+		if (elsewhere != null) return elsewhere;
 		if (from != null) return member(name, segment, from, context);
 		if (found.place() == Place.REDEFINITION && ref.segments.size() == 1) return redefinition(name, segment, context);
 		if (found.place() == Place.UNIT) return unit(name, segment, context);
 		return lexical(found, segment, context, found.place() == Place.TYPE && at == ref.segments.size() - 1);
+	}
+
+	/**
+	 * A qualified name written outside the namespace it starts in: the elements of the model whose qualified name ends
+	 * with it, each by the shortest name that resolves here. Null when there is none.
+	 */
+	private String qualified(Ref ref, Element context, boolean type) {
+		if (ref.segments.size() < 2 || ref.segments.stream().anyMatch(s -> s.chained)) return null;
+		List<String> names = ref.segments.stream().map(s -> s.name).toList();
+		List<String> written = new ArrayList<>(3);
+		for (Element e : model.getOrDefault(names.get(names.size() - 1), List.of())) {
+			List<String> path = path(e);
+			if (written.size() == 3 || path.size() <= names.size()
+					|| !path.subList(path.size() - names.size(), path.size()).equals(names)) continue;
+			String shortest = shortest(path, e, context, ref, type);
+			if (shortest != null) written.add(shortest);
+		}
+		if (written.isEmpty()) return null;
+		String old = context.file.text.substring(ref.start(), ref.end());
+		written.forEach(text -> replace(context, ref.start(), ref.end(), old, text));
+		return "Did you mean " + either(written) + "? '" + old + "' cannot be seen from here.";
+	}
+
+	private static List<String> path(Element e) {
+		List<String> names = new ArrayList<>();
+		for (Element at = e; at != null && at.owner != null && at.name != null; at = at.owner) names.add(0, at.name);
+		return names;
+	}
+
+	/** The fewest last names of the path that mean the element where the reference failed, or null. */
+	private String shortest(List<String> path, Element target, Element context, Ref failed, boolean type) {
+		for (int from = path.size() - 1; from >= 0; from--) {
+			String text = String.join("::", path.subList(from, path.size()).stream().map(Ids::quote).toList());
+			if (denoted(text, context, failed, type) == target) return text;
+		}
+		return null;
 	}
 
 	/** Offers to write {@code text} in place of the span of one file. */
@@ -316,17 +354,22 @@ final class NameSuggestions extends Rules {
 	 * definition the usage can be typed by, or a feature.
 	 */
 	private boolean denotes(String text, Element context, Ref failed, boolean type) {
-		// Only a whole reference can be tried; a part of a longer path is left to the engineer.
-		Ref ref = Parsers.reference(new SourceFile(context.file.path, text));
-		if (ref == null) return false;
-		boolean own = context.ends.stream().anyMatch(e -> e.ref == failed) || context.references.contains(failed);
-		Element scope = (type || own) && context.owner != null ? context.owner : context;
-		Element target = workspace.resolver.resolve(ref, scope, context);
+		Element target = denoted(text, context, failed, type);
 		if (target == null) return false;
 		if (!type) return target.isFeature();
 		Set<String> allowed = AllowedTypes.of(context.metaclass);
 		if (context.isDefinition()) return target.metaclass.equals(context.metaclass);
 		return target.isDefinition() && (allowed == null || allowed.contains(target.metaclass));
+	}
+
+	/** What the text means where the reference failed, or null. */
+	private Element denoted(String text, Element context, Ref failed, boolean type) {
+		// Only a whole reference can be tried; a part of a longer path is left to the engineer.
+		Ref ref = Parsers.reference(new SourceFile(context.file.path, text));
+		if (ref == null) return null;
+		boolean own = context.ends.stream().anyMatch(e -> e.ref == failed) || context.references.contains(failed);
+		Element scope = (type || own) && context.owner != null ? context.owner : context;
+		return workspace.resolver.resolve(ref, scope, context);
 	}
 
 	/** The closest names that can be written at the element: of it, its owners, generals and imports. */

@@ -82,9 +82,14 @@ These belong to the `/adia/v1` routes that ADIA itself uses; they are not reacha
   it.
 - A diagnostic may also have `repairs`, at most three, the best first: `{"label": "...", "edits": [{"file", "start",
   "end", "text"}]}`. Offsets are those of `range`. Each repair changes one file and is offered only where applying it
-  removes the message without bringing a new error; `repairs` is absent when there is none. A repair of a syntax error
+  removes the message without bringing a new error; `repairs` is absent when there is none. A repair that removes a
+  stray or early `}` is kept also when it brings to light as many other errors as it removes. A repair of a syntax error
   is tried on the changed text first, so large models get fewer of those (one above 40,000 characters, none above
   200,000).
+- A condition written where the name of a constraint belongs (`require constraint heater.power { true }`) is one
+  `SYNTAX` diagnostic with the repair `require constraint { heater.power }`. A `}` that closes nothing names the body an
+  earlier `}` closed too soon, when the indentation shows which. `CONDITION_NOT_BOOLEAN` (warning): the result of a
+  constraint is a feature that holds a number, quantity, text or part.
 - `GET /adia/v1/quantities` lists the quantities of the ISQ packages that have units in `SI`: `id`, `name`, `qualifiedName`, `features` (ids of the ISQ features defined by it) and `units` (`id`, `symbol`, `name`), common units first.
 - `GET /adia/v1/library/search` ranks before it cuts at `limit`: equal, begins with, contains; shorter names first.
 - `GET /adia/v1/rules` lists every message code with its `title`, `category`, `reason` and general `fix`.
@@ -100,7 +105,18 @@ The panel, the dialogs and the menus know no notation; they ask the kernel. The 
   whether it can be changed and why not, and `add`, the kinds the element can own with a reason where one is not possible yet.
 - `POST /adia/v1/choices` with `files`, the same element, `field` (a part of a composite with a dot, `trigger.type`) and `path`: what fits there, in groups. For the value of a feature defined by an enumeration the values of that enumeration are the first group; values are written with the name of their enumeration (`FlightMode::hover`). For the value of a quantity the `units` group begins with its units and is titled `Units of MassValue`.
   Every `insert` is text the field takes.
+- The requirement loop. Two field kinds are derived, so the fields themselves are `enabled: false` and are not `set`.
+  - `inherited` (field `inherited`, usages of requirements, concerns, viewpoints and cases): what the usage gets from its
+    types and what it specializes, as `[{id, label, from, field, editable, value, expects?}]`: the subject, the
+    attributes and the assume and require conditions (`editable: false`). `set` with the entry's `field`
+    (`inherited:<id>`) writes `attribute :>> name = value;` or `subject name = value;`, changes the own redefinition if
+    there is one, and with `''` takes the value away. `/choices` takes the same `field`.
+  - `links`: `[{id, label, targetId}]`. A requirement usage has `satisfiedBy` and `verifiedBy` (`id` the satisfy or
+    verify usage, `targetId` the satisfier or the verification case); a requirement or verification definition has
+    `usages`.
 - `POST /adia/v1/edit`: `set` writes any field of the form; `create` takes `fields` and is one step or none; `copy`, `reorder`, `definitionFrom`.
+  `create` of a requirement, concern, viewpoint or case kind also takes `subject: '<type name>'`, which writes
+  `subject heater : S::Heater;` first in the new body, named after the type.
   A refusal names the field in `error.field`. A change that would bring a new error elsewhere is refused with `INVALID_MODEL`.
 
 ## Design link (ADIA's own routes)

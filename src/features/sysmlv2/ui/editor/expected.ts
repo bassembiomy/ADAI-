@@ -41,6 +41,23 @@ export function expectationOf(element: KernelElement | undefined, index: Index, 
             if (target && !pending.includes(target)) pending.push(target);
         }
     }
+    return quantityOfValue(pending, quantities);
+}
+
+export const COMMON = ['Mass', 'Length', 'Duration', 'Speed', 'Acceleration', 'Force', 'Torque', 'Pressure', 'Energy', 'Power',
+    'ThermodynamicTemperature', 'ElectricPotential', 'ElectricCurrent', 'Resistance', 'Frequency', 'Volume', 'Area', 'AngularMeasure']
+    .map(name => (name === 'AngularMeasure' ? name : `${name}Value`));
+
+/** An own type says no quantity, but the unit of a value does: the first common quantity with that unit. */
+function quantityOfValue(elements: KernelElement[], quantities: Quantity[]): Expected | null {
+    for (const element of elements) {
+        const symbol = /^\s*-?[\d.]+(?:[eE][+-]?\d+)?\s*\[\s*(?:SI::)?([^\]]+?)\s*\]\s*$/.exec(element.value?.text ?? '')?.[1];
+        if (!symbol) continue;
+        for (const name of COMMON) {
+            const quantity = quantities.find(item => item.name === name);
+            if (quantity?.units.some(unit => shownUnit(unit.symbol) === shownUnit(symbol))) return { is: 'quantity', quantity };
+        }
+    }
     return null;
 }
 

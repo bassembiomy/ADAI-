@@ -4,7 +4,7 @@ import { detailOf, fixed, named, nearness, NO_VALUE, visibleFeatures, type Candi
 import { importsAll, isFeature, members, nameAt, written, type Scope } from './completionScope';
 import { plainName, STEMS, type Place, type Token } from './completionText';
 import { valuesOf, type EnumValue } from './enumValues';
-import { chain, COMPARING, expectationOf, expectedAt, shownUnit, writtenUnit, type Expected } from './expected';
+import { chain, COMMON, COMPARING, expectationOf, expectedAt, shownUnit, writtenUnit, type Expected } from './expected';
 
 export interface At {
     scope: Scope;
@@ -14,10 +14,6 @@ export interface At {
 }
 
 /* ---- quantities as types ---- */
-
-const COMMON = ['Mass', 'Length', 'Duration', 'Speed', 'Acceleration', 'Force', 'Torque', 'Pressure', 'Energy', 'Power',
-    'ThermodynamicTemperature', 'ElectricPotential', 'ElectricCurrent', 'Resistance', 'Frequency', 'Volume', 'Area', 'AngularMeasure']
-    .map(name => (name === 'AngularMeasure' ? name : `${name}Value`));
 
 export function quantityTypes({ scope, place, quantities }: At): Candidate[] {
     const short = importsAll(scope, 'ISQ');

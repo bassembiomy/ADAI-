@@ -3598,5 +3598,45 @@
     "status": "excluded",
     "reason": "Callback passed to Fixes. It is not a control itself: the controls that Fixes draws have their own Help topic.",
     "featureIds": []
+  },
+  {
+    "source": "src/features/sysmlv2/ui/form/LinksField.tsx",
+    "signature": "LoopDialog|onClose:{()=>setAsking(null)}",
+    "id": "live:LinksField:94d4827df296",
+    "status": "excluded",
+    "reason": "Callback passed to LoopDialog. It is not a control itself: the controls that LoopDialog draws have their own Help topic.",
+    "featureIds": []
+  },
+  {
+    "source": "src/features/sysmlv2/ui/loop/LoopDialog.tsx",
+    "signature": "SatisfyDialog|onClose:{onClose}",
+    "id": "live:LoopDialog:73406473d00c",
+    "status": "excluded",
+    "reason": "Callback passed to SatisfyDialog. It is not a control itself: the controls that SatisfyDialog draws have their own Help topic.",
+    "featureIds": []
+  },
+  {
+    "source": "src/features/sysmlv2/ui/loop/LoopDialog.tsx",
+    "signature": "VerifyDialog|onClose:{onClose}",
+    "id": "live:LoopDialog:7f6797442e79",
+    "status": "excluded",
+    "reason": "Callback passed to VerifyDialog. It is not a control itself: the controls that VerifyDialog draws have their own Help topic.",
+    "featureIds": []
+  },
+  {
+    "source": "src/features/sysmlv2/ui/loop/LoopDialog.tsx",
+    "signature": "CreateDialog|onClose:{onClose}|onCreated:{onCreated}",
+    "id": "live:LoopDialog:68422f809fd7",
+    "status": "excluded",
+    "reason": "Callback passed to CreateDialog. It is not a control itself: the controls that CreateDialog draws have their own Help topic.",
+    "featureIds": []
+  },
+  {
+    "source": "src/features/sysmlv2/ui/useElementCommands.tsx",
+    "signature": "LoopDialog|onClose:{()=>setLooping(null)}|onCreated:{onCreated}",
+    "id": "live:useElementCommands:b46d4280b1f7",
+    "status": "excluded",
+    "reason": "Callback passed to LoopDialog. It is not a control itself: the controls that LoopDialog draws have their own Help topic.",
+    "featureIds": []
   }
 ]

@@ -22,7 +22,7 @@ export const HELP_PRODUCTS: HelpProduct[] = [
     groups: [
       group('Get Started', 'Get Started', 'sysml-v2-get-started', 'sysml-v2'),
       group('Model and Diagrams', 'How To', 'sysml-v2-build', 'sysml-v2-text', 'sysml-v2-diagrams', 'sysml-v2-state-machines', 'sysml-v2-libraries'),
-      group('Requirements and Verification', 'How To', 'sysml-v2-verify', 'sysml-v2-design', 'sysml-v2-report'),
+      group('Requirements and Verification', 'How To', 'sysml-v2-requirements', 'sysml-v2-verify', 'sysml-v2-design', 'sysml-v2-report'),
       group('Versions and Interfaces', 'How To', 'sysml-v2-versions'),
     ],
   },

@@ -7,6 +7,7 @@ import { typedAt, typingHelp, type TextChange } from './editorKeys';
 import { drawnMarks, LINE_HEIGHT, lineOf, LineNumbers, PADDING, TextLayer, useTextLines, visibleLines } from './editorLayer';
 import { CompletionPopup, MarkCard, type Anchor } from './editorPopups';
 import { useSuggestions } from './editorSuggest';
+import { afterEdit, nextPlace, pendingOf, type Pending } from './placeholders';
 
 const HOVER_MS = 300;
 
@@ -62,7 +63,8 @@ export function CodeEditor({ area, path, value, readOnly, onChange, onSave, repa
     const hover = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
     /** Set while this component inserts text: that is not typing. */
     const quiet = useRef(false);
-    const suggest = useSuggestions({ area, path, readOnly, elements, kinds, store });
+    const pending = useRef<Pending | null>(null);
+    const suggest = useSuggestions({ area, path, readOnly, elements, kinds, store, placeholder: () => pending.current?.at ?? null });
 
     const lines = useTextLines(value, path);
     const drawn = useMemo(() => drawnMarks(marks), [marks]);
@@ -117,12 +119,17 @@ export function CodeEditor({ area, path, value, readOnly, onChange, onSave, repa
         suggest.close();
         if (!item) return;
         const [from, to] = item.select ?? [item.insert.length, item.insert.length];
+        const next = item.places ? pendingOf(item.places, item.start) : nextPlace(pending.current, item.start, item.end, item.insert.length);
+        pending.current = null;
         change({ start: item.start, end: item.end, text: item.insert, select: [item.start + from, item.start + to] });
-        // Behind a sign the next operand is wanted at once.
-        if (item.insert.endsWith(' ')) suggest.typed();
+        pending.current = next;
+        if (next) area.current!.setSelectionRange(...next.at);
+        // Behind a sign the next operand is wanted at once, and so is what stands open.
+        if (next || item.again || item.insert.endsWith(' ')) suggest.typed();
     };
 
     const repair = (offered: Repair) => {
+        pending.current = null;
         setCard(null);
         suggest.close();
         change(repairChange(value, offered));
@@ -193,6 +200,7 @@ export function CodeEditor({ area, path, value, readOnly, onChange, onSave, repa
         if (key === 'F8') { stop(); suggest.close(); goError(shiftKey); return; }
         if (command && key === '.') { stop(); suggest.close(); openCard(node.selectionStart); return; }
         if (key === 'Escape') {
+            pending.current = null;
             if (suggest.current() || card) stop();
             if (suggest.current()) suggest.dismiss();
             else { suggest.cancel(); setCard(null); }
@@ -215,6 +223,7 @@ export function CodeEditor({ area, path, value, readOnly, onChange, onSave, repa
         event.preventDefault();
         suggest.close();
         setCard(null);
+        pending.current = null;
         change(help);
         // A bracket is typed text too: after `[` the units are offered.
         if (key === '[') suggest.typed();
@@ -225,6 +234,7 @@ export function CodeEditor({ area, path, value, readOnly, onChange, onSave, repa
         const next = node.value;
         onChange(next);
         if (quiet.current) return;
+        pending.current = afterEdit(pending.current, value, next);
         setCard(null);
         if (!typedAt(value, next, node.selectionStart)) suggest.forget();
         const { inputType, data } = event.nativeEvent as InputEvent;
@@ -237,7 +247,10 @@ export function CodeEditor({ area, path, value, readOnly, onChange, onSave, repa
     const caretMoved = () => {
         const node = area.current!;
         const open = suggest.current();
-        if (open && !suggest.pending() && (node.selectionStart !== open.caret || node.selectionEnd !== open.caret)) suggest.close();
+        // A placeholder is left behind once the caret moves away from it.
+        const at = pending.current?.at;
+        if (at && (node.selectionStart < at[0] || node.selectionEnd > at[1])) pending.current = null;
+        if (open && !suggest.pending() && (node.selectionStart !== open.caret || node.selectionEnd !== open.end)) suggest.close();
         setCard(was => was && was.caret !== null && was.caret !== node.selectionStart ? null : was);
     };
 

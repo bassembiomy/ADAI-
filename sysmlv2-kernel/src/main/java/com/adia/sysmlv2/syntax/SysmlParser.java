@@ -153,6 +153,7 @@ public final class SysmlParser extends SysmlBehaviorParser {
 			definitionOrUsage(owner, prefix);
 			return;
 		}
+		if (misplacedCondition()) return;
 		Element e = create("ConstraintUsage", owner, prefix);
 		referenceOrDeclaration(e, "constraint");
 		usageCompletion(e);
@@ -196,6 +197,7 @@ public final class SysmlParser extends SysmlBehaviorParser {
 			return;
 		}
 		if (!asserted) throw error("expected 'satisfy'");
+		if (misplacedCondition()) return;
 		Element e = create("AssertConstraintUsage", owner, prefix);
 		e.isNegated = negated;
 		referenceOrDeclaration(e, "constraint");

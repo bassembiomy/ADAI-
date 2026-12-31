@@ -10,6 +10,7 @@ import java.util.function.Predicate;
 
 import com.adia.sysmlv2.api.ApiException;
 import com.adia.sysmlv2.model.Element;
+import com.adia.sysmlv2.model.Ref;
 import com.adia.sysmlv2.model.Refs;
 import com.adia.sysmlv2.resolve.Workspace;
 
@@ -49,6 +50,11 @@ public final class Choices {
 	public static Map<String, Object> of(Workspace workspace, String id, String ownerId, String kind, String field,
 			List<String> path) {
 		Element element = kind == null ? Forms.element(workspace, id) : Forms.draftElement(workspace, ownerId, kind);
+		if (field.startsWith(Inherited.FIELD) && kind == null) {
+			Choices choices = new Choices(workspace, element, false, path);
+			choices.inherited(field);
+			return Json.object("groups", choices.groups);
+		}
 		int dot = field.startsWith("feature:") ? -1 : field.indexOf('.');
 		String base = dot < 0 ? field : field.substring(0, dot);
 		String part = dot < 0 ? null : field.substring(dot + 1);
@@ -454,11 +460,29 @@ public final class Choices {
 
 	/** A value; of a feature defined by a list, the values of that list come first. */
 	private void value() {
-		Element list = path.isEmpty() ? ChoicesExpression.listOf(scope, element) : null;
+		value(element);
+	}
+
+	private void value(Element feature) {
+		Element list = path.isEmpty() ? ChoicesExpression.listOf(scope, feature) : null;
 		if (list != null) group("values", "Values of " + list.name, ChoicesExpression.valuesOf(scope, list));
 		QuantityCatalogue.Entry quantity = list == null && path.isEmpty()
-				? QuantityCatalogue.quantityOf(scope.workspace.library, scope.resolver, element) : null;
+				? QuantityCatalogue.quantityOf(scope.workspace.library, scope.resolver, feature) : null;
 		expression(list, quantity);
+	}
+
+	/** As for the value of the inherited feature; a subject takes what is of its type. */
+	private void inherited(String field) {
+		Inherited.Item item = Inherited.find(scope.resolver, element, field);
+		if (item == null || item.isCondition()) throw ApiException.badRequest("this element has no field '" + field + "'");
+		if (!item.isSubject()) {
+			value(item.feature());
+			return;
+		}
+		Ref type = Inherited.type(scope.resolver, item.feature());
+		Element wanted = type == null ? null : type.target;
+		features(e -> isValue(e) && !e.metaclass.equals("AttributeUsage")
+				&& (wanted == null || scope.resolver.conforms(e, wanted)));
 	}
 
 	private void expression() {

@@ -214,3 +214,12 @@
   Acceptance: kernelSmartValues.acceptance.test.ts, tests/e2e/sysmlv2/viewsList.acceptance.spec.ts, tests/e2e/sysmlv2/smartValues.acceptance.spec.ts.
   Limits: the dialog of a new requirement does not predict features of its subject, which does not exist yet; predictions for filters and trigger conditions
   still to be made have no browser test.
+- 2026-12-31, user request: the loop requirement def, requirement, require/assume constraint, satisfy, verification def and verification could not be built in the text
+  or the UI (plan docs/superpowers/plans/2026-12-31-sysmlv2-requirement-loop.md). The evaluation was right; the way there was not. The prediction of
+  `require constraint` led to a syntax error: it now stands between the braces. Every next step of the loop is predicted. The kernel explains and repairs a condition
+  outside the braces, a `}` that closed the model early, and a name that lacks its outer package. The UI has Satisfied by…, Verify with… (definition and case in one undo
+  step), New requirement… with the inherited values, a Subject in the creation dialogs, and in the properties the values and conditions from the definition and links to
+  what satisfies and verifies. Fixed on the way: the Verify dialog offered parts and definitions, and refused every choice for a missing "Refers to".
+  Code: `ui/editor/{loop,placeholders}.ts`, `ui/loop/`, `ui/form/{InheritedField,LinksField}.tsx`, kernel `form/{Inherited,LoopFields}.java`,
+  `edit/fields/InheritedValues.java`, `syntax/StrayBrace.java`, `validate/ConditionRules.java`.
+  Acceptance: kernelRequirementLoop.acceptance.test.ts, tests/e2e/sysmlv2/requirementLoop.acceptance.spec.ts.

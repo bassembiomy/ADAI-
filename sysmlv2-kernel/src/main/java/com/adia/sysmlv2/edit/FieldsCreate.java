@@ -300,7 +300,7 @@ final class FieldsCreate {
 		}
 		// The same for one that says nothing at all: 'ref' changes nothing about it and makes it a declaration.
 		if (head.isEmpty() && create.kind.kind().equals("return")) head = " ref";
-		return template.replace(" {name}", head);
+		return create.withSubject(template.replace(" {name}", head), operands);
 	}
 
 	/** A connector or succession with its first two ends; names, numbers and further ends are set afterwards. */

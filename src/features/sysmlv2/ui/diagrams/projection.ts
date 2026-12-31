@@ -99,7 +99,7 @@ function compartmentsOf(element: KernelElement, byId: Index): Compartment[] {
         else if (child.role === 'entry' || child.role === 'do' || child.role === 'exit') add('actions', child.id, `${child.role} ${displayName(child, byId)}`);
         else if (child.role === 'objective') {
             // An objective without a name says what it verifies.
-            const verified = childrenOf(child, byId).filter(item => item.role === 'verify').map(item => displayName(item, byId));
+            const verified = childrenOf(child, byId).filter(item => item.role === 'verify').map(item => displayName(item, byId).replace(/^verify /, ''));
             add('objective', child.id, child.doc ?? (child.declaredName || !verified.length ? displayName(child, byId) : `verify ${verified.join(', ')}`));
         }
         else if (child.role === 'expose') add('expose', child.id, displayName(child, byId));
