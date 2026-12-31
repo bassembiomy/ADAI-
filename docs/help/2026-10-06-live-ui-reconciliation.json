@@ -27431,7 +27431,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/CreateDialog.tsx",
-      "line": 261,
+      "line": 256,
       "tag": "TypePicker",
       "signature": "TypePicker|onCommit:{setType}|onDraft:{setType}",
       "handlers": {
@@ -27445,7 +27445,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/CreateDialog.tsx",
-      "line": 266,
+      "line": 261,
       "tag": "input",
       "signature": "input|onChange:{event=>put(field.name,event.target.value)}",
       "handlers": {
@@ -27458,7 +27458,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/CreateDialog.tsx",
-      "line": 272,
+      "line": 267,
       "tag": "ExpressionInput",
       "signature": "ExpressionInput|onCommit:{next=>put(field.name,next)}|onDraft:{next=>put(field.name,next)}",
       "handlers": {
@@ -27472,7 +27472,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/CreateDialog.tsx",
-      "line": 279,
+      "line": 274,
       "tag": "Box",
       "signature": "Box|onChange:{event=>put(field.name,event.target.value)}",
       "handlers": {
@@ -27485,7 +27485,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/CreateDialog.tsx",
-      "line": 290,
+      "line": 285,
       "tag": "div",
       "signature": "div|onClick:{event=>event.stopPropagation()}|onKeyDown:{event=>{event.stopPropagation();if(event.key==='Escape')onClose();}}",
       "handlers": {
@@ -27499,7 +27499,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/CreateDialog.tsx",
-      "line": 292,
+      "line": 287,
       "tag": "form",
       "signature": "form|onSubmit:{submit}",
       "handlers": {
@@ -27512,7 +27512,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/CreateDialog.tsx",
-      "line": 297,
+      "line": 292,
       "tag": "input",
       "signature": "input|onChange:{event=>{setName(event.target.value);setRefused(null);}}",
       "handlers": {
@@ -27525,7 +27525,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/CreateDialog.tsx",
-      "line": 302,
+      "line": 297,
       "tag": "select",
       "signature": "select|onChange:{event=>{setOwner(event.target.value);setRefused(null);}}",
       "handlers": {
@@ -27538,7 +27538,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/CreateDialog.tsx",
-      "line": 309,
+      "line": 304,
       "tag": "TypePicker",
       "signature": "TypePicker|onCommit:{setSubject}|onDraft:{setSubject}",
       "handlers": {
@@ -27552,7 +27552,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/CreateDialog.tsx",
-      "line": 312,
+      "line": 307,
       "tag": "NewValues",
       "signature": "NewValues|onValue:{give}",
       "handlers": {
@@ -27565,7 +27565,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/CreateDialog.tsx",
-      "line": 314,
+      "line": 309,
       "tag": "input",
       "signature": "input|onChange:{event=>setWithDefinition(event.target.checked)}",
       "handlers": {
@@ -27578,7 +27578,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/CreateDialog.tsx",
-      "line": 325,
+      "line": 320,
       "tag": "select",
       "signature": "select|onChange:{event=>{setSides(index?[source,event.target.value]:[event.target.value,target]);setRefused(null);}}",
       "handlers": {
@@ -27591,7 +27591,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/CreateDialog.tsx",
-      "line": 339,
+      "line": 334,
       "tag": "FormView",
       "signature": "FormView|onSet:{async(field,value)=>{put(field,value);returnnull;}}",
       "handlers": {
@@ -27604,7 +27604,7 @@
     },
     {
       "source": "src/features/sysmlv2/ui/CreateDialog.tsx",
-      "line": 348,
+      "line": 343,
       "tag": "button",
       "signature": "button|onClick:{onClose}",
       "handlers": {

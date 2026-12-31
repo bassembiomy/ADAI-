@@ -138,10 +138,10 @@ export function CreateDialog({ kind, ownerId, preset, store, onClose, onCreated 
     /** The two ends stay selects: of a connector, or what is satisfied and by what. */
     const satisfy = !has('ends') && !!has('by') && !!has('references');
     const needsSides = template ? template.includes('{source}') || template.includes('{target}') : kind.needsEnds;
-    const showSides = !!has('ends') || satisfy || (needsSides && !isImport);
-    /** 'verify r;': the requirement is the one end there is. */
-    const verify = kind.kind === 'verify';
-    const sideFields = satisfy ? ['references', 'by'] : verify ? ['references', 'references'] : ['ends', 'ends'];
+    /** 'verify r;': the requirement is what it refers to, and that field asks for it; a second one would only be in the way. */
+    const verify = kind.kind === 'verify' && !draftError;
+    const showSides = !!has('ends') || satisfy || (needsSides && !isImport && !verify);
+    const sideFields = satisfy ? ['references', 'by'] : ['ends', 'ends'];
     const options = useEndOptions(store, owner, kind.kind, showSides && draft ? [...new Set(sideFields)] : []);
     const local = endChoices(byId.get(owner), elements, byId);
     const home = byId.get(owner) ?? null;
@@ -153,15 +153,12 @@ export function CreateDialog({ kind, ownerId, preset, store, onClose, onCreated 
     const requirement = satisfy && source ? elements.find(element => !element.isLibrary && REQUIREMENT_USAGE.test(element['@type'])
         && [nameFrom(element, home, elements), referenceName(element, byId), quoteName(element.name ?? '')].includes(source)) : undefined;
     const meets = requirement ? candidatesFor(requirement, home, elements) : null;
-    // Only a requirement usage can be verified, not one that is itself a statement about another.
-    const requirements = verify ? elements.filter(element => !element.isLibrary && element.name && !element.role && element['@type'] === 'RequirementUsage')
-        .map(element => nameFrom(element, home, elements)) : [];
     const oneSided = !!template && !template.includes('{source}');
 
     const shown = fields.filter(field => field.enabled && field.name !== 'name' && !(showSides && sideFields.includes(field.name))
         && (field.required || field.ask || field.name === refused?.field || !!preset?.fields && field.name in preset.fields));
     const own = (field: FormField) => field.name === 'typedBy' || field.name === 'multiplicity' || REQUIREMENT.test(kind.metaclass) && field.name in REQUIREMENT_FIELDS;
-    const generic = shown.filter(field => !own(field));
+    const generic = shown.filter(field => !own(field)).map(field => (verify && field.name === 'references' ? { ...field, label: 'Requirement' } : field));
     const valueOf = (field: FormField) => (field.name === 'typedBy' ? type.trim() : field.name in values.current ? values.current[field.name] : field.value);
     const text = (field: string) => String(values.current[field] ?? has(field)?.value ?? '');
 
@@ -178,7 +175,7 @@ export function CreateDialog({ kind, ownerId, preset, store, onClose, onCreated 
         const needed = shown.filter(field => field.required && !(showSides && sideFields.includes(field.name)) && empty(valueOf(field)));
         if (needed.length) return setError(needed.map(field => `Still needed: ${field.label}. ${field.help ?? ''}`).join(' '));
         const open = shown.filter(field => field.open && empty(valueOf(field))).map(field => `${field.label}: ${field.open}`);
-        if (showSides && !(verify && type.trim()) && (oneSided ? !target : !source || !target)) open.push('Choose the elements this relationship joins.');
+        if (showSides && (oneSided ? !target : !source || !target)) open.push('Choose the elements this relationship joins.');
         const said = open.join(' ');
         if (said && said !== warned) {
             setWarned(said);
@@ -211,8 +208,6 @@ export function CreateDialog({ kind, ownerId, preset, store, onClose, onCreated 
         if (showSides && satisfy) {
             if (source) written.references = [{ name: source }];
             if (target) written.by = [{ name: target }];
-        } else if (draft && verify) {
-            if (target) written.references = [{ name: target }];
         } else if (showSides && (source || target)) {
             // Without a draft the kernel is told the ends by the names it has always taken.
             if (draft) written.ends = [source, target].filter(Boolean).map(end => ({ feature: { name: end } }));
@@ -282,7 +277,7 @@ export function CreateDialog({ kind, ownerId, preset, store, onClose, onCreated 
             </div>
         );
     };
-    const sideLabel = (side: number) => (verify ? 'Requirement' : satisfy ? ['Requirement', 'Satisfied by'][side]
+    const sideLabel = (side: number) => (satisfy ? ['Requirement', 'Satisfied by'][side]
         : kind.metaclass === 'SatisfyRequirementUsage' ? ['Requirement', 'Satisfied by'][side] : has('ends')?.roles?.[side] ?? ['Source', 'Target'][side]);
     const title = kind.title ?? kind.label;
 
@@ -319,7 +314,7 @@ export function CreateDialog({ kind, ownerId, preset, store, onClose, onCreated 
                     const value = index ? target : source;
                     // The list is not replaced under the hand of the user: until the kernel has answered there is none.
                     const reading = draft ? options[sideFields[index]] === undefined : !draftError;
-                    const offered = reading ? [] : verify ? requirements : options[sideFields[index]] ?? local;
+                    const offered = reading ? [] : options[sideFields[index]] ?? local;
                     return (
                         <label className="v2-field" key={side}><span>{sideLabel(index)}</span>
                             <select data-testid={`v2-create-${side}`} value={value} disabled={reading} onChange={event => { setSides(index ? [source, event.target.value] : [event.target.value, target]); setRefused(null); }}>

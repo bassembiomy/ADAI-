@@ -219,7 +219,8 @@
   `require constraint` led to a syntax error: it now stands between the braces. Every next step of the loop is predicted. The kernel explains and repairs a condition
   outside the braces, a `}` that closed the model early, and a name that lacks its outer package. The UI has Satisfied by…, Verify with… (definition and case in one undo
   step), New requirement… with the inherited values, a Subject in the creation dialogs, and in the properties the values and conditions from the definition and links to
-  what satisfies and verifies. Fixed on the way: the Verify dialog offered parts and definitions, and refused every choice for a missing "Refers to".
+  what satisfies and verifies. Fixed on the way: the Verify dialog had two fields for the requirement, of which "Target" offered parts and
+  definitions and was never enough; one field, Requirement, is left.
   Code: `ui/editor/{loop,placeholders}.ts`, `ui/loop/`, `ui/form/{InheritedField,LinksField}.tsx`, kernel `form/{Inherited,LoopFields}.java`,
   `edit/fields/InheritedValues.java`, `syntax/StrayBrace.java`, `validate/ConditionRules.java`.
   Acceptance: kernelRequirementLoop.acceptance.test.ts, tests/e2e/sysmlv2/requirementLoop.acceptance.spec.ts.

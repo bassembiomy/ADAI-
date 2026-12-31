@@ -122,9 +122,14 @@ test('a verification is asked for requirements only', async ({ page }) => {
   await start(page, `package M {\n${S}\trequirement warm { subject heater : S::Heater; }\n\tverification def T;\n}\n`);
   await select(page, 'T', 'right');
   await id(page, 'v2-menu-create-verify').click();
-  // `warm` and nothing else: no part, attribute, definition or case is a requirement.
-  await expect(id(page, 'v2-create-target').locator('option')).toHaveText(['Choose…', /^(M::)?warm$/]);
-  await id(page, 'v2-create-target').selectOption({ index: 1 });
+  // One field asks for it, and offers `warm` and nothing else: no part, attribute, definition or case is a requirement.
+  await expect(id(page, 'v2-create-target')).toHaveCount(0);
+  await expect(page.getByRole('dialog').getByLabel('Requirement', { exact: true })).toBeVisible();
+  await id(page, 'v2-new-references-open').click();
+  const offered = id(page, 'v2-choices').getByRole('option');
+  await expect(offered).toHaveCount(1);
+  await expect(offered).toContainText('warm');
+  await offered.click();
   await id(page, 'v2-create-confirm').click();
   await expect.poll(() => text(page)).toMatch(/verification def T \{ objective \{ verify warm; \} \}/);
 });
