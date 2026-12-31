@@ -10,7 +10,7 @@ A delivery drone that uses every element class ADIA offers for SysML v2 and KerM
 | `KernelForms.kerml` | The element kinds that exist only in KerML. |
 
 The project also holds a chart (`FlightControllerControl`), an X-Bridges model (Constant 1, Gain 1.75, Scope) and a V-Lab model (PS Constant 24),
-drawn in the app by hand movements and attached to requirements.
+drawn in the app with the mouse and attached to requirements.
 
 468 elements in the three files, 0 errors, 0 warnings, 13 notes. `src/features/sysmlv2/kernel/fullModel.acceptance.test.ts` keeps it that way.
 
@@ -28,7 +28,7 @@ drawn in the app by hand movements and attached to requirements.
 
 ## Review of 2026-12-31: 59 of 70 checks pass
 
-The 11 failing checks come from the 10 defects below. None of them changes the model or a verdict calculated wrongly.
+The 11 failing checks come from the 10 defects below. None of them loses model content, and no verdict was calculated wrongly.
 
 | # | Defect | Cause |
 |---|---|---|
