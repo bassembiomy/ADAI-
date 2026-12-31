@@ -10,7 +10,7 @@ import { reportUnapplied } from '../project/drafts';
 import type { SysmlV2Project } from '../project/types';
 import { createToolClient, type ToolClient } from '../client/toolClient';
 import { createDesignLink, EMPTY_LINK, type LinkState } from '../design/link';
-import { newErrors, problemKey } from './problemList';
+import { causeFirst, newErrors, problemKey } from './problemList';
 
 export type WorkspaceTab = 'diagram' | 'text' | 'problems' | 'parameters' | 'libraries' | 'matrix' | 'thread' | 'cm';
 
@@ -352,7 +352,9 @@ export function createModelStore(client: KernelClient, options: ModelStoreOption
                     if (mine !== revision) return null;
                     // Nothing to compare with before the first analysis; derived text (history: false) announces nothing.
                     const brought = history && state.analyzed ? newErrors(state.diagnostics, diagnostics, result.idMap) : [];
-                    if (brought.length) set({ alert: [...new Set([...brought, ...state.alert ?? []])] });
+                    // The newest mistake comes first, and of what it brought, the cause.
+                    const ordered = brought.length ? causeFirst(brought, diagnostics, new Map(result.elements.map(item => [item.id, item]))) : [];
+                    if (ordered.length) set({ alert: [...new Set([...ordered, ...state.alert ?? []])] });
                     if (history) past = [...past.slice(-99), { files: base, idMap: result.idMap }];
                     future = [];
                     clearTimeout(timer);
