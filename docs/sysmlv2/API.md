@@ -90,6 +90,10 @@ These belong to the `/adia/v1` routes that ADIA itself uses; they are not reacha
   `SYNTAX` diagnostic with the repair `require constraint { heater.power }`. A `}` that closes nothing names the body an
   earlier `}` closed too soon, when the indentation shows which. `CONDITION_NOT_BOOLEAN` (warning): the result of a
   constraint is a feature that holds a number, quantity, text or part.
+- Two warnings for mistakes that are valid SysML but leave a requirement undecided. `LIBRARY_QUANTITY_AS_VALUE`: a name in an
+  expression means a quantity of the library (`power` is `ISQ::power`); the repairs name the feature of the subject, else up to
+  three usages of the model. `NUMBER_FOR_QUANTITY`: an attribute typed by a plain number (`Integer`) has a value with a unit, or
+  has no value and is given to a quantity; the repair gives the type of that quantity (`PowerValue`).
 - `GET /adia/v1/quantities` lists the quantities of the ISQ packages that have units in `SI`: `id`, `name`, `qualifiedName`, `features` (ids of the ISQ features defined by it) and `units` (`id`, `symbol`, `name`), common units first.
 - `GET /adia/v1/library/search` ranks before it cuts at `limit`: equal, begins with, contains; shorter names first.
 - `GET /adia/v1/rules` lists every message code with its `title`, `category`, `reason` and general `fix`.

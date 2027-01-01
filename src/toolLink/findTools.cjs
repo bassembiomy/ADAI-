@@ -4,7 +4,12 @@ const fs = require('fs');
 const path = require('path');
 
 const BUILT_IN = {
-  SolidWorks: { key: 'solidworks', fileTypes: ['.sldprt', '.sldasm'], canChange: true },
+  // `registered`: the Windows registry of the tool says where it is; no path can be set.
+  SolidWorks: { key: 'solidworks', fileTypes: ['.sldprt', '.sldasm'], canChange: true, registered: 'SldWorks.Application' },
+  'CATIA V5': { key: 'catia', fileTypes: ['.catpart', '.catproduct'], canChange: true, registered: 'CATIA.Application' },
+  Altium: { key: 'altium', fileTypes: ['.pcbdoc'], canChange: false },
+  // Read by ADIA itself: nothing is installed or started.
+  'C source code': { key: 'csource', fileTypes: ['.c', '.h'], canChange: false, internal: true },
   MATLAB: { key: 'matlab', fileTypes: ['.m', '.slx', '.mdl'], canChange: false },
   'GNU Octave': { key: 'octave', fileTypes: ['.m'], canChange: false },
   FreeCAD: { key: 'freecad', fileTypes: ['.fcstd'], canChange: true },
@@ -49,6 +54,36 @@ function queryRegistry(key, env) {
   }
 }
 
+/** The builds the Altium installers record: `[{ProgramsInstallPath, Version, Installed}]`. */
+function queryAltiumBuilds(env) {
+  const exe = path.win32.join(env.SystemRoot || env.windir || 'C:\\Windows', 'System32', 'reg.exe');
+  let out;
+  try {
+    out = childProcess.execFileSync(exe, ['query', 'HKLM\\SOFTWARE\\Altium\\Builds', '/s', '/reg:64'], { encoding: 'utf8', timeout: 5000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+  } catch {
+    return [];
+  }
+  const builds = [];
+  for (const line of out.split(/\r?\n/)) {
+    if (/^HKEY_/.test(line)) builds.push({});
+    const match = /^\s+(ProgramsInstallPath|Version|Installed)\s+REG_\w+\s+(.*?)\s*$/.exec(line);
+    if (match && builds.length) builds[builds.length - 1][match[1]] = match[1] === 'Installed' ? !/^(false|0|0x0)$/i.test(match[2]) : match[2];
+  }
+  return builds.filter(build => build.ProgramsInstallPath);
+}
+
+/** X2.EXE of the installed builds (newest first), else of the usual folders (newest first). */
+function altiumPrograms(env, registryValues) {
+  const newer = (a, b) => b.localeCompare(a, 'en', { numeric: true });
+  const builds = registryValues(env).filter(build => build.Installed !== false && build.ProgramsInstallPath)
+    .sort((a, b) => newer(String(a.Version || ''), String(b.Version || '')))
+    .map(build => path.join(build.ProgramsInstallPath, 'X2.EXE'));
+  const root = path.join(env.ProgramFiles || 'C:\\Program Files', 'Altium');
+  const release = folder => (/\d[\d.]*/.exec(path.basename(folder)) || [''])[0];
+  const folders = versions(root, /./).sort((a, b) => newer(release(a), release(b))).map(folder => path.join(folder, 'X2.EXE'));
+  return [...builds, ...folders];
+}
+
 function powershell(env) {
   const exe = path.win32.join(env.SystemRoot || env.windir || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   return isFile(exe) ? exe : null;
@@ -58,14 +93,27 @@ const missing = reason => ({ path: null, reason });
 const found = file => ({ path: file, reason: null });
 
 /** `{path, reason}` of a built-in tool; a path set by the user wins. */
-function findTool(name, { env = process.env, platform = process.platform, userPath, registry = queryRegistry } = {}) {
-  if (name === 'SolidWorks') {
-    if (platform !== 'win32') return missing('SolidWorks runs on Windows only.');
-    const clsid = registry('HKCR\\SldWorks.Application\\CLSID', env);
-    if (!clsid || !/^\{[0-9A-Fa-f-]{36}\}$/.test(clsid)) return missing('SolidWorks is not installed (no "SldWorks.Application" in the Windows registry).');
+function findTool(name, { env = process.env, platform = process.platform, userPath, registry = queryRegistry, registryValues = queryAltiumBuilds } = {}) {
+  const builtIn = Object.prototype.hasOwnProperty.call(BUILT_IN, name) ? BUILT_IN[name] : {};
+  if (builtIn.internal) return found('part of ADIA');
+  const progId = builtIn.registered;
+  if (progId) {
+    if (platform !== 'win32') return missing(`${name} runs on Windows only.`);
+    const clsid = registry(`HKCR\\${progId}\\CLSID`, env);
+    if (!clsid || !/^\{[0-9A-Fa-f-]{36}\}$/.test(clsid)) return missing(`${name} is not installed (no "${progId}" in the Windows registry).`);
     if (!powershell(env)) return missing('Windows PowerShell was not found.');
     const server = registry(`HKCR\\CLSID\\${clsid}\\LocalServer32`, env);
-    return found(server ? server.replace(/^"([^"]+)".*$/, '$1').replace(/\s+\/.*$/, '') : 'SldWorks.Application');
+    return found(server ? server.replace(/^"([^"]+)".*$/, '$1').replace(/\s+\/.*$/, '') : progId);
+  }
+  if (name === 'Altium') {
+    if (platform !== 'win32') return missing('Altium Designer runs on Windows only.');
+    let program;
+    if (userPath) {
+      if (!isFile(userPath)) return missing(`The program set for ${name} does not exist: ${userPath}`);
+      program = userPath;
+    } else program = altiumPrograms(env, registryValues).find(isFile);
+    if (!program) return missing('Altium Designer was not found. Install it, or set the path of its program (X2.EXE).');
+    return powershell(env) ? found(program) : missing('Windows PowerShell was not found.');
   }
   if (userPath) return isFile(userPath) ? found(userPath) : missing(`The program set for ${name} does not exist: ${userPath}`);
   const programFiles = env.ProgramFiles || 'C:\\Program Files';

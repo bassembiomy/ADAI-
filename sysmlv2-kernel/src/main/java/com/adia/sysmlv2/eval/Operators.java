@@ -44,6 +44,9 @@ final class Operators {
 	}
 
 	private static void comparable(Quantity a, Quantity b) {
+		if (!a.dimension().equals(b.dimension()) && (a.dimension().isOne() || b.dimension().isOne())) {
+			throw new Undetermined("a number without a unit cannot be compared with a value that has a unit");
+		}
 		sameDimension(a, b);
 		if (Temperatures.incomparable(a.temperature(), b.temperature())) {
 			throw new Undetermined("a temperature cannot be compared with a temperature difference; "

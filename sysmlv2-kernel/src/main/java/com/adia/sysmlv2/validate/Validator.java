@@ -21,6 +21,8 @@ public final class Validator {
 		new TypeRules(workspace).run();
 		new RequirementRules(workspace).run();
 		new UnitRules(workspace).run();
+		new LibraryQuantityRules(workspace).run();
+		new NumberTypeRules(workspace).run();
 		new ConditionRules(workspace).run();
 		new ToolRules(workspace).run();
 		new TemperatureRules(workspace).run();

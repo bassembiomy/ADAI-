@@ -56,6 +56,7 @@ export const RELEASE_NOTES_PAGES: Record<string, HelpTopic> = {
       }),
       sec('codegen', 'Code Generation', 'New in the generated C and its tests.', {
         table: table(['Date', 'New', 'Read'], [
+          ['2027-01-01', '**Review in VS Code** opens the generated code in Visual Studio Code and keeps what you edited', 'Generate C Code from a Chart'],
           ['2026-12-27', '**Run tests** compiles and runs the generated unit tests', 'Test Generated Code on Your Computer'],
           ['2026-12-27', 'Percent, cancel, and a command for the C code only', 'Generate C Code from a Chart'],
           ['2026-12-27', 'Deep history takes far less memory: 30 instead of 80,160 bytes in a chart with 500 states', 'History Junctions'],
@@ -72,6 +73,9 @@ export const RELEASE_NOTES_PAGES: Record<string, HelpTopic> = {
       }),
       sec('sysml-v2', 'SysML v2', 'New in the SysML v2 workspace.', {
         table: table(['Date', 'New', 'Read'], [
+          ['2027-01-01', 'Requirements checked against the constants in C source code, followed while the engineer edits it', 'Check Requirements Against a Design'],
+          ['2027-01-01', 'Requirements checked against CATIA V5 parts and assemblies and Altium boards (not yet tried with the real programs)', 'Check Requirements Against a Design'],
+          ['2027-01-01', '**Problems** warns, with a repair, when a condition uses a quantity of the library (`power` of ISQ) instead of a value of the model, and when a value with a unit has a plain number type such as `Integer`', 'Verify Requirements'],
           ['2026-12-31', 'A view shows only what meets its `filter`, the filter of its view definition and the condition in the brackets of an `expose`', 'Generate a SysML v2 Report'],
           ['2026-12-31', 'The **Requirements** card of a block or a state lists what is verified with its signals and opens the verification matrix', 'Verify Requirements'],
           ['2026-12-31', 'The whole requirement loop in the text and with the mouse: conditions, **Satisfied by…**, **Verify with…**, new requirements with their inherited values, and links between them', 'Requirements and Verification'],

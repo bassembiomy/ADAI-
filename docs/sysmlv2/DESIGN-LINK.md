@@ -40,7 +40,7 @@ undetermined if the attribute has a quantity and none is stated. A unit of anoth
 ## Tool host `src/toolLink/toolLink.cjs` (main process; the development server for `npm run dev`)
 `createToolLink({dataDir, scriptsDir, env, platform, confirm, pick, log})` -> `{request(payload), stop()}`. `request` never throws: `{ok:false, code, message}`.
 Codes: UNKNOWN_TOOL, TOOL_MISSING, NOT_APPROVED, FILE_MISSING, UNSAVED, TIMEOUT, CANCELLED, TOOL_BUSY (the tool is opening or closing; the app asks again by itself), DESIGN_CHANGED (saved by someone else while ADIA wrote; nothing was written, tried three times), TOOL_ERROR, NO_VALUE, BAD_REQUEST, CHANGE_NOT_APPROVED, NO_RESULTS (files of this tool have no place for requirement results; the app does not report it as a fault).
-- `{action:'tools'}` -> `{ok, tools:[{name, kind, available, path, reason, fileTypes, canChange}]}` built in: SolidWorks, MATLAB, GNU Octave, FreeCAD, BasicCAD.
+- `{action:'tools'}` -> `{ok, tools:[{name, kind, available, path, reason, fileTypes, canChange}]}` built in: SolidWorks, CATIA V5, Altium, C source code, MATLAB, GNU Octave, FreeCAD, BasicCAD.
 - `{action:'setTool', name, path, args?}` / `{action:'removeTool', name}`: path of a built-in tool or an own program on this machine (asks `confirm`).
 - `{action:'pick', tool}` -> `{ok, uri}|{ok:false, code:'CANCELLED'}`.
 - `{action:'approve', tool, uri, change}` asks `confirm({title, message, detail})`; kept in `dataDir`, per tool and file. A project can never start a
@@ -53,7 +53,7 @@ Codes: UNKNOWN_TOOL, TOOL_MISSING, NOT_APPROVED, FILE_MISSING, UNSAVED, TIMEOUT,
   variables of the run and change no file. The file must be the same before and after a run that writes nothing, else it is read again.
 - `{action:'names', tool, uri, configuration?}` -> `{ok, names:[{name,label,value,unit,canSet}]}`.
 - `{action:'feedback', tool, uri, items:[{name,text}]}` -> `{ok, hash, changed}`: writes requirement and result into the design (SolidWorks custom
-  properties, FreeCAD document properties); needs `change`; writes only what differs.
+  properties, CATIA user properties, FreeCAD document properties); needs `change`; writes only what differs.
 - `{action:'cancel', tool, uri}`.
 One run at a time per tool; time limit; no shell; arguments are never built from project text (they go through the request file).
 

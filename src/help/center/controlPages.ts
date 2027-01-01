@@ -3,6 +3,7 @@ export const CONTROL_PAGES: Record<string, string[]> = {
   'app-generate-code': ['codegen-generate', 'codegen-files', 'codegen-integrate'],
   'app-generate-autosar': ['codegen-generate', 'codegen-certification'],
   'app-code-tests': ['codegen-run-tests', 'codegen-certification'],
+  'app-code-review': ['codegen-generate', 'codegen-files'],
   'app-validate': ['sm-get-started', 'codegen-generate'],
   'app-variable-overflow': ['sm-data', 'sm-fixed-point'],
   'app-state-historyType': ['sm-history'],

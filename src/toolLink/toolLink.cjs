@@ -89,9 +89,10 @@ function createToolLink({ dataDir, scriptsDir, env = process.env, platform = pro
       let program = where.path;
       let args;
       let extraEnv = {};
-      if (builtIn.key === 'solidworks') {
+      if (['solidworks', 'catia', 'altium'].includes(builtIn.key)) {
         program = powershell(env);
-        args = (q, r) => ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script('solidworks.ps1'), q, r];
+        args = (q, r) => ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script(`${builtIn.key}.ps1`), q, r];
+        if (builtIn.key === 'altium') extraEnv = { ADIA_ALTIUM: where.path };
       } else if (builtIn.key === 'freecad') {
         // Run from a copy in the run's private folder: FreeCAD imports the script and would write its cache next to it.
         args = q => {
@@ -100,6 +101,10 @@ function createToolLink({ dataDir, scriptsDir, env = process.env, platform = pro
           return [copy];
         };
         extraEnv = { QT_QPA_PLATFORM: env.QT_QPA_PLATFORM || 'offscreen', PYTHONIOENCODING: 'utf-8' };
+      } else if (builtIn.internal) {
+        program = process.execPath;
+        args = (q, r) => [script(`${builtIn.key}.cjs`), q, r];
+        extraEnv = { ELECTRON_RUN_AS_NODE: '1' };
       } else if (builtIn.key === 'basiccad') {
         // The adapter is run by this program itself (as Node.js) and starts the browser.
         program = process.execPath;
@@ -113,7 +118,8 @@ function createToolLink({ dataDir, scriptsDir, env = process.env, platform = pro
           : () => ['--norc', '--no-gui', '--no-history', '--quiet', '--eval', code];
         extraEnv = { ADIA_ADAPTERS: scriptsDir };
       }
-      return { name, builtIn, program, shown: builtIn.key === 'basiccad' ? where.path : program, args, extraEnv, identity: [name, where.path, []] };
+      // The person is shown the design tool itself, not the program that runs its adapter.
+      return { name, builtIn, program, shown: builtIn.internal || ['basiccad', 'catia', 'altium'].includes(builtIn.key) ? where.path : program, args, extraEnv, identity: [name, where.path, []] };
     }
     if (!own(settings.tools, name)) fail('UNKNOWN_TOOL', `No tool "${name.slice(0, 100)}" is set up on this computer`);
     const tool = settings.tools[name];
@@ -136,7 +142,8 @@ function createToolLink({ dataDir, scriptsDir, env = process.env, platform = pro
 
   async function setTool({ name, path: program, args }) {
     if (!isText(name, 100) || name !== name.trim() || name === '__proto__') bad('A tool needs a name');
-    if (name === 'SolidWorks') bad('SolidWorks is found through its Windows registration; there is no path to set');
+    if (own(BUILT_IN, name) && BUILT_IN[name].registered) bad(`${name} is found through its Windows registration; there is no path to set`);
+    if (own(BUILT_IN, name) && BUILT_IN[name].internal) bad(`${name} is read by ADIA itself; there is no path to set`);
     const builtIn = own(BUILT_IN, name);
     if (!builtIn && Object.keys(BUILT_IN).some(k => k.toLowerCase() === name.toLowerCase())) bad(`The built-in tool is written "${Object.keys(BUILT_IN).find(k => k.toLowerCase() === name.toLowerCase())}"`);
     const extra = list(args, 'args');

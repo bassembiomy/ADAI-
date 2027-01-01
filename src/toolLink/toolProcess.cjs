@@ -26,10 +26,11 @@ function killTree(child, workDir, { platform, env }) {
   const taskkill = path.win32.join(env.SystemRoot || env.windir || 'C:\\Windows', 'System32', 'taskkill.exe');
   const run = args => childProcess.spawnSync(taskkill, args, { windowsHide: true, timeout: 10_000, stdio: 'ignore' });
   run(['/PID', String(child.pid), '/T', '/F']);
-  // A SolidWorks started through COM is not a child of the adapter: the adapter names it in this file.
+  // A SolidWorks or CATIA started through COM is not a child of the adapter: the adapter names it in this file.
   let started = '';
   try { started = fs.readFileSync(path.join(workDir, 'started.pid'), 'utf8').trim(); } catch { /* none */ }
-  if (/^\d{1,10}$/.test(started)) run(['/PID', started, '/T', '/F', '/FI', 'IMAGENAME eq SLDWORKS.exe']);
+  if (!/^\d{1,10}$/.test(started)) return;
+  for (const image of ['SLDWORKS.exe', 'CNEXT.exe']) run(['/PID', started, '/T', '/F', '/FI', `IMAGENAME eq ${image}`]);
 }
 
 /**
