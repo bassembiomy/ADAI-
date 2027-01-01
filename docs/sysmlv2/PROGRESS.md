@@ -237,3 +237,8 @@
   xbridges/librarySearch, stateMachine/savedAtRest.
   Limits: conditions that read a value of a mark (`(as Safety).isMandatory`) are not evaluated; in views of one element (interconnection, action flow, states) the filter
   acts on what is exposed, not on the parts drawn inside; an import filter does not see marks given with `about`.
+- 2027-01-01, user request: a SysML v2 reference project of the air fryer the user designed in 3D Builds. `models/air_fryer` (41 part definitions, 20 requirements,
+  17 views, one chart), built and saved in the unmodified app by `scripts/build_air_fryer_reference_in_app.mjs`, 29 of 29 checks pass. 16 requirements TRUE, 4 wait for
+  a physical test. Assumptions and what the design does not hold are in the README of the model. Acceptance: kernel/airFryerModel.acceptance.test.ts.
+  Found, not repaired: the guards of a chart stand in the SysML text as documentation, so the kernel warns of a `TRANSITION_CONFLICT` for two guarded transitions of one
+  state; and the dialog "Attach to simulation" writes a verification without a subject, which the kernel warns of (`CASE_NO_SUBJECT`).
