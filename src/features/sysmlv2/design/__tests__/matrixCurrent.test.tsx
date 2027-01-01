@@ -19,7 +19,7 @@ const answer = (verdict: Verdict): MatrixResult => ({
 function setup() {
     const asked: { resolve: (verdict: Verdict) => void; reject: (error: Error) => void }[] = [];
     const client = {
-        refreshStatus: async () => ({ state: 'ready' }), kinds: async () => [], analyze: async () => ({ elements: [], diagnostics: [] }),
+        refreshStatus: async () => ({ state: 'ready' }), kinds: async () => [], quantities: async () => [], analyze: async () => ({ elements: [], diagnostics: [] }),
         edit: async (_files: unknown, op: { text: string }) => ({ files: [{ path: 'model.sysml', text: op.text }], elements: [], diagnostics: [] }),
         matrix: () => new Promise<MatrixResult>((resolve, reject) => { asked.push({ resolve: verdict => resolve(answer(verdict)), reject }); }),
     } as unknown as KernelClient;
