@@ -246,3 +246,7 @@
   and `NUMBER_FOR_QUANTITY` (see API.md), and plain reasons in the matrix. How verdicts are decided is unchanged. Tried in the app with the user's file: UNDETERMINED before;
   after the four offered repairs TRUE, and FALSE with a measured 1700 W. Code: `validate/{LibraryQuantityRules,NumberTypeRules}.java`, `eval/LibraryQuantity.java`.
   Acceptance: kernel/kernelSilentMistakes.acceptance.test.ts.
+- 2027-01-01, user request (reach CATIA V5, Altium and VS Code): three more built-in design tools, `CATIA V5`, `Altium` and `C source code` (the values an embedded
+  engineer writes are judged like the mass of a SolidWorks part), and **Review in VS Code** for generated code (`src/codeReview`). See TOOLS.md for the limits. CATIA and
+  Altium were tested against stand-ins only. Acceptance: src/toolLink/{catiaAdapter,altiumAdapter,csourceAdapter}.test.ts, csourceLink.acceptance.test.ts,
+  src/codeReview/host.acceptance.test.ts. The PowerShell tests need `pwsh` on the PATH or in `ADIA_PWSH`.

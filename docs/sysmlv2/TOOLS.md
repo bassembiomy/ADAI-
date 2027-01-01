@@ -138,6 +138,28 @@ shows its window, and the unit of the board area (a value that does not fit widt
 against Altium: **Reports > Board Information** for the size and the counts, the **Layer Stack Manager** for layers and
 thickness, and the properties of a component for its height.
 
+## C source code
+
+Checks that a value of the model is the value in the code an engineer writes in any editor, such as Visual Studio Code. ADIA
+reads the file itself: nothing is installed, started or compiled. **Read only.** When the file, or a file it includes, is
+saved, the value is read again.
+
+Files: `.c` and `.h`. Link the file where the constant is, or a source that includes it with `#include "..."`.
+
+Names: a macro (`HEATER_POWER_W`), a `const` or a variable with an initial value, a member of an enumeration, or a member of an
+initialised struct (`cfg.limit`). Expressions are computed by the rules of C, so `(10 * 1000UL)` is 10000 and `(1 / 2)` is 0.
+`0.15f` is read as 0.15.
+
+- A number in C has no unit: **state it when you choose the value** (`W`, `ms`), or the value is wrong by that factor.
+- No value is given when it is not certain, and the reason is shown: a name with different values under `#if` of something the
+  files do not define (it may be a build option), a name from a file that was not found, a function call, a local variable.
+- An `int` of 32 bits is assumed. For a controller with a 16-bit `int` (AVR, MSP430), check values computed from larger numbers.
+- A member of a struct is read when the definition of the struct is in the files that were found. Arrays, unions and structs inside
+  structs are not read.
+- A variable that is not `const` is listed as an initial value: the program can change it.
+- A TRUE verdict says that the code **holds** this value. It does not say that the program uses it, or that the product
+  behaves as required; that needs a test of the running code.
+
 ## MATLAB (R2019a or newer) and Simulink
 
 `matlab` is looked for on the PATH and in the usual install folders, or set its path. ADIA runs `matlab -batch` for each check.

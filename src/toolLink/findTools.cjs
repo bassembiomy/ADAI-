@@ -8,6 +8,8 @@ const BUILT_IN = {
   SolidWorks: { key: 'solidworks', fileTypes: ['.sldprt', '.sldasm'], canChange: true, registered: 'SldWorks.Application' },
   'CATIA V5': { key: 'catia', fileTypes: ['.catpart', '.catproduct'], canChange: true, registered: 'CATIA.Application' },
   Altium: { key: 'altium', fileTypes: ['.pcbdoc'], canChange: false },
+  // Read by ADIA itself: nothing is installed or started.
+  'C source code': { key: 'csource', fileTypes: ['.c', '.h'], canChange: false, internal: true },
   MATLAB: { key: 'matlab', fileTypes: ['.m', '.slx', '.mdl'], canChange: false },
   'GNU Octave': { key: 'octave', fileTypes: ['.m'], canChange: false },
   FreeCAD: { key: 'freecad', fileTypes: ['.fcstd'], canChange: true },
@@ -92,7 +94,9 @@ const found = file => ({ path: file, reason: null });
 
 /** `{path, reason}` of a built-in tool; a path set by the user wins. */
 function findTool(name, { env = process.env, platform = process.platform, userPath, registry = queryRegistry, registryValues = queryAltiumBuilds } = {}) {
-  const progId = Object.prototype.hasOwnProperty.call(BUILT_IN, name) ? BUILT_IN[name].registered : undefined;
+  const builtIn = Object.prototype.hasOwnProperty.call(BUILT_IN, name) ? BUILT_IN[name] : {};
+  if (builtIn.internal) return found('part of ADIA');
+  const progId = builtIn.registered;
   if (progId) {
     if (platform !== 'win32') return missing(`${name} runs on Windows only.`);
     const clsid = registry(`HKCR\\${progId}\\CLSID`, env);
