@@ -39,6 +39,10 @@ export const CODE_GENERATION_PAGES: Record<string, HelpTopic> = {
       sec('steps', 'Steps', 'Generate from the open chart.', {
         steps: ['Open the chart and choose **Validate**. Correct every error; code is not generated while one is left.', 'Choose **Generate C/H**. The button shows the percent that is done. Click it again to cancel.', 'Read the files in the dialog, press **Run tests**, and export the package.', 'Add only the folder `production` to your IDE project.'],
       }),
+      sec('review', 'Review the generated code in Visual Studio Code', 'Read the package in your editor and see what each new generation changed.', {
+        steps: ['Press **Review in VS Code** in the dialog of the generated code.', 'Read the code in the window that opens. The folder is `ADIA/Code Review/<project>` in your Documents.', 'Commit what you have reviewed in **Source Control**. ADIA never commits: a commit marks code as reviewed.', 'Generate again and press the button again. Source Control shows only what changed since your commit.'],
+        note: 'It needs Visual Studio Code and the ADIA desktop application or the local development server; git is needed for Source Control. ADIA asks before it replaces a file that you edited.',
+      }),
       sec('modes', 'Three outputs', 'Choose what the code is for.', {
         table: table(['Command', 'Gives', 'Use it when'], [
           ['Generate C/H', 'C code, unit tests, verification documents and `INTEGRATION_GUIDE.md`', 'You want evidence with the code'],

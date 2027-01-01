@@ -13,7 +13,7 @@ const ALLOWED_INVOKE_CHANNELS = [
   '3dx-dashboard-open', '3dx-dashboard-close',
   'store-api-key', 'load-api-key', 'openai-chat-completion',
   'local-llm-chat', 'local-llm-models',
-  'sm-verify-generated-c', 'generated-tests',
+  'sm-verify-generated-c', 'generated-tests', 'code-review',
   'project-open-dialog', 'project-save', 'project-save-as', 'project-accept-open',
   'project-save-snapshot', 'project-reload-snapshot',
   'pattern-store-get', 'pattern-store-list',

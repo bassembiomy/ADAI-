@@ -89,6 +89,7 @@ import { FunctionCanvas } from './components/statemachine/FunctionCanvas';
 import { generateMISRACCodeOffThread, SmCodegenCancelledError } from './services/smCodegenWorkerClient';
 import { hasGeneratedTests, renderTestResults, RESULTS_FILE, runGeneratedTests, type GeneratedTestsReply } from './services/generatedTestsClient';
 import { GeneratedTestsPanel } from './components/GeneratedTestsPanel';
+import { openCodeReview, replaceQuestion } from './services/codeReviewClient';
 import { generateAutosarSwc, toAutosarSwcName } from './utils/stateMachine/autosar/autosarSwcGenerator';
 import { buildAutosarReportSection } from './utils/stateMachine/autosar/autosarReport';
 import { applyAutostartEdit, canTransitionBeInternal, findPartiallyParallelRegions, findUnreachableStates, partiallyParallelRegionMessage } from './utils/stateMachine/smOrthogonalRegions';
@@ -1238,6 +1239,7 @@ const LegacyTraceabilityMatrix = ({
 };
 
 const CodeGenerationDialog = ({
+  projectName,
   files,
   codegenErrors,
   codegenWarnings,
@@ -1246,6 +1248,7 @@ const CodeGenerationDialog = ({
   onTestResults,
   addError
 }: {
+  projectName: string;
   files: { name: string; content: string }[];
   codegenErrors: ErrorItem[];
   codegenWarnings: string[];
@@ -1273,6 +1276,21 @@ const CodeGenerationDialog = ({
     setTestsRunning(false);
     setTestReply(reply);
     if (reply.compiler && reply.code !== 'CANCELLED') onTestResults(renderTestResults(reply, files, new Date()));
+  };
+  const [reviewOpening, setReviewOpening] = useState(false);
+  const openReview = async () => {
+    setReviewOpening(true);
+    let reply = await openCodeReview(projectName, files);
+    if (reply.code === 'EDITED') {
+      if (!window.confirm(replaceQuestion(reply.files ?? []))) {
+        setReviewOpening(false);
+        return;
+      }
+      reply = await openCodeReview(projectName, files, true);
+    }
+    setReviewOpening(false);
+    if (reply.ok) addError('info', `Opened in Visual Studio Code: ${reply.folder}${reply.message ? `. ${reply.message}` : ''}`);
+    else addError('error', reply.message ?? 'The code could not be opened for review.');
   };
   const [size, setSize] = useState({ width: 800, height: Math.min(700, window.innerHeight * 0.9) });
   const [isResizingModal, setIsResizingModal] = useState(false);
@@ -1413,6 +1431,17 @@ const CodeGenerationDialog = ({
             className="w-32 border-[#f97316] text-[#f97316] hover:bg-orange-500/10 hover:text-[#f97316] disabled:opacity-50"
           >
             {testsRunning ? 'Cancel tests' : 'Run tests'}
+          </Button>
+        )}
+        {codegenErrors.length === 0 && files.length > 0 && (
+          <Button data-help-feature="app-code-review" data-help-source="src/App.tsx"
+            variant="outline"
+            onClick={() => void openReview()}
+            disabled={reviewOpening}
+            title="Write the generated code into a review folder of this project and open it in Visual Studio Code"
+            className="border-[#f97316] text-[#f97316] hover:bg-orange-500/10 hover:text-[#f97316] disabled:opacity-50"
+          >
+            Review in VS Code
           </Button>
         )}
         {codegenErrors.length === 0 && files.length > 0 && (
@@ -20024,6 +20053,7 @@ const ADIA = () => {
         {showCodegenDialog && (
           <div data-help-feature="live:App:5bc803ce8a54" className="fixed inset-0 bg-black bg-opacity-60 flex items-center justify-center z-50" onMouseDown={() => setShowCodegenDialog(false)}>
             <CodeGenerationDialog
+              projectName={currentProjectName}
               files={generatedFiles}
               codegenErrors={codegenErrors}
               codegenWarnings={codegenWarnings}

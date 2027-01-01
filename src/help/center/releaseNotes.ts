@@ -56,6 +56,7 @@ export const RELEASE_NOTES_PAGES: Record<string, HelpTopic> = {
       }),
       sec('codegen', 'Code Generation', 'New in the generated C and its tests.', {
         table: table(['Date', 'New', 'Read'], [
+          ['2027-01-01', '**Review in VS Code** opens the generated code in Visual Studio Code and keeps what you edited', 'Generate C Code from a Chart'],
           ['2026-12-27', '**Run tests** compiles and runs the generated unit tests', 'Test Generated Code on Your Computer'],
           ['2026-12-27', 'Percent, cancel, and a command for the C code only', 'Generate C Code from a Chart'],
           ['2026-12-27', 'Deep history takes far less memory: 30 instead of 80,160 bytes in a chart with 500 states', 'History Junctions'],
