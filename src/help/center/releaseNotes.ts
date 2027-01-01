@@ -73,6 +73,7 @@ export const RELEASE_NOTES_PAGES: Record<string, HelpTopic> = {
       }),
       sec('sysml-v2', 'SysML v2', 'New in the SysML v2 workspace.', {
         table: table(['Date', 'New', 'Read'], [
+          ['2027-01-01', 'Requirements checked against CATIA V5 parts and assemblies and Altium boards (not yet tried with the real programs)', 'Check Requirements Against a Design'],
           ['2027-01-01', '**Problems** warns, with a repair, when a condition uses a quantity of the library (`power` of ISQ) instead of a value of the model, and when a value with a unit has a plain number type such as `Integer`', 'Verify Requirements'],
           ['2026-12-31', 'A view shows only what meets its `filter`, the filter of its view definition and the condition in the brackets of an `expose`', 'Generate a SysML v2 Report'],
           ['2026-12-31', 'The **Requirements** card of a block or a state lists what is verified with its signals and opens the verification matrix', 'Verify Requirements'],

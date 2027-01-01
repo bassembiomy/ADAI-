@@ -44,7 +44,7 @@ ADIA never invents a value. All asked values come back, or none, with the reason
 | The tool is not set up or not found | Install it, or set the path of its program |
 | Not allowed | Allow the file (and "change" if ADIA must write) |
 | The file does not exist | Fix the address in the model |
-| Unsaved changes (SolidWorks) | Save in SolidWorks |
+| Unsaved changes (SolidWorks, CATIA) | Save in that program |
 | A part has no material | Give it a material, or override its mass |
 | Components missing or not loaded, rebuild or recompute errors | Repair the design |
 | The model and the design differ, and changing is not allowed | Allow changing, or make them equal |
@@ -84,6 +84,59 @@ can be named; the one you had active is restored.
 (0.15552 kg), a thickness changed and saved in SolidWorks was noticed in about two seconds and the requirement changed by itself, both
 ways; the link was still there after reopening the project. **Not tried with it:** assemblies, configurations, writing into the design. Those parts were only tested against a stand-in object model: check the first values against SolidWorks'
 own Mass Properties window.
+
+## CATIA V5 (Windows)
+
+Found through its Windows registration (`CATIA.Application`); nothing to set up. A running CATIA is used and never closed, and
+documents you have open are never closed. Otherwise CATIA is started and closed again. File dialogs are switched off while ADIA
+works and switched back on afterwards.
+
+Files: `.CATPart` and `.CATProduct`. There are no configurations: naming one is refused.
+
+Names: `Mass`, `Volume`, `SurfaceArea`, `Density`, `CenterOfMassX`, `CenterOfMassY`, `CenterOfMassZ`, and a parameter of the
+document, by its name without the first part (`wheel`, `PartBody\Pad.1\FirstLimit\Length`) or by its full name
+(`Part1\wheel`). Lengths are in mm and angles in degrees; other dimensions have the unit CATIA shows.
+
+- Mass, density and centre of mass are refused when a body with a solid has no material: CATIA would count with a default
+  density. The message names the component and the body. Volume and surface need no material.
+- Deactivated components are not counted; a message says how many. A component that cannot be loaded is an error.
+- A document you have open with unsaved changes, or one that is not up to date, gives no value. A document ADIA opens is
+  updated first when it is not up to date.
+- Written are lengths, angles and numbers that are not computed by a formula and not read-only. The document is updated,
+  the values are checked, and it is saved. Only the linked document is saved. If that fails, a document you have open gets its
+  old values back (it then counts as changed).
+- Results are written as user properties `ADIA <requirement>` of the product.
+- A CATIA started by ADIA is ended by a time limit or a cancel only if it is the single new CATIA process.
+
+**Not tried with real CATIA.** It was tested only against a stand-in object model. In particular the helpers that run inside
+CATIA (the material check, the centre of mass and the parameter kinds) have never run there. Check the first values against
+CATIA: **Measure Inertia** for mass, volume, area and centre of mass (with the same materials), and the **Formula** window for
+parameters. Check once that a body without a material is refused.
+
+## Altium Designer (Windows)
+
+Found through the builds its installers record in the registry, else in `Program Files\Altium`; the newest is taken. A path of
+`X2.EXE` can be set instead. **Read only:** ADIA never changes a board and writes no results into it.
+
+Files: `.PcbDoc`. Altium has no programming interface from outside, so ADIA starts `X2.EXE` with a script
+(`adia_altium.pas`). A running Altium takes the command over. The script reads a **copy** of the board in a private folder
+below `%ProgramData%` that only your account can write, closes that copy without saving and writes its answer there. The
+folder is deleted. Your board and the documents you have open are not touched. **Altium stays open afterwards**, also when ADIA
+had to start it, and it is not ended by a time limit or a cancel. A check waits up to 5 minutes for the answer.
+
+Names: `BoardWidth`, `BoardHeight` (mm, the box around the outline), `BoardArea` (mm²), `BoardThickness` (mm: copper,
+dielectrics and solder mask of the stack), `SignalLayers`, `CopperLayers`, `Components`, `Nets`, `Vias`, `Holes` (pads and vias
+with a hole), `MinTrackWidth` (tracks and arcs on signal layers, without keep-outs), `MinHoleSize`, `MaxComponentHeight` (the
+height set on the components). A value the board does not have (no track, no hole, no component height) is not given. A rigid-flex
+board has no `BoardThickness`. Design rule violations are not offered, because markers can be old.
+
+If Altium does not run the script: close its open dialogs, start it once by hand, and check again.
+
+**Not tried with real Altium.** It was tested only against a stand-in for the program; the script was only checked for syntax
+with a Pascal compiler. Not known from a real run: whether Altium runs it from the command line, whether starting it this way
+shows its window, and the unit of the board area (a value that does not fit width and height is refused). Check the first values
+against Altium: **Reports > Board Information** for the size and the counts, the **Layer Stack Manager** for layers and
+thickness, and the properties of a component for its height.
 
 ## MATLAB (R2019a or newer) and Simulink
 

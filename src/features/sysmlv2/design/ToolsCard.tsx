@@ -3,8 +3,6 @@ import React, { useCallback, useEffect, useState } from 'react';
 import type { ToolInfo } from '../client/toolClient';
 import type { ModelStore } from '../ui/store';
 
-const BUILT_IN = ['SolidWorks', 'MATLAB', 'GNU Octave', 'FreeCAD', 'BasicCAD'];
-
 export function ToolsCard({ store }: { store: ModelStore }) {
     const [tools, setTools] = useState<ToolInfo[] | null>(null);
     const [error, setError] = useState('');
@@ -63,7 +61,7 @@ export function ToolsCard({ store }: { store: ModelStore }) {
                             <td className="v2-design-path">{tool.available ? tool.path : tool.reason}</td>
                             <td><div className="v2-inline">
                                 {button('Set path', 'v2-tool-edit', () => open(tool))}
-                                {!BUILT_IN.includes(tool.name) && button('Remove', 'v2-tool-remove', () => { void send({ action: 'removeTool', name: tool.name }); })}
+                                {tool.kind !== 'builtin' && button('Remove', 'v2-tool-remove', () => { void send({ action: 'removeTool', name: tool.name }); })}
                             </div></td>
                         </tr>
                     ))}</tbody>

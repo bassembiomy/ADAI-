@@ -241,7 +241,7 @@ export const SYSML_V2_PAGES: Record<string, HelpTopic> = {
     ], ['sysml-v2-design', 'sysml-v2-state-machines', 'sysml-v2-report'], ['src/features/sysmlv2/ui/panels/AttachWizard.tsx', 'src/features/sysmlv2/ui/panels/MatrixPanel.tsx']),
 
   'sysml-v2-design': page('Check Requirements Against a Design', V2, 'How To',
-    'Read mass, dimensions or results from SolidWorks, MATLAB, FreeCAD and other tools, and judge requirements with them.',
+    'Read mass, dimensions or results from SolidWorks, CATIA V5, Altium, MATLAB, FreeCAD and other tools, and judge requirements with them.',
     [
       sec('link', 'Link a part to its design', 'The part reads its values from the design file.', {
         steps: ['Choose **Link to a design…** in the Verification Matrix, the Parameters tab or the menu of a part.', 'Pick the part, the tool and the file. Allow the file when ADIA asks.', 'On the **Parameters** tab choose one of your parameters under **Mine** and one under **In the design**.', 'Choose the direction and then **Add**.', 'Read the verdict in the Verification Matrix. It is updated when the file or the model changes.'],
@@ -250,6 +250,8 @@ export const SYSML_V2_PAGES: Record<string, HelpTopic> = {
       sec('tools', 'Tools', 'What ADIA can read depends on the tool on your machine.', {
         table: table(['Tool', 'Values', 'Notes'], [
           ['SolidWorks', '`Mass`, `Volume`, `SurfaceArea`, global variables, dimensions such as `D1@Sketch1`', 'Windows. Save the document first. Each part needs a material'],
+          ['CATIA V5', '`Mass`, `Volume`, `SurfaceArea`, `Density`, centre of mass, parameters such as `wheel`', 'Windows. Save the document first. Each body needs a material'],
+          ['Altium', 'Board size, area and thickness, layer counts, components, nets, vias, holes, smallest track and hole, highest component', 'Windows. Reads `.PcbDoc` only, from a copy. Altium stays open'],
           ['MATLAB', 'Variables of a script; logged signals of a Simulink model', 'Model values arrive in the struct `adia`'],
           ['GNU Octave', 'Variables of a script', 'No Simulink models'],
           ['FreeCAD', '`Mass`, object properties, spreadsheet aliases, sketch dimensions', 'Each body needs a material with a density'],
@@ -260,7 +262,7 @@ export const SYSML_V2_PAGES: Record<string, HelpTopic> = {
       sec('units', 'Units', 'A plain number, such as a MATLAB variable, is read in the unit you state for it. State the unit when your script works in millimetres; otherwise the value is wrong by that factor.'),
       sec('permission', 'Permissions', 'A project can never start a program or change a file by itself. You allow each file on this computer, for reading or for reading and changing.', { warning: 'Allowing a MATLAB or Octave file means running a program with your rights. Allow only files you trust. Keep a backup of designs that ADIA may change.' }),
       sec('missing', 'When there is no value', 'ADIA never invents one. The verdict is undetermined and the reason is shown: not allowed, tool not found, file missing, unsaved changes, no material, or an error in the tool.'),
-      sec('tested', 'What has been tried', 'With real SolidWorks: reading the mass of one part and following its changes. Assemblies, configurations and writing were tested against a stand-in only, and Simulink models not at all. Check the first values against the tool itself.'),
+      sec('tested', 'What has been tried', 'With real SolidWorks: reading the mass of one part and following its changes. Assemblies, configurations and writing were tested against a stand-in only, and Simulink models not at all. CATIA V5 and Altium were tested against a stand-in only, never with the real programs. Check the first values against the tool itself.'),
     ], ['sysml-v2-verify', 'sysml-v2'], ['src/features/sysmlv2/design/DesignDialog.tsx', 'src/features/sysmlv2/design/ParametersPanel.tsx', 'docs/sysmlv2/TOOLS.md']),
 
   'sysml-v2-libraries': page('Reuse Packages as Libraries', V2, 'How To',
