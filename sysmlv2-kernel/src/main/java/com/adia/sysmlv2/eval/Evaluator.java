@@ -186,6 +186,33 @@ public final class Evaluator {
 		}
 	}
 
+	/** The dimension the quantity of a feature has, or null if it is no quantity or a plain number. */
+	public Dimension quantityDimension(Element feature) {
+		Dimension dimension = units.ofQuantityFeature(feature);
+		return dimension == null || dimension.isOne() ? null : dimension;
+	}
+
+	/** The dimension of the stated value of a feature, or null if it cannot be computed or has none. */
+	public Dimension valueDimension(Element feature) {
+		restart();
+		try {
+			Object value = evaluate(feature.value.expr, instance(feature.owner));
+			return value instanceof Quantity q && !q.dimension().isOne() ? q.dimension() : null;
+		} catch (Undetermined e) {
+			return null;
+		}
+	}
+
+	/** The dimension of one of a unit, or null if it cannot be computed. */
+	public Dimension unitDimension(Element unit) {
+		restart();
+		try {
+			return units.of(unit).dimension();
+		} catch (Undetermined e) {
+			return null;
+		}
+	}
+
 	/** Evaluates a library or unit expression that depends on no instance. */
 	Object constant(Expr expression, Element scope) {
 		return evaluate(expression, instance(scope), Map.of());
@@ -1117,6 +1144,7 @@ public final class Evaluator {
 
 	private Object unvalued(Element feature, Instance owner, String path) {
 		requireClaimed(feature);
+		if (LibraryQuantity.is(resolver, feature)) throw new Undetermined(LibraryQuantity.message(feature));
 		Long upper = bound(feature, false);
 		if (feature.multiplicity != null && (upper == null || upper != 1)) return collection(feature, owner, upper);
 		boolean data = feature.metaclass.equals("AttributeUsage") || feature.metaclass.equals("ReferenceUsage")

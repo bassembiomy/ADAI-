@@ -82,6 +82,12 @@ public final class Advice {
 		entry("UNIT", "correctness", "The unit or dimension does not fit",
 				"A quantity has a dimension such as mass or length, and the unit or value used here does not match it.",
 				"Use a unit of the right quantity in square brackets, for example 'attribute m :> ISQ::mass = 5 [SI::kg];'.");
+		entry("LIBRARY_QUANTITY_AS_VALUE", "correctness", "A library quantity is used as a value",
+				"A quantity of the library, such as ISQ::power, says what kind of thing a value is; it has no value of its own, so nothing with it can be decided.",
+				"Name the feature of the model that holds the value, for example 'require constraint { heater.power <= 2000 [SI::W] }'.");
+		entry("NUMBER_FOR_QUANTITY", "correctness", "A plain number is used for a value with a unit",
+				"A type such as Integer or Real is a number without a unit, so it cannot be compared with a value that has one.",
+				"Type the attribute by the quantity of the unit, for example 'attribute p : ISQ::PowerValue = 1800 [SI::W];'.");
 		entry("CONDITION_NOT_BOOLEAN", "correctness", "A condition is not true or false",
 				"A constraint holds or does not hold, so its result has to be a truth value; a number or a part is neither.",
 				"Compare it, for example 'require constraint { v.mass <= limit }'.");

@@ -242,3 +242,7 @@
   a physical test. Assumptions and what the design does not hold are in the README of the model. Acceptance: kernel/airFryerModel.acceptance.test.ts.
   Found, not repaired: the guards of a chart stand in the SysML text as documentation, so the kernel warns of a `TRANSITION_CONFLICT` for two guarded transitions of one
   state; and the dialog "Attach to simulation" writes a verification without a subject, which the kernel warns of (`CASE_NO_SUBJECT`).
+- 2027-01-01, user request ("add the warnings"), after a heater model whose requirement stayed UNDETERMINED: two warnings with repairs, `LIBRARY_QUANTITY_AS_VALUE`
+  and `NUMBER_FOR_QUANTITY` (see API.md), and plain reasons in the matrix. How verdicts are decided is unchanged. Tried in the app with the user's file: UNDETERMINED before;
+  after the four offered repairs TRUE, and FALSE with a measured 1700 W. Code: `validate/{LibraryQuantityRules,NumberTypeRules}.java`, `eval/LibraryQuantity.java`.
+  Acceptance: kernel/kernelSilentMistakes.acceptance.test.ts.

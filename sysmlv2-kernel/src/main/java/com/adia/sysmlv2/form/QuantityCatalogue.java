@@ -30,6 +30,13 @@ public final class QuantityCatalogue {
 		return KNOWN.computeIfAbsent(library, QuantityCatalogue::read);
 	}
 
+	/** Each quantity definition with its units, the common ones first. */
+	public static Map<Element, List<Element>> unitsByDefinition(Library library) {
+		Map<Element, List<Element>> out = new java.util.LinkedHashMap<>();
+		of(library).forEach(entry -> out.put(entry.definition, entry.units.stream().map(Unit::element).toList()));
+		return out;
+	}
+
 	public static List<Object> asJson(Library library) {
 		List<Object> out = new ArrayList<>();
 		for (Entry entry : of(library)) {
