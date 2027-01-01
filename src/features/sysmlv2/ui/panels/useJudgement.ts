@@ -1,7 +1,7 @@
 /** The verification matrix of the model as it is now, judged. Used by the matrix panel and the report. */
 import { useEffect, useState } from 'react';
 import type { KernelFile, MatrixResult } from '../../client/types';
-import { latestRecord, verificationSignature } from '../../verification/evidence';
+import { isSignedBy, latestRecord, verificationSignature } from '../../verification/evidence';
 import { judgeMatrix } from '../../verification/judgement';
 import { useModelState } from '../../design/useModelState';
 import type { SysmlV2HostProps } from '../../project/host';
@@ -29,7 +29,7 @@ export function useJudgement(host: SysmlV2HostProps, store: ModelStore) {
 
     const record = latestRecord(host.project);
     const signature = verificationSignature(files, host.runtime, host.project.stateMachines, design);
-    const stale = !!record && record.signature !== signature;
+    const stale = !!record && !isSignedBy(record, signature, files, host.runtime, host.project.stateMachines, design);
     const current = record && !stale && record.matrix ? record.matrix : null;
     const matrix = linked ? link.matrix : baseline?.result ?? null;
     // Verdicts of an older text or of older design values must not look current.

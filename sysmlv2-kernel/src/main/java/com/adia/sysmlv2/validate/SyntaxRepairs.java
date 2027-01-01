@@ -7,6 +7,7 @@ import com.adia.sysmlv2.model.Diagnostic;
 import com.adia.sysmlv2.model.Repair;
 import com.adia.sysmlv2.model.SourceFile;
 import com.adia.sysmlv2.resolve.Workspace;
+import com.adia.sysmlv2.syntax.SureRepairs;
 
 /**
  * The parser only guesses a repair of a syntax error, so each guess is tried on the changed text and kept
@@ -39,10 +40,20 @@ public final class SyntaxRepairs {
 				if (trials == 0) break;
 				trials--;
 				Workspace changed = apply(repair);
-				if (syntax(changed.diagnostics) < syntax && errors(changed.diagnostics) < errors) kept.add(repair);
+				if (syntax(changed.diagnostics) < syntax && helps(repair, errors(changed.diagnostics), errors)) {
+					kept.add(repair);
+				}
 			}
 			all.set(i, d.withRepairs(kept));
 		}
+	}
+
+	/**
+	 * A sure repair lets names be looked up where they were meant, so as many mistakes may show up as go; the syntax
+	 * error is gone all the same.
+	 */
+	private static boolean helps(Repair repair, long now, long before) {
+		return now < before || now == before && SureRepairs.contains(repair);
 	}
 
 	private Workspace apply(Repair repair) {

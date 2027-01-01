@@ -11,6 +11,8 @@ import { useStructure, type MenuAction } from './ElementMenu';
 import { CreateDialog, type CreatePreset } from './CreateDialog';
 import { MoveDialog, newOwners } from './MoveDialog';
 import { DefinitionDialog } from './DefinitionDialog';
+import { LoopDialog, type LoopStep } from './loop/LoopDialog';
+import { loopActions } from './loop/menuSteps';
 
 export type Offer = { kind: string; reason: string | null }[];
 
@@ -50,6 +52,7 @@ export function useElementCommands(store: ModelStore, menu: { element: KernelEle
     const [creating, setCreating] = useState<{ kind: KindInfo; ownerId: string | null; preset?: CreatePreset } | null>(null);
     const [moving, setMoving] = useState<KernelElement | null>(null);
     const [defining, setDefining] = useState<KernelElement | null>(null);
+    const [looping, setLooping] = useState<LoopStep | null>(null);
     const structure = useStructure(store, follow);
     const element = menu?.element ?? null;
     const offer = useOffer(store, menu && !(element && isReadOnly(element)) ? element?.id ?? null : undefined);
@@ -68,6 +71,7 @@ export function useElementCommands(store: ModelStore, menu: { element: KernelEle
         const kind = kinds.find(item => item.metaclass === target['@type']);
         const unnamed = target.name ? undefined : 'Give it a name first.';
         return [
+            ...loopActions(target, setLooping),
             { label: 'Duplicate', testId: 'v2-menu-duplicate', run: () => structure.duplicate(target) },
             copy(target),
             paste(target),
@@ -90,6 +94,7 @@ export function useElementCommands(store: ModelStore, menu: { element: KernelEle
             {creating && <CreateDialog data-help-topic="sysml-v2-diagrams" kind={creating.kind} ownerId={creating.ownerId} preset={creating.preset} store={store} onClose={() => setCreating(null)}
                 onCreated={onCreated} />}
             {moving && <MoveDialog data-help-topic="sysml-v2-diagrams" store={store} element={moving} onClose={() => setMoving(null)} onMoved={select} />}
+            {looping && <LoopDialog store={store} {...looping} onClose={() => setLooping(null)} onCreated={onCreated} />}
             {defining && <DefinitionDialog data-help-topic="sysml-v2-diagrams" store={store} element={defining} onClose={() => setDefining(null)} onDone={select} />}
         </>
     );

@@ -1,7 +1,7 @@
 /** Makes elements appear on the open view by exposing them, the way a view states its content in the model. */
 import type { KernelElement } from '../../client/types';
 import type { ModelStore } from '../store';
-import { childrenOf, isDefinition, isPackage, referenceName } from '../model';
+import { childrenOf, displayName, isDefinition, isPackage, referenceName } from '../model';
 import { contextFor, exposedElements, isStructural, viewKindOf } from './projection';
 
 /** Where new elements go on an open view: the behaviour it shows, or the owner of a general view. */
@@ -13,19 +13,28 @@ export function viewHome(view: KernelElement, byId: Map<string, KernelElement>):
     return owner && !(isPackage(owner) && owner.name === 'Views') ? owner : null;
 }
 
-/** Exposes what the open view does not show yet, in one step. */
+/** Exposes what the open view does not show yet, in one step, and says what the filter of the view leaves out. */
 export async function exposeOnView(store: ModelStore, ids: string[]): Promise<void> {
     const now = store.getState();
     const view = now.viewId ? now.byId.get(now.viewId) : undefined;
     if (!view) return;
     const exposed = new Set(exposedElements(view, now.byId).map(item => item.id));
-    const missing = [...new Set(ids)].filter(id => !exposed.has(id) && id !== view.id).map(id => now.byId.get(id)).filter((item): item is KernelElement => !!item);
-    if (!missing.length) return;
-    await store.editAll(missing.flatMap(element => [
-        () => ({ type: 'create' as const, ownerId: view.id, kind: 'membership-expose', target: referenceName(element, now.byId) }),
-        // A package is shown with everything in it.
-        ...(isPackage(element) ? [(made: string | null) => ({ type: 'set' as const, id: made!, field: 'recursive', value: true })] : []),
-    ]));
+    const asked = [...new Set(ids)].filter(id => !exposed.has(id) && id !== view.id && now.byId.has(id));
+    // What the view names already but a filter leaves out is not exposed once more.
+    const named = new Set(childrenOf(view, now.byId).filter(child => child['@type'] === 'MembershipExpose').flatMap(child => child.ends.map(end => end.targetId)));
+    const missing = asked.filter(id => !named.has(id)).map(id => now.byId.get(id)!);
+    if (missing.length) {
+        await store.editAll(missing.flatMap(element => [
+            () => ({ type: 'create' as const, ownerId: view.id, kind: 'membership-expose', target: referenceName(element, now.byId) }),
+            // A package is shown with everything in it.
+            ...(isPackage(element) ? [(made: string | null) => ({ type: 'set' as const, id: made!, field: 'recursive', value: true })] : []),
+        ]));
+    }
+    const { byId } = store.getState();
+    const hidden = new Set(childrenOf(byId.get(view.id) ?? view, byId).flatMap(child => child.hidden ?? []));
+    const shown = new Set(exposedElements(byId.get(view.id) ?? view, byId).map(item => item.id));
+    const out = asked.filter(id => hidden.has(id) && !shown.has(id) && byId.has(id)).map(id => displayName(byId.get(id)!, byId));
+    if (out.length) store.notify(`The filter of this view hides ${out.join(', ')}.`);
 }
 
 /** What a new element needs on the open general view: itself, and for a part or an item its owner and definitions. */

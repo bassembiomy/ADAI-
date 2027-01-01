@@ -1,6 +1,6 @@
 /** Pure helpers over kernel elements: tree areas, labels and text snippets. */
 import type { KernelElement, KernelFile, KindInfo } from '../client/types';
-import { notationFor } from './notation/notation';
+import { hasNotation, notationFor } from './notation/notation';
 
 export const AREAS = ['Structure', 'Behavior', 'Requirements', 'Analysis', 'Verification', 'Views & Viewpoints', 'Digital Thread'] as const;
 export type Area = typeof AREAS[number];
@@ -87,8 +87,12 @@ export function displayName(element: KernelElement, byId: Map<string, KernelElem
     if (ends.length) return ends.join(' → ');
     const target = element.references[0] ?? element.types[0];
     if (target) return byId.get(target.targetId ?? '')?.name ?? target.name;
-    return element.shortName ?? `(${element['@type']})`;
+    return element.shortName ?? unnamed(element);
 }
+
+/** `unnamed action`: the keyword of the notation, never the name of a metaclass. */
+export const unnamed = (element: KernelElement) =>
+    `unnamed ${hasNotation(element['@type']) ? notationFor(element['@type']).keyword : 'element'}`;
 
 /** `: Type [mult]` part of a usage label. */
 export function typingSuffix(element: KernelElement): string {

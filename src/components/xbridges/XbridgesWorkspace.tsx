@@ -1596,6 +1596,7 @@ export const XbridgesWorkspace: React.FC<{
   const [showDiagnostics, setShowDiagnostics] = useState(false);
   const [searchMenuPos, setSearchMenuPos] = useState<{ x: number, y: number } | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
+  const [librarySearch, setLibrarySearch] = useState('');
   const [copiedNode, setCopiedNode] = useState<Node | null>(null);
   const [history, setHistory] = useState<{ nodes: Node[], edges: Edge[] }[]>([]);
   // Undone states, newest last; any new edit clears it (redo is only valid directly after undo).
@@ -3332,6 +3333,12 @@ export const XbridgesWorkspace: React.FC<{
     cat.blocks.map(b => ({ ...b, category: cat.name }))
   ).filter(b => b.label.toLowerCase().includes(searchTerm.toLowerCase()));
 
+  // While the library is searched only the matches are listed; the user's expanded categories are left alone.
+  const libraryTerm = librarySearch.trim();
+  const libraryCategories = !libraryTerm ? XBRIDGES_CATEGORIES : XBRIDGES_CATEGORIES
+    .map(cat => ({ ...cat, blocks: cat.blocks.filter(b => b.label.toLowerCase().includes(libraryTerm.toLowerCase())) }))
+    .filter(cat => cat.blocks.length > 0);
+
   return (
     <div id="xbridges-workspace-container" className="xbridges-workspace flex h-full w-full bg-[#111] text-[#e0e0e0] font-sans overflow-hidden select-none relative">
       {/* Quick Search Menu */}
@@ -3417,8 +3424,8 @@ export const XbridgesWorkspace: React.FC<{
               <input data-help-feature="ui:xbridges/XbridgesWorkspace:4483d2ee4f30" data-help-source="src/components/xbridges/XbridgesWorkspace.tsx"
                 placeholder="Search Logic..."
                 className="w-full bg-[#0a0a0a] border border-[#333] rounded-xl py-2 pl-9 pr-4 text-[10px] font-bold text-[#e0e0e0] placeholder-slate-600 focus:outline-none focus:border-[#c9a86c]/50 focus:ring-1 focus:ring-[#c9a86c]/50 transition-all"
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
+                value={librarySearch}
+                onChange={(e) => setLibrarySearch(e.target.value)}
               />
             </div>
           </div>
@@ -3452,12 +3459,14 @@ export const XbridgesWorkspace: React.FC<{
 
         <div className={`flex-1 overflow-y-auto p-3 space-y-2 custom-scrollbar ${isLibCollapsed ? 'hidden' : 'block'}`}>
           {activeSidebarTab === 'library' ? (
-            XBRIDGES_CATEGORIES.map((cat) => {
-              const isExpanded = !!expandedCategories[cat.name];
+            libraryCategories.length === 0 ? (
+              <p className="px-3 py-2 text-[10px] text-slate-500 italic break-words">No block matches "{libraryTerm}".</p>
+            ) : libraryCategories.map((cat) => {
+              const isExpanded = !!libraryTerm || !!expandedCategories[cat.name];
               return (
                 <div key={cat.name} className="flex flex-col">
                   <button data-help-feature="ui:xbridges/XbridgesWorkspace:61a30f15aec3" data-help-source="src/components/xbridges/XbridgesWorkspace.tsx"
-                    onClick={() => toggleCategory(cat.name)}
+                    onClick={() => { if (!libraryTerm) toggleCategory(cat.name); }}
                     className={`flex items-center justify-between w-full px-3 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${isExpanded ? 'bg-[#222] text-[#c9a86c] border-l-2 border-[#c9a86c]' : 'text-slate-500 hover:bg-[#222] hover:text-[#e0e0e0]'}`}
                   >
                     <div className="flex items-center gap-3">

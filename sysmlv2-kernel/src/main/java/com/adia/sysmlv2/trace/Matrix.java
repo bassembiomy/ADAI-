@@ -43,6 +43,9 @@ public final class Matrix {
 	public record Result(List<Case> cases, List<Row> rows, List<ModelEvaluator.Design> designs) {
 	}
 
+	private static final Set<String> CONCERNS = Set.of("ConcernDefinition", "ConcernUsage", "ViewpointDefinition",
+			"ViewpointUsage");
+
 	private final Workspace workspace;
 	private final Model model;
 	private final Map<String, CaseResult> results;
@@ -90,6 +93,9 @@ public final class Matrix {
 			Set<Element> read = evaluators.get(evaluators.size() - 1).readingMeasuredValues(caseElement);
 			if (read != null) reading.put(caseElement, read);
 		}
+		// Concerns and viewpoints are answered by views; only a verified one is a row.
+		requirements = requirements.stream()
+				.filter(r -> !isConcern(r) || byCase.stream().anyMatch(verifies -> verifies.containsKey(r))).toList();
 		List<Row> rows = new ArrayList<>();
 		Links links = new Links(sources(model.satisfactions()), targets(model.derivations()),
 				sources(model.refinements()), targets(model.allocations()));
@@ -144,6 +150,11 @@ public final class Matrix {
 			}
 			return e.metaclass.equals("RequirementDefinition") && e.declaredShortName != null && !used.contains(e);
 		}).toList();
+	}
+
+	/** A concern or viewpoint, or a requirement usage that is one by its type or reference. */
+	private boolean isConcern(Element requirement) {
+		return model.closure(requirement).stream().anyMatch(e -> CONCERNS.contains(e.metaclass));
 	}
 
 	private Row row(Element requirement, List<Map<Element, List<Element>>> byCase, List<ModelEvaluator> evaluators,

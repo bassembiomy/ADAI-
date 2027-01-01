@@ -1,6 +1,6 @@
 /** The dialog that makes an element: its fields are those of the kernel's draft form, and one `create` writes them all. */
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import type { ChoiceItem, CreateOp, ElementForm, FormField, KernelElement, KindInfo } from '../client/types';
+import type { ChoiceItem, CreateOp, EditOp, ElementForm, FormField, KernelElement, KindInfo } from '../client/types';
 import type { ModelStore, Notice } from './store';
 import { Refusal, useNoticeSlot } from './Problems';
 import { ancestors, canOwn, defaultOwner, endChoices, isDefinition, isPackage, quoteName, referenceName, isReadOnly } from './model';
@@ -10,6 +10,8 @@ import { FormView } from './form/FormView';
 import { ExpressionInput } from './form/ExpressionInput';
 import { readRefs } from './form/ReferenceField';
 import { targetFile } from './offers';
+import { candidatesFor, definitionNamed, HAS_SUBJECT, inheritedOf, nameFrom, REQUIREMENT_USAGE } from './loop/loopModel';
+import { NewValues } from './loop/NewValues';
 
 /** Kind of definition a usage of this kind is defined by, when the dialog may create it along. */
 const DEFINITION_OF: Record<string, string> = {
@@ -106,6 +108,11 @@ export function CreateDialog({ kind, ownerId, preset, store, onClose, onCreated 
     const [name, setName] = useState(preset?.name ?? '');
     const [type, setType] = useState(preset?.typedBy ?? '');
     const [[source, target], setSides] = useState(start.sides);
+    const [subject, setSubject] = useState('');
+    /** Values given to what the definition of the new usage declares, by the id of the feature. */
+    const [given, setGiven] = useState<Record<string, string>>({});
+    const valuesRef = useRef(given);
+    const give = (id: string, value: string) => { valuesRef.current = { ...valuesRef.current, [id]: value }; setGiven(valuesRef.current); setRefused(null); };
     /** The other fields; read through the ref, because Enter in a field submits before the next render. */
     const values = useRef<Record<string, unknown>>({ ...preset?.fields });
     const [, redraw] = useState(0);
@@ -131,16 +138,27 @@ export function CreateDialog({ kind, ownerId, preset, store, onClose, onCreated 
     /** The two ends stay selects: of a connector, or what is satisfied and by what. */
     const satisfy = !has('ends') && !!has('by') && !!has('references');
     const needsSides = template ? template.includes('{source}') || template.includes('{target}') : kind.needsEnds;
-    const showSides = !!has('ends') || satisfy || (needsSides && !isImport);
+    /** 'verify r;': the requirement is what it refers to, and that field asks for it; a second one would only be in the way. */
+    const verify = kind.kind === 'verify' && !draftError;
+    const showSides = !!has('ends') || satisfy || (needsSides && !isImport && !verify);
     const sideFields = satisfy ? ['references', 'by'] : ['ends', 'ends'];
     const options = useEndOptions(store, owner, kind.kind, showSides && draft ? [...new Set(sideFields)] : []);
     const local = endChoices(byId.get(owner), elements, byId);
+    const home = byId.get(owner) ?? null;
+    const definition = /Usage$/.test(kind.metaclass) && HAS_SUBJECT.test(kind.metaclass) ? definitionNamed(type, home, elements) : undefined;
+    const inherited = definition ? inheritedOf(definition, kind.metaclass, elements) : [];
+    /** A typed usage has the subject of its definition. */
+    const asksSubject = HAS_SUBJECT.test(kind.metaclass) && !verify && !type.trim();
+    // Of a satisfaction, what fits the subject of the chosen requirement comes first.
+    const requirement = satisfy && source ? elements.find(element => !element.isLibrary && REQUIREMENT_USAGE.test(element['@type'])
+        && [nameFrom(element, home, elements), referenceName(element, byId), quoteName(element.name ?? '')].includes(source)) : undefined;
+    const meets = requirement ? candidatesFor(requirement, home, elements) : null;
     const oneSided = !!template && !template.includes('{source}');
 
     const shown = fields.filter(field => field.enabled && field.name !== 'name' && !(showSides && sideFields.includes(field.name))
         && (field.required || field.ask || field.name === refused?.field || !!preset?.fields && field.name in preset.fields));
     const own = (field: FormField) => field.name === 'typedBy' || field.name === 'multiplicity' || REQUIREMENT.test(kind.metaclass) && field.name in REQUIREMENT_FIELDS;
-    const generic = shown.filter(field => !own(field));
+    const generic = shown.filter(field => !own(field)).map(field => (verify && field.name === 'references' ? { ...field, label: 'Requirement' } : field));
     const valueOf = (field: FormField) => (field.name === 'typedBy' ? type.trim() : field.name in values.current ? values.current[field.name] : field.value);
     const text = (field: string) => String(values.current[field] ?? has(field)?.value ?? '');
 
@@ -164,11 +182,13 @@ export function CreateDialog({ kind, ownerId, preset, store, onClose, onCreated 
             return setError('');
         }
         setError('');
+        const steps: ((made: string | null) => EditOp)[] = [];
         if (takesType && unknownType && withDefinition && !(await store.client.searchLibrary(type.trim(), undefined, 20)).elements.some(element => element.name === type.trim())) {
             // Beside the outermost definition or usage the new one goes into, so that its name is visible there.
             const from = byId.get(owner);
-            const home = from && [from, ...ancestors(from, byId)].find(isPackage);
-            if (!await store.edit({ type: 'create', ownerId: home?.id ?? null, ...(home ? {} : { file: from?.file ?? path }), kind: definitionKind!.kind, name: type.trim() })) return refusal();
+            const around = from && [from, ...ancestors(from, byId)].find(isPackage);
+            const made: CreateOp = { type: 'create', ownerId: around?.id ?? null, ...(around ? {} : { file: from?.file ?? path }), kind: definitionKind!.kind, name: type.trim() };
+            steps.push(() => made);
         }
         const op: CreateOp = { type: 'create', ownerId: owner || null, kind: kind.kind };
         if (!owner) op.file = path;
@@ -194,13 +214,27 @@ export function CreateDialog({ kind, ownerId, preset, store, onClose, onCreated 
             else Object.assign(op, source ? { source } : {}, target ? { target } : {});
         }
         if (Object.keys(written).length) op.fields = written;
-        const result = await store.edit(op);
+        if (asksSubject && subject.trim()) {
+            const names = await writtenTypes(subject, store.getState().byId.get(owner) ?? null, store, setError);
+            if (names === null) return;
+            op.subject = names;
+        }
+        steps.push(() => op);
+        let createdId: string | undefined;
+        for (const feature of inherited) {
+            const value = valuesRef.current[feature.id]?.trim();
+            if (!value || value === feature.value?.text) continue;
+            steps.push(made => { createdId ??= made!; return { type: 'set', id: createdId, field: `inherited:${feature.id}`, value }; });
+        }
+        // One Undo takes back all that this dialog wrote.
+        const result = steps.length > 1 ? await store.editAll(steps) : await store.edit(op);
         if (!result) return refusal();
-        if (result.createdId) {
-            store.select(result.createdId, { auto: true });
+        createdId ??= result.createdId;
+        if (createdId) {
+            store.select(createdId, { auto: true });
             // A view made here is what is to be seen next.
-            if (store.getState().byId.get(result.createdId)?.['@type'] === 'ViewUsage') store.openView(result.createdId);
-            onCreated?.(result.createdId);
+            if (store.getState().byId.get(createdId)?.['@type'] === 'ViewUsage') store.openView(createdId);
+            onCreated?.(createdId);
         }
         onClose();
     };
@@ -231,7 +265,7 @@ export function CreateDialog({ kind, ownerId, preset, store, onClose, onCreated 
         const special = REQUIREMENT_FIELDS[field.name];
         if (field.name === 'expression') {
             return <ExpressionInput data-help-topic="sysml-v2-diagrams" store={store} target={{ ownerId: owner || null, kind: kind.kind }} field={field.name} label={special.label}
-                testId={`v2-create-${special.id}`} value={text(field.name)} expects="boolean" onDraft={next => put(field.name, next)} onCommit={next => put(field.name, next)} />;
+                testId={`v2-create-${special.id}`} value={text(field.name)} expects="boolean" type={type.trim() || undefined} subject={asksSubject ? subject.trim() || undefined : undefined} onDraft={next => put(field.name, next)} onCommit={next => put(field.name, next)} />;
         }
         const Box = field.name === 'doc' ? 'textarea' : 'input';
         return (
@@ -266,7 +300,11 @@ export function CreateDialog({ kind, ownerId, preset, store, onClose, onCreated 
                     </select>
                 </label>
                 {!has('typedBy') && preset?.typedBy && control({ name: 'typedBy', label: 'Defined by', kind: 'references', value: [], enabled: true })}
+                {asksSubject && (
+                    <TypePicker data-help-topic="sysml-v2-diagrams" label="Subject" value={subject} store={store} onCommit={setSubject} onDraft={setSubject} testId="v2-create-subject" scope={home} metaclass="PartUsage" />
+                )}
                 {shown.filter(own).map(field => <React.Fragment key={field.name}>{control(field)}{under(field.name)}</React.Fragment>)}
+                {definition && <NewValues store={store} features={inherited} definition={definition} ownerId={owner || null} kind={kind.kind} type={type.trim()} values={given} onValue={give} />}
                 {takesType && unknownType && (
                     <label className="v2-check"><input type="checkbox" data-testid="v2-create-definition" checked={withDefinition} onChange={event => setWithDefinition(event.target.checked)} />
                         {' '}The model has no {type.trim()}: create «{definitionKind!.keyword}» {type.trim()} too</label>
@@ -281,8 +319,12 @@ export function CreateDialog({ kind, ownerId, preset, store, onClose, onCreated 
                         <label className="v2-field" key={side}><span>{sideLabel(index)}</span>
                             <select data-testid={`v2-create-${side}`} value={value} disabled={reading} onChange={event => { setSides(index ? [source, event.target.value] : [event.target.value, target]); setRefused(null); }}>
                                 <option value="">{reading ? 'Reading…' : 'Choose…'}</option>
-                                {value && !offered.includes(value) && <option value={value}>{value}</option>}
-                                {offered.map(end => <option key={end} value={end}>{end}</option>)}
+                                {value && !offered.includes(value) && !(index && meets?.some(item => item.name === value)) && <option value={value}>{value}</option>}
+                                {index && meets ? [['Fits the subject', true], ['Other elements', false]].map(([title, fits]) => (
+                                    <optgroup key={String(title)} label={String(title)}>
+                                        {meets.filter(item => item.fits === fits).map(item => <option key={item.name} value={item.name}>{item.name}</option>)}
+                                    </optgroup>
+                                )) : offered.map(end => <option key={end} value={end}>{end}</option>)}
                             </select>
                         </label>
                     );

@@ -4,7 +4,7 @@ import { ChevronDown, ChevronRight, Search } from 'lucide-react';
 import type { KernelElement, KindInfo } from '../client/types';
 import type { SysmlV2HostProps } from '../project/host';
 import { useSysmlV2Model, type ModelStore } from './store';
-import { AREAS, ancestors, areaOf, childrenOf, displayName, isLibraryPath, isPackage, isReadOnly, typingSuffix, userFiles } from './model';
+import { AREAS, ancestors, areaOf, childrenOf, displayName, isLibraryPath, isPackage, isReadOnly, typingSuffix, userFiles, unnamed } from './model';
 import { importLibrary, rootsOf } from '../libraries/actions';
 import { elementKeyword } from './notation/notation';
 import { MetaclassIcon } from './icons';
@@ -122,7 +122,7 @@ export function SysmlV2Explorer({ store: injected, ...host }: SysmlV2HostProps &
         const pushLibrary = (element: KernelElement, depth: number) => {
             const key = `lib:${element.id}`;
             const expanded = open.has(key);
-            out.push({ key, depth, label: element.name ?? element.shortName ?? `(${element['@type']})`, element, library: true, expandable: element.childIds.length > 0, expanded });
+            out.push({ key, depth, label: element.name ?? element.shortName ?? unnamed(element), element, library: true, expandable: element.childIds.length > 0, expanded });
             if (expanded) (library.get(element.id) ?? []).forEach(child => pushLibrary(child, depth + 1));
         };
         if (libraries) (library.get('') ?? []).forEach(element => pushLibrary(element, 1));

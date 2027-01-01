@@ -12,6 +12,7 @@ import com.adia.sysmlv2.api.KindCatalogue;
 import com.adia.sysmlv2.model.Element;
 import com.adia.sysmlv2.model.SourceFile;
 import com.adia.sysmlv2.model.Words;
+import com.adia.sysmlv2.syntax.Parsers;
 
 /** Writes a new member from the kind's template and puts it into its owner. */
 final class CreateOp {
@@ -255,8 +256,29 @@ final class CreateOp {
 			}
 		}
 		template = declaration(template, name, value, operands, fragments);
+		String subject = subject(operands, fragments);
+		if (subject != null) body.add(0, subject);
 		template = withBody(template, body, metadata(scopeForMetadata(), fragments));
 		return prefix(template);
+	}
+
+	/** 'subject heater : S::Heater;' named after its type, or null when the operation asks for none. */
+	private String subject(Operands operands, Fragments fragments) {
+		Object given = op.get("subject");
+		if (given == null || "".equals(given)) return null;
+		if (!kind.metaclass().matches("(Requirement|Concern|Viewpoint|\\w*Case)(Definition|Usage)")) {
+			throw Edits.invalid("a " + kind.label() + " takes no subject");
+		}
+		String type = operands.text(given);
+		String named = Parsers.reference(new SourceFile(file, type)).simpleName();
+		String name = named.substring(0, 1).toLowerCase(java.util.Locale.ROOT) + named.substring(1);
+		return "subject " + fragments.name(name) + " : " + type + ";";
+	}
+
+	/** The template with the subject of the operation in its body, for the text {@link FieldsCreate} starts from. */
+	String withSubject(String template, Operands operands) {
+		String subject = subject(operands, new Fragments(file));
+		return subject == null ? template : withBody(template, List.of(subject), List.of());
 	}
 
 	private Element scopeForMetadata() {

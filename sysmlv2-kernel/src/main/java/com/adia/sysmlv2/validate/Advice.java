@@ -82,6 +82,9 @@ public final class Advice {
 		entry("UNIT", "correctness", "The unit or dimension does not fit",
 				"A quantity has a dimension such as mass or length, and the unit or value used here does not match it.",
 				"Use a unit of the right quantity in square brackets, for example 'attribute m :> ISQ::mass = 5 [SI::kg];'.");
+		entry("CONDITION_NOT_BOOLEAN", "correctness", "A condition is not true or false",
+				"A constraint holds or does not hold, so its result has to be a truth value; a number or a part is neither.",
+				"Compare it, for example 'require constraint { v.mass <= limit }'.");
 		entry("UNIT_ERRATUM", "correctness", "A published unit factor is corrected",
 				"The standard library states a wrong conversion factor for this unit, so ADIA computes with the corrected one.",
 				"No change is needed; check the value if you compared it with a tool that uses the published factor.");

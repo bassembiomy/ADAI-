@@ -307,7 +307,14 @@ const clonePersistentValue = (value: unknown): unknown => {
  */
 export const createPersistedAppSimulationModel = <
   T extends AnyStateMachineModel | LegacyStateMachineModel,
->(model: T): T => clonePersistentValue(model) as T;
+>(model: T): T => {
+  const saved = clonePersistentValue(model) as T;
+  // The highlight of a running simulation is not part of the model.
+  if (Array.isArray(saved?.states)) {
+    for (const state of saved.states as { isActive?: boolean }[]) if (state.isActive) state.isActive = false;
+  }
+  return saved;
+};
 
 export const restorePersistedAppSimulationModel = (
   snapshot: unknown,

@@ -1,5 +1,6 @@
 /** Where an expression will stand, or stands, when the kernel's form does not say: predictions are made there. */
 import type { ChoiceTarget, FormField, KernelElement, KernelFile, KindInfo } from '../../client/types';
+import { referenceName } from '../model';
 
 export type Place = NonNullable<FormField['place']>;
 
@@ -12,6 +13,8 @@ export interface StandIn {
     type?: string;
     /** What a step sets. */
     assigned?: string;
+    /** The type of the subject of a requirement still to be made. */
+    subject?: string;
     elements: KernelElement[];
     files: KernelFile[];
     kinds: KindInfo[];
@@ -21,15 +24,29 @@ export interface StandIn {
 const NEW = 'adia_new';
 const REQUIREMENT = /^(requirement|concern|viewpoint)/;
 
+/** The name the kernel gives a subject of this type. */
+const subjectName = (type: string) => type.split('::').pop()!.replace(/^./, first => first.toLowerCase());
+
 /** What the statement says before and behind the expression. */
-function statement({ target, field, expects, type, assigned, kinds }: StandIn): [string, string] {
+function statement({ target, field, expects, type, assigned, subject, elements, kinds }: StandIn): [string, string] {
     const [name, part] = field.split('.');
     const keyword = 'kind' in target ? kinds.find(kind => kind.kind === target.kind)?.keyword ?? '' : '';
+    // A value given to something inherited redefines it, inside the usage it is given in.
+    if (name.startsWith('inherited:')) {
+        const feature = elements.find(element => element.id === name.slice('inherited:'.length));
+        // Named in full: a usage still to be made has no members yet by which the short name could be found.
+        const full = feature ? referenceName(feature, new Map(elements.map(element => [element.id, element]))) : '';
+        const written = feature?.role === 'subject' ? `subject ${NEW} :>> ${full} = ` : `attribute :>> ${full} = `;
+        return 'id' in target ? [written, ';'] : [`${keyword} ${NEW}${type ? ` : ${type}` : ''} { ${written}`, '; }'];
+    }
     if (name === 'value' && !part) return [`attribute ${NEW}${type ? ` : ${type}` : ''} = `, ';'];
     if (part === 'value' && assigned) return [`assign ${assigned} := `, ';'];
     if (field === 'expression' && keyword) {
         // The requirement still to be made gets its condition with it.
-        if (REQUIREMENT.test(keyword)) return [`${keyword} ${NEW} { require constraint { `, ' } }'];
+        if (REQUIREMENT.test(keyword)) {
+            const own = subject ? `subject ${subjectName(subject)} : ${subject}; ` : '';
+            return [`${keyword} ${NEW}${type ? ` : ${type}` : ''} { ${own}require constraint { `, ' } }'];
+        }
         return [/^(require|assume|assert)\b|^filter$/.test(keyword) ? (keyword === 'filter' ? 'filter if ' : `${keyword} { `) : `${keyword} ${NEW} { `,
             keyword === 'filter' ? ';' : ' }'];
     }

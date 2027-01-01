@@ -60,7 +60,8 @@ Sections without content are left out. The full report keeps its overview table 
 - The report cannot be made while the model is being checked or the kernel is not ready. Text that is typed but not applied is
   not in the report; the dialog and the summary say so.
 - A model with errors gives a report whose summary starts with them.
-- A `filter` of a view is not applied by ADIA's diagrams. The view says so and prints the filter.
+- A `filter` of a view, of its view definition, and the condition in the brackets of an `expose` are applied, and the filter is printed. A condition ADIA cannot
+  evaluate (one that reads values, as `Safety::isMandatory`) hides nothing, and the view says so.
 
 ## Figures
 Drawn from the same projection and saved arrangement as the diagram on screen (`ui/diagrams/viewContent.ts`), as SVG with all styling in

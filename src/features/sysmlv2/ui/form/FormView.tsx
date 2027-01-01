@@ -7,6 +7,8 @@ import { ActionField } from './ActionField';
 import { BoolField, ChoiceField, TextField, UnknownField } from './BasicFields';
 import { EndsField } from './EndsField';
 import { ExpressionField } from './ExpressionField';
+import { InheritedField } from './InheritedField';
+import { LinksField } from './LinksField';
 import { useCommit, type FieldProps } from './fields';
 import { MembersField } from './MembersField';
 import { PayloadField } from './PayloadField';
@@ -28,6 +30,7 @@ const CONTROLS: Record<FieldKind, [React.ComponentType<FieldProps>, (value: unkn
     expression: [ExpressionField, isText], expressions: [ExpressionField, value => Array.isArray(value) && value.every(isText)],
     ends: [EndsField, value => Array.isArray(value) && value.every(isRecord)],
     trigger: [TriggerField, optional], action: [ActionField, optional], payload: [PayloadField, optional],
+    inherited: [InheritedField, records('field')], links: [LinksField, records('targetId')],
 };
 
 const REQUIREMENT = /^(Requirement|Concern)(Definition|Usage)$/;
@@ -47,7 +50,9 @@ function Row({ field, form, store, onSet, prefix, scope, refusal, definedBy }: C
     const known = Object.prototype.hasOwnProperty.call(CONTROLS, field.kind) ? CONTROLS[field.kind as FieldKind] : null;
     const Control = known && known[1](field.value) ? known[0] : UnknownField;
     const element = store.getState().byId.get(form.id ?? '') ?? null;
-    const disabled = !field.enabled || form.readOnly;
+    /** Derived from the model: the field itself is never set, its entries act. */
+    const derived = field.kind === 'inherited' || field.kind === 'links';
+    const disabled = (!field.enabled && !derived) || form.readOnly;
     return (
         <div data-help-topic="sysml-v2" data-testid={`v2-row-${field.name}`} className="v2-row-field" title={field.help}
             onKeyDownCapture={event => { if (event.key === 'Escape') clear(); }}>
@@ -56,7 +61,7 @@ function Row({ field, form, store, onSet, prefix, scope, refusal, definedBy }: C
                     element={element} scope={element ? store.getState().byId.get(element.ownerId ?? '') ?? null : scope}
                     target={form.id ? { id: form.id } : { ownerId: scope?.id ?? null, kind: form.kind ?? '' }} />
             </fieldset>
-            {!field.enabled && field.reason && <small className="v2-muted">{field.reason}</small>}
+            {!field.enabled && !derived && field.reason && <small className="v2-muted">{field.reason}</small>}
             {field.open && <small className="v2-muted">{field.open}</small>}
             {error && <p role="alert" className="v2-refusal">{[error.message, error.reason, error.fix].filter(Boolean).join(' ')}</p>}
         </div>

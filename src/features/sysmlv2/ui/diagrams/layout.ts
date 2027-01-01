@@ -138,14 +138,26 @@ export function autoLayout({ nodes, edges }: Projection): Placed {
         for (let row = 0; row <= deepest; row++) {
             rowTop[row + 1] = rowTop[row] + 60 + Math.max(0, ...top.filter(node => rank.get(node.id) === row).map(node => sizes.get(node.id)!.height));
         }
-        const widthOf = (lane: string | undefined) => Math.max(290, ...top.filter(node => node.parentId === lane).map(node => sizes.get(node.id)!.width + 40));
+        /** Parallel steps: the symbols of one rank in one lane, side by side. */
+        const stepsOf = (lane: string | undefined, row: number) => top.filter(node => node.parentId === lane && rank.get(node.id) === row);
+        const across = (steps: DiagramNode[]) => steps.reduce((sum, node) => sum + sizes.get(node.id)!.width + 30, -30);
+        const widthOf = (lane: string | undefined) => Math.max(290, ...rowTop.map((_, row) => across(stepsOf(lane, row)) + 40));
         let x = top.some(node => !node.parentId) ? widthOf(undefined) : 0;
         for (const lane of lanes) {
             positions[lane.id] = { x, y: 0 };
             sizes.set(lane.id, { width: widthOf(lane.id), height: rowTop[deepest + 1] });
             x += widthOf(lane.id);
         }
-        for (const node of top) positions[node.id] = { x: (widthOf(node.parentId) - sizes.get(node.id)!.width) / 2, y: rowTop[rank.get(node.id)!] };
+        for (const lane of [undefined, ...lanes.map(node => node.id)]) {
+            for (let row = 0; row <= deepest; row++) {
+                const steps = stepsOf(lane, row);
+                let left = (widthOf(lane) - across(steps)) / 2;
+                for (const node of steps) {
+                    positions[node.id] = { x: left, y: rowTop[row] };
+                    left += sizes.get(node.id)!.width + 30;
+                }
+            }
+        }
         return { positions, sizes };
     }
 

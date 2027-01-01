@@ -4,10 +4,11 @@ import { childrenOf, isDefinition, isPackage } from '../model';
 import { commonFor, offeredKinds } from '../offers';
 import { ATTRIBUTES, ITEMS, SCALARS, TYPES } from '../typeRules';
 import { conforms, generals, importsAll, indexOf, isFeature, members, scopeAt, written, type Scope } from './completionScope';
-import { enumOf } from './enumValues';
+import { enumOf, find } from './enumValues';
 import { placeAt, plainName, STEMS, type Place, type Token } from './completionText';
 import { CONNECTABLE, CONNECTING, features, fixed, named, nearness, REFERENCED, type Candidate, type Found } from './candidates';
-import { COMPARING, expectedAt } from './expected';
+import { chain, COMPARING, expectedAt } from './expected';
+import { byAfter, conditionHead, definitionsOf, leftOpen, meeting, satisfiers, subjectTypes } from './loop';
 import { afterOperand, bracketUnits, isCondition, isOperand, quantityTypes, valueOffers, type At } from './valueOffers';
 import { languageOf } from './syntax';
 
@@ -22,6 +23,10 @@ export interface Completion {
     insert: string; start: number; end: number;
     /** Selection inside `insert` afterwards; absent: the caret goes behind it. */
     select?: [number, number];
+    /** Placeholders inside `insert` that are chosen one after the other; the first is the selection. */
+    places?: [number, number][];
+    /** Predictions are wanted again at once. */
+    again?: boolean;
 }
 export interface CompletionList {
     items: Completion[];
@@ -205,23 +210,37 @@ function units(scope: Scope): Found {
 
 const PLACEHOLDER = /\{(name|source|target)\}/g;
 
-function kindItem(kind: KindInfo, indent: string, modified: boolean): Omit<Completion, 'start' | 'end'> {
+/** The template where the kind's own would have to be typed over: what is chosen or written stands open. */
+function templateOf(kind: KindInfo, owner: KernelElement | null): string {
+    if (/^(assert|assume|require)-constraint$/.test(kind.kind)) return `${kind.keyword} {  }`;
+    if (kind.kind !== 'objective') return kind.template!;
+    return /^VerificationCase/.test(owner?.['@type'] ?? '') ? 'objective { verify {target}; }' : 'objective {  }';
+}
+
+function kindItem(kind: KindInfo, indent: string, modified: boolean, owner: KernelElement | null): Omit<Completion, 'start' | 'end'> {
     const block = kind.isDefinition || /Package$/.test(kind.metaclass);
-    let template = kind.template!;
+    let template = templateOf(kind, owner);
     if (modified) template = template.replace(/^private /, '');
-    const first = template.includes('{name}') ? 'name' : /\{(source|target)\}/.exec(template)?.[1];
+    const named = template.includes('{name}');
     let select: [number, number] | undefined;
-    let insert = template.replace(PLACEHOLDER, (placeholder: string, what: string, at: number) => {
+    const places: [number, number][] = [];
+    let filled = 0;
+    let insert = template.replace(PLACEHOLDER, (_placeholder: string, what: string, at: number) => {
         const text = what === 'name' && block ? 'Name' : what;
-        if (what === first && !select) {
-            // Placeholders before this one are shorter once filled.
-            const shift = (template.slice(0, at).match(PLACEHOLDER)?.length ?? 0) * 2;
-            select = [at - shift, at - shift + text.length];
+        // Placeholders before this one are shorter once filled.
+        const from = at - 2 * filled++;
+        const range: [number, number] = [from, from + text.length];
+        // Where there is a name, it is typed first and the ends stay as words to type over.
+        if (named ? what === 'name' : what !== 'name') {
+            select ??= range;
+            if (!named) places.push(range);
         }
         return text;
     });
+    const inside = insert.indexOf('{  }');
+    if (inside >= 0) select = [inside + 2, inside + 2];
     if (block) insert = `${insert.replace(/;$| \{ \}$/, '')} {\n${indent}\t\n${indent}}`;
-    return { label: kind.keyword, detail: kind.label, kind: 'element', insert, select };
+    return { label: kind.keyword, detail: kind.label, kind: 'element', insert, select, ...(places.length ? { places } : {}), ...(places.length || inside >= 0 ? { again: true } : {}) };
 }
 
 /** Kinds the kernel only understands inside certain owners although the catalogue does not say so. */
@@ -252,9 +271,10 @@ function statementStart(scope: Scope, place: Place, model: CompletionModel, text
             || visibility && /^(private import|package) /.test(kind.template!));
     const candidates: Candidate[] = kinds.map((kind, i) => {
         const at = common.indexOf(kind.kind);
-        return { name: kind.keyword, order: at >= 0 ? at : common.length + i, item: () => kindItem(kind, indent, modifiers.length > 0) };
+        return { name: kind.keyword, order: at >= 0 ? at : common.length + i, item: () => kindItem(kind, indent, modifiers.length > 0, owner) };
     });
     if (modifiers.length || inExpression(owner)) return candidates;
+    candidates.push(...leftOpen(scope));
     const keywords = ['abstract', ...(owner && /^(Action|Calculation|Constraint|Port)(Definition|Usage)$/.test(owner['@type']) ? ['in', 'out', 'inout'] : [])];
     if (owner && redefinitions(scope, undefined).candidates.length) keywords.push(':>>');
     candidates.push(...keywords.map((word, i) => fixed(word, `${word} `, 'keyword', 'Keyword', 900 + i, word)));
@@ -293,6 +313,23 @@ function declaredName(statement: Token[]): string | null {
     return at >= 0 && /^(name|quoted)$/.test(statement[next]?.kind ?? '') ? plainName(statement[next]) : null;
 }
 
+/** Behind a new name of one of these its type is what comes next. */
+const TYPED_AFTER_NAME = new Set(['subject', 'actor', 'stakeholder', 'requirement', 'concern', 'verification', 'objective']);
+
+function typeOfNewName(at: At): Found | null {
+    const { statement, word, start, end } = at.place;
+    const rest = statement.slice(statement.findIndex(token => !MODIFIERS.has(token.text)));
+    const [keyword, open] = rest.map(token => token.text);
+    const name = rest.length === 2 ? rest[1] : rest.length === 5 && open === '<' ? rest[4] : undefined;
+    if (!TYPED_AFTER_NAME.has(keyword) || !name || !/^(name|quoted)$/.test(name.kind)) return null;
+    if (word || !/\s/.test(at.text[start - 1] ?? '') || /^\s*(:|=)/.test(at.text.slice(end))) return null;
+    const candidates = types(at, TYPES[keyword]).candidates.map(candidate => ({
+        ...candidate,
+        item: () => { const item = candidate.item(); return item && { ...item, label: `: ${item.label}`, insert: `: ${item.insert}` }; },
+    }));
+    return { candidates, open: true };
+}
+
 /** The candidates for the place; null where a new name is written or nothing can be said. */
 function offers(scope: Scope, place: Place, model: CompletionModel, text: string): Found | null {
     const { statement, word } = place;
@@ -312,6 +349,14 @@ function offers(scope: Scope, place: Place, model: CompletionModel, text: string
         return { candidates: kinds };
     }
     if (last === undefined) return null;
+    const loop = conditionHead(scope, statement) ?? byAfter(statement, text.slice(0, place.start), text.slice(place.end)) ?? typeOfNewName(at);
+    if (loop) return loop;
+    // `subject s =`: who the case is about.
+    if (statement[0].text === 'subject' && last === '=') {
+        const redefined = find(chain(statement, statement.findIndex(token => token.text === ':>>') + 1, 1), scope);
+        const typed = statement.some(token => token.text === ':>>') && redefined ? definitionsOf(redefined, scope.index) : [];
+        return meeting(scope, typed.length ? typed : subjectTypes(scope.owner ?? undefined, scope.index));
+    }
     const keyword = statementKeyword(statement);
     const declared = declaredName(statement);
     const feature = declared ? scope.visible.get(declared) : undefined;
@@ -329,6 +374,7 @@ function offers(scope: Scope, place: Place, model: CompletionModel, text: string
         return memberList(scope, statement, word, clause, isType ? allowed : specialized ? undefined : null);
     }
     if (typing) return types(at, allowed);
+    if (operator === 'by' && statement[0].text === 'satisfy') return satisfiers(scope, statement);
     if (operator === ':>' || operator === 'specializes' || operator === 'subsets') return specializations(at, declared);
     if (operator === ':>>' || operator === 'redefines') return redefinitions(scope, keyword);
     if (operator === '[') {

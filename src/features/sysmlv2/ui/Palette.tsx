@@ -7,6 +7,8 @@ import { kindTestId } from './model';
 import { GROUP_NAMES, rankKinds } from './offers';
 
 const STORE_KEY = 'adia.sysmlv2.palette';
+/** `v2-create-<field>` names the fields of the creation dialog, and a subject is one of them. */
+const itemId = (kind: string) => (kind === 'subject' ? 'v2-palette-subject' : `v2-create-${kindTestId(kind)}`);
 /** Rarely used, so closed until asked for. */
 const CLOSED_AT_FIRST: string[] = ['annotation', 'metadata', 'kerml'];
 
@@ -79,7 +81,7 @@ export function Palette({ kinds, group, suited, hasKermlFile, busy, reasons, onG
                             {list.map(kind => {
                                 const reason = reasons?.get(kind.kind);
                                 return (
-                                <button key={kind.kind} type="button" className="v2-palette-item" data-help-topic="sysml-v2-diagrams" data-testid={`v2-create-${kindTestId(kind.kind)}`}
+                                <button key={kind.kind} type="button" className="v2-palette-item" data-help-topic="sysml-v2-diagrams" data-testid={itemId(kind.kind)}
                                     title={blocked ? 'KerML elements need a .kerml file: add one in the Text tab.' : reason ?? `${kind.title ?? kind.label} «${kind.keyword}»`}
                                     disabled={busy || blocked} aria-disabled={reason ? true : undefined} onClick={() => { if (!reason) onPick(kind); }}>
                                     <MetaclassIcon metaclass={kind.metaclass} /> <span>{kind.title ?? kind.label}</span>

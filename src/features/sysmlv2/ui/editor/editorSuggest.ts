@@ -4,14 +4,20 @@ import type { KernelElement, KindInfo } from '../../client/types';
 import type { ModelStore } from '../store';
 import { completionsAt, type Completion, type CompletionList } from './completion';
 
-export interface OpenList { items: Completion[]; index: number; caret: number; text: string; forced: boolean }
+export interface OpenList {
+    items: Completion[]; index: number; caret: number; text: string; forced: boolean;
+    /** End of the selection the list was made for: the caret, or a placeholder's end. */
+    end: number;
+}
 
 const LIBRARY_PAUSE_MS = 150;
 
-export function useSuggestions({ area, path, readOnly, elements, kinds, store, predict }: {
+export function useSuggestions({ area, path, readOnly, elements, kinds, store, predict, placeholder }: {
     area: RefObject<HTMLTextAreaElement | HTMLInputElement>; path: string; readOnly: boolean; elements: KernelElement[]; kinds: KindInfo[]; store: ModelStore;
     /** For a field that is only a piece of the file: what is predicted in it. */
     predict?: (text: string, caret: number, library?: KernelElement[]) => CompletionList;
+    /** A placeholder that waits to be chosen. */
+    placeholder?: () => [number, number] | null;
 }) {
     const [list, setList] = useState<OpenList | null>(null);
     const memory = useRef({
@@ -37,14 +43,26 @@ export function useSuggestions({ area, path, readOnly, elements, kinds, store, p
         show(null);
     };
 
-    const compute = (node: HTMLTextAreaElement | HTMLInputElement) => (predict
-        ? predict(node.value, node.selectionStart!, memory.library?.elements)
-        : completionsAt(node.value, node.selectionStart!, { path, kinds, elements, quantities: store.getState().quantities }, memory.library?.elements));
+    const predicted = (text: string, caret: number) => (predict
+        ? predict(text, caret, memory.library?.elements)
+        : completionsAt(text, caret, { path, kinds, elements, quantities: store.getState().quantities }, memory.library?.elements));
+    /** The placeholder, while it is what is selected. */
+    const held = (node: HTMLTextAreaElement | HTMLInputElement) => {
+        const at = placeholder?.();
+        return at && node.selectionStart === at[0] && node.selectionEnd === at[1] ? at : null;
+    };
+    const compute = (node: HTMLTextAreaElement | HTMLInputElement): CompletionList => {
+        const at = held(node);
+        if (!at) return predicted(node.value, node.selectionStart!);
+        // What would be predicted for an empty word there; what is chosen replaces the placeholder.
+        const found = predicted(node.value.slice(0, at[0]) + node.value.slice(at[1]), at[0]);
+        return { ...found, auto: true, items: found.items.map(item => ({ ...item, end: at[1] })) };
+    };
 
     const run = (forced: boolean) => {
         cancel();
         const node = area.current;
-        if (!node || readOnly || node.selectionStart !== node.selectionEnd) return close();
+        if (!node || readOnly || node.selectionStart !== node.selectionEnd && !held(node)) return close();
         const caret = node.selectionStart!, text = node.value;
         const result = compute(node);
         const wanted = forced || result.auto;
@@ -52,7 +70,7 @@ export function useSuggestions({ area, path, readOnly, elements, kinds, store, p
         const previous = memory.list;
         const chosen = previous?.items[previous.index];
         const kept = result.items.findIndex(item => item.label === chosen?.label && item.detail === chosen.detail);
-        show(wanted && result.items.length ? { items: result.items, index: Math.max(0, kept), caret, text, forced } : null);
+        show(wanted && result.items.length ? { items: result.items, index: Math.max(0, kept), caret, end: node.selectionEnd!, text, forced } : null);
         // Also where nothing opens yet: the model may only learn with the next check that a list is expected here.
         memory.waiting = { caret, text };
         clearTimeout(memory.search);

@@ -21,6 +21,8 @@ final class MemberFields {
 		if (Facts.isCase(e) || requirement) {
 			group(form, "subject", "Subject", "Who or what it is about.", role("subject"), true, "subject");
 			group(form, "actors", "Actors", "Who or what takes part from outside.", role("actor"), false, "actor");
+			group(form, "attributes", "Attributes", "The values it speaks of.",
+					c -> c.role == null && c.metaclass.equals("AttributeUsage"), false, "attribute");
 		}
 		if (requirement) {
 			group(form, "stakeholders", "Stakeholders", "Who has an interest in it.", role("stakeholder"), false,

@@ -135,6 +135,10 @@ abstract class ParserBase {
 		}
 	}
 
+	protected void report(Diagnostic diagnostic) {
+		if (diagnostics.size() < 200) diagnostics.add(diagnostic);
+	}
+
 	protected void enter() {
 		if (++depth > MAX_DEPTH) throw new SyntaxError(peek(), "nesting is too deep");
 	}

@@ -59,21 +59,22 @@ const unquote = (name: string) => name.replace(/^'(.*)'$/, '$1');
 /** Elements a view exposes, following the recursive (`::**`) and namespace (`::*`) forms. */
 export function exposedElements(view: KernelElement, byId: Index): KernelElement[] {
     const found = new Map<string, KernelElement>();
-    const addChildren = (element: KernelElement, deep: boolean) => {
+    const addChildren = (element: KernelElement, deep: boolean, hidden: Set<string>) => {
         for (const child of childrenOf(element, byId)) {
             if (child.isLibrary || child.id === view.id || /Import$|Expose$/.test(child['@type'])) continue;
-            found.set(child.id, child);
-            if (deep) addChildren(child, true);
+            if (!hidden.has(child.id)) found.set(child.id, child);
+            if (deep) addChildren(child, true, hidden);
         }
     };
     for (const child of childrenOf(view, byId)) {
         if (!/Expose$/.test(child['@type'])) continue;
         const { isRecursive, isNamespace } = child as KernelElement & { isRecursive?: boolean; isNamespace?: boolean };
+        const hidden = new Set(child.hidden);
         for (const end of child.ends) {
             const target = byId.get(end.targetId ?? '');
             if (!target) continue;
-            if (!isNamespace) found.set(target.id, target);
-            if (isNamespace || isRecursive) addChildren(target, !!isRecursive);
+            if (!isNamespace && !hidden.has(target.id)) found.set(target.id, target);
+            if (isNamespace || isRecursive) addChildren(target, !!isRecursive, hidden);
         }
     }
     return [...found.values()];
@@ -96,10 +97,14 @@ function compartmentsOf(element: KernelElement, byId: Index): Compartment[] {
         else if (child.role === 'require') add('require constraints', child.id, child.expression ?? displayName(child, byId));
         else if (child.role === 'verify') add('verified requirements', child.id, displayName(child, byId));
         else if (child.role === 'frame') add('framed concerns', child.id, displayName(child, byId));
-        else if (child.role === 'entry' || child.role === 'do' || child.role === 'exit') add('actions', child.id, `${child.role} ${displayName(child, byId)}`);
+        else if (child.role === 'entry' || child.role === 'do' || child.role === 'exit') {
+            // `entry;` says nothing but its role.
+            const bare = !child.name && !child.types.length && !child.references.length && !child.body && !child.childIds.length;
+            add('actions', child.id, bare ? child.role : `${child.role} ${displayName(child, byId)}`);
+        }
         else if (child.role === 'objective') {
             // An objective without a name says what it verifies.
-            const verified = childrenOf(child, byId).filter(item => item.role === 'verify').map(item => displayName(item, byId));
+            const verified = childrenOf(child, byId).filter(item => item.role === 'verify').map(item => displayName(item, byId).replace(/^verify /, ''));
             add('objective', child.id, child.doc ?? (child.declaredName || !verified.length ? displayName(child, byId) : `verify ${verified.join(', ')}`));
         }
         else if (child.role === 'expose') add('expose', child.id, displayName(child, byId));
@@ -423,8 +428,12 @@ function behaviourGraph(context: KernelElement, byId: Index, isStep: (child: Ker
             if (end.targetId && own.some(node => node.id === end.targetId)) return end.targetId;
             const target = byId.get(end.targetId ?? '');
             const name = target?.role === 'entry' ? 'entry' : segments(end.name).pop()!;
-            const named = own.find(node => node.element?.name === name);
-            if (named) return named.id;
+            // `film.picture` names a feature of the step `film`: the line ends at the last step on its path.
+            const path = name === 'entry' ? [name] : segments(end.name);
+            for (let at = path.length - 1; at >= 0; at--) {
+                const step = own.find(node => node.element?.name === path[at]);
+                if (step) return step.id;
+            }
             if (name === 'start' || name === 'entry' || name === 'done' || name === 'terminate') {
                 const shape = name === 'done' ? 'done' : name === 'terminate' ? 'terminate' : 'start';
                 const id = `${owner.id}:${shape}`;
@@ -442,8 +451,12 @@ function behaviourGraph(context: KernelElement, byId: Index, isStep: (child: Ker
             const trigger = text(endOf(relation, 'trigger'));
             const guard = text(endOf(relation, 'guard')) || (endOf(relation, 'guard') ? relation.expression ?? '' : '');
             const effect = text(endOf(relation, 'effect'));
-            const label = [trigger, guard && `[${guard}]`, effect && `/ ${effect}`].filter(Boolean).join(' ') || undefined;
-            edges.push({ id: relation.id, source, target, kind: notationFor(relation['@type']).edge ?? 'succession', label, elementId: relation.id });
+            const kind = notationFor(relation['@type']).edge ?? 'succession';
+            // A flow says its name and what flows: the declared item, else the feature it starts from.
+            const parts = kind === 'flow'
+                ? [relation.declaredName, endOf(relation, 'item')?.name || (first && segments(first.name).slice(1).join('.'))]
+                : [trigger, guard && `[${guard}]`, effect && `/ ${effect}`];
+            edges.push({ id: relation.id, source, target, kind, label: parts.filter(Boolean).join(' ') || undefined, elementId: relation.id });
         }
     };
     fill(context, undefined, 0);

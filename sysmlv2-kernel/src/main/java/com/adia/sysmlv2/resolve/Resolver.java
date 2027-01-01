@@ -42,6 +42,8 @@ public final class Resolver {
 	/** Redefinitions whose namesakes are being looked for, which looking must not start again. */
 	private final Set<Element> finding = new HashSet<>();
 	private final Map<String, Element> implicit = new HashMap<>();
+	/** Metadata applied from elsewhere with 'about', by annotated element; empty until the model is linked. */
+	private final Map<Element, List<Element>> annotations = new IdentityHashMap<>();
 	private final Set<Ref> resolving = new HashSet<>();
 	private final Map<Element, Set<String>> visiting = new IdentityHashMap<>();
 	private final Set<Element> expanding = new HashSet<>();
@@ -60,6 +62,20 @@ public final class Resolver {
 				global.computeIfAbsent(entry.getKey(), k -> new ArrayList<>(1)).addAll(entry.getValue());
 			}
 		}
+	}
+
+	void linked(List<Element> elements) {
+		for (Element e : elements) {
+			for (Ref about : e.about) {
+				if (e.metaclass.startsWith("Metadata") && about.target != null) {
+					annotations.computeIfAbsent(about.target, k -> new ArrayList<>(1)).add(e);
+				}
+			}
+		}
+	}
+
+	List<Element> annotationsAbout(Element e) {
+		return annotations.getOrDefault(e, List.of());
 	}
 
 	/** Looks up a '::' separated path from the global namespace. */

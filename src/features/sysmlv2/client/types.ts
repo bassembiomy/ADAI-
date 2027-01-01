@@ -61,6 +61,10 @@ export interface KernelElement {
   ends: ElementEnd[];
   metadata: ElementMetadata[];
   isLibrary: boolean;
+  /** On an expose: ids of the exposed elements that a view condition leaves out. */
+  hidden?: string[];
+  /** On an expose: texts of the view conditions that could not be decided, and so hide nothing. */
+  undecidedFilters?: string[];
 }
 
 export type KindGroup =
@@ -159,6 +163,8 @@ export interface CreateOp {
   name?: string;
   shortName?: string;
   typedBy?: string | string[];
+  /** Requirement, concern, viewpoint and case kinds: the type of the subject written first in the new body. */
+  subject?: string;
   specializes?: string | string[];
   redefines?: string | string[];
   multiplicity?: string;
@@ -197,7 +203,7 @@ export type EditOp =
 
 export type FieldKind =
   | 'text' | 'multiline' | 'bool' | 'choice' | 'multiplicity' | 'references' | 'expression' | 'expressions'
-  | 'ends' | 'payload' | 'trigger' | 'action' | 'members';
+  | 'ends' | 'payload' | 'trigger' | 'action' | 'members' | 'inherited' | 'links';
 
 export interface FormField {
   name: string;
@@ -246,6 +252,12 @@ export interface FormAction {
   on?: string; multiplicity?: string; expression?: string;
 }
 export interface FormPayload { name?: string; type?: Ref; multiplicity?: string }
+/** One entry of an `inherited` field; `field` is what `set` and `choices` take for it. */
+export interface FormInherited {
+  id: string; label: string; from: string; field: string; editable: boolean; value: string; expects?: string;
+}
+/** One entry of a `links` field: the usage that states the link, and where it leads. */
+export interface FormLink { id: string; label: string; targetId: string }
 export interface FormMember { id: string; label: string; quick?: { field: string; kind: string; value: unknown; expects?: string } }
 
 /** An element that exists, or one still to be made. */

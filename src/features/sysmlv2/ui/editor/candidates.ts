@@ -1,6 +1,5 @@
 /** An entry before it is ranked, and the features that can be referred to at a place. */
 import type { KernelElement } from '../../client/types';
-import { isPackage } from '../model';
 import { isFeature, nameAt, type Scope } from './completionScope';
 import type { Completion } from './completion';
 
@@ -51,9 +50,9 @@ const REQUIREMENT_LIKE = /(Requirement|Concern|Viewpoint|Constraint)Usage$/;
 export function visibleFeatures(scope: Scope, clause: string | undefined, declared: string | null, calculating = false): KernelElement[] {
     const only = clause ? REFERENCED[clause] : undefined;
     const itself = (element: KernelElement) => !!declared && element.ownerId === scope.owner?.id && element.name === declared;
-    // Requirements and the like are also reached across packages, by their qualified name.
+    // Requirements and the like are reached from anywhere in the model, by their qualified name.
     const reachable = clause && /^(satisfy|verify|frame)$/.test(clause)
-        ? scope.index.all.filter(element => element.ownerId && isPackage(scope.index.byId.get(element.ownerId) ?? element)) : [];
+        ? scope.index.all.filter(element => element.ownerId && element.declaredName && element.role !== 'objective') : [];
     return [...new Set([...scope.visible.values(), ...reachable])]
         .filter(element => !element.isLibrary && isFeature(element) && !itself(element) && !scope.owners.includes(element)
             && (!only || only.test(element['@type'])) && !(calculating && NO_VALUE.test(element['@type'])));
